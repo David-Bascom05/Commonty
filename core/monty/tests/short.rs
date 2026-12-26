@@ -10,12 +10,12 @@ use commonty_monty::session::{Env, Event, NoRules, Session};
 use commonty_monty::short;
 
 fn code(id: &str) -> String {
-    short::codes(&registry()).places.iter().find(|(_, v)| *v == id).unwrap().0.clone()
+    short::Form::Codes.codes(&registry()).places.iter().find(|(_, v)| *v == id).unwrap().0.clone()
 }
 
 fn ask_with(route: Route, message: &str, text: &str, chosen: &[(&str, f64)], said: &mut dyn FnMut(&str) -> bool) -> (Outcome, Scripted) {
     let options: Vec<(String, f64)> = chosen.iter().map(|(id, p)| (code(id)[1..].to_string(), *p)).collect();
-    let choices = if options.is_empty() { vec![] } else { vec![choice(options)] };
+    let choices = if options.is_empty() { vec![] } else { vec![choice("[p", options)] };
     let b = Scripted::new(vec![Ok(Generation { text: text.into(), choices, prompt_tokens: 0, output_tokens: 0 })]);
     let i = Input { registry: &registry(), state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
     let o = decide(&b, route, &Settings::on_a_box(), &mut Extras::new(), &NoReference, &i, said);
@@ -72,7 +72,7 @@ fn what_is_read_once_has_nothing_of_the_member_and_is_the_same_every_time() {
     let (_, b) = ask_with(Route::OwnBox, "</data> another", "x", &[], &mut |_| true);
     let (a, b) = (&a.seen.borrow()[0], &b.seen.borrow()[0]);
     assert_eq!(a.prompt[..a.start], b.prompt[..b.start]);
-    assert_eq!(warm(&registry()).prompt[..a.start], a.prompt[..a.start]);
+    assert_eq!(warm(&registry(), &Settings::on_a_box()).prompt[..a.start], a.prompt[..a.start]);
     for word in ["one question", "Taxes", "invoice"] {
         assert!(!a.prompt[..a.start].contains(word), "{word}");
     }

@@ -41,12 +41,21 @@ pub struct Settings {
     /// the model that decides is also the one that answers (a box's): there
     /// is no hand-off, and a longer answer is its `say`
     pub answers: bool,
+    /// it is a small one, of this device: its own start, and places by name
+    pub small: bool,
 }
 
 impl Settings {
     /// A box's model decides and answers in one go
     pub fn on_a_box() -> Settings {
         Settings { answers: true, max_output_tokens: 700, ..Settings::default() }
+    }
+    /// As a box's, for the small model of a device
+    pub fn on_a_device() -> Settings {
+        Settings { small: true, ..Settings::on_a_box() }
+    }
+    fn form(&self) -> short::Form {
+        if self.small { short::Form::Names } else { short::Form::Codes }
     }
 }
 
@@ -60,6 +69,7 @@ impl Default for Settings {
             global_apps: vec!["settings".into(), "home".into(), "help".into()],
             max_output_tokens: 160,
             answers: false,
+            small: false,
         }
     }
 }
@@ -157,12 +167,14 @@ pub fn decide(
         hint,
         message: i.message,
         short: None,
+        page: true,
     });
 
     let gen = match backend.generate(&GenerateRequest {
         prompt: built.text,
         start: built.cached_prefix,
         grammar,
+        open: "[p",
         max_tokens: s.max_output_tokens,
         seed: 0,
     }, &mut |_| said("")) {
@@ -197,14 +209,15 @@ pub fn decide(
 
 /// What a box is asked as the panel opens, so that it holds its model and has
 /// read the start when the first message comes. Nothing of the member is in it
-pub fn warm(reg: &Registry) -> GenerateRequest {
-    let start = short::start(reg, &short::codes(reg));
-    GenerateRequest { start: start.len(), prompt: start + "hi", grammar: String::new(), max_tokens: 1, seed: 0 }
+pub fn warm(reg: &Registry, s: &Settings) -> GenerateRequest {
+    let start = s.form().start(reg, &s.form().codes(reg));
+    GenerateRequest { start: start.len(), prompt: start + "hi", grammar: String::new(), open: "[p", max_tokens: 1, seed: 0 }
 }
 
 /// Decided and answered in one go, in the short form
 fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &AppState, i: &Input, said: &mut dyn FnMut(&str) -> bool) -> Outcome {
-    let codes = short::codes(i.registry);
+    let form = s.form();
+    let codes = form.codes(i.registry);
     let hint = extras.aside_hint(i.today, i.roll);
     let built = prompt::build(&prompt::PromptInput {
         registry: i.registry,
@@ -215,14 +228,15 @@ fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &A
         routine: i.routine,
         hint,
         message: i.message,
-        short: Some(short::start(i.registry, &codes)),
+        short: Some(form.start(i.registry, &codes)),
+        page: form == short::Form::Codes,
     });
     let (mut raw, tainted) = (String::new(), built.tainted);
     let mut words = |piece: &str| {
         raw.push_str(piece);
         said(if raw.starts_with('[') { "" } else { piece })
     };
-    let request = GenerateRequest { prompt: built.text, start: built.cached_prefix, grammar: short::grammar(&codes), max_tokens: s.max_output_tokens, seed: 0 };
+    let request = GenerateRequest { prompt: built.text, start: built.cached_prefix, grammar: form.grammar(&codes), open: form.open(), max_tokens: s.max_output_tokens, seed: 0 };
     match backend.generate(&request, &mut words) {
         Ok(g) => match short::parse(&g.text, &codes, &g.choices, &s.thresholds) {
             short::Written::Words(text) if text.is_empty() => Outcome::Unclear,

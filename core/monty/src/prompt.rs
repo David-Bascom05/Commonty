@@ -32,6 +32,8 @@ pub struct PromptInput<'a> {
     pub message: &'a str,
     /// the short form's start (short.rs) in place of the decision's
     pub short: Option<String>,
+    /// the page open now is told; a small model takes it for the answer
+    pub page: bool,
 }
 
 #[derive(Debug)]
@@ -121,7 +123,7 @@ pub fn build(i: &PromptInput) -> Built {
     if i.short.is_some() {
         // each word is read before the first is written
         let on = if i.state.summary.is_empty() { &i.state.title } else { &i.state.summary };
-        if !on.is_empty() {
+        if i.page && !on.is_empty() {
             let _ = writeln!(p, "(The page open now: {})", escape(on));
         }
     } else {

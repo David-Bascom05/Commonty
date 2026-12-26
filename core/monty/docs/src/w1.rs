@@ -15,7 +15,7 @@ pub struct Handoff<'a> {
 
 impl ask::Generate for Handoff<'_> {
     fn run(&self, task: &str) -> Result<String, String> {
-        let req = GenerateRequest { prompt: task.to_string(), start: 0, grammar: String::new(), max_tokens: self.max_tokens, seed: self.seed };
+        let req = GenerateRequest { prompt: task.to_string(), start: 0, grammar: String::new(), open: "[p", max_tokens: self.max_tokens, seed: self.seed };
         match self.job.generate(&req, &mut |_| true) {
             Ok(g) => Ok(g.text),
             Err(GenerateError::Unavailable) => Err("no route could run the hand-off".into()),
