@@ -32,7 +32,7 @@ Click a milestone to change or delete it.
 
 ## Say how it goes
 
-1. Under **Updates**, write a few words in **Write an update**.
+1. Under **Updates**, write a few words in the field **Write an update, or press / for commands**.
 2. Beside **Post**, choose **On track**, **At risk** or **Off track**.
 3. Press **Post**.
 
