@@ -1,32 +1,51 @@
 ---
 title: Find and open a file
-description: Browse folders, search by name and read a text file.
+description: Browse folders, search by name, read a file and see its details.
 ---
 
 ## Browse
 
 1. Open **Files** from Home.
-2. Click a folder to go into it.
-3. To go back up, click a part of the path at the top, such as **Files**.
+2. Double-click a folder to go into it. On a phone, tap it.
+3. To go back up, click a part of the path at the top, or press Backspace.
+
+Click **Name**, **Changed** or **Size** over the list to sort by it, and again to turn the order round. The first two buttons at the top right show the files as a **List** or a **Grid**.
 
 ## Search
 
-Type part of a name in **Search**, at the top. It looks through every folder, not only the one you are in, and shows each file with the folders it is in. Clear the box to see the folders again.
-
-Search reads names only, not what is inside a file.
+Type part of a name in **Search files**, at the top, and press Enter. It looks through every folder and reads names only, not what is inside a file.
 
 ## Open
 
-Click a file. A text file shows its words.
+Double-click a file, or tap it on a phone. Text, code and Markdown files are shown to read.
 
-![A text file open in Files](open.png)
+![A Markdown file open in Files](open.png)
 
-Any other file shows its size and "not text". To use it, open it from [the folder in your file manager](file-manager.md) on Linux, or [fetch it from a terminal](command-line.md).
+Any other file shows its name and what kind it is. To use it, open it from [the folder on Linux](file-manager.md) or [fetch it from a terminal](command-line.md).
 
-To go back, click the folder's name at the top left.
+The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder.
+
+## See its details
+
+1. Click **Details**, the round i at the top right.
+2. Click a file or folder. You see its kind, its size, when it changed and the folder it is in. A folder also shows how many files it has.
+
+## See what the apps keep
+
+Photos, Movies and other apps keep files of their own. They are left out of Files unless you ask for them.
+
+1. Click **Files settings**, the gear at the top right.
+2. Switch on **Show apps' folders**. **Apps' folders** is now on the left.
+
+You can look through them, not change them.
 
 ## If something goes wrong
 
-- **No files yet**: nothing has been added. [Add a file from a terminal](command-line.md).
+- **No files yet**: nothing has been added. [Add some](upload.md).
 - **Nothing found**: no name has those letters in that order. Try a shorter part of it.
+- **This could not be shown**: the line under it says why. Click **Try again**.
 - A file you added on another device is not there: check that the other device is online and unlocked. The list changes by itself when the file arrives.
+
+## Related
+
+- [Delete files and put them back](arrange.md)

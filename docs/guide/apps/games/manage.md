@@ -19,13 +19,18 @@ Before it stops, Commonty asks the game to save and says **Saving the world…**
 
 Only some games sleep by themselves. [Its settings](settings.md#sleep) say which, and how long they wait.
 
+## If its box does not answer
+
+One line over the tabs says so. Who is on and whether the game is up are then not known. The box may be off or offline: if it is yours, look at it.
+
+What the box said last stays on the page: settings, mods and worlds. Click **Try again** to ask at once. Commonty also asks by itself.
+
 ## If something goes wrong
 
 - **The game has not confirmed that it saved.** Click **Keep it running** to leave it on. The owner can also choose to go on anyway, but then what was played since the last save may be lost.
 - **Saving the world…** takes too long: click **Don't wait**. You then get the same choice.
 - The server stopped by itself and says stopped, not asleep: someone may have taken back what they chipped in. See [Give a server memory and cores](chip-in.md).
 - It says failed, and what went wrong: the game did not start after several tries. Look in [the console](console.md) and [the settings](settings.md), then click **Start**.
-- Its box has not answered: the box may be off or offline. Commonty asks again by itself.
 
 ## Related
 

@@ -21,6 +21,7 @@ fn web(file: &str) -> String {
 fn controls_are_marked_in_the_screens() {
     let screens = [
         web("screens/files/files.js"),
+        web("screens/files/view.js"),
         web("screens/photos/photos.js"),
         web("screens/photos/viewer.js"),
         web("screens/photos/editor.js"),
@@ -34,6 +35,13 @@ fn controls_are_marked_in_the_screens() {
     let mut published: Vec<String> = three().iter().flat_map(|m| m.controls.iter().map(|c| c.id.clone())).collect();
     published.sort();
     assert_eq!(marked, published);
+}
+
+/// Files' search is the header's: the frame hands it the screen's mark
+#[test]
+fn the_header_takes_the_marks_of_a_screens_search() {
+    assert!(web("app.js").contains("monty: screen.monty"));
+    assert!(web("kit/header.js").contains("this.opt(\"monty\")"));
 }
 
 /// The sidebar lets a section carry its control id, and Movies opens the tab it is told
