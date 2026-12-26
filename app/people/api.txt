@@ -36,6 +36,7 @@ crate: pub trait PeopleExt
 crate: pub trait PeopleExt :: fn people(&self, ask: &Ask) -> Result<Value, String>
 crate: pub trait PeopleExt :: fn people_blocked(&self) -> Result<Vec<[u8; 32]>, String>
 crate: pub trait PeopleExt :: fn people_post(&self)
+crate: pub trait PeopleExt :: fn server_agreed(&self, thing: &str) -> Result<(), String>
 crate: pub trait PeopleExt :: fn server_deleted(&self, name: &str) -> Result<(), String>
 crate: pub trait PeopleExt :: fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String>
 crate: pub use commonty_app_device::device::now
@@ -67,6 +68,7 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub stru
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub rotations: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub ways: String
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub agreed: BTreeMap<String, u64>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub joins: BTreeMap<String, u64>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub keys: BTreeMap<String, Theirs>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub links: Vec<Link>

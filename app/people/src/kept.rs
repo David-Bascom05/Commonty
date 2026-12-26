@@ -4,6 +4,7 @@
 //! at once never write over each other. The file also holds what this device
 //! has still to send.
 use commonty_app_device::device::Device;
+use commonty_app_device::privnet::LetIn;
 use commonty_people::link::{Link, LIFE};
 use commonty_people::list::{Record, Send, Settings, State, With, ASK_LIFE, QUIET};
 use commonty_people::servers::{Mine, Shown};
@@ -75,6 +76,10 @@ pub struct Kept {
     pub theirs: BTreeMap<String, Told>,
     /// what this person asked to join, by the id it was shown under, and when
     pub joins: BTreeMap<String, u64>,
+    /// game servers of people who are no friends, that this person said yes to
+    /// being invited to (games.md), as invites name them, and when
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub agreed: BTreeMap<String, u64>,
     /// the published key of each account written to, so that the users Worker
     /// is not asked for it, and told who writes to whom, at every message
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -138,6 +143,10 @@ impl Kept {
         later(&mut self.theirs, &other.theirs);
         for (id, at) in &other.joins {
             let mine = self.joins.entry(id.clone()).or_default();
+            *mine = (*mine).max(*at);
+        }
+        for (thing, at) in &other.agreed {
+            let mine = self.agreed.entry(thing.clone()).or_default();
             *mine = (*mine).max(*at);
         }
         for (k, t) in &other.keys {
@@ -244,6 +253,15 @@ pub fn read(device: &Device) -> Result<Read, String> {
         }
     }
     Ok(Read { mine, all })
+}
+
+/// Whose game servers this person joins: their own, their friends', and those
+/// they said yes to; never one of somebody blocked
+pub(crate) fn let_in(me: Key, all: &Kept, now: u64) -> LetIn {
+    let of = |s: State| all.people.iter().filter(move |(_, r)| r.state_at(now) == s).filter_map(|(k, _)| commonty_accounts::users::hex32(k).ok());
+    let blocked: BTreeSet<Key> = of(State::Blocked).collect();
+    let things = all.agreed.keys().filter(|t| commonty_accounts_guests::thing_owner(t).is_some_and(|o| !blocked.contains(&o)));
+    LetIn { all: false, owners: of(State::Friend).chain([me]).collect(), things: things.cloned().collect() }
 }
 
 pub fn write(device: &Device, mine: &mut Kept, now: u64) -> Result<(), String> {
