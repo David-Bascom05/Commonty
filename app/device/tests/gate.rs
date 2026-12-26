@@ -152,7 +152,7 @@ fn what_each_call_costs() {
     // what waits for the boxes already, of every app
     for a in APPS {
         for i in 0..8 {
-            d.saves(a).save_now(&format!("{a}/waits/{i}"), &text, None).unwrap();
+            d.saves(a).save(&format!("{a}/waits/{i}"), &text, None).unwrap();
         }
     }
     type Call<'a> = (&'a str, usize, usize, Box<dyn Fn(&'static str, usize) + Sync + 'a>);
@@ -160,7 +160,7 @@ fn what_each_call_costs() {
     let new = || n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let calls: Vec<Call> = vec![
         ("directly: a text sealed, written, flushed", TEXT, 9, Box::new(|a, i| put(&format!("{a}{i}")))),
-        ("saves.save_now, a new name", TEXT, 9, Box::new(|a, _| { d.saves(a).save_now(&format!("{a}/new/{}", new()), &text, None).unwrap(); })),
+        ("saves.save, a new name", TEXT, 9, Box::new(|a, _| { d.saves(a).save(&format!("{a}/new/{}", new()), &text, None).unwrap(); })),
         ("save_file, a screen's state", TEXT, 9, Box::new(|_, i| d.save_file("photos/settings", &text[i..]).unwrap())),
         ("directly: a text read, opened", TEXT, 200, Box::new(|_, _| got("small"))),
         ("saves.read", TEXT, 200, Box::new(|a, _| { d.saves(a).read(&format!("{a}/waits/1")).unwrap().unwrap(); })),
@@ -185,7 +185,7 @@ fn what_each_call_costs() {
     }
     let text = TEXT as u64;
     // no save reads what waits, of its own app or another's (64 texts do here)
-    let c = found["saves.save_now, a new name"];
+    let c = found["saves.save, a new name"];
     assert!(c.read < 8 << 10 && c.written < text + (8 << 10) && c.taken <= 6 * text, "{c:?}");
     // its own bytes go to the disk, not the list of all files; the copies are
     // the list's, once in memory
@@ -310,8 +310,20 @@ fn an_app_is_told_what_another_changed_on_this_device() {
     };
     // its own changes: only the other is told
     let saves = d.saves("told-one");
-    let stamp = saves.save_now("told-one/a", b"1", None).unwrap();
-    assert_eq!(told("told-two"), (0, 1));
+    let two = (0, 1);
+    let stamp = saves.save("told-one/a", b"1", None).unwrap();
+    assert_eq!(told("told-two"), two);
+    let (stamp, _) = saves.later("told-one/a", b"12".to_vec(), Some(stamp)).unwrap();
+    assert_eq!(told("told-two"), two);
+    saves.grow("told-one/log-1", b"1".to_vec(), None).unwrap();
+    assert_eq!(told("told-two"), two);
+    saves.update_joined("told-one/list", |_, mine, _| Some(mine.to_vec()), &mut |_| Ok(Some(b"1".to_vec()))).unwrap();
+    assert_eq!(told("told-two"), two);
+    // read, or given to storage: nothing new to tell
+    saves.update_joined("told-one/list", |_, mine, _| Some(mine.to_vec()), &mut |_| Ok(None)).unwrap();
+    d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!TOLD.lock().unwrap().iter().any(|t| t.1.contains("told-one")));
     saves.remove("told-one/a", stamp).unwrap();
     assert_eq!(told("told-two"), (0, 1));
     let one = d.by("told-one");
