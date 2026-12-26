@@ -46,7 +46,7 @@ const STEP = 0.25;       // pictures are asked for at steps of this scale, so a 
 const MOST = 16e6;       // pixels of one page's picture, at most
 // how wide the viewer is for a symbol of each thing, where the PDF can be changed and where it is only read; below
 // which the two lists are under More, and the search is a symbol too
-const ROW = 1200, ROW_READ = 800, LISTS = 800, SMALL = 720;
+const ROW = 1240, ROW_READ = 800, LISTS = 800, SMALL = 720;
 const INCH = 96 / 72;    // a point at 100 %, in the screen's pixels
 const PHONE = /Android/.test(navigator.userAgent);
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -86,7 +86,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const onPage = (keys) => TOOLS.filter((t) => keys.includes(t.key)).map(putOn);
   const fills = { key: "fill", label: "Fill in", icon: "fill", open: openForm, none: true };
   const groups = !arrange ? [] : [
-    { label: "Mark up", icon: "highlight", things: onPage(["highlight", "underline", "strike", "note", "draw", "shape", "stamp"]) },
+    { label: "Mark up", icon: "highlight", things: onPage(["highlight", "underline", "strike", "note", "draw", "shape", "stamp", "picture"]) },
     { label: "Fill and sign", icon: "sign", things: [fills, ...onPage(["text", "sign"])] },
     { label: "Arrange", icon: "grid", things: [
       { label: "Pages", icon: "grid", open: openPages },
@@ -723,6 +723,8 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   const marks = pdfMarks(root, pages, {
     ask,
+    // a picture on a page: one chosen now, or one the file has
+    picture: (m) => m.picture === undefined ? tileUrl(session, m.page, `mark${m.at ?? m.was.at}`) : tileUrl(session, "photo", m.picture),
     onSaved: (id) => {
       session = id;
       // a picture asked of the session before is asked for again

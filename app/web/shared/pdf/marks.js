@@ -2,10 +2,11 @@
 // taken off while the person marks, each step undone. Nothing is written
 // before Save, and Save leaves the person here.
 //
-//   pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer })
+//   pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer })
 //     ->  { load(box, page, size), unload(page), lay(), open(tool, mark), use(tool), tell(comment), holds(), leave(then), close() }
 //
 // - ask(action): the viewer's way to the `pdf` command
+// - picture(mark): the address of the picture a mark is
 // - load, unload: a page comes near and goes; lay: the pages are others now
 // - onSaved(session): the PDF saved is another session, its pages the same
 // - onDone: the person goes back to reading
@@ -15,6 +16,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
+import { choosePicture } from "./add.js";
 import { boxed, nearest } from "./words.js";
 
 // what goes into the PDF, not the app's own colours
@@ -32,8 +34,8 @@ const SIGN = 20;           // a note's sign on the page, in points
 const click = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
 // what the person can put on a page: its place in the viewer's bar is the viewer's
 export const TOOLS = [{ key: "highlight", label: "Highlight", icon: "highlight" }, { key: "underline", label: "Underline", icon: "underline" }, { key: "strike", label: "Strike out", icon: "strike" }, { key: "note", label: "Note", icon: "comment" },
-  { key: "draw", label: "Draw", icon: "pen" }, { key: "shape", label: "Shapes", icon: "rect" }, { key: "stamp", label: "Stamp", icon: "stamp" }, { key: "text", label: "Text", icon: "text" }, { key: "sign", label: "Signature", icon: "sign" }];
-const NAMES = { highlight: "Highlight", underline: "Underline", strike: "Struck out", note: "Note", draw: "Drawing", text: "Text", stamp: "Stamp" };
+  { key: "draw", label: "Draw", icon: "pen" }, { key: "shape", label: "Shapes", icon: "rect" }, { key: "stamp", label: "Stamp", icon: "stamp" }, { key: "picture", label: "Picture", icon: "photos" }, { key: "text", label: "Text", icon: "text" }, { key: "sign", label: "Signature", icon: "sign" }];
+const NAMES = { highlight: "Highlight", underline: "Underline", strike: "Struck out", note: "Note", draw: "Drawing", text: "Text", stamp: "Stamp", picture: "Picture" };
 const STAMPS = ["Approved", "Paid", "Draft", "Confidential", "Void"];
 const PRESSES = [{ key: 14, label: "Small" }, { key: 24, label: "Normal" }, { key: 40, label: "Large" }];
 const today = () => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -47,15 +49,19 @@ const HOW = {
   note: `${click} where the note goes, or a note to change it. Drag to move it.`,
   text: `${click} where the text goes, or a text to change it. Drag to move it.`,
   stamp: `${click} where the stamp goes, or a stamp to change it. Drag to move it.`,
+  picture: `${click} where the picture goes. Drag one to move it, or its corners to change its size.`,
   sign: `${click} where your signature goes. Drag it to move it.`,
 };
 // a line under or through words, in a box of them of height 1: where its middle is, as `marks.rs` has it
 const LINES = { underline: 0.95, strike: 0.6 }, THICK = 0.06;
+const LEAST = 10;          // how narrow or low a picture is made, in points
+// what lies between two corners, and is picked to be moved and to be made larger
+const cornered = (kind) => kind === "shape" || kind === "picture";
 // what is laid over words, a box to a line of them
 const spans = (kind) => kind === "highlight" || kind in LINES;
 const NONE = { gone: [], fresh: [], said: [] };
 
-export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null }) {
+export function pdfMarks(root, pages, { ask, picture, onSaved, onDone, onAnswer = null }) {
   const near = new Map();    // page near the screen -> { layer, size, saved, words }
   // what is to change: marks and answers of the file taken off, marks put on, answers said ({ page, to, text }). A value; undo is the one before
   let now = NONE;
@@ -97,6 +103,12 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
   const strokes = () => tool === "draw" || tool === "shape";
   const holds = () => now.gone.length + now.fresh.length + now.said.length > 0;
   const off = (page, at) => now.gone.some((g) => g.page === page && g.at === at);
+  // a picture as it is shown: the same element however often its page is drawn, so that it does not blink
+  function shownAs(m, imgs) {
+    const src = picture(m);
+    if (!imgs.has(src)) imgs.set(src, el("img", { className: "pdfv-photo", alt: "", draggable: false, src }));
+    return imgs.get(src);
+  }
   // a mark's place in the file, though it was changed since; none: it is not there yet
   const placeOf = (m) => m.at ?? m.was?.at;
   // what is answered to it: what the file has, and what was said now
@@ -113,6 +125,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
   // the lines a drawing or a shape is made of, near enough to know what is on it
   function traced(m) {
     if (m.kind === "draw") return m.lines;
+    if (m.kind === "picture") return [[m.from, m.to]];
     const [[ax, ay], [bx, by]] = [m.from, m.to], long = Math.hypot(bx - ax, by - ay);
     if (m.figure === "rect") return [[[ax, ay], [bx, ay], [bx, by], [ax, by], [ax, ay]]];
     if (m.figure === "ellipse") return [Array.from({ length: 49 }, (_, i) => { const t = i * Math.PI / 24; return [(ax + bx) / 2 + (bx - ax) / 2 * Math.cos(t), (ay + by) / 2 + (by - ay) / 2 * Math.sin(t)]; })];
@@ -189,6 +202,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
       const looked = told?.page === page && told.at === placeOf(m);
       const mark = el("div", { className: `pdfv-mark${says ? " pdfv-says" : ""}${carried(m) ? " pdfv-held" : ""}${looked ? " pdfv-told" : ""}` }, m.kind === "note"
         ? el("i", { className: "pdfv-sign", style: `${place(area(m)[0], p.size)};background:${m.color}` }, icon("comment"))
+        : m.kind === "picture" ? el("i", { className: "pdfv-framed", style: place(area(m)[0], p.size) }, shownAs(m, p.imgs))
         : !spans(m.kind) ? [lines(m, p.size), el("i", { style: place(area(m)[0], p.size) })]
         : m.boxes.map((b) => strip(m.kind, b, p.size, m.color)), of === picked ? ends(m).map(([x, y]) => el("b", { className: "pdfv-end", style: `left:${x / p.size.w * 100}%;top:${y / p.size.h * 100}%` })) : null);
       if (says && !marking) mark.addEventListener("click", () => write(of));
@@ -208,7 +222,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
     if (focused) (p.layer.querySelector('[aria-pressed="true"]') ?? p.layer).focus({ preventScroll: true });
     p.layer.tabIndex = marking ? 0 : -1;
     p.layer.ariaLabel = !marking ? null : tool === "draw" ? `Page ${page + 1}. Drawing takes a mouse, a pen or a finger.`
-      : tool === "shape" ? `Page ${page + 1}. Enter puts a shape there. Arrow keys move the one picked, with Shift its end.`
+      : cornered(tool) ? `Page ${page + 1}. Enter puts a ${tool} there. Arrow keys move the one picked, with Shift its end.`
       : `Page ${page + 1}. Arrow keys go from word to word, with Shift over several. Enter ${spans(tool) ? { highlight: "highlights", underline: "underlines", strike: "strikes out" }[tool] : `puts a ${tool === "sign" ? "signature" : tool} there`}.`;
   }
 
@@ -222,6 +236,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
     name.textContent = TOOLS.find((t) => t.key === tool).label;
     picks.hidden = !picked;
     const kind = picked?.kind ?? kindOf(tool), inks = kind === "highlight" || kind === "note" ? COLORS : INKS;
+    colors.hidden = kind === "picture";
     if (colors.tabs !== inks) colors.tabs = inks;
     if (colors.active !== chosen[kind]) colors.active = chosen[kind];
     figures.hidden = tool !== "shape";
@@ -273,8 +288,8 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
   function area(m) {
     if (m.kind === "note") return [[m.spot[0], m.spot[1], m.spot[0] + SIGN, m.spot[1] + SIGN]];
     if (worded(m)) return [[m.spot[0], m.spot[1], m.spot[0] + m.wide, m.spot[1] + m.tall]];
-    if (m.kind !== "draw" && m.kind !== "shape") return m.boxes;
-    const b = [Infinity, Infinity, -Infinity, -Infinity], by = m.width / 2;
+    if (m.kind !== "draw" && !cornered(m.kind)) return m.boxes;
+    const b = [Infinity, Infinity, -Infinity, -Infinity], by = (m.width ?? 0) / 2;
     for (const [x, y] of traced(m).flat()) { b[0] = Math.min(b[0], x - by); b[1] = Math.min(b[1], y - by); b[2] = Math.max(b[2], x + by); b[3] = Math.max(b[3], y + by); }
     return [b];
   }
@@ -293,7 +308,17 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
   }
 
   // the places a picked shape is held by, the last of them the end the keys move
-  const ends = ({ kind, figure: of, from, to }) => kind !== "shape" ? [] : of === "line" || of === "arrow" ? [from, to] : [from, [to[0], from[1]], [from[0], to[1]], to];
+  const ends = ({ kind, figure: of, from, to }) => !cornered(kind) ? [] : of === "line" || of === "arrow" ? [from, to] : [from, [to[0], from[1]], [from[0], to[1]], to];
+  // a picture with a corner elsewhere, as wide for its height as it was, on the page
+  function larger(m, end, [x, y], { w, h }) {
+    const [ax, ay] = ends(m)[3 - end], right = end & 1, down = end & 2;
+    const ratio = (m.to[0] - m.from[0]) / (m.to[1] - m.from[1]);
+    const most = Math.min(right ? w - ax : ax, (down ? h - ay : ay) * ratio);
+    const least = LEAST * Math.max(1, ratio);
+    const wide = Math.max(Math.min(Math.max(right ? x - ax : ax - x, (down ? y - ay : ay - y) * ratio), most), least), high = wide / ratio;
+    const [l, t] = [right ? ax : ax - wide, down ? ay : ay - high];
+    return { from: [l, t], to: [l + wide, t + high] };
+  }
   // `m` with one of these elsewhere
   function drawnOut(m, end, [x, y]) {
     if (m.figure === "line" || m.figure === "arrow") return end ? { from: m.from, to: [x, y] } : { from: [x, y], to: m.to };
@@ -316,7 +341,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
   }
 
   // what the tool in hand drags about
-  const carried = (m) => tool === "shape" ? m.kind === "shape" : tool === "sign" ? m.kind === "draw" : held(m) && m.kind === tool;
+  const carried = (m) => cornered(tool) ? m.kind === tool : tool === "sign" ? m.kind === "draw" : held(m) && m.kind === tool;
   const held = (m) => m.kind === "note" || worded(m);
   // its words stand on the page itself
   const worded = (m) => m.kind === "text" || m.kind === "stamp";
@@ -456,13 +481,23 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
     const p = popup({ title: "Your signature", className: "small", body: el("div", {}, pad, wide, paints), foot: [clears, button("Cancel", () => p.close()), adds] });
   }
 
+  // a picture with its middle at a place: a dot of it as large as one of the window, but no more than half the page
+  function photo(page, x, y, { picture: which, w: wide, h: high }) {
+    const { w, h } = near.get(page)?.size ?? {};
+    if (!w) return;   // scrolled far away meanwhile
+    const by = Math.max(Math.min(0.75, w / 2 / wide, h / 2 / high), LEAST / Math.min(wide, high));
+    const [l, t] = [[x, wide * by, w], [y, high * by, h]].map(([at, long, most]) => Math.round(Math.max(0, Math.min(at - long / 2, most - long)) * 100) / 100);
+    const m = { page, kind: "picture", picture: which, color: "#000000", from: [l, t], to: [l + wide * by, t + high * by], text: "" };
+    change({ ...now, fresh: [...now.fresh, m] }, m);
+  }
+
   // `m` moved by so much, inside its page
   function shifted(m, dx, dy, { w, h }) {
     const [l, t, r, b] = area(m)[0];
     const inside = (by, from, to, most) => Math.max(-from, Math.min(by, most - to));
     const x = inside(dx, l, r, w), y = inside(dy, t, b, h);
     const on = ([px, py]) => [Math.round((px + x) * 100) / 100, Math.round((py + y) * 100) / 100];
-    if (m.kind === "shape") return { from: on(m.from), to: on(m.to) };
+    if (cornered(m.kind)) return { from: on(m.from), to: on(m.to) };
     return m.kind === "draw" ? { lines: m.lines.map((line) => line.map(on)) } : { spot: on(m.spot) };
   }
 
@@ -470,6 +505,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
   function begin(page, x, y) {
     const { w, h } = near.get(page).size;
     if (tool === "sign") { sign(page, x, y); return; }
+    if (tool === "picture") { choosePicture(ask, (got) => photo(page, x, y, got)); return; }
     if (tool === "stamp") { write({ page, kind: "stamp", spot: [x, y], text: "" }, true); return; }
     if (tool === "text") {
       // the line where the click was
@@ -549,7 +585,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
       const from = at(e);
       // what holds words is dragged elsewhere
       const reach = 8 * size.w / layer.clientWidth;
-      const end = tool === "shape" && picked?.page === page ? ends(picked).findLastIndex(([x, y]) => Math.hypot(x - from[0], y - from[1]) <= reach) : -1;
+      const end = cornered(tool) && picked?.kind === tool && picked.page === page ? ends(picked).findLastIndex(([x, y]) => Math.hypot(x - from[0], y - from[1]) <= reach) : -1;
       const moves = end >= 0 ? picked : on(page).findLast((m) => carried(m) && (m.kind === "shape" ? hits(m, from, 4) : within(m, from)));
       down = { x: e.clientX, y: e.clientY, from, draws: false, moves, end };
       p.cursor = null;
@@ -583,7 +619,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
         [down.lastX, down.lastY] = [e.clientX, e.clientY];
         if (down.end >= 0) {
           const { moves: m, end } = down, across = ends(m)[ends(m).length - 1 - end], to = point([x, y]);
-          p.moved = { of: m, to: drawnOut(m, end, e.shiftKey ? even(m.figure, across, to, size) : to) };
+          p.moved = { of: m, to: m.kind === "picture" ? larger(m, end, to, size) : drawnOut(m, end, e.shiftKey ? even(m.figure, across, to, size) : to) };
         } else p.moved = { of: down.moves, to: shifted(down.moves, x - down.from[0], y - down.from[1], size) };
         draw(page);
         return;
@@ -604,7 +640,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
       const { from, draws, line, scrolls } = down, { moved, making } = p;
       end();
       // both ends in one place, as off the page's edge, are no shape
-      const one = making ?? (moved?.of.kind === "shape" ? moved.to : null);
+      const one = making ?? (moved && cornered(moved.of.kind) ? moved.to : null);
       if (one?.from.every((v, i) => Math.abs(v - one.to[i]) < 0.5)) { draw(page); return; }
       if (making) { shape(making); return; }
       if (one) picked = moved.of;
@@ -619,10 +655,12 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
       const from = tapped;
       tapped = null;
       if (!from || !marking || saving) return;
-      const hit = on(page).findLast((m) => tool === "draw" ? m.kind === "draw" && hits(m, from, 1) : tool === "shape" ? hits(m, from, 4) : carried(m) ? within(m, from) : hits(m, from, 4));
-      if (hit && tool === "shape") { pick(hit); return; }
+      const hit = on(page).findLast((m) => tool === "draw" ? m.kind === "draw" && hits(m, from, 1) : cornered(tool) ? hits(m, from, 4) : carried(m) ? within(m, from) : hits(m, from, 4));
+      if (hit && cornered(tool)) { pick(hit); return; }
+      // beside the one picked: it is let go, and nothing is put there yet
+      if (tool === "picture" && picked) { pick(null); return; }
       if (hit) { if (held(hit)) pick(null); open1(hit); return; }
-      if (held({ kind: tool }) || tool === "sign") { begin(page, ...from); return; }
+      if (held({ kind: tool }) || tool === "sign" || tool === "picture") { begin(page, ...from); return; }
       // a dot, as on an i
       if (tool === "draw") { add([point(from)]); return; }
       if (tool === "shape") { pick(null); return; }
@@ -632,15 +670,16 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
     // the page scrolled under a finger instead
     layer.addEventListener("pointercancel", () => { end(); draw(page); });
     layer.addEventListener("keydown", (e) => {
-      if (!marking || saving || tool !== "shape") return;
+      if (!marking || saving || !cornered(tool)) return;
       const by = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      if (by && picked?.kind === "shape" && picked.page === page) {
+      if (by && picked?.kind === tool && picked.page === page) {
         const [dx, dy] = by.map((v) => v * 5);
-        const next = e.shiftKey ? { to: point([picked.to[0] + dx, picked.to[1] + dy]) } : shifted(picked, dx, dy, size);
+        const next = e.shiftKey && tool === "picture" ? larger(picked, 3, [picked.to[0] + dx + dy, -Infinity], size) : e.shiftKey ? { to: point([picked.to[0] + dx, picked.to[1] + dy]) } : shifted(picked, dx, dy, size);
         if (!next.to.every((v, i) => v === (next.from ?? picked.from)[i])) alter(picked, next);
       } else if (e.key === "Enter" && e.target === layer) {
         const [x, y] = [size.w / 2, Math.min(size.h, Math.max(0, seen()))];
-        shape(shaped(point([x - 50, y - 25]), point([x + 50, y + 25])));
+        if (tool === "picture") begin(page, x, y);
+        else shape(shaped(point([x - 50, y - 25]), point([x + 50, y + 25])));
       } else return;
       e.preventDefault();
       e.stopPropagation();
@@ -651,7 +690,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
       return ((Math.max(r.top, v.top) + Math.min(r.bottom, v.bottom)) / 2 - r.top) / r.height * size.h;
     };
     layer.addEventListener("keydown", (e) => {
-      if (!marking || e.target !== layer || strokes()) return;
+      if (!marking || e.target !== layer || strokes() || tool === "picture") return;
       if (e.key === "Enter" && (held({ kind: tool }) || tool === "sign")) {
         const [x, y] = p.over?.[0] ?? [SIGN, SIGN];
         e.preventDefault();
@@ -688,7 +727,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
   function load(box, page, size) {
     if (near.has(page)) return;
     const layer = el("div", { className: "pdfv-marks", role: "group" });
-    const p = { layer, size, saved: [], words: null, read: null, over: null, cursor: null };
+    const p = { layer, size, saved: [], words: null, read: null, over: null, cursor: null, imgs: new Map() };
     near.set(page, p);
     box.append(layer);
     hand(page, p);
@@ -757,6 +796,9 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone, onAnswer = null })
       onSaved(session);
       // the marks as the file has them now, all at once: nothing blinks
       const fresh = await Promise.all([...near.keys()].map(async (page) => [page, await read(page).catch(() => null)])); // the same: the session is gone
+      // pictures too have other addresses now
+      await Promise.all(fresh.flatMap(([page, marks]) => (marks ?? []).filter((m) => m.kind === "picture" && near.has(page))
+        .map((m) => shownAs(m, near.get(page).imgs).decode().catch(() => {})))); // one that cannot be shown is not waited for
       if (closed) return;
       for (const [page, marks] of fresh) if (marks && near.has(page)) near.get(page).saved = marks;
       now = NONE;

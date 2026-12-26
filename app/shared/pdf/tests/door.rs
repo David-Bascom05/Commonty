@@ -338,6 +338,29 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     let lay = |text: &str| s.handle(&json!({ "session": id, "do": "lay", "page": 0, "text": text, "size": 12, "x": 10 }));
     assert_eq!(lay("Paid\n850").unwrap()["rows"][1], json!(["850", 20.016]));
     assert!(lay("да").unwrap_err().contains('д'));
+    // a picture chosen, put on the page, saved, and shown from the file
+    let mut dots = commonty_pdf::raster::Bitmap::new(30, 20, 1000).unwrap();
+    dots.data.chunks_exact_mut(4).for_each(|d| d[1] = 0);
+    let held = v.hold(&dots.to_png().unwrap(), &Cancel::new()).unwrap();
+    assert_eq!(held, json!({ "picture": 0, "w": 30, "h": 20 }));
+    assert!(v.hold(b"GIF89a", &Cancel::new()).unwrap_err().to_string().contains("Only JPEG and PNG"));
+    let shown = v.picture(Which::Photo(0), &Cancel::new()).unwrap();
+    assert!(shown.starts_with(b"\x89PNG") && v.picture(Which::Photo(1), &Cancel::new()).is_err());
+    let pictured = json!({ "page": 0, "kind": "picture", "color": "#000000", "text": "", "picture": 0, "from": [10.0, 20.0], "to": [40.0, 40.0] });
+    let with = put(json!({ "gone": [], "new": [pictured] })).unwrap();
+    let got = with.marks(0).unwrap();
+    assert_eq!((&got[0]["kind"], &got[0]["from"], &got[0]["to"]), (&json!("picture"), &pictured["from"], &pictured["to"]));
+    assert!(with.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&with) != bare);
+    assert!(with.picture(Which::Mark(0, 0), &Cancel::new()).unwrap() == shown);
+    assert!(with.picture(Which::Mark(0, 1), &Cancel::new()).is_err() && with.picture(Which::Mark(9, 0), &Cancel::new()).is_err());
+    let elsewhere = json!({ "page": 0, "kind": "picture", "color": "#000000", "text": "", "was": 0, "from": [20.0, 20.0], "to": [80.0, 60.0] });
+    let moved = with.changed(&json!({ "marks": { "gone": [], "new": [elsewhere] } }), &Default::default(), &Cancel::new()).unwrap();
+    assert_eq!(moved.marks(0).unwrap()[0]["to"], json!([80.0, 60.0]));
+    for (k, bad) in [("picture", json!(1)), ("picture", json!("0")), ("picture", json!(null)), ("from", json!([1])), ("to", json!(null))] {
+        let mut m = pictured.clone();
+        m[k] = bad;
+        assert!(put(json!({ "gone": [], "new": [m] })).is_err(), "{k}");
+    }
     let mut nowhere = note.clone();
     nowhere["spot"] = json!([10]);
     assert!(put(json!({ "gone": [], "new": [nowhere] })).is_err());
@@ -377,8 +400,9 @@ fn pages_that_are_not_the_files_are_refused() {
 fn the_first_page_is_begun_as_the_file_is_opened_and_given_once() {
     assert_eq!(asked("/3/begun"), Some((3, Which::Begun)));
     assert_eq!(asked("/3/0/1.5"), Some((3, Which::Page(0, 1.5))));
+    assert_eq!((asked("/3/2/mark5"), asked("/3/photo/1")), (Some((3, Which::Mark(2, 5))), Some((3, Which::Photo(1)))));
     assert_eq!(asked("/3/0/1.5/whole"), Some((3, Which::Whole(0, 1.5))));
-    for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x", "/3/0/whole", "/3/0/1/2", "/3/0/1/whole/whole"] {
+    for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x", "/3/0/whole", "/3/0/1/2", "/3/0/1/whole/whole", "/3/0/mark", "/3/0/mark-1", "/3/photo/x", "/3/photo"] {
         assert_eq!(asked(bad), None, "{bad}");
     }
     let s = Sessions::new();

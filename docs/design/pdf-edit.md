@@ -96,7 +96,14 @@ with who made it, its comment and the answers to it.
   Helvetica, made bold by a line around the letters. The first line is large, and under it the day it was put
   there, if the person wants. Its size is read back from its height. The words put last are offered for the next
   place while the PDF is open. Other programs' stamps stay in the picture, and cannot be changed yet.
-- A text or a stamp on a page turned after it was put there stays in the picture as it lies, and cannot be
+- A picture is a `Stamp` annotation too, named `CommontyPicture`, whose look paints it (`photo.rs`). A JPEG goes in as
+  it is but for what its camera wrote beside it, such as where it was taken, and is turned as it was held; a PNG is
+  packed again, with what is clear in it. It is one of the person's files, or one they pick in the system's dialog: at most
+  50 MB, and 100 pictures or 200 MB in one save. Moved or made larger, it keeps its shape, and nothing of it is written
+  again. Taken off, it goes from the file as words do. The window asks for it by its place (`/<session>/<page>/mark<n>`), and
+  before the save as one held for the open PDF (`/<session>/photo/<n>`). A look that is not as ours is written stays in the
+  page's picture. JPEGs in the colours of ink, HEIC and WebP are refused.
+- A text, a stamp or a picture on a page turned after it was put there stays in the picture as it lies, and cannot be
   changed until the page is turned back.
 - A signature is a drawing too, of several lines, drawn large in a popup and put on as wide as was chosen, its foot
   where the person clicked. The last one is kept for the next place while the PDF is open, and nowhere after. The

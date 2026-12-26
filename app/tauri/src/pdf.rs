@@ -57,6 +57,16 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "extract" {
         return extract(device, action);
     }
+    if action["do"] == "pictures" {
+        return own_files(device, action, &PICTURES);
+    }
+    if action["do"] == "picture" {
+        let name = action["name"].as_str().ok_or("no such file")?;
+        if !own_files(device, action, &PICTURES)?.as_array().is_some_and(|all| all.iter().any(|n| n == name)) {
+            return Err("no such file".into());
+        }
+        return picture(device, action, &device.get_file(name)?);
+    }
     sessions(device, |s| s.handle(action))?
 }
 
@@ -154,9 +164,27 @@ fn guests(device: &Device, action: &Value) -> Result<Guests, String> {
 
 /// The person's own PDFs, whose pages can be put into one of them
 fn addable(device: &Device, action: &Value) -> Result<Value, String> {
+    own_files(device, action, &["pdf"])
+}
+
+/// The endings of the pictures that can be put on a page
+pub const PICTURES: [&str; 3] = ["jpg", "jpeg", "png"];
+
+/// A picture for a page of an open PDF of the person's own, held until it is saved
+pub fn picture(device: &Device, action: &Value, file: &[u8]) -> Result<Value, String> {
+    own(device, action)?.1.hold(file, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())
+}
+
+/// Whether a picture can be put into it, asked before the person picks one
+pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String> {
+    own(device, action).map(drop)
+}
+
+// the person's own files with one of these endings
+fn own_files(device: &Device, action: &Value, endings: &[&str]) -> Result<Value, String> {
     own(device, action)?;
     let mut names: Vec<String> = device.things()?.into_iter().filter(|t| t.namespace.is_none() && !t.name.starts_with(".commonty/")).map(|t| t.name).collect();
-    names.retain(|n| n.char_indices().rev().nth(3).is_some_and(|(i, _)| n[i..].eq_ignore_ascii_case(".pdf")));
+    names.retain(|n| n.rsplit_once('.').is_some_and(|(_, end)| endings.iter().any(|e| end.eq_ignore_ascii_case(e))));
     Ok(json!(names))
 }
 
@@ -457,6 +485,39 @@ mod tests {
         let d = commonty_pdf::Document::open(f.to_vec(), commonty_pdf::Limits::default(), &commonty_pdf::Cancel::new()).unwrap();
         let c = commonty_pdf::Cancel::new();
         d.pages(&c).unwrap().iter().any(|p| d.page_text(p, &c).unwrap().plain().contains(what)) || f.windows(what.len()).any(|w| w == what.as_bytes())
+    }
+
+    #[test]
+    fn a_picture_of_the_persons_own_goes_onto_a_page_and_nothing_else_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let png = commonty_pdf::raster::Bitmap::new(30, 20, 1000).unwrap().to_png().unwrap();
+        d.save_file("Holiday/Beach.PNG", &png).unwrap();
+        d.save_file("torn.jpg", b"no picture").unwrap();
+        d.save_file("notes.txt", b"words").unwrap();
+        let id = json!(open_file(&d, N.into()).unwrap());
+        let ask = |a: Value| { let mut a = a; a["session"] = id.clone(); handle(&d, &a) };
+        let names = ask(json!({ "do": "pictures" })).unwrap();
+        let mut names: Vec<&str> = names.as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        names.sort();
+        assert_eq!(names, ["Holiday/Beach.PNG", "torn.jpg"]);
+        for name in ["notes.txt", N, "gone.png", "../Holiday/Beach.PNG"] {
+            assert!(ask(json!({ "do": "picture", "name": name })).is_err(), "{name}");
+        }
+        assert!(ask(json!({ "do": "picture", "name": "torn.jpg" })).unwrap_err().contains("Only JPEG and PNG"));
+        assert_eq!(ask(json!({ "do": "picture", "name": "Holiday/Beach.PNG" })).unwrap(), json!({ "picture": 0, "w": 30, "h": 20 }));
+        let mark = json!({ "page": 0, "kind": "picture", "color": "#000000", "text": "", "picture": 0, "from": [10, 20], "to": [70, 60] });
+        let new = ask(json!({ "do": "save", "marks": { "gone": [], "new": [mark] } })).unwrap();
+        assert_eq!(handle(&d, &json!({ "do": "marks", "session": new["session"], "page": 0 })).unwrap()["marks"][0]["kind"], "picture");
+        assert!(d.get_file(N).unwrap().starts_with(&file) && d.get_file("Holiday/Beach.PNG").unwrap() == png);
+        // a mail's PDF takes none, nor does one that is closed
+        let mail = open_attached(&d, "lease.pdf".into(), file).unwrap();
+        for session in [json!(mail), id.clone(), json!(null)] {
+            for a in [json!({ "do": "pictures", "session": session }), json!({ "do": "picture", "name": "Holiday/Beach.PNG", "session": session })] {
+                assert!(handle(&d, &a).is_err(), "{a}");
+            }
+            assert!(takes_pictures(&d, &json!({ "session": session })).is_err());
+        }
     }
 
     #[test]

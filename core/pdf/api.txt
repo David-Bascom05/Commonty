@@ -19,6 +19,7 @@ crate: pub mod links
 crate: pub mod object
 crate: pub mod page
 crate: pub mod parse
+crate: pub mod photo
 crate: pub mod raster
 crate: pub mod render
 crate: pub mod text
@@ -412,6 +413,15 @@ crate::parse: pub fn rfind(data: &[u8], to: usize, needle: &[u8]) -> Option<usiz
 crate::parse: pub struct Parser<'a>
 crate::parse: pub struct Parser<'a> :: pub lex: Lexer<'a>
 crate::parse: pub struct Parser<'a> :: pub warnings: Vec<(usize, &'static str)>
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub alpha: Option<Vec<u8>>
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub colors: usize
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub data: Vec<u8>
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub height: usize
+crate::photo: #[derive(Clone, Debug, PartialEq)] pub struct Raw :: pub width: usize
+crate::photo: pub fn packed(data: &[u8], width: usize, height: usize, colors: usize) -> Result<Vec<u8>>
+crate::photo: pub fn raw(file: &[u8], most: u64) -> Option<Raw>
+crate::photo: pub fn small(raw: &Raw, most: usize, cancel: &Cancel) -> Result<Picture>
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap :: Butt
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap :: Round

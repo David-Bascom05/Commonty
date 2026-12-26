@@ -15,12 +15,16 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
+pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// The most pictures one open PDF is given before it is saved, and how many bytes they are together
+const MOST_PHOTOS: usize = 100;
+const PHOTOS_WEIGH: usize = 200 << 20;
 /// How many PDFs one window keeps open at once
 pub const MAX_OPEN: usize = 8;
 
@@ -120,15 +124,25 @@ pub enum Which {
     Page(usize, f64),
     /// the same with its marks, for paper and wherever the window draws none
     Whole(usize, f64),
+    /// a picture put on that page, by its place among the page's annotations
+    Mark(usize, usize),
+    /// a picture chosen and not saved yet (`Viewer::hold`)
+    Photo(usize),
 }
 
 /// What an address of the shell's `pdf:` scheme asks for: "/<session>/<page>/<scale>", the same and
-/// "/whole", or "/<session>/begun"
+/// "/whole", "/<session>/<page>/mark<place>", "/<session>/photo/<which>", or "/<session>/begun"
 pub fn asked(path: &str) -> Option<(u64, Which)> {
     let (id, which) = path.trim_start_matches('/').split_once('/')?;
     let which = if which == "begun" { Which::Begun } else {
         let (page, scale) = which.split_once('/')?;
+        if page == "photo" {
+            return Some((id.parse().ok()?, Which::Photo(scale.parse().ok()?)));
+        }
         let page = page.parse().ok()?;
+        if let Some(at) = scale.strip_prefix("mark") {
+            return Some((id.parse().ok()?, Which::Mark(page, at.parse().ok()?)));
+        }
         match scale.strip_suffix("/whole") {
             Some(scale) => Which::Whole(page, scale.parse().ok()?),
             None => Which::Page(page, scale.parse().ok()?),
@@ -158,6 +172,8 @@ pub struct Viewer {
     places: OnceLock<Places>,
     // the first page's picture, begun as the file was opened
     begun: Mutex<Option<Receiver<Picture>>>,
+    // the pictures chosen for it, which a save puts in
+    photos: Mutex<Vec<Arc<Photo>>>,
 }
 
 /// One line of a page's text, where it is on the page as shown (points from the top left)
@@ -206,7 +222,7 @@ impl Viewer {
             pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height } }).collect(),
             warnings: doc.warnings().len(),
         };
-        Ok(Viewer { doc, pages, info, places: OnceLock::new(), begun: Mutex::new(None) })
+        Ok(Viewer { doc, pages, info, places: OnceLock::new(), begun: Mutex::new(None), photos: Mutex::default() })
     }
 
     /// The lines of page `n` (counted from 0), as the window lays them over the picture of the page
@@ -258,7 +274,33 @@ impl Viewer {
             Which::Begun => self.begun(),
             Which::Page(n, scale) => self.tile(n, scale, stop),
             Which::Whole(n, scale) => self.drawn(n, scale, self.doc.limits().page_ms, true, stop),
+            Which::Mark(n, at) => self.within(self.doc.limits().page_ms, stop, |work| {
+                let page = self.pages.get(n).ok_or(Refused::OtherFile)?;
+                Ok(pictured(&self.doc, page, at, work)?)
+            }),
+            Which::Photo(at) => self.photos().get(at).map(|p| p.seen().to_vec()).ok_or(Failure::Fixed("no such picture")),
         }
+    }
+
+    fn photos(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Photo>>> {
+        self.photos.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A picture file for a page of this PDF, kept until this is closed or saved: which one it is, for a mark of the
+    /// kind "picture", and its size in dots
+    pub fn hold(&self, file: &[u8], cancel: &Cancel) -> Result<Value, Failure> {
+        let read = std::panic::AssertUnwindSafe(|| Photo::read(file, cancel));
+        let photo = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::Cannot(why) => Failure::Fixed(why),
+            e => e.into(),
+        })?;
+        let mut all = self.photos();
+        if all.len() >= MOST_PHOTOS || all.iter().map(|p| p.weight()).sum::<usize>() + photo.weight() > PHOTOS_WEIGH {
+            return Err(Failure::Fixed("Save first: no more pictures fit into one save."));
+        }
+        let (w, h) = photo.size();
+        all.push(Arc::new(photo));
+        Ok(json!({ "picture": all.len() - 1, "w": w, "h": h }))
     }
 
     /// The picture `begin` began, once: waited for if it is still being drawn
@@ -285,6 +327,15 @@ impl Viewer {
         let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
         // asked for no more than the library will draw: a few times the page's own size
         let scale = if scale.is_finite() { scale.clamp(0.05, 8.0) } else { 1.0 };
+        self.within(ms, stop, |work| {
+            // the marks the window draws over it are not in the picture too
+            let bare = (!whole).then(|| unmarked(&self.doc, page));
+            Ok(self.doc.render_page(bare.as_ref().unwrap_or(page), scale, work).and_then(|b| b.to_png()).map_err(Refused::Pdf)?)
+        })
+    }
+
+    // what `draw` makes, stopped after `ms`, or when `stop` is
+    fn within(&self, ms: u64, stop: &Cancel, draw: impl FnOnce(&Cancel) -> Picture) -> Picture {
         let work = Cancel::new();
         let (done, rx) = std::sync::mpsc::channel::<()>();
         let timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -311,18 +362,14 @@ impl Viewer {
                 }
             })
         };
-        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // the marks the window draws over it are not in the picture too
-            let bare = (!whole).then(|| unmarked(&self.doc, page));
-            self.doc.render_page(bare.as_ref().unwrap_or(page), scale, &work).and_then(|b| b.to_png())
-        }));
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(&work)));
         let _ = done.send(());
         let _ = dog.join();
         match out {
             Err(_) => Err(Failure::Crashed),
             Ok(Ok(png)) => Ok(png),
-            Ok(Err(Error::Cancelled)) => Err(if timed_out.load(std::sync::atomic::Ordering::Relaxed) { Failure::TooSlow } else { Failure::Stopped }),
-            Ok(Err(e)) => Err(Failure::Unreadable(e.to_string())),
+            Ok(Err(Failure::Stopped)) => Err(if timed_out.load(std::sync::atomic::Ordering::Relaxed) { Failure::TooSlow } else { Failure::Stopped }),
+            Ok(Err(e)) => Err(e),
         }
     }
 
@@ -427,7 +474,7 @@ impl Viewer {
             }
             return self.arranged(placed(&action["pages"]).ok_or(Refused::OtherFile)?, cancel);
         }
-        let changes = marked(&action["marks"]).ok_or(Refused::OtherFile)?;
+        let changes = marked(&action["marks"], &self.photos()).ok_or(Refused::OtherFile)?;
         let make = std::panic::AssertUnwindSafe(|| mark(&self.doc, &changes, cancel));
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
@@ -495,6 +542,7 @@ impl Viewer {
                         out.extend(laid);
                     }
                 }
+                Shape::Picture { from, to, .. } => (out["kind"], out["from"], out["to"]) = (json!("picture"), json!(from), json!(to)),
                 Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
                 Shape::Line { boxes, through } => (out["kind"], out["boxes"]) = (json!(if *through { "strike" } else { "underline" }), json!(boxes)),
                 Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
@@ -859,7 +907,7 @@ const FIGURES: [(&str, Figure); 4] = [("line", Figure::Line), ("arrow", Figure::
 /// a highlight, an underline and a strike (a line through) with their `boxes`, a note with its `spot`, a
 /// drawing with its `lines` and `width`, a shape with its `figure`, the places it goes `from` and `to` and its `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed.
 /// `"answers": [[page, at, text]]` are said to the marks at those places; an answer goes by `gone`
-pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
+pub fn marked(marks: &Value, photos: &[Arc<Photo>]) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
     let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
     let new = marks["new"].as_array()?.iter().map(|m| {
@@ -883,6 +931,12 @@ pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
                 wide: m["wide"].as_f64()?,
             },
             "stamp" => Shape::Stamp { at: [m["spot"][0].as_f64()?, m["spot"][1].as_f64()?], size: m["size"].as_f64()? },
+            "picture" => Shape::Picture {
+                from: serde_json::from_value(m["from"].clone()).ok()?,
+                to: serde_json::from_value(m["to"].clone()).ok()?,
+                // none: the one the file has, elsewhere
+                photo: if m["picture"].is_null() { None } else { Some(photos.get(int(&m["picture"])?)?.clone()) },
+            },
             "note" => Shape::Note([m["spot"][0].as_f64()?, m["spot"][1].as_f64()?]),
             _ => return None,
         };

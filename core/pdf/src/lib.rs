@@ -47,6 +47,7 @@ mod mq;
 pub mod object;
 pub mod page;
 pub mod parse;
+pub mod photo;
 pub mod raster;
 pub mod render;
 pub mod text;

@@ -4,11 +4,13 @@
 use crate::append::{append, check, may_append, Clean, MOST_NUMBER};
 use crate::arrange::{dict_of, whole_tree, Placed};
 use crate::lines::{code, lines, width, PAD, PITCH, RISE};
+use crate::photo::{is_ours, sized, Photo};
 use crate::rewrite::{may_delete, rewrite};
 use crate::Refused;
 use commonty_pdf::layers::Layers;
 use commonty_pdf::{text_string, Cancel, Dict, Document, Name, ObjId, Object, Page, PageText, PdfString, Stream, StreamData};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 
 /// The most marks one save takes and one page is read for, and the most boxes in one
 pub const MOST: usize = 10_000;
@@ -84,6 +86,9 @@ pub enum Shape {
     Text { at: [f64; 2], size: f64, wide: f64 },
     /// the mark's words in a frame: its left and top, and how large the letters of the first line are
     Stamp { at: [f64; 2], size: f64 },
+    /// a picture, its left top and its right bottom. One the file has comes without its `photo` (`pictured` shows it),
+    /// and keeps it where `Change::To` has none
+    Picture { from: [f64; 2], to: [f64; 2], photo: Option<Arc<Photo>> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +110,9 @@ const LEAN: (f64, f64) = (0.88, 0.475);
 const WIDTHS: std::ops::RangeInclusive<f64> = 0.1..=100.0;
 // the name our stamps go by, among those of other programs, which are left to the page's picture
 const STAMP: &str = "CommontyWords";
+const PICTURE: &str = "CommontyPicture";
+// how small a picture's side may be
+const LEAST: f64 = 4.0;
 const STAMP_LINES: usize = 3;
 const STAMP_LETTERS: usize = 60;
 /// Of a stamp, for letters of size 1: the frame's line, and what makes the letters bold
@@ -313,6 +321,11 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
     };
     if kind.as_name()? == "Stamp" {
         let words = text(doc, d, "Contents");
+        if doc.dict_get(d, "Name")?.as_name()? == PICTURE {
+            let dressed = DRESS.iter().any(|k| d.contains_key(&key(k))) || d.contains_key(&key("CA"));
+            let [l, t, r, b] = rect().filter(|_| upright() && !dressed && is_ours(doc, d))?.map(|v| (v * 100.0).round() / 100.0);
+            return Some(Mark { color: [0; 3], shape: Shape::Picture { from: [l, t], to: [r, b], photo: None }, text: words });
+        }
         if doc.dict_get(d, "Name")?.as_name()?.as_str()? != STAMP || !upright() || DRESS.iter().any(|k| *k != "C" && d.contains_key(&key(k))) {
             return None;
         }
@@ -509,7 +522,8 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
         if changes.iter().any(|c| matches!(c, Change::Answer(at, _) if gone.contains(at))) {
             return Err(Refused::OtherFile);
         }
-        words_went |= gone.iter().any(|g| !text(doc, &all[*g].1, "Contents").is_empty());
+        // so does a picture
+        words_went |= gone.iter().any(|g| !text(doc, &all[*g].1, "Contents").is_empty() || there.get(g).is_some_and(|f| matches!(f.mark.shape, Shape::Picture { .. })));
         let mut new = vec![];
         for c in &changes {
             let (was, m) = match c {
@@ -520,7 +534,16 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
             if m.text.chars().count() > MOST_TEXT {
                 return Err(Refused::TooMuch);
             }
-            let (made, look) = written(m, page)?;
+            let was_picture = was.is_some_and(|at| matches!(there[&at].mark.shape, Shape::Picture { .. }));
+            let (made, look) = if let Shape::Picture { from, to, photo } = &m.shape {
+                if photo.is_none() && !was_picture {
+                    return Err(Refused::OtherFile);
+                }
+                pictured_on(*from, *to, photo.as_deref(), page, &mut out)?
+            } else {
+                let (made, look) = written(m, page)?;
+                (made, Some(look))
+            };
             let mut d = was.and_then(|at| doc.resolve(&list[at]).as_dict().cloned()).unwrap_or_default();
             // its strength was made part of its colour
             d.remove(&key("CA"));
@@ -541,7 +564,10 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
                 }
             }
             d.extend(made);
-            d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look))?)])));
+            // a picture moved or made larger keeps the look it has
+            if let Some(look) = look {
+                d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look))?)])));
+            }
             match was.map(|at| (at, list[at].as_ref())) {
                 Some((_, Some(r))) if !clean.is(r.num) => return Err(Refused::Damaged("an object to change was not read whole")),
                 Some((_, Some(r))) => { out.changed.insert(r.num, Object::Dict(d)); }
@@ -640,6 +666,8 @@ fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
         Shape::Figure { figure, from, to, width } => figure_on(m.color, *figure, *from, *to, *width, page),
         Shape::Text { at, size, wide } => text_box(m, *at, *size, *wide, page),
         Shape::Stamp { at, size } => stamp(m, *at, *size, page),
+        // `mark` has the objects it goes into
+        Shape::Picture { .. } => Err(Refused::OtherFile),
     }
 }
 
@@ -775,6 +803,29 @@ fn stamp(m: &Mark, [x, y]: [f64; 2], size: f64, page: &Page) -> Result<(Dict, St
     let mut d = annotation("Stamp", &rect, [r, g, b], page);
     d.insert(key("Name"), name(STAMP));
     Ok((d, form(look, &[0.0, 0.0, laid.wide, laid.tall], more)))
+}
+
+fn pictured_on([l, t]: [f64; 2], [r, b]: [f64; 2], photo: Option<&Photo>, page: &Page, out: &mut Out) -> Result<(Dict, Option<Stream>), Refused> {
+    let (w, h) = page.size();
+    if [l, t, r, b].iter().any(|v| !v.is_finite()) || r - l > 1e6 || b - t > 1e6 {
+        return Err(Refused::TooMuch);
+    }
+    if r - l < LEAST || b - t < LEAST || l >= w || t >= h || r <= 0.0 || b <= 0.0 {
+        return Err(Refused::OffPage);
+    }
+    let mut d = annotation("Stamp", &bounds(from_view(page, l, t), from_view(page, r, b)), [0.0; 3], page);
+    d.remove(&key("C"));
+    d.insert(key("Name"), name(PICTURE));
+    let Some(photo) = photo else { return Ok((d, None)) };
+    let (mut picture, through) = photo.objects();
+    if let Some(through) = through {
+        picture.dict.insert(key("SMask"), out.add(Object::Stream(through))?);
+    }
+    let im = Dict::from([(key("Im"), out.add(Object::Stream(picture))?)]);
+    let all = Dict::from([(key("XObject"), Object::Dict(im))]);
+    let (box_, wide, high) = sized(r - l, b - t);
+    let more = Dict::from([(key("BBox"), box_), (key("Resources"), Object::Dict(all)), (key("Matrix"), reals(&UPRIGHT[page.rotate.rem_euclid(360) as usize / 90]))]);
+    Ok((d, Some(form(photo.look(wide, high), &[0.0; 4], more))))
 }
 
 fn drawing(color: [u8; 3], lines: &[Vec<[f64; 2]>], width: f64, page: &Page) -> Result<(Dict, Stream), Refused> {

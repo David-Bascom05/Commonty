@@ -1,6 +1,6 @@
 ---
 title: Mark and change a PDF
-description: Highlight, underline, write notes and text, draw, add arrows and shapes, put PDFs together, split one, and move, turn or delete pages.
+description: Highlight, underline, write notes and text, draw, add arrows, shapes and pictures, put PDFs together, split one, and move, turn or delete pages.
 ---
 
 You can mark a PDF in Files and change its pages. What you save is in the PDF itself, so other programs show it too, and anyone you send it to can read it.
@@ -22,11 +22,12 @@ Commonty does not keep the password. It asks again each time you open the PDF. A
    - **Shapes**: pick **Arrow**, **Line**, **Rectangle** or **Ellipse** and drag from one end to the other. With Shift a line stays straight, and a shape is as high as it is wide.
    - **Text**: click where it goes and write. Choose its size and colour.
    - **Stamp**: click where it goes. Pick **Approved**, **Paid**, **Draft**, **Confidential** or **Void**, or write your own words. The day can stand under them.
+   - **Picture**: click where it goes, and choose **Add** beside one of your pictures, or **From this device**. JPEG and PNG pictures of up to 50 MB can be added. Where and when a photo was taken is left out.
    - **Signature**: click where it goes and draw it.
 3. Choose **Save**. You stay in the marks, and can choose another symbol.
 4. Choose **Done**, or the pressed symbol again, to go back to reading.
 
-To change a mark, click it. A highlight, an underline, a drawn line or a shape then has **Comment**, **Delete** and the colours. Drag a shape to move it, or one of its round handles to change its size. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
+To change a mark, click it. A highlight, an underline, a drawn line or a shape then has **Comment**, **Delete** and the colours, and a picture the first two. Drag a shape or a picture to move it, or one of its round handles to change its size. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
 
 **Undo** takes back one step at a time. **Cancel** leaves without saving.
 
@@ -102,6 +103,7 @@ Both use the PDF as you last saved it. You can print up to 50 pages at a time. A
 - A page you deleted. Its text, pictures, notes, form fields and bookmarks are no longer in the PDF. What other pages also use stays, such as a logo. So do attached files and the title.
 - The words you changed with Edit text. They are no longer in the PDF, but for a title, a bookmark or a hidden description that says them too. To be sure that something is gone, use Redact.
 - A note, a text or a stamp you deleted or changed. Its words are no longer in the PDF. In a signed PDF they are, out of sight, as taking them out would break the signature. The same goes for the few PDFs that cannot be written anew.
+- A picture you deleted. The same holds for it.
 - A highlight, an underline or a line you deleted. It no longer shows, but its place stays in the file.
 
 Commonty keeps the PDF as it was before the save as an earlier version, with everything in it. Files does not show earlier versions yet.
