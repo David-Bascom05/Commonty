@@ -166,8 +166,9 @@ Sub-issues          under their parent, progress, typed   -
                     one after another, pasted one a line,
                     an issue made one
 Quick filters       by symbols, typed, find in the list   -
-Saved views         own or the team's, favourites         renaming one; saying that one is
-                                                          changed, to save it or put it back
+Saved views         own or the team's, favourites,        -
+                    renamed, saved or put back when
+                    shown otherwise
 Cycles              made by themselves, carried over,     what a cycle's page says of how the
                     dates, progress in the list of them   cycle goes
 Triage              accept, decline, duplicate, snooze    by digit keys
@@ -397,6 +398,9 @@ links         Git links, page links, attachments (Integrations)
 - A right click on an issue, and the last symbol of its page, hold what else can
   be done to it: a copy of it opens New issue filled in as it is, its text too,
   with a closed one's status left to choose.
+- A saved view shown otherwise than it is saved says so in its bar, with a
+  symbol to save it so and one to put it back; its last symbol renames, shares
+  or deletes it.
 - Sub-issues are typed under their parent: Enter makes one and begins the next,
   pasted lines make one each, and a symbol beside it opens New issue for one
   that needs more than a title.

@@ -66,12 +66,14 @@ function placeKey(p = place) {
   return [p.kind, p.team ?? "", p.scope ?? "", p.view ?? "", p.project ?? "", p.tab ?? "", p.id ?? "", p.by ?? "", p.cycle ?? ""].join("|");
 }
 
+// a view as it is saved
+const shapeOf = (v) => ({ layout: v.layout || "list", group: v.group || "status", lanes: v.swimlane || "", order: v.order || "manual", filter: v.filter || "", hide: [...(v.hide ?? [])] });
 function shape(p = place) {
   const k = placeKey(p);
   if (!shapes.has(k)) {
     const v = p.view && home?.teams.find((t) => t.id === p.team)?.views.find((x) => x.id === p.view);
     shapes.set(k, v
-      ? { layout: v.layout || "list", group: v.group || "status", lanes: v.swimlane || "", order: v.order || "manual", filter: v.filter || "", hide: v.hide ?? [] }
+      ? shapeOf(v)
       : { layout: p.scope === "cycle" ? "board" : "list", group: p.scope === "deleted" ? "none" : "status", lanes: "", order: p.scope === "deleted" ? "updated" : "manual", filter: "", hide: [] });
   }
   return shapes.get(k);
@@ -661,8 +663,36 @@ function toolbar(s, triage) {
   }
   bar.append(displayFor(s));
   const v = viewNow();
-  if (v) bar.append(starButton("view", v.id, place.team, v.name));
+  if (v) {
+    // shown otherwise than it is saved: a press saves it so, or puts it back
+    const was = shapeOf(v), sorted = (h) => [...h].sort().join();
+    if (Object.keys(was).some((k) => (k === "hide" ? sorted(was[k]) !== sorted(s[k]) : was[k] !== s[k]))) {
+      bar.append(el("span", { className: "pj-view-changed", role: "group", ariaLabel: "This view is changed" },
+        el("c-iconbutton", { className: "pj-view-save", icon: "check", label: "Save the view as it is now", size: "small", onclick: () => sendView(s, v.name, v.mine, v.id) }),
+        el("c-iconbutton", { className: "pj-view-back", icon: "undo", label: "Back to the saved view", size: "small", onclick: () => { shapes.delete(placeKey()); draw(); refresh(); } })));
+    }
+    bar.append(starButton("view", v.id, place.team, v.name),
+      el("c-iconbutton", { className: "pj-view-more", icon: "more", label: `More of ${v.name}`, size: "small", onclick: (e) => viewMenu(e.currentTarget, s, v) }));
+  }
   return bar;
+}
+
+function viewMenu(button, s, v) {
+  import("../../kit/menu.js").then(({ menu }) => menu(button, [{ label: "Rename", icon: "pen", onpick: () => renameView(v) },
+    { label: "Save as a new view", icon: "plus", onpick: () => saveView(s) },
+    ...(v.mine ? [{ label: "Share with the team", icon: "team", onpick: () => sendView(shapeOf(v), v.name, false, v.id) }] : []), "-",
+    { label: "Delete view", icon: "trash", danger: true, onpick: () => dropView(v) }], { label: v.name, align: "end" }), fail);
+}
+
+// its name alone: what is shown otherwise than it is saved stays so, unsaved
+function renameView(v) {
+  const name = field("Name", { value: v.name, autofocus: true });
+  const p = popup({ title: "Rename view", className: "small", body: name, foot: el("c-button", { label: "Rename", onclick: () => {
+    const n = name.value.trim();
+    if (!n) { name.focus(); return; }
+    p.close();
+    if (n !== v.name) sendView(shapeOf(v), n, v.mine, v.id);
+  } }) });
 }
 
 // what a row can show, and may leave out
@@ -710,13 +740,15 @@ function viewButtons(s, close) {
   const b = (label, does, variant = "secondary") => el("c-button", { label, variant, size: "small", onclick: () => { close(); does(); } });
   if (!v) return [b("Save view", () => saveView(s))];
   return [b("Save", () => sendView(s, v.name, v.mine, v.id)), v.mine ? b("Share with the team", () => sendView(s, v.name, false, v.id)) : null,
-    b("Delete view", () => {
-      const { team } = place;
-      const t = teamHome(team);
-      t.views = t.views.filter((x) => x.id !== v.id);
-      const gone = ask({ do: "deleteView", team, id: v.id });
-      moveTo({ kind: "list", team, scope: "" }, gone);
-    }, "quiet")].filter(Boolean);
+    b("Delete view", () => dropView(v), "quiet")].filter(Boolean);
+}
+
+function dropView(v) {
+  const { team } = place;
+  const t = teamHome(team);
+  t.views = t.views.filter((x) => x.id !== v.id);
+  const gone = ask({ do: "deleteView", team, id: v.id });
+  moveTo({ kind: "list", team, scope: "" }, gone);
 }
 
 async function sendView(s, name, mine, id) {

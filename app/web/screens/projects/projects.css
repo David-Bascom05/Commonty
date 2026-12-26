@@ -89,6 +89,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-pick-box { position: absolute; left: 3px; top: 8px; display: grid; place-items: center; width: 19px; height: 19px; padding: 0; border: 1px solid var(--edge); border-radius: 5px; background: var(--paper); color: transparent; opacity: 0; cursor: pointer; }
 .pj-row:hover .pj-pick-box, .pj-row.cursor .pj-pick-box, .pj-row.picked .pj-pick-box, .pj-pick-box:focus-visible { opacity: 1; }
 .pj-row.picked .pj-pick-box { background: var(--navy); border-color: var(--navy); color: var(--paper); }
+.pj-view-changed { display: inline-flex; flex: none; } .pj-view-save { color: var(--ok); }
 .pj-star button[aria-pressed=true] { color: var(--amber); }
 /* the picked issues' properties, where an opened issue has its own */
 @media (min-width: 721px) { .pj-page.picking { grid-template-columns: 248px minmax(0, 1fr) 300px; } }
