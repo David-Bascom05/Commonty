@@ -431,6 +431,7 @@ crate::settings: impl Default for Device
 crate::settings: impl Device
 crate::settings: impl Device :: pub fn defaults(phone: bool, mac: bool) -> Device
 crate::settings: pub const DIR: &str
+crate::settings: pub const FOLDER: &str
 crate::spoken: pub fn apply(s: &str) -> String
 crate::text: pub fn is_chinese(lang: Option<&str>, text: &str) -> bool
 crate::text: pub fn is_cjk(c: char) -> bool

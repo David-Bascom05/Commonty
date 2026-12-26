@@ -82,7 +82,7 @@ pub fn decide(existing: Option<&Claim>, me: &str, now: u64) -> Decision {
 }
 
 pub fn claim_path(file_id: &str) -> String {
-    format!("dictation/claims/{file_id}")
+    format!(".commonty/dictation/claims/{file_id}")
 }
 
 #[cfg(test)]
