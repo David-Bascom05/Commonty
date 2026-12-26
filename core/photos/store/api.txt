@@ -88,11 +88,13 @@ crate::library: impl Photos :: pub fn fp_key(&self) -> [u8; 32]
 crate::library: impl Photos :: pub fn frame_source(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<(Vec<u8>, u64), String>
 crate::library: impl Photos :: pub fn gc(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String>
 crate::library: impl Photos :: pub fn get(&self, id: &[u8; 32], open: bool) -> Option<&Item>
+crate::library: impl Photos :: pub fn grid_packs(&self) -> BTreeMap<String, (String, BTreeSet<[u8; 32]>)>
 crate::library: impl Photos :: pub fn has_tile(&self, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn held(&self, size: Size, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn is_empty(&self) -> bool
 crate::library: impl Photos :: pub fn library(&self) -> &Library
+crate::library: impl Photos :: pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])>
 crate::library: impl Photos :: pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::library: impl Photos :: pub fn month(&self, view: View, month: u32, open: bool) -> Vec<Entry>
 crate::library: impl Photos :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String>
@@ -100,6 +102,7 @@ crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_ke
 crate::library: impl Photos :: pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn original_at(&self, id: &[u8; 32], open: bool) -> Result<String, String>
 crate::library: impl Photos :: pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String>
+crate::library: impl Photos :: pub fn pack_held(&self, name: &str) -> Option<Arc<Vec<u8>>>
 crate::library: impl Photos :: pub fn pictureless(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn place(&self, b: &dyn Blobs, m: &mut Made) -> Result<Placed, String>
 crate::library: impl Photos :: pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)>
@@ -120,6 +123,7 @@ crate::library: impl Photos :: pub fn set_trash_days(&mut self, b: &dyn Blobs, d
 crate::library: impl Photos :: pub fn settle(&self)
 crate::library: impl Photos :: pub fn settled(&self) -> bool
 crate::library: impl Photos :: pub fn summary(&self, view: View, open: bool) -> Vec<index::Month>
+crate::library: impl Photos :: pub fn trash_days(&self) -> u32
 crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn unread(&self) -> usize
 crate::library: impl Photos :: pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String>

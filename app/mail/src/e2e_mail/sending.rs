@@ -164,7 +164,7 @@ fn a_send_cut_off_anywhere_arrives_once_and_keeps_its_copy() {
         assert_eq!(copies(), before, "no second copy");
         let l = list(ann, MailFilter { sent: true, ..MailFilter::default() });
         let listed = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == s.body.as_str()).unwrap()["id"].as_str().unwrap().to_string();
-        assert!(ann.mail(&Mail::Open { id: listed }).unwrap().to_string().contains(&s.body), "it opens");
+        assert!(ann.mail(&Mail::Open { id: listed, quietly: false }).unwrap().to_string().contains(&s.body), "it opens");
     }
 
     // words changed after an unheard answer: another message, and both arrive

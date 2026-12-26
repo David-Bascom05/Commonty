@@ -79,6 +79,7 @@ THREADS = {
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # told to stop, and a moment more: to be moved to `behind`
+    "core/git/keys/src/server.rs": (1, "yes, a moment: an answer to a key being made when the lock drops the server"),
     "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
@@ -128,7 +129,7 @@ KEEPS = {
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
     # emptied by the app's own `forget`
-    "app/computers/src/computers.rs": (["LIST"], "a Held"),
+    "app/computers/src/computers.rs": (["LIST", "GAMES"], "each a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),
     "app/games/src/games.rs": (["C", "G"], "C no: the catalogue; G: a Held inside"),
     "app/movies/src/movies_cast.rs": (["C", "P"], "the cast and the pairings"),
@@ -195,10 +196,16 @@ WRITES = {
     # can be the only copy: to be moved, these first
     "app/tauri/src/monty.rs": (0, 1, "yes: what it is told to remember, until storage has it"),
     "app/pages/src/pages_boxes.rs": (3, 0, "no: a second copy of its journal and documents, to open from with no box; core's saves have the edits"),
+    "app/pages/src/pages_columns.rs": (1, 0, "no: a test's, which writes what an older app is given"),
     "app/pages/src/attach.rs": (2, 1, "yes: a file put into a page, whole and sealed, until storage has it; core's saves take none that large"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
-    "app/git/src/ci.rs": (4, 0, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
+    "app/git/src/ci.rs": (4, 1, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
+    "app/git/src/keys.rs": (0, 4, "no: what a program asks with a key, which it holds until it is answered"),
+    "app/git/src/local.rs": (0, 1, "no: nothing written, the device's key read"),
+    "core/git/keys/src/api.rs": (2, 0, "no: what a program sends, until it is answered"),
+    "core/git/keys/src/server.rs": (6, 0, "no: one fetch or push, until git is answered"),
+    "core/git/remote/src/about.rs": (2, 0, "no: a repository's languages, counted from it"),
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/photos/src/photos.rs": (0, 10, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
@@ -208,7 +215,7 @@ WRITES = {
     "core/git/remote/src/device.rs": (1, 0, "yes: the username, and the newest record seen of each repository"),
     "core/git/remote/src/repo.rs": (5, 0, "yes: a purge asked for and not finished; the rest: no, records the boxes have"),
     "core/git/remote/src/dispatch.rs": (4, 0, "yes: a CI job not handed on yet; the allowance: no"),
-    "core/git/remote/src/runs.rs": (4, 0, "yes: how far a CI run is, and the failures to tell of"),
+    "core/git/remote/src/runs.rs": (5, 0, "yes: how far a CI run is, and the failures to tell of"),
     "core/git/remote/src/pulls.rs": (2, 0, "yes: which pull requests had their jobs run"),
     "app/movies/src/movies_cast.rs": (1, 0, "yes: the TVs paired here; paired again if lost"),
     "app/tauri/src/agent_kept.rs": (1, 0, "yes: the Allows remembered; asked again if lost"),
@@ -239,7 +246,10 @@ WRITES = {
     "core/git/remote/src/ci.rs": (1, 0, "no: a log with its secrets taken out, on its way"),
     "core/git/remote/src/helper.rs": (1, 0, "no: which packs git took in"),
     "core/git/view/src/search.rs": (2, 0, "no: an index made from the repositories"),
-    "app/tauri/src/commands.rs": (2, 0, "no: an original, or a page's file, saved where the person picked"),
+    "app/tauri/src/commands.rs": (3, 0, "no: an original, a PDF's copy, or a page's file, saved where the person picked"),
+    "app/tauri/src/pdf.rs": (0, 3, "no: the open PDF has the changes, and says when they were not saved"),
+    "app/tauri/src/page_export.rs": (1, 0, "no: a page saved where the person picked"),
+    "app/tauri/src/save.rs": (1, 0, "no: a file saved where the person picked"),
     "app/tauri/src/webdata.rs": (1, 0, "no: a lock file"),
     "app/tauri/src/headless.rs": (2, 0, "no: the walk's own folders"),
 }
@@ -267,7 +277,7 @@ class Writes(unittest.TestCase):
 
 
 class Rule(unittest.TestCase):
-    PLACED = {"plan": layers.RULES, "store": layers.CORE, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
+    PLACED = {"plan": layers.RULES, "store": layers.CORE, "viewer": layers.SHARED, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
               "photos": "photos", "window": layers.SHELL, "fleet": layers.TESTS}
 
     def wrong(self, a, b):
@@ -276,7 +286,7 @@ class Rule(unittest.TestCase):
         return got[0] == [(a, b, "ships")], got[1] == [(a, b, "tests")]
 
     def test_nothing_uses_what_is_above_it(self):
-        up = ["plan", "store", "device", "mail", "window"]
+        up = ["plan", "store", "viewer", "device", "mail", "window"]
         for i, low in enumerate(up):
             for high in up[i + 1:]:
                 self.assertEqual(self.wrong(low, high), (True, True), (low, high))
@@ -286,6 +296,15 @@ class Rule(unittest.TestCase):
         self.assertEqual(self.wrong("mail", "photos"), (True, True))
         self.assertEqual(self.wrong("photos", "mail"), (True, True))
         self.assertEqual(self.wrong("mail-ui", "mail"), (False, False))
+
+    def test_a_shared_viewer_is_below_the_apps_and_knows_none(self):
+        # app -> shared -> core, never back: an app may use it, it may use core, it uses no app and not the device
+        self.assertEqual(self.wrong("mail", "viewer"), (False, False))
+        self.assertEqual(self.wrong("photos", "viewer"), (False, False))
+        self.assertEqual(self.wrong("viewer", "store"), (False, False))
+        self.assertEqual(self.wrong("viewer", "mail"), (True, True))
+        self.assertEqual(self.wrong("viewer", "device"), (True, True))
+        self.assertEqual(self.wrong("store", "viewer"), (True, True))
 
     def test_a_test_fleet_is_for_tests(self):
         for a in ("store", "mail", "window"):
@@ -297,6 +316,7 @@ class Rule(unittest.TestCase):
         self.assertEqual(layers.layer("core/storage/net"), layers.CORE)
         self.assertEqual(layers.layer("core/git/testing"), layers.TESTS)
         self.assertEqual(layers.layer("app/music"), "music")
+        self.assertEqual(layers.layer("app/shared/pdf"), layers.SHARED)
         self.assertIsNone(layers.layer("core/new"))
         self.assertIsNone(layers.layer("core/storages/x"))
 

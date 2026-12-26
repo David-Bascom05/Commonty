@@ -1020,6 +1020,21 @@ impl Photos {
     /// device cannot draw (a video, HEIC, a file too large to read whole).
     pub fn has_tile(&self, id: &[u8; 32]) -> bool { self.packs.at.contains_key(&at_key(Size::Grid, id)) }
 
+    /// The packs of the grid's pictures, each with its stamp and which photos
+    /// it holds of those shown while Hidden is locked: what a glance is kept
+    /// of (photos_glance.rs).
+    pub fn grid_packs(&self) -> BTreeMap<String, (String, BTreeSet<[u8; 32]>)> {
+        let mut out: BTreeMap<String, (String, BTreeSet<[u8; 32]>)> = BTreeMap::new();
+        for i in self.lib.items.values().filter(|i| !i.hidden && self.shown(i, false)) {
+            let Some(name) = self.packs.at.get(&at_key(Size::Grid, &i.id)) else { continue };
+            out.entry(name.clone()).or_insert_with(|| (self.packs.stamps.get(name).cloned().unwrap_or_default(), BTreeSet::new())).1.insert(i.id);
+        }
+        out
+    }
+
+    /// A pack this device holds already, never read from storage.
+    pub fn pack_held(&self, name: &str) -> Option<Arc<Vec<u8>>> { self.tiles.get(name).or_else(|| self.recent.get(name).map(Arc::new)) }
+
     /// Whether a pack is held here (memory or the recent cache), without
     /// reading it: what is drawn first (photos.md, Browsing).
     pub fn held(&self, size: Size, id: &[u8; 32]) -> bool {
@@ -1162,6 +1177,14 @@ impl Photos {
         out
     }
 
+    /// A view's photos in the grid's order, each with its month: `summary`
+    /// and every `month`, read once.
+    pub fn listed(&self, view: View, open: bool) -> Vec<(u32, [u8; 32])> {
+        let mut all = self.visible(view, open);
+        all.sort_by(|a, b| b.month().cmp(&a.month()).then(b.taken.cmp(&a.taken)).then(a.id.cmp(&b.id)));
+        all.iter().map(|e| (e.month(), e.id)).collect()
+    }
+
     /// The timeline's photos with a place, for the map: id, latitude,
     /// longitude, when taken; newest first. Hidden and Trash never show here.
     pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)> {
@@ -1237,6 +1260,8 @@ impl Photos {
         self.album(b, &id, |l| l.album_new(&id, name, now))?;
         Ok(id)
     }
+
+    pub fn trash_days(&self) -> u32 { self.lib.trash_days }
 
     pub fn set_trash_days(&mut self, b: &dyn Blobs, days: u32) -> Result<(), String> {
         Self::writable(b)?;
