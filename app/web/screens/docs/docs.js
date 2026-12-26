@@ -1,9 +1,10 @@
 // Docs: the guides inside the app (docs/guide, built into it): their sidebar
 // and search on the left, a page on the right
-import { el } from "../../kit/dom.js";
+import { el, link as anchor } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { go } from "../../app.js";
-import { resolve, search, sections, slug, unpack } from "./guide.js";
+import { around, folders, resolve, search, slug, unpack } from "./guide.js";
+import "../../kit/tree.js";
 
 let guides = null;
 // the pages gone through since Docs was opened, and the screen before it
@@ -11,13 +12,30 @@ let trail = [];
 let from = null;
 let draw = null;
 
+// the sidebar's open folders, kept on this device from one time to the next
+const KEY = "docs-open";
+class Open extends Set {
+  constructor() {
+    super();
+    try { for (const p of JSON.parse(localStorage.getItem(KEY)) ?? []) super.add(p); } catch { /* none kept */ }
+  }
+  keep() { try { localStorage.setItem(KEY, JSON.stringify([...this])); } catch { /* this run only */ } }
+  add(p) { super.add(p); this.keep(); return this; }
+  delete(p) { const had = super.delete(p); this.keep(); return had; }
+}
+let opened = null;
+
 function unpacked([order, bundle]) {
   if (!guides) {
     document.head.append(el("link", { rel: "stylesheet", href: "screens/docs/docs.css" }));
-    guides = { order: sections(JSON.parse(order)), pages: unpack(bundle) };
+    const pages = unpack(bundle);
+    guides = { tree: folders(JSON.parse(order), pages), pages };
+    opened = new Open();
   }
   return guides;
 }
+
+const firstOf = ([e]) => (e.kids ? firstOf(e.kids) : e.path);
 
 // a Copy button for an address the app does not open, `shown` on the page
 function copy(url, shown) {
@@ -54,10 +72,12 @@ export function back() {
 }
 
 export function show(box, params, files) {
-  const { order, pages } = unpacked(files);
+  const { tree, pages } = unpacked(files);
   from = params.from ?? null;
   trail = [];
   const list = el("nav", { className: "doc-list", ariaLabel: "Guides" });
+  const side = el("c-tree", { label: "Guides", items: tree, open: opened, pick: (e) => (e.kids ? side.toggle(e.path) : read(e.path)) });
+  const heads = el("nav", { className: "doc-heads", ariaLabel: "On this page" });
   const article = el("article", { className: "doc-page" });
   const query = el("c-field", { id: "docs-search", type: "search", label: "Search the guides" });
 
@@ -66,19 +86,14 @@ export function show(box, params, files) {
     draw(trail.at(-1));
   };
   const read = (id) => { box.classList.add("reading"); open(id); };
-  const side = () => {
+  const listed = () => {
     if (query.value.trim()) {
       const found = search(pages, query.value);
       list.replaceChildren(...(found.length ? [el("div", { className: "card rows" }, ...found.map((f) =>
         el("c-row", { icon: "file", title: f.title, meta: f.snippet, action: "Open", onaction: () => read(f.id) })))]
         : [el("p", { className: "empty", text: "Nothing found" })]));
-    } else {
-      list.replaceChildren(...order.flatMap((s) => {
-        const title = s.titles.join(" · ");
-        const nav = el("c-sidenav", { tabs: s.pages.map((id) => ({ key: id, label: pages.get(id).title })), active: trail.at(-1)?.id, label: title });
-        nav.addEventListener("change", (e) => read(e.detail));
-        return [el("h2", { text: title }), nav];
-      }));
+    } else if (side.parentElement !== list) {
+      list.replaceChildren(side);
     }
   };
 
@@ -111,11 +126,16 @@ export function show(box, params, files) {
     article.replaceChildren(...content(id));
     article.parentElement.scrollTop = 0;
     if (hash) article.querySelector(`#doc-${slug(hash)}`)?.scrollIntoView();
-    side();
+    const parts = [...article.querySelectorAll(".md h2, .md h3")];
+    heads.replaceChildren(...parts.map((h) => anchor(`#${h.id}`, { className: h.localName, text: h.textContent, ongo: () => h.scrollIntoView() })));
+    for (const p of around(tree, id)) if (!opened.has(p)) opened.add(p);
+    side.current = id;
+    listed();
+    side.querySelector(".leaf.on")?.scrollIntoView({ block: "nearest" });
   };
 
-  query.addEventListener("input", side);
-  const first = pages.has(params.page) ? params.page : order[0].pages[0];
+  query.addEventListener("input", listed);
+  const first = pages.has(params.page) ? params.page : firstOf(tree);
   box.classList.toggle("reading", Boolean(params.page));
   box.replaceChildren(
     el("div", { className: "doc-side" },
@@ -124,6 +144,6 @@ export function show(box, params, files) {
       list),
     el("div", { className: "doc-main" },
       el("c-button", { className: "doc-all", variant: "quiet", icon: "back", label: "All guides", onclick: () => box.classList.remove("reading") }),
-      article));
+      article, heads));
   open(first);
 }
