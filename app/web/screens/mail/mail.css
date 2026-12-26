@@ -54,7 +54,7 @@
 .msg .pick::after { content: ""; position: absolute; inset: -8px; }
 .msg:hover .pick, .msg:focus-visible .pick, .picking .msg .pick { display: flex; }
 .msg.picked { background: var(--picked); }
-.msg.picked .pick { background: var(--navy); border-color: var(--navy); color: #fff; }
+.msg.picked .pick { background: var(--navy); border-color: var(--navy); color: var(--paper); }
 .pick-bar { height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); font-size: var(--t-sm); }
 .pick-bar b { padding: 0 2px; white-space: pre; }
 .pick-bar .grow { flex: 1; }
@@ -70,6 +70,7 @@
 .sender .avatar { width: 40px; height: 40px; background: var(--navy-2); font-size: 15px; }
 .sender .names { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sender .line { display: flex; align-items: center; gap: 10px; font-size: 15px; flex-wrap: wrap; }
+.sender .line b { min-width: 0; overflow-wrap: anywhere; }
 .sender .route { font-family: var(--mono); font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .sender .time { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -125,7 +126,7 @@
 .reply { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--edge); border-radius: var(--r-md); }
 .reply:focus-within { border-color: var(--navy); }
 .reply-to { display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); }
-.reply textarea { min-height: 120px; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; font: 16px/1.65 var(--sans); color: var(--ink); background: transparent; }
+.reply textarea { min-height: 120px; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; font: var(--t)/1.65 var(--sans); color: var(--ink); background: transparent; }
 .reply .attached { display: flex; flex-wrap: wrap; gap: 8px; }
 .reply .attached:empty, .reply .others:empty { display: none; }
 .reply-acts { display: flex; align-items: center; gap: 8px; }
