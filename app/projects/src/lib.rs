@@ -25,6 +25,7 @@ use together::{Known, Seats, Theirs};
 use you::You;
 use zeroize::Zeroizing;
 
+mod beside;
 mod pictures;
 mod log;
 mod tell;
@@ -33,11 +34,15 @@ mod together;
 #[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
+mod e2e_beside;
+#[cfg(all(test, unix))]
 mod e2e_together;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod tests;
 mod you;
+
+pub use beside::{beside, Beside, Thing};
 
 const APP: &str = "projects";
 
@@ -56,6 +61,8 @@ struct Open {
     // shared teams' files are being carried, and there is more since
     carrying: bool,
     again: bool,
+    // what the links lead to, by its title, as last read (beside.rs)
+    titles: beside::Titles,
     // the people of each shared team
     seats: BTreeMap<String, Arc<Seats>>,
     // the day and the teams' state that what is due was last looked at
@@ -138,6 +145,9 @@ fn workspace(device: &Device, who: &str, me: &str) -> Workspace {
         Some(Block { team: team.into(), first: last + 1, last: last + BLOCK, device: to.clone(), sig: "local".into() })
     });
     w.block_ahead = false;
+    if beside::here() {
+        w.library = Arc::new(beside::Titles::default());
+    }
     let (d, me) = (device.clone(), me.to_string());
     w.new_log = Box::new(move |team, space, money| {
         Box::new(log_of(&d, &me, team, space, money, !money && together::is_space(space)))
@@ -363,6 +373,7 @@ fn who(device: &Device) -> Result<String, String> {
 pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     match action["do"].as_str() {
         Some("picture") => return pictures::add(device, &who(device)?, action),
+        Some("library") if beside::here() => return beside::offer(device, action["text"].as_str().unwrap_or("")),
         Some("pictureShow") => return pictures::show(device, action),
         Some("guests") => {
             with(device, &who(device)?, |_| ())?;
@@ -375,6 +386,7 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
         _ => {}
     }
     let who = who(device)?;
+    beside::before(device, &who, action)?;
     let space = action["space"].as_str().filter(|s| matches!(action["do"].as_str(), Some("newTeam" | "moveTeam")) && together::is_space(s));
     let Some(space) = space else {
         let done = with(device, &who, |w| {
@@ -385,6 +397,7 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
         if done.1 {
             carry(device);
         }
+        beside::after(device, action);
         return done.0;
     };
     let (me, seats) = together::begin(device, &who, space)?;

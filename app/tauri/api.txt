@@ -215,8 +215,10 @@ crate::pdf: pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String>
 crate::pdf: pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String>
 crate::pdf: pub fn open_file(device: &Device, name: String) -> Result<u64, String>
 crate::pdf: pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder)
+crate::projects: impl commonty_app_projects::Beside for Beside
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
+crate::projects: pub struct Beside
 crate::save: pub fn all(f: &mut dyn Write, bytes: &[u8]) -> Result<(), String>
 crate::save: pub fn bytes_of(answer: &Value) -> Result<Vec<u8>, String>
 crate::save: pub fn of_passwords(action: &Value) -> Option<&str>

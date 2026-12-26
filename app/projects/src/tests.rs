@@ -7,10 +7,10 @@ use commonty_projects::testing;
 use serde_json::json;
 use you::YOU;
 
-const WHO: &str = "ann";
+pub(crate) const WHO: &str = "ann";
 const T: &str = "0123456789abcdef0123456789abcdef";
 
-fn unlocked(dir: &std::path::Path) -> Device {
+pub(crate) fn unlocked(dir: &std::path::Path) -> Device {
     // as at the app's start: whatever test runs first or alone
     register();
     let d = alone(dir);
@@ -18,16 +18,16 @@ fn unlocked(dir: &std::path::Path) -> Device {
     d
 }
 
-fn again(d: &Device) {
+pub(crate) fn again(d: &Device) {
     d.lock(Why::Asked);
     d.unlock(Some(PIN)).unwrap();
 }
 
-fn ask(d: &Device, a: Value) -> Result<Value, String> {
+pub(crate) fn ask(d: &Device, a: Value) -> Result<Value, String> {
     with(d, WHO, |w| w.handle(&a, now()))?
 }
 
-fn id(v: Value) -> String {
+pub(crate) fn id(v: Value) -> String {
     v["id"].as_str().unwrap().to_string()
 }
 

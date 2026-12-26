@@ -135,7 +135,7 @@ impl Workspace {
                 }
                 Ok(json!({ "issues": out }))
             }
-            "library" => Ok(json!({ "items": self.library.offer().into_iter().map(|(id, title, kind)| json!({ "id": id, "title": title, "kind": kind })).collect::<Vec<_>>() })),
+            "library" => Ok(json!({ "items": self.library.offer().into_iter().filter(|x| x.1.to_lowercase().contains(&s(a, "text").to_lowercase())).map(|(id, title, kind)| json!({ "id": id, "title": title, "kind": kind })).collect::<Vec<_>>() })),
             "pickIssues" => Ok(self.pick_issues(&s(a, "text"))),
             "linkFromGit" => self.link_from_git(a, now),
             "gitFollow" => {

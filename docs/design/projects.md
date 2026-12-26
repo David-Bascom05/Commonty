@@ -194,7 +194,8 @@ wrong, unless encryption forces it. What comes next, in this order:
 2. Notifications of the device's own on phone and desktop: built
    (Notifications, below) while Commonty is unlocked; a phone that is locked
    or closed waits for the preview notes there.
-3. An issue linked to pages, files, photos and Git, finished and switched on.
+3. An issue linked to pages, files, photos and Git: pages, files and photos
+   are built (Integrations, Pages, Files and Photos); Git next.
 4. On a phone, the list and an issue as screens of their own.
 
 Four need a new stored form that an older app skips, one PR each, each with
@@ -815,6 +816,19 @@ issues, and people join the two with links where they want them.
 - Linking: an issue or project holds page links (page id). The issue shows
   the page's title and opens it in Pages, for those who can open it; others
   see "A page" and no title. A project's Documents section lists them.
+- Built: links to the person's own pages, files and photos, from an issue
+  and a project. "Page, file or photo" in the Link menu finds them by their
+  titles; a press on one opens it in its app. The link keeps an id, never a
+  title: a page's and a photo's own, and of a file the version that was
+  linked, which leads to the file wherever it is moved and whatever it is
+  called (`Client::now_of`). Each device reads the title from its own apps,
+  behind the window, so nothing waits for them; a hidden photo has none.
+  Projects knows none of those apps: the app hands it a `Beside`
+  (app/projects/src/beside.rs, app/tauri/src/projects.rs).
+- Not built: a file of a shared space cannot be linked, because shared
+  content names its files and gives them no lasting id (`Content::entries`).
+  In a shared team, a link to a page, file or photo of one's own says "A
+  page", "A file" or "A photo" to the others.
 - Mentions both ways: typing `ENG-42` in a page makes a live chip (title and
   status) for readers who can open the issue; the issue lists "Mentioned in"
   the pages that mention it, made by each device from the pages it holds.

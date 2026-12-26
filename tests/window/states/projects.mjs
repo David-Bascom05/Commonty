@@ -56,6 +56,7 @@ const APP = `(() => {
       inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
       alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
+      library: () => ({ items: [{ id: "p7", title: "House plan", kind: "page" }, { id: "7:1", title: "Papers/House/deed.pdf", kind: "file" }, { id: "ab", title: "house.jpg", kind: "photo" }].filter((x) => x.title.toLowerCase().includes((a.text ?? "").toLowerCase())) }),
       guests: () => window.__guests ?? { guests: [], space: "", at: null, can: false },
       create: () => ({ id: "i99", key: "HM-99" }),
       saveView: () => { const v = window.__views?.find((x) => x.id === a.id); if (v) Object.assign(v, { name: a.name, mine: a.mine, filter: a.filter, group: a.group, swimlane: a.lanes, order: a.order, layout: a.layout, hide: a.hide }); return {}; },
@@ -361,6 +362,11 @@ async function document_(p) {
     const add = async () => { $(".pj-resources .pj-addline button").click(); await wait(60); [...document.querySelectorAll(".pj-opt")].find((o) => o.textContent.includes("Web page")).click(); await wait(80); };
     await add(); { const [u, t] = document.querySelectorAll(".c-popup input"); u.value = "example.org/a"; t.value = "Paint"; $(".pj-link-icon button").click(); await wait(120); [...document.querySelectorAll(".c-picker [role=option]")].find((o) => o.textContent === "Folder").click(); await wait(60); $(".c-popup-foot button").click(); } await wait(60);
     no("a web page is not kept", sent({ do: "resource", project: "Q", url: "https://example.org/a", title: "Paint", icon: "folder" }) && !$(".c-veil"));
+    // a page, a file or a photo: found as it is typed, and called by its last name
+    { const o = () => [...document.querySelectorAll(".pj-opt")]; $(".pj-resources .pj-addline button").click(); await wait(60); o().find((x) => x.textContent.includes("Page, file or photo")).click(); await wait(80); no("not offered: " + o().length, o().length === 3);
+      const f = $(".pj-pick-find"); f.value = "zebra"; f.dispatchEvent(new Event("input")); await wait(200); no("a word nothing has says nothing", !o().length && $(".pj-pick").textContent === "Nothing found");
+      f.value = "deed"; f.dispatchEvent(new Event("input")); await wait(200); no("it is not found by what is typed", sent({ do: "library", text: "deed" }) && o().length === 1); o()[0].click();
+      const c = $('.pj-linkchip[data-kind="file"]'); no("a file is not linked, or not by its name", sent({ do: "link", from: { on: "project", id: "Q" }, to: { kind: "file", file: "7:1", photo: false } }) && c?.textContent.includes("deed.pdf") && !c.textContent.includes("Papers")); await wait(60); }
     const box = () => $(".pj-update-new .etext").text.me; box().focus(); document.execCommand("insertText", false, "Dug over");
     $(".pj-update-new [data-prop=Health]").click(); await wait(60); key("3", $(".c-picker input")); await wait(60);
     no("half an update is lost with its health", box().value === "Dug over" && $(".pj-update-new [data-prop=Health]").ariaLabel === "Health: Off track");

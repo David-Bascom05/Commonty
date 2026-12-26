@@ -1574,6 +1574,8 @@ function teamOf(ids) {
 // a list to pick from, typed into to narrow it. `options` may be on its way:
 // the popup is there at once and fills when it comes; `none` is said when it
 // comes empty
+// `options`: what there is, a promise of it, or a function that finds it for
+// what is typed
 function picker(title, options, { multi = false, current = [], none = "", onpick }) {
   let all = Array.isArray(options) ? options : [];
   const input = el("input", { className: "pj-pick-find", placeholder: "Type to filter", ariaLabel: "Filter", autofocus: true });
@@ -1581,8 +1583,10 @@ function picker(title, options, { multi = false, current = [], none = "", onpick
   let at = 0;
   let shown = all;
   const chosen = new Set(current);
+  const finds = typeof options === "function" ? options : null;
+  let turn = 0, timer = 0;
   const fill = () => {
-    const q = input.value.toLowerCase();
+    const q = finds ? "" : input.value.toLowerCase();
     shown = all.filter((o) => o.label.toLowerCase().includes(q));
     at = Math.min(at, Math.max(0, shown.length - 1));
     list.replaceChildren(...shown.map((o, i) => el("button", { type: "button", role: "option", className: `pj-opt${i === at ? " at" : ""}`, ariaSelected: String(chosen.has(o.value)),
@@ -1593,7 +1597,21 @@ function picker(title, options, { multi = false, current = [], none = "", onpick
     p.close();
     onpick(o.value);
   };
-  input.addEventListener("input", () => { at = 0; fill(); });
+  const find = async () => {
+    const mine = ++turn;
+    list.ariaBusy = "true";
+    try {
+      const got = await finds(input.value.trim());
+      if (mine !== turn || !input.isConnected) return;
+      all = got;
+      at = 0;
+      if (!all.length && none && !input.value.trim()) { p.close(); toast(none); return; }
+      fill();
+      if (!all.length) list.replaceChildren(el("div", { className: "pj-none", text: "Nothing found" }));
+    } catch (e) { if (mine === turn && input.isConnected) { p.close(); fail(e); } }
+    if (mine === turn) list.ariaBusy = "false";
+  };
+  input.addEventListener("input", () => { if (finds) { clearTimeout(timer); timer = setTimeout(find, 120); return; } at = 0; fill(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { at = Math.min(shown.length - 1, at + 1); fill(); e.preventDefault(); }
     if (e.key === "ArrowUp") { at = Math.max(0, at - 1); fill(); e.preventDefault(); }
@@ -1601,7 +1619,8 @@ function picker(title, options, { multi = false, current = [], none = "", onpick
   });
   fill();
   const p = popup({ title, className: "pj-picker", body: el("div", {}, input, list) });
-  if (!Array.isArray(options)) {
+  if (finds) find();
+  else if (!Array.isArray(options)) {
     list.ariaBusy = "true";
     options.then((o) => {
       list.ariaBusy = "false";

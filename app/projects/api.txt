@@ -7,6 +7,13 @@ crate: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
 crate: pub fn import_api(device: &Device, a: &Value) -> Result<Value, String>
 crate: pub fn now() -> i64
 crate: pub fn register()
+crate: pub use beside::
+crate::beside: impl Library for Titles
+crate::beside: pub fn beside(b: Box<dyn Beside>)
+crate::beside: pub trait Beside: Send + Sync
+crate::beside: pub trait Beside: Send + Sync :: fn offer(&self, device: &Device, text: &str) -> Result<Vec<(Thing, String)>, String>
+crate::beside: pub trait Beside: Send + Sync :: fn titles(&self, device: &Device, of: &BTreeSet<Thing>) -> Result<BTreeMap<Thing, String>, String>
+crate::beside: pub type Thing = (&'static str, String)
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub given: Option<String>
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub money: bool
