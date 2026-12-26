@@ -508,8 +508,9 @@ impl R<'_> {
 
     /// Draws a picture into the unit square the matrix maps (a picture that cannot be read is left out)
     fn picture(&mut self, obj: &Object, gs: &Gs) {
-        let Ok(Some(pic)) = crate::image::load(self.doc, obj, self.cancel, 0) else { return };
         let c = gs.ctm.0;
+        let most = (c[0].hypot(c[1]), c[2].hypot(c[3]));
+        let Ok(Some(pic)) = crate::image::load(self.doc, obj, self.cancel, 0, Some(most)) else { return };
         let det = c[0] * c[3] - c[1] * c[2];
         if det.abs() < 1e-12 || !det.is_finite() {
             return;

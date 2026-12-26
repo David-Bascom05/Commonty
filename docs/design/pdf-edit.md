@@ -99,7 +99,9 @@ values, titles, bookmarks, tags, scripts, attached files and earlier versions do
 - Every page's content is run and written again. A letter whose middle is under a box goes; if one of a text object
   goes, the whole object is written with each run at its own place, so that no step tells how wide the letter was.
 - Lines lose the points in a box (`cut`); a picture's samples there become zero, in its mask as well (`blacken`). A
-  photo is decoded and written again. CCITT, JBIG2 and JPEG 2000 pictures under a box are refused.
+  photo is decoded and written again, and a scan (CCITT, JBIG2) becomes plain samples made small. That goes for every
+  scan of the file, covered or not: in JBIG2 one page's scan can lean on letter shapes it shares with another's.
+- A picture that cannot be read whole is refused, with its page: what is left out of it nobody could tell.
 - Words nobody sees go, but not those over a scan and outside the boxes. Layers that are off go.
 - Looks of annotations and form answers become part of the page; web links outside the boxes stay unless the address
   holds a removed word. A black box is painted last.

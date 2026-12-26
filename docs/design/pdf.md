@@ -30,8 +30,21 @@ for selecting, copying and searching comes from the parser, with positions.
 
 First: cross-reference tables and streams, object streams, repair by scanning, Flate (with predictors), LZW,
 ASCII85/Hex, RunLength and DCT; text with embedded TrueType, CFF and Type 1 fonts and the 14 standard fonts;
-paths, colours, clipping, plain and JPEG pictures, simple transparency. Later: JBIG2, JPEG 2000, CCITT,
-shadings, encryption with an empty password, forms.
+paths, colours, clipping, plain and JPEG pictures, simple transparency. Later: shadings, encryption with an empty password, forms.
+
+## Scans
+
+Fax coding (`fax.rs`), JBIG2 (`jbig2.rs`) and JPEG 2000 (`jpx.rs`) are read by our own code, from the standards; the
+arithmetic decoder of the last two is one (`mq.rs`). No library was added.
+
+- What they may cost is bounded before it is spent: samples against the picture's limit, JBIG2's symbols and regions by
+  a count of samples that goes with the page's size, JPEG 2000's blocks and precincts by number. A stop is heard within.
+- What was read before a fault is shown, and `Picture::damaged` says so. Redaction refuses such a picture.
+- A picture drawn smaller than it is comes as the mean of its samples. JPEG 2000 is then read only to the level needed.
+- A mask can be finer than its picture (words over one coarse colour, as many scanners write): the finer size counts.
+- Not read: JPEG 2000 with packet heads apart (PPM, PPT) or over 16 bits, JBIG2 with the twelve-pixel template or colour.
+- `tests/scans.rs` has small scans by libtiff, jbig2enc and OpenJPEG, and JBIG2's rarer parts by a writer of the tests'
+  own; each of those was read the same by poppler or jbig2dec.
 
 ## Fonts it carries
 

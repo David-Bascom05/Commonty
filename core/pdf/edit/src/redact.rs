@@ -223,6 +223,9 @@ pub fn redact(doc: &Document, boxes: &[(usize, Vec<Bounds>)], cancel: &Cancel) -
         kids.push(d);
         went.append(&mut r.words);
         looks.push((i, r.on.boxes.clone(), std::mem::take(&mut r.holes), std::mem::take(&mut r.layers_went)));
+        // what this page leads to, so that it can be named if that cannot be taken over
+        r.rest().map_err(here)?;
+        (r.words, r.holes, r.layers_went) = (vec![], vec![], false);
     }
     r.rest()?;
     let gone = phrases(&went);
@@ -588,7 +591,7 @@ impl<'a> Redact<'a> {
             };
             self.new.put(new, o);
         }
-        Ok(())
+        self.new.refused.take().map_or(Ok(()), |why| Err(Refused::Cannot(why)))
     }
 
     /// A content stream run and written again: what is under a box is not in it

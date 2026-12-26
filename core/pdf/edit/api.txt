@@ -43,6 +43,7 @@ crate::anew: pub fn six(m: Mat) -> Vec<Object>
 crate::anew: pub struct Anew<'a>
 crate::anew: pub struct Anew<'a> :: pub cancel: &'a Cancel
 crate::anew: pub struct Anew<'a> :: pub doc: &'a Document
+crate::anew: pub struct Anew<'a> :: pub refused: Option<&'static str>
 crate::append: impl<'a> Clean<'a>
 crate::append: impl<'a> Clean<'a> :: pub fn is(&mut self, num: u32) -> bool
 crate::append: impl<'a> Clean<'a> :: pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Clean<'a>

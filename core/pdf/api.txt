@@ -129,6 +129,18 @@ crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Unsupport
 crate::error: impl fmt::Display for Error
 crate::error: impl std::error::Error for Error
 crate::error: pub type Result<T> = std::result::Result<T, Error>
+crate::fax: #[derive(Clone, Copy, Debug)] pub struct Coding
+crate::fax: #[derive(Clone, Copy, Debug)] pub struct Coding :: pub aligned: bool
+crate::fax: #[derive(Clone, Copy, Debug)] pub struct Coding :: pub columns: usize
+crate::fax: #[derive(Clone, Copy, Debug)] pub struct Coding :: pub k: i64
+crate::fax: #[derive(Clone, Copy, Debug)] pub struct Coding :: pub marked: bool
+crate::fax: #[derive(Clone, Debug, PartialEq)] pub struct Fax
+crate::fax: #[derive(Clone, Debug, PartialEq)] pub struct Fax :: pub bits: Vec<u8>
+crate::fax: #[derive(Clone, Debug, PartialEq)] pub struct Fax :: pub damaged: bool
+crate::fax: #[derive(Clone, Debug, PartialEq)] pub struct Fax :: pub rows: usize
+crate::fax: #[derive(Clone, Debug, PartialEq)] pub struct Fax :: pub used: usize
+crate::fax: impl Bits<'_>
+crate::fax: pub fn decode(data: &[u8], how: Coding, rows: usize, cancel: &Cancel) -> Result<Fax>
 crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded
 crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded :: pub damaged: bool
 crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded :: pub data: Vec<u8>
@@ -191,12 +203,56 @@ crate::glyph: impl OutlineBuilder for B
 crate::glyph: pub fn outline(font: &Font, g: &Glyph) -> Option<Vec<Cmd>>
 crate::glyphnames: pub static NAMES: &[(&str, u32)]
 crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture
+crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub damaged: bool
 crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub height: usize
 crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub rgba: Vec<u8>
 crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub stencil: bool
 crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub width: usize
 crate::image: impl Space
-crate::image: pub fn load(doc: &Document, obj: &Object, cancel: &Cancel, depth: usize) -> Result<Option<Picture>>
+crate::image: pub fn load(doc: &Document, obj: &Object, cancel: &Cancel, depth: usize, most: Option<(f64, f64)>) -> Result<Option<Picture>>
+crate::image: pub fn samples(doc: &Document, obj: &Object, w: usize, h: usize, cancel: &Cancel) -> Result<Samples>
+crate::image: pub struct Samples
+crate::image: pub struct Samples :: pub bits: Option<usize>
+crate::image: pub struct Samples :: pub damaged: bool
+crate::image: pub struct Samples :: pub data: Vec<u8>
+crate::image: pub struct Samples :: pub photo: Option<Name>
+crate::jbig2: impl Generic<'_>
+crate::jbig2: impl Map
+crate::jbig2: impl Num
+crate::jbig2: impl Reader<'_>
+crate::jbig2: impl Refine
+crate::jbig2: impl Said
+crate::jbig2: impl Table
+crate::jbig2: impl Text<'_>
+crate::jbig2: impl Work<'_>
+crate::jbig2: impl<'a> Bits<'a>
+crate::jbig2: pub fn decode(data: &[u8], globals: &[u8], w: usize, h: usize, pixels: u64, cancel: &Cancel) -> Result<(Vec<u8>, bool)>
+crate::jpx: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Colours
+crate::jpx: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Colours :: Cmyk
+crate::jpx: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Colours :: Gray
+crate::jpx: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Colours :: Rgb
+crate::jpx: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Colours :: Ycc
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Jpx
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Jpx :: pub alpha: Option<Plane>
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Jpx :: pub colours: Option<Colours>
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Jpx :: pub damaged: bool
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Jpx :: pub h: usize
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Jpx :: pub planes: Vec<Plane>
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Jpx :: pub w: usize
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Plane
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Plane :: pub depth: u32
+crate::jpx: #[derive(Clone, Debug, PartialEq)] pub struct Plane :: pub px: Vec<u16>
+crate::jpx: impl Area
+crate::jpx: impl Bench
+crate::jpx: impl Coding
+crate::jpx: impl Heads<'_>
+crate::jpx: impl How
+crate::jpx: impl Num for f32
+crate::jpx: impl Num for i32
+crate::jpx: impl Steps
+crate::jpx: impl Tree
+crate::jpx: impl<'a> Boxes<'a>
+crate::jpx: pub fn decode(file: &[u8], most: Option<(f64, f64)>, pixels: u64, cancel: &Cancel) -> Result<Jpx>
 crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind
 crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: ArrayClose
 crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: ArrayOpen
@@ -252,6 +308,13 @@ crate::links: impl Document :: pub fn has_outline(&self) -> bool
 crate::links: impl Document :: pub fn links(&self, page: &Page, pages: &[Page], places: &Places) -> Vec<Link>
 crate::links: impl Document :: pub fn outline(&self, pages: &[Page], places: &Places, cancel: &Cancel) -> Result<Vec<Heading>>
 crate::links: impl Document :: pub fn places(&self, pages: &[Page], cancel: &Cancel) -> Result<Places>
+crate::mq: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Cx(u8)
+crate::mq: #[derive(Clone, Debug)] pub struct Mq<'a>
+crate::mq: impl Cx
+crate::mq: impl Cx :: pub fn at(state: u8) -> Cx
+crate::mq: impl<'a> Mq<'a>
+crate::mq: impl<'a> Mq<'a> :: pub fn bit(&mut self, cx: &mut Cx) -> u8
+crate::mq: impl<'a> Mq<'a> :: pub fn new(data: &'a[u8]) -> Mq<'a>
 crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct ObjId
 crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct ObjId :: pub gen: u16
 crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct ObjId :: pub num: u32

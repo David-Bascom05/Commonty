@@ -63,7 +63,7 @@ Commonty keeps the PDF as it was before the save as an earlier version, with eve
 
 - **The PDF is signed.** Deleting a page breaks the signature, and Commonty says so first. Marks, and pages moved or turned, leave the signed part as it is.
 - **A letter cannot be written.** Text on a page has the letters of Western Europe only, so far. A note takes any letter.
-- **A page cannot be redacted.** Some fonts, patterns and scans cannot be taken apart safely yet. Commonty then says which page, and saves nothing.
+- **A page cannot be redacted.** Some fonts and patterns cannot be taken apart safely yet, nor can a damaged picture. Commonty then says which page, and saves nothing.
 - **The PDF cannot be changed.** Damaged and encrypted PDFs can be read but not changed. Nor can a PDF you open from a mail or a page.
 - **A mark from another program cannot be changed.** Stamps, shapes and styled text only show, so far.
 

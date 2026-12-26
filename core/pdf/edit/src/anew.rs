@@ -16,6 +16,7 @@ const UNSEEN: [&str; 17] = [
 // parts of the document, not of a page's looks
 const PARTS: [&str; 7] = ["Page", "Pages", "Catalog", "Annot", "StructElem", "StructTreeRoot", "Outlines"];
 const PICTURE: &str = "a picture is of a kind that cannot be changed yet";
+const TORN: &str = "a picture on it could not be read whole";
 // how good a photo is once it is written again
 const QUALITY: u8 = 92;
 
@@ -31,11 +32,13 @@ pub struct Anew<'a> {
     // the old object's number to the new one's, and those still to be taken over
     taken: HashMap<u32, u32>,
     todo: Vec<(u32, u32)>,
+    /// why something that was taken over cannot be
+    pub refused: Option<&'static str>,
 }
 
 impl<'a> Anew<'a> {
     pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Anew<'a> {
-        Anew { doc, cancel, clean: Clean::new(doc, cancel), objects: vec![], taken: HashMap::new(), todo: vec![] }
+        Anew { doc, cancel, clean: Clean::new(doc, cancel), objects: vec![], taken: HashMap::new(), todo: vec![], refused: None }
     }
 
     pub fn add(&mut self, o: Object) -> Object {
@@ -108,7 +111,8 @@ impl<'a> Anew<'a> {
     }
 
     // a photo without what its own file says beside the picture: where and when it was
-    // taken, a small picture of what it was before. None: it is no photo
+    // taken, a small picture of what it was before. A scan is written plainly: one page's can lean on
+    // letter shapes that belong to another page as well. None: it is neither
     fn bare_picture(&mut self, o: &Object, s: &Stream) -> Option<Object> {
         let is = |k: &str| self.doc.dict_get(&s.dict, "Subtype").is_some_and(|t| t.as_name().is_some_and(|n| *n == *k));
         if !is("Image") {
@@ -116,10 +120,22 @@ impl<'a> Anew<'a> {
         }
         let read = self.doc.stream_decoded(o, self.cancel).ok()?;
         let (kind, how) = read.image?;
+        if [&b"CCITTFaxDecode"[..], b"CCF", b"JBIG2Decode"].contains(&&kind.0[..]) {
+            let made = self.plain_scan(o, &s.dict);
+            if made.is_none() {
+                self.refused = Some(TORN);
+            }
+            return made;
+        }
         let (kind, data) = match kind.as_str()? {
-            "DCTDecode" | "DCT" => ("DCTDecode", bare_jpeg(&read.data)?),
-            "JPXDecode" => ("JPXDecode", bare_jpx(&read.data)?),
+            "DCTDecode" | "DCT" => ("DCTDecode", bare_jpeg(&read.data)),
+            "JPXDecode" => ("JPXDecode", bare_jpx(&read.data)),
             _ => return None,
+        };
+        // what cannot be told apart is not handed on with who knows what in it
+        let Some(data) = data else {
+            self.refused = Some(TORN);
+            return None;
         };
         let mut rest = s.dict.clone();
         ["Filter", "F", "DecodeParms", "DP", "Length"].iter().for_each(|k| { rest.remove(&key(k)); });
@@ -129,6 +145,24 @@ impl<'a> Anew<'a> {
             dict.insert(key("DecodeParms"), Object::Dict(how));
         }
         Some(Object::Stream(Stream { dict, data: StreamData::Owned(data) }))
+    }
+
+    // a black and white scan as samples
+    fn plain_scan(&mut self, o: &Object, d: &Dict) -> Option<Object> {
+        let (w, h) = self.sides(d)?;
+        let read = image::samples(self.doc, o, w, h, self.cancel).ok().filter(|r| !r.damaged)?;
+        let mut rest = d.clone();
+        ["Filter", "F", "DecodeParms", "DP", "Length"].iter().for_each(|k| { rest.remove(&key(k)); });
+        let mut dict = self.copy_dict(&rest);
+        let data = deflated(&read.data).ok()?;
+        dict.extend([(key("BitsPerComponent"), int(1)), (key("Filter"), name("FlateDecode")), (key("Length"), int(data.len()))]);
+        Some(Object::Stream(Stream { dict, data: StreamData::Owned(data) }))
+    }
+
+    // how many samples across and down, if that is not too many
+    fn sides(&self, d: &Dict) -> Option<(usize, usize)> {
+        let side = |k, short| self.get(d, k, short).and_then(|n| usize::try_from(n.as_i64()?).ok()).filter(|n| (1..=1 << 20).contains(n));
+        side("Width", "W").zip(side("Height", "H")).filter(|(w, h)| (*w as u64) * (*h as u64) <= self.doc.limits().picture_pixels)
     }
 
     /// The next object that was asked for and is not here yet: its number in the old file, and in the new
@@ -178,11 +212,7 @@ impl<'a> Anew<'a> {
         let cannot = Refused::Cannot(PICTURE);
         let Object::Stream(s) = picture else { return Err(cannot) };
         let d = &s.dict;
-        let side = |k, short| self.get(d, k, short).and_then(|n| usize::try_from(n.as_i64()?).ok()).filter(|n| (1..=1 << 20).contains(n));
-        let (Some(w), Some(h)) = (side("Width", "W"), side("Height", "H")) else { return Err(cannot) };
-        if (w as u64) * (h as u64) > self.doc.limits().picture_pixels {
-            return Err(commonty_pdf::Error::Limit("the size of a picture").into());
-        }
+        let Some((w, h)) = self.sides(d) else { return Err(cannot) };
         let stencil = self.get(d, "ImageMask", "IM") == Some(Object::Bool(true));
         let own = self.get(d, "ColorSpace", "CS");
         let parts = if stencil { 1 } else { own.as_ref().and_then(|c| self.parts(c, 0)).unwrap_or(0) };
@@ -207,19 +237,34 @@ impl<'a> Anew<'a> {
                 new.insert(key(k), v);
             }
         }
-        let read = self.doc.stream_decoded(picture, self.cancel)?;
-        if let Some((kind, _)) = &read.image {
-            if *kind != *"DCTDecode" && *kind != *"DCT" {
-                return Err(cannot);
+        let read = image::samples(self.doc, picture, w, h, self.cancel).map_err(|e| if e == commonty_pdf::Error::Cancelled { e.into() } else { Refused::Cannot(TORN) })?;
+        if read.damaged {
+            return Err(Refused::Cannot(TORN));
+        }
+        if let Some(kind) = &read.photo {
+            let Ok(Some(mut p)) = image::load(self.doc, picture, self.cancel, 1, None) else { return Err(cannot) };
+            if p.damaged {
+                return Err(Refused::Cannot(TORN));
             }
-            let Ok(Some(mut p)) = image::load(self.doc, picture, self.cancel, 1) else { return Err(cannot) };
+            let fine = *kind == *"JPXDecode";
+            let see_through = fine && p.rgba.chunks_exact(4).any(|c| c[3] != 255);
             for b in boxes {
                 for (y, x0, x1) in covered(m, p.width, p.height, b) {
                     p.rgba[(y * p.width + x0) * 4..(y * p.width + x1) * 4].fill(0);
                 }
             }
-            let gray = parts == 1;
-            if parts == 4 || parts == 0 {
+            // JPEG 2000 brings its colours itself, and what shows through as well
+            let gray = if fine { p.rgba.chunks_exact(4).all(|c| c[0] == c[1] && c[1] == c[2]) } else { parts == 1 };
+            if see_through {
+                let through: Vec<u8> = p.rgba.chunks_exact(4).map(|c| c[3]).collect();
+                let mask = Dict::from([(key("Type"), name("XObject")), (key("Subtype"), name("Image")), (key("Width"), int(p.width)), (key("Height"), int(p.height)), (key("ColorSpace"), name("DeviceGray")), (key("BitsPerComponent"), int(8))]);
+                let mask = self.add_stream(mask, &through)?;
+                new.insert(key("SMask"), mask);
+            }
+            if fine && gray {
+                new.insert(key("ColorSpace"), name("DeviceGray"));
+                new.remove(&key("Decode"));
+            } else if fine || parts == 4 || parts == 0 {
                 new.insert(key("ColorSpace"), name("DeviceRGB"));
                 new.remove(&key("Decode"));
             }
@@ -230,7 +275,8 @@ impl<'a> Anew<'a> {
             new.extend([(key("Width"), int(p.width)), (key("Height"), int(p.height)), (key("BitsPerComponent"), Object::Int(8)), (key("Filter"), name("DCTDecode")), (key("Length"), int(out.len()))]);
             return Ok(self.add(Object::Stream(Stream { dict: new, data: StreamData::Owned(out) })));
         }
-        let bits = if stencil { 1 } else { self.get(d, "BitsPerComponent", "BPC").and_then(|b| b.as_i64()).unwrap_or(8) as usize };
+        let bits = if stencil { 1 } else { read.bits.unwrap_or_else(|| self.get(d, "BitsPerComponent", "BPC").and_then(|b| b.as_i64()).unwrap_or(8) as usize) };
+        new.insert(key("BitsPerComponent"), int(bits));
         if parts == 0 || ![1, 2, 4, 8, 16].contains(&bits) {
             return Err(cannot);
         }
@@ -325,10 +371,33 @@ fn bare_jpeg(b: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-// a JPEG 2000 file without its boxes of words (T.800, annex I). The bare picture alone stays as it is
+// a JPEG 2000 picture without the remarks in its head (T.800, A.9.2), nor what stands after its end
+fn bare_codestream(b: &[u8]) -> Option<Vec<u8>> {
+    let mut out = b.strip_prefix(&[0xff, 0x4f]).map(|_| vec![0xff, 0x4f])?;
+    let mut i = 2;
+    let long = |i: usize, n: usize| Some(b.get(i..i + n)?.iter().fold(0usize, |v, x| v << 8 | usize::from(*x)));
+    while *b.get(i + 1)? != 0x90 {
+        let seg = b.get(i..i + 2 + long(i + 2, 2)?)?;
+        if seg[1] != 0x64 {
+            out.extend_from_slice(seg);
+        }
+        i += seg.len();
+    }
+    let from = i;
+    while b.get(i..i + 2) == Some(&[0xff, 0x90]) {
+        i = match long(i + 6, 4)? { 0 => b.len(), n if n < 12 => return None, n => i.checked_add(n)?.min(b.len()) };
+    }
+    out.extend_from_slice(&b[from..i]);
+    if !out.ends_with(&[0xff, 0xd9]) {
+        out.extend_from_slice(&[0xff, 0xd9]);
+    }
+    Some(out)
+}
+
+// a JPEG 2000 file without its boxes of words (T.800, annex I)
 fn bare_jpx(b: &[u8]) -> Option<Vec<u8>> {
     if b.starts_with(&[0xff, 0x4f]) {
-        return Some(b.to_vec());
+        return bare_codestream(b);
     }
     let (mut out, mut i) = (vec![], 0);
     while i < b.len() {
@@ -340,7 +409,12 @@ fn bare_jpx(b: &[u8]) -> Option<Vec<u8>> {
             n => n,
         };
         let part = b.get(i..i.checked_add(long)?).filter(|_| long >= 8)?;
-        if [&b"jP  "[..], b"ftyp", b"jp2h", b"jp2c"].contains(&kind) {
+        if kind == b"jp2c" {
+            let own = bare_codestream(part.get(if b[i..i + 4] == [0, 0, 0, 1] { 16 } else { 8 }..)?)?;
+            out.extend_from_slice(&u32::try_from(own.len() + 8).ok()?.to_be_bytes());
+            out.extend_from_slice(b"jp2c");
+            out.extend_from_slice(&own);
+        } else if [&b"jP  "[..], b"ftyp", b"jp2h"].contains(&kind) {
             out.extend_from_slice(part);
         }
         i += long;

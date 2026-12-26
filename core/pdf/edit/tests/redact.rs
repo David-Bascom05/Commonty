@@ -199,7 +199,7 @@ fn a_photo_loses_what_is_under_the_box_and_keeps_the_rest() {
         let res = d.dict_get(&p.dict, "Resources").unwrap();
         let all = d.dict_get(res.as_dict().unwrap(), "XObject").unwrap();
         let o = all.as_dict().unwrap().values().map(|o| d.resolve(o)).find(|o| o.as_dict().is_some_and(|x| x.contains_key(&commonty_pdf::Name::new("Width")))).unwrap();
-        commonty_pdf::image::load(d, &o, &c, 1).unwrap().unwrap()
+        commonty_pdf::image::load(d, &o, &c, 1, None).unwrap().unwrap()
     };
     let (a, b, other) = (picture(&was, 0), picture(&new.doc, 0), picture(&new.doc, 1));
     let px = |p: &commonty_pdf::image::Picture, x: usize, y: usize| p.rgba[(y * p.width + x) * 4..][..3].to_vec();
@@ -296,7 +296,7 @@ fn what_cannot_be_taken_out_for_sure_is_refused() {
     let mut far = o.clone();
     far[2].1 = "<< /Type /Font /Subtype /Type0 /BaseFont /Odd /Encoding /UniJIS-UTF16-V /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Odd >>] >>".into();
     assert!(matches!(no(&far, &boxes()), Some(Refused::CannotOn(0, _))), "{:?}", no(&far, &boxes()));
-    // a scan in a kind that cannot be written yet
+    // a scan that cannot be read whole
     let mut fax = o.clone();
     fax[24].1 = streamed("/Type /XObject /Subtype /Image /Width 32 /Height 32 /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode", "0000");
     assert!(matches!(no(&fax, &boxes()), Some(Refused::CannotOn(0, _))));
@@ -304,6 +304,56 @@ fn what_cannot_be_taken_out_for_sure_is_refused() {
     let c = Cancel::new();
     c.stop();
     assert!(redact(&open(table(&o)), &boxes(), &c).is_err());
+}
+
+#[test]
+fn a_scan_of_any_kind_loses_what_is_under_the_box_and_nothing_else() {
+    let c = Cancel::new();
+    let scans = include_str!("../../tests/support/scans.txt").lines().filter(|l| !l.starts_with('#'));
+    let mut seen = 0;
+    for f in scans.map(|l| l.split('|').collect::<Vec<_>>()) {
+        let (w, h): (usize, usize) = (f[1].parse().unwrap(), f[2].parse().unwrap());
+        let (filter, parms) = f[3].split_once(' ').unwrap_or((f[3], ""));
+        let colours = if filter == "/JPXDecode" { "" } else { "/ColorSpace /DeviceGray" };
+        let globals = if f[5].is_empty() { "" } else { "/JBIG2Globals 25 0 R" };
+        let mut o = objects();
+        o[7].1 = streamed("", "q 200 0 0 300 50 50 cm /Im1 Do Q");
+        o[8].1 = o[7].1.clone();
+        o[4].1 = "<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>".into();
+        // the shapes one scan leans on may be the other's as well
+        o[23].1 = streamed("/Filter /ASCIIHexDecode", &format!("{}>", f[5]));
+        o[23].0 = 25;
+        o[24].1 = streamed(&format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} {colours} /BitsPerComponent 1 /Filter [/ASCIIHexDecode {filter}] /DecodeParms [null << {parms} {globals} >>]"), &format!("{}>", f[4]));
+        o[24].0 = 24;
+        o[6].1 = "<< /XObject << /Im1 24 0 R >> >>".into();
+        o.swap(23, 24);
+        // the left half of the first page's
+        let new = done(&table(&o), &[(0, vec![at([40.0, 40.0, 150.0, 360.0])])]).doc;
+        let picture = |d: &Document, page: usize| {
+            let p = &d.pages(&c).unwrap()[page];
+            let res = d.dict_get(&p.dict, "Resources").unwrap();
+            let all = d.dict_get(res.as_dict().unwrap(), "XObject").unwrap();
+            let o = d.resolve(all.as_dict().unwrap().values().next().unwrap());
+            commonty_pdf::image::load(d, &o, &c, 1, None).unwrap().unwrap()
+        };
+        let (was, a, b) = (picture(&open(table(&o)), 0), picture(&new, 0), picture(&new, 1));
+        assert_eq!((a.width, a.height), (w, h), "{}", f[0]);
+        // what JPEG makes of a photo is a shade off
+        let shade = if filter == "/JPXDecode" { 70 } else { 0 };
+        for (i, ((was, a), b)) in was.rgba.chunks_exact(4).zip(a.rgba.chunks_exact(4)).zip(b.rgba.chunks_exact(4)).enumerate() {
+            let near = |a: &[u8]| (0..3).all(|k| a[k].abs_diff(was[k]) <= shade);
+            match (i % w) as f64 + 0.5 - w as f64 / 2.0 {
+                x if x < -1.0 => assert!(a[..3].iter().all(|v| *v <= shade), "{} {i}: {a:?}", f[0]),
+                x if x > 1.0 => assert!(near(a), "{} {i}: {a:?} {was:?}", f[0]),
+                _ => {}
+            }
+            assert_eq!(was, b, "{} {i}", f[0]);
+        }
+        let raw = |what: &[u8]| new.data().windows(what.len()).any(|w| w == what);
+        assert!(!raw(b"JBIG2") && !raw(b"CCITT") && !raw(b"OpenJPEG"), "{}", f[0]);
+        seen += 1;
+    }
+    assert!(seen > 25);
 }
 
 #[test]
