@@ -884,6 +884,28 @@ mod tests {
         at(c).give(c, true);
     }
 
+    // the disk takes longer than the app waits: what waits is still written
+    #[test]
+    fn a_text_not_written_in_time_is_not_said_to_be_and_is_still_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _) = two_devices(tmp.path());
+        let slot = at(&a).slot(&file_of(N));
+        let slow = guard(&slot.file);
+        std::thread::scope(|s| {
+            let saving = s.spawn(|| save(&a, "Dear Ann", None));
+            while guard(&slot.turn).asked == 0 {
+                std::thread::yield_now();
+            }
+            assert!(!at(&a).settle(Duration::from_millis(50)), "it is not on the disk");
+            drop(slow);
+            assert!(at(&a).settle(Duration::from_secs(30)));
+            // read as the next start does, from the disk alone
+            let again = Folder { dir: a.dir().into(), slots: Default::default(), heads: Default::default(), ending: Default::default(), last: Default::default() };
+            assert_eq!(again.read(&a, "mail", N).unwrap().unwrap().bytes, b"Dear Ann");
+            saving.join().unwrap().unwrap();
+        });
+    }
+
     #[test]
     fn a_text_is_here_at_once_and_on_the_other_device_once_sent() {
         let tmp = tempfile::tempdir().unwrap();

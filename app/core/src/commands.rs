@@ -14,6 +14,7 @@ pub const COMMANDS: &[&str] = &[
     "unlock",
     "lock",
     "leave",
+    "lock_drawn",
     "activity",
     "sign_in",
     "manage",
@@ -59,6 +60,8 @@ pub const WHILE_LOCKED: &[&str] = &[
     // what the lock screen shows, and locking again
     "status",
     "lock",
+    // that the lock screen is drawn
+    "lock_drawn",
     // unlocking
     "unlock",
     // signing in and recovering, with a code scanned or opened by a link
@@ -738,7 +741,7 @@ mod tests {
     // longer is a decision (docs/design/testing/device-core.md)
     #[test]
     fn what_a_locked_window_may_call_is_listed() {
-        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
+        assert_eq!(WHILE_LOCKED, ["status", "lock", "lock_drawn", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
         assert!(WHILE_LOCKED.iter().all(|c| COMMANDS.contains(c)));
     }
 

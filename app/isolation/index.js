@@ -8,6 +8,7 @@ const allowed = new Set([
   "unlock",
   "lock",
   "leave",
+  "lock_drawn",
   "activity",
   "sign_in",
   "manage",

@@ -255,6 +255,7 @@ crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::a
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
 crate::device: impl Device :: pub fn lock(&self, why: Why)
 crate::device: impl Device :: pub fn lock_after(&self, sitting: u64, why: Why, handed: impl Fn() -> bool)
+crate::device: impl Device :: pub fn on_lock(&self, told: Box<dyn Fn() + Send + Sync>)
 crate::device: impl Device :: pub fn open(dir: &Path) -> Device
 crate::device: impl Device :: pub fn personal_things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn place(&self, c: &Client, name: &str) -> Result<String, String>
@@ -283,6 +284,7 @@ crate::device: impl Device :: pub fn take_file(&self, name: &str, reader: &mut d
 crate::device: impl Device :: pub fn tell_page(&self, app: &'static str)
 crate::device: impl Device :: pub fn things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn tick(&self) -> bool
+crate::device: impl Device :: pub fn tick_at(&self, now: u64) -> bool
 crate::device: impl Device :: pub fn to_change(&self, c: &Client, name: &str) -> Result<String, String>
 crate::device: impl Device :: pub fn try_now(&self) -> (bool, bool)
 crate::device: impl Device :: pub fn unlock_now(&self, pin: Option<&str>, standing: &dyn Fn(Arc<dyn DeviceKey>) -> Result<(), String>) -> Result<(), String>
@@ -298,6 +300,7 @@ crate::device: impl Device :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&
 crate::device: impl Device :: pub fn with_parts(dir: &Path, store: Box<dyn KeyStore>, cfg: Config, security: Option<Box<dyn Authenticator>>, passkey: Option<Box<dyn Authenticator>>) -> Device
 crate::device: impl Device :: pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device
 crate::device: impl Device :: pub fn write_failed(&self, e: commonty_storage::Error) -> String
+crate::device: impl Device :: pub fn written_after_lock(&self, most: std::time::Duration) -> bool
 crate::device: impl Drop for Lent<'_>
 crate::device: impl Held
 crate::device: impl Inner
