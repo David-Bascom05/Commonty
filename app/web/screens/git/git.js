@@ -1908,8 +1908,7 @@ function thread(p, host, root) {
         const show = (d) => {
           change = d;
           body.replaceChildren(pullFiles({ p, host, t, d, comment, act, at: (f) => to.pullFiles(p.owner, p.repo, p.number, f),
-            // the head of another's fork is read there
-            bytes: (id, path, now) => () => host.data.bytes(...(now && t.headRepo && p.owner !== host.me() ? t.headRepo.split("/") : [p.owner, p.repo]), id, path) }));
+            bytes: (id, path) => () => host.data.bytes(p.repo, id, path) }));
         };
         const newest = t.revisions?.at(-1)?.head;
         if (change && change.head === newest) show(change);

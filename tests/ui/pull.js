@@ -107,7 +107,12 @@ const TESTS = {
     const stl = seen.find((f) => f.name === "part.stl");
     must(stl.old === null && stl.id === head, "what is before an added file");
     await seen[0].old(); await seen[0].now();
-    must(p.asked("bytes").map((a) => a.slice(1).join()).join("|") === `ann,garden,${from},beds.txt|ann,garden,${head},beds.txt`, JSON.stringify(p.asked("bytes")));
+    must(p.asked("bytes").map((a) => a.slice(1).join()).join("|") === `garden,${from},beds.txt|garden,${head},beds.txt`, JSON.stringify(p.asked("bytes")));
+  },
+  async "another member's files are not read for a viewer"() {
+    let called = 0;
+    await page(files, { host: { me: () => "bob", changed: () => { called += 1; return null; } } });
+    must(!called && all("c-diff").length === 2, `${called} opened`);
   },
 };
 
