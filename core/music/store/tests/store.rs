@@ -1034,6 +1034,46 @@ fn folders_of_playlists_reach_the_other_device_and_removing_one_leaves_its_playl
     assert!(a.add_folder(&mine, "  ", 1).is_err() && a.add_folder(&mine, "x\u{7}", 1).is_err());
 }
 
+// a version from before folders stamps them as read and keeps nothing of them; the one after it
+// (an update, or back again) reads them once more
+#[test]
+fn records_an_older_version_passed_over_are_read_by_the_next_one() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    let p = Music::new_playlist("Sunday", 100).unwrap();
+    let id = p.id.clone();
+    a.save_playlist(&mine, p).unwrap();
+    let quiet = a.add_folder(&mine, "Quiet", 100).unwrap();
+    a.place_playlist(&mine, &id, Some(&quiet), 101).unwrap();
+    a.save_record(&mine, record("an-item", "Ferry songs", 102, false)).unwrap();
+    add(&mut a, &t.lib, &bytes(4000, 1), None, "One");
+    t.look(&mut b, 200);
+    drop(b);
+    // the state as the older version writes it
+    let disk = commonty_storage_media::cache::Disk::new(t.d2.path(), [2; 32]).unwrap();
+    let mut state: serde_json::Value = serde_json::from_slice(&disk.get("music/state").unwrap()).unwrap();
+    assert!(state["mine_stamps"].as_object().unwrap().contains_key("music/p/folders"));
+    state.as_object_mut().unwrap().remove("reads");
+    for new in ["folders", "saved"] { state["own"].as_object_mut().unwrap().remove(new); }
+    disk.put("music/state", &serde_json::to_vec(&state).unwrap()).unwrap();
+    let stored = |m: &Mem| m.0.lock().unwrap().clone();
+    let before = (stored(&t.lib), stored(&t.mine));
+    // offline too, what the older one had is there from the start
+    let mut b = t.two();
+    assert_eq!((b.playlists().count(), b.tracks().count()), (1, 1));
+    t.look(&mut b, 300);
+    assert_eq!((b.folders().of(&id), b.saved().active().len()), (Some(quiet.as_str()), 1));
+    assert_eq!((b.playlists().count(), b.tracks().count()), (1, 1));
+    assert!(before == (stored(&t.lib), stored(&t.mine)), "nothing stored is written");
+    // once, not at each start
+    drop(b);
+    let b = t.two();
+    let seen = Seen::new(&t.mine);
+    Music::fetch(b.snapshot(), &t.lib, &Mine(&seen)).map(drop).unwrap();
+    assert!(seen.take().iter().all(|(op, ..)| op != "get"), "nothing is read again");
+}
+
 // ---- the person's own records under music/p/: copies left by two devices, and a record that cannot be read
 
 // storage as the person's own answers it: a record two devices wrote at once is kept as a
