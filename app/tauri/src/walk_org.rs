@@ -197,6 +197,8 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgGrantAdded", "__w.click('.org-flow c-choice .opt', 'Files'); __w.click('.org-flow c-choice .opt', 'Read'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Save')",
      "=document.querySelectorAll('.org-tab .sect')[1]?.querySelectorAll('c-row').length === 2"),
     ("OrgAddPerson", "__w.click('.org-who .back-link'); setTimeout(() => __w.click('c-button button', 'Add a person'), 400)", "c-field#org-username"),
+    // friends are offered before anything is typed; sam, a friend too, is in it already
+    ("OrgOffers", "", "=[...document.querySelectorAll('.org-flow .people-offers .pname')].map((n) => n.textContent).join() === 'cleo'"),
     ("OrgPersonAdded", "__w.type('#org-username input', 'tom'); __w.click('.org-flow c-choice .opt', 'Everything'); setTimeout(() => { __w.click('.org-flow c-choice .opt', 'Member'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Add'); }, 300)",
      "=[...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'tom')"),
     ("OrgNewTeam", "__w.click('c-button button', 'New team')", "c-field#team-name"),

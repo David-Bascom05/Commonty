@@ -8,6 +8,7 @@ import "../../kit/choice.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { invoke, status, go, here, when, toast, fail, friendsWait } from "../../app.js";
+import { avatar } from "../../shared/people/avatar.js";
 import { drawQr } from "../signin/signin.js";
 
 const people = (action) => invoke("people", { action });
@@ -34,10 +35,6 @@ async function act(action, said) {
 }
 
 const nameOf = (p) => p.name ?? "A closed account";
-// their picture, if they set one, or the first letter
-const avatar = (p) => el("span", { className: "avatar", ariaHidden: "true" }, p.face?.picture
-  ? el("img", { src: `data:image/jpeg;base64,${p.face.picture}`, alt: "" })
-  : [...(p.face?.name || p.name || "?")][0].toUpperCase());
 function button(label, onclick, variant = "secondary") {
   const b = el("c-button", { label, variant, size: "small" });
   b.onclick = async () => {

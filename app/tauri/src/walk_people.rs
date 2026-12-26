@@ -1,5 +1,5 @@
 // The walk's Friends (docs/design/people.md), made up: two friends, one who
-// asks, and people only an exact username finds
+// asks (the sam of walk_games.rs), and people only an exact username finds
 use commonty_app_people::face::{self, Face};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -25,7 +25,7 @@ static WORLD: Mutex<Option<World>> = Mutex::new(None);
 
 fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
     f(WORLD.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| World {
-        people: vec![("aa", "ann", "friend"), ("cc", "cleo", "friend"), ("dd", "sam", "wants"), ("bb", "ben", "none"), ("ee", "lee", "none")],
+        people: vec![("aa", "ann", "friend"), ("cc", "cleo", "friend"), ("02", "sam", "wants"), ("bb", "ben", "none"), ("ee", "lee", "none"), ("11", "tom", "none")],
         who: "anyone".into(),
         live: true,
         links: vec![],
@@ -102,7 +102,7 @@ pub fn people(action: &Value) -> Result<Value, String> {
             "count" if !w.live => return Ok(json!({ "count": null })),
             "count" => return Ok(json!({ "count": w.people.iter().filter(|p| p.2 == "wants").count() })),
             "find" => {
-                let p = w.people.iter().find(|p| action["name"] == p.1).ok_or("Nobody has that username. Check the spelling, or send them a link.")?;
+                let p = w.people.iter().find(|p| action["name"] == p.1).ok_or("Nobody has that username. Check the spelling.")?;
                 return Ok(json!({ "id": p.0.repeat(32), "name": p.1, "state": p.2, "me": false }));
             }
             "ask" => stand(w, id, "asked"),

@@ -297,7 +297,7 @@ impl PeopleExt for Device {
                         (fresh, k)
                     }
                 };
-                let k = k.ok_or("Nobody has that username. Check the spelling, or send them a link.")?;
+                let k = k.ok_or("Nobody has that username. Check the spelling.")?;
                 let r = reading(&sitting)?.all.of(&k);
                 Ok(json!({ "id": hex::encode(k), "name": name_of(&st, &k), "state": r.state_at(t), "me": k == me }))
             }

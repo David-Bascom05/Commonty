@@ -3,8 +3,8 @@
 Status: decided 2026-12-25, being built. The list and what travels between two
 people: `core/people`; the inbox on the boxes: `core/storage/net/src/people.rs`; the
 stamps: `core/accounts/worker/src/allowance.rs`; on the device: `app/people`; the
-screen: `app/web/screens/people`. The picker follows. Asking works once the users
-Worker gives stamps and the boxes take asks. Until one of a person's boxes has read
+screen: `app/web/screens/people`; picking a person: `app/web/shared/people` (Games'
+invites and adding someone to an organisation). Asking works once the users Worker gives stamps and the boxes take asks. Until one of a person's boxes has read
 the month's stamp key, the window has no Friends at all (`live` in
 `app/people/src/post.rs`); then it is there by itself.
 
