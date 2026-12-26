@@ -15,6 +15,7 @@ use commonty_storage::public::suspended_at;
 use commonty_storage_net::copies::{copy_id, Placement};
 use commonty_storage_net::front::Door;
 use commonty_storage_net::service::signers_in;
+use commonty_storage_net::site_visits::{self, All};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -22,7 +23,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Key = [u8; 32];
 
@@ -44,6 +45,7 @@ const A_PAGE: usize = 1_024;
 const MOST_PAGES: usize = 16;
 /// Looks until a record that was no good is read again.
 const AGAIN: u64 = 12;
+const VISITS_EVERY: Duration = Duration::from_secs(60);
 /// More than any placement is.
 const PLACED: u64 = 64 << 10;
 
@@ -247,6 +249,24 @@ impl Shown {
         doors
     }
 
+    /// How often each site here was opened, for its owner
+    /// (docs/design/sites.md, Visits).
+    pub fn visits(&self) -> All {
+        let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = All::new();
+        for (label, days) in self.sites.visits() {
+            if let Some((owner, _)) = last.get(&label) {
+                all.entry(hex::encode(owner)).or_default().insert(label, days);
+            }
+        }
+        all
+    }
+
+    /// Goes on counting from the numbers kept before a restart.
+    pub fn count_on(&self, kept: &Path) {
+        self.sites.count_on(site_visits::kept(kept).unwrap_or_default().into_values().flatten().collect());
+    }
+
     // the newest record that is whole here; one still arriving waits
     fn newest_live(&self, space: &Scoped, owner: &Key, label: &str, (all, with): (&[String], u64), share: &mut Share, last: &mut HashMap<String, (Key, String)>) {
         let look = self.looks.load(Ordering::Relaxed);
@@ -347,6 +367,9 @@ pub struct Config {
     pub doors: PathBuf,
     /// Seconds between looks at the store.
     pub every: u64,
+    /// Where the count of visits outlives a restart of the box.
+    #[serde(default)]
+    pub kept: Option<PathBuf>,
 }
 
 fn key(s: &str) -> Result<Key, String> {
@@ -355,9 +378,9 @@ fn key(s: &str) -> Result<Key, String> {
     Ok(out)
 }
 
-fn write_doors(path: &Path, doors: &BTreeMap<String, Door>) -> std::io::Result<()> {
+fn write(path: &Path, what: &impl serde::Serialize) -> std::io::Result<()> {
     let new = path.with_extension("new");
-    std::fs::write(&new, serde_json::to_vec(doors)?)?;
+    std::fs::write(&new, serde_json::to_vec(what)?)?;
     std::fs::rename(new, path)
 }
 
@@ -390,6 +413,11 @@ pub async fn run(c: Config) -> Result<(), String> {
     let looking = shown.clone();
     std::thread::spawn(move || {
         let (mut known, mut told) = (Vec::new(), None);
+        if let Some(kept) = &c.kept {
+            looking.count_on(kept);
+        }
+        // when the visits were written last, and what
+        let mut counted: Option<(Instant, All)> = None;
         loop {
             match members(&users) {
                 Ok(m) => known = m,
@@ -399,10 +427,20 @@ pub async fn run(c: Config) -> Result<(), String> {
             if !known.is_empty() {
                 let doors = looking.look(&known);
                 if told.as_ref() != Some(&doors) {
-                    match write_doors(&c.doors, &doors) {
+                    match write(&c.doors, &doors) {
                         Ok(()) => told = Some(doors),
                         Err(e) => eprintln!("commonty-site-box: {}: {e}", c.doors.display()),
                     }
+                }
+                let visits = looking.visits();
+                // they come all the time: written once a minute
+                if counted.as_ref().is_none_or(|(at, v)| *v != visits && at.elapsed() >= VISITS_EVERY) {
+                    for to in [Some(site_visits::file(&c.doors)), c.kept.clone()].into_iter().flatten() {
+                        if let Err(e) = write(&to, &visits) {
+                            eprintln!("commonty-site-box: {}: {e}", to.display());
+                        }
+                    }
+                    counted = Some((Instant::now(), visits));
                 }
             }
             std::thread::sleep(every);

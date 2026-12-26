@@ -14,6 +14,7 @@ let now = { ...base, site: null };
 const answers = {
   repo: async (o, r) => ({ name: r, defaultBranch: "main", public: true }),
   site: async () => { if (now.id) throw now; return now; },
+  siteVisits: async () => ({ today: 1, week: 20, month: 1300, away: 0 }),
   openDeployment: async (r, id) => { asked.push(`open ${id}`); },
   visitSite: async (r, pull) => { asked.push(`visit ${pull ?? ""}`); },
   changeSite: async (r, what) => {
@@ -123,6 +124,7 @@ try {
   is($(".site-building .run-log").hidden, true, "and it is hidden again");
   is(asked.length, askedOnce, "then nothing more is asked");
   is($(".site-address .note").textContent.startsWith("Shows “Second”"), true, "what is live stays");
+  is([...work.querySelectorAll(".site-number")].map((n) => n.textContent).join(), `1today,20in 7 days,${(1300).toLocaleString()}in 30 days`, "how often its pages were opened");
   await press(".site-address button", "Visit");
   is(asked.at(-1), "visit ", "the live site opens");
   is(Boolean($(".site-address button[aria-label='Copy the address']")), true, "and its address can be copied");

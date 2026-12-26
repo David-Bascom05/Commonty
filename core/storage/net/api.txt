@@ -32,6 +32,7 @@ crate: pub mod roots
 crate: pub mod server
 crate: pub mod service
 crate: pub mod shared
+crate: pub mod site_visits
 crate: pub mod status
 crate: pub mod tpm
 crate: pub mod wire
@@ -960,6 +961,7 @@ crate::server: impl PieceServer :: pub fn with_removed(mut self, removed: Arc<cr
 crate::server: impl PieceServer :: pub fn with_request_room(self, room: usize) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_sites(mut self, doors: Option<std::path::PathBuf>) -> PieceServer
 crate::server: impl ReplayCache
 crate::server: pub const SKEW: u64
 crate::server: pub const STAGED_FOR: u64
@@ -1051,6 +1053,14 @@ crate::shared: pub fn feed_decision(kept: Option<(Option<Key>, bool, u64)>, last
 crate::shared: pub struct SharedGate
 crate::shared: pub struct SharedStore
 crate::shared: pub type Opener = Arc<dyn Fn(Arc<dyn KeySigner>) -> Arc<dyn PieceStore> + Send + Sync>
+crate::site_visits: pub const DAYS: u64
+crate::site_visits: pub const NAME: &str
+crate::site_visits: pub fn file(doors: &Path) -> PathBuf
+crate::site_visits: pub fn kept(at: &Path) -> Option<All>
+crate::site_visits: pub fn read(doors: &Path, owner: &Key) -> Own
+crate::site_visits: pub type All = BTreeMap<String, Own>
+crate::site_visits: pub type ByDay = BTreeMap<u64, u64>
+crate::site_visits: pub type Own = BTreeMap<String, ByDay>
 crate::status: pub const HEALTH_STALE_AFTER: u64
 crate::status: pub const HISTORY_ALERT_BYTES: u64
 crate::status: pub const HISTORY_ALERT_PERCENT: u64

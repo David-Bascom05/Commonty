@@ -140,3 +140,4 @@ crate::sites: pub fn open(device: &Device, repo: &str, id: &str) -> Result<Strin
 crate::sites: pub fn show(device: &Device, repo: &str) -> Result<String, String>
 crate::sites: pub fn show_all(device: &Device, repos: &[String])
 crate::sites: pub fn show_soon(device: &Device, repo: &str)
+crate::sites: pub fn visits(device: &Device, repo: &str) -> Result<serde_json::Value, String>

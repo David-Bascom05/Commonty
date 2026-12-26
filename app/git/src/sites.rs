@@ -10,6 +10,7 @@ use commonty_sites_box::given::{bring_up, take_down, OnBox, Ways};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::public;
 use commonty_storage_net::remote::{parse_spec, RemoteStore};
+use commonty_storage_net::site_visits::{self, ByDay, Own};
 use commonty_sites::preview;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -99,6 +100,28 @@ pub fn address(device: &Device, repo: &str, pull: Option<u32>) -> Result<String,
     commonty_git::siteapp::address(&mut device.read_copy()?.read_copy(), &local, repo, pull)
 }
 
+/// How often the site's pages were opened: today, in 7 days and in 30, added
+/// up over the boxes that said, and how many did not.
+pub fn visits(device: &Device, repo: &str) -> Result<serde_json::Value, String> {
+    device.unlocked_here()?;
+    let mut c = device.read_copy()?.read_copy();
+    let label = sites::now(&mut c, repo)?.ok_or("this repository has no site")?.site.label;
+    let stores: Vec<_> = c.cat.boxes.iter().map(|b| c.store(b.place).cloned()).collect();
+    // side by side: one that is away takes as long as all of them
+    let said: Vec<Option<Own>> = std::thread::scope(|s| {
+        let asked: Vec<_> = stores.into_iter().map(|b| s.spawn(move || serde_json::from_slice(&b?.get(site_visits::NAME).ok()?).ok())).collect();
+        asked.into_iter().map(|a| a.join().ok().flatten()).collect()
+    });
+    let away = said.iter().filter(|s| s.is_none()).count();
+    let days: Vec<ByDay> = said.into_iter().flatten().filter_map(|mut s| s.remove(&label)).collect();
+    Ok(counted(&days, commonty_app_device::device::now() / 86400, away))
+}
+
+fn counted(boxes: &[ByDay], today: u64, away: usize) -> serde_json::Value {
+    let last = |n: u64| boxes.iter().flatten().filter(|(d, _)| **d <= today && **d + n > today).fold(0u64, |sum, (_, v)| sum.saturating_add(*v));
+    serde_json::json!({ "today": last(1), "week": last(7), "month": last(site_visits::DAYS), "away": away })
+}
+
 /// After a change to a site here: the boxes told behind what the person does.
 pub fn show_soon(device: &Device, repo: &str) {
     let repo = repo.to_string();
@@ -157,5 +180,16 @@ pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[Str
             Ok(Some(path)) => eprintln!("the site of {repo} answered {path} with something else than was deployed"),
             Err(e) => eprintln!("the site of {repo} not checked: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visits_add_up_over_boxes_by_how_long_ago() {
+        let boxes = [ByDay::from([(100, 1), (94, 10), (93, 100)]), ByDay::from([(100, 2), (71, 1000), (70, 5), (101, 7)])];
+        assert_eq!(counted(&boxes, 100, 1), serde_json::json!({ "today": 3, "week": 13, "month": 1113, "away": 1 }));
     }
 }
