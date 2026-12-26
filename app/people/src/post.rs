@@ -535,16 +535,6 @@ fn deliver(sitting: &Sitting, o: &Out, theirs: &Key) -> Result<Left, String> {
         before.retain(|_| !matches!(o.send.with, With::Pass(_)));
         o.sealed = Some(crate::kept::Sealed { to: to_key, item, before });
     }
-    // sealed anew, it is another item to a box that has it already: "used", or the
-    // one change an ask may have. So it goes only where none before it is
-    let before: Vec<String> = o.sealed.as_ref().map(|s| s.before.clone()).unwrap_or_default();
-    let left = || -> Result<(bool, bool), String> {
-        let (there, all) = device.with_client(|c| Ok(device.net.left(c, &by, &owner)))?;
-        Ok((there.iter().any(|h| before.contains(&hex::encode(h))), all))
-    };
-    if !before.is_empty() && left()?.0 {
-        return Ok(Left::Taken);
-    }
     // a stamp of a month that is over buys nothing: another
     if is_ask(&o) {
         let good = o.stamp.as_deref().and_then(al::Token::parse).is_some_and(|k| al::accepted(k.month, now()));
@@ -565,16 +555,10 @@ fn deliver(sitting: &Sitting, o: &Out, theirs: &Key) -> Result<Left, String> {
         With::Pass(_) => By::Pass,
         With::Link => By::Link,
     };
-    let sent = device.with_client(|c| Ok(device.net.leave(c, &by, &owner, &body(door, o.stamp.as_deref(), &sealed))))?;
-    // a box that did not say a moment ago may be the one that has it
-    if sent == Left::Gone && !before.is_empty() {
-        return Ok(match left()? {
-            (true, _) => Left::Taken,
-            (_, true) => Left::Gone,
-            _ => Left::Later("a box did not say whether it has this already".into()),
-        });
-    }
-    Ok(sent)
+    let change = matches!(o.send.with, With::Sent(_));
+    let mut had: BTreeSet<Key> = o.sealed.iter().flat_map(|s| &s.before).filter_map(|h| commonty_accounts::users::hex32(h).ok()).collect();
+    had.extend(change.then(|| *blake3::hash(&sealed).as_bytes()));
+    device.with_client(|c| Ok(device.net.leave(c, &by, &owner, &body(door, o.stamp.as_deref(), &sealed), &had, change)))
 }
 
 // One stamp, a few more asked for when this device has none
