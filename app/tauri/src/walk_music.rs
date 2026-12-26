@@ -125,6 +125,8 @@ static SAVED: Mutex<Vec<usize>> = Mutex::new(vec![]);
 // shuffle and repeat, as the walk leaves them
 static ORDER: LazyLock<Mutex<(bool, String)>> = LazyLock::new(|| Mutex::new((false, "off".into())));
 
+// where what plays was started from
+static FROM: Mutex<Value> = Mutex::new(Value::Null);
 // whether what plays is a radio or the mix
 static RADIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // the songs in Trash
@@ -166,13 +168,14 @@ fn status() -> Value {
         Some((queue, at, playing)) => json!({
             "podcast": ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(title, key, show, art)| json!({ "title": title, "show": show, "feed": "", "episode": "", "key": key, "art": art }))
                 .or_else(|| queue.get(*at).and_then(|id| look(id))),
-            "track": queue.get(*at), "at": at, "ms": PLACE.load(Ordering::SeqCst), "length": 232_000, "playing": playing, "locked": false, "radio": RADIO.load(Ordering::SeqCst),
+            "track": queue.get(*at), "at": at, "ms": PLACE.load(Ordering::SeqCst), "length": 232_000, "playing": playing, "locked": false, "radio": RADIO.load(Ordering::SeqCst), "from": *FROM.lock().unwrap_or_else(|e| e.into_inner()),
             "shuffle": ORDER.lock().unwrap_or_else(|e| e.into_inner()).0, "repeat": ORDER.lock().unwrap_or_else(|e| e.into_inner()).1, "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
         }),
     }
 }
 
 pub fn music(action: &Value) -> Result<Value, String> {
+    if ["play", "cataloguePlay", "radio", "archivePlay", "serverPlay", "podcastPlay"].contains(&action["do"].as_str().unwrap_or("")) { *FROM.lock().unwrap_or_else(|e| e.into_inner()) = action["from"].clone(); }
     match action["do"].as_str().unwrap_or("") {
         "open" => Ok(library()),
         "refresh" => Ok(json!({ "ok": true })),

@@ -276,6 +276,7 @@ fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>
         "podcast": podcast,
         "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
         "radio": ready.and_then(|s| s.memory(|r: &mut Going| r.0.as_ref().is_some_and(|r| r.of.is()))).unwrap_or(false),
+        "from": ready.and_then(|s| s.memory(|f: &mut PlayingFrom| f.0.as_ref().filter(|(of, _)| of.is()).map(|(_, v)| v.clone()))).flatten(),
         "locked": s.locked, "shuffle": snap.shuffle, "repeat": format!("{:?}", snap.repeat).to_lowercase(),
         "queue": snap.queue.iter().map(|t| &t.id).collect::<Vec<_>>(), "order": snap.order,
         "error": s.last_error.map(|(_, e)| e),
@@ -624,6 +625,20 @@ struct Going(Option<Arc<Radio>>);
 impl commonty_app_device::sitting::OfSitting for Going {
     const APP: &'static str = "music";
 }
+/// Where the queue that plays was started from, as the page named it.
+#[derive(Default)]
+struct PlayingFrom(Option<(commonty_music_play::Alive, Value)>);
+impl commonty_app_device::sitting::OfSitting for PlayingFrom {
+    const APP: &'static str = "music";
+}
+const FROM_MOST: usize = 2048;
+/// Keep `from` with the queue just started, whose status is `v`; not with one
+/// that another press has started since: that one has its own.
+fn started_from(p: &Player, sitting: &commonty_app_device::sitting::Sitting, from: &Value, v: &mut Value) {
+    if !from.is_object() || from.to_string().len() > FROM_MOST || p.status().track.is_none_or(|t| v["track"] != t.id) { return; }
+    sitting.memory(|f: &mut PlayingFrom| f.0 = Some((p.alive(), from.clone())));
+    v["from"] = from.clone();
+}
 /// Songs are added when fewer than this are left, this many at a time
 const RADIO_LEFT: usize = 3;
 const RADIO_MORE: usize = 5;
@@ -694,6 +709,7 @@ fn nobody(_: &str, _: u64) -> Standing { Standing { role: None, rung: None, righ
 pub trait MusicExt {
     fn music_unlocked(&self) -> Result<(), String>;
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
+    fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
     fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>;
     fn music_import_state(&self) -> Value;
     fn music_art(&self, path: &str) -> Result<Vec<u8>, String>;
@@ -762,9 +778,18 @@ fn cache_key(dir: &Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> 
 impl MusicExt for Device {
     fn music_unlocked(&self) -> Result<(), String> { self.with_client(|_| Ok(())) }
 
-    /// What the window asks of Music. Never waits for a client out on the
-    /// network: the library's first screen is this device's copy.
+    /// What the window asks of Music. What starts a queue says where it is
+    /// from (`from`: the page's own words and view); it is kept with that queue.
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
+        let mut v = self.music_does(app, action, pin)?;
+        let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let (Some(p), Some(sitting)) = (player, self.this_sitting()) { started_from(&p, &sitting, &action["from"], &mut v); }
+        Ok(v)
+    }
+
+    /// Never waits for a client out on the
+    /// network: the library's first screen is this device's copy.
+    fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
         let pressed = std::time::Instant::now();
         self.unlocked_here()?;
         let o = opened(self)?;
@@ -1361,6 +1386,14 @@ mod tests {
         let p = Arc::new(Player::new(Box::new(out), 7).unwrap());
         let first = done.added[0].clone();
         p.set_queue(queue(&first), 0).unwrap();
+        // where it was started from stays with this queue, more songs in it or not
+        let from = json!({ "name": "Night Ferry", "to": { "kind": "album", "id": "a1" } });
+        let mut v = status_json(&p, Some(&sitting));
+        assert!(v["from"].is_null());
+        started_from(&p, &sitting, &json!({ "name": "x".repeat(FROM_MOST) }), &mut v);
+        assert!(v["from"].is_null(), "too long to keep");
+        started_from(&p, &sitting, &from, &mut v);
+        assert_eq!(v["from"], from);
         // no names on them: nothing is near, and the pool is the rest of the music
         assert!(near(&first, lib.read().unwrap().tracks(), &mut Dice(1)).0.is_empty());
         let pool = Pool::new(done.added.iter().cloned().map(Pick::Own).collect(), Some((&Pick::Own(first.clone()), "")), Dice(2));
@@ -1372,6 +1405,7 @@ mod tests {
         drop(radio.pool.lock().unwrap());
         more();
         until(8);
+        assert_eq!(status_json(&p, Some(&sitting))["from"], from);
         let ids: std::collections::HashSet<String> = p.snapshot().queue.into_iter().map(|r| r.id).collect();
         assert_eq!((ids.len(), p.snapshot().at), (8, 0), "each once, and the first still plays");
         // all played: it is not looked at every second any more
@@ -1384,6 +1418,7 @@ mod tests {
         assert!(!radio.of.is());
         assert_eq!(p.add(&radio.of, queue(&done.added[1])), Ok(false));
         assert_eq!(p.snapshot().queue.len(), 1);
+        assert!(status_json(&p, Some(&sitting))["from"].is_null(), "nor said to be where it is from");
     }
 
     #[test]
