@@ -402,7 +402,8 @@ fn the_pages_files_are_kept_by_their_hash() {
         assert_eq!(w.get(bad).code, 404, "{bad}");
     }
     assert!(w.get("/").h("content-security-policy").contains("script-src 'self'"));
-    assert_eq!(w.get("/").h("set-cookie"), "");
+    let sent = w.get("/").headers;
+    assert!(!sent.keys().any(|name| name.contains("cookie")), "{sent:?}");
 }
 
 // Nothing of a repository runs on this origin: pictures and raw files are
