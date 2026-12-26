@@ -750,7 +750,9 @@ const HEARD = [{ value: "all", label: "All activity" }, { value: "participating"
 
 function watchBox(p, host) {
   if (host.web) return null;
-  const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of", options: HEARD });
+  // short here: the long one is cut off in this row
+  const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of",
+    options: HEARD.map((h) => (h.value === "participating" ? { ...h, label: "Participating" } : h)) });
   host.data.watch(p.owner, p.repo).then((w) => { pick.value = w.level; }).catch(() => {});
   pick.addEventListener("change", () => host.data.watch(p.owner, p.repo, pick.value).then(() => host.toast("Watching changed"), (e) => host.fail(e)));
   return el("span", { className: "watch-box" }, icon("bell", 16), pick);

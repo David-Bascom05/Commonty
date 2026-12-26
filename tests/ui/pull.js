@@ -213,6 +213,8 @@ const TESTS = {
       must(p.went[0] === at, `to ${p.went}`);
       const top = () => Math.round(all(".pull-file")[0].getBoundingClientRect().top - box.getBoundingClientRect().top);
       await page(at, { changes });
+      // it is brought there in the next frame drawn, which can come late
+      for (let n = 0; n < 50 && top() !== 12; n++) await settle(20);
       must(top() === 12, `${top()} from the top`);
       box.scrollTop = 0;
       await page(at, { changes });
