@@ -820,6 +820,29 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         true
     }
 
+    /// What brings a deleted record back. Where its deletion is settled, or
+    /// may be by now, another device may forget the record before it hears of
+    /// this: then all of it is written again. Not what another open writer has
+    /// counted: that is its own to write
+    pub fn put_back(&self, table: &str, record: &crate::RecordId) -> Vec<Op> {
+        let mut out = vec![set(table, *record, DELETED, Kind::Latest, b"", Some(&[0]))];
+        let under = |at: &OpRef| [Some(&self.base.checkpoint), self.candidate.as_ref().map(|c| &c.1)].into_iter().flatten().any(|c| at.n < count(&c.frontier, &at.log));
+        let cells = self.fold.cells.record(table, record);
+        if !cells.iter().any(|(k, v)| &*k.field == DELETED && k.kind == Kind::Latest && v.last().is_some_and(|v| v.bytes == [1] && under(&v.at))) {
+            return out;
+        }
+        for (key, values) in cells.iter().filter(|(k, _)| &*k.field != DELETED) {
+            let others = key.kind == Kind::Counter && self.access.open().any(|log| *log != self.log && key.member == log);
+            let kept: Vec<&crate::state::Value> = match key.kind {
+                _ if others => Vec::new(),
+                Kind::Both => values.iter().collect(),
+                kind => crate::state::shown(kind, values).into_iter().collect(),
+            };
+            out.extend(kept.iter().map(|v| set(table, *record, &key.field, key.kind, &key.member, Some(&v.bytes))));
+        }
+        out
+    }
+
     /// The batch these changes make here and now
     fn next(&mut self, mut ops: Vec<Op>) -> Result<(u64, Vec<u8>, Batch), Refused> {
         let head = self.fold.applied.get(&self.log).copied().unwrap_or_default();

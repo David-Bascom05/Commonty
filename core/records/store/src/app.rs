@@ -143,6 +143,7 @@ pub struct Edit<'a> {
     table: &'static str,
     log: LogId,
     cells: &'a Cells,
+    put_back: &'a dyn Fn(&str, &RecordId) -> Vec<Op>,
     ops: Vec<Op>,
     failed: bool,
 }
@@ -206,7 +207,11 @@ impl Edit<'_> {
     }
 
     pub fn restore(&mut self, id: RecordId) {
-        self.push(id, DELETED, Kind::Latest, b"", Some(&[0]));
+        // what this same change writes stands
+        let mut back = (self.put_back)(self.table, &id);
+        back.retain(|b| b.field == DELETED || !self.ops.iter().any(|o| o.record == id && o.field == b.field && o.member == b.member));
+        self.ops.retain(|o| !(o.record == id && o.field == DELETED));
+        self.ops.append(&mut back);
     }
 }
 
@@ -420,7 +425,7 @@ impl Db {
         if needed > table.version {
             return Err(Error::NewerApp);
         }
-        let mut edit = Edit { table: table.name, log, cells: store.replica.cells(), ops: Vec::new(), failed: false };
+        let mut edit = Edit { table: table.name, log, cells: store.replica.cells(), put_back: &|table, id| store.replica.put_back(table, id), ops: Vec::new(), failed: false };
         let out = change(&mut edit);
         let (mut ops, failed) = (edit.ops, edit.failed);
         if failed {
