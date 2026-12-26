@@ -886,6 +886,44 @@ fn emptying_trash_takes_the_songs_named_at_once_and_frees_only_them_after_a_week
     assert!(whole(&t, &a, late));
 }
 
+// Storage as a device behind by a write sees it: without the entry of the song `1`
+struct Late<'a>(&'a Mem, String);
+impl Blobs for Late<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if n.contains(&self.1) { Err(format!("no {n}")) } else { self.0.get(n) } }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { Ok(self.0.list(p)?.into_iter().filter(|(n, _)| !n.contains(&self.1)).collect()) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// The song's file imported again after it was emptied: its bytes are stored anew, so a device that has not
+// seen the import and frees the emptied song takes nothing from the new one
+#[test]
+fn a_file_added_again_after_its_song_was_emptied_has_its_own_original() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let file = bytes(4000, 40);
+    let old = add(&mut a, &t.lib, &file, None, "Song");
+    let object = |m: &Music, id: &str| m.stored(&t.lib, id, Quality::Original).unwrap().0;
+    let was = object(&a, &old);
+    a.remove(&t.lib, &old, 100).unwrap();
+    a.empty_trash(&t.lib, std::slice::from_ref(&old), 200).unwrap();
+    t.look(&mut b, 210);
+    let new = add(&mut a, &t.lib, &file, None, "Song");
+    assert_ne!(object(&a, &new), was, "another original");
+    // the second device is not told of the import
+    assert!(b.entry(&new).is_none());
+    assert_eq!(b.finish_emptied(&Late(&t.lib, new.clone()), &Mine(&t.mine), 200 + 8 * DAY, &none).unwrap(), 1);
+    assert!(t.lib.get_range(&was, 0, 1).is_err(), "the emptied song is freed");
+    assert!(whole(&t, &a, &new), "the new one plays");
+    // the same for a song only in Trash; one in the library is still stored once
+    a.remove(&t.lib, &new, 300).unwrap();
+    let third = add(&mut a, &t.lib, &file, None, "Song");
+    assert_ne!(object(&a, &third), object(&a, &new));
+    let fourth = add(&mut a, &t.lib, &file, None, "Song");
+    assert_eq!(object(&a, &fourth), object(&a, &third));
+}
+
 // Emptying waits for no other device; what destroys does, and says so to no person
 #[test]
 fn emptying_trash_works_offline_and_a_song_put_in_trash_again_is_there_again() {
