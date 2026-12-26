@@ -52,7 +52,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
     match act.as_str() {
         "list" => {
             let apps: Vec<Value> = if !crate::walk::files_apps() { Vec::new() } else {
-                [("photos/state", 900_000u64), ("movies/state", 84_000), ("git/tips", 12_000)].iter()
+                [("photos/state", 900_000u64), ("movies/state", 84_000), ("music/state", 9_000), ("git/tips", 12_000)].iter()
                     .map(|(n, s)| json!({ "app": n.split('/').next(), "name": n, "size": s, "time": now() - 86400 })).collect()
             };
             Ok(json!({ "things": said(&k.files), "folders": k.folders, "stars": k.stars, "token": "walk", "arranges": true, "apps": apps }))
