@@ -12,6 +12,7 @@ import { failure, says } from "../../kit/failure.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { suggestions } from "./search.js";
 import { playlists } from "./playlists.js";
+import { hub } from "./hub.js";
 import { confirmPopup } from "../../kit/popup.js";
 
 const scheme = (() => {
@@ -28,7 +29,7 @@ const ask = (action) => {
 let lib = null;
 let base = null;
 export function forgetSession() {
-  itemFiles = null; warmed.clear(); nextAsked = ""; haveCovers.clear(); waitingCovers.clear(); fetching.clear(); fetchingCovers = 0; barShape = ""; barBits = null; open = false; starting = 0;
+  itemFiles = null; warmed.clear(); nextAsked = ""; haveCovers.clear(); waitingCovers.clear(); fetching.clear(); fetchingCovers = 0; barShape = ""; barBits = null; around.forget(); open = false; starting = 0;
   lib = null; base = null; status = null; panel = null; view = { kind: "home" }; query = ""; podcasts = []; servers = []; lookups = null;
   shelves = null; queued = {}; settled = null; search.names = []; search.sources = null; sugs.close();
   stopPolling();
@@ -213,6 +214,7 @@ export const music = {
     view = params.view ?? view;
     page = el("div", { className: "mu-page c-dark" },
       el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main" })),
+      el("section", { className: "mu-hub", ariaLabel: "What plays", hidden: true }),
       el("footer", { className: "mu-bar" }),
       el("nav", { className: "mu-tabs", ariaLabel: "Music" }));
     // a right click or a long press on a song: its menu, as the button at the end of its row has it
@@ -1272,6 +1274,9 @@ function toggle() {
 // updated in place otherwise: the button under the pointer is never replaced by a new one
 let barShape = "";
 let barBits = null;
+// what the open player shows of the song (hub.js)
+const around = hub({ ask, status: () => status, library: () => whole(lib), songs, fill, cover, lead: (x, c) => lead(x, c), round, recordCard, albumCard: (a) => listCard(a.id, albumItem(a), a.tracks, { kind: "album", id: a.id }),
+  play, playRecord, jump: (at) => control("jump", { at }), keep: (b) => keepPlaying(b), close: () => openPlayer(false), open: (v) => show(v) });
 // the player over the page: a press in the bar beside the names and the cover opens it, and closes it again;
 // those lead to their own pages
 let open = false;
@@ -1319,9 +1324,10 @@ function drawBar() {
   if (!on || (panel === "lyrics" && !cur?.lyrics)) panel = null;
   if (!on) open = false;
   bar.classList.toggle("open", open);
+  page.classList.toggle("opened", open);
   for (const under of page.querySelectorAll(".mu-body, .mu-tabs")) under.inert = open;
   const { by, of } = on ? names(s, cur) : {}, from = on ? fromOf(s) : null, at = of ?? by; // `at`: where the title and the cover lead
-  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, Boolean(s?.length), panel, open, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
+  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, open ? s?.order?.slice(s.at + 1, s.at + 6) : 0, Boolean(s?.length), panel, open, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
   if (shape !== barShape || !bar.firstChild || !bar.contains(barBits?.big)) {
     barShape = shape;
     const btn = (label, name, onclick) => round(label, name, onclick, "", !on);
@@ -1338,7 +1344,6 @@ function drawBar() {
     const named = (b) => b.ariaLabel || b.textContent;
     const held = bar.contains(document.activeElement) && document.activeElement.matches("button") ? [document.activeElement.className.split(" on")[0], named(document.activeElement)] : null;
     bar.replaceChildren(
-      round("Close the player", "down", () => openPlayer(false), "mu-down"),
       el("div", { className: "mu-now" }, on ? el("button", { type: "button", className: "mu-up", ariaLabel: open ? "Close the player" : "Open the player", ariaExpanded: String(open), onclick: () => openPlayer(!open) }) : null,
         at && pic ? el("button", { type: "button", className: "mu-tocover", ariaLabel: `Open ${at.name}`, onclick: () => show(at.to) }, pic) : pic,
         on && (s?.podcast ? s.podcast.record?.song : cur) ? round("Add this song to a playlist", "plus", (e) => keepPlaying(e.currentTarget), "mu-keep") : null,
@@ -1360,7 +1365,9 @@ function drawBar() {
       (alike.find((b) => named(b) === held[1]) ?? (alike.length === 1 ? alike[0] : null))?.focus();
     }
     drawPanel();
+    around.show(page.querySelector(".mu-hub"), open ? { cur, by, of, from, at } : null);
   }
+  around.tick();
   // what changes every second, in place
   const { big, t1, t2, seek } = barBits;
   if (barBits.playing !== playing) { barBits.playing = playing; big.ariaLabel = playing ? "Pause" : "Play"; big.replaceChildren(icon(playing ? "pause" : "play")); page.querySelector(".mu-panel-over")?.classList.toggle("playing", playing); }
@@ -1416,7 +1423,7 @@ document.addEventListener("pointerdown", (e) => {
   panel = null;
   barShape = "";
   drawBar();
-  if (!e.target.closest?.(".mu-body")) return;
+  if (!e.target.closest?.(".mu-body, .mu-hub")) return;
   const stop = (c) => { if (!c.detail) return; /* a key's */ c.preventDefault(); c.stopPropagation(); };
   document.addEventListener("click", stop, { capture: true, once: true });
   // no click follows a press that became a drag or a scroll
