@@ -18,7 +18,7 @@ One entry is at most 24 hours. Once an issue has an entry, its own page has **Lo
 2. Choose **Start timer**.
 3. When you are done, open **Time** and press **Stop**. The hours are logged on the issue.
 
-The timer belongs to the device you started it on, and goes on while Commonty is closed. Stop it before you start one on another issue: starting a second drops the first, and its hours are not logged.
+The timer belongs to the device you started it on, and goes on while Commonty is closed. One timer runs at a time. When you start one on another issue, the hours of the first are logged on its own issue.
 
 ## See where the time went
 
@@ -28,6 +28,8 @@ On **Time**, choose **Person**, **Issue**, **Project** or **Week** beside the ho
 
 - An entry is wrong: press the bin beside it and log it again.
 - **Under a minute: nothing logged**: the timer ran for only a few seconds. Log the time by hand if you need it.
+- **Hours not logged**: the window says why, and the timer still runs. Choose **Keep it running** and stop it again later, or **Stop without logging** to let the hours go.
+- It says the timer ran longer than the hours logged: one entry holds 24 hours at most. Log the rest by hand.
 - The issue is not in the list: only open issues are offered. Change its status, log the time, and change it back.
 
 ## Related
