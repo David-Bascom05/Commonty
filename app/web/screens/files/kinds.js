@@ -11,7 +11,7 @@ const KINDS = [
   { kind: "markdown", said: "Markdown", icon: "file", ends: "md markdown", view: () => shows().then((m) => m.markdownText) },
   { kind: "code", said: "Code", icon: "code", ends: "js mjs ts rs py nix sh toml yaml yml json c h cpp hpp go java rb lua lean css html sql", view: () => shows().then((m) => m.code) },
   { kind: "text", said: "Text", icon: "file", ends: "txt log csv ini conf", view: () => shows().then((m) => m.text) },
-  { kind: "pdf", said: "PDF", icon: "file", ends: "pdf" },
+  { kind: "pdf", said: "PDF", icon: "file", ends: "pdf", view: () => import("./pdf.js").then((m) => m.pdf) },
   { kind: "mail", said: "Mail", icon: "mail", ends: "eml" },
 ];
 // a name that says nothing: text when it is text
