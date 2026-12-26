@@ -313,6 +313,7 @@
 .pages-screen .hfoot { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .pages-screen .hfoot[hidden], .pages-screen .pbody[hidden] { display: none; }
 .pages-screen .pthenbare { visibility: hidden; }
+.pages-screen .pthen .pinset .pititle { margin-bottom: 10px; }
 .pages-screen .pthen .dbval { min-height: 36px; color: var(--ink); }
 .pages-screen .pthen .dbnext, .pages-screen .pthen .dbname c-iconbutton { display: none; }
 .pages-screen .hcopy { position: absolute; left: -9999px; }
