@@ -523,6 +523,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
             Ok(json!({ "offline": false }))
         }
+        "monty" if args["action"]["do"].as_str().is_some_and(|d| d.starts_with("memory_")) => Ok(memory(&args["action"])),
         other => Err(format!("no command {other}")),
     }
 }
@@ -1236,6 +1237,14 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
 // the page's layout check (walk_layout.js)
 const LAYOUT: &str = include_str!("walk_layout.js");
 
+/// What Monty remembers in the walk: two notes, until they are deleted
+fn memory(action: &Value) -> Value {
+    static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if action["do"] == "memory_delete_all" { GONE.store(true, Ordering::SeqCst); }
+    let notes = if GONE.load(Ordering::SeqCst) { vec![] } else { vec![json!({ "id": "1", "text": "Tea, not coffee" }), json!({ "id": "2", "text": "The box is in the closet" })] };
+    json!({ "on": true, "notes": notes })
+}
+
 const HELPERS: &str = "window.__w = {\
   click(sel, text) { const all = [...document.querySelectorAll(sel)]; const e = text ? all.find((x) => x.textContent.trim() === text) || all.find((x) => x.textContent.includes(text)) : all[0];\
     if (!e) { window.__errors.push('walk: nothing to click: ' + sel + ' ' + (text || '')); return; } e.click(); },\
@@ -1609,6 +1618,10 @@ fn desktop() -> Vec<Step> {
             "=document.querySelector('.mu-hero h1')?.textContent === 'Field Notes' && document.querySelectorAll('.mu-table tbody tr').length === 2 && window.__drawn('.mu-side .mu-item', '.mu-hero', '.mu-table tbody tr:last-child')"),
         s("MusicServerCover", "[...document.querySelectorAll('.mu-side .mu-chip')].find((b) => b.textContent === 'Servers').click(); document.querySelector('.mu-side .mu-item').click(); setTimeout(() => { window.__card = window.__drawn('.mu-cards'); document.querySelector('.mu-cards .mu-card').click(); }, 800)",
             "=window.__card && document.querySelector('.mu-hero h1')?.textContent === 'Low Water' && window.__drawn('.mu-hero', '.mu-table tbody tr')"),
+        // a server's link goes only by the question's own button: not by Cancel, which has the focus, Esc or a press beside it
+        s("MusicServerKept", "(async () => { const rest = () => new Promise((r) => setTimeout(r, 300)), press = (t) => [...document.querySelectorAll('.mu-actions button')].find((b) => b.textContent === t).click(); window.__asked = []; document.querySelector('.mu-side .mu-item').click(); await rest(); for (const no of [() => document.activeElement.click(), () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => document.querySelector('.c-veil').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))]) { press('Remove this server'); await rest(); window.__asked.push(document.querySelector('.c-popup h2')?.textContent, document.activeElement.textContent); no(); await rest(); window.__asked.push(document.querySelector('.c-popup') === null); } window.__done = true; })()",
+            "=window.__done && window.__asked.join() === 'Remove Attic?,Cancel,true,Remove Attic?,Cancel,true,Remove Attic?,Cancel,true' && document.querySelector('.mu-hero h1')?.textContent === 'Attic' && document.querySelector('.mu-side .mu-item')?.textContent.includes('Attic')"),
+        s("MusicServerRemoved", "window.__gone = false; [...document.querySelectorAll('.mu-actions button')].find((b) => b.textContent === 'Remove this server').click(); __w.click('.c-popup .danger'); setTimeout(() => { window.__gone = !document.querySelector('.c-popup') && document.querySelector('.mu-home') !== null && document.querySelector('.mu-side .mu-item') === null; [...document.querySelectorAll('.mu-side .mu-chip')].find((b) => b.textContent === 'Playlists').click(); }, 500)", "=window.__gone && document.querySelector('.mu-side .mu-item') !== null"),
         // what is about to be pressed is asked for ahead: a card and a song pointed at, an opened record, the next song
         s("MusicAhead", "import('./app.js').then((m) => m.go('music', { view: { kind: 'record', source: 'made', id: 'r2' } })); setTimeout(() => { document.querySelector('.mu-table tbody tr:nth-child(3)').dispatchEvent(new PointerEvent('pointerenter')); document.querySelector('.mu-table tbody tr').click(); }, 600); setTimeout(() => window.__TAURI__.core.invoke('music', { action: { do: 'catalogueWarm', tell: true } }).then((r) => { window.__ahead = r.asked; }), 2600)",
           "=window.__ahead?.includes('next') && window.__ahead.some((a) => /^r2 1/.test(a)) && window.__ahead.some((a) => /^r2 3/.test(a))"),
@@ -2057,6 +2070,10 @@ fn desktop() -> Vec<Step> {
         s("DeveloperPhotosScope", "__w.click('#agent-ask .ask-choice label', 'These albums'); setTimeout(() => __w.click('#agent-ask .ask-albums label', 'Grandma 90'), 200); setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1300); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1600)", "=!document.querySelector('#agent-ask') && document.querySelector('.tab.developer')?.textContent.includes('Photos: read only, 1 album')"),
         // nothing viewed need be kept on this device (photos.md, Browsing)
         s("SettingsKeepNothing", "__w.click('c-sidenav button', 'Storage')", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
+        // what Monty remembers goes only by the question's own button
+        s("SettingsMontyKept", "(async () => { const rest = () => new Promise((r) => setTimeout(r, 300)); window.__done = false; window.__asked = []; __w.click('c-sidenav button', 'Monty'); await rest(); for (const no of [() => document.activeElement.click(), () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => document.querySelector('.c-veil').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))]) { __w.click('.sect-head c-button button', 'Delete all'); await rest(); window.__asked.push(document.querySelector('.c-popup h2')?.textContent, document.activeElement.textContent); no(); await rest(); window.__asked.push(document.querySelector('.c-popup') === null); } window.__done = true; })()",
+          "=window.__done && window.__asked.join() === 'Delete everything?,Cancel,true,Delete everything?,Cancel,true,Delete everything?,Cancel,true' && document.querySelectorAll('.monty-note').length === 2"),
+        s("SettingsMontyForgot", "__w.click('.sect-head c-button button', 'Delete all'); __w.click('.c-popup .danger')", "=!document.querySelector('.c-popup') && document.querySelectorAll('.monty-note').length === 0 && [...document.querySelectorAll('.tab c-row')].some((r) => r.textContent.includes('Nothing yet'))"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
         // crash reports (app.md, Crash reports): off to start with, one
         // sentence of what goes; a report waiting is shown whole, then not sent

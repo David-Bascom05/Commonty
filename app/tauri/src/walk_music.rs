@@ -129,6 +129,8 @@ static ORDER: LazyLock<Mutex<(bool, String)>> = LazyLock::new(|| Mutex::new((fal
 static FROM: Mutex<Value> = Mutex::new(Value::Null);
 // whether what plays is a radio or the mix
 static RADIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// whether the one server was removed
+static NO_SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // the songs in Trash
 static TRASH: Mutex<Vec<String>> = Mutex::new(vec![]);
 
@@ -266,7 +268,8 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "podcastShow" => Ok(json!({ "feed": "https://field.example/feed", "title": "Field Notes", "author": "Anna", "image": "https://field.example/a.png", "followed": true,
             "episodes": [{ "id": "g1", "title": "Marsh at dawn", "published": 1_780_000_000, "seconds": 1800 }, { "id": "g2", "title": "Rain on tin", "published": 1_779_000_000, "seconds": 1500 }] })),
         "podcastCover" => Ok(json!({ "name": "pc-field" })),
-        "servers" => Ok(json!({ "servers": [{ "id": "v1", "name": "Attic", "http": false }] })),
+        "servers" => Ok(json!({ "servers": if NO_SERVER.load(Ordering::SeqCst) { vec![] } else { vec![json!({ "id": "v1", "name": "Attic", "http": false })] } })),
+        "serverRemove" => { NO_SERVER.store(true, Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "serverBrowse" => Ok(json!({ "albums": [{ "id": "a", "name": "Low Water", "artist": "The Estuary", "cover": "al-a" }], "songs": [] })),
         "serverAlbum" => Ok(json!({ "album": { "id": "a", "name": "Low Water", "artist": "The Estuary", "cover": "al-a" }, "songs": [{ "id": "1", "title": "Mud", "artist": "The Estuary", "track": 1, "seconds": 200, "cover": "al-a" }] })),
         "serverCover" => Ok(json!({ "name": format!("sv-{}", action["cover"].as_str().unwrap_or_default()) })),
