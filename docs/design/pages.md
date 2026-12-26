@@ -486,6 +486,11 @@ keeps Owner.
 - Views are computed on the device from an index kept in memory: 10,000
   rows filtered and sorted within one frame (16 ms) on a laptop and four
   on a phone, the walk measuring it.
+- Filter, beside the search over the rows: conditions on the columns, all of
+  which hold, each kind of column with its own. One without its value yet
+  holds nothing back. A row made meanwhile has what they ask for, where that
+  is one value, and stays in sight. Today a filter and a sort last as long as
+  the table is open.
 - Relations hold page IDs, in any database and any boundary. A two-way
   relation writes both sides; where the person cannot edit the other
   side, only theirs. Rollups and relation cells are computed from the rows
@@ -500,6 +505,25 @@ keeps Owner.
   takes other members' input and is fuzzed.
 - Templates are pages or rows marked as templates in their database or
   section; using one copies its blocks and properties as a new page.
+
+### Rows as pages
+
+- A row is a page: opened, its fields stand under its title, and below them
+  is whatever is written in it, as in any page. It opens from the table, the
+  list, the gallery, the board, the calendar and the timeline.
+- The page is made when the row is first opened. It stands under its
+  database in the sidebar document, with the kind `row`, and its name is the
+  hash of the database's and the row's. So two devices that open one row at
+  once write in one page; it may then stand there twice, and is shown once.
+- The row's name and the page's title are one: a change of either is a change
+  of both, and the name in the table is what is shown. Its fields are the
+  row's cells, kept nowhere else.
+- A row and its page go and come back together. The sidebar does not list
+  rows; search, links and "Linked from" find them.
+- An older app shows such a page inside the database in its sidebar, as a
+  page with its title and its text. Deleting the row there leaves the page,
+  which then stands under the table here too; deleting the page there leaves
+  the row, and opening it brings the page back.
 
 ## Editor
 
@@ -533,6 +557,56 @@ the document model in JavaScript).
   it until a lock (sent twice, a split would double text), and after a lock
   the app made by itself, what is typed before the first answer that says so
   is not kept.
+- Marks (`marks.js`) are put on in the window's own copy and shown in the
+  same frame, then sent; they follow the typing there by the engine's rules.
+  With nothing chosen a key turns a mark on for what is typed next. The
+  engine places what is new by comparing texts, which cannot tell which of
+  three like letters it was: where its guess differs from the cursor, and in
+  or beside code and links, the window says the mark outright. Links are web
+  addresses only and colours are names (`app/web/shared/kit/tones.js`); the
+  core checks both when they are written and when they are read. A version
+  without links or colours shows the words and keeps the marks.
+- The bar over chosen words (`bar.js`) has the marks, a link, a colour and
+  what the line is. It does not take the text's focus.
+- A callout is a line with an icon and a colour behind it (properties `icon`
+  and `tone`, looked at where they are written and where they are read). The
+  contents (`toc`) are drawn from the page's headings each time and hold
+  nothing. A version without them shows a callout as a plain line and the
+  contents as an empty one, and keeps both.
+- Lines inside lines (`nest.js`): Tab puts a line, with what stands in it, a
+  step in, Shift+Tab and Backspace a step out, at most eight. The lines stay
+  one list and each has its `depth`, shown at most one more than the line
+  before it: so a line whose parent went on another device stays in sight,
+  and a version without depths shows every line, one under the other. A
+  toggle hides the lines inside it. Which are shut is kept on each device, by
+  the ids of the lines, and is no edit.
+- A plain table (`/table`; `pages_table.rs`, `table.js`) is a block that
+  holds `col` and `row` blocks, a row its `cell` blocks, each naming its
+  column. So a cell is typed in, marked, undone and joined like a line, and
+  a row made on one device meets a column made on another in an empty cell.
+  A cell with words that has no place (two devices filled the same one, or
+  its row or column was deleted as someone wrote in it) stands in a row of
+  its own; where the table itself went, it is a line. At most 5,000 cells.
+  A version without tables shows the table's own words, "Table (update
+  Commonty to see it)", and keeps what is in it; what is typed there stands
+  under the table. If that version restores or copies the page, the table is
+  not in the result.
+- A row and a column have a handle each on the table's edge, for the cell
+  under the pointer or with the cursor. Pressed: insert, move, the header,
+  delete; drawn, it takes the row or column to where a mark shows, and Escape
+  lets it go. "+" along the right and the lower edge adds one there. A row or
+  a column moved is its block moved, so its cells and what others write in
+  them go along, and a version that knows no moving shows it moved.
+- Cells copied from a spreadsheet fill the table from the cell with the cursor
+  on, and it grows to hold them (at most 100 columns and 5000 cells); on a
+  line of the page they are a table of their own. The app reads the text a
+  spreadsheet gives, tabs and quotes; what came with it as HTML only says that
+  it is a table (`sheet` in `table.js`). One step to take back.
+- A plain table becomes a database in its place, from the same menu: its head
+  names the columns, a column that holds only numbers is one of numbers, and
+  every row goes along in its order. Cells keep their words, not their marks.
+  The database is whole before the table goes, and undo brings the table back
+  with the database still there.
 - Pages are read one at a time, and a read is waited for however long it
   takes. One that never answers holds up every read after it until a lock:
   the open page shows nothing new from other devices and another page does
@@ -545,15 +619,47 @@ the document model in JavaScript).
   `> `, three backticks).
 - Paste: HTML from the clipboard is parsed in an inert document
   (`DOMParser`) and walked into blocks; nothing pasted is inserted as HTML.
-- Undo is per device and undoes only that device's own edits (the
-  engine's undo manager with the local origin), grouped by 500 ms.
+- Undo (Ctrl+Z; Ctrl+Shift+Z or Ctrl+Y makes it again; both in the page's
+  menu too) is per device and takes back only that device's own edits,
+  over the whole page: its text, looks, links, blocks and where they stand,
+  title and icon, a version put back, and a page inside it deleted by its line.
+  - One undo takes back one step: all that one key, click or menu choice did,
+    or words typed on in one place. A second's pause, another place, or ten
+    seconds of typing begins a new step. A Markdown shortcut is undone to the
+    characters as they were typed. The window numbers the steps (`undo.js`),
+    each edit carries its number (`step`), and edits without one are one step
+    for each command.
+  - What each edit did is kept by the letters and the block it was made on,
+    not by a place in the text (`core/pages/engine/src/undo.rs`), so it holds
+    whatever came in since. Loro's own undo manager is not used: it sees only
+    edits made in the very document it watches, and the window's are made on
+    the page as it was drawn, then joined.
+  - What others did stays: words they wrote in a block this device added keep
+    that block; a kind, a look, a place or a title they changed since stays
+    theirs. A
+    step of which nothing is left to take back is passed over.
+  - An undo is an ordinary edit for every other device and for older versions
+    of the app: a deleted block comes back as the same block.
+  - The steps are in memory only and gone with a lock or the end of the app: at
+    most 200 for each page, and 4 MiB of text.
+  - Its limits: tables have no undo yet, and a page made inside this one stays
+    until it is deleted. A key pressed in the moment between an
+    undo and the page being drawn again, when another device has written since,
+    is put in a line of its own.
 
 ### Pages inside a page
 
 - `/page` makes a page inside the open one, puts a line for it where the
-  cursor is and opens it with the cursor in its title. `/table` does the
-  same with a database. The line shows the page's icon and title as they
+  cursor is and opens it with the cursor in its title. The line shows the page's icon and title as they
   are now, and a click opens it. Back returns to the same place.
+- A database is a page whose content is a table. The sidebar has one "+",
+  for a page. `/database` puts one where the cursor is, inside the open page:
+  its title, its views and its first hundred rows, with the rest a click away.
+  Its menu opens it as a page of its own, shows it as a line, or deletes it.
+- That it stands open is the property `inline` of its line, true or not, and
+  only a database's line has it. Nothing else about a database changed, so
+  every one made before is as it was. An older app shows the line it knows,
+  and the database is in its sidebar. An export has the table in its place.
 - The line is a block of the kind `page`, whose property `page` names the
   page. It says only where the page stands: which pages are inside is said
   by the sidebar document alone. What follows from that, on every device
@@ -581,18 +687,101 @@ the document model in JavaScript).
 
 ## Files of a page
 
-- A file put into a page from a device (`/file`, dropped or pasted) is the
+- A file put into a page from a device ("/", dropped or pasted) is the
   page's own: `.commonty/pages/<page>/f/<random>/<name>`, as it was, in no
   other app. A block of the kind `file` names it, with its size.
 - It is on this device's disk, whole and sealed, before the block is
   written, and goes to storage behind that: adding one waits for no sync and
   no connection. Where the disk is full nothing is added, and it is said.
+  It leaves its place on the disk only once reads find it in storage, so it
+  opens at every moment from the click on.
   Another device shows a file it has not been sent yet as not here yet.
+- "/" offers a photo, a video, a sound, a PDF or any file from this device, each
+  with the system's own window showing that kind first. A picture (PNG, JPEG,
+  GIF, WebP, 20 MB at most) is seen in the page itself. A film or a sound has
+  Play on its card and plays there, 100 MB at most; one this device cannot play
+  says so. All are the same kind of block, so an older version shows the card.
 - One drop or paste holds 100 MB at most; picked files have no limit of
   their own.
 - Taking the block out, or deleting the page, takes no file: Undo, history
   and Put back find it. A copy of a page names the same file.
 - Adding one costs the size of the file, whatever else there is.
+
+## Commands
+
+- "/" at the start of a line, or behind a space within it, offers the
+  commands in their groups, each with its symbol and what does it without the
+  menu; words behind it find them by their names and by what else people call
+  them (`kinds.js`, tested word by word). A colour, a kind to turn into and
+  what is done with the page are found by their words only: the list stays short.
+- Before the words of a line, a kind is what that line becomes. What is done
+  with a line (a colour, another kind, a place, a copy) is done with the whole.
+- "@", "[[", a pasted page's link and the words link, page, mention, insert
+  and embed all lead to a page's link. A web link asks for its address.
+- Not there: equations and diagrams (a library), a preview of a web page and
+  other sites within a page (they are asked, and told who reads), columns,
+  headings that fold, a button, a block that stands in two pages, a person.
+- Within a line, what a command writes (the date, an emoji, a link) goes where
+  it was typed, and what it makes stands below the line. A table's cell takes
+  only what writes.
+
+## Columns
+
+- A column is made and changed where it is pressed: its kind from a menu, its
+  name and what the kind needs in a small panel beside it (`fields.js`). The
+  heading's menu renames, changes, sorts and deletes.
+- A formula is written with the names of columns, `prop("Cost") * 2`, and kept
+  with their ids, as an older version reads it; a new name breaks none. A name
+  no column has is said, and nothing is saved.
+- Columns stand in the order they were made in: the id begins with the time.
+- A row, a column or a page is deleted without a question, for each has a way
+  back: Undo in the words that say so, and Deleted.
+
+## Page history
+
+- The corner menu's History, or `/history`, opens a bar beside the page
+  (`past.js`). It lists the times the page changed under their day, the
+  newest first: when, on what device, and what, in a few words. What a time
+  changed is read once its row is in sight. On a phone the bar is under the page.
+- A time chosen is shown in the page's own place, whole, drawn by what draws
+  the page. It is read and copied from; nothing in it is pressed or written.
+  Against the time before it, what is new is marked, word by word in a line
+  that changed, and what was taken out is struck where it stood. A switch turns
+  that off. Each marked line is also said to a screen reader.
+- Escape, closing the bar or "The page now" gives back today's page where it
+  was, with the cursor: it was only hidden meanwhile, and goes on taking in
+  what comes from elsewhere.
+- Restore is an edit like any other: the times after it stay in the list, and
+  Undo gives them back. Copy takes the whole page as it was, with its looks.
+- The title and the icon are those of today: a page's past has its lines only.
+  A table made as a database stands as its line, for its rows have their own past.
+
+## The handle of a line
+
+- A handle stands beside the line under the pointer or with the cursor.
+  Pressed, it opens what can be done with the line: duplicate, a place up or
+  down, delete, and what it can become. Drawn, it takes the line to where a
+  mark shows it goes; Escape lets it go. On a phone it stands at the right.
+- Ctrl+Shift with Up or Down moves the line with the cursor, Ctrl+D copies it.
+- What stands inside a line goes with it, moved, copied or deleted. A page
+  inside is not copied with a line and not deleted with it: it has its own.
+- Each of these is one step to take back.
+
+## Emoji
+
+- The list, the search and the picker are `app/web/shared/emoji`, for every
+  app: `iconButton` for the icon of a thing, `pickEmoji` beside a cursor,
+  `emojiFor` for a word. The list is read when it is first needed.
+- ":" and a word in a text offers the emoji of that name; `/emoji` opens the
+  picker where the cursor is. One chosen is a letter of the text, so every
+  version of the app shows it, and it stands first in the picker next time.
+- A person's own (app.md, Emoji) is the text `:its_name:` under the mark `emoji`,
+  whose value is the page's copy of the picture, `.commonty/pages/<page>/f/<random>/<id>.png`.
+  The app checks that form where the mark is written, read, opened and exported;
+  a second use in a page names the same copy. The text goes into every export as it is.
+  The page also keeps which picture each name is (the map `emoji` of its document):
+  where only the name came through (an app that does not know the mark, a text
+  pasted), it finds its picture again when the page is read here.
 
 ## Links to pages
 
@@ -657,6 +846,29 @@ the document model in JavaScript).
 
 ## Export and import
 
+- Built now: one entry in the page's menu, and a window that asks for PDF,
+  HTML or Markdown and whether the pages inside go along, in the same file;
+  a database is a list of its rows there.
+  - The system's own dialog asks where to save, each time, in the folder of
+    the last one or the person's documents; closed, the choice is still
+    there. Then the file is made and written whole or not at all, with a
+    sign on the button once that takes over half a second.
+  - "Saved", with the file's name, Open and Show in folder (Open alone on a
+    phone, whose dialog tells no folder). What went wrong is said in the
+    window, and the choice stays.
+  - A PDF's words are in Helvetica, which every reader has and which knows
+    Western European letters alone. What it lacks, emoji, other scripts and
+    the person's own emoji, the window draws with the system's fonts, a small
+    picture each (`export_signs`, `export.js`), and the app sets it in the
+    line, with its words for a reader that searches or copies. A text from
+    right to left has its words drawn right and stands in the order it was
+    typed in. An export without a window has "?" there, or the emoji's name.
+  - The window learns the file's name and never its place, and asks for it
+    with the number the place was given (`app/tauri/src/page_export.rs`). A
+    lock drops that. Before 2026-12-25 the window made a download of it,
+    which on Linux went, without a word, to the folder the app was started
+    in (seen in the WebKitGTK window; not tried on a Mac or on Windows).
+  - Planned beyond that:
 - Export, from a page or a section: Markdown (a zip with a folder per
   sub-page, a CSV per database, attachments beside), self-contained HTML,
   and PDF through the system's print (the desktop webview's print, Android's
@@ -766,6 +978,19 @@ T20 A revoked or lowered device       a device's claimed access position never
                                        taken before the revoke
     test: whatever position and sequence number a revoked device claims,
     nothing new of it is taken (a property test)
+T21 Undo takes back or brings back     only this device's own edits, by letter;
+    what is another person's           theirs since stays
+    test: others' words, kinds and titles are there after any run of undos
+    and redos, and both devices have the same page (a property test)
+T22 Text undone or deleted stays       the steps are in memory only, dropped
+    readable after a lock              with the documents at the lock, never
+                                       written to disk or sent
+    test: Pages opened anew has no step to take back
+T23 A link or a colour someone else    web addresses and names of colours only,
+    wrote runs or styles something     checked where they are written, read,
+                                       opened and exported; no `href`
+    test: a script's, a file's and an app's address, and a colour with
+    more than a name, are refused, not shown and not exported
 ```
 
 ## Build plan

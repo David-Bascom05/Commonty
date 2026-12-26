@@ -1,0 +1,109 @@
+// The commands of the "/" menu, the kinds a line can be among them: what each is
+// found by, and the Markdown typed for it
+"use strict";
+
+// `sign` or `icon`: its symbol; `keys`: what does it without the menu; `group`: whose
+// first it is. One that `writes` is no kind: it puts words in the line. One that
+// `does` acts on the line, or on the page. `quiet`: only shown when asked for
+const day = (by) => () => { const d = new Date(); d.setDate(d.getDate() + by); return d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }); };
+const KIND = [
+  { group: "Text", type: "text", label: "Text", sign: "T", hint: "", words: "plain paragraph normal" },
+  { type: "h1", label: "Heading 1", sign: "H1", hint: "# ", words: "h1 title big header" },
+  { type: "h2", label: "Heading 2", sign: "H2", hint: "## ", words: "h2 title subtitle header section" },
+  { type: "h3", label: "Heading 3", sign: "H3", hint: "### ", words: "h3 title subtitle header section" },
+  { type: "todo", label: "Checkbox", icon: "check", hint: "[] ", words: "check to-do todo task tick checklist list" },
+  { type: "bullet", label: "Bulleted list", sign: "•", hint: "- ", words: "bullets points unordered ul" },
+  { type: "number", label: "Numbered list", sign: "1.", hint: "1. ", words: "ordered steps ol 1" },
+  { type: "toggle", label: "Toggle", sign: "▸", hint: "", words: "fold collapse details expand hide list" },
+  { type: "quote", label: "Quote", sign: "”", hint: "> ", words: "citation blockquote" },
+  { type: "callout", label: "Callout", icon: "info", hint: "", words: "note tip info warning box aside" },
+  { type: "code", label: "Code", icon: "code", hint: "```", words: "snippet monospace program" },
+  { type: "divider", label: "Divider", sign: "—", hint: "---", words: "line rule separator hr horizontal" },
+  { type: "toc", label: "Contents", icon: "menu", hint: "", words: "table of contents outline toc index" },
+  { group: "Tables", type: "table", label: "Table", sign: "⊞", hint: "", words: "grid rows columns cells simple" },
+  { type: "database", label: "Database", icon: "all", hint: "", words: "table spreadsheet board calendar gallery timeline kanban" },
+  { group: "Pages and links", type: "page", label: "Page", icon: "file", hint: "", words: "subpage sub-page new inside" },
+  { type: "link", label: "Link to a page", icon: "at", hint: "@", words: "page mention at insert embed reference", writes: () => "@" },
+  { does: "web", label: "Web link", icon: "globe", words: "url website address bookmark embed insert href http" },
+  { group: "Photos and files", type: "attach", only: "image", label: "Photo from this device", icon: "photos", hint: "", words: "image picture pic img upload insert" },
+  { type: "photo", label: "Photo from Photos", icon: "photos", hint: "", words: "image picture pic img insert" },
+  { type: "attach", only: "video", label: "Video", icon: "film", hint: "", words: "film movie clip mp4 upload" },
+  { type: "attach", only: "audio", label: "Sound", icon: "sound", hint: "", words: "audio music recording voice mp3 upload" },
+  { type: "attach", only: "pdf", label: "PDF", icon: "file", hint: "", words: "document upload" },
+  { type: "attach", label: "File from this device", icon: "upload", hint: "", words: "attachment attach document upload computer insert" },
+  { type: "file", label: "File from Files", icon: "folder", hint: "", words: "attachment document insert embed" },
+  { group: "In the text", type: "today", label: "Today's date", icon: "clock", hint: "", words: "date day now", writes: day(0) },
+  { type: "today", quiet: true, label: "Tomorrow's date", icon: "clock", hint: "", words: "date", writes: day(1) },
+  { type: "today", quiet: true, label: "Yesterday's date", icon: "clock", hint: "", words: "date", writes: day(-1) },
+  { type: "today", quiet: true, label: "The time now", icon: "clock", hint: "", words: "time now clock", writes: () => new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) },
+  { type: "emoji", label: "Emoji", sign: "☺", hint: ":", words: "smiley icon symbol face", writes: () => "" },
+];
+
+const letters = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+// what a line with words can become, and stay a line
+export const LINES = KIND.filter((k) => ["text", "h1", "h2", "h3", "todo", "bullet", "number", "toggle", "quote", "callout", "code"].includes(k.type));
+// the same, and the colours, as commands
+export const TURNS = LINES.map(({ group, words, ...k }) => ({ ...k, hint: "", does: "become" }));
+export const COLOURS = [["color", ""], ["highlight", " behind"]].flatMap(([key, behind]) => ["", "Grey", "Brown", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Red"]
+  .map((name) => ({ does: "tone", key, tone: name.toLowerCase(), sign: "A", label: name ? name + behind : behind ? "Nothing behind" : "No colour",
+    words: `${behind ? "background highlight marker" : "text colour color"}${name === "Grey" ? " gray" : ""}${name ? "" : " default none remove"}` })));
+
+export const KINDS = [...KIND,
+  { group: "This line", does: "turn", label: "Turn into", icon: "redo", words: "change convert become make" },
+  { does: "colour", label: "Colour", icon: "tone", words: "color text background highlight" },
+  { does: "copy", label: "Duplicate", icon: "copy", keys: "Ctrl D", words: "copy clone repeat" },
+  { does: "up", label: "Move up", sign: "↑", keys: "Ctrl Shift ↑", words: "" },
+  { does: "down", label: "Move down", sign: "↓", keys: "Ctrl Shift ↓", words: "" },
+  { does: "comment", label: "Comment", icon: "comment", words: "discuss remark feedback reply" },
+  { does: "delete", label: "Delete", icon: "trash", words: "remove erase trash" },
+  ...TURNS.map((k) => ({ ...k, quiet: true, whole: true, label: `Turn into ${k.label.replace(/^./, (c) => c.toLowerCase())}`, words: "" })),
+  ...COLOURS.map((k) => ({ ...k, quiet: true })),
+  { does: "history", quiet: true, label: "History of this page", icon: "clock", words: "versions restore" },
+  { does: "export", quiet: true, label: "Export this page", icon: "file", words: "save download pdf markdown html print" },
+  { does: "address", quiet: true, label: "Copy this page's link", icon: "clip", words: "share" },
+];
+
+// the commands a table's cell takes: words, and how they look
+export const inCell = (k) => Boolean(k.writes) || ["web", "tone", "colour"].includes(k.does);
+
+// the commands for what is typed behind "/": those named so first, then those
+// known by another word, then those that have each of several words
+export function found(query) {
+  const q = letters(query);
+  if (!q) return KINDS.filter((k) => !k.quiet);
+  const of = (t) => t.toLowerCase().split(/\s+/).map(letters);
+  const starts = (t) => of(t).some((w) => w.startsWith(q)) || letters(t).startsWith(q);
+  const asked = of(query).filter(Boolean), each = (k) => asked.length > 1 && asked.every((a) => of(`${k.label} ${k.words}`).some((w) => w.startsWith(a)));
+  const open = KINDS.filter((k) => !k.quiet), quiet = q.length > 1 ? KINDS.filter((k) => k.quiet) : [];
+  const is = (k) => !k.whole && of(`${k.label} ${k.words}`).includes(q);
+  const by = [open.filter((k) => starts(k.label)), open.filter(is), quiet.filter(is), open.filter((k) => starts(k.words)), open.filter(each),
+    quiet.filter((k) => (k.whole ? letters(k.label).startsWith(q) : starts(k.label))), quiet.filter((k) => starts(k.words)), quiet.filter(each)];
+  return [...new Set(by.flat())];
+}
+
+// "## title" typed at the start of a block: its kind and what is left
+export function shortcut(text) {
+  for (const k of KIND) {
+    if (!k.hint || k.type === "divider" || k.writes) continue;
+    if (text.startsWith(k.hint) && (k.type !== "code" || text === k.hint)) return { type: k.type, rest: text.slice(k.hint.length) };
+  }
+  if (/^\[ \] /.test(text)) return { type: "todo", rest: text.slice(4) };
+  if (/^\d+\. /.test(text)) return { type: "number", rest: text.replace(/^\d+\. /, "") };
+  if (text === "---") return { type: "divider", rest: "" };
+  return null;
+}
+
+// the word or words behind a "/" right before the cursor, within a line or before its words
+export function commandAsked(text, at) {
+  const m = /(?:^|[\s(])\/((?:[^\s/]+ )*[^\s/]*)$/.exec(text.slice(0, at));
+  // (behind a space it may be a text that goes on)
+  if (!m || m[1].length > 30 || m[1].endsWith(" ")) return null;
+  return { from: at - m[1].length - 1, to: at, query: m[1] };
+}
+
+// the word behind a ":" right before the cursor, for an emoji
+export function emojiAsked(text, at) {
+  const m = /(?:^|[\s(]):(\p{L}[\p{L}\p{N}_-]{1,30})$/u.exec(text.slice(0, at));
+  return m ? { from: at - m[1].length - 1, to: at, query: m[1].replace(/[_-]/g, " ") } : null;
+}

@@ -20,7 +20,8 @@ use std::sync::Arc;
 
 /// What one drop or paste may hold: it goes through the window's memory
 pub const DROP_MOST: usize = 100_000_000;
-/// The largest picture shown in the page itself
+/// The largest picture shown in the page itself; a film or a sound goes through
+/// the window's memory as a drop does
 const SHOW_MOST: u64 = 20_000_000;
 const FOLDER: &str = "files";
 const PART: &str = ".part";
@@ -127,7 +128,12 @@ impl Read for Kept {
 }
 
 fn kept_at(dir: &Path, path: &str) -> Option<PathBuf> {
-    file_parts(path).map(|(_, id)| dir.join(FOLDER).join(id)).filter(|p| p.is_file())
+    #[cfg(test)]
+    tests::meanwhile("before");
+    let at = file_parts(path).map(|(_, id)| dir.join(FOLDER).join(id)).filter(|p| p.is_file());
+    #[cfg(test)]
+    tests::meanwhile("after");
+    at
 }
 
 // what the folder holds: nothing only where there is none, an unreadable one is an error
@@ -151,14 +157,24 @@ pub(crate) fn tidy(dir: &Path) {
     }
 }
 
-/// What is kept here goes to storage, then leaves the folder. One that does not go
-/// now stays, and is read from here meanwhile
-pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> {
+// What is kept here goes to storage: those that are there now, each with its path, to
+// leave the folder once reads see them there. One that does not go now stays, and is
+// read from here
+type Stored = (Vec<(PathBuf, String)>, Result<(), String>);
+fn store(client: &mut Client, dir: &Path) -> Result<Stored, String> {
     let mut given = vec![];
     let mut failed = Ok(());
+    let files = folder(dir).map_err(say)?;
+    #[cfg(test)]
+    tests::meanwhile("listed");
     // not those still being written
-    for file in folder(dir).map_err(say)?.into_iter().filter(|p| p.extension().is_none()) {
-        let one = Kept::open(&file, client.device_key()).map_err(say).and_then(|k| {
+    for file in files.into_iter().filter(|p| p.extension().is_none()) {
+        let kept = match Kept::open(&file, client.device_key()) {
+            // stored by the pass before this one, which took it out since the folder was read
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            kept => kept.map_err(say),
+        };
+        let one = kept.and_then(|k| {
             let path = k.path.clone();
             // in storage already, where the app ended before it left the folder
             let there = match client.resolve(&path) {
@@ -166,25 +182,50 @@ pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> {
                 Err(commonty_storage::Error::NotFound(_)) => false,
                 Err(e) => return Err(e.to_string()),
             };
-            if there { Ok(()) } else { client.put_reader(&path, k).map(|_| ()).map_err(say) }
+            if !there { client.put_reader(&path, k).map_err(say)?; }
+            Ok(path)
         });
-        match one { Ok(()) => given.push(file), Err(e) => failed = Err(e) }
+        match one { Ok(path) => given.push((file, path)), Err(e) => failed = Err(e) }
     }
-    if !given.is_empty() {
-        client.save().map_err(say)?;
-        for f in given { std::fs::remove_file(f).map_err(say)?; }
+    if !given.is_empty() { client.save().map_err(say)?; }
+    Ok((given, failed))
+}
+
+// Out of the folder goes only what a read that begins now finds in storage
+fn leave(d: &Device, (given, failed): Stored) -> Result<(), String> {
+    let c = d.read_copy()?;
+    for (file, _) in given.into_iter().filter(|(_, path)| c.resolve(path).is_ok()) { gone(file)?; }
+    failed
+}
+
+// two passes can both have stored one: the second finds it gone already
+fn gone(file: PathBuf) -> Result<(), String> {
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(say(e)),
+        _ => Ok(()),
     }
+}
+
+/// The same for a client that is no device's: nothing reads meanwhile
+#[cfg(test)]
+pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> {
+    let (given, failed) = store(client, dir)?;
+    for (file, _) in given { gone(file)?; }
     failed
 }
 
 fn dir_of(d: &Device) -> PathBuf { d.dir.join("pages") }
 
-fn give_soon(device: &Device) {
-    device.behind("pages", |s: &Sitting| {
-        let d = s.device();
-        if let Some(Err(e)) = d.with_client_away(|c| give(c, &dir_of(d))) { eprintln!("pages: a file is kept here, stored at the next sync: {e}"); }
-    });
+/// The files kept here go to storage. The client is taken only where one waits
+pub(crate) fn give_now(d: &Device) {
+    if folder(&dir_of(d)).is_ok_and(|f| f.is_empty()) { return; }
+    // reads see what was stored once the client is back, so not before that
+    if let Some(Err(e)) = d.with_client_away(|c| store(c, &dir_of(d))).map(|r| r.and_then(|s| leave(d, s))) {
+        eprintln!("pages: a file is kept here, stored at the next sync: {e}");
+    }
 }
+
+fn give_soon(device: &Device) { device.behind("pages", |s: &Sitting| give_now(s.device())); }
 
 /// A page's files, for the window and the app's own dialogs
 pub trait PageFilesExt {
@@ -233,14 +274,15 @@ impl PageFilesExt for Device {
 
     fn page_file_to(&self, path: &str, to: &mut dyn Write) -> Result<(), String> {
         file_parts(path).ok_or("not a page's file")?;
-        let c = self.read_copy()?;
         if let Some(f) = kept_at(&dir_of(self), path) {
-            match Kept::open(&f, c.device_key()) {
+            match Kept::open(&f, self.read_copy()?.device_key()) {
                 Ok(mut k) => return std::io::copy(&mut k, to).map(|_| ()).map_err(say),
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => { let mut r = c.reader(path).map_err(|_| say(e))?; return std::io::copy(&mut r, to).map(|_| ()).map_err(say); }
+                Err(e) => { let c = self.read_copy()?; let mut r = c.reader(path).map_err(|_| say(e))?; return std::io::copy(&mut r, to).map(|_| ()).map_err(say); }
             }
         }
+        // taken after the folder was looked in: what has left it is in this one
+        let c = self.read_copy()?;
         let mut r = c.reader(path).map_err(say)?;
         std::io::copy(&mut r, to).map(|_| ()).map_err(say)
     }
@@ -261,6 +303,35 @@ impl commonty_app_device::sitting::OfSitting for Dropped {
     const APP: &'static str = "pages";
 }
 
+/// What the page itself shows of a file: its type, and the most it may hold.
+/// None for every other kind, which is only opened or saved
+fn shown(path: &str) -> Option<(&'static str, u64)> {
+    let end = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let plays = |mime| Some((mime, DROP_MOST as u64));
+    match end.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => Some((mime_for(path), SHOW_MOST)),
+        "mp4" | "m4v" | "mov" => plays("video/mp4"),
+        "webm" => plays("video/webm"),
+        "mp3" => plays("audio/mpeg"),
+        "m4a" => plays("audio/mp4"),
+        "ogg" | "oga" | "opus" => plays("audio/ogg"),
+        "wav" => plays("audio/wav"),
+        "flac" => plays("audio/flac"),
+        _ => None,
+    }
+}
+
+/// The endings a choice of files is for, by what the "/" menu asks (`only`)
+pub fn endings(only: &str) -> Option<(&'static str, &'static [&'static str])> {
+    Some(match only {
+        "image" => ("Pictures", &["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "bmp", "tif", "tiff", "svg"]),
+        "video" => ("Videos", &["mp4", "m4v", "mov", "webm", "mkv", "avi"]),
+        "audio" => ("Sounds", &["mp3", "m4a", "ogg", "oga", "opus", "wav", "flac", "aac"]),
+        "pdf" => ("PDF", &["pdf"]),
+        _ => return None,
+    })
+}
+
 /// The window's actions on a page's files; None for every other action
 pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
     let s = |k: &str| a[k].as_str().ok_or_else(|| format!("no {k}"));
@@ -271,14 +342,20 @@ pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
             let bytes = base64::engine::general_purpose::STANDARD.decode(text).map_err(say)?;
             d.page_file_add(s("page")?, s("name")?, &mut bytes.as_slice())
         })(),
+        // one of the person's own emoji for this page: a copy of its picture, so that the
+        // page has it wherever it goes, and when it is taken out of the person's list
+        Some("emoji_use") => (|| {
+            let id = s("id")?;
+            let (name, bytes) = d.emoji_picture(id)?;
+            Ok(json!({ "name": name, "file": d.page_file_add(s("page")?, &format!("{id}.png"), &mut bytes.as_slice())?["name"] }))
+        })(),
         Some("files") => s("page").map(String::from).and_then(|page| files(d, &page)),
-        // a picture for the page itself, by its name alone; anything else is only opened or saved
+        // a picture, a film or a sound for the page itself, by its name alone
         Some("file_show") => (|| {
             let path = s("name")?;
-            let mime = mime_for(path);
-            if !["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&mime) { return Err("not a picture".into()); }
-            if !kept_at(&dir_of(d), path).is_some_and(|f| f.metadata().is_ok_and(|m| m.len() <= SHOW_MOST)) && d.read_copy()?.resolve(path).map_err(say)?.size > SHOW_MOST {
-                return Err("too large to show".into());
+            let (mime, most) = shown(path).ok_or("not shown in a page")?;
+            if !kept_at(&dir_of(d), path).is_some_and(|f| f.metadata().is_ok_and(|m| m.len() <= most)) && d.read_copy()?.resolve(path).map_err(say)?.size > most {
+                return Err("too large to show here: save it to open it".into());
             }
             Ok(json!({ "mime": mime, "base64": base64::engine::general_purpose::STANDARD.encode(d.page_file(path)?) }))
         })(),
@@ -292,9 +369,11 @@ fn files(d: &Device, page: &str) -> Result<Value, String> {
     let s = d.this_sitting().ok_or("locked")?;
     d.pages(&json!({ "do": "behind" }))?;
     let of = s.memory(|o: &mut Docs| o.0.as_mut().ok_or("locked".to_string())?.pages.files_of(page)).ok_or("locked")??;
+    let of: Vec<(String, bool)> = of.into_iter().map(|name| { let kept = kept_at(&dir_of(d), &name).is_some(); (name, kept) }).collect();
+    // taken after the folder was looked in: what has left it is in this one
     let c = d.read_copy()?;
-    let out: Vec<Value> = of.into_iter().map(|name| {
-        let state = if kept_at(&dir_of(d), &name).is_some() || c.is_here(&name) { "here" }
+    let out: Vec<Value> = of.into_iter().map(|(name, kept)| {
+        let state = if kept || c.is_here(&name) { "here" }
             else if c.resolve(&name).is_ok() { "boxes" } else { "coming" };
         json!({ "name": name, "state": state })
     }).collect();
@@ -306,3 +385,106 @@ pub fn save_name(path: &str) -> String { safe_file_name(file_name(path)) }
 
 /// Whether a name is one of a page's files: read by `page_file`, not Files' own way
 pub fn is_page_file(name: &str) -> bool { name.starts_with(ROOT) && file_parts(name).is_some() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    type Step = Box<dyn FnOnce()>;
+    thread_local! { static MEANWHILE: RefCell<Option<(&'static str, Step)>> = const { RefCell::new(None) }; }
+    // what another thread does just before, or just after, a reader looks in the folder
+    pub(super) fn meanwhile(when: &str) {
+        let step = MEANWHILE.with(|m| m.borrow_mut().take_if(|(w, _)| *w == when));
+        if let Some((_, f)) = step { f(); }
+    }
+
+    // a page with a file kept here, not stored yet
+    // the device stand-in is Unix-only (commonty_app_device::testing)
+    #[cfg(unix)]
+    mod with_a_device {
+        use super::*;
+        use commonty_app_device::testing::{alone, PIN};
+
+        fn waiting(dir: &Path) -> (Device, String, String) {
+            let d = alone(dir);
+            d.unlock(Some(PIN)).unwrap();
+            let page = d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+            let path = file_path(&page, "a.png").unwrap();
+            keep(&dir_of(&d), &d.read_copy().unwrap().device_key().seal_public(), &path, &mut &b"x"[..]).unwrap();
+            d.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "add_block", "after": null, "new": "n", "type": "file" }, { "do": "set_prop", "block": "n", "key": "name", "value": path }] })).unwrap();
+            (d, page, path)
+        }
+        // every way to read it
+        fn reads(d: &Device, page: &str, path: &str) {
+            let mut to = vec![];
+            d.page_file_to(path, &mut to).unwrap();
+            assert_eq!(to, b"x");
+            assert_eq!(d.page_file(path).unwrap(), b"x");
+            assert!(action(d, &json!({ "do": "file_show", "name": path })).unwrap().is_ok());
+            assert_eq!(files(d, page).unwrap()["files"][0]["state"], "here");
+        }
+
+        // stored, and the client not back yet: reads do not see it in storage
+        #[test]
+        fn a_file_just_stored_can_be_read_while_the_client_is_out() {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, page, path) = waiting(tmp.path());
+            let stored = d.with_client_away(|c| { let s = store(c, &dir_of(&d)).unwrap(); reads(&d, &page, &path); s }).unwrap();
+            assert_eq!(stored.0.len(), 1);
+            leave(&d, stored).unwrap();
+            reads(&d, &page, &path);
+            assert!(kept_at(&dir_of(&d), &path).is_none(), "it left the folder");
+        }
+
+        // the same in the pass a sync makes, which has the client out for longer
+        #[test]
+        fn a_file_a_sync_stores_can_be_read_while_the_sync_goes_on() {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, page, path) = waiting(tmp.path());
+            let s = d.this_sitting().unwrap();
+            d.with_client_away(|c| { crate::sync_pages(&s, c); reads(&d, &page, &path); }).unwrap();
+            commonty_app_device::hooks::Service::after_sync(&crate::PagesService, &d);
+            assert!(kept_at(&dir_of(&d), &path).is_none(), "it left the folder");
+            reads(&d, &page, &path);
+        }
+
+        // two passes meet: the one before is back, and takes the file out after this one has
+    // listed it, or after this one has stored it too
+    #[test]
+    fn a_file_another_pass_took_out_is_no_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, page, path) = waiting(tmp.path());
+        let pass = |d: &Device| d.with_client_away(|c| store(c, &dir_of(d)).unwrap()).unwrap();
+        let (first, second) = (pass(&d), pass(&d));
+        let other = d.clone();
+        MEANWHILE.with(|m| *m.borrow_mut() = Some(("listed", Box::new(move || leave(&other, first).unwrap()))));
+        let third = pass(&d);
+        assert!(MEANWHILE.with(|m| m.borrow().is_none()), "it was listed");
+        assert!(third.0.is_empty());
+        leave(&d, third).unwrap();
+        leave(&d, second).unwrap();
+        reads(&d, &page, &path);
+    }
+
+    // it is stored and leaves the folder in the middle of a read
+        #[test]
+        fn a_file_that_is_stored_in_the_middle_of_a_read_is_read() {
+            for when in ["before", "after"] {
+                for read in [
+                    |d: &Device, _: &str, path: &str| assert_eq!(d.page_file(path).unwrap(), b"x"),
+                    |d: &Device, _: &str, path: &str| { let mut to = vec![]; d.page_file_to(path, &mut to).unwrap(); assert_eq!(to, b"x"); },
+                    |d: &Device, _: &str, path: &str| assert!(action(d, &json!({ "do": "file_show", "name": path })).unwrap().is_ok()),
+                    |d: &Device, page: &str, _: &str| assert_eq!(files(d, page).unwrap()["files"][0]["state"], "here"),
+                ] {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let (d, page, path) = waiting(tmp.path());
+                    let other = d.clone();
+                    MEANWHILE.with(|m| *m.borrow_mut() = Some((when, Box::new(move || { give_now(&other); assert!(folder(&dir_of(&other)).unwrap().is_empty()); }))));
+                    read(&d, &page, &path);
+                    assert!(MEANWHILE.with(|m| m.borrow().is_none()), "it was looked for");
+                }
+            }
+        }
+    }
+}
