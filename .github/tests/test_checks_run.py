@@ -15,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import changes  # noqa: E402
+import nixchecks  # noqa: E402
 import units  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -169,7 +170,7 @@ def checks():
 
 
 def named():
-    return set(re.findall(r"checks\.x86_64-linux\.([a-z0-9-]+)", workflows()))
+    return set(re.findall(r"checks\.x86_64-linux\.([a-z0-9-]+)", workflows())) | set(nixchecks.CHECKS)
 
 
 def crates():
@@ -189,7 +190,7 @@ class Checks(unittest.TestCase):
                          if not vm and n not in ran and n not in ELSEWHERE and n not in ALLOWED
                          # built by the VM tests that boot them
                          and n not in BUILT_BY_VM_TESTS and n not in BY_CARGO)
-        self.assertEqual(missing, [], "add each to a workflow (os.yml, checks), or say why not")
+        self.assertEqual(missing, [], "add each to a workflow (nixchecks.py), or say why not")
 
     def test_the_lists_hold_only_what_is_there(self):
         names, ran = checks(), named()
