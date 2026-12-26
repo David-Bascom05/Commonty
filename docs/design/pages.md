@@ -409,7 +409,10 @@ Risks, and what meets them:
   and keeps its cells: the table lists what was deleted, and it is put back
   with them. A row deleted on one device and moved on another is deleted.
   An app from before this list shows a deleted row at the bottom of its
-  table, and one deleted again there is gone with its cells.
+  table, and a row deleted there has its cells taken out of the table. They
+  are read off the engine's history when it is put back. Once the history is
+  trimmed past them the row comes back with its name, if it has a page, and
+  its page alone, and the person is told.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,
@@ -740,8 +743,11 @@ the document model in JavaScript).
   with a line (a colour, another kind, a place, a copy) is done with the whole.
 - "@", "[[", a pasted page's link and the words link, page, mention, insert
   and embed all lead to a page's link. A web link asks for its address.
-- Not there: equations and diagrams (a library), a preview of a web page and
-  other sites within a page (they are asked, and told who reads), a button, a block that stands in two pages, a person.
+- "Template" puts ready-made lines at the cursor, or a copy of those of another
+  page of the section, without the pages inside it: one step to undo, and
+  nothing is stored that says what they came from.
+- Not there: equations and diagrams (a library), other sites within a page
+  (they are asked, and told who reads), a block that stands in two pages.
 - Within a line, what a command writes (the date, an emoji, a link) goes where
   it was typed, and what it makes stands below the line. A table's cell takes
   only what writes.
@@ -820,6 +826,69 @@ the document model in JavaScript).
   where only the name came through (an app that does not know the mark, a text
   pasted), it finds its picture again when the page is read here.
 
+## Dates
+
+- "Today's date" and "Reminder" in the "/" menu put a day into the text, one
+  with a time and a reminder if the person sets them. A press on it changes it
+  or takes it off its words, which stay.
+- The words stay words. What they mean is on them as the mark `date`, which
+  the engine has had from the start: `2026-12-28` or `2026-12-28T15:00`, and
+  `/60` behind either to remind that many minutes before (`pages_dates.rs`).
+  A day without a time counts from nine in the morning. It is the reader's
+  clock: the same reminder comes at three where each of them is.
+- Apps without dates show the words and keep the mark, as files that 0.14 and a
+  later one saved show in the tests. When 0.14 parts a line, what goes to the
+  new one loses its marks, dates like bold and links.
+- A reminder is said at the foot of the window, in whatever app the person is,
+  while Commonty is open and unlocked, and stays until it is closed. One that
+  came due behind the lock is said after it, up to a week later. Each device
+  keeps one moment, up to which it said all; which page or words is not
+  written down outside the documents. No notice of the system comes yet: it
+  would show a page's words on a locked screen.
+
+## Buttons
+
+- A line that adds lines when it is pressed: right under it, the cursor in
+  the first, taken back by one Undo. Its name and its lines are set in a
+  panel, the lines written as in a page.
+- It is a line of text whose words are its name, with the property `button`:
+  the lines as Markdown (`pages_button.rs`). Older apps show the name as a
+  line and keep the property, though their Duplicate drops it.
+
+## People
+
+- "@" offers the people of the organisations and families the person is in,
+  then the pages; "/person" only people. They are asked for once "@" is
+  typed, not with every page, and forgotten at the lock.
+- The words are "@" and the name, and carry the account's key as the mark
+  `mention`, there since the first engine. Older apps show the words and
+  keep the mark. Nobody is told of it yet: that comes with shared pages.
+
+## Web links
+
+- "Show preview" in a line's menu, or in the "/" menu, shows what a web link
+  leads to: its title, a line about it, its picture. Nothing is asked of a
+  site before the person says so, not when a link is typed or pasted.
+- The app asks, never the window (`app/pages/src/preview.rs`), and the site
+  sees this device's address, as when the link is opened. How it is asked is
+  `core/web`, which Passwords' icons use too: https on port 443 alone; the
+  name is looked up by the app and refused whole if any of its addresses is
+  this computer's, a private network's or another that is not public; the
+  connection goes to the addresses that were checked, so there is no second
+  lookup; at most three redirects, each checked in the same way before it is
+  followed; no proxy, no cookies.
+- At most 15 seconds together, 512 KB of the page and 5 MB of the picture.
+- Of the page only text is kept, cut to length and without signs that are not
+  seen. The picture, a JPEG or a PNG of at most 16 million points, is opened
+  by the app with the decoders `core/pdf` has and drawn anew as a small JPEG:
+  no byte of the site's file reaches the window or the storage.
+- It is a line of text whose words are the title and lead there, with the
+  property `preview`, the line about it, and `name`, its picture, which is a
+  file of the page (`pages_web.rs`). A line that was only the link becomes the
+  card; behind any other it is a line of its own. Older apps show the title
+  and keep the rest, as files saved by 0.14 and a later one show in the tests;
+  their Duplicate drops the card.
+
 ## Links to pages
 
 - "@" or "[[" in a text, with what a page is called behind it, makes a link
@@ -842,6 +911,9 @@ the document model in JavaScript).
   cursors (engine positions that survive edits), so writing a comment never
   writes the page. Threads have replies, reactions and resolve; a
   resolved thread is kept.
+  Built so far: a thread is of the page or of one line, by the line's lasting
+  name. The line shows how many open threads it has. Once the line is deleted
+  the thread stays and says so.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The
@@ -863,8 +935,8 @@ the document model in JavaScript).
   embed out ends the read.
 - Files put into a page are the page's own (Files of a page, above). Pages
   never appear in the Files drive.
-- Link previews (bookmarks) are fetched once by the device that adds them
-  and stored in the block; readers fetch nothing from the site.
+- Link previews are fetched once by the device that adds them and stored in
+  the block (Web links, above); readers fetch nothing from the site.
 
 ## Publishing
 
@@ -1028,6 +1100,11 @@ T23 A link or a colour someone else    web addresses and names of colours only,
                                        opened and exported; no `href`
     test: a script's, a file's and an app's address, and a colour with
     more than a name, are refused, not shown and not exported
+T24 A preview asks this computer or    https and public addresses only, looked up
+    the home's network, or a site's    once and checked at every redirect; text
+    file runs or fills the device      and a picture drawn anew, with limits
+    test: private addresses, names and redirects are refused before they are
+    asked; a small file that claims a huge picture is refused unopened
 ```
 
 ## Build plan

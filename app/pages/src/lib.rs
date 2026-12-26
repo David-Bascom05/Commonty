@@ -18,6 +18,7 @@ pub mod pages;
 pub mod pages_boxes;
 pub mod pages_md;
 pub mod pages_pdf;
+pub mod preview;
 
 pub use crate::pages::{exported, web_address};
 use crate::pages::{Objects, Pages};
@@ -67,7 +68,7 @@ fn read_prefs(p: &mut Pages, c: &Client) {
 
 /// What the window may change in Pages: kept at once, and written to storage within seconds
 pub fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "undo" | "redo" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "move_lines" | "delete_page" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
+    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "undo" | "redo" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "move_lines" | "put_template" | "web_preview" | "delete_page" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
 }
 
 // what a lock does with open documents: kept whole on this device, then dropped
@@ -111,6 +112,8 @@ impl PagesExt for Device {
         // while the client or a box is waited for: an edit gets to them, and
         // to the disk, whatever else goes on
         while !s.memory(|d: &mut Docs| d.0.is_some()).ok_or("locked")? {
+            // (asked in every app: no reason to open the documents)
+            if action["do"] == "reminders" { return Ok(json!({ "reminders": [], "shut": true })); }
             match self.with_client_away(|c| open_with(self.dir.join("pages"), c)) {
                 Some(o) => { let o = o?; s.memory(|d: &mut Docs| { d.0.get_or_insert(o); }).ok_or("locked")?; }
                 None if begun.elapsed() > OPEN_WAIT => return Err("Pages is busy, try again".into()),

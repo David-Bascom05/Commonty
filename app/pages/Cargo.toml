@@ -13,6 +13,11 @@ commonty-app-device = { path = "../device" }
 commonty-pages-engine = { path = "../../core/pages/engine" }
 commonty-pages-core = { path = "../../core/pages/core" }
 commonty-storage = { path = "../../core/storage/store" }
+# what a web link leads to, asked for when the person says so (preview.rs), and its
+# picture made anew: the decoders are the ones core/pdf uses
+commonty-web = { path = "../../core/web" }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+png = { version = "0.18", default-features = false }
 base64 = "0.22"
 getrandom = "0.2"
 serde = { version = "1", features = ["derive"] }

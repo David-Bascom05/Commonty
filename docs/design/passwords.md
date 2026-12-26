@@ -600,7 +600,7 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - The lookup is made by the app itself and every address it gives is
   checked; a name with even one private address among its answers is refused
   whole, and the connection goes to the addresses that passed (no second
-  lookup, so no rebinding). No proxy, no cookies; redirects are followed by
+  lookup, so no rebinding; `core/web`, shared with Pages). No proxy, no cookies; redirects are followed by
   the server's own logic, each target checked as a name again. Only `https`
   on port 443.
 - Cached in the app's data folder on this device for 30 days, never in

@@ -301,7 +301,7 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
 /// The most notes one Evernote export may hold
 pub const MAX_NOTES: usize = 5_000;
 
-fn unescape(t: &str) -> String {
+pub(crate) fn unescape(t: &str) -> String {
     let mut o = String::with_capacity(t.len());
     let mut rest = t;
     while let Some(i) = rest.find('&') {
