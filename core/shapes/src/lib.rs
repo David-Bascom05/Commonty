@@ -1,8 +1,9 @@
-//! What a STEP file's solids look like, for a viewer: the file is given to
+//! What the solids of a STEP or .fg file look like, for a viewer: it is given to
 //! `commonty-shapes` (program/), which shuts itself in before it reads a byte
 //! of it, and what that writes is given back as it is. Its reader is the
 //! page's (app/web/shared/preview/read/shapes.js), and believes none of it.
 //! Nothing touches the disk; both ends are pipes.
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -38,15 +39,168 @@ pub fn program() -> Option<PathBuf> {
 // one file at a time: each may take gigabytes
 static TURN: Mutex<()> = Mutex::new(());
 
-/// The shapes of `file`, or why there are none, in words for the person.
-/// Ended at once when `still` says no (the app locked)
-pub fn shapes(file: &[u8], still: impl Fn() -> bool) -> Result<Vec<u8>, String> {
-    by(&program().ok_or(NOWHERE)?, LONGEST, file, still)
+/// The shapes of the file at `path`, or why there are none, in words for the
+/// person. `beside` reads another file of the same repository at the same
+/// commit, None where there is none; of a folder ("parts/") the names of its
+/// files, one on each line. Ended at once when `still` says no (the
+/// app locked)
+pub fn shapes(path: &str, file: Vec<u8>, beside: Beside, still: impl Fn() -> bool) -> Result<Vec<u8>, String> {
+    let program = program().ok_or(NOWHERE)?;
+    by(&program, LONGEST, &Of::file(path, file, beside, &still)?, still)
+}
+
+pub type Beside<'a> = &'a mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>;
+
+fn is_fg(path: &str) -> bool {
+    path.len() > 3 && path.as_bytes()[path.len() - 3..].eq_ignore_ascii_case(b".fg")
+}
+
+/// The files a document may read, by its strings: each as a path from the
+/// repository's root, none that leads out of it, and none that was `seen`. The
+/// text is a stranger's and read here, not in the program: no more of it is
+/// looked at, or kept, than its bounds
+fn named(from: &str, text: &[u8], seen: &mut BTreeSet<String>, go_on: &impl Fn() -> Result<(), String>) -> Result<BTreeSet<String>, String> {
+    if text.len() > SCANNED || from.len() > PATH {
+        return Err(TOO_LARGE.into());
+    }
+    let text = String::from_utf8_lossy(text);
+    let folder = from.rsplit_once('/').map_or("", |(f, _)| f);
+    let mut out = BTreeSet::new();
+    for (n, s) in text.lines().flat_map(|l| l.split('"').skip(1).step_by(2)).enumerate() {
+        if n % 256 == 0 {
+            go_on()?;
+        }
+        let end = s.rsplit_once('.').map_or("", |(_, e)| e);
+        if folder.len() + s.len() > PATH || s.starts_with('/') || s.contains(['\\', '\0']) || !(1..=8).contains(&end.len()) || !end.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            continue;
+        }
+        let Some(name) = joined(folder, s) else { continue };
+        if seen.contains(&name) {
+            continue;
+        }
+        if seen.len() >= NAMES {
+            return Err(TOO_LARGE.into());
+        }
+        seen.insert(name.clone());
+        out.insert(name);
+    }
+    Ok(out)
+}
+
+fn joined(folder: &str, name: &str) -> Option<String> {
+    let mut at: Vec<&str> = Vec::new();
+    for part in folder.split('/').chain(name.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => drop(at.pop()?),
+            p => at.push(p),
+        }
+    }
+    Some(at.join("/"))
+}
+
+/// A file whose shapes are asked for
+pub enum Of {
+    /// a STEP file
+    Step(Vec<u8>),
+    /// a ForgeCAD document (.fg) and the files it names, each with its path
+    /// from the repository's root; the document is the first
+    Fg(Vec<(String, Vec<u8>)>),
+}
+
+// how many files a document may name, those these name among them, and how many
+// names are looked for: each is a walk through the repository's folders
+const FILES: usize = 300;
+const NAMES: usize = 3_000;
+// of one document's text, as the page's own reader (read/fg.js), and of a path
+const SCANNED: usize = 4 << 20;
+const PATH: usize = 1_000;
+// a project's own materials and shops, which ForgeCAD reads by their folder
+const LIBRARIES: [&str; 2] = ["materials", "vendors"];
+const GATHERING: Duration = Duration::from_secs(5);
+
+impl Of {
+    /// What the program is given for the file at `path`
+    pub fn file(path: &str, file: Vec<u8>, beside: Beside, still: impl Fn() -> bool) -> Result<Of, String> {
+        if !is_fg(path) {
+            return Ok(Of::Step(file));
+        }
+        let began = Instant::now();
+        let go_on = || match still() {
+            false => Err(LOCKED.to_string()),
+            true if began.elapsed() > GATHERING => Err(TOO_LONG.to_string()),
+            true => Ok(()),
+        };
+        // what a document names, then what those name, each file once
+        let (mut all, mut seen, mut at) = (vec![(path.to_string(), file)], BTreeSet::from([path.to_string()]), 0);
+        let (mut size, mut looked) = (all[0].1.len(), BTreeSet::new());
+        while let Some((from, text)) = all.get(at) {
+            let mut names = if is_fg(from) { named(from, text, &mut seen, &go_on)? } else { BTreeSet::new() };
+            // and those it finds without a name: the libraries in its folder
+            let folder = from.rsplit_once('/').map_or("", |(f, _)| f);
+            if is_fg(from) && looked.insert(folder.to_string()) {
+                for library in LIBRARIES {
+                    go_on()?;
+                    let Some(at) = joined(folder, library) else { continue };
+                    let files = beside(&format!("{at}/"))?.unwrap_or_default();
+                    if files.len() > SCANNED {
+                        return Err(TOO_LARGE.into());
+                    }
+                    for file in String::from_utf8_lossy(&files).lines().filter(|f| f.ends_with(".toml") && !f.contains(['/', '\\', '\0'])) {
+                        let name = format!("{at}/{file}");
+                        if name.len() > PATH || seen.len() >= NAMES {
+                            return Err(TOO_LARGE.into());
+                        }
+                        if seen.insert(name.clone()) {
+                            names.insert(name);
+                        }
+                    }
+                }
+            }
+            for name in names {
+                go_on()?;
+                // one that isn't there: the document says so when it's built
+                let Some(b) = beside(&name)? else { continue };
+                size += b.len();
+                all.push((name, b));
+                if size > MOST || all.len() > FILES {
+                    return Err(TOO_LARGE.into());
+                }
+            }
+            at += 1;
+        }
+        Ok(Of::Fg(all))
+    }
+
+    fn size(&self) -> usize {
+        match self {
+            Of::Step(b) => b.len(),
+            Of::Fg(all) => 4 + all.iter().map(|(p, b)| 8 + p.len() + b.len()).sum::<usize>(),
+        }
+    }
+    /// as the program reads it (program/src/fg.rs)
+    fn write(&self, to: &mut impl Write) -> std::io::Result<()> {
+        // no more than MOST in all, so each length fits
+        let long = |n: usize| (n as u32).to_le_bytes();
+        match self {
+            Of::Step(b) => to.write_all(b),
+            Of::Fg(all) => {
+                to.write_all(&long(all.len()))?;
+                for (path, bytes) in all {
+                    for part in [path.as_bytes(), bytes] {
+                        to.write_all(&long(part.len()))?;
+                        to.write_all(part)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 /// The same with this program, for this long at most
-pub fn by(program: &Path, longest: Duration, file: &[u8], still: impl Fn() -> bool) -> Result<Vec<u8>, String> {
-    if file.len() > MOST {
+pub fn by(program: &Path, longest: Duration, of: &Of, still: impl Fn() -> bool) -> Result<Vec<u8>, String> {
+    if of.size() > MOST {
         return Err(TOO_LARGE.into());
     }
     let wait = || std::thread::sleep(Duration::from_millis(3));
@@ -62,7 +216,10 @@ pub fn by(program: &Path, longest: Duration, file: &[u8], still: impl Fn() -> bo
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2)).min(4);
     let mut child = Command::new(program)
+        .args(matches!(of, Of::Fg(_)).then_some("fg"))
         .env_clear()
+        // it can keep nothing, so it is told not to try
+        .env("FORGECAD_CACHE", "off")
         .env("FORGECAD_THREADS", threads.to_string())
         // the C library's heaps, one a thread, would each take room of their own
         .env("MALLOC_ARENA_MAX", "2")
@@ -79,7 +236,7 @@ pub fn by(program: &Path, longest: Duration, file: &[u8], still: impl Fn() -> bo
     let began = Instant::now();
     std::thread::scope(|s| {
         // one that ends before it has read everything says why itself
-        s.spawn(move || _ = to.write_all(file));
+        s.spawn(move || _ = of.write(&mut to));
         let answer = s.spawn(move || {
             let mut out = Vec::new();
             from.take(MOST as u64 + 1).read_to_end(&mut out).map(|_| out)
@@ -109,6 +266,11 @@ pub fn by(program: &Path, longest: Duration, file: &[u8], still: impl Fn() -> bo
         let out = answer.join().ok().and_then(|r| r.ok());
         if let Some(why) = stopped {
             return Err(why.to_string());
+        }
+        // a document that doesn't build: its own words for why
+        if let (Some(8), Some(why)) = (ended.and_then(|s| s.code()), &out) {
+            let why: String = String::from_utf8_lossy(why).chars().filter(|c| !c.is_control()).take(400).collect();
+            return Err(if why.is_empty() { UNREAD.into() } else { why });
         }
         ended.map_or(Err(UNREAD), said)?;
         match out {

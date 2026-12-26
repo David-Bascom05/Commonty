@@ -348,6 +348,7 @@ pub enum Action {
 // The most of a file a viewer is given (app/web/shared/preview/read/bytes.js),
 // and of it at once: the window's page stands still while it takes an answer in
 const MOST_SHOWN: u64 = 64 << 20;
+const NO_FILE: &str = "no such file here";
 const PIECE: usize = 3 << 20;
 const TOO_LARGE: &str = "it is too large to be shown here";
 
@@ -380,7 +381,11 @@ impl Handed {
     }
 }
 
-type Shapes = dyn Fn(&[u8]) -> Result<Vec<u8>, String> + Send + Sync;
+/// Another file of the same commit, by its path: none where there is no such
+/// file, a link among them. Of a folder ("parts/") the names of its files, one
+/// on each line
+pub type Beside<'a> = &'a mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>;
+type Shapes = dyn Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync;
 
 /// Where it is held between them, one at a time: whoever runs `Local` says
 /// for how long, and lets go of it at a lock
@@ -665,8 +670,9 @@ impl Local {
         }
     }
 
-    /// what draws a STEP file's shapes, or says in words why it can't
-    pub fn with_shapes(mut self, draw: impl Fn(&[u8]) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local {
+    /// what draws the shapes of a file (its path, its bytes and the way to
+    /// those beside it), or says in words why it can't
+    pub fn with_shapes(mut self, draw: impl Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local {
         self.shapes = Some(std::sync::Arc::new(draw));
         self
     }
@@ -872,9 +878,18 @@ impl Local {
                 Action::Tree { reference, path, .. } => to_json(open()?.tree(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
                 Action::Blob { reference, path, .. } => to_json(open()?.blob(reference.as_deref(), d, path).map_err(view)?),
                 Action::Bytes { repo, reference, path, from, shapes } => self.piece(self.piece_of(repo, reference, path, *shapes), *from, || {
-                    let b = open()?.raw(reference.as_deref(), d, path).map_err(view)?;
                     // a Git LFS object is in storage: read the usual way
-                    if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".into()) } else { self.seen(*shapes, b).inspect_err(|e| *refused.borrow_mut() = Some(e.clone())) }
+                    let here = |b: Vec<u8>| if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".to_string()) } else { Ok(b) };
+                    if !*shapes {
+                        return here(open()?.raw(reference.as_deref(), d, path).map_err(view)?);
+                    }
+                    let (all, mut stored) = (open()?, false);
+                    let all = all.beside(reference.as_deref(), d).map_err(view)?;
+                    let file = here(all.get(path, MOST_SHOWN).map_err(view)?.ok_or(NO_FILE)?)?;
+                    let out = self.drawn(path, file, &mut |p| {
+                        all.get(p, MOST_SHOWN).map_err(view)?.map(here).transpose().inspect_err(|_| stored = true)
+                    });
+                    out.inspect_err(|e| if !stored { *refused.borrow_mut() = Some(e.clone()) })
                 }),
                 Action::Commits { reference, path, limit, after, .. } => {
                     to_json(open()?.commits(reference.as_deref(), d, path.as_deref().unwrap_or(""), *limit, after.as_deref()).map_err(view)?)
@@ -1211,7 +1226,21 @@ impl Local {
                 to_json(open(&repo)?.blob(reference.as_deref(), &card.default_branch, &path).map_err(view)?)
             }),
             Action::Bytes { repo, reference, path, from, shapes } => {
-                self.piece(self.piece_of(&repo, &reference, &path, shapes), from, || self.whole(c, &repo, reference.as_deref(), &path).and_then(|b| self.seen(shapes, b)))
+                self.piece(self.piece_of(&repo, &reference, &path, shapes), from, || {
+                    if !shapes {
+                        return self.whole(c, &repo, reference.as_deref(), &path);
+                    }
+                    // all of them of one commit, whatever is pushed meanwhile
+                    let at = self.read_copy(c, &repo, &|card, _| to_json(open(&repo)?.beside(reference.as_deref(), &card.default_branch).map_err(view)?.commit))?;
+                    let at = at.as_str().ok_or(NO_FILE)?;
+                    let file = self.whole(c, &repo, Some(at), &path)?;
+                    let copy = open(&repo)?;
+                    let all = copy.beside(Some(at), "").map_err(view)?;
+                    self.drawn(&path, file, &mut |p| match all.get(p, MOST_SHOWN).map_err(view)? {
+                        Some(b) if commonty_git_core::lfs::pointer(&b).is_some() => self.whole(c, &repo, Some(at), p).map(Some),
+                        b => Ok(b),
+                    })
+                })
             }
             Action::Commits { repo, reference, path, limit, after } => self.read_copy(c, &repo, &|card, _| {
                 to_json(
@@ -1817,13 +1846,8 @@ impl Local {
         format!("{shapes}\0{}\0{}\0{path}", self.bare(repo).display(), reference.as_deref().unwrap_or_default())
     }
 
-    // the file itself, or its shapes
-    fn seen(&self, shapes: bool, file: Vec<u8>) -> Result<Vec<u8>, String> {
-        match (shapes, &self.shapes) {
-            (false, _) => Ok(file),
-            (true, Some(draw)) => draw(&file),
-            (true, None) => Err("nothing here draws shapes".into()),
-        }
+    fn drawn(&self, path: &str, file: Vec<u8>, beside: Beside) -> Result<Vec<u8>, String> {
+        self.shapes.as_ref().ok_or("nothing here draws shapes")?(path, file, beside)
     }
 
     // a file's bytes for a viewer, its Git LFS object where it is one

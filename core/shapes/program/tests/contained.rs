@@ -25,6 +25,59 @@ fn an_assembly_is_drawn() {
     assert_eq!(&o.stdout[o.stdout.len() - 4..], [0; 4], "every part is drawn");
 }
 
+fn bundle(all: &[(&str, &str)]) -> Vec<u8> {
+    let mut b = (all.len() as u32).to_le_bytes().to_vec();
+    for (path, text) in all { for part in [path, text] { b.extend((part.len() as u32).to_le_bytes()); b.extend(part.as_bytes()); } }
+    b
+}
+const PLATE: &str = "properties(material: \"1008 cold rolled\")\nshared t = 4\nsketch s(on: xy) {\n  r = rect(corner: (0, 0), size: (60, 40))\n}\nplate = extrude(s, t)\n";
+const TWO: &str = "assembly\nbase = part(\"parts/plate.fg\", ground: true)\nlid = part(\"parts/plate.fg\", with: {t: 2}, at: pose(at: (0, 0, 20)))\n";
+
+#[test]
+fn a_document_is_built_and_drawn() {
+    let o = run(&["fg"], &bundle(&[("parts/plate.fg", PLATE)]));
+    assert!(o.status.success(), "{:?}: {}", o.status, String::from_utf8_lossy(&o.stdout));
+    assert_eq!(&o.stdout[..12], b"CSHP\x01\0\0\0\x01\0\0\0");
+    // an assembly and the part it names, twice: each by its name
+    let o = run(&["fg"], &bundle(&[("two.fg", TWO), ("parts/plate.fg", PLATE)]));
+    let said = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success(), "{:?}: {said}", o.status);
+    for name in ["base", "lid"] { assert!(said.contains(name), "{name}"); }
+    // and that part of its material's colour, once
+    assert!(o.stdout.windows(9).any(|w| w == b"plate\x01\x8c\x8f\x93"), "{:?}", &o.stdout[..60]);
+    // a part made in the shape of another body that stays, of its project's own material
+    let cup = "sketch foot(on: xy) {\n  r = circle((0, 0), 20)\n}\nmould = extrude(foot, -10)\npart = thermoform(mould, t: 1, material: \"PETG\", tool: \"female\")\n";
+    let o = run(&["fg"], &bundle(&[("cup.fg", cup)]));
+    assert!(o.status.success(), "{:?}: {}", o.status, String::from_utf8_lossy(&o.stdout));
+    // a project's own material: its colour, of a part alone and of one that is placed
+    let (own, made) = ("[[material]]\nname = \"our orange\"\nfamily = \"aluminium\"\ndensity = 2700\ncolour = \"#E8742A\"\nsource = \"ours\"\n", PLATE.replace("1008 cold rolled", "our orange"));
+    let o = run(&["fg"], &bundle(&[("two.fg", TWO), ("parts/plate.fg", &made), ("parts/materials/own.toml", own)]));
+    assert!(o.stdout.windows(9).any(|w| w == b"plate\x01\xe8\x74\x2a"), "{}", String::from_utf8_lossy(&o.stdout[..100]));
+    let o = run(&["fg"], &bundle(&[("parts/plate.fg", &made), ("parts/materials/own.toml", own)]));
+    assert!(o.stdout.windows(4).any(|w| w == b"\x01\xe8\x74\x2a"), "{}", String::from_utf8_lossy(&o.stdout[..100]));
+    // without that part it is said, and nothing is looked for elsewhere
+    assert_eq!(run(&["fg"], &bundle(&[("two.fg", TWO)])).status.code(), Some(8));
+    // one that doesn't build says where
+    let o = run(&["fg"], &bundle(&[("bad.fg", "a = 1\nb = nothing_of_this_name(3)\n")]));
+    assert_eq!(o.status.code(), Some(8));
+    assert!(String::from_utf8_lossy(&o.stdout).starts_with("Line 2: "), "{}", String::from_utf8_lossy(&o.stdout));
+    // and one that needs a table that is left out
+    let o = run(&["fg"], &bundle(&[("shop.fg", "sketch s(on: xy) {\n  r = rect(corner: (0, 0), size: (60, 40))\n}\nb = sheet(s, t: 0.063in, vendor: \"sendcutsend\", material: \"5052-H32 aluminum\")\n")]));
+    assert_eq!(o.status.code(), Some(8));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("sendcutsend"), "{}", String::from_utf8_lossy(&o.stdout));
+    // files it was not handed are not there, wherever they are said to be
+    for path in ["../other.fg", "/etc/passwd", ""] { assert_eq!(run(&["fg"], &bundle(&[(path, PLATE)])).status.code(), Some(8), "{path}"); }
+}
+
+// what others measured or printed as a table is not handed on with the program
+#[test]
+fn the_numbers_for_cutting_are_left_out() {
+    let all = std::fs::read(env!("CARGO_BIN_EXE_commonty-shapes")).unwrap();
+    let has = |what: &[u8]| all.windows(what.len()).any(|w| w == what);
+    assert!(has(b"\nname = \"1008 cold rolled\"\n"), "the materials are there");
+    for not in ["iscar.com", "arxiv.org/abs/2209.04197", "\nmachining."] { assert!(!has(not.as_bytes()), "{not}"); }
+}
+
 // a file whose first shape is a curve on a surface, which has no units: its
 // parts stand where they stood. One of a place that can't be read is left out
 // and counted, and the others stand
@@ -42,6 +95,26 @@ fn a_part_stands_in_its_place_or_nowhere() {
 
 // whatever is done to a file: an answer, or one of the ends its caller has
 // words for, and never a call it may not make
+#[test]
+fn a_spoiled_document_ends_plainly() {
+    let mut seed = 11u64;
+    let mut next = |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as usize % n };
+    for i in 0..200 {
+        let mut b = if i % 2 == 0 { PLATE } else { TWO }.as_bytes().to_vec();
+        for _ in 0..=next(4) {
+            let at = next(b.len());
+            match next(3) {
+                0 => b[at] = b' ' + next(95) as u8,
+                1 => { let to = (at + next(20)).min(b.len()); b.drain(at..to); if b.is_empty() { b.push(b' '); } }
+                _ => { let to = (at + next(60)).min(b.len()); let part = b[at..to].to_vec(); let there = next(b.len()); b.splice(there..there, part); }
+            }
+        }
+        let text = String::from_utf8(b).unwrap();
+        let end = run(&["fg"], &bundle(&[("two.fg", &text), ("parts/plate.fg", PLATE)])).status;
+        assert!(matches!(end.code(), Some(0 | 5 | 6 | 8)), "{i}: {end:?} {:?}\n{text}", end.signal());
+    }
+}
+
 #[test]
 fn a_spoiled_file_ends_plainly() {
     let mut seed = 7u64;
