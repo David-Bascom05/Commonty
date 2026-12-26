@@ -14,7 +14,8 @@ description: Bring in Markdown, Notion or Evernote, and save a page as a file.
 ## Save a page
 
 1. Open it and open its menu (the button in the corner).
-2. Beside **Export**, choose **PDF**, **HTML** or **Markdown**.
+2. Choose **Export**, then **PDF**, **HTML** or **Markdown**, and click **Export**.
+3. Choose where to save it.
 
 ## If something goes wrong
 
