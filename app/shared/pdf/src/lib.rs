@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 use commonty_pdf::{Cancel, Document, Error, Limits};
+use commonty_pdf_edit::{may_delete, may_save, save, Arrangement, Placed, Refused};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -38,6 +39,22 @@ pub enum Failure {
     TooSlow,
     /// the library failed on this file (a bug, caught at the edge): the window shows the file card
     Crashed,
+    /// its pages cannot be saved in another order: why, for the person
+    Fixed(&'static str),
+}
+
+impl From<Refused> for Failure {
+    fn from(r: Refused) -> Failure {
+        match r {
+            Refused::Damaged(_) => Failure::Fixed("This PDF is damaged, so its pages cannot be changed safely."),
+            Refused::Encrypted => Failure::Fixed("This PDF is encrypted. Its pages cannot be changed yet."),
+            Refused::Unchanged => Failure::Fixed("Nothing was changed."),
+            Refused::OtherFile => Failure::Fixed("These are not the pages of this PDF."),
+            Refused::ReadBack(_) => Failure::Fixed("The changed PDF did not read back right, so it was not saved."),
+            Refused::Pdf(Error::Cancelled) => Failure::Stopped,
+            Refused::Pdf(e) => Failure::Unreadable(e.to_string()),
+        }
+    }
 }
 
 impl std::fmt::Display for Failure {
@@ -50,6 +67,7 @@ impl std::fmt::Display for Failure {
             Failure::Stopped => write!(f, "Stopped."),
             Failure::TooSlow => write!(f, "This page takes too long to draw."),
             Failure::Crashed => write!(f, "This PDF could not be shown."),
+            Failure::Fixed(why) => write!(f, "{why}"),
         }
     }
 }
@@ -68,6 +86,13 @@ pub struct Info {
     pub pages: Vec<PageInfo>,
     /// things in the file that were not as they should be and were read round
     pub warnings: usize,
+}
+
+impl Info {
+    /// The pages' sizes as the window reads them
+    pub fn sizes(&self) -> Value {
+        self.pages.iter().map(|p| json!({ "w": p.width, "h": p.height })).collect()
+    }
 }
 
 pub struct Viewer {
@@ -103,6 +128,10 @@ impl Viewer {
             Error::Cancelled => Failure::Stopped,
             e => Failure::Unreadable(e.to_string()),
         })?;
+        Viewer::of(doc, cancel)
+    }
+
+    fn of(doc: Document, cancel: &Cancel) -> Result<Viewer, Failure> {
         let pages = doc.pages(cancel).map_err(|e| if e == Error::Cancelled { Failure::Stopped } else { Failure::Unreadable(e.to_string()) })?;
         let info = Info {
             title: doc.title(),
@@ -193,6 +222,26 @@ impl Viewer {
         }
     }
 
+    /// Whether its pages can be changed and saved, asked before the person begins
+    pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure> {
+        let ask = std::panic::AssertUnwindSafe(|| may_save(&self.doc, cancel));
+        Ok(std::panic::catch_unwind(ask).map_err(|_| Failure::Crashed)??)
+    }
+
+    /// Whether a page can be taken out of it, and whether that breaks a signature
+    pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure> {
+        let ask = std::panic::AssertUnwindSafe(|| may_delete(&self.doc, cancel));
+        Ok(std::panic::catch_unwind(ask).map_err(|_| Failure::Crashed)??)
+    }
+
+    /// This PDF with only `pages`, in their order and turned so: read back
+    /// already, its bytes in `document().data()`. This one stays as it is
+    pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let to = Arrangement::placed(self.pages.len(), pages).ok_or(Refused::OtherFile)?;
+        let make = std::panic::AssertUnwindSafe(|| save(&self.doc, &to, cancel));
+        Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
+    }
+
     pub fn info(&self) -> &Info {
         &self.info
     }
@@ -229,6 +278,17 @@ impl Sessions {
         Ok(id)
     }
 
+    /// `v` in the place of the open PDF `id`, under an id of its own, so that
+    /// no picture of the old one is taken for the new. None: `id` is not open
+    pub fn replace(&self, id: u64, v: Viewer) -> Option<u64> {
+        let mut g = self.lock();
+        g.1.remove(&id)?;
+        g.0 += 1;
+        let new = g.0;
+        g.1.insert(new, Arc::new(v));
+        Some(new)
+    }
+
     pub fn close(&self, id: u64) {
         self.lock().1.remove(&id);
     }
@@ -251,7 +311,8 @@ impl Sessions {
         self.next.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "text" | "search" | "close", "session": id }`)
+    /// One action from the window (`{ "do": "info" | "text" | "search" | "arrange" | "delete" | "close", "session": id }`).
+    /// `save` is the shell's, which has the storage: it reads the pages with `placed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
         match action["do"].as_str() {
@@ -260,7 +321,7 @@ impl Sessions {
                 let i = v.info();
                 Ok(json!({
                     "title": i.title,
-                    "pages": i.pages.iter().map(|p| json!({ "w": p.width, "h": p.height })).collect::<Vec<_>>(),
+                    "pages": i.sizes(),
                     "warnings": i.warnings,
                 }))
             }
@@ -276,6 +337,17 @@ impl Sessions {
                 let hits = v.search(q, &Cancel::new()).map_err(|e| e.to_string())?;
                 Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text })).collect::<Vec<_>>() }))
             }
+            // may the person change its pages? Refused here with why, or fine
+            Some("arrange") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                v.may_arrange(&Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "ok": true }))
+            }
+            // the same for taking pages out, asked at the first
+            Some("delete") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                Ok(json!({ "signed": v.may_delete(&Cancel::new()).map_err(|e| e.to_string())? }))
+            }
             Some("close") => {
                 self.close(id);
                 Ok(json!({ "ok": true }))
@@ -283,4 +355,10 @@ impl Sessions {
             _ => Err("unknown action".into()),
         }
     }
+}
+
+/// The pages the window asks to save: `[{ "page": n, "turn": quarters }]`
+pub fn placed(pages: &Value) -> Option<Vec<Placed>> {
+    let one = |p: &Value| Some(Placed { page: usize::try_from(p["page"].as_u64()?).ok()?, quarters: u8::try_from(p["turn"].as_u64()?).ok()? });
+    pages.as_array()?.iter().map(one).collect()
 }

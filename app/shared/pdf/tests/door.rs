@@ -1,5 +1,5 @@
 use commonty_pdf::Cancel;
-use commonty_shared_pdf::{Failure, Sessions, MAX_OPEN};
+use commonty_shared_pdf::{placed, Failure, Sessions, MAX_OPEN};
 use serde_json::json;
 
 fn file() -> Vec<u8> {
@@ -126,4 +126,35 @@ fn a_page_as_a_png_stoppable_and_bounded_in_time() {
     let id = s.open(f, &Cancel::new()).unwrap();
     let v = s.get(id).unwrap();
     assert!(matches!(v.tile_within(0, 1.0, 20, &Cancel::new()), Err(Failure::TooSlow)));
+}
+
+#[test]
+fn a_pdf_arranged_is_another_one_in_its_place() {
+    let s = Sessions::new();
+    let id = s.open(file(), &Cancel::new()).unwrap();
+    s.handle(&json!({ "do": "arrange", "session": id })).unwrap();
+    assert_eq!(s.handle(&json!({ "do": "delete", "session": id })), Ok(json!({ "signed": false })));
+    let v = s.get(id).unwrap();
+    let new = v.arranged(placed(&json!([{ "page": 0, "turn": 1 }])).unwrap(), &Cancel::new()).unwrap();
+    assert!(new.document().data().starts_with(&file()));
+    assert_eq!(new.info().sizes(), json!([{ "w": 300.0, "h": 400.0 }]));
+    let other = s.replace(id, new).unwrap();
+    assert_ne!(other, id, "no picture of the old one is taken for the new");
+    assert!(s.get(id).is_none() && s.get(other).is_some());
+}
+
+#[test]
+fn pages_that_are_not_the_files_are_refused() {
+    let v = commonty_shared_pdf::Viewer::open(file(), &Cancel::new()).unwrap();
+    for pages in [json!([]), json!([{ "page": 1, "turn": 0 }]), json!([{ "page": 0, "turn": 4 }]), json!([{ "page": 0, "turn": 0 }, { "page": 0, "turn": 1 }])] {
+        assert!(matches!(v.arranged(placed(&pages).unwrap(), &Cancel::new()), Err(Failure::Fixed(_))), "{pages}");
+    }
+    for bad in [json!(null), json!([{ "page": -1, "turn": 0 }]), json!([{ "page": 0 }]), json!([{ "page": 0, "turn": 256 }])] {
+        assert!(placed(&bad).is_none(), "{bad}");
+    }
+    // a file whose cross-reference had to be guessed is said to stay as it is before anyone begins
+    let broken = String::from_utf8(file()).unwrap().replace("startxref", "startxxxx").into_bytes();
+    let v = commonty_shared_pdf::Viewer::open(broken, &Cancel::new()).unwrap();
+    assert!(matches!(v.may_arrange(&Cancel::new()), Err(Failure::Fixed(_))));
+    assert!(matches!(v.may_delete(&Cancel::new()), Err(Failure::Fixed(_))));
 }

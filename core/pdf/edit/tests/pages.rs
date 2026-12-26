@@ -10,7 +10,11 @@ fn both(n: usize) -> [Vec<u8>; 2] {
 
 fn saved(d: &Document, a: &Arrangement) -> Document {
     let new = save(d, a, &Cancel::new()).unwrap();
-    assert!(new.data().starts_with(d.data()), "the original bytes are first, unchanged");
+    if a.pages().len() == shown(d).len() {
+        assert!(new.data().starts_with(d.data()), "the original bytes are first, unchanged");
+    } else {
+        assert_eq!(new.revisions().len(), 1, "written anew, with nothing before it");
+    }
     // what the caller keeps is bytes: they are opened anew here
     open(new.data().to_vec())
 }
@@ -58,13 +62,17 @@ fn the_update_is_in_the_files_own_kind_and_keeps_its_name() {
     for (f, kind) in both(4).into_iter().zip([RevisionKind::Table, RevisionKind::Stream]) {
         let d = open(f);
         let mut a = Arrangement::of(4);
+        a.reorder(0, 1);
+        let moved = saved(&d, &a);
         a.delete(0);
-        let new = saved(&d, &a);
-        assert_eq!(new.revisions().iter().map(|r| r.kind).collect::<Vec<_>>(), [kind, kind]);
-        assert_eq!(new.title().as_deref(), Some("Pages (ours)"));
-        let id = |d: &Document| d.dict_get(d.trailer(), "ID").unwrap().as_array().unwrap().to_vec();
-        assert_eq!(id(&new)[0], id(&d)[0]);
-        assert_ne!(id(&new)[1], id(&d)[1]);
+        let without = saved(&d, &a);
+        for (new, kinds) in [(moved, vec![kind, kind]), (without, vec![kind])] {
+            assert_eq!(new.revisions().iter().map(|r| r.kind).collect::<Vec<_>>(), kinds);
+            assert_eq!(new.title().as_deref(), Some("Pages (ours)"));
+            let id = |d: &Document| d.dict_get(d.trailer(), "ID").unwrap().as_array().unwrap().to_vec();
+            assert_eq!(id(&new)[0], id(&d)[0]);
+            assert_ne!(id(&new)[1], id(&d)[1]);
+        }
     }
 }
 
@@ -104,7 +112,7 @@ fn any_changes_saved_one_on_another_read_back() {
     for round in 0..40 {
         let n = 2 + dice.up_to(9);
         let first = both(n)[round % 2].clone();
-        let mut d = open(first.clone());
+        let mut d = open(first);
         for _ in 0..3 {
             let mut want = shown(&d);
             let mut a = Arrangement::of(want.len());
@@ -132,6 +140,5 @@ fn any_changes_saved_one_on_another_read_back() {
             d = saved(&d, &a);
             assert_eq!(shown(&d), want);
         }
-        assert!(d.data().starts_with(&first));
     }
 }

@@ -1,4 +1,5 @@
 //! Pages turned, taken out and put in another order.
+use crate::rewrite::rewrite;
 use crate::append::{append, check, may_append, Clean};
 use crate::Refused;
 use commonty_pdf::{Cancel, Dict, Document, Name, ObjId, Object, Page};
@@ -24,6 +25,13 @@ impl Arrangement {
     /// The pages of a file that has `count`, as they are
     pub fn of(count: usize) -> Arrangement {
         Arrangement { of: count, pages: (0..count).map(|page| Placed { page, quarters: 0 }).collect() }
+    }
+    /// Pages chosen somewhere else (a window). None when a page is not one of
+    /// the file's `count`, is there twice, or none is left
+    pub fn placed(count: usize, pages: Vec<Placed>) -> Option<Arrangement> {
+        let mut seen = HashSet::new();
+        let fits = !pages.is_empty() && pages.iter().all(|p| p.page < count && p.quarters < 4 && seen.insert(p.page));
+        fits.then_some(Arrangement { of: count, pages })
     }
     pub fn pages(&self) -> &[Placed] {
         &self.pages
@@ -54,13 +62,25 @@ impl Arrangement {
     }
 }
 
+/// Whether `save` takes this file at all: asked before anyone arranges its
+/// pages for nothing. A page that cannot be written anew is still found at the save
+pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), Refused> {
+    may_append(doc)?;
+    whole_tree(doc, cancel).map(drop)
+}
+
 /// `doc` with its pages as `to` has them, already read back: its `data()` is
-/// what to keep, and begins with every byte of `doc`
+/// what to keep. It begins with every byte of `doc`, unless a page was taken
+/// out: then it is written anew, without what only that page used
 pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused> {
     may_append(doc)?;
     let (root, pages) = whole_tree(doc, cancel)?;
     if to.of != pages.len() || to.pages.is_empty() {
         return Err(Refused::OtherFile);
+    }
+    // an update would leave what was on a page in the file
+    if to.pages.len() < pages.len() {
+        return rewrite(doc, root, &pages, &to.pages, cancel);
     }
     let changed = changes(doc, root, &pages, to, cancel)?;
     if changed.is_empty() {
@@ -77,7 +97,7 @@ pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Documen
     Ok(new)
 }
 
-fn turned(page: &Page, quarters: u8) -> i32 {
+pub fn turned(page: &Page, quarters: u8) -> i32 {
     (page.rotate + i32::from(quarters) * 90) % 360
 }
 
@@ -131,7 +151,7 @@ fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Refused> {
 
 // The root of the page tree and every page, only when no node was read
 // round: a reader skips a kid it cannot read, a writer would lose it for good
-fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused> {
+pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused> {
     const HOLE: Refused = Refused::Damaged("its page tree has a hole");
     let pages = doc.pages(cancel)?;
     let root = doc.catalog()?.as_dict().and_then(|d| d.get(&Name::new("Pages"))).and_then(Object::as_ref).ok_or(HOLE)?;

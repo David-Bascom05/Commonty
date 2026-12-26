@@ -6,9 +6,9 @@ use commonty_pdf::{Cancel, Dict, Document, Lexer, Location, Name, Object, Parser
 use std::collections::{BTreeMap, HashMap};
 
 /// The highest object number readers take (ISO 32000-1, Annex C)
-const MOST_NUMBER: u32 = 8_388_607;
+pub const MOST_NUMBER: u32 = 8_388_607;
 // what a trailer or a cross-reference stream says of its own section alone
-const OF_ITS_SECTION: [&str; 14] = [
+pub const OF_ITS_SECTION: [&str; 14] = [
     "Size", "Prev", "XRefStm", "Type", "W", "Index", "Length", "Filter", "DecodeParms", "F", "FFilter", "FDecodeParms", "DL", "DP",
 ];
 
@@ -59,7 +59,7 @@ impl<'a> Clean<'a> {
         match doc.locate(num).map(|l| &l.location) {
             Some(Location::File { .. }) => doc.raw(num).is_some_and(|raw| {
                 let mut p = Parser::new(raw, 0, doc.limits().nesting);
-                p.indirect(&mut |_| None).is_ok() && p.warnings.is_empty()
+                p.indirect(&mut |length| doc.get(length).ok()?.as_i64()).is_ok() && p.warnings.is_empty()
             }),
             // the document keeps no warnings of these, so they are read once more
             Some(Location::InStream { stream, .. }) => {

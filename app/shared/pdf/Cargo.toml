@@ -8,4 +8,5 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-pdf = { path = "../../../core/pdf" }
+commonty-pdf-edit = { path = "../../../core/pdf/edit" }
 serde_json = "1"
