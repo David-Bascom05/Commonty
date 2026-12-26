@@ -1057,11 +1057,13 @@ fn attachments() {
     assert_eq!(announce(&id, 1, user.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 400);
     assert_eq!(announce("22222222-2222-4222-8222-222222222222", 1, item.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 404);
 
-    // taken off: the file goes, the list empties; and with the item
+    // taken off: the list empties, and the file waits for what other devices
+    // say of it (app/passwords, `let_files_go`); and with the item
     let (s, after) = call(&d, "DELETE", &path, Some(&token), None);
     assert_eq!(s, 200, "{after}");
     assert!(after["cipher"]["attachments"].is_null());
-    assert!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_none());
+    assert_ne!(get(&d, &path, Some(&token)).0, 200);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
     // purged with the item
     let (_, a) = announce(&id, 3, item.encrypt_text("again"), item.encrypt_key(&app_key));
     let att2 = a["attachmentId"].as_str().unwrap().to_string();
@@ -1069,7 +1071,8 @@ fn attachments() {
     assert_eq!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att2}"), Some(&token), Some((&ct, form))).0, 200);
     assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att2}")));
     assert_eq!(call(&d, "DELETE", &format!("/api/ciphers/{id}"), Some(&token), None).0, 200);
-    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")), "no file left behind");
+    assert_ne!(get(&d, &format!("/api/ciphers/{id}/attachment/{att2}"), Some(&token)).0, 200);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att2}")));
 }
 
 // a file over the loopback servers' usual body limit still goes up, and one

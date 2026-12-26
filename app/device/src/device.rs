@@ -80,6 +80,9 @@ pub struct Inner {
     // the last sync that took in what the others wrote (`view_age`): when it
     // began, by this device's clock; 0 when not read from the disk yet
     pub(crate) heard: u64,
+    // when the newest sync began in which every box answered and every other
+    // device's catalog was read, and in which sitting (`heard_whole`)
+    pub(crate) heard_whole: Option<(u64, std::time::Instant)>,
     // when a sync last ended, whatever it brought; 0 for none since the start
     ended: u64,
     // whether that one ended well
@@ -594,6 +597,7 @@ impl Device {
                 settings,
                 synced: 0,
                 heard: 0,
+                heard_whole: None,
                 ended: 0,
                 network: None,
                 seen: seen.clone(),
@@ -1343,7 +1347,7 @@ impl Device {
         steps.done("boxes tried");
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
-        let asked = now();
+        let (asked, began) = (now(), std::time::Instant::now());
         let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
@@ -1358,6 +1362,10 @@ impl Device {
             Ok(t) => match self.client_away(wait, |client| client.sync_finish(t)) {
                 Some(Ok(done)) => {
                     whole = done.whole;
+                    if whole && !self.giving.gave_way() {
+                        let sitting = self.session();
+                        self.inner().heard_whole = sitting.map(|s| (s, began));
+                    }
                     if done.took_in() && !self.giving.left_calls() {
                         self.took_in(asked);
                     } else {
@@ -1745,6 +1753,15 @@ impl Device {
         if let Err(e) = commonty_storage::boxes::atomic_write(view.dir(), TAKEN_IN, asked.to_string().as_bytes(), None) {
             eprintln!("sync: when it was is not kept: {e}");
         }
+    }
+
+    /// When the newest sync of this sitting began in which a box answered,
+    /// and all of them did, and every other device's catalog was read: what
+    /// goes for good goes by that, not by what this device alone knows. None
+    /// before the first
+    pub fn heard_whole(&self) -> Option<std::time::Instant> {
+        let sitting = self.session()?;
+        self.inner().heard_whole.filter(|(s, _)| *s == sitting).map(|(_, at)| at)
     }
 
     /// Seconds since this device last took in what the others wrote, in this
