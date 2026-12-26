@@ -445,7 +445,7 @@ object Phone {
     @JvmStatic
     fun voiceSay(context: Context, utterance: String): String {
         val u = JSONObject(utterance)
-        TranslateVoice.say(context, u.getLong("id"), u.getString("text"), u.getString("lang"), u.getString("out"))
+        TranslateVoice.say(context, u.getLong("id"), u.getString("text"), u.getString("lang"), u.getString("out"), u.getInt("speed"))
         return ok()
     }
 

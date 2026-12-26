@@ -309,7 +309,7 @@ impl Translate {
                     continue;
                 }
                 if let Event::Translated { line, lang, ref solid, after_ms, .. } = event {
-                    self.queue(line, lang, solid, talk.behind, after_ms);
+                    self.queue(line, lang, solid, after_ms);
                 }
                 talk.take(event);
             }
@@ -326,13 +326,13 @@ impl Translate {
     }
 
     // committed words of a translation into `lang`, for whoever reads it
-    fn queue(&self, line: u64, lang: Lang, solid: &str, behind: bool, after_ms: u64) {
+    fn queue(&self, line: u64, lang: Lang, solid: &str, after_ms: u64) {
         let mut speech = lock(&self.speech);
         // taken whether it is said or not: switching the voice on reads
         // nothing back
         let Some(mut text) = speech.piece(line, solid) else { return };
         let c = self.choices();
-        if let Some(out) = self.out(&c, lang).filter(|_| c.speak && !behind && self.running()) {
+        if let Some(out) = self.out(&c, lang).filter(|_| c.speak && self.running()) {
             speech.add(out, text, lang, Instant::now(), after_ms);
         } else {
             text.zeroize();
@@ -361,7 +361,7 @@ impl Translate {
         for mut u in ready {
             if self.running() {
                 // the delay's parts, and no word: the voice tells its own
-                eprintln!("translate: piece {}: final {} ms after the first of its sound, waited {} ms", u.id, u.after_ms, u.waited_ms);
+                eprintln!("translate: piece {}: final {} ms after the first of its sound, waited {} ms, speed {}", u.id, u.after_ms, u.waited_ms, u.speed);
                 self.host.voice().say(&u);
             }
             u.text.zeroize();
@@ -384,7 +384,7 @@ impl Translate {
         }
     }
 
-    /// Utterance `id` is over, said or not
+    /// Utterance `id` is over, said or not, or its last sound is on its way
     pub fn said(&self, id: u64) {
         lock(&self.speech).done(id);
         self.speak();
@@ -560,7 +560,7 @@ impl Translate {
         self.speak();
         let voice = self.host.voice();
         let missing: Vec<Lang> = if c.speak { [c.yours, other(c.yours)].into_iter().take(if c.listen_only { 1 } else { 2 }).filter(|&l| voice.missing(l)).collect() } else { Vec::new() };
-        let late = lock(&self.speech).late.is_some_and(|t| t.elapsed() < Duration::from_secs(10));
+        let late = lock(&self.speech).late(Instant::now());
         let talk = lock(&self.talk);
         let from = if has_talk == talk.id { has_rev } else { 0 };
         json!({
@@ -573,7 +573,7 @@ impl Translate {
             "behind": talk.behind,
             "lost": talk.lost,
             "error": talk.error,
-            "voice": { "can": voice.can(), "missing": missing, "textOnly": c.speak && self.running() && (talk.behind || late), "earbuds": c.speak && voice.earbuds() },
+            "voice": { "can": voice.can(), "missing": missing, "behind": c.speak && self.running() && late, "earbuds": c.speak && voice.earbuds() },
         })
     }
 

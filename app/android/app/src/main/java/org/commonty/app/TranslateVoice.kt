@@ -157,7 +157,8 @@ object TranslateVoice {
         return JSONObject().put("earbuds", earbud() != null).put("missing", JSONArray(lacking))
     }
 
-    fun say(context: Context, id: Long, text: String, lang: String, out: String) {
+    // `speed`: in hundredths of the voice's own
+    fun say(context: Context, id: Long, text: String, lang: String, out: String, speed: Int) {
         start(context)
         val engine = tts
         val found = voice(lang)
@@ -168,6 +169,7 @@ object TranslateVoice {
         val key = id.toString()
         saying[key] = Saying(id, out, generation, earGeneration)
         engine.voice = found
+        engine.setSpeechRate(speed / 100f)
         if (engine.synthesizeToFile(text, null, File("/dev/null"), key) != TextToSpeech.SUCCESS) {
             saying.remove(key)
             said(id)
@@ -238,7 +240,10 @@ object TranslateVoice {
         }
         // else it waits until its whole buffer is full
         if (Build.VERSION.SDK_INT >= 31) track.setStartThresholdInFrames(s.rate / 25)
-        if (!ears) playing(true, true)
+        if (!ears) {
+            player(s.out).removeCallbacks(quiet)
+            playing(true, true)
+        }
         var heard = 0L
         var frames = 0
         val frame = 2 * s.channels
@@ -277,6 +282,8 @@ object TranslateVoice {
                 sound.fill(0)
             }
             ends.end()
+            // the next one's sound is made while the last of this is heard
+            said(s.id)
             // a last bit shorter than the buffer would not be played: silence
             // after it pushes it out
             val push = ByteArray(track.bufferSizeInFrames * frame)
@@ -294,13 +301,14 @@ object TranslateVoice {
             forget(s)
             // how long each part took, and no word of what was said
             if (heard != 0L) Log.i("Commonty", "translate: piece ${s.id}: heard ${(heard - s.asked) / 1_000_000} ms after it was asked, ${frames * 1000L / s.rate} ms long")
-            if (!ears) {
-                Thread.sleep(TAIL_MS)
-                playing(true, false)
-            }
+            if (!ears) player(s.out).postDelayed(quiet, TAIL_MS)
+            // also where it broke off before; a second time says nothing
             said(s.id)
         }
     }
+
+    // the speaker is silent, and no piece came right after the last
+    private val quiet = Runnable { playing(true, false) }
 
     // what was made and is not played
     private fun forget(s: Saying) {

@@ -358,7 +358,8 @@ Goal: from a word being said to its translation being heard, 2.0 s median.
   sound decoder, half of what the GPU reads at best.
 - **What is said at once.** A short piece: up to a mark, or from 4 words on.
   Waiting for whole lines is slower (table).
-- **Catching up.** 1.15 times as fast with nothing waiting, 1.3 when behind.
+- **Catching up** (built otherwise: "The voice behind the talk", below).
+  1.15 times as fast with nothing waiting, 1.3 when behind.
   The silence at a piece's ends is cut to 0.04 s: it is 18% of all sound at
   speed 1.0 and 20% at 1.3, about 0.2 s after each piece at any speed (402
   pieces). Nothing is dropped
@@ -427,6 +428,33 @@ The listener's part is taken as 0.69 s here and as 0.44 s for Mandarin speech.
 - Beside the voice the translator is hardly slower: words solid after 0.98 s
   (speed 1.0) and 0.99 s (1.3) against 0.95 s without it, slowest tenth 1.72 s
   and 1.88 s against 1.80 s, one run each.
+
+### The voice behind the talk
+
+Worked out on 2026-12-25 for the app's own queue, which says all that waits as
+one piece: the word times of eight AMI meetings (15 minutes each, one word at a
+time and without "um"), a word final 1.7 s after its end, the voice 0.43 s a
+word or 0.24 s a character, 1.6 characters for a word. On ES2004a the same
+model with each piece said by itself gives 5.5 s at speed 1.15 and 4.2 s at
+1.3 (0.45 s a word). It is a calculation; the phone's own figures are in its
+log. From a word said to its translation heard, silence cut, means over the
+meetings:
+
+| | To English: median, slowest tenth | To Mandarin | Words faster than 1.2 |
+| --- | --- | --- | --- |
+| Speed 1.0 | 28.0 s, 67.2 s | 14.5 s, 35.0 s | none |
+| 1.15 | 11.9 s, 29.4 s | 4.7 s, 12.2 s | none |
+| Always 1.3 | 4.4 s, 11.2 s | 3.0 s, 5.2 s | all |
+| 1.0 to 1.2 over 2 s of waiting | 8.4 s, 21.8 s | 4.2 s, 9.0 s | none |
+| **1.0 to 1.3 over 1 s** | 4.6 s, 11.5 s | 3.3 s, 5.4 s | 70%, 60% |
+| The same, the next piece asked 0.15 s before the end (built) | 4.3 s, 10.5 s | 3.1 s, 5.0 s | 66%, 52% |
+
+- **1.3 is needed, not only allowed.** At its own speed the voice would need
+  68 to 121% of a meeting's time to say it in English.
+- **Speed is where it pays.** Calm talk stays at the voice's own.
+- **With nothing left out the densest talk still runs away**: at worst 18.6 s
+  for the slowest tenth of one meeting. The rest is the translation's length.
+- Nobody has listened to 1.3.
 
 ## Models and data: what their licences ask
 
