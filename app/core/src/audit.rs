@@ -287,6 +287,7 @@ pub const VENDORED: &[Vendored] = &[
 /// tests/web/preview.test.mjs holds the worker to reaching nothing else
 pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
     &[
+        ("shared/preview/fg-worker.js", "postMessage(", 1),
         ("shared/preview/open.js", "worker?.postMessage(", 3),
         ("shared/preview/picture-worker.js", "postMessage(", 1),
         ("shared/preview/read/given.js", "postMessage(", 1),

@@ -75,6 +75,7 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | PNG, JPEG, GIF, WebP, BMP, ICO | the picture, a moving one its first, an icon its largest | side by side, a divider between them, one faded over the other; all moved as one |
 | AVIF | not shown (see Threats), and offered to be saved, as every file here that has no text and can't be drawn | none |
 | SVG | the same, sharp at every scale | the same |
+| .fg, ForgeCAD's language | its text in colour, what kind of file it is, its parameters, the files it names as links | its lines, as every text's |
 | CSV, TSV | rows and columns; the first row names them | by cell, and rows and columns added or removed; the changed rows alone, or all |
 
 An overlay compares surfaces, not triangles: the same shape cut into other
@@ -109,6 +110,7 @@ and `tests/window/previews.mjs` (a real browser).
 | an SVG that runs, fetches or writes to the page | never put into the page, nor given to the browser: a new drawing is written from what was read, of known elements and attributes, and drawn as an image on a canvas | nothing of a script, handler, address or foreign name in what is written; none runs or fetches (window) |
 | an SVG of a few elements that stand for billions, or that the browser reads otherwise than we do | the new drawing has names of our own, no rules and no text encoding to guess, so there is one way to read it; what isn't plain is refused. What it draws is counted, repeats and all: 150 000 elements, 200 deep, 10 MiB. It is drawn in slices, and stopped after 4 s of drawing | thirty ways to repeat, name, encode and nest; real drawings look the same made anew, to the pixel (window); one that takes for ever is stopped (window) |
 | a table made to fill the page | 8 million cells, 2 000 columns, the first 500 000 rows; only the cells in view are on the page | limits; at most 1 300 cells on the page (window) |
+| a link out of the repository | only a path inside it, with a known ending, is a link | addresses, roots and too many steps up are none |
 | a file that takes its reader over | the reader is given bytes and a kind out of its own table, and is made of nothing but `read/`: no network, app, storage or other code in it; its calls to and from the page are counted by the page's audit | "a reader reaches nothing but the files it is made of"; a kind no reader is there for; `the_app_has_no_worker_of_its_own_unreviewed` |
 | an answer that comes after its reader was ended | only the present reader is heard | a late answer draws nothing over the text |
 | a reader that lives on after its picture, for more cells or a closer look | ended when the file is left, at the lock, and when an answer takes 20 s | nothing held after a lock or once left; a table that answers no more gives way (window) |
