@@ -39,6 +39,7 @@ let
     name = "forgecad";
     src = fetched;
     patches = [ ./forgecad.patch ];
+    postPatch = "sed -i -E '${said "WITHOUT"}' ${said "MATERIALS"}";
   };
 in
 rustPlatform.buildRustPackage {

@@ -26,7 +26,9 @@ ForgeCAD (David Bascom), under the Mozilla Public License 2.0
   d0277cc43ef77bf4dd52d11368c38d38cdf0a236. Source:
   https://github.com/David-Bascom05/ForgeCAD
   What is changed of it is core/shapes/forgecad.patch in Commonty's source,
-  under the same licence. Its table of materials cites a source for each value.
+  under the same licence, and its table of materials is without the numbers
+  for cutting them (core/shapes/fetch.sh). That table is ForgeCAD's own
+  (kernel/forge-material/data/materials.toml) and cites a source for each value.
   Its sines, logarithms and the like follow FreeBSD's msun (fdlibm):
   Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
   Developed at SunPro, a Sun Microsystems, Inc. business. Permission to use,
