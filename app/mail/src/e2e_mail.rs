@@ -959,7 +959,8 @@ fn a_draft_is_saved_while_locked_and_is_there_after_the_unlock() {
     let w = world(tmp.path());
     let (ann, _) = &w.member("ann");
     let id = "00112233445566778899aabbccddeeff".to_string();
-    let text = |body: &str| DraftText { to: "bob".into(), body: body.into(), ..DraftText::default() };
+    // (a forward, whose files were still on their way)
+    let text = |body: &str| DraftText { to: "bob".into(), body: body.into(), files_of: Some("2".into()), ..DraftText::default() };
     let save = |body: &str, on: Value| ann.mail(&Mail::DraftSave { id: id.clone(), text: text(body), on: serde_json::from_value(on).unwrap(), now: true }).unwrap();
     let first = save("half a sen", Value::Null);
     ann.mail(&Mail::DraftKeepOpen { open: Some(json!({ "id": id, "field": "body", "at": 10 })) }).unwrap();
@@ -970,5 +971,5 @@ fn a_draft_is_saved_while_locked_and_is_there_after_the_unlock() {
     ann.unlock(Some("654321")).unwrap();
     assert_eq!(ann.mail(&Mail::DraftLastOpen).unwrap()["id"], id.as_str());
     let open = ann.mail(&Mail::DraftOpen { id: id.clone() }).unwrap();
-    assert_eq!((open["body"].as_str(), open["others"].clone()), (Some("half a sentence"), json!([])));
+    assert_eq!((open["body"].as_str(), open["others"].clone(), &open["filesOf"]), (Some("half a sentence"), json!([]), &json!("2")));
 }

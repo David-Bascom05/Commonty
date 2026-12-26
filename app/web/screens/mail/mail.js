@@ -1147,9 +1147,9 @@ async function forward() {
   if (!m) return;
   const mine = screen, id = newId(), subject = m.entry.subject;
   try {
-    await mailDo({ do: "draftSave", id, text: { to: "", subject: /^fwd?:/iu.test(subject) ? subject : `Fwd: ${subject}`, body: forwarded(m), files: [] }, on: null, now: true });
-    // its files come while it is written
-    if (screen === mine && screen.message === m) go("compose", { draft: id, title: "Forward", filesOf: m.attachments.length ? m.entry.id : null, at: { id, field: "compose-to", start: 0, end: 0, top: 0 } });
+    await mailDo({ do: "draftSave", id, text: { to: "", subject: /^fwd?:/iu.test(subject) ? subject : `Fwd: ${subject}`, body: forwarded(m), files: [], filesOf: m.attachments.length ? m.entry.id : null }, on: null, now: true });
+    // its files come while it is written: until then the draft says whose they are
+    if (screen === mine && screen.message === m) go("compose", { draft: id, title: "Forward", at: { id, field: "compose-to", start: 0, end: 0, top: 0 } });
     else toast("The mail is under Drafts");
   } catch (e) { fail(e); }
 }
@@ -1351,12 +1351,14 @@ function writer(p, over, under = null) {
     const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
     // the draft's files, and what of the draft this window has
     let files = [], stamp = null;
-    // files on their way into it
+    // files on their way into it; answers false when some did not come
     let adding = null;
+    // the message forwarded whose files are not in it yet
+    let filesOf = null;
     // kept with the draft once it began to go: who has it already
     let begun = null;
 
-    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun });
+    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf });
     const blank = (t) => !t.to.trim() && !t.cc.trim() && !t.bcc.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
     // where the person is in it, to come back to
     const place = () => {
@@ -1409,6 +1411,7 @@ function writer(p, over, under = null) {
           keeper.now();
         } }, icon("x")))),
       ...(adding ? [el("span", { className: "chip" }, el("span", { className: "c-spin" }), "Adding files")] : []));
+      missing.hidden = !filesOf || Boolean(adding);
     };
     // Cc and Bcc have their lines once they are asked for, or have a name
     const more = el("c-button", { className: "ccs", label: "Cc Bcc", size: "tiny", variant: "secondary", onclick: () => { drawCopies(true); cc.focus(); } });
@@ -1419,6 +1422,10 @@ function writer(p, over, under = null) {
       for (const l of copies) l.hidden = !both;
       whom.textContent = [to.value, cc.value.trim() && `Cc ${cc.value}`, bcc.value.trim() && `Bcc ${bcc.value}`].filter(Boolean).join(" · ");
     };
+    const missing = el("div", { className: "missing", hidden: true },
+      el("c-notice", { text: "The files of the forwarded email are not in this mail." }),
+      el("c-button", { label: "Add them", size: "tiny", variant: "secondary", onclick: () => { problem.hidden = true; addFiles("forward", filesOf); } }),
+      el("c-button", { label: "Leave them out", size: "tiny", variant: "secondary", onclick: () => { filesOf = null; problem.hidden = true; drawAttached(); changed(); keeper.now(); } }));
     // under a message: whom the reply goes to
     const whom = el("span");
     // some have it: its words stand, and it goes to the rest
@@ -1426,7 +1433,7 @@ function writer(p, over, under = null) {
     // a text for those who have it not yet
     const rest = (t) => {
       const had = (t.begun?.had ?? []).map((h) => h.name), left = (names) => namesIn(names ?? "").filter((n) => !had.includes(n.toLowerCase().replace(`@${status.mailDomain}`, ""))).join(", ");
-      return { to: left(t.to), cc: left(t.cc), bcc: left(t.bcc), subject: t.subject, body: t.body, files: t.files };
+      return { to: left(t.to), cc: left(t.cc), bcc: left(t.bcc), subject: t.subject, body: t.body, files: t.files, filesOf: t.filesOf ?? null };
     };
     const asNew = async () => {
       try {
@@ -1478,6 +1485,7 @@ function writer(p, over, under = null) {
       files = d.files;
       stamp = d.stamp;
       begun = d.begun ?? null;
+      filesOf = d.filesOf ?? null;
       drawAttached();
       drawCopies(!copies[0].hidden);
       drawBegun();
@@ -1508,7 +1516,10 @@ function writer(p, over, under = null) {
       // sent after the person went elsewhere: they stay there
       if (here && writing === mine) over();
     };
+    // files picked go with the draft; a forward's it asks for again
+    const taken = async () => Boolean(filesOf) || await adding !== false;
     const close = async () => {
+      if (!await taken()) return;
       await atOnce();
       // not saved: the screen stays, and says why
       if (!mine.failed) await done();
@@ -1522,7 +1533,8 @@ function writer(p, over, under = null) {
       const still = (on) => { send.disabled = busy = on; send.label = on ? "Sending" : "Send"; drawBegun(); };
       still(true);
       try {
-        await adding;
+        // without them it does not go: what is wrong is said here
+        if (await adding === false || filesOf) return;
         await atOnce();
         const message = { do: "send", to: to.value.trim(), cc: cc.value.trim(), bcc: bcc.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
         // a draft that is kept goes after its Undo; what is wrong with it is said here
@@ -1568,23 +1580,32 @@ function writer(p, over, under = null) {
       ev.preventDefault();
       if (!ev.repeat && !send.disabled) send.click();
     };
-    const adds = async (ask, had) => {
+    const adds = async (ask, had, from) => {
       try {
         const all = await mailDo(ask);
-        if (!Array.isArray(all)) return;
+        if (!Array.isArray(all)) return true;
+        // brought in, or left out, meanwhile
+        if (from && filesOf !== from) return true;
+        filesOf = from ? null : filesOf;
         // the new ones, beside those there are by now
         files = [...files, ...all.slice(had)];
         changed();
         keeper.now();
-      } catch (e) { fail(e); }
+        return true;
+      } catch (e) {
+        if (writing !== mine) fail(e);
+        else { problem.tone = "warn"; problem.failure = e; problem.hidden = false; }
+        return false;
+      }
     };
     const addFiles = (how, from) => {
-      const mine = adding = Promise.all([adding, adds(from ? { do: how, id: from } : { do: how, files }, from ? 0 : files.length)]).then(() => {
-        if (adding === mine) adding = null;
+      const these = adding = Promise.all([adding, adds(from ? { do: how, id: from } : { do: how, files }, from ? 0 : files.length, from)]).then((all) => {
+        if (adding === these) adding = null;
         drawAttached();
+        return !all.includes(false);
       });
       drawAttached();
-      return mine;
+      return these;
     };
     const attach = btn("Attach", () => addFiles("attach"), { icon: "clip", className: "sign" });
     const put = (text) => {
@@ -1619,6 +1640,7 @@ function writer(p, over, under = null) {
 
     // the same draft on a screen of its own
     const whole = async () => {
+      if (!await taken()) return;
       await atOnce();
       if (mine.failed) return;
       const at = place(), has = stamp;
@@ -1657,7 +1679,7 @@ function writer(p, over, under = null) {
           field.setSelectionRange(at.start, at.end);
           body.scrollTop = at.top;
         }
-        if (p.filesOf) addFiles("forward", p.filesOf);
+        if (filesOf) addFiles("forward", filesOf);
         await mailDo({ do: "draftKeepOpen", open: place() });
       }).catch((e) => say(String(e)));
     }
@@ -1666,7 +1688,7 @@ function writer(p, over, under = null) {
       mine.el = el("section", { className: "reply", ariaLabel: `Reply to ${p.to}` },
         el("div", { className: "reply-to" }, icon("reply", 16), whom, el("span", { className: "grow" }),
           btn("Full page", whole)),
-        body, pictured, attached, went, problem, confirm, others,
+        body, pictured, attached, missing, went, problem, confirm, others,
         el("div", { className: "reply-acts" }, send, attach, emoji, quoting, el("span", { className: "grow" }), discard));
       mine.el.addEventListener("keydown", byKey);
       mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
@@ -1679,7 +1701,7 @@ function writer(p, over, under = null) {
         el("label", { className: "line" }, el("span", { text: "To" }), to, more),
         ...copies,
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
-        attached, went, problem, confirm, others, body,
+        attached, missing, went, problem, confirm, others, body,
         el("div", { className: "foot" }, emoji, pictured)));
     mine.el.addEventListener("keydown", byKey);
     return mine;
