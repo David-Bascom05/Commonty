@@ -71,6 +71,7 @@ const answers = {
     if (!f) throw `no such action: ${action.do}`;
     return f(action);
   },
+  set_setting: ({ name, value }) => ({ [name]: value }),
   movies: ({ action }) => (action.do === "named" ? device.films : { ok: true }),
   music: ({ action }) => (action.do === "named" ? device.songs : { ok: true }),
   photos: ({ action }) => {
@@ -347,7 +348,7 @@ const tests = {
     check("what is found again stays", row("lake.txt") === kept);
     check("the field keeps its focus, on the same page", same());
     type("nothing has this name");
-    check("it says so", document.querySelector(".fs-none")?.textContent === "Nothing found", document.querySelector(".fs-body").textContent.slice(0, 80));
+    check("it says so", document.querySelector(".fs-none b")?.textContent === "Nothing found", document.querySelector(".fs-body").textContent.slice(0, 80));
     const enter = () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     type("");
     await until("emptied, all is back", () => names().length === 10_002);
@@ -559,6 +560,25 @@ tests["films and songs are shown by their names, with folders' sizes, and change
     go("files", { view: "search", query: "arrival" }); await until("found by name", () => names().join() === "v1");
     check("no letters", !document.querySelector(".fs").textContent.includes("cccc"));
   } finally { doing.list = list; device.films = []; device.songs = []; status.settings.filesApps = false; go("files"); }
+};
+
+// a person who put pictures in Photos looks for one in Files
+tests["a search that finds nothing offers the apps' folders, and New is on every list"] = async () => {
+  const { go, status } = await import("/app.js");
+  const list = doing.list;
+  device.photos = [{ id: "1".repeat(64), name: "Photos/2026/12 December/lake.jpg", size: 9, time: now, media: 0, w: 40, h: 30 }];
+  doing.list = () => ({ ...list(), apps: [{ app: "photos", name: `photos/o/${"a".repeat(64)}`, size: 5, time: now }] });
+  try {
+    await fresh(["b.txt"]);
+    for (const view of ["recent", "trash", "mine"]) { go("files", { view }); await until(`New in ${view}`, () => document.querySelector(".fs c-sidebar c-button")?.textContent === "New"); }
+    go("files", { view: "search", query: "lake" }); await until("nothing yet", () => document.querySelector(".fs-none c-button button"));
+    check("New in a search", document.querySelector(".fs c-sidebar c-button")?.textContent === "New");
+    document.querySelector(".fs-none c-button button").click();
+    await until("the photo", () => names().join() === "1".repeat(64));
+    check("nothing of theirs changed", device.asked.every((a) => a.do === "trash") && device.things.length === 1, device.asked);
+    go("files", { view: "search", query: "zzz" }); await until("nothing at all", () => document.querySelector(".fs-none b")?.textContent === "Nothing found");
+    check("nothing more to offer", !document.querySelector(".fs-none c-button"));
+  } finally { doing.list = list; device.photos = []; status.settings.filesApps = false; go("files"); }
 };
 
 // in the grid there are no columns to press

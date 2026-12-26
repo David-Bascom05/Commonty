@@ -110,6 +110,10 @@ export const files = {
 
     const appsOn = () => Boolean(status?.settings?.filesApps);
     const readNamed = () => { if (appsOn() && !key && (view === "apps" || view === "search")) store.readNamed((app) => screenOn(appName(app))); };
+    const showApps = (on) => settingsWrite(() => invoke("set_setting", { name: "filesApps", value: on })).then((s) => {
+      status.settings = s;
+      if (!on && view === "apps") go("files"); else { drawBar(); store.read(); readNamed(); }
+    }, (x) => { fail(x); drawPane(); });
     const listing = () => {
       const l = store.list();
       if (view === "trash") return (store.trash() ?? []).map((t) => t);
@@ -370,7 +374,9 @@ export const files = {
       }
       if (!shown.length) {
         const none = { trash: "Trash is empty", search: "Nothing found" }[view] ?? (folder ? "Empty folder" : "No files yet");
-        body.replaceChildren(el("c-empty", { className: "fs-none", icon: view === "trash" ? "trash" : "folder", title: none, dataset: { monty: "files.table" } }));
+        // what an app keeps, a photo of Photos, is found once the apps' folders are shown
+        const more = view === "search" && !key && !appsOn() ? el("c-button", { label: "Show apps' folders", variant: "secondary", onclick: () => showApps(true) }) : null;
+        body.replaceChildren(el("c-empty", { className: "fs-none", icon: view === "trash" ? "trash" : "folder", title: none, ...(more ? { action: more } : {}), dataset: { monty: "files.table" } }));
         return;
       }
       const make = kept(look.grid ? card : row);
@@ -456,12 +462,13 @@ export const files = {
       coming.hidden = !lines.length;
       coming.replaceChildren(...lines);
     };
-    const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
+    // from a list that is not theirs to put things in (Recent, a search, the apps' folders), into My files
+    const pickFiles = (folders) => () => { if (view !== "mine") go("files"); store.upload({ do: "pick", to: view === "mine" ? folder : "", folders }); };
     const drawBar = () => {
-      const newB = el("c-button", { label: "New", icon: "plus", full: true, onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
+      const newB = el("c-button", { label: "New", icon: "plus", full: true, onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() && view === "mine" ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
         { label: "Upload files", icon: "upload", onpick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onpick: pickFiles(true) }])])).catch(fail) });
       const spaces = spaceList().filter((s) => s.id);
-      Object.assign(bar, { top: mine && (view === "mine") ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
+      Object.assign(bar, { top: key ? null : newB, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
         items: [{ key: "mine", label: "My files", icon: "home" }, { key: "recent", label: "Recent", icon: "clock" },
           ...spaces.map((s) => ({ key: `space:${s.id}`, label: s.title, dot: s.colour, group: "Shared" })),
           { key: "buckets", label: "Buckets", icon: "box", gap: true },
@@ -489,13 +496,7 @@ export const files = {
       }
       if (look.set) {
         const toggle = el("c-toggle", { label: "Show apps' folders", checked: appsOn() });
-        toggle.addEventListener("change", (e) => {
-          const on = e.detail;
-          settingsWrite(() => invoke("set_setting", { name: "filesApps", value: on })).then((s) => {
-            status.settings = s;
-            if (!on && view === "apps") go("files"); else { drawBar(); store.read(); readNamed(); }
-          }, (x) => { fail(x); drawPane(); });
-        });
+        toggle.addEventListener("change", (e) => showApps(e.detail));
         pane.replaceChildren(head("Files settings", () => { look.set = false; }),
           el("label", { className: "fs-set" }, el("span", { className: "grow", text: "Show apps' folders" }), toggle),
           status.filesFolder ? el("c-button", { label: "Show in the file manager", variant: "secondary", size: "small", onclick: () => { look.set = false; go("filesSettings"); } }) : "");
