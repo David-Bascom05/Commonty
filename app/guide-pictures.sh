@@ -26,6 +26,7 @@ picture() {
     Computers) echo apps/computers/list ;;
     ComputerNewPopup) echo apps/computers/new ;;
     ComputerRunning) echo apps/computers/one ;;
+    ComputersSettings) echo apps/computers/settings ;;
     Movies) echo apps/movies/library ;;
     MoviesRibbon) echo apps/movies/title ;;
     MoviesImportPicked) echo apps/movies/add ;;
