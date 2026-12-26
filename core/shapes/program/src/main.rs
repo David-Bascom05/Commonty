@@ -43,7 +43,7 @@ fn probe(what: &str) -> ExitCode {
         "nothing" => true,
         "network" => std::net::TcpStream::connect("127.0.0.1:9").is_ok() || std::net::UdpSocket::bind("127.0.0.1:0").is_ok(),
         "socket" => std::os::unix::net::UnixStream::pair().is_ok(),
-        "home" => std::fs::read_dir("/home").is_ok() || std::fs::read("/etc/passwd").is_ok(),
+        "home" => std::fs::File::open("/home").is_ok() || std::fs::File::open("/etc/passwd").is_ok(),
         "write" => std::fs::write("/tmp/commonty-shapes-probe", "x").is_ok(),
         "program" => std::process::Command::new("/bin/true").status().is_ok(),
         // SAFETY: plain calls with numbers
