@@ -21,7 +21,7 @@ When an episode ends, the player stops. Click **Close**, and the show's button n
 
 ## Pick up where you stopped
 
-What you stopped part way shows under **Continue watching**, on every device you use. It leaves the list when you are nearly at the end. A film you watched for under half a minute starts from the beginning.
+What you stopped part way shows under **Continue watching**, on every device you use. The one you watched last is also at the top of Movies: click **Resume** there. A title leaves the list when you are nearly at the end. A film you watched for under half a minute starts from the beginning.
 
 ## Keep a list
 

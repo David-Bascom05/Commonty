@@ -13,7 +13,7 @@ You add songs on a computer. They then play on your other devices too.
 
 A line at the top counts the songs as they are added. It goes away when all are in. Keep Commonty open and unlocked until then.
 
-Songs are put into albums and artists by the names written inside the files. A song whose file names no album is in the list of all songs: click **Show all** beside **Songs** on Music's Home.
+Songs are put into albums and artists by the names written inside the files. A song whose file names no album is in the list of all songs: scroll down Music's Home to **Songs** and click **Show all** beside it.
 
 The files on your computer stay as they are.
 
