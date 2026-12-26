@@ -122,7 +122,7 @@ impl Host for PwHost {
     }
 
     fn icon_fetcher(&self) -> Option<Arc<dyn commonty_passwords::icons::Fetch>> {
-        Some(Arc::new(crate::icons::Web))
+        Some(Arc::new(commonty_web::Web::default()))
     }
 
     fn data_dir(&self) -> Option<std::path::PathBuf> {

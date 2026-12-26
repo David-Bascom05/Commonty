@@ -87,6 +87,72 @@ impl Pages {
         r?;
         Ok(json!({ "made": made, "was": was }))
     }
+
+    /// A template's lines behind the line `after`, as one step: a copy of those of the
+    /// page `from` (not the pages inside it), or `lines` with a kind and words each, and
+    /// their marks, depth and tick if they have them.
+    /// An empty line they are put at gives them its place. Gives their names
+    pub(super) fn put_template(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?;
+        let id = unhex(page).ok_or("not a page")?;
+        let (section, node) = self.find(page).ok_or("no such page")?;
+        if node.kind == "database" { return Err("lines cannot go there".into()); }
+        let at = self.block(page, id, a["after"].as_str().ok_or("no line")?)?;
+        let stands = self.page_doc(page)?.blocks().into_iter().find(|b| b.id == at).ok_or("no such block")?;
+        let bare = stands.kind == "text" && stands.text.iter().all(|s| s.text.is_empty()) && !table::is(&stands) && button::of(&stands).is_none();
+        let (from, lent) = match a["from"].as_str() {
+            Some(from) => {
+                let (there, n) = self.find(from).ok_or("no such page")?;
+                if from == page || there != section || n.kind == "database" { return Err("not a page to copy from".into()); }
+                let d = self.page_doc(from)?;
+                (d.blocks().into_iter().filter(|b| b.kind != LINE).collect::<Vec<_>>(), own::pictures(d))
+            }
+            None => Default::default(),
+        };
+        let own: &[Value] = a["lines"].as_array().map_or(&[], Vec::as_slice);
+        if from.is_empty() && own.is_empty() { return Err("that page has no lines to copy".into()); }
+        if from.len() + own.len() > MAX_EDITS { return Err("too many lines".into()); }
+        if own.iter().any(|l| l["text"].as_str().is_some_and(|t| t.len() > MAX_TEXT)) { return Err("too long".into()); }
+        let (deep, beside) = (depth(&stands).unwrap_or(0), column(&stands));
+        let (did, made) = self.tracked(page, |p| -> Result<Vec<String>, String> {
+            let d = p.page_doc(page)?;
+            let (mut after, mut made) = (at.clone(), vec![]);
+            let mut place = |d: &mut Doc| -> Result<(), String> {
+                let now = d.blocks();
+                let new = now.last().ok_or("no such block")?.id.clone();
+                let to = now.iter().position(|b| b.id == after).ok_or("no such block")? + 1;
+                if to < now.len() - 1 { d.move_block(&new, None, to).map_err(err)?; }
+                after = new.clone();
+                made.push(new);
+                Ok(())
+            };
+            for b in &from {
+                let mut b = b.clone();
+                let n = (depth(&b).unwrap_or(0) + deep).min(DEEPEST);
+                b.props.insert("depth".into(), json!(n));
+                if let Some(c) = beside { b.props.insert("column".into(), json!(c)); }
+                copy::write(d, &[b], None, |_| None)?;
+                place(d)?;
+            }
+            for l in own {
+                let kind = l["type"].as_str().filter(|k| KINDS.contains(k)).unwrap_or("text");
+                let new = d.add_block(None, usize::MAX, kind).map_err(err)?;
+                d.splice(&new, 0, 0, l["text"].as_str().unwrap_or_default()).map_err(err)?;
+                button::look(d, &new, l)?;
+                let n = (l["depth"].as_u64().unwrap_or(0) + deep).min(DEEPEST);
+                if n > 0 { d.set_block_prop(&new, "depth", &json!(n)).map_err(err)?; }
+                if let Some(c) = beside { d.set_block_prop(&new, "column", &json!(c)).map_err(err)?; }
+                place(d)?;
+            }
+            own::lend(&lent, d)?;
+            if bare { d.delete_block(&at).map_err(err)?; }
+            Ok(made)
+        })?;
+        let step = STEP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.page_doc(page)?.keep_step(did, Some(step));
+        self.touched.push(id);
+        Ok(json!({ "made": made? }))
+    }
 }
 
 #[cfg(test)]
@@ -97,6 +163,35 @@ mod tests {
     fn read(p: &mut Pages, page: &str) -> Vec<Value> { p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].as_array().unwrap().clone() }
     fn words(p: &mut Pages, page: &str) -> Vec<String> { read(p, page).iter().map(|x| x["text"].as_str().unwrap_or(x["type"].as_str().unwrap_or("-")).to_string()).collect() }
     fn add(p: &mut Pages, parent: Option<&str>) -> String { p.handle(&json!({ "do": "add_page", "parent": parent, "section": "private" })).unwrap()["id"].as_str().unwrap().to_string() }
+
+    #[test]
+    fn a_template_is_copied_in_and_taken_back_as_one_step() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let from = add(&mut p, None);
+        add(&mut p, Some(&from));
+        let l = read(&mut p, &from)[0]["id"].as_str().unwrap().to_string();
+        edit(&mut p, &from, json!([{ "do": "set_type", "block": l, "type": "h2" }, { "do": "set_text", "block": l, "text": "Week" }, { "do": "add_block", "after": l, "new": "w", "type": "todo" }, { "do": "set_text", "block": "w", "text": "plan" }, { "do": "mark", "block": "w", "start": 0, "end": 4, "key": "bold", "value": true }]));
+        let source = read(&mut p, &from);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "top" }, { "do": "add_block", "after": b, "new": "e", "type": "text" }, { "do": "add_block", "after": "e", "new": "z", "type": "text" }, { "do": "set_text", "block": "z", "text": "end" }]));
+        let r = p.handle(&json!({ "do": "put_template", "page": page, "after": "e", "from": from })).unwrap();
+        let now = read(&mut p, &page);
+        // (in the empty line's place, without the page inside)
+        assert_eq!(now.iter().map(|x| x["text"].as_str().unwrap()).collect::<Vec<_>>(), ["top", "Week", "plan", "end"]);
+        assert_eq!((&now[1]["type"], &now[2]["spans"], r["made"][0] == now[1]["id"]), (&json!("h2"), &source[1]["spans"], true));
+        assert_eq!(read(&mut p, &from), source);
+        p.handle(&json!({ "do": "undo", "page": page })).unwrap();
+        assert_eq!(words(&mut p, &page), ["top", "", "end"]);
+        // a ready-made one, behind a line with words: that line stays
+        p.handle(&json!({ "do": "put_template", "page": page, "after": b, "lines": [{ "type": "h2", "text": "Notes" }, { "type": "bullet", "text": "" }] })).unwrap();
+        assert_eq!(words(&mut p, &page), ["top", "Notes", "", "", "end"]);
+        for bad in [json!({ "from": page }), json!({ "from": "0".repeat(32) }), json!({ "lines": [] }), json!({})] {
+            let mut a = json!({ "do": "put_template", "page": page, "after": b });
+            for (k, v) in bad.as_object().unwrap() { a[k] = v.clone(); }
+            assert!(p.handle(&a).is_err(), "{bad}");
+        }
+        assert_eq!(words(&mut p, &page).len(), 5);
+    }
 
     #[test]
     fn lines_go_to_another_page_with_all_they_carry_and_back() {

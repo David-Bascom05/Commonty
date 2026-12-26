@@ -14,12 +14,15 @@
 .editor .blk.quote .txt { border-left: 3px solid var(--navy); padding-left: 14px; color: var(--ink-2); }
 .editor .blk.code .txt { font: 14px/1.5 var(--mono, monospace); background: var(--panel); border-radius: var(--r-sm); padding: 10px 12px; }
 .editor .blk .txt :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--panel); font: .9em var(--mono, monospace); }
+.editor .pwho { padding: 0 3px; border-radius: 4px; background: var(--panel); color: var(--link); font-weight: 600; }
+.editor .pdate { padding: 0 3px; border-radius: 4px; background: var(--panel); color: var(--ink-2); cursor: pointer; }
+.editor .pdate.rings { background: var(--ok-bg); color: var(--ok-ink); }
 .editor .blk .txt a { color: var(--green); text-decoration: underline; cursor: pointer; }
 .editor .blk .txt [class*="bg-"] { border-radius: 3px; }
 .editor-bar c-button button { white-space: nowrap; }
-.editor-link { width: min(320px, calc(100vw - 32px)); }
-.editor-link form { display: flex; flex-direction: column; gap: var(--s3); }
-.editor-link .go { display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); }
+.editor-link, .editor-date { width: min(320px, calc(100vw - 32px)); }
+.editor-link form, .editor-date form { display: flex; flex-direction: column; gap: var(--s3); }
+.editor-link .go, .editor-date .go { display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); }
 .editor .blk .mark { width: 22px; flex-shrink: 0; text-align: center; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .editor .blk .tick { margin: 0 4px; align-self: center; }
 .editor .blk.todo:has(.tick input:checked) .txt { color: var(--ink-4); text-decoration: line-through; }

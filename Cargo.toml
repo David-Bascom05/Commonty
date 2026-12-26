@@ -69,6 +69,9 @@ members = [
     "core/monty/w5",
 
     "core/pages/core",
+    "core/pdf",
+    "core/pdf/edit",
+    "app/shared/pdf",
     "core/pages/engine",
     "core/games/core",
     "core/games/box",
@@ -85,6 +88,7 @@ members = [
     "core/git/testing",
     "core/cli",
     "core/loopback",
+    "core/web",
     "core/monty",
 
     "core/passwords",

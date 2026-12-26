@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+static LOST: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
@@ -112,6 +113,9 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
             return p.edited_elsewhere(page.as_str().ok_or("no page")?, [9; 32], &action["edits"]).map(|_| json!({}));
         }
+        // the row put back next has lost its values, as one an older app deleted may have
+        // (pages_rows.rs has the tests with 0.14's own files)
+        "walk_lost" => { LOST.store(true, Ordering::SeqCst); return Ok(json!({})); }
         "edit" | "db_edit" => {
             let kinds: Vec<&str> = action["edits"].as_array().into_iter().flatten().filter_map(|e| e["do"].as_str()).collect();
             SENT.lock().unwrap_or_else(|e| e.into_inner()).push(json!({ "page": action["page"], "edits": kinds.len(), "kinds": kinds }));
@@ -138,6 +142,12 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         }
         // (one point of colour, whatever the picture)
         "file_show" => return Ok(json!({ "mime": "image/png", "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" })),
+        // no website is asked in the walk
+        "web_preview" => {
+            let url = action["url"].as_str().unwrap_or_default();
+            if !url.contains("example.com") { return Err("nowhere.example gave no preview".into()); }
+            return Ok(json!({ "title": "Tiles & grout", "about": "How to lay tiles that stay where they are", "name": file_path(action["page"].as_str().unwrap_or_default(), "preview.jpg")? }));
+        }
         "emoji_use" => {
             let id = action["id"].as_str().unwrap_or_default();
             let (name, _) = crate::walk_emoji::picture(id).ok_or("no such emoji")?;
@@ -150,6 +160,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         _ => {}
     }
     let mut out = p.handle(action)?;
+    if action["edits"][0]["do"] == "put_back_row" && LOST.swap(false, Ordering::SeqCst) { out["lost"] = json!([action["edits"][0]["row"]]); }
     if action["do"] == "open" && PROBLEMS.load(Ordering::SeqCst) {
         out["problems"] = json!(["…/0000000000000099 (an update) not a Pages object (its header is missing or wrong)"]);
     }

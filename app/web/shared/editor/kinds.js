@@ -2,10 +2,13 @@
 // found by, and the Markdown typed for it
 "use strict";
 
+import { inDays, say } from "./dates.js";
+
 // `sign` or `icon`: its symbol; `keys`: what does it without the menu; `group`: whose
 // first it is. One that `writes` is no kind: it puts words in the line. One that
 // `does` acts on the line, or on the page. `quiet`: only shown when asked for
-const day = (by) => () => { const d = new Date(); d.setDate(d.getDate() + by); return d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }); };
+// (`means`: the day those words carry, where the text can)
+const day = (by) => ({ writes: () => say(inDays(by)), means: () => inDays(by) });
 const KIND = [
   { group: "Text", type: "text", label: "Text", sign: "T", hint: "", words: "plain paragraph normal" },
   { type: "h1", label: "Heading 1", sign: "H1", hint: "# ", words: "h1 title big header toggle" },
@@ -33,17 +36,22 @@ const KIND = [
   { group: "Pages and links", type: "page", label: "Page", icon: "file", hint: "", words: "subpage sub-page new inside" },
   { type: "link", label: "Link to a page", icon: "at", hint: "@", words: "page mention at insert embed reference", writes: () => "@" },
   { does: "web", label: "Web link", icon: "globe", words: "url website address bookmark embed insert href http" },
+  { does: "preview", quiet: true, label: "Show preview", icon: "globe", words: "bookmark embed website card web link url" },
+  { type: "button", label: "Button", icon: "plus", hint: "", words: "add lines repeat press action" },
+  { does: "template", label: "Template", icon: "clip", words: "ready-made boilerplate meeting notes week plan recipe trip project" },
   { group: "Photos and files", type: "attach", only: "image", label: "Photo from this device", icon: "photos", hint: "", words: "image picture pic img upload insert" },
   { type: "photo", label: "Photo from Photos", icon: "photos", hint: "", words: "image picture pic img insert" },
-  { type: "attach", only: "video", label: "Video", icon: "film", hint: "", words: "film movie clip mp4 upload" },
-  { type: "attach", only: "audio", label: "Sound", icon: "sound", hint: "", words: "audio music recording voice mp3 upload" },
-  { type: "attach", only: "pdf", label: "PDF", icon: "file", hint: "", words: "document upload" },
+  { type: "attach", only: "video", quiet: true, label: "Video", icon: "film", hint: "", words: "film movie clip mp4 upload" },
+  { type: "attach", only: "audio", quiet: true, label: "Sound", icon: "sound", hint: "", words: "audio music recording voice mp3 upload" },
+  { type: "attach", only: "pdf", quiet: true, label: "PDF", icon: "file", hint: "", words: "document upload" },
   { type: "attach", label: "File from this device", icon: "upload", hint: "", words: "attachment attach document upload computer insert" },
   { type: "file", label: "File from Files", icon: "folder", hint: "", words: "attachment document insert embed" },
-  { group: "In the text", type: "today", label: "Today's date", icon: "clock", hint: "", words: "date day now time", writes: day(0) },
-  { type: "today", quiet: true, label: "Tomorrow's date", icon: "clock", hint: "", words: "date", writes: day(1) },
-  { type: "today", quiet: true, label: "Yesterday's date", icon: "clock", hint: "", words: "date", writes: day(-1) },
+  { group: "In the text", type: "today", label: "Today's date", icon: "clock", hint: "", words: "date day now time", ...day(0) },
+  { type: "today", quiet: true, label: "Tomorrow's date", icon: "clock", hint: "", words: "date", ...day(1) },
+  { type: "today", quiet: true, label: "Yesterday's date", icon: "clock", hint: "", words: "date", ...day(-1) },
   { type: "today", quiet: true, label: "The time now", icon: "clock", hint: "", words: "time now clock", writes: () => new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) },
+  { does: "person", label: "Person", icon: "person", hint: "@", words: "mention someone people name member at" },
+  { does: "remind", label: "Reminder", icon: "bell", words: "remind alarm due deadline date day time" },
   { type: "emoji", label: "Emoji", sign: "☺", hint: ":", words: "smiley icon symbol face", writes: () => "" },
 ];
 
@@ -74,7 +82,7 @@ export const KINDS = [...KIND,
 ];
 
 // the commands a table's cell takes: words, and how they look
-export const inCell = (k) => Boolean(k.writes) || ["web", "tone", "colour"].includes(k.does);
+export const inCell = (k) => Boolean(k.writes) || ["web", "tone", "colour", "remind", "person"].includes(k.does);
 
 // the commands for what is typed behind "/": the one named just so, then those
 // whose name begins so (a database's forms once they are written out), then those
@@ -95,7 +103,7 @@ export function found(query) {
 // "## title" typed at the start of a block: its kind and what is left
 export function shortcut(text) {
   for (const k of KIND) {
-    if (!k.hint || k.type === "divider" || k.writes) continue;
+    if (!k.type || !k.hint || k.type === "divider" || k.writes) continue;
     if (text.startsWith(k.hint) && (k.type !== "code" || text === k.hint)) return { type: k.type, rest: text.slice(k.hint.length) };
   }
   if (/^\[ \] /.test(text)) return { type: "todo", rest: text.slice(4) };

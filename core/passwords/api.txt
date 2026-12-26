@@ -231,20 +231,11 @@ crate::icons: pub enum Cached
 crate::icons: pub enum Cached :: Failed
 crate::icons: pub enum Cached :: Icon(Vec<u8>, &'static str)
 crate::icons: pub enum Cached :: Nothing
-crate::icons: pub fn domain_ok(d: &str) -> bool
 crate::icons: pub fn fetch(f: &dyn Fetch, domain: &str) -> Option<(Vec<u8>, &'static str)>
-crate::icons: pub fn host_of(url: &str) -> Option<String>
 crate::icons: pub fn icon_links(html: &str) -> Vec<String>
-crate::icons: pub fn public_ip(ip: IpAddr) -> bool
-crate::icons: pub fn resolve(base: &str, href: &str) -> Option<String>
 crate::icons: pub fn sniff(b: &[u8]) -> Option<&'static str>
 crate::icons: pub struct Cache
-crate::icons: pub struct Fetched
-crate::icons: pub struct Fetched :: pub body: Vec<u8>
-crate::icons: pub struct Fetched :: pub location: Option<String>
-crate::icons: pub struct Fetched :: pub status: u16
-crate::icons: pub trait Fetch: Send + Sync
-crate::icons: pub trait Fetch: Send + Sync :: fn get(&self, url: &str, max: usize) -> Result<Fetched, String>
+crate::icons: pub use commonty_web::
 crate::import: #[derive(Debug, Clone, PartialEq)] pub struct Entry
 crate::import: #[derive(Debug, Clone, PartialEq)] pub struct Entry :: pub files: Vec<(String, Vec<u8>)>
 crate::import: #[derive(Debug, Clone, PartialEq)] pub struct Entry :: pub folder: Option<String>

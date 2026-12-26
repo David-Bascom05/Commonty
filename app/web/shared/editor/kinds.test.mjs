@@ -17,12 +17,17 @@ test("a command is found by any word a person would try", () => {
     table: ["table", "grid", "simple table", "rows"], columns: ["columns", "column", "2 columns", "3 columns", "side by side", "layout"], database: ["database", "spreadsheet"],
     board: ["board", "kanban"], calendar: ["calendar", "month"], gallery: ["gallery"], list: ["list"], timeline: ["timeline", "gantt", "roadmap"],
     page: ["page", "subpage", "sub-page", "new page"], link: ["link to page", "link page", "page link", ..."link mention insert embed reference".split(" ")],
+    preview: ["show preview", "preview"],
     web: ["web", "web link", "url", "website", "bookmark", "address"],
     image: ["photo", "image", "picture", "img", "upload photo"], video: ["video", "movie", "film"], audio: ["audio", "sound", "voice", "music"], pdf: ["pdf"], attach: ["file", "attachment", "attach"],
     today: ["today", "date", "now", "time", "tomorrow", "yesterday"], emoji: ["emoji", "smiley", "face"],
     turn: ["turn into", "turn", "convert", "become"], colour: ["colour", "color", "text colour", "text color", "background", "highlight"],
     copy: ["duplicate", "copy", "clone"], up: ["move up", "move", "up"], down: ["down", "move down"], moveout: ["move to", "move to page", "transfer"], comment: ["comment", "discuss"], delete: ["delete", "remove", "trash"],
     tone: ["red", "red behind", "red background", "green", "gray", "yellow highlight", "no colour"], become: ["turn into heading", "turn into quote"],
+    button: ["button", "press"],
+    person: ["person", "people", "someone"],
+    remind: ["reminder", "remind", "alarm", "due", "deadline"],
+    template: ["template", "meeting notes", "recipe", "boilerplate"],
     history: ["history", "versions"], export: ["export", "download", "print"], address: ["share", "copy link"],
   };
   for (const [what, words] of Object.entries(by)) for (const w of words) assert.equal(found(w)[0] && name(found(w)[0]), what, w);
@@ -56,7 +61,7 @@ test("what a line becomes, its colours, and what a cell takes", () => {
   const kit = readFileSync(new URL("../../shared/kit/tones.js", import.meta.url), "utf8");
   for (const { tone } of COLOURS) assert.ok(!tone || kit.includes(`["${tone}", `), tone);
   assert.equal(COLOURS.length, 20);
-  assert.deepEqual([...new Set(KINDS.filter(inCell).map(name))], ["link", "web", "today", "emoji", "colour", "tone"]);
+  assert.deepEqual([...new Set(KINDS.filter(inCell).map(name))], ["link", "web", "today", "person", "remind", "emoji", "colour", "tone"]);
 });
 
 test("a photo and a file come from this device, or from the app that has them", () => {
@@ -90,4 +95,8 @@ test("a command is asked for behind / within a line, right before the cursor", (
   assert.deepEqual(ask("/tablemilk", 6), { from: 0, to: 6, query: "table" });
   assert.deepEqual(ask("milk /turn into h"), { from: 5, to: 17, query: "turn into h" });
   for (const t of ["and/or", "https://a", "1 / 2", "1 /2 ", "a //b", "a /b/c", `a /${"x".repeat(40)}`]) assert.equal(ask(t), null, t);
+});
+
+test("a bookmark is a link, or its preview", () => {
+  assert.deepEqual(found("bookmark").map((k) => k.label), ["Web link", "Show preview"]);
 });
