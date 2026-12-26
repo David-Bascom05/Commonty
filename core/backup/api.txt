@@ -396,6 +396,7 @@ crate::permit: pub trait Disk: ReadAt + WriteAt
 crate::permit: pub trait DiskLayer
 crate::permit: pub trait DiskLayer :: fn erase(&mut self, disk: &str) -> Result<()>
 crate::permit: pub trait DiskLayer :: fn identity(&mut self, disk: &str) -> Result<DiskIdentity>
+crate::permit: pub trait DiskLayer :: fn in_use(&mut self, disk: &str) -> Result<Option<String>>
 crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool
 crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool :: BtrfsResize
 crate::restore: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ShrinkTool :: Ntfsresize

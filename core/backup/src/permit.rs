@@ -361,6 +361,9 @@ pub fn check_backup_target(target: &DiskIdentity, to_erase: &[DiskIdentity]) -> 
 // the only way the install engine reaches a disk's erase
 pub trait DiskLayer {
     fn identity(&mut self, disk: &str) -> Result<DiskIdentity>;
+    // what of it is in use, if anything is: a mounted filesystem, swap, an open
+    // volume or container, on any partition. An error is no "nothing"
+    fn in_use(&mut self, disk: &str) -> Result<Option<String>>;
     fn erase(&mut self, disk: &str) -> Result<()>;
 }
 
@@ -382,6 +385,10 @@ fn may_go(s: &BootSession, permit: &ErasePermit, now: &DiskIdentity, backup_targ
 }
 
 pub fn erase(s: &BootSession, layer: &mut dyn DiskLayer, disk: &str, permit: &ErasePermit, backup_targets: &[DiskIdentity]) -> Result<()> {
+    // before its identity: what is not in use then is what is looked at
+    if let Some(what) = layer.in_use(disk)? {
+        return no(format!("{what} is in use on this disk"));
+    }
     let now = layer.identity(disk)?;
     may_go(s, permit, &now, backup_targets)?;
     layer.erase(disk)
@@ -480,6 +487,7 @@ mod tests {
     // a disk layer that counts writes: any write before a permit fails a test
     #[derive(Default)]
     struct FakeDisks {
+        mounted: Option<String>,
         disks: HashMap<String, FakeDisk>,
         writes: u64,
     }
@@ -501,6 +509,9 @@ mod tests {
     impl DiskLayer for FakeDisks {
         fn identity(&mut self, disk: &str) -> Result<DiskIdentity> {
             Ok(self.id(disk))
+        }
+        fn in_use(&mut self, disk: &str) -> Result<Option<String>> {
+            Ok(self.mounted.as_ref().filter(|m| m.starts_with(disk)).cloned())
         }
         fn erase(&mut self, disk: &str) -> Result<()> {
             self.writes += 1;
@@ -552,6 +563,19 @@ mod tests {
         }
         commit(store, "t1", &mut s, &Expect::default(), 1).unwrap();
         "t1".into()
+    }
+
+    #[test]
+    fn a_mounted_disk_is_not_erased_whatever_permit_it_has() {
+        let (mut disks, mut store) = setup();
+        let t = backed_up(&mut store, &disks, &["sda"]);
+        let s = BootSession::new();
+        let permits = check(&s, &store, &t, &disks, &["sda"]).unwrap();
+        disks.mounted = Some("sda1".into());
+        let e = erase(&s, &mut disks, "sda", &permits[0], &[]).unwrap_err().to_string();
+        assert!(e.contains("sda1 is in use") && disks.writes == 0, "{e}");
+        disks.mounted = None;
+        erase(&s, &mut disks, "sda", &permits[0], &[]).unwrap();
     }
 
     #[test]

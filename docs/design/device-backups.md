@@ -866,10 +866,15 @@ the backup engine, the sign-in and the transport already.
   hours (`a_disk_written_to_during_the_read_back_gets_no_permit`).
 - **Before any page offers to erase a disk** it must keep this too: the permit it
   acts on comes from a comparison made after the read-back, or a disk with
-  anything mounted from it is refused. Nothing in the engine sees mounts, and
-  what is written between the comparison and the erase is seen only at the
+  anything mounted from it is refused. What
+  is written between the comparison and the erase is seen only at the
   disk's edges and at each partition's start. So a page that runs on the system
   it would erase from refuses a mounted disk.
+- The engine refuses one too, whatever the page did. On Linux a disk is opened to
+  be written (`FileDev::open_rw`) only when the kernel says that nothing on it is
+  mounted or open, on any partition, and until it is closed nothing can be. The
+  install engine asks the same before every erase (`DiskLayer::in_use`). On
+  Windows and macOS no disk is opened to be written at all yet.
 - Just before erasing, the engine reads the disk's identity again and
   compares; a disk that changed since, or is not the one named, is not
   erased. Checked again, it gets a new permit, which replaces the old.

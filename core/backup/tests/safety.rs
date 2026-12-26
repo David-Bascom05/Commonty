@@ -151,6 +151,9 @@ impl DiskLayer for One {
     fn identity(&mut self, _: &str) -> commonty_backup::Result<DiskIdentity> {
         Ok(id("A", &self.0))
     }
+    fn in_use(&mut self, _: &str) -> commonty_backup::Result<Option<String>> {
+        Ok(None)
+    }
     fn erase(&mut self, _: &str) -> commonty_backup::Result<()> {
         self.1 += 1;
         Ok(())
