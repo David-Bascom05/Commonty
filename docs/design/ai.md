@@ -1251,6 +1251,59 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | A box serving others past its owner's cap | The front counts slots per class against the owner's signed cap | With a half cap, the third of four slots for others is refused while the owner's request still runs |
 | A web page reaching the OpenAI-compatible endpoint | Loopback only; `Host` must be the loopback name and port; no CORS headers; a key in every request | A request with a foreign `Host` (DNS rebinding) and a browser preflight: refused, no CORS header answered |
 
+## Beside ChatGPT and Open WebUI
+
+Compared on 2026-12-26: Open WebUI by its own documentation; ChatGPT by what
+is known of it, as its pages could not be opened for this. What we have that
+they lack: chats nobody but the member can read, models on the device with no
+account, any provider's key beside them, and Monty over the whole app.
+
+The gaps, in the order they are built, a pull request each:
+
+| | Gap | ChatGPT | Open WebUI | What we have | State |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Next. First by the provider's own search (Claude, OpenAI, Gemini), a switch in the composer. This device's model waits for boxes, below |
+| 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | Pictures, to a provider only; the shared PDF viewer's reader | Not begun. No reader for Word or Excel exists yet: Pages plans one for .docx (pages.md) |
+| 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Each service's routes enforced before anything is sent; the word index and the picker of passages (`core/ai/core`, `context.rs`), not yet fed or shown | Not begun. Off for each app until turned on, and never to a provider unless allowed for that app |
+| 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Monty's memory, a line at a time; none for chats | Not begun |
+| 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |
+| 6 | A chat shared by link, or with a family or organisation | Yes | Yes | The shared parts (shared-content.md) | Not begun. Through those parts, no design of its own |
+| 7 | An answer that is a page, a document or a program opens beside the chat and is kept | Yes | Yes (Artifacts) | Pages and Files to keep it in | Not begun |
+
+After them, what Monty can do: open a place (built), start a search, make a
+page, an issue, an event. Each is shown first and done only after a yes.
+
+Later: making pictures (no box has a graphics card), the coding agent,
+connectors to other services.
+
+What holds for all of them: nobody is taken to have a graphics card; no large
+download is the way in; nothing uses a member's Claude sign-in before David
+decides it.
+
+### What search needs of a box release
+
+For the model on this device, and for a box's own. The box's owner only, as
+the rest of A box of your own, so no allowance tokens yet.
+
+1. **A third service** beside `commonty-ai` and `commonty-ai-files`
+   (`os/services/ai`): SearXNG from the pinned nixpkgs, as a user of its own,
+   within `ai.slice`, its memory measured and capped. `commonty-ai` keeps its
+   closed network: it never searches by itself.
+2. **No trace of a question**: SearXNG's and the service's request logs off,
+   nothing written, no cache on disk, checked by a VM test.
+3. **A page fetcher** in our own program: http and https to public addresses
+   only, checked after the name is resolved and at every redirect, so nobody
+   reaches the home network through it; limits on size and time; the page's
+   text goes back, never its scripts.
+4. **Two asks more** on `commonty/ai-box/1` (`core/storage/net/src/ai.rs`),
+   `search` and `fetch`, let in for the owner's devices only. The box's state
+   says that it can, and the app shows the switch only then: a box of an older
+   release does not know them.
+5. **A switch of its own**, off until the owner turns it on: the engines see
+   the address of the owner's home.
+6. **SearXNG's licence** (AGPL-3.0) and where its source is, in Settings,
+   Licences, and in `docs/internal/dependencies.md`.
+
 ## Build plan
 
 Three pull requests, each a working whole with its tests, this page's
