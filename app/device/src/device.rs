@@ -234,6 +234,9 @@ pub struct Parts {
     // the waits begun for a sync under way, for the test of it
     #[cfg(test)]
     queued: std::sync::atomic::AtomicUsize,
+    // how often `left` let go of what is kept
+    #[cfg(test)]
+    pub(crate) lefts: std::sync::atomic::AtomicUsize,
     /// the live change feed: signals from the box followed (feed.rs)
     pub feed: crate::feed::Feed,
     /// sends what was saved here (send.rs)
@@ -494,6 +497,8 @@ impl Device {
             unlocking: Mutex::new(()),
             #[cfg(test)]
             queued: Default::default(),
+            #[cfg(test)]
+            lefts: Default::default(),
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
@@ -1218,7 +1223,7 @@ impl Device {
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
             }
-            Err(_) => crate::hooks::revoked(self),
+            Err(_) => self.left(),
         }
         steps.done("services");
         if after.is_ok() {
@@ -1288,6 +1293,19 @@ impl Device {
         done
     }
 
+    /// This device is no longer the account's, wherever that is found (the
+    /// boxes at a sync, the users service at an unlock or later), or is set up
+    /// anew: what it kept for itself as that member's goes. Never when nobody
+    /// answered
+    pub(crate) fn left(&self) {
+        #[cfg(test)]
+        self.lefts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // its notify key and every preview key go with it
+        #[cfg(target_os = "android")]
+        crate::notify::forget();
+        crate::hooks::revoked(self);
+    }
+
     // what a sync does once the catalogs are in, with the client: the
     // account's boxes, or that this device is no longer of the account
     fn after_sync(&self, client: &mut Client) -> Result<Vec<crate::hooks::BoxSeen>, String> {
@@ -1305,9 +1323,6 @@ impl Device {
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
         if client.account().member(&me).is_none() && !by_recovery {
-            // its notify key and every preview key go with it
-            #[cfg(target_os = "android")]
-            crate::notify::forget();
             return Err("this device was removed from the account".into());
         }
         // boxes another device added, the fleet's new ones, and this
