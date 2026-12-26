@@ -60,8 +60,8 @@ fn with_failing_disks_and_restores() {
     seeds(Config { errors: true, restores: true, ..Config::default() }, 300);
 }
 
-/// One member that keeps to no rule. The lies already found are left out:
-/// each has a test of its own (rules.rs)
+/// One member that keeps to no rule. Each lie found has a test of its own too
+/// (rules.rs)
 #[test]
 fn with_a_hostile_member() {
     seeds(Config { hostile: true, known: true, errors: true, ..Config::default() }, 200);

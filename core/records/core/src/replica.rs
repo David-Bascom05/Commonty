@@ -545,14 +545,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// The highest number a batch may state: by how much history it has seen.
     /// An honest writer's number is one past one it saw, so it is always under
-    /// this, whoever among those it saw stated a high one. What a batch claims
-    /// to have seen of a removed log counts only so far past its cut.
+    /// this, whoever among those it saw stated a high one.
     fn most_num(&self, b: &Batch) -> u64 {
-        // a log cut before its first batch was a writer's all the same: one who
-        // had seen it may have gone on from its number
-        let known = |log: &LogId| self.access.upto(log).max(u64::from(self.access.since(log).is_some()));
-        let seen: Vec<Need> = b.seen.iter().map(|(log, c)| Need { seen: *c, need: 0, upto: known(log) }).collect();
-        rules::most_num(b.n, &seen)
+        let forked = self.forks.keys().filter(|log| self.access.cut(log).is_none()).count();
+        let closed = self.access.removed().count() + forked;
+        let seen: Vec<Need> = b.seen.iter().map(|(log, c)| Need { seen: *c, need: 0, upto: self.upto(log) }).collect();
+        rules::most_num(b.n, &seen, closed as u64)
     }
 
     /// Whether `b`'s writer had seen all of `needs` that counts
@@ -605,6 +603,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                         // only what its writer had seen can it replace: the
                         // rest may come before it here and after it elsewhere
                         let blind = |r: &OpRef| r.log != log && r.n >= b.saw(&r.log);
+                        // a count is its own log's to write
+                        if op.kind == Kind::Counter && op.member != log && LogId::try_from(op.member.as_slice()).is_ok_and(|of| self.access.since(&of).is_some()) {
+                            continue;
+                        }
                         let mut op = std::borrow::Cow::Borrowed(op);
                         if op.replaces.iter().any(blind) {
                             op.to_mut().replaces.retain(|r| !blind(r));
@@ -822,8 +824,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// What brings a deleted record back. Where its deletion is settled, or
     /// may be by now, another device may forget the record before it hears of
-    /// this: then all of it is written again. Not what another open writer has
-    /// counted: that is its own to write
+    /// this: then all of it is written again. Not what another log has counted:
+    /// that is its own to write
     pub fn put_back(&self, table: &str, record: &crate::RecordId) -> Vec<Op> {
         let mut out = vec![set(table, *record, DELETED, Kind::Latest, b"", Some(&[0]))];
         let under = |at: &OpRef| [Some(&self.base.checkpoint), self.candidate.as_ref().map(|c| &c.1)].into_iter().flatten().any(|c| at.n < count(&c.frontier, &at.log));
@@ -832,7 +834,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return out;
         }
         for (key, values) in cells.iter().filter(|(k, _)| &*k.field != DELETED) {
-            let others = key.kind == Kind::Counter && self.access.open().any(|log| *log != self.log && key.member == log);
+            let others = key.kind == Kind::Counter && key.member != self.log && LogId::try_from(key.member.as_slice()).is_ok_and(|of| self.access.since(&of).is_some());
             let kept: Vec<&crate::state::Value> = match key.kind {
                 _ if others => Vec::new(),
                 Kind::Both => values.iter().collect(),

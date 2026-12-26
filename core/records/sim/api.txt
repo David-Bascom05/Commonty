@@ -31,7 +31,7 @@ crate::model: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held
 crate::model: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub at: OpRef
 crate::model: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub bytes: Vec<u8>
 crate::model: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Held :: pub shown: bool
-crate::model: pub fn all<'a>(counted: impl Iterator<Item = &'a Batch> + Clone) -> View
+crate::model: pub fn all<'a>(counted: impl Iterator<Item = &'a Batch> + Clone, access: &Access) -> View
 crate::model: pub fn deleted(view: &View, table: &str, record: &[u8; 16]) -> bool
 crate::model: pub fn expected(written: &[Batch], access: &Access) -> View
 crate::model: pub fn of(cells: &commonty_records::Cells) -> View

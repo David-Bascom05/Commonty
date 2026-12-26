@@ -47,7 +47,8 @@ pub struct Config {
     /// one member that keeps to no rule, but never says two things under one
     /// number
     pub hostile: bool,
-    /// ... and tells none of the lies already found (tests/rules.rs)
+    /// ... and writes to no record that was deleted: once forgotten, that is a
+    /// new record, as any member may make
     pub known: bool,
     /// deleted records are put back
     pub restores: bool,

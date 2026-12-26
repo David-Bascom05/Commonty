@@ -96,7 +96,8 @@ pub struct World {
     made: u64,
     clock: u64,
     max_devices: usize,
-    /// the liar tells none of the lies already found
+    /// the liar writes to no record that was deleted: once forgotten, that is a
+    /// new record, as any member may make
     pub known: bool,
 }
 
@@ -205,7 +206,7 @@ impl World {
                 .filter(|w| w.n < b.saw(&w.log) && w.ops.iter().any(|o| o.record == record))
                 .map(|w| Batch { ops: w.ops.iter().map(|o| if o.record == record { o.clone() } else { Op { record: [0; 16], ..o.clone() } }).collect(), ..w.clone() })
                 .collect();
-            let view = model::all(before.iter());
+            let view = model::all(before.iter(), &self.access);
             // a deleted one may have been forgotten, or not yet; put back, it
             // may lack what was
             if model::deleted(&view, "t", &record) || self.restored.contains(&record) {
@@ -231,7 +232,7 @@ impl World {
         let r = &self.people[i].replica;
         let applied = |b: &&Batch| b.n < r.applied().get(&b.log).map_or(0, |h| h.count);
         let lost = self.written.iter().find(|w| w.log == r.log && w.n < r.access().upto(&r.log) && !applied(w)).map(|w| w.n);
-        let want = model::visible(model::all(self.written.iter().chain(&self.lies).filter(applied)));
+        let want = model::visible(model::all(self.written.iter().chain(&self.lies).filter(applied), r.access()));
         let got = model::of(r.cells());
         let broken = r.broken();
         if let Some(n) = lost {
@@ -606,25 +607,11 @@ impl World {
             ops.push(op);
         }
         if self.known {
-            if ack.is_some() {
-                for b in self.written.iter().chain(&self.lies).filter(|b| b.log != log) {
-                    let c: &mut u64 = seen.entry(b.log).or_default();
-                    *c = (*c).max(b.n + 1);
-                }
-            }
-            for p in &self.people {
-                if let Some(c) = seen.get_mut(&p.replica.log) {
-                    *c = (*c).min(if p.tried.0 == p.replica.log { p.tried.1 } else { 0 });
-                }
-            }
             // to a record deleted and forgotten it is a new one, of one field:
             // it could make any other as well
             let gone: std::collections::BTreeSet<[u8; 16]> =
                 self.written.iter().chain(&self.lies).flat_map(|b| &b.ops).filter(|o| o.field == "deleted" && o.value.as_deref() == Some(&[1])).map(|o| o.record).collect();
             ops.retain(|o| !gone.contains(&o.record));
-            for op in &mut ops {
-                op.replaces.retain(|r| r.log == log && r.n < n || seen.get(&r.log).is_some_and(|c| r.n < *c));
-            }
         }
         let batch = Batch { log, n, num, prev, seen: seen.into_iter().collect(), ack, ops };
         let plain = batch.encode();

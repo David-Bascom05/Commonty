@@ -11,5 +11,5 @@ crate: #[derive(Clone, Copy)] pub struct Need :: pub seen: u64
 crate: #[derive(Clone, Copy)] pub struct Need :: pub upto: u64
 crate: pub const MOST_STEP: u64
 crate: pub fn may_forget(removed: &[Cut], open: &[Agreed]) -> bool
-crate: pub fn most_num(n: u64, seen: &[Need]) -> u64
+crate: pub fn most_num(n: u64, seen: &[Need], closed: u64) -> u64
 crate: pub fn saw_all(needs: &[Need]) -> bool

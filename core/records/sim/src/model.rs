@@ -17,7 +17,7 @@ pub struct Held {
 pub type View = BTreeMap<CellName, Vec<Held>>;
 
 pub fn expected(written: &[Batch], access: &Access) -> View {
-    visible(all(written.iter().filter(|b| b.n < access.upto(&b.log))))
+    visible(all(written.iter().filter(|b| b.n < access.upto(&b.log)), access))
 }
 
 struct One<'a> {
@@ -28,17 +28,22 @@ struct One<'a> {
 }
 
 /// Every cell these batches make, those of deleted records too
-pub fn all<'a>(counted: impl Iterator<Item = &'a Batch> + Clone) -> View {
+pub fn all<'a>(counted: impl Iterator<Item = &'a Batch> + Clone, access: &Access) -> View {
+    // a log's own total, written by another log
+    let forged = |b: &Batch, op: &commonty_records::Op| op.kind == Kind::Counter && op.member != b.log && op.member.as_slice().try_into().is_ok_and(|log| access.since(&log).is_some());
     let name = |op: &commonty_records::Op| (op.table.clone(), op.record, op.field.clone(), op.member.clone(), op.kind);
     let mut replaced = BTreeSet::new();
-    for op in counted.clone().flat_map(|b| &b.ops).filter(|o| o.kind.replaces()) {
-        replaced.extend(op.replaces.iter().map(|r| (name(op), *r)));
+    for b in counted.clone() {
+        for op in b.ops.iter().filter(|o| o.kind.replaces()) {
+            // nobody replaces what they had not seen
+            replaced.extend(op.replaces.iter().filter(|r| r.log == b.log || r.n < b.saw(&r.log)).map(|r| (name(op), *r)));
+        }
     }
     let mut cells: BTreeMap<CellName, Vec<One>> = BTreeMap::new();
     for b in counted {
         for (i, op) in b.ops.iter().enumerate() {
             let at = OpRef { log: b.log, n: b.n, index: i as u32 };
-            if op.kind.replaces() && (op.value.is_none() || replaced.contains(&(name(op), at))) {
+            if forged(b, op) || op.kind.replaces() && (op.value.is_none() || replaced.contains(&(name(op), at))) {
                 continue;
             }
             cells.entry(name(op)).or_default().push(One { num: b.num, at, time: op.time, bytes: op.value.as_deref().unwrap_or_default() });

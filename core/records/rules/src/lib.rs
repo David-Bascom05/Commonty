@@ -83,21 +83,30 @@ pub fn may_forget(removed: &[Cut], open: &[Agreed]) -> bool {
 /// The most one writer's batch may add to the order
 pub const MOST_STEP: u64 = 1 << 20;
 
-/// The greatest number a batch may carry: a step for each batch its writer had
-/// written and seen. `seen` holds, for each log it saw, how many batches and
-/// how many of that log count.
-// the prover models neither saturating_mul nor unwrap_or (proofs/code/SUBSET.md)
-#[allow(clippy::manual_unwrap_or)]
-pub fn most_num(n: u64, seen: &[Need]) -> u64 {
-    let mut total = n.saturating_add(1);
+/// What a writer had seen, as far as it counts, added to `total`
+fn add_seen(total: u64, seen: &[Need]) -> u64 {
+    let mut total = total;
     let mut i = 0;
     while i < seen.len() {
-        let upto = seen[i].upto;
-        if upto != 0 {
-            total = total.saturating_add(least(seen[i].seen, upto.saturating_add(MOST_STEP)));
-        }
+        total = total.saturating_add(least(seen[i].seen, seen[i].upto));
         i += 1;
     }
+    total
+}
+
+/// The greatest number a batch may carry: a step for each batch its writer had
+/// written and seen, of those that count, and [`MOST_STEP`] more steps for each
+/// log that is closed. Those are for who had seen more of it before it was
+/// closed, and the same for everyone: were they given for claiming so, a reader
+/// of that claim could not write past it.
+// the prover models neither saturating_mul nor unwrap_or (proofs/code/SUBSET.md)
+#[allow(clippy::manual_unwrap_or, clippy::manual_saturating_arithmetic)]
+pub fn most_num(n: u64, seen: &[Need], closed: u64) -> u64 {
+    let more = match closed.checked_mul(MOST_STEP) {
+        Some(v) => v,
+        None => u64::MAX,
+    };
+    let total = add_seen(n.saturating_add(1), seen).saturating_add(more);
     match total.checked_mul(MOST_STEP) {
         Some(v) => v,
         None => u64::MAX,

@@ -447,3 +447,49 @@ fn nothing_is_written_over_a_page_that_fails() {
     assert_eq!(a.write(vec![set("t", [5; 16], "g", Kind::Both, b"", Some(b"x"))], 0), Err(commonty_records::Refused::Disk));
     assert!(a.broken());
 }
+
+/// Of a removed log anyone may claim to have seen more than counts. Whoever
+/// reads that claim cannot repeat it, and goes on writing all the same
+#[test]
+fn a_claim_past_a_cut_stops_no_reader() {
+    let mut acc = access(&[A, B, H]);
+    acc.remove(B, 0, [0; 32]);
+    // as high as that claim may allow
+    for num in [2 << 20, 3 << 20, 4 << 20, 1 << 40] {
+        let mut a = device(A, &acc);
+        put(&mut a, "f", "one");
+        Liar::new(H).say(num, &[(A, 1), (B, u64::MAX)], None, vec![op("g", "h's")], &mut [&mut a]);
+        put(&mut a, "f", "two");
+        put(&mut a, "f", "three");
+        assert_eq!(value(&a, "f").as_deref(), Some("three"), "after {num}");
+    }
+}
+
+/// The same of a log that forked, which nobody has removed yet
+#[test]
+fn a_claim_past_a_fork_stops_no_reader() {
+    let acc = access(&[A, B, H]);
+    for num in [2 << 20, 3 << 20, 4 << 20, 1 << 40] {
+        let mut a = device(A, &acc);
+        for text in ["one", "another"] {
+            Liar::new(B).say(1, &[], None, vec![op("x", text)], &mut [&mut a]);
+        }
+        Liar::new(H).say(num, &[(B, u64::MAX)], None, vec![op("g", "h's")], &mut [&mut a]);
+        put(&mut a, "f", "two");
+        put(&mut a, "f", "three");
+        assert_eq!(value(&a, "f").as_deref(), Some("three"), "after {num}");
+    }
+}
+
+/// What a device has counted is its own to write: another that writes there
+/// takes none of it away
+#[test]
+fn nobody_writes_another_ones_count() {
+    let acc = access(&[A, H]);
+    let mut a = device(A, &acc);
+    let count = |n: u64| set("t", R, "plays", Kind::Counter, &A, Some(&n.to_le_bytes()));
+    a.write(vec![count(7)], 0).unwrap();
+    Liar::new(H).say(9, &[(A, 1)], None, vec![count(0)], &mut [&mut a]);
+    let (_, held) = a.cells().record("t", &R).into_iter().find(|(k, _)| k.member == A).unwrap();
+    assert_eq!(held.last().unwrap().bytes, 7u64.to_le_bytes());
+}
