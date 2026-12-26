@@ -441,6 +441,21 @@ in
         mv log $out
       '';
 
+  # the kit's picker in a real Chromium: its place, its keys, a thousand entries
+  # (tests/kit/picker.sh)
+  kit-picker =
+    pkgs.runCommand "kit-picker"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./kit/picker.sh} ${./kit} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log || { cat log; exit 1; }
+        mv log $out
+      '';
+
   # every error the app shows can be copied, without what a person wrote
   # (tests/errors/errors.sh)
   app-errors =
@@ -1178,6 +1193,9 @@ in
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
+        cp ${../app/web/screens/photos/glances.js} screens/glances.js
+        cp ${../app/web/screens/photos/glances.test.mjs} screens/glances.test.mjs
+        HOME=$TMPDIR node --test screens/glances.test.mjs
         cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
         cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
         cp ${../app/web/screens/pages/edits.js} screens/pages/edits.js
@@ -1200,6 +1218,8 @@ in
         cp ${../app/web/kit/within.js} screens/within.js
         cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
         cp ${../app/web/screens/photos/steps.js} screens/steps.js
+        cp ${../app/web/screens/photos/facts.js} screens/facts.js
+        cp ${../app/web/screens/photos/facts.test.mjs} screens/facts.test.mjs
         cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
         cp ${../app/web/shared/photo/look.js} screens/look.js
         cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
@@ -1208,7 +1228,7 @@ in
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs
         touch $out
       '';
   # the apps' pages in a real Chromium, filled, empty, refused and not answered
