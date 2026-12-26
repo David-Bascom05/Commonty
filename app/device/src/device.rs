@@ -2419,26 +2419,31 @@ impl Device {
 
     /// The account's apps, this device's copy (apps.rs); only apps.rs
     pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String> {
-        let mut inner = self.inner();
-        if inner.settings.apps == apps {
-            return Ok(());
-        }
-        let mut next = inner.settings.clone();
-        next.apps = apps;
-        keep_settings(&self.dir, &next)?;
-        inner.settings = next.clone();
-        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
-        Ok(())
+        self.keep_with(|s| s.apps = apps)
+    }
+
+    /// The same joined with what a person chose meanwhile, the later per app
+    pub(crate) fn join_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String> {
+        self.keep_with(|s| s.apps = commonty_app_core::apps::merge(&s.apps, &apps))
     }
 
     /// Home's order, this device's copy (apps.rs); only apps.rs
     pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String> {
+        self.keep_with(|s| s.home_order = order)
+    }
+
+    /// The same, unless a person made a later one meanwhile
+    pub(crate) fn join_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String> {
+        self.keep_with(|s| s.home_order = commonty_app_core::apps::merge_order(&s.home_order, &order))
+    }
+
+    fn keep_with(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let mut inner = self.inner();
-        if inner.settings.home_order == order {
+        let mut next = inner.settings.clone();
+        change(&mut next);
+        if next.apps == inner.settings.apps && next.home_order == inner.settings.home_order {
             return Ok(());
         }
-        let mut next = inner.settings.clone();
-        next.home_order = order;
         keep_settings(&self.dir, &next)?;
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
