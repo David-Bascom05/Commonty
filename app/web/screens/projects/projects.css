@@ -477,7 +477,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-linkchip .x { border: 0; background: none; color: var(--ink-off); cursor: pointer; padding: 2px; border-radius: 50%; display: inline-flex; }
 .pj-linkchip .x:is(:hover, [aria-expanded="true"]) { color: var(--ink); background: var(--panel); }
 .pj-pull .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pj-pull { grid-template-columns: minmax(0, 1fr) auto; }
+.pj-pull { grid-template-columns: 16px minmax(0, 1fr) auto; }
 .pj-links { display: flex; flex-direction: column; }
 
 @media (max-width: 1100px) {
