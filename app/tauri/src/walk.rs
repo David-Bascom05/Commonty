@@ -2387,11 +2387,19 @@ fn desktop() -> Vec<Step> {
         // its arrows are the photo view's: they point apart, white on a dark
         // disc at the photo's sides, and the first photo has none before it
         s("SharedArrows", "(async () => { window.__arrows = null; const wait = () => new Promise((done) => setTimeout(done, 300)); const said = [], one = (n) => document.querySelector(`.ph-shared-view .ph-act[aria-label=${n}]`); __w.click('.ph-shared-view .ph-next'); await wait(); const view = document.querySelector('.ph-shared-view').getBoundingClientRect(); const way = (b) => { let x = 1; for (let e = b.querySelector('.icon'); e !== b.parentElement; e = e.parentElement) { const t = getComputedStyle(e).transform; if (t !== 'none') x *= new DOMMatrix(t).a; } return x; }; const [back, on] = ['Previous', 'Next'].map(one), [b, n] = [back, on].map((e) => e.getBoundingClientRect()); if (way(back) !== 1 || way(on) !== -1) said.push(`they point ${way(back)} and ${way(on)}`); for (const e of [back, on]) { const s = getComputedStyle(e); if (s.backgroundColor !== 'rgba(15, 31, 51, 0.7)' || s.color !== 'rgb(255, 255, 255)' || s.opacity !== '1') said.push(`${e.ariaLabel}: ${s.color} on ${s.backgroundColor}`); } if (Math.abs((b.left - view.left) - (view.right - n.right)) > 1 || Math.abs(b.top - n.top) > 1 || n.right > view.right) said.push('not side by side'); const albums = document.querySelector('.ph-head .ph-act[aria-label=Albums]'); if (getComputedStyle(albums).color !== getComputedStyle(document.querySelector('.ph-head h1')).color) said.push(`back to Albums is ${getComputedStyle(albums).color}`); for (let i = 0; i < 2; i++) { one('Previous').click(); await wait(); } if (!one('Previous').hidden || one('Next').hidden) said.push('one before the first'); for (let i = 0; i < 2; i++) { one('Next').click(); await wait(); } window.__arrows = said; })()", "=window.__arrows && (window.__note = window.__arrows.join('; ')) === '' && document.querySelector('.ph-shared-stage img')"),
-        s("SharedAdd", "(async () => { window.__whole = ''; const tool = (text) => __w.press('.ph-tools-row .ph-btn', text); await tool('Back to album'); await tool('Add photos'); await __w.press('.ph-sq'); document.querySelectorAll('.ph-sq')[1].click(); await tool('Add 2 photos'); await __w.press('.ph-whole'); window.__whole = document.querySelector('.ph-whole').textContent; await tool('Add without the blur'); })()", "=window.__whole.startsWith('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
+        s("SharedAdd", "(async () => { window.__whole = ''; const tool = (text) => __w.press('.ph-tools-row .ph-btn', text); await tool('Back to album'); await tool('Add photos'); await __w.press('.ph-pick'); document.querySelectorAll('.ph-pick')[1].click(); await __w.press('.ph-pick-bar c-button button', 'Add'); while (!document.querySelector('.c-popup')) await new Promise((r) => setTimeout(r, 20)); window.__whole = document.querySelector('.c-popup').textContent; await __w.press('.c-popup button', 'Add without the blur'); })()", "=window.__whole.includes('One of these photos has a blur.') && document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
         s("SharedRemove", "__w.click('.ph-tools-row .ph-btn', 'Select'); setTimeout(() => { document.querySelector('.ph-sq').click(); __w.click('.ph-tools-row .ph-btn', 'Remove 1 from album'); }, 300)", "=document.querySelector('.ph-count')?.textContent.startsWith('61 photos') && !document.querySelector('.ph-sq.picked')"),
         s("SharedPeople", "__w.click('.ph-tools-row .ph-btn', 'People')", "=(window.__note = `people ${Math.round(window.__shared.people)} ms`) && document.querySelectorAll('.ph-person').length === 2 && window.__shared.people >= 0 && window.__shared.people < 100"),
         s("SharedInvite", "__w.click('.ph-invite .ph-btn', 'Add')", "=document.querySelectorAll('.ph-person').length === 3 && document.querySelector('.ph-person[data-key^=\"0404\"] .ph-btn')"),
         s("SharedUninvite", "__w.click('.ph-person[data-key^=\"0404\"] .ph-btn', 'Remove'); setTimeout(() => { if (document.querySelector('c-pin#album-pin-remove')) { __w.type('#album-pin-remove input', '123456'); __w.click('.ph-person .ph-btn', 'Confirm'); } }, 300)", "=document.querySelectorAll('.ph-person').length === 2"),
+        // the family's space: its library, everyone's photos by month, one
+        // of one's own added and taken out, and its albums alone
+        s("FamilySpace", "(async () => { __w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'ourfamily').click(); await __w.press('.home-page .app[data-key=photos]'); })()", "=document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelector('.ph-count')?.textContent === '60 photos' && document.querySelectorAll('.ph-family-month').length === 6 && document.querySelectorAll('.ph-sq img').length >= 6 && [...document.querySelectorAll('.ph-nav button')].map((b) => b.querySelector('.label').textContent).join() === 'Photos,Albums'"),
+        s("FamilyPhoto", "__w.click('.ph-sq[data-id]')", "=document.querySelector('.ph-shared-stage :is(img, video)') && document.querySelector('.ph-tools-row .ph-count')?.textContent.includes('added by You')"),
+        s("FamilyAdd", "(async () => { await __w.press('.ph-tools-row .ph-btn', 'Back to photos'); await __w.press('.ph-tools-row .ph-btn', 'Add photos'); await __w.press('.ph-pick'); await __w.press('.ph-pick-bar c-button button', 'Add'); await __w.press('.c-popup button', 'Add without the blur'); })()", "=document.querySelector('.ph-head .ph-count')?.textContent === '61 photos' && !document.querySelector('.ph-pick')"),
+        s("FamilyRemove", "(async () => { await __w.press('.ph-tools-row .ph-btn', 'Select'); await __w.press('.ph-sq'); await __w.press('.ph-tools-row .ph-btn', 'Remove 1'); })()", "=document.querySelector('.ph-head .ph-count')?.textContent === '60 photos' && !document.querySelector('.ph-sq.picked')"),
+        s("FamilyAlbums", "__w.click('.ph-nav button', 'Albums')", "=[...document.querySelectorAll('.ph-album .name')].map((n) => n.textContent).join() === 'Lake house 2025' && !document.querySelector('.ph-main c-tabs')?.getClientRects().length"),
+        s("FamilyBack", "(async () => { __w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click(); await __w.press('.home-page .app[data-key=photos]'); })()", "=document.querySelector('.ph-tile :is(canvas, img)') && [...document.querySelectorAll('.ph-nav button')].length === 8"),
         // Hidden asks for the device's PIN on its own page, opens with it,
         // and locks again once left
         s("HiddenAsk", "window.__hiddenClosed = false; __w.world({ needsPin: true }).then(() => __w.click('.ph-nav button', 'Hidden'))", "=document.querySelector('.ph-ask c-pin#hidden-pin') && !document.querySelector('.ph-tile') && document.querySelectorAll('.ph-veil span').length >= 40 && !document.querySelector('.ph-veil img') && (() => { const a = document.querySelector('.ph-ask').getBoundingClientRect(), m = document.querySelector('.ph-locked').getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (m.left + m.right) / 2) < 4 && Math.abs((a.top + a.bottom) / 2 - (m.top + m.bottom) / 2) < 4; })()"),
@@ -4628,17 +4636,22 @@ fn text_export(action: &Value) -> Result<Value, String> {
 // The walk's shared album (photos_albums.rs, made up): the family's, with
 // photos Lingyun and David added; Ravi may be asked in
 struct SharedWalk { entries: Vec<(String, &'static str)>, ravi: Option<&'static str> }
-static SHARED_WALK: Mutex<Option<SharedWalk>> = Mutex::new(None);
+// the album, and the family's library
+static SHARED_WALK: Mutex<Option<[SharedWalk; 2]>> = Mutex::new(None);
+const WALK_FAMILY: &str = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
 const WALK_ALBUM: &str = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 fn shared_album(action: &Value) -> Result<Value, String> {
     let mut g = SHARED_WALK.lock().unwrap_or_else(|e| e.into_inner());
-    let w = g.get_or_insert_with(|| SharedWalk {
-        entries: (0..60).map(|i| (photo_id(202507, 900 + i), if i % 3 == 0 { "You" } else { "lingyun" })).collect(),
+    let family = action["album"] == WALK_FAMILY || action["do"].as_str().is_some_and(|d| d.starts_with("sharedFamily"));
+    let [album, library] = g.get_or_insert_with(|| [900, 960].map(|from| SharedWalk {
+        entries: (0..60).map(|i| (photo_id(202507, from + i), if i % 3 == 0 { "You" } else { "lingyun" })).collect(),
         ravi: None,
-    });
-    let view = |w: &SharedWalk| json!({ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Our family",
+    }));
+    let w = if family { library } else { album };
+    let (name, every) = if family { ("ourfamily", 60 * 3600) } else { ("Lake house 2025", 3600) };
+    let view = |w: &SharedWalk| json!({ "album": if family { WALK_FAMILY } else { WALK_ALBUM }, "name": name, "family": family, "org": "f0".repeat(32), "orgName": "Our family",
         "canAdd": true, "canManage": true,
-        "entries": w.entries.iter().enumerate().map(|(i, (id, by))| json!({ "id": id, "tile": &id[48..], "taken": 1_752_000_000 - i as i64 * 3600,
+        "entries": w.entries.iter().enumerate().map(|(i, (id, by))| json!({ "id": id, "tile": &id[48..], "taken": 1_752_000_000 - i as i64 * every,
             // the second a phone's video (WALK_VIDEO), as a shared one plays
             "media": u8::from(i == 1), "duration": if i == 1 { 12_000 } else { 0 }, "width": 4000, "height": 3000, "by": by })).collect::<Vec<_>>() });
     let ids = || action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
@@ -4654,7 +4667,8 @@ fn shared_album(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or_default() {
         "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Our family",
             "count": w.entries.len(), "cover": w.entries.first().map(|e| e.0.clone()), "coverTile": w.entries.first().map(|e| e.0[48..].to_string()) }])),
-        "sharedOpen" | "sharedSync" | "sharedNew" => Ok(view(w)),
+        "sharedFamily" => Ok(json!({ "album": WALK_FAMILY, "view": view(w) })),
+        "sharedOpen" | "sharedSync" | "sharedNew" | "sharedFamilySync" => Ok(view(w)),
         "sharedAdd" => {
             // one of them has a blur: asked first, as the device does
             if action["whole"] != true { return Ok(json!({ "blurred": 1 })); }

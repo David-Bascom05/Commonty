@@ -20,6 +20,7 @@ const stands = {
     export const forgetMonths = () => {}; export const nowIn = () => {}; export const leftHidden = () => {}; export const photos = { lastScroll: 0 };
     export const month = async (view, m) => globalThis.page.months[m] ?? [];
     export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
+  "web/space.js": `export const currentSpace = () => globalThis.page.space ?? null; export const spaceList = () => globalThis.page.spaces ?? [];`,
   "photos/show.js": `export const slideshow = () => {};`,
   "photos/video.js": `export const play = () => {}; export const takeHeld = () => null;`,
   "photo/viewer.js": `export const viewer = (o) => (globalThis.page.viewer = o, { root: globalThis.page.el("div"), stage: globalThis.page.el("div"),
@@ -39,7 +40,7 @@ register(`data:text/javascript,${encodeURIComponent(`
 
 // just enough of an element
 function el(tag, props = {}, ...children) {
-  const e = { tag, children: [], dataset: {}, style: {}, heard: {}, className: "", isConnected: true };
+  const e = { tag, children: [], dataset: {}, style: {}, heard: {}, ...(tag === "c-field" ? { value: "" } : {}), className: "", isConnected: true };
   const has = (name) => e.className.split(" ").includes(name);
   Object.assign(e, {
     classList: { toggle() {}, add() {}, remove() {}, contains: has },
@@ -90,6 +91,7 @@ function start(album, held = []) {
 }
 const { photoAlbum } = await import("../../app/web/screens/photos/albums.js");
 const { photo: viewer } = await import("../../app/web/screens/photos/viewer.js");
+const { chooseAlbum } = await import("../../app/web/screens/photos/pick.js");
 
 const empty = { name: "New album", about: "", cover: null, manual: false, entries: [] };
 async function open(album, params, held) {
@@ -210,4 +212,16 @@ test("a download says how far it is, stops, and names what was not saved", async
   } finally {
     globalThis.setTimeout = real;
   }
+});
+
+test("picking for an album offers the family's library first, and not one that may only be viewed", async () => {
+  const page = await open({ ...empty, name: "Maine", entries: [photo("1")] }, { album: "a" });
+  page.spaces = [{ id: null, title: "me", sections: ["photos"] }, { id: "f", title: "ourfamily", sections: ["photos"] },
+    { id: "w", title: "acme", sections: ["photos"] }, { id: "g", title: "studio", sections: ["git"] }];
+  page.answers = { albums: () => [{ id: "a", name: "Maine" }], sharedList: () => [{ album: "lib", name: "ourfamily", family: true }, { album: "s", name: "Lake" }],
+    sharedFamily: () => (page.asked.at(-1).org === "f" ? { album: "lib", view: null } : { album: "x", view: { canAdd: false } }) };
+  chooseAlbum(["1"], () => {});
+  await settled();
+  const names = page.popped.body.all().filter((e) => e.tag === "c-button").map((e) => e.label);
+  assert.deepEqual(names, ["New album", "ourfamily library", "Maine", "Lake"]);
 });
