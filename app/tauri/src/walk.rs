@@ -2285,7 +2285,7 @@ fn desktop() -> Vec<Step> {
         // menu, the Enter key, bold on a selection, edits that name their page, a database in its views,
         // comments, history, embeds, search, Settings, a shared space showing only its own pages, and
         // what could not be taken said. The pages command's rules are the app's (walk_pages.rs)
-        s("PagesOn", "__w.world({ pages: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", ".apps .app[data-key=pages]"),
+        still("PagesOn", "__w.world({ pages: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", ".apps .app[data-key=pages]", "Pages is on Home before it is used, as every app is"),
         s("PagesOpen", "__w.click('.apps .app[data-key=pages]')", "=[...document.querySelectorAll('.pages-side .pt .label')].map((l) => l.textContent).join() === 'Welcome,Costs,Family trip' && [...document.querySelectorAll('.pages-side .pghead > span:first-child')].map((h) => h.textContent).join() === 'Private,ourfamily'"),
         s("PagesBlocks", "window.__n = document.querySelectorAll('.pages-screen .blk').length", "=window.__n === 5 && document.querySelector('.pages-screen .pline .pinside')?.textContent === 'Reno plan' && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome' && document.querySelector('.pages-screen .blk.todo .tick') && document.querySelector('.pages-screen .blk .txt.h2')?.textContent === 'Hello'"),
         // another device goes on in the open page: without the cursor in it, with it, at a key, and with a block of its own
