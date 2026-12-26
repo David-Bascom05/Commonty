@@ -227,8 +227,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     const b = pages.children[at.i];
     pages.scrollTo(b.offsetLeft + at.fx * b.offsetWidth - at.x, b.offsetTop + at.fy * b.offsetHeight - at.y);
     if (Number(zoom) && !ZOOMS.includes(zoom)) size.options = [...FITS, ...[...ZOOMS, zoom].sort((a, b) => a - b).map(percent)];
-    size.value = String(zoom);
     shown();
+    size.value = String(zoom);
     sharpen();
   }
   const large = () => Number(zoom) || (() => { const { i } = spot(); return pages.children[i].offsetWidth / sizes[i].w / INCH; })();
@@ -250,11 +250,12 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function shown() {
     // a window just made narrower has scrolled by itself: `room` puts back what was read
     if (!sizes.length || pages.hidden || (breadth && pages.clientWidth !== breadth)) return;
+    // all is measured before anything is written: what is measured after lays out every page again
     here = spot().i;
-    if (!where.contains(document.activeElement)) where.value = String(here + 1);
     read = spot(0);
+    const is = large(), n = String(here + 1);
     headed();
-    const is = large();
+    if (where.value !== n && !where.contains(document.activeElement)) where.value = n;
     less.disabled = is <= ZOOMS[0] + 0.01;
     more.disabled = is >= ZOOMS.at(-1) - 0.01;
   }
@@ -418,6 +419,18 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     // once all pages that come near together are here
     if (!turn) { turn = true; queueMicrotask(() => { turn = false; draw(); }); }
   }
+  // the first page's picture is asked for before the pages are laid out, which takes as long as drawing it does
+  let early = null;
+  function first() {
+    if (!tileUrl || early || !sizes.length) return;
+    const across = Math.min(pages.clientWidth - 32, sizes[0].w * 1.5), sc = across > 0 && scaleFor(0, across);
+    if (!sc) return;
+    early = { sc, img: picture(0, sc) };
+    // and what lies over the pages waits for it
+    seen = new Promise((done) => { for (const e of ["load", "error"]) early.img.addEventListener(e, () => setTimeout(done, 0)); setTimeout(done, 1000); });
+  }
+  let seen = Promise.resolve();
+  const picture = (i, sc) => el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
   function draw() {
     if (closed || !waits.size || !sizes.length) return;
     const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
@@ -432,6 +445,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     const img = make();
     img.addEventListener("load", done);
     img.addEventListener("error", done);
+    if (img.complete && img.naturalWidth) done(); // the first page's may be there already
     draw();
   }
 
@@ -458,7 +472,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       box.classList.remove("pdfv-bad");
       // a new picture for a new scale, in its place under the text
       queue(i, () => {
-        const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
+        const img = i === 0 && early?.sc === sc ? early.img : picture(i, sc);
+        if (i === 0) early = null;
         img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
         img.addEventListener("load", () => st.number?.remove());
         const last = st.img;
@@ -477,6 +492,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function letters(i, st) {
     if (st.texted) return;
     st.texted = true;
+    seen.then(() => { if (!closed && state.get(i) === st) over(i, st); });
+  }
+  function over(i, st) {
     ask({ do: "links", page: i }).then((r) => {
       if (closed) return;
       const { w, h } = sizes[i];
@@ -575,6 +593,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     words = new RegExp(`(${q.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|")})`, "giu");
     looking = true;
     const from = spot(0).i;
+    let counted = 0;
     let before = 0;   // how many of the matches are on pages before `from`: they stand first
     try {
       for (const [first, end] of [[from, sizes.length], [0, from]]) {
@@ -593,7 +612,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
           } else {
             if (early) at += fresh.length;
             if (fresh.some((h) => state.has(h.page))) mark();
-            say();
+            // a count that runs on, not a new one for every few pages
+            if (performance.now() - counted > 100) { say(); counted = performance.now(); }
           }
         }
       }
@@ -806,6 +826,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     fills.none = !info.form;
     lists.none = !info.contents;
     fit();
+    first();
     lay();
     // so that the arrows, Page Down and End scroll it at once
     if (free()) rest();

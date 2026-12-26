@@ -125,6 +125,9 @@ and lets go of the rest, at scales in steps of a quarter so a resize does not as
 page. Over each picture sits an invisible text layer for selecting: one span per line, placed in percentages of the
 page, its letters as tall as the line and stretched to its length, so a selection lies on the words and a copy has the
 page's lines.
+The first page's picture is asked for before the pages are laid out, and its words and links after it is there. What
+is written into the bar, such as the page number, is written after all is measured, and the pages are laid out apart from
+the bar (`contain`): each measurement after a change would lay out every page again.
 
 The viewer's bar is one `c-toolbar`: symbols, each with its name on hover, in the groups View, Mark up, Fill and sign and
 Arrange, then the search, Save a copy and Print. Below 1080 pixels (of the viewer, not the window) each group is one
