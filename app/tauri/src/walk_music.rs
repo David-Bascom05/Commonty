@@ -14,6 +14,8 @@ const SONGS: [(&str, &str, &str, &str, u64, bool); 5] = [
 ];
 
 // the player: its queue, where it is, whether it plays
+// how far the song is, moved by a jump alone
+static PLACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(41_000);
 static PLAYER: Mutex<Option<(Vec<String>, usize, bool)>> = Mutex::new(None);
 
 // a file of the Archive playing: its title, the key it was made ready under, whose, its picture
@@ -30,6 +32,7 @@ static LOOKUPS: AtomicBool = AtomicBool::new(false);
 pub fn set(value: &Value) {
     if let Some(on) = value["musicEmpty"].as_bool() {
         EMPTY.store(on, Ordering::SeqCst);
+        if on { LISTS.lock().unwrap_or_else(|e| e.into_inner()).0.retain(|p| p["fresh"] != true); }
         // nothing plays in a library with nothing in it
         if on { *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = None; *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None; }
     }
@@ -67,6 +70,18 @@ fn look(id: &str) -> Option<Value> {
     Some(json!({ "title": s["title"], "show": s["by"], "feed": "", "episode": "", "art": record(i)["art"], "record": { "source": "made", "id": r, "song": song, "title": RECORDS[i].0, "by": RECORDS[i].1 } }))
 }
 
+// the records' songs the playlists name, as the app gives them beside the library's
+fn free(lists: &[Value]) -> Vec<Value> {
+    let named: std::collections::BTreeSet<&str> = lists.iter().flat_map(|p| p["tracks"].as_array().into_iter().flatten()).filter_map(Value::as_str).filter(|t| t.contains('/')).collect();
+    named.into_iter().filter_map(|key| {
+        let (_, id) = key.split_once('/')?;
+        let (r, song) = id.split_once('/')?;
+        let i = at(&json!(r)).ok()?;
+        let s = record_songs(i).into_iter().find(|s| s["id"] == song)?;
+        Some(json!({ "id": key, "title": s["title"], "artist": s["by"], "album": RECORDS[i].0, "ms": s["seconds"].as_u64().map(|s| s * 1000), "art": record(i)["art"], "song": song, "record": record(i) }))
+    }).collect()
+}
+
 // the playlists and the folders, as the walk leaves them
 static LISTS: LazyLock<Mutex<(Vec<Value>, Vec<Value>)>> = LazyLock::new(|| Mutex::new((vec![json!({ "id": "p1", "name": "Sunday morning", "tracks": ["s1", "s4"], "folder": null })], vec![])));
 fn change(action: &Value) -> Result<Value, String> {
@@ -75,7 +90,7 @@ fn change(action: &Value) -> Result<Value, String> {
     let id = action["id"].clone();
     if action["op"] == "new" {
         let id = format!("p{}", lists.len() + 1);
-        lists.push(json!({ "id": id, "name": action["name"], "tracks": action["tracks"], "folder": action["folder"] }));
+        lists.push(json!({ "id": id, "name": action["name"], "tracks": action["tracks"], "folder": action["folder"], "fresh": EMPTY.load(Ordering::SeqCst) }));
         return Ok(json!({ "id": id }));
     }
     if action["op"] == "newFolder" {
@@ -110,26 +125,38 @@ static SAVED: Mutex<Vec<usize>> = Mutex::new(vec![]);
 // shuffle and repeat, as the walk leaves them
 static ORDER: LazyLock<Mutex<(bool, String)>> = LazyLock::new(|| Mutex::new((false, "off".into())));
 
+// where what plays was started from
+static FROM: Mutex<Value> = Mutex::new(Value::Null);
+// whether what plays is a radio or the mix
+static RADIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// the songs in Trash
+static TRASH: Mutex<Vec<String>> = Mutex::new(vec![]);
+
 fn library() -> Value {
+    let gone = TRASH.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let here = |ids: &[&str]| ids.iter().filter(|id| !gone.iter().any(|g| g == *id)).map(|id| id.to_string()).collect::<Vec<_>>();
     if EMPTY.load(Ordering::SeqCst) {
-        return json!({ "token": "walk", "songs": [], "albums": [], "artists": [], "playlists": [], "loose": [], "trash": 0,
-            "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] }, "player": null });
+        // nothing of one's own: the playlists made since of the records' songs alone
+        let lists: Vec<Value> = LISTS.lock().unwrap_or_else(|e| e.into_inner()).0.iter().filter(|p| p["fresh"] == true).cloned().collect();
+        return json!({ "token": "walk", "songs": [], "albums": [], "artists": [], "free": free(&lists), "playlists": lists, "loose": [], "trash": 0,
+            "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] }, "player": status() });
     }
-    let songs: Vec<Value> = SONGS.iter().enumerate().map(|(i, (id, title, artist, album, ms, lyrics))|
-        json!({ "id": id, "title": title, "artist": artist, "album": album, "ms": ms, "art": null, "lyrics": lyrics, "added": 100 + i })).collect();
+    let songs: Vec<Value> = SONGS.iter().enumerate().filter(|(_, s)| !here(&[s.0]).is_empty()).map(|(i, (id, title, artist, album, ms, lyrics))|
+        json!({ "id": id, "title": title, "artist": artist, "album": album, "ms": ms, "art": (*album == "Small Hours").then_some("mr/made/r5"), "lyrics": lyrics, "added": 100 + i })).collect();
     json!({
         "token": "walk",
         "songs": songs,
+        "free": free(&LISTS.lock().unwrap_or_else(|e| e.into_inner()).0),
         "albums": [
-            { "id": "a1", "title": "Night Ferry", "artist": "The Low Tide Choir", "year": 2019, "art": null, "ms": 693_000, "tracks": ["s1", "s2", "s3"], "added": 102 },
-            { "id": "a2", "title": "Small Hours", "artist": "Theo Brandt Trio", "year": 2021, "art": null, "ms": 500_000, "tracks": ["s4", "s5"], "added": 104 },
+            { "id": "a1", "title": "Night Ferry", "artist": "The Low Tide Choir", "year": 2019, "art": null, "ms": 693_000, "tracks": here(&["s1", "s2", "s3"]), "added": 102 },
+            { "id": "a2", "title": "Small Hours", "artist": "Theo Brandt Trio", "year": 2021, "art": "mr/made/r5", "ms": 500_000, "tracks": here(&["s4", "s5"]), "added": 104 },
         ],
         "artists": [
-            { "id": "n:low", "name": "The Low Tide Choir", "albums": 1, "tracks": ["s1", "s2", "s3"] },
-            { "id": "n:theo", "name": "Theo Brandt Trio", "albums": 1, "tracks": ["s4", "s5"] },
+            { "id": "n:low", "name": "The Low Tide Choir", "albums": 1, "tracks": here(&["s1", "s2", "s3"]) },
+            { "id": "n:theo", "name": "Theo Brandt Trio", "albums": 1, "tracks": here(&["s4", "s5"]) },
         ],
         "playlists": LISTS.lock().unwrap_or_else(|e| e.into_inner()).0, "saved": SAVED.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|i| record(*i)).collect::<Vec<_>>(), "folders": LISTS.lock().unwrap_or_else(|e| e.into_inner()).1,
-        "loose": [], "trash": 0,
+        "loose": [], "trash": gone.len(),
         "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] },
         "player": status(),
     })
@@ -141,16 +168,33 @@ fn status() -> Value {
         Some((queue, at, playing)) => json!({
             "podcast": ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(title, key, show, art)| json!({ "title": title, "show": show, "feed": "", "episode": "", "key": key, "art": art }))
                 .or_else(|| queue.get(*at).and_then(|id| look(id))),
-            "track": queue.get(*at), "at": at, "ms": 41_000, "length": 232_000, "playing": playing, "locked": false,
+            "track": queue.get(*at), "at": at, "ms": PLACE.load(Ordering::SeqCst), "length": 232_000, "playing": playing, "locked": false, "radio": RADIO.load(Ordering::SeqCst), "from": *FROM.lock().unwrap_or_else(|e| e.into_inner()),
             "shuffle": ORDER.lock().unwrap_or_else(|e| e.into_inner()).0, "repeat": ORDER.lock().unwrap_or_else(|e| e.into_inner()).1, "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
         }),
     }
 }
 
 pub fn music(action: &Value) -> Result<Value, String> {
+    if ["play", "cataloguePlay", "radio", "archivePlay", "serverPlay", "podcastPlay"].contains(&action["do"].as_str().unwrap_or("")) { *FROM.lock().unwrap_or_else(|e| e.into_inner()) = action["from"].clone(); }
     match action["do"].as_str().unwrap_or("") {
         "open" => Ok(library()),
-        "refresh" | "remove" => Ok(json!({ "ok": true })),
+        "refresh" => Ok(json!({ "ok": true })),
+        "remove" | "restore" => {
+            let id = action["track"].as_str().ok_or("no track")?.to_string();
+            let mut gone = TRASH.lock().unwrap_or_else(|e| e.into_inner());
+            gone.retain(|g| *g != id);
+            if action["do"] == "remove" { gone.push(id); }
+            Ok(json!({ "ok": true }))
+        }
+        "emptyTrash" => {
+            let ids: Vec<&str> = action["tracks"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect();
+            TRASH.lock().unwrap_or_else(|e| e.into_inner()).retain(|g| !ids.contains(&g.as_str()));
+            Ok(json!({ "gone": ids.len() }))
+        }
+        "trash" => {
+            let gone = TRASH.lock().unwrap_or_else(|e| e.into_inner());
+            Ok(json!({ "songs": SONGS.iter().filter(|s| gone.iter().any(|g| g == s.0)).map(|s| json!({ "id": s.0, "title": s.1, "artist": s.2, "art": null })).collect::<Vec<_>>() }))
+        }
         "playlist" => change(action),
         "status" => Ok(status()),
         "importState" => Ok(library()["import"].clone()),
@@ -160,9 +204,10 @@ pub fn music(action: &Value) -> Result<Value, String> {
             Ok(json!({ "running": true, "done": 0, "total": SONGS.len(), "added": 0, "failed": [] }))
         }
         "play" => {
-            let queue: Vec<String> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
+            let queue: Vec<String> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(|t| t.as_str().map(|t| t.strip_prefix("made/").unwrap_or(t).to_string())).collect();
             let start = action["start"].as_u64().unwrap_or(0) as usize;
             if queue.is_empty() { return Err("nothing is queued".into()); }
+            RADIO.store(false, Ordering::SeqCst);
             *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((queue, start, true));
             Ok(status())
@@ -175,6 +220,14 @@ pub fn music(action: &Value) -> Result<Value, String> {
             Ok(json!({ "item": { "id": action["id"], "title": "Ferry logbooks", "creator": "Harbour archive" }, "files": files }))
         }
         "archiveCover" => Ok(json!({ "name": format!("ia-{}", action["id"].as_str().unwrap_or_default()) })),
+        // what was asked ahead, kept for a step to read (`tell`)
+        "catalogueWarm" => {
+            static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+            let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+            if action["tell"] == true { return Ok(json!({ "asked": *asked })); }
+            asked.push(if action["next"] == true { "next".into() } else { format!("{} {}", action["id"].as_str().unwrap_or_default(), action["song"].as_str().unwrap_or("first")) });
+            Ok(json!({ "ok": true }))
+        }
         "archiveWarm" => Ok(json!({ "ok": true })),
         "archivePlay" => {
             let (id, file) = (action["id"].as_str().unwrap_or_default(), action["file"].as_str().unwrap_or_default());
@@ -183,7 +236,9 @@ pub fn music(action: &Value) -> Result<Value, String> {
             *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((vec!["pending".into()], 0, true));
             Ok(status())
         }
+        "control" if action["op"] == "volume" => Ok(json!({ "ok": true })),
         "control" => {
+            PLACE.store(if action["op"] == "seek" { action["ms"].as_u64().unwrap_or(0) } else if action["op"] == "next" || action["op"] == "previous" { 41_000 } else { PLACE.load(Ordering::SeqCst) }, Ordering::SeqCst);
             if let Some(p) = PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 match action["op"].as_str() {
                     Some("toggle") => p.2 = !p.2,
@@ -206,11 +261,20 @@ pub fn music(action: &Value) -> Result<Value, String> {
         // the server is off on the walk's device
         "subsonic" => Ok(json!({ "supported": true, "on": false, "trust": [], "hasCertificate": false })),
         "lookup" | "lookupState" => Ok(json!({ "running": false, "lyrics": 0, "covers": 0, "asked": 0 })),
-        "podcasts" => Ok(json!({ "feeds": [] })),
+        // a podcast and another server, each with its own picture
+        "podcasts" => Ok(json!({ "feeds": [{ "feed": "https://field.example/feed", "title": "Field Notes" }] })),
+        "podcastShow" => Ok(json!({ "feed": "https://field.example/feed", "title": "Field Notes", "author": "Anna", "image": "https://field.example/a.png", "followed": true,
+            "episodes": [{ "id": "g1", "title": "Marsh at dawn", "published": 1_780_000_000, "seconds": 1800 }, { "id": "g2", "title": "Rain on tin", "published": 1_779_000_000, "seconds": 1500 }] })),
+        "podcastCover" => Ok(json!({ "name": "pc-field" })),
+        "servers" => Ok(json!({ "servers": [{ "id": "v1", "name": "Attic", "http": false }] })),
+        "serverBrowse" => Ok(json!({ "albums": [{ "id": "a", "name": "Low Water", "artist": "The Estuary", "cover": "al-a" }], "songs": [] })),
+        "serverAlbum" => Ok(json!({ "album": { "id": "a", "name": "Low Water", "artist": "The Estuary", "cover": "al-a" }, "songs": [{ "id": "1", "title": "Mud", "artist": "The Estuary", "track": 1, "seconds": 200, "cover": "al-a" }] })),
+        "serverCover" => Ok(json!({ "name": format!("sv-{}", action["cover"].as_str().unwrap_or_default()) })),
         "catalogueHome" => {
             let row = |key: &str, title: &str, from: usize| json!({ "source": "made", "key": key, "title": title, "items": (0..RECORDS.len()).map(|i| record((i + from) % RECORDS.len())).collect::<Vec<_>>() });
+            let songs: Vec<Value> = (0..if OFFLINE.load(Ordering::SeqCst) { 0 } else { 6 }).map(|i| { let mut s = record_songs(i).remove(1); s["found"] = record(i); s }).collect();
             let rows = if OFFLINE.load(Ordering::SeqCst) { vec![] } else { vec![row("popular", "Popular", 0), row("new", "New", 3), row("jazz", "Jazz", 5)] };
-            Ok(json!({ "played": [], "rows": rows, "old": false, "asking": false }))
+            Ok(json!({ "played": [], "rows": rows, "songs": songs, "old": false, "asking": false }))
         }
         "catalogueSuggest" => {
             let words = action["words"].as_str().unwrap_or_default().trim().to_lowercase();
@@ -252,7 +316,20 @@ pub fn music(action: &Value) -> Result<Value, String> {
             if action["on"] == true { s.insert(0, i); }
             Ok(json!({ "ok": true }))
         }
+        // the song pressed, then others of the library and of the records, as the app mixes them
+        "radio" => {
+            let first = match (action["track"].as_str(), action["id"].is_string()) {
+                (Some(id), _) => id.to_string(),
+                (_, true) => format!("{}/{}", action["id"].as_str().unwrap_or(""), action["song"].as_str().unwrap_or("1.mp3")),
+                _ => "r4/2.mp3".into(),
+            };
+            *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            RADIO.store(true, Ordering::SeqCst);
+            *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((vec![first, "r5/1.mp3".into(), "s4".into(), "r6/3.mp3".into()], 0, true));
+            Ok(status())
+        }
         "cataloguePlay" => {
+            RADIO.store(false, Ordering::SeqCst);
             let i = at(&action["id"])?;
             let songs = record_songs(i);
             *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
