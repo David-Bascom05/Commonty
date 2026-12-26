@@ -868,7 +868,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   let printing = null;
   function print() {
     printing?.done();
-    printing = printPages({ sizes, now: read?.i ?? 0, picture: (page, scale) => marked(session, page, scale.toFixed(3)) });
+    printing = printPages({ sizes, picture: (page, scale) => marked(session, page, scale.toFixed(3)) });
   }
 
   // a file that wants its password says nothing more before it is given. The field is emptied as it is read, and the

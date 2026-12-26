@@ -134,7 +134,7 @@ Check the new PDF before you send it. A black box shows how wide the words under
 
 Open the PDF and choose **Print**, or **Save** at the top. In Mail it is **Save a copy**. In a narrow window they are under **More** (the three dots).
 
-Both use the PDF as you last saved it. You can print up to 50 pages at a time. A copy is not encrypted, unless the PDF has a password: anyone who can open that folder can read it. Printing is not on Android yet.
+Both use the PDF as you last saved it. For more than 50 pages, Commonty asks which ones to print. A very long PDF goes to the printer in parts, one after another. A copy is not encrypted, unless the PDF has a password: anyone who can open that folder can read it. Printing is not on Android yet.
 
 ## What is gone after you save
 
