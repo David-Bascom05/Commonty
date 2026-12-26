@@ -192,6 +192,35 @@ const TESTS = {
       }
     } finally { box.style.width = ""; box.removeEventListener("go", go, true); }
   },
+  async "a folder is shown before who changed it last is known"() {
+    let tell;
+    await page({ commits: () => new Promise((done) => { tell = done; }) });
+    const card = () => box.querySelector(".tree-card").textContent;
+    must(card().includes("a.rs") && card().includes("Loading…"), card());
+    tell({ commits: [commit] });
+    await settle();
+    must(card().includes("Water dry beds") && !card().includes("Loading…"), card());
+    await page({ commits: () => Promise.reject(new Error("not here")) });
+    must(card().includes("a.rs") && !card().includes("Loading…"), card());
+  },
+  async "Go to file finds what has come, and more as it comes"() {
+    const some = (more, ...paths) => Object.assign(paths, more ? { more: true } : {});
+    let now = some(true, "docs/water.md");
+    const p = await page({ paths: () => now });
+    const pop = box.querySelector(".files-pop"), input = pop.parentElement.querySelector("input");
+    const find = (q) => { input.value = q; input.dispatchEvent(new Event("input", { bubbles: true })); return settle(); };
+    await find("water");
+    must(pop.textContent === "docs/water.mdMore files are loading…", pop.textContent);
+    await find("seeds");
+    must(pop.textContent === "More files are loading…", pop.textContent);
+    now = some(false, "docs/water.md", "src/seeds.rs");
+    await settle(1100);
+    must(pop.textContent === "src/seeds.rs", pop.textContent);
+    await find("stones");
+    must(pop.textContent === "No file matches", pop.textContent);
+    await settle(1100);
+    must(p.asked("paths").length === 2, `asked ${p.asked("paths").length} times`);
+  },
   async "one's own files are downloaded as the branch shown, and only one's own"() {
     const garden = { owner: "ann", name: "garden", public: true, defaultBranch: "main", commits: 1, branches: 1 };
     const button = (kind) => [...box.querySelectorAll(".clone-pop c-button button")].find((b) => b.textContent.trim() === `Download ${kind}`);
