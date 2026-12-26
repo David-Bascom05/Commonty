@@ -37,6 +37,8 @@ LAYERS = {
     "core/accounts": CORE,
     "core/transport": CORE,
     "core/feed": CORE,
+    # friends: who said yes to whom, and what travels between them
+    "core/people": CORE,
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
     "core/network": CORE,
