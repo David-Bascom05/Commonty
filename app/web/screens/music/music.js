@@ -526,6 +526,8 @@ function show(v) {
 // refuses puts the bar back and says why. The poll waits while one is being served, and of two
 // presses the newest is the one that stands.
 let starting = 0;
+// the newest press's answer, and how many controls pressed since wait for it
+let begun = Promise.resolve(), waiting = 0;
 let newest = 0;
 let settled = null;
 // `from`: what it plays from, { name, to }, or nothing
@@ -537,7 +539,8 @@ function press(shown, action, from = null) {
   outputError = "";
   starting++;
   drawBar();
-  return ask(from ? { ...action, from } : action).then((s) => { settled = s; if (mine === newest) status = s; return mine === newest; },
+  // a pause pressed meanwhile keeps its sign: it is sent once this has begun
+  return begun = ask(from ? { ...action, from } : action).then((s) => { settled = s; if (mine === newest) status = waiting ? { ...s, playing: status.playing } : s; return mine === newest; },
     (e) => { if (mine === newest) { status = settled; outputError = e; } return false; })
     .then((stands) => { starting--; drawBar(); return stands; });
 }
@@ -1253,12 +1256,15 @@ let presses = 0;
 function control(op, more = {}) {
   if (op === "next" || op === "previous" || op === "jump") noJump(); // it was for the song before
   const mine = ++presses;
-  const done = castTo
+  const send = () => castTo
     ? (op === "next" || op === "previous" ? ask({ do: "castStart", advance: op })
       : op === "seek" ? ask({ do: "castDo", op: "seek", ms: more.ms })
       : op === "play" || op === "pause" ? ask({ do: "castDo", op })
       : ask({ do: "control", op, ...more })).then(() => ask({ do: "status" }))
     : ask({ do: "control", op, ...more });
+  // a song still starting would play on over it: sent after that, and not at all if another was pressed since
+  const after = () => { const of = newest; waiting++; return begun.then(() => { waiting--; return of === newest ? send() : ask({ do: "status" }); }); };
+  const done = starting ? after() : send();
   const take = (n) => { if (mine === presses) { status = jumpTo === null ? n : { ...n, ms: jumpTo }; drawBar(); } }; // an arrow pressed since goes on from where it is
   return done.then(take, (e) => { fail(e); return ask({ do: "status" }).then(take, () => {}); }); // the player is asked again within the second
 }
