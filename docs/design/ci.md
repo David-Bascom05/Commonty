@@ -1317,6 +1317,15 @@ Home, so it holds alone; `NEEDS` names the one that relies on another
 splits them over up to three machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
 
+A step is an act in the page and a check of what it must show. It is looked at
+when the page is at rest (`walk_look.js`): no call to the app unanswered, no
+timer of 1.4 s or less due, nothing moving, two frames drawn. A page that never
+rests (a film) is looked at from 1.4 s on. The check must have been false
+before the act, or once it began; a check that holds all along proves nothing
+of its act, and the step fails. A step for what an act must leave as it is says
+why (`still`), and is looked at after 1.4 s, so what must not happen has time
+to.
+
 ## Required proofs
 
 Targets to prove in Lean, like storage's and git's rules; not yet implemented

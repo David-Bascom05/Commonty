@@ -76,7 +76,8 @@ WALK_FILES = {
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
 }
-WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
+WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
+            "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
 
 # files outside a crate that crates read: the units they touch
