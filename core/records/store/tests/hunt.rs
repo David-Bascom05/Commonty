@@ -7,6 +7,7 @@ use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::keys::{GenKeys, Ring};
 use ed25519_dalek::SigningKey;
 use std::fs;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +16,50 @@ const T: Table = Table::new("notes", 1);
 const A: Text = Text::new("a");
 const PLAYS: Counter = Counter::new("plays");
 const LEFT: Latest = Latest::new("left");
+
+/// A directory that writes each name once, as a box does
+struct Once(DirStore);
+
+impl PieceStore for Once {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        match self.0.get(name) {
+            Ok(held) if held == bytes => Ok(()),
+            Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+            Err(_) => self.0.put(name, bytes),
+        }
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.0.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.0.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.0.exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.0.delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.0.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.0.free()
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        Ok((self.free()?, 0))
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(Vec::new())
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
+}
 
 /// So many days from now: a checkpoint reads the device's own clock
 fn days(n: u64) -> u64 {
@@ -209,7 +254,7 @@ fn counts_that_cannot_be_put_back_are_said() {
 
 /// A box that is reached for so many calls, and then no more: the last call is
 /// done there, and its answer lost
-struct Going<'a>(&'a DirStore, std::sync::atomic::AtomicI64);
+struct Going<'a>(&'a dyn PieceStore, std::sync::atomic::AtomicI64);
 
 /// Below this, the calls are answered again: a single one was lost
 const BACK: i64 = 1 << 40;
@@ -882,7 +927,7 @@ fn two_calls_are_lost_while_a_device_joins() {
     let mut wrong = Vec::new();
     for (first, second) in (0..24).flat_map(|i| (0..24).map(move |j| (i, j))) {
         let d = tempfile::TempDir::new().unwrap();
-        let (x, y) = (DirStore::create_local(&d.path().join("x")).unwrap(), DirStore::create_local(&d.path().join("y")).unwrap());
+        let (x, y) = (Once(DirStore::create_local(&d.path().join("x")).unwrap()), Once(DirStore::create_local(&d.path().join("y")).unwrap()));
         let boxes: [&dyn PieceStore; 2] = [&x, &y];
         let mut a = open(&d.path().join("a"), 11);
         add(&mut a, "there before");
@@ -916,7 +961,7 @@ fn two_calls_are_lost_while_a_device_joins() {
 fn a_box_put_back_from_an_older_copy() {
     let d = tempfile::TempDir::new().unwrap();
     let there = d.path().join("box");
-    let place = DirStore::create_local(&there).unwrap();
+    let place = Once(DirStore::create_local(&there).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
     add(&mut a, "a");
@@ -944,4 +989,180 @@ fn a_box_put_back_from_an_older_copy() {
         all.join(" ")
     };
     assert_eq!([shows(&a), shows(&b), shows(&c)], ["a b c", "a b c", "a b c"], "errors told: {said:?}");
+}
+
+/// A stray file lies beside a batch on the box, which no device wrote: under
+/// the batch's name and one character more. A play counted once stays one
+#[test]
+fn a_stray_file_on_the_box_counts_nothing_twice() {
+    let mut said = Vec::new();
+    for stray in [false, true] {
+        let d = tempfile::TempDir::new().unwrap();
+        let there = d.path().join("box");
+        let place = Once(DirStore::create_local(&there).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("c"), 13));
+        let song = add(&mut a, "song");
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut c, &boxes, days(1));
+        }
+        a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        sync(&mut a, &boxes, days(1));
+        let log = a.store().unwrap().log();
+        if stray {
+            let mut batches: Vec<_> = fs::read_dir(there.join(keys(11).log_dir(&log))).unwrap().map(|f| f.unwrap().path()).collect();
+            batches.sort();
+            let last = batches.last().unwrap();
+            fs::write(format!("{}0", last.display()), b"stray").unwrap();
+        }
+        for _ in 0..3 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut c, &boxes, days(1));
+        }
+        said.push((stray, a.total(&T, song, PLAYS), c.total(&T, song, PLAYS), a.store().unwrap().log() == log));
+    }
+    // whether the file is there, what each counts, whether a kept its log
+    assert_eq!(said, [(false, 1, 1, true), (true, 1, 1, true)]);
+}
+
+/// Byte `at` of `file` in a folder goes bad; false past its end
+fn bad_byte(dir: &Path, file: &str, at: usize) -> bool {
+    let mut bytes = fs::read(dir.join(file)).unwrap();
+    let there = bytes.get_mut(at).map(|b| *b ^= 1).is_some();
+    fs::write(dir.join(file), bytes).unwrap();
+    there
+}
+
+/// One byte of the read copy goes bad, a file that can be made again from the
+/// store at any time: wherever it is, every note is still shown
+#[test]
+fn a_bad_byte_in_the_read_copy() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (whole, at) = (d.path().join("whole"), d.path().join("a"));
+    let mut a = open(&whole, 11);
+    for i in 0..60 {
+        add(&mut a, &format!("{i} {}", "x".repeat(1000)));
+    }
+    sync(&mut a, &boxes, days(1));
+    drop(a);
+    drop(open(&whole, 11));
+    let size = fs::metadata(whole.join("view")).unwrap().len() as usize;
+    let shown = |db: &Db| db.list(&T, 1000).into_iter().filter(|id| db.text(&T, *id, A).is_some()).count();
+    let places: Vec<usize> = (0..size).step_by(size / 40).collect();
+    let mut said = Vec::new();
+    // whether the app looks at its notes before it first refreshes, or after
+    for looks_first in [true, false] {
+        // after each step, at how many places of the byte a note is not shown,
+        // and how many notes at the most
+        let steps = ["opened", "refreshed", "refreshed again", "synced", "opened again"];
+        let mut lacking = [(0, 0); 5];
+        for byte in &places {
+            copy(&whole, &at);
+            assert!(bad_byte(&at, "view", *byte));
+            let mut a = open(&at, 11);
+            let mut now = |step: usize, shown: usize| lacking[step] = (lacking[step].0 + usize::from(shown < 60), lacking[step].1.max(60 - shown));
+            if looks_first {
+                now(0, shown(&a));
+            }
+            a.refresh().unwrap();
+            now(1, shown(&a));
+            a.refresh().unwrap();
+            now(2, shown(&a));
+            sync(&mut a, &boxes, days(1));
+            now(3, shown(&a));
+            drop(a);
+            now(4, shown(&open(&at, 11)));
+        }
+        said.extend(steps.into_iter().zip(lacking).filter(|(_, l)| l.0 > 0).map(|(step, l)| (looks_first, step, l)));
+    }
+    assert!(said.is_empty(), "of {} places: whether it looks first, when, (at how many a note is not shown, how many notes at most): {said:?}", places.len());
+}
+
+/// One byte goes bad in a file that recovery does without when it is not there
+/// at all: it does without a bad one too
+#[test]
+fn a_bad_byte_where_no_file_is_recovered_from() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (whole, at) = (d.path().join("whole"), d.path().join("a"));
+    let mut a = open(&whole, 11);
+    add(&mut a, "sent");
+    sync(&mut a, &boxes, days(1));
+    let mut b = open(&d.path().join("b"), 12);
+    sync(&mut b, &boxes, days(1));
+    sync(&mut a, &boxes, days(1));
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..2 {
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    assert!(a.store().unwrap().replica.settled().is_some());
+    add(&mut a, "not sent");
+    drop(a);
+    let comes_back = |at: &Path| {
+        if let Ok(db) = Db::open(at, keys(11), Box::new(|_| Standing::Now), Indexes::default()) {
+            // it shows its read copy before the store itself has opened
+            if db.store().is_ok() {
+                return Ok(db.list(&T, 10).len());
+            }
+        }
+        Db::recover(at, keys(11), Box::new(|_| Standing::Now), Indexes::default()).map(|x| x.0.list(&T, 10).len()).map_err(|e| e.to_string())
+    };
+    let mut said = Vec::new();
+    for file in ["state", "access"] {
+        copy(&whole, &at);
+        fs::remove_file(at.join(file)).unwrap();
+        assert_eq!(comes_back(&at), Ok(2), "without {file}");
+        let mut came = std::collections::BTreeMap::new();
+        for byte in 0.. {
+            copy(&whole, &at);
+            if !bad_byte(&at, file, byte) {
+                break;
+            }
+            *came.entry(comes_back(&at)).or_insert(0) += 1;
+        }
+        said.extend(came.into_iter().filter(|(how, _)| *how != Ok(2)).map(|(how, bytes)| (file, how, bytes)));
+    }
+    assert!(said.is_empty(), "file, what comes of it, at how many of its bytes: {said:#?}");
+}
+
+/// A batch of a format this version does not know, next in `db`'s own log, as
+/// a newer app of the same device writes it
+fn newer_batch(db: &Db, who: u8, place: &dyn PieceStore, past: u64) {
+    use commonty_records::Seal;
+    let store = db.store().unwrap();
+    let (log, k) = (store.log(), keys(who));
+    let n = store.replica.applied().get(&log).map_or(0, |h| h.count) + past;
+    let mut plain = b"CRB9".to_vec();
+    plain.extend([7; 60]);
+    let sealed = k.seal(&log, n, &plain);
+    place.put(&commonty_records_store::envelope::tagged(&k.batch_name(&log, n), &sealed), &sealed).unwrap();
+}
+
+/// One device has a newer app, whose batches the others do not read yet. It
+/// writes every month: no one takes it for silent and closes its log
+#[test]
+fn a_newer_app_is_not_silent() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut n) = (open(&d.path().join("a"), 11), open(&d.path().join("n"), 12));
+    let note = add(&mut n, "from before");
+    for _ in 0..2 {
+        sync(&mut n, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    let log = n.store().unwrap().log();
+    for month in 0..9 {
+        newer_batch(&n, 12, &place, month);
+        add(&mut a, &format!("month {month}"));
+        sync(&mut a, &boxes, days(30 * month + 2));
+        assert_eq!(a.text(&T, note, A).as_deref(), Some("from before"));
+        let cut = a.store().unwrap().chain().access.cut(&log).map(|c| c.0);
+        assert_eq!(cut, None, "month {month}: closed after so many batches of its log");
+    }
 }

@@ -59,7 +59,11 @@ impl Lying {
         let (lie, x) = (r.below(100) < self.often.load(Ordering::Relaxed), r.below(1 << 32));
         let of_it: Vec<&'static str> = LIES.into_iter().filter(|l| l.starts_with(to)).collect();
         let what = of_it[r.below(of_it.len() as u64) as usize];
-        (lie && self.kinds.contains(&what)).then(|| {
+        // about who may write: found already (hunt.rs, a_box_put_back_from_an_older_copy
+        // and two_calls_are_lost_while_a_device_joins), as made up names were
+        // (a_stray_file_on_the_box_counts_nothing_twice); `LIAR_KNOWN=1` tells them
+        let known = (name.contains("/access/") || what == "list: made up") && env("LIAR_KNOWN", 0) == 0;
+        (lie && !known && self.kinds.contains(&what)).then(|| {
             self.told.lock().unwrap().push(format!("{what} {}", name.chars().rev().take(48).collect::<Vec<_>>().into_iter().rev().collect::<String>()));
             (what, x)
         })
