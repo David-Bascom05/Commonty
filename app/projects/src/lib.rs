@@ -27,6 +27,7 @@ use zeroize::Zeroizing;
 
 mod pictures;
 mod log;
+mod tell;
 mod together;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
@@ -57,6 +58,8 @@ struct Open {
     again: bool,
     // the people of each shared team
     seats: BTreeMap<String, Arc<Seats>>,
+    // the day and the teams' state that what is due was last looked at
+    due_seen: Option<(commonty_projects::date::Date, u64)>,
     // moves on with every action: what was read beside one is read again
     turn: u64,
 }
@@ -433,6 +436,7 @@ fn carry_now(s: &Sitting) {
             if let Ok(who) = who(s.device()) {
                 if catch_up(s, &who) {
                     s.device().tell_page(APP);
+                    tell::news(s);
                 }
             }
         }
@@ -479,11 +483,15 @@ impl Service for Hooks {
                 eprintln!("projects: not read yet: {e}");
             }
         }
+        if let Some(s) = device.this_sitting() {
+            tell::news(&s);
+        }
     }
     fn after_sync(&self, device: &Device) {
         pictures::kept(device).give_now(device);
         if let Some(s) = device.this_sitting() {
             say_landed(&s);
+            tell::news(&s);
         }
         carry(device);
     }
@@ -499,6 +507,7 @@ impl Service for Hooks {
             // on the sync's own thread: the page is told when this is done
             if let Ok(who) = who(device) {
                 catch_up(&s, &who);
+                tell::news(&s);
             }
         }
     }

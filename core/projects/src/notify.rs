@@ -45,6 +45,36 @@ pub const KINDS: [NoteKind; 10] = [
     NoteKind::Dates, NoteKind::Blocker, NoteKind::Updates, NoteKind::Triage, NoteKind::Due,
 ];
 
+impl NoteKind {
+    /// Its name as it is stored
+    pub fn word(self) -> &'static str {
+        match self {
+            NoteKind::Assigned => "assigned",
+            NoteKind::Mentioned => "mentioned",
+            NoteKind::Comments => "comments",
+            NoteKind::Status => "status",
+            NoteKind::SubIssues => "subIssues",
+            NoteKind::Dates => "dates",
+            NoteKind::Blocker => "blocker",
+            NoteKind::Updates => "updates",
+            NoteKind::Triage => "triage",
+            NoteKind::Due => "due",
+        }
+    }
+}
+
+/// One thing for the person to be told outside the app
+#[derive(Debug, Clone, PartialEq)]
+pub struct Say {
+    pub kind: NoteKind,
+    /// what it is about: a later one of the same takes the first one's place
+    pub about: String,
+    pub title: String,
+    pub text: String,
+    /// where it opens, as the pages name places
+    pub place: serde_json::Value,
+}
+
 /// Where a kind reaches the person
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

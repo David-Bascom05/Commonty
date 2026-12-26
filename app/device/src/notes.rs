@@ -27,6 +27,13 @@ impl Device {
         }
     }
 
+    /// The time on the person's own clock, in seconds: which day it is for
+    /// them. None before the window has said how far it is from UTC
+    pub fn local_now(&self) -> Option<i64> {
+        let ahead = self.clock_ahead.load(Ordering::SeqCst);
+        (ahead != i32::MIN).then(|| crate::device::now() as i64 + i64::from(ahead))
+    }
+
     // the app on the screen, while the window is in front
     fn looked_at(&self) -> Option<String> {
         #[cfg(target_os = "android")]
@@ -53,6 +60,9 @@ impl Device {
         match action["do"].as_str() {
             Some("screen") => {
                 let app = action["app"].as_str().filter(|a| a.len() <= 40).ok_or("which app?")?;
+                if let Some(m) = action["ahead"].as_i64().filter(|m| m.abs() <= 24 * 60) {
+                    self.clock_ahead.store(m as i32 * 60, Ordering::SeqCst);
+                }
                 *self.on_screen.lock().unwrap_or_else(|e| e.into_inner()) = app.into();
                 if let Some(board) = self.notes.get() {
                     board.seen(app);

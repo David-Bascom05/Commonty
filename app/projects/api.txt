@@ -30,6 +30,7 @@ crate::log: impl std::fmt::Display for Name
 crate::log: pub struct SavedLog
 crate::pictures: pub fn add(device: &Device, who: &str, a: &Value) -> Result<Value, String>
 crate::pictures: pub fn show(device: &Device, a: &Value) -> Result<Value, String>
+crate::tell: pub fn news(sitting: &Sitting)
 crate::together: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Known(BTreeMap<String, Shared>)
 crate::together: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Theirs
 crate::together: impl Access for Seats

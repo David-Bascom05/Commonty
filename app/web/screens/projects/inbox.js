@@ -7,7 +7,8 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { nearDay } from "./symbols.js";
-import { when } from "../../app.js";
+import { invoke, refresh, settingsWrite, status, when } from "../../app.js";
+import { noteSwitches } from "../../shared/notify/switches.js";
 import { act, addLine, choice, seg } from "./parts.js";
 
 let ctx = null; // { ask, picker, moveTo, openIssue, draw, refresh, fail, toast }
@@ -201,6 +202,8 @@ export function settingsBody() {
   const s = settingsAns;
   if (!s) return el("div", { className: "pj-loading", ariaBusy: "true" });
   const kinds = el("section", { className: "pj-box pj-notify-kinds" }, el("h3", { text: "What reaches you" }),
+    // the pop-ups on this device alone; each kind's choice is the person's on all
+    noteSwitches({ app: "projects", settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { ctx.fail(e); throw e; }) }),
     ...s.kinds.map((k) => el("div", { className: "pj-notify-row", dataset: { kind: k.kind }, title: KIND_WORD[k.kind] ?? k.kind },
       el("span", { className: "name", text: KIND_WORD[k.kind] ?? k.kind }),
       choice(KIND_WORD[k.kind] ?? k.kind, k.reach, REACH, (reach) => settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; })))));

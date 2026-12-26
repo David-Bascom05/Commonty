@@ -468,6 +468,43 @@ fn what_the_first_version_wrote_is_read_whole_and_written_on() {
 // a picture is there at once and after a lock, is no file of the person's, and
 // nothing else of theirs is read by an address
 #[test]
+fn what_is_due_today_is_told_once_that_day_across_locks() {
+    use commonty_shared_notify::{Board, Shown, System};
+    struct Screen(std::sync::mpsc::Sender<Shown>);
+    impl System for Screen {
+        fn show(&mut self, n: &Shown) {
+            self.0.send(n.clone()).unwrap();
+        }
+        fn take(&mut self, _: &[String]) {}
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert!(d.notes.set(Board::new(move || Some(Box::new(Screen(tx))))).is_ok());
+    d.locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst);
+    let none = || rx.recv_timeout(std::time::Duration::from_millis(80)).is_err();
+    let news = || tell::news(&d.this_sitting().unwrap());
+
+    // the day where the person is: far enough ahead of UTC that it is tomorrow's
+    let ahead = 24 * 60;
+    let day = commonty_projects::date::Date::from_unix(now() + ahead * 60).to_string();
+    let team = id(ask(&d, json!({ "do": "newTeam", "name": "Home", "prefix": "HM" })).unwrap());
+    let gate = id(ask(&d, json!({ "do": "create", "team": team, "title": "Fix the gate", "assignee": WHO, "due": day })).unwrap());
+    news();
+    assert!(none(), "said before the day is known");
+    d.notices(&json!({ "do": "screen", "app": "", "ahead": ahead })).unwrap();
+    news();
+    let s = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    assert_eq!((s.title.as_str(), s.text.as_str()), ("HM-1 is due today", "Fix the gate"));
+    assert!(d.notes.get().unwrap().press(&s.key));
+    assert_eq!(d.notices(&json!({ "do": "pressed" })).unwrap(), json!({ "app": "projects", "place": { "place": { "kind": "issue", "id": gate } } }));
+    news();
+    again(&d);
+    news();
+    assert!(none(), "told again the same day");
+}
+
+#[test]
 fn a_picture_in_a_text_is_kept_and_read_by_its_address() {
     use base64::Engine as _;
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);

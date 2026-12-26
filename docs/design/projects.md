@@ -191,8 +191,9 @@ wrong, unless encryption forces it. What comes next, in this order:
 
 1. Teams with other people: made in a space, built (Teams with other people,
    below); a team moved into one, and guests on one project, next.
-2. Notifications of the device's own on phone and desktop: assigned to you,
-   mentioned, due today, with a choice for each kind in Projects' settings.
+2. Notifications of the device's own on phone and desktop: built
+   (Notifications, below) while Commonty is unlocked; a phone that is locked
+   or closed waits for the preview notes there.
 3. An issue linked to pages, files, photos and Git, finished and switched on.
 4. On a phone, the list and an issue as screens of their own.
 
@@ -713,8 +714,15 @@ nothing about it is stored where others read.
 - Mentioning someone who cannot read the issue asks the writer whether to
   add them (a guest invite, for a non-member); nothing is sent until they
   say.
-- Phones. A phone parked on a box is woken by changes as feed.md says. A
-  busy team changes all day, and a phone does not need waking for each
+- Outside the app (notifications.md): what a kind's choice sends as a pop-up
+  is said by the device's own notifications too, once, by each device that
+  hears of it while it is unlocked; what waited in the inbox at an unlock is
+  not. Pressed, it opens the issue or the project. An open issue of the
+  person's is said on the day it is due, by the clock of the device, once a
+  day: the device keeps, sealed and for itself, which it said. One switch
+  turns the pop-ups off on one device; a kind's choice is for all of them.
+- Phones, designed and not built. A phone parked on a box is woken by changes
+  as feed.md says. A busy team changes all day, and a phone does not need waking for each
   change, so a phone follows Projects spaces quietly: a change makes no
   wake for it. What wakes it is a preview note: the writer's device, when
   its change assigns or mentions someone, seals `{who, what, issue}` ("Ann

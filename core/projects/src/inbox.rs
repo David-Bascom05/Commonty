@@ -5,10 +5,11 @@
 //! written to the person's own file, never to a team's records (P12)
 use crate::links::{self, From, Link, To};
 use crate::model::*;
-use crate::notify::{NoteKind, Reach, Scope, KINDS};
+use crate::notify::{NoteKind, Reach, Say, Scope, KINDS};
 use crate::store::{Entity, Key, NOW};
 use crate::workspace::Workspace;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 fn s(v: &Value, k: &str) -> String {
@@ -17,6 +18,34 @@ fn s(v: &Value, k: &str) -> String {
 
 fn on(v: &Value) -> bool {
     v.get("on").and_then(|x| x.as_bool()).unwrap_or(true)
+}
+
+// a note of the inbox in words, as the inbox itself says it (inbox.js)
+fn say_of(n: &Value) -> Option<Say> {
+    let kind: NoteKind = serde_json::from_value(n["kind"].clone()).ok()?;
+    let (by, key, title, detail) = (s(n, "byName"), s(n, "key"), s(n, "title"), s(n, "detail"));
+    let project = s(n, "projectName");
+    let (said, text) = match s(n, "what").as_str() {
+        "assigned" => (format!("{by} assigned you {key}"), title),
+        "unassigned" => (format!("{by} took you off {key}"), title),
+        "mentioned" => (format!("{by} mentioned you in {key}"), detail),
+        "comment" => (format!("{by} commented on {key}"), detail),
+        "status" if !detail.is_empty() => (format!("{by} set {key} to {detail}"), title),
+        "subIssue" if !detail.is_empty() => (format!("{by} added a sub-issue to {key}"), detail),
+        "blocker" if !detail.is_empty() => (format!("{by} closed what blocked {key}"), detail),
+        "triage" => (format!("{by} filed {key} for triage"), title),
+        "update" => (format!("{by} posted an update on {project}"), detail),
+        _ => (format!("{by} changed {key}"), title),
+    };
+    let from = json!({ "kind": "inbox" });
+    let place = match (n["issue"].as_str(), n["project"].as_str()) {
+        (Some(i), _) => json!({ "kind": "issue", "id": i, "from": from }),
+        (None, Some(p)) => json!({ "kind": "project", "team": n["team"], "project": p, "from": from }),
+        (None, None) => from,
+    };
+    // one line for an issue: the newest said of it
+    let about = n["issue"].as_str().map_or_else(|| s(n, "id"), String::from);
+    Some(Say { kind, about, title: said, text, place })
 }
 
 impl Workspace {
@@ -204,6 +233,38 @@ impl Workspace {
         if changed || self.personal_unsaved {
             let _ = self.save_personal();
         }
+    }
+
+    /// What came into the inbox since the last look and is to be told outside
+    /// the app too, each once. The first look tells nothing: what was there
+    /// waits in the inbox
+    pub fn to_say(&mut self, now: i64) -> Vec<Say> {
+        let ids = |w: &Workspace| w.personal.inbox.iter().map(|n| n.id.clone()).collect::<HashSet<String>>();
+        if self.said.is_none() {
+            self.said = Some(ids(self));
+        }
+        self.notice();
+        let held = ids(self);
+        let before = self.said.replace(held).unwrap_or_default();
+        if self.personal.inbox.iter().all(|n| before.contains(&n.id)) {
+            return vec![];
+        }
+        let inbox = self.inbox(now, false);
+        let new = |n: &&Value| n["popup"] == true && n["read"] == false && !before.contains(&s(n, "id"));
+        // the oldest first: of one issue's the last said stands
+        inbox["notes"].as_array().into_iter().flatten().rev().filter(new).filter_map(say_of).collect()
+    }
+
+    /// The person's open issues due on `day`, to be told that day
+    pub fn due_on(&self, day: crate::date::Date, now: i64) -> Vec<(String, Say)> {
+        let alarms = self.alarms(now);
+        let day = json!(day);
+        let of = |a: &Value| {
+            let id = s(a, "issue");
+            let title = format!("{} is due today", s(a, "key"));
+            (id.clone(), Say { kind: NoteKind::Due, about: id.clone(), title, text: s(a, "title"), place: json!({ "kind": "issue", "id": id }) })
+        };
+        alarms["alarms"].as_array().into_iter().flatten().filter(|a| a["due"] == day && a["popup"] == true).map(of).collect()
     }
 
     /// Git's records this device holds, followed: links for the issues

@@ -183,10 +183,12 @@ crate::import: pub fn read_pages(format: Format, mut page: impl FnMut(u32) -> Re
 crate::inbox: impl Workspace
 crate::inbox: impl Workspace :: pub fn alarms(&self, now: i64) -> Value
 crate::inbox: impl Workspace :: pub fn database_rows(&self, team: &str) -> Vec<Value>
+crate::inbox: impl Workspace :: pub fn due_on(&self, day: crate::date::Date, now: i64) -> Vec<(String, Say)>
 crate::inbox: impl Workspace :: pub fn load_personal(&mut self) -> Result<(), String>
 crate::inbox: impl Workspace :: pub fn merge_personal(&mut self) -> Result<(), String>
 crate::inbox: impl Workspace :: pub fn notice(&mut self)
 crate::inbox: impl Workspace :: pub fn sync_git(&mut self, now: i64)
+crate::inbox: impl Workspace :: pub fn to_say(&mut self, now: i64) -> Vec<Say>
 crate::links: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Event
 crate::links: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Event :: Merged
 crate::links: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Event :: Pushed
@@ -610,6 +612,12 @@ crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deseria
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub manual: bool
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub more: serde_json::Map<String, serde_json::Value>
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub on: bool
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub about: String
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub kind: NoteKind
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub place: serde_json::Value
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub text: String
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub title: String
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Scope
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Scope :: Issue(String)
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Scope :: Project(String)
@@ -646,6 +654,8 @@ crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Preview :: pub who: String
 crate::notify: #[derive(Default)] pub struct MemoryFile(pub Option<Vec<u8>>)
 crate::notify: impl Default for Personal
+crate::notify: impl NoteKind
+crate::notify: impl NoteKind :: pub fn word(self) -> &'static str
 crate::notify: impl Personal
 crate::notify: impl Personal :: pub fn auto_sub(&mut self, issue: &str, at: i64)
 crate::notify: impl Personal :: pub fn from_bytes(b: &[u8]) -> Result<Personal, String>
