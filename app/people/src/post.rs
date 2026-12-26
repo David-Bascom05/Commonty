@@ -390,20 +390,47 @@ fn done(sitting: &Sitting, o: &Out, refused: bool) -> Result<(), String> {
 }
 
 fn note_unknown(sitting: &Sitting, o: &Out) -> Result<(), String> {
-    let them = &o.send.item.to;
-    let shows = changing(sitting, |r| {
-        let mut new = false;
-        if let Some(x) = r.mine.out.iter_mut().find(|x| same(x, o)) {
-            new = !std::mem::replace(&mut x.unknown, true);
-        }
-        let before = r.all.of(them).state;
-        r.end_unknown(now());
-        Ok(new || r.all.of(them).state != before)
-    })?;
-    if shows {
+    if changing(sitting, |r| Ok(r.unknown(o, now())))? {
         sitting.device().tell_page(crate::APP);
     }
     Ok(())
+}
+
+// After a device is taken off, the others move the account's key on when they
+// next sync, and the log does not say when: it is read anew for this long
+const MOVES: u64 = 7 * DAY;
+
+// Of the account `to`, what the names log says of keys that count no more: its
+// recovery key and the devices taken off. A device more changes no key
+fn taken_off(st: &Names, to: &Key) -> Option<(String, bool)> {
+    let w = &st.signin.accounts[signin::find(&st.signin, to)?];
+    let all = [&w.root[..], &w.removed.concat()].concat();
+    Some((blake3::hash(&all).to_hex().to_string(), w.removed.is_empty()))
+}
+
+// The key what goes to `to` is sealed to. Asking the users Worker for it tells
+// it that this account writes to that one, so it is kept, and asked for only
+// where there is none, theirs may have changed, or a message was not delivered
+fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
+    let device = sitting.device();
+    let names = device.fresh_state()?;
+    let (ways, never) = taken_off(&names, to).ok_or("that account has no ways in")?;
+    let who = hex::encode(to);
+    let had = crate::reading(sitting)?.all.keys.get(&who).cloned();
+    let same = had.as_ref().filter(|h| h.ways == ways);
+    if let Some(h) = same.filter(|h| h.sure) {
+        return commonty_accounts::users::hex32(&h.key);
+    }
+    let (gen, key) = device.users()?.verified_mail_key(&names, to)?;
+    let t = now();
+    let since = same.map_or(t, |h| h.since);
+    let sure = t >= since.saturating_add(MOVES) || (had.is_none() && never) || same.is_some_and(|h| gen > h.gen);
+    let new = crate::kept::Theirs { key: hex::encode(key), gen, ways, since, at: had.map_or(t, |h| t.max(h.at + 1)), sure };
+    changing(sitting, |r| {
+        r.mine.keys.insert(who, new);
+        Ok(())
+    })?;
+    Ok(key)
 }
 
 // what an item is written with
@@ -436,8 +463,7 @@ fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
             },
             _ => vec![],
         };
-        let users = device.users()?;
-        let (_, key) = users.verified_mail_key(&device.fresh_state()?, &to)?;
+        let key = their_key(sitting, &to)?;
         let signer = device.with_client(|c| Ok(c.device_key()))?;
         o.sealed = Some(STANDARD.encode(o.send.item.seal_with(&text, &key, &signer.public(), &|m| signer.sign(m))?));
     }

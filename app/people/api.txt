@@ -50,9 +50,17 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub stru
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub send: Send
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub stamp: Option<String>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub text: Option<String>
-crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub unknown: bool
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub unknown_since: Option<u64>
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub at: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub gen: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub key: String
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub since: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub sure: bool
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub ways: String
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub joins: BTreeMap<String, u64>
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub keys: BTreeMap<String, Theirs>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub links: Vec<Link>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub out: Vec<Out>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub people: BTreeMap<String, Record>
@@ -66,7 +74,7 @@ crate::kept: impl Kept :: pub fn of(&self, account: &Key) -> Record
 crate::kept: impl Kept :: pub fn person(&mut self, k: &str, r: &Record)
 crate::kept: impl Out
 crate::kept: impl Read
-crate::kept: impl Read :: pub fn end_unknown(&mut self, now: u64)
+crate::kept: impl Read :: pub fn unknown(&mut self, o: &Out, now: u64) -> bool
 crate::kept: pub const FOLDER: &str
 crate::kept: pub fn read(device: &Device) -> Result<Read, String>
 crate::kept: pub fn write(device: &Device, mine: &mut Kept, now: u64) -> Result<(), String>

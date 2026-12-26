@@ -144,7 +144,6 @@ pub(crate) fn changing<T>(sitting: &Sitting, change: impl FnOnce(&mut Read) -> R
         (r.mine.settings, r.all.settings) = (Some(new), Some(new));
     }
     let out = change(&mut r)?;
-    r.end_unknown(now());
     kept::write(device, &mut r.mine, now())?;
     Ok(out)
 }
@@ -167,7 +166,7 @@ impl Read {
         passes(self.all.people.values(), &self.settings().secret, now())?;
         self.mine.people.insert(k, c.record);
         if let Some(send) = c.send {
-            self.mine.out.push(Out { send, link, stamp: None, text: None, sealed: None, unknown: false });
+            self.mine.out.push(Out { send, link, stamp: None, text: None, sealed: None, unknown_since: None });
         }
         Ok(())
     }
@@ -212,7 +211,7 @@ impl PeopleExt for Device {
         let list = || {
             let r = reading(&sitting)?;
             let used_up = sitting.memory(|h: &mut Held| h.post.used_up) == Some(Some(month_of(t)));
-            let mut v = shown(self, &me, &r.all, &st, r.mine.out.iter().filter(|o| !o.unknown).count(), used_up);
+            let mut v = shown(self, &me, &r.all, &st, r.mine.out.iter().filter(|o| o.unknown_since.is_none()).count(), used_up);
             // names and pictures that cannot be read hide no friend
             let faces = faces::faces(&sitting).unwrap_or_else(|e| {
                 eprintln!("people: {e}");
