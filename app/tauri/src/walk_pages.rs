@@ -140,6 +140,11 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let name = file_path(action["page"].as_str().unwrap_or_default(), action["name"].as_str().unwrap_or_default())?;
             return Ok(json!({ "name": name, "size": action["base64"].as_str().unwrap_or_default().len() / 4 * 3 }));
         }
+        // (the system's dialog is not opened: this one is chosen)
+        "file_add" => {
+            let name = file_path(action["page"].as_str().unwrap_or_default(), "plan.pdf")?;
+            return Ok(json!({ "files": [{ "name": name, "size": 3 }] }));
+        }
         // (one point of colour, whatever the picture)
         "file_show" => return Ok(json!({ "mime": "image/png", "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" })),
         // no website is asked in the walk

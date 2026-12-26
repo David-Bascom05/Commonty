@@ -3,7 +3,10 @@
 // names of columns and kept with their ids, so a new name breaks none
 "use strict";
 
-export const KINDS = [["text", "Text", "menu"], ["number", "Number", "all"], ["select", "Select", "label"], ["date", "Date", "clock"], ["checkbox", "Checkbox", "ok"],
+import { kindOf, toneOf } from "./grid.js";
+
+export const KINDS = [["text", "Text", "menu"], ["number", "Number", "all"], ["select", "Select", "label"], ["choices", "Several choices", "label"], ["date", "Date", "clock"], ["checkbox", "Checkbox", "ok"],
+  ["people", "Person", "person"], ["files", "Files", "file"], ["url", "Web address", "globe"],
   ["formula", "Formula", "code"], ["relation", "Link to another table", "link"], ["rollup", "Sum of linked rows", "team"]];
 const WAYS = [["count", "How many"], ["sum", "Sum"], ["min", "Smallest"], ["max", "Largest"], ["list", "List them"]];
 
@@ -25,8 +28,12 @@ export const columnId = (now = Date.now(), more = crypto.randomUUID().slice(0, 4
 
 export const optionsOf = (text) => [...new Set(text.split(/[\n,]/).map((o) => o.trim()).filter(Boolean))];
 
+const LATER = ["choices", "people", "files", "url"];
+// a new column of a kind
+export const startOf = (kind) => (LATER.includes(kind) ? { type: "text", as: kind } : { type: kind });
+
 // ask: the `pages` command; tables(): [{ id, title }] there are; edit(page, edits)
-export function fields({ ask, fail, el, menu, popover, edit, tables, toast }) {
+export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toast }) {
   // the panel of a new column (`col` without an id) or of one that is there
   async function panel(anchor, page, col, columns, done) {
     const name = el("c-field", { label: "Name", value: col.name ?? "", maxlength: 80 });
@@ -35,10 +42,14 @@ export function fields({ ask, fail, el, menu, popover, edit, tables, toast }) {
     const more = [], links = columns.filter((c) => c.type === "relation");
     // what each kind keeps besides its name, as it stands in the panel
     let read = () => ({});
-    if (col.type === "select") {
+    if (["select", "choices"].includes(kindOf(col))) {
       const list = el("c-field", { label: "Options, one on each line", lines: 5, value: (col.options ?? []).join("\n") });
       more.push(list);
-      read = () => ({ options: optionsOf(list.value) });
+      // (a colour goes with its option)
+      read = () => {
+        const options = optionsOf(list.value), colours = Object.entries(col.colours ?? {}).filter(([o]) => options.includes(o));
+        return { options, ...(col.colours ? { colours: Object.fromEntries(colours) } : {}) };
+      };
     }
     if (col.type === "formula") {
       const others = columns.filter((c) => c.id !== col.id);
@@ -82,7 +93,7 @@ export function fields({ ask, fail, el, menu, popover, edit, tables, toast }) {
       wrong.hidden = true;
       try {
         const { id, ...was } = col;
-        const def = { ...was, ...read(), name: name.value.trim() || KINDS.find(([k]) => k === col.type)[1] };
+        const def = { ...was, ...read(), name: name.value.trim() || KINDS.find(([k]) => k === kindOf(col))[1] };
         await ask({ do: "db_edit", page, edits: [{ do: id ? "set_column" : "add_column", column: id ?? columnId(), def }] });
       } catch (e) { wrong.failure = e; wrong.hidden = false; return; }
       p.close();
@@ -94,15 +105,29 @@ export function fields({ ask, fail, el, menu, popover, edit, tables, toast }) {
     name.input.focus();
     name.input.select();
   }
+  // an option is chosen, then its colour
+  async function colours(anchor, page, col, done) {
+    const list = await picker();
+    list(anchor(), { label: `Colours of ${col.name}`, items: (col.options ?? []).map((o) => ({ value: o, label: o, mark: () => el("span", { className: `dbdot bg-${toneOf(col, o)}` }) })), none: "No options yet", onpick: async (o) => {
+      const p = await popover(anchor(), { label: o, className: "pages-pop", body: el("c-tones", { label: o, kind: "behind", value: col.colours?.[o] ?? "", onchange: async (e) => {
+        p.close();
+        const { id, ...def } = col, { [o]: was, ...rest } = col.colours ?? {};
+        try { await edit(page, [{ do: "set_column", column: id, def: { ...def, colours: e.detail ? { ...rest, [o]: e.detail } : rest } }]); } catch { return; } // `edit` said why
+        done();
+      } }) });
+    } });
+  }
   return {
     panel,
     // `anchor()`: the button now, for the table is drawn again meanwhile
-    add: (anchor, page, columns, done) => menu(anchor(), KINDS.map(([type, label, icon]) => ({ label, icon, onpick: () => panel(anchor, page, { type, name: "" }, columns, done) })), { label: "New column" }),
-    // sorted: null, "up" or "down"
-    change: (anchor, page, col, columns, { sorted, sort, done }) => menu(anchor(), [
-      ...(col.id === "name" ? [] : [{ label: ["select", "formula", "relation", "rollup"].includes(col.type) ? "Change" : "Rename", icon: "pen", onpick: () => panel(anchor, page, col, columns, done) }, "-"]),
+    add: (anchor, page, columns, done) => menu(anchor(), KINDS.map(([type, label, icon]) => ({ label, icon, onpick: () => panel(anchor, page, { ...startOf(type), name: "" }, columns, done) })), { label: "New column" }),
+    // sorted: null, "up" or "down"; more: what else can be done with it in this view
+    change: (anchor, page, col, columns, { sorted, sort, done, more = [] }) => menu(anchor(), [
+      ...(col.id === "name" || col.unknown ? [] : [{ label: ["select", "choices", "formula", "relation", "rollup"].includes(kindOf(col)) ? "Change" : "Rename", icon: "pen", onpick: () => panel(anchor, page, col, columns, done) },
+        ...(["select", "choices"].includes(kindOf(col)) ? [{ label: "Colours", icon: "tone", onpick: () => colours(anchor, page, col, done) }] : []), "-"]),
       { label: "Sort up", hint: "A to Z", checked: sorted === "up", onpick: () => sort(sorted === "up" ? null : "up") },
       { label: "Sort down", hint: "Z to A", checked: sorted === "down", onpick: () => sort(sorted === "down" ? null : "down") },
+      ...(more.length ? ["-", ...more] : []),
       ...(col.id === "name" ? [] : ["-", { label: "Delete", icon: "trash", danger: true, onpick: async () => {
         try { await edit(page, [{ do: "remove_column", column: col.id }]); } catch { return; } // `edit` said why
         done();

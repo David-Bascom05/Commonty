@@ -2,9 +2,25 @@
 // from a spreadsheet or another table make of it
 "use strict";
 
-// a value's colour: that of its place among its column's options
+// what a column is. The later kinds are text to a version without them (`as`); one
+// that is not known here is only read
+export const kindOf = (col) => (col.unknown ? "unknown" : col.type === "text" && col.as ? col.as : col.type);
+// where a cell with a web address leads, or null: a site's bare name does too
+export function addressIn(text) {
+  const t = String(text ?? "").trim(), to = /^https?:\/\//i.test(t) ? t : /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}([/?#:]\S*)?$/i.test(t) ? `https://${t}` : "";
+  try { return to && !/\s/.test(to) ? new URL(to).href : null; } catch { return null; }
+}
+// what stands behind the words of a cell, in the cell
+export function joined(d) {
+  for (const r of d.rows) Object.assign(r.cells, r.with);
+  return d;
+}
+// the names in a cell of people or files: words where they stand for nothing
+export const namesOf = (v) => (Array.isArray(v) ? v.map((x) => x?.name ?? String(x)) : v == null || v === "" ? [] : [String(v)]);
+
+// a value's colour: the one chosen for it, or that of its place among its column's options
 const TONES = ["grey", "blue", "green", "yellow", "red", "purple", "orange", "pink", "brown"];
-export const toneOf = (options, value) => TONES[Math.max(0, (options ?? []).indexOf(value)) % TONES.length];
+export const toneOf = (col, value) => (col.colours && Object.hasOwn(col.colours, value) && TONES.includes(col.colours[value]) ? col.colours[value] : TONES[Math.max(0, (col.options ?? []).indexOf(value)) % TONES.length]);
 
 // The cell a key leads to from row r, column c of so many of both: [row, column],
 // or null where the key is the field's own. `at`: where the cursor is in its text
@@ -17,7 +33,7 @@ const pad = (n) => String(n).padStart(2, "0");
 // words as a column's value; undefined where they are none
 export function valueOf(col, words, linked = []) {
   const w = words.trim();
-  if (["formula", "rollup"].includes(col.type)) return undefined;
+  if (["formula", "rollup", "unknown"].includes(kindOf(col))) return undefined;
   if (!w) return null;
   if (col.type === "number") { const n = Number(w.replace(/[\s,$€£%]/g, "")); return Number.isFinite(n) ? n : undefined; }
   if (col.type === "checkbox") return /^(true|yes|x|✓|1|on)$/i.test(w) ? true : /^(false|no|0|off)$/i.test(w) ? false : undefined;
@@ -26,6 +42,7 @@ export function valueOf(col, words, linked = []) {
     return Number.isNaN(d.getTime()) ? undefined : { date: Date.parse(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T00:00:00Z`) };
   }
   if (col.type === "relation") { const ids = w.split(/,\s*/).map((n) => linked.find((o) => o.name === n)?.id).filter(Boolean); return ids.length ? ids : undefined; }
+  if (kindOf(col) === "choices") return [...new Set(w.split(",").map((o) => o.trim().slice(0, 80).trim()).filter(Boolean))];
   if (col.type === "select") return w.replace(/,/g, " ").slice(0, 80);
   return w;
 }
@@ -45,9 +62,9 @@ export function filling({ rows, columns, options = {} }, r, c, words, newId) {
       if (value === undefined) { if (w.trim()) left++; return; }
       const was = there?.cells[col.id] ?? null;
       if (value === null && was === null) return;
-      if (col.type === "select" && value !== null) {
+      if (["select", "choices"].includes(kindOf(col)) && value !== null) {
         const now = defs.get(col.id) ?? [...(col.options ?? [])];
-        if (!now.includes(value)) now.push(value);
+        for (const o of [value].flat()) if (!now.includes(o)) now.push(o);
         defs.set(col.id, now);
       }
       edits.push({ do: "set_cell", row: id, prop: col.id, value });

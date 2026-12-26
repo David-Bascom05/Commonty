@@ -2,6 +2,8 @@
 // One is { prop, how, value }; one still without its value holds nothing back
 "use strict";
 
+import { kindOf } from "./grid.js";
+
 const EMPTY = [["empty", "is empty"], ["filled", "is not empty"]];
 const HOWS = {
   text: [["has", "contains"], ["is", "is"], ["not", "is not"], ...EMPTY],
@@ -14,6 +16,7 @@ const HOWS = {
   formula: [["has", "contains"], ["above", "is more than"], ["below", "is less than"], ...EMPTY],
 };
 HOWS.rollup = HOWS.formula;
+HOWS.choices = HOWS.relation;
 export const howsOf = (type) => HOWS[type] ?? HOWS.text;
 export const asks = (how) => !["empty", "filled", "on", "off"].includes(how);
 
@@ -34,9 +37,9 @@ export const inForce = (filters, columns) => filters.filter((f) => columns.some(
 export function given(filters, columns) {
   const out = [];
   for (const f of inForce(filters, columns)) {
-    const { type } = columns.find((c) => c.id === f.prop);
-    if (type === "formula" || type === "rollup" || out.some((x) => x.prop === f.prop)) continue;
-    if (f.how === "is") out.push({ prop: f.prop, value: type === "relation" ? [f.value] : f.value });
+    const type = kindOf(columns.find((c) => c.id === f.prop));
+    if (["formula", "rollup", "unknown"].includes(type) || out.some((x) => x.prop === f.prop)) continue;
+    if (f.how === "is") out.push({ prop: f.prop, value: ["relation", "choices"].includes(type) ? [f.value] : f.value });
     if (f.how === "on") out.push({ prop: f.prop, value: true });
   }
   return out;
@@ -45,19 +48,19 @@ export function given(filters, columns) {
 // the panel's inside. columns(), options(): the table's now; done(): they changed
 export function filterBody(filters, { el, columns, options, done }) {
   const box = el("div", { className: "dbfilters" });
-  const start = (c) => ({ prop: c.id, how: howsOf(c.type)[0][0], value: null });
+  const start = (c) => ({ prop: c.id, how: howsOf(kindOf(c))[0][0], value: null });
   const row = (f, i) => {
     const col = columns().find((c) => c.id === f.prop) ?? columns()[0];
     const pick = (label, list, value, put) => { const s = el("c-select", { label, bare: true, size: "small", options: list.map(([v, t]) => ({ value: v, label: t })), value }); s.addEventListener("change", () => { put(s.value); done(); }); return s; };
     const set = (value) => { f.value = value; };
-    const list = col.type === "select" ? (col.options ?? []).map((o) => [o, o]) : col.type === "relation" ? (options()[col.id] ?? []).map((o) => [o.id, o.name || "Untitled"]) : null;
+    const list = ["select", "choices"].includes(kindOf(col)) ? (col.options ?? []).map((o) => [o, o]) : col.type === "relation" ? (options()[col.id] ?? []).map((o) => [o.id, o.name || "Untitled"]) : null;
     const kind = col.type === "date" ? "date" : col.type === "number" || f.how === "above" || f.how === "below" ? "number" : "text";
     const value = !asks(f.how) ? null
       : list ? pick("Value", [["", ""], ...list], f.value ?? "", (v) => set(v || null))
         : el("c-field", { label: "Value", bare: true, type: kind, value: textOf(f.value), maxlength: 200, oninput: (e) => { set(valueOf(col.type, f.how, e.currentTarget.value)); done(); } });
     return el("div", { className: "dbfilter", role: "group", ariaLabel: `Filter ${i + 1}` },
       pick("Column", columns().map((c) => [c.id, c.name]), col.id, (id) => { filters[i] = start(columns().find((c) => c.id === id)); draw(i); }),
-      pick("Condition", howsOf(col.type), f.how, (how) => {
+      pick("Condition", howsOf(kindOf(col)), f.how, (how) => {
         // the value stays where the field beside it is the same
         if (!asks(how) || valueOf(col.type, how, textOf(f.value)) === null) f.value = null;
         f.how = how;

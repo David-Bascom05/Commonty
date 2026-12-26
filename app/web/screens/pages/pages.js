@@ -21,8 +21,9 @@ import { sender, unsaved } from "./edits.js";
 import { exportPage } from "./export.js";
 import { filterBody, given, inForce } from "./filter.js";
 import { columnId, fields } from "./fields.js";
-import { files, isOwn } from "./files.js";
-import { filling, goes, toneOf } from "./grid.js";
+import { files, isOwn, ownName } from "./files.js";
+import { addressIn, filling, goes, joined, kindOf, namesOf, toneOf } from "./grid.js";
+import { hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, wideOf } from "./layout.js";
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
@@ -168,7 +169,7 @@ function drawTaken(v, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "", data.own ? signOf.image(data) : null);
   Object.assign(mirror, { title: now, icon: data.icon, own: data.own, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, b.shown, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.own, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
@@ -182,7 +183,7 @@ function drawTaken(v, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = ed.rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined, preview: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined, preview: undefined, shown: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => ed.paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
@@ -271,16 +272,18 @@ const cells = { open: null, made: 0, under: 0, saved: null, refused: false };
 const saveCell = () => cells.open?.();
 
 // a select's value, in the colour of its place among the options
-const tag = (col, v) => el("span", { className: `dbtag bg-${toneOf(col.options, v)}`, text: v });
+const tag = (col, v) => el("span", { className: `dbtag bg-${toneOf(col, v)}`, text: v });
+const plainTag = (text) => el("span", { className: "dbtag bg-grey", text });
 const linkedTo = (state, col, v) => (v ?? []).map((id) => (state.options?.[col.id] ?? []).find((o) => o.id === id)).filter(Boolean).map((o) => o.name || "Untitled");
 // a cell as it is seen where it is not written in; null where it has nothing
 function cellSeen(col, v, state) {
   if (v == null || v === "") return null;
   if (col.type === "select") return tag(col, v);
+  if (kindOf(col) === "choices") return v.length ? el("span", { className: "dbtags" }, ...v.map((o) => tag(col, o))) : null;
   if (col.type === "relation") return linkedTo(state, col, v).join(", ") || null;
   if (col.type === "checkbox") return v ? `✓ ${col.name}` : null;
   if (v.date != null) return new Date(v.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-  return Array.isArray(v) ? v.join(", ") || null : String(v);
+  return namesOf(v).join(", ") || null;
 }
 
 // a select's new option
@@ -291,10 +294,10 @@ async function addOption(page, col, o) {
 }
 
 // a cell whose value is picked from a list. `seen(value)`: what stands in it
-function pickCell(col, row, seen, { items, many = false, take, onnew }) {
+function pickCell(col, row, seen, { items, many = false, chosen = (v) => v ?? (many ? [] : ""), take, onnew, none }) {
   const b = el("button", { type: "button", className: "dbpick", ariaLabel: col.name, ariaHasPopup: "dialog", dataset: { cell: `${row.id} ${col.id}` }, onclick: async () => { // a cell of a table, which the kit has not
     const { picker: list } = await import("../../kit/picker.js");
-    list(b, { label: col.name, items: items(), value: many ? row.cells[col.id] ?? [] : row.cells[col.id] ?? "", many, onnew, onpick: take,
+    list(b, { label: col.name, items: items(), value: chosen(row.cells[col.id]), many, onnew, none, onpick: take,
       // (the table may be drawn anew under the list)
       find: () => (b.isConnected ? b : document.querySelector(`[data-cell="${CSS.escape(`${row.id} ${col.id}`)}"]`)) });
   } });
@@ -317,10 +320,29 @@ function cellInput(page, col, row, state) {
     cells.saved = Promise.all([cells.saved, kept]);
     return kept;
   };
+  // one of a later version is read, and never written
+  if (col.unknown) return el("span", { className: "dbval" }, cellSeen(col, cell, state));
+  const kind = kindOf(col);
+  if (kind === "files") return filesCell(page, col, row, save, (f) => { put = f; });
+  if (kind === "people") {
+    const known = () => people.now() ?? [];
+    // (words an older version left stand for who is called so)
+    const now = () => { const v = row.cells[col.id]; return Array.isArray(v) ? v : namesOf(v).flatMap((t) => t.split(/,\s*/)).map((t) => known().find((p) => p.name === t)).filter(Boolean).map((p) => ({ id: p.key, name: p.name })); };
+    const b = pickCell(col, row, (v) => namesOf(v).map(plainTag), { many: true, chosen: () => now().map((p) => p.id), none: "Nobody is in an organisation or a family with you yet",
+      items: () => people.load(spacesOf()).then((l) => l.map((p) => ({ value: p.key, label: p.name, icon: "person", hint: p.me ? "You" : "" }))),
+      take: (id, on) => {
+        const who = known().find((p) => p.key === id), v = [...now().filter((p) => p.id !== id), ...(on && who ? [{ id, name: who.name }] : [])];
+        save(v, namesOf(v).join(", "));
+        b.draw(v);
+        b.dispatchEvent(new Event("change", { bubbles: true }));
+      } });
+    put = (v) => b.draw(v);
+    return b;
+  }
   if (col.type === "rollup") return el("span", { className: "dbval", text: Array.isArray(cell) ? cell.join(", ") : cell == null ? "" : String(cell) });
   if (col.type === "relation") {
     // the other database's rows, any number of them chosen
-    const b = pickCell(col, row, (v) => linkedTo(state, col, v).map((n) => el("span", { className: "dbtag bg-grey", text: n })), { many: true,
+    const b = pickCell(col, row, (v) => linkedTo(state, col, v).map(plainTag), { many: true,
       items: () => (state.options?.[col.id] ?? []).map((o) => ({ value: o.id, label: o.name || "Untitled" })),
       take: (id, on) => {
         const v = [...(row.cells[col.id] ?? []).filter((x) => x !== id), ...(on ? [id] : [])];
@@ -337,38 +359,61 @@ function cellInput(page, col, row, state) {
     put = (v) => { c.checked = Boolean(v); };
     return c;
   }
-  if (col.type === "select") {
-    const take = (v) => {
-      save(v || null, v);
+  if (kind === "select" || kind === "choices") {
+    const many = kind === "choices";
+    const take = (o, on = true) => {
+      const v = many ? [...(row.cells[col.id] ?? []).filter((x) => x !== o), ...(on ? [o] : [])] : o;
+      save(v || null, many ? v.join(", ") : v);
       b.draw(v);
       b.dispatchEvent(new Event("change", { bubbles: true }));
     };
-    const b = pickCell(col, row, (v) => (v ? [tag(col, v)] : []), { take,
-      items: () => [...(row.cells[col.id] ? [{ value: "", label: "Nothing", icon: "x" }] : []), ...(col.options ?? []).map((o) => ({ value: o, label: o, mark: () => el("span", { className: `dbdot bg-${toneOf(col.options, o)}` }) }))],
+    const b = pickCell(col, row, (v) => (v ? [v].flat().map((o) => tag(col, o)) : []), { many, take,
+      items: () => [...(!many && row.cells[col.id] ? [{ value: "", label: "Nothing", icon: "x" }] : []), ...(col.options ?? []).map((o) => ({ value: o, label: o, mark: () => el("span", { className: `dbdot bg-${toneOf(col, o)}` }) }))],
       onnew: async (text) => {
-        const o = text.replace(/,/g, " ").slice(0, 80);
+        const o = text.replace(/,/g, " ").trim().slice(0, 80).trim();
+        if (!o) return;
         try { await addOption(page, col, o); } catch { return; } // `dbEdit` said why
         take(o);
       } });
     put = (v) => b.draw(v);
     return b;
   }
-  const kind = col.type === "number" ? "number" : col.type === "date" ? "date" : "text";
+  const form = col.type === "number" ? "number" : col.type === "date" ? "date" : "text";
   let had;
   const take = () => {
     if (cells.open === take) cells.open = null;
     const v = i.value;
     if (v === had) return true;
     had = v;
-    return save(v === "" ? null : kind === "number" ? Number(v) : kind === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
+    return save(v === "" ? null : form === "number" ? Number(v) : form === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
   };
-  const i = el("input", { type: kind, ariaLabel: col.name, oninput: () => { cells.open = take; bare(); }, onchange: take });
+  const i = el("input", { type: form, ariaLabel: col.name, oninput: () => { cells.open = take; bare(); }, onchange: take });
   // WebKit writes today into a date field that has none
-  const bare = () => i.classList.toggle("nodate", kind === "date" && !i.value);
+  const bare = () => { i.classList.toggle("nodate", form === "date" && !i.value); if (to) to.hidden = !addressIn(i.value); };
+  const to = kind === "url" ? el("c-iconbutton", { icon: "globe", size: "small", label: "Open the address", onclick: () => ask({ do: "open_link", url: addressIn(i.value) }).catch(fail) }) : null;
   // (not over what has been typed since)
-  put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = kind === "date" ? dayOf(v) : (v ?? ""); had = i.value; bare(); };
+  put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = form === "date" ? dayOf(v) : (v ?? ""); had = i.value; bare(); };
   put(cell);
-  return i;
+  return to ? el("div", { className: "dburl" }, i, to) : i;
+}
+
+// a cell of files: they are the table's own, as a page's are the page's
+function filesCell(page, col, row, save, putBy) {
+  const now = () => (Array.isArray(row.cells[col.id]) ? row.cells[col.id] : []);
+  const keep = (v) => { save(v, namesOf(v).join(", ")); b.draw(v); b.dispatchEvent(new Event("change", { bubbles: true })); };
+  const add = async () => {
+    let r;
+    try { r = await ask({ do: "file_add", page }); } catch (e) { fail(e); return; }
+    if (r.files.length) keep([...now(), ...r.files.map((f) => ({ id: f.name, name: ownName(f.name) }))]);
+    if (r.failed) fail(r.failed);
+  };
+  const b = el("button", { type: "button", className: "dbpick", ariaLabel: col.name, ariaHasPopup: "menu", dataset: { cell: `${row.id} ${col.id}` }, onclick: () => openMenu(b, [ // a cell of a table, which the kit has not
+    ...now().map((f) => ({ label: `Open ${f.name}`, icon: "file", onpick: () => go("file", { name: f.id, page }) })), { label: "File from this device", icon: "upload", onpick: add },
+    ...(now().length ? ["-", ...now().map((f) => ({ label: `Take out ${f.name}`, icon: "x", onpick: () => keep(now().filter((x) => x.id !== f.id)) }))] : [])], { label: col.name }) });
+  b.draw = (v) => b.replaceChildren(...namesOf(v).map(plainTag));
+  b.draw(row.cells[col.id]);
+  putBy((v) => b.draw(v));
+  return b;
 }
 
 // ---- a table's views: its tabs ----
@@ -398,7 +443,7 @@ function lookAt(page, view) {
 
 function viewTabs({ page, state, keep, draw }) {
   const box = el("div", { className: "dbmodes", role: "group", ariaLabel: "Views" });
-  const go = (id) => { state.view = id; state.made = []; lookAt(page, id); draw(); };
+  const go = (id) => { state.view = id; state.made = []; state.look(id); draw(); };
   const made = async (edits, id) => { try { await dbEdit(page, edits); } catch { return; } go(id); }; // `dbEdit` said why
   const last = () => Math.max(0, ...state.views.map((v) => v.at ?? 0)) + 1;
   const add = (type) => { const view = newId(); made([...needed(type, state.columns), { do: "set_view", view, set: { type, at: last() } }], view); };
@@ -420,12 +465,18 @@ function viewTabs({ page, state, keep, draw }) {
       toast(`${nameOf(v)} is deleted`, "", () => made([{ do: "set_view", view: v.id, set: { gone: null } }], v.id));
     }, () => null); // `dbEdit` said why
   };
+  const shownColumns = async (v, tab) => {
+    const { picker: list } = await import("../../kit/picker.js"), all = ordered(state.columns, v).filter((c) => c.id !== "name");
+    list(tab, { label: "Columns shown", many: true, value: all.filter((c) => !hidden(c, v)).map((c) => c.id), items: all.map((c) => ({ value: c.id, label: c.name })), none: "No column besides the name",
+      find: () => box.querySelector("[aria-pressed=true]"), onpick: (id, on) => keep({ [`hide/${id}`]: on ? null : true }, v.id) });
+  };
   const items = (v, i, tab) => {
     const { id, ...rest } = v, form = formOf(v, state.columns), need = NEEDS[form]?.[0], by = form === "board" ? "group" : "date", cols = need ? state.columns.filter((c) => c.type === need) : [];
     const on = form === "board" ? state.group : (cols.find((c) => c.id === v.date) ?? cols[0])?.id;
     return [
       { label: "Rename", icon: "pen", onpick: () => rename(v, tab) },
-      { label: "Duplicate", icon: "copy", onpick: () => { const view = newId(); made([{ do: "set_view", view, set: { ...known(rest), name: `${nameOf(v)} 2`, at: last() } }], view); } },
+      { label: "Columns shown", icon: "read", onpick: () => shownColumns(v, tab) },
+      { label: "Duplicate", icon: "copy", onpick: () => { const view = newId(); made([{ do: "set_view", view, set: { ...known(rest), ...partsOf(rest), name: `${nameOf(v)} 2`, at: last() } }], view); } },
       ...(i > 0 ? [{ label: "Move left", onpick: () => move(i, -1) }] : []), ...(i < state.views.length - 1 ? [{ label: "Move right", onpick: () => move(i, 1) }] : []),
       ...(state.views.length > 1 ? [{ label: "Delete", icon: "trash", danger: true, onpick: () => drop(v) }] : []),
       "-", { heading: "Shown as" }, ...FORMS.map(([type, label]) => ({ label, checked: v.type === type, onpick: () => made([...needed(type, state.columns), { do: "set_view", view: v.id, set: { type } }], v.id) })),
@@ -450,14 +501,15 @@ const known = ({ type, sort, filter, group, date }) => Object.fromEntries(Object
 // the table of a page that is one, with its bar. `inside`: it stands in another
 // page, which stays the one looked at, and shows its first rows
 const INSIDE_MOST = 100;
-function databaseBox(page, inside = false) {
+// `at`: the tab it is looked at in, and where that is kept
+function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (view) => lookAt(page, view) }) {
   // made: rows made since what is shown was last chosen: they stay in sight
-  const state = { find: "", filters: [], made: [], columns: [], views: [], view: lookedAt(page), mode: "table" };
+  const state = { find: "", filters: [], made: [], columns: [], laid: [], views: [], view: at.view, look: at.keep, mode: "table" };
   const holder = el("div", { className: "dbwrap" });
   const area = el("div");
   const read = async () => {
     await cells.saved;
-    return ask({ do: "db_read", page, inside, view: state.view, find: state.find, also: state.made });
+    return joined(await ask({ do: "db_read", page, inside, view: state.view, find: state.find, also: state.made }));
   };
   // every redraw comes through here. A cell someone is in stays as it is (WebKit
   // drops what is typed in a field that is replaced, without a word): drawn once it is left
@@ -483,7 +535,7 @@ function databaseBox(page, inside = false) {
     } catch (e) { fail(e); } finally { reading = false; }
   };
   // the cells as they stand: a key goes from one to the next
-  const fields = () => [...area.querySelectorAll(".dbtable tbody tr")].map((tr) => [...tr.children].slice(0, state.columns.length).map((td) => td.querySelector("input, .dbpick")));
+  const fields = () => [...area.querySelectorAll(".dbtable tbody tr")].map((tr) => [...tr.children].slice(0, state.laid.length).map((td) => td.querySelector("input, .dbpick")));
   const placeOf = (x) => { const all = fields(); for (const [r, row] of all.entries()) { const c = row.indexOf(x); if (c >= 0) return { all, r, c }; } return null; };
   area.addEventListener("keydown", (e) => {
     const x = e.target;
@@ -494,8 +546,8 @@ function databaseBox(page, inside = false) {
     if (!at) return;
     const cursor = held ? {} : text ? { start: x.selectionStart === 0 && x.selectionEnd === 0, end: x.selectionStart === x.value.length } : { start: true, end: true };
     // over what cannot be written in
-    let to = goes(e.key, at.r, at.c, at.all.length, state.columns.length, cursor);
-    while (to && !at.all[to[0]][to[1]]) to = goes(e.key, ...to, at.all.length, state.columns.length, { start: true, end: true });
+    let to = goes(e.key, at.r, at.c, at.all.length, state.laid.length, cursor);
+    while (to && !at.all[to[0]][to[1]]) to = goes(e.key, ...to, at.all.length, state.laid.length, { start: true, end: true });
     if (to) {
       e.preventDefault();
       const next = at.all[to[0]][to[1]];
@@ -512,7 +564,7 @@ function databaseBox(page, inside = false) {
     e.preventDefault();
     if (tooMuch(words)) { fail("That is too much for one table"); return; }
     x.blur();
-    const { edits, back, made, left } = filling({ rows: state.rows, columns: state.columns, options: state.options }, at.r, at.c, words, newId);
+    const { edits, back, made, left } = filling({ rows: state.rows, columns: state.laid, options: state.options }, at.r, at.c, words, newId);
     const send = async (all) => { for (let i = 0; i < all.length; i += AT_ONCE) await dbEdit(page, all.slice(i, i + AT_ONCE)); };
     try { await cells.saved; await send(edits); } catch { draw(); return; } // `dbEdit` said why
     state.made.push(...made);
@@ -570,6 +622,53 @@ function databaseBox(page, inside = false) {
     } });
     return b;
   };
+  // how wide a column is: its edge is drawn, or it is chosen
+  const cellsOf = (id) => { const i = state.laid.findIndex((c) => c.id === id); return [...area.querySelectorAll(".dbtable tr")].map((tr) => tr.children[i]).filter(Boolean); };
+  const widen = (id, w) => {
+    area.querySelector(".dbtable").classList.add("fit");
+    for (const x of cellsOf(id)) { x.classList.add("sized"); x.style.setProperty("--w", `${w}px`); }
+  };
+  const edgeOf = (c) => {
+    const h = el("span", { className: "dbedge", ariaHidden: "true", ondblclick: () => keep({ [`wide/${c.id}`]: null }) });
+    h.addEventListener("pointerdown", (d) => {
+      if (d.button || d.pointerType === "touch") return;
+      d.preventDefault();
+      const was = h.parentElement.getBoundingClientRect().width;
+      let w = null;
+      const move = (m) => { if (w === null && Math.abs(m.clientX - d.clientX) < 3) return; w = Math.round(Math.min(WIDE, Math.max(NARROW, was + m.clientX - d.clientX))); widen(c.id, w); };
+      const end = () => { for (const [type, f] of all) document.removeEventListener(type, f, true); h.classList.remove("on"); };
+      const all = [["pointermove", move], ["pointerup", () => { end(); if (w !== null) keep({ [`wide/${c.id}`]: w }); }], ["pointercancel", () => { end(); draw(); }],
+        ["keydown", (k) => { if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); end(); draw(); } }], ["selectstart", (s) => s.preventDefault()]];
+      h.classList.add("on");
+      for (const [type, f] of all) document.addEventListener(type, f, true);
+    });
+    return h;
+  };
+  const place = (id, to) => { const order = placed(state.columns, now(), id, to); if (order) keep({ order }); };
+  const sums = (anchor, c) => openMenu(anchor(), [...sumsOf(c).map(([how, label]) => ({ label, checked: now().sum?.[c.id] === how, onpick: () => keep({ [`sum/${c.id}`]: how }) })),
+    ...(now().sum?.[c.id] ? ["-", { label: "Nothing", onpick: () => keep({ [`sum/${c.id}`]: null }) }] : [])], { label: `Under ${c.name}` });
+  // what can be done with a column in this view alone
+  const inView = (anchor, c) => {
+    const i = state.laid.findIndex((x) => x.id === c.id), wide = () => Math.round(cellsOf(c.id)[0].getBoundingClientRect().width), by = (n) => keep({ [`wide/${c.id}`]: Math.min(WIDE, Math.max(NARROW, wide() + n)) });
+    return [
+      { label: "Count or sum", icon: "all", onpick: () => sums(anchor, c) },
+      { label: "Width", icon: "crop", onpick: () => openMenu(anchor(), [{ label: "Wider", onpick: () => by(60) }, { label: "Narrower", onpick: () => by(-60) }, ...(wideOf(now(), c.id) ? [{ label: "Usual width", onpick: () => keep({ [`wide/${c.id}`]: null }) }] : [])], { label: `Width of ${c.name}` }) },
+      ...(i > 1 ? [{ label: "Move left", onpick: () => place(c.id, state.laid[i - 1].id) }] : []), ...(i > 0 && i < state.laid.length - 1 ? [{ label: "Move right", onpick: () => place(c.id, state.laid[i + 1].id) }] : []),
+      ...(i > 0 ? [{ label: "Hide in this view", icon: "read", onpick: async () => { await keep({ [`hide/${c.id}`]: true }); toast(`${c.name} is hidden in this view`, "", () => keep({ [`hide/${c.id}`]: null })); } }] : [])];
+  };
+  // a heading is drawn onto another one, and stands there
+  const headOf = (b, c) => {
+    if (c.id !== "name") carry(b, { over: (x, y) => { const th = document.elementFromPoint(x, y)?.closest("th[data-column]"); return th && area.contains(th) && !["", "name", c.id].includes(th.dataset.column) ? th : null; }, drop: (th) => place(c.id, th.dataset.column) });
+    return b;
+  };
+  // under the last row: what each column comes to, where the view says so
+  const footOf = (v, rows) => {
+    const all = state.laid.map((c) => [c, v.sum?.[c.id] ? summed(v.sum[c.id], c, rows) : null]);
+    if (!all.some(([, x]) => x)) return null;
+    return el("tfoot", {}, el("tr", {}, ...all.map(([c, x]) => el("td", sizeOf(v, c), x ? el("button", { type: "button", className: "dbsum", ariaHasPopup: "menu", dataset: { sum: c.id }, onclick: () => sums(() => area.querySelector(`[data-sum="${CSS.escape(c.id)}"]`) ?? area, c) }, // the foot of a table, which the kit has not
+      el("span", { text: x.label }), el("b", { text: x.value === null ? "–" : typeof x.value === "number" ? x.value.toLocaleString() : cellSeen(c, x.value, state) })) : null)), el("td", {})));
+  };
+  const sizeOf = (v, c) => { const w = wideOf(v, c.id); return w ? { className: "sized", style: `--w:${w}px` } : {}; };
   const tabs = viewTabs({ page, state, keep, draw });
   const show = (d) => {
     state.views = d.views;
@@ -584,6 +683,7 @@ function databaseBox(page, inside = false) {
     top.hidden = state.mode === "table" && !state.find;
     state.options = d.options ?? {};
     state.columns = d.columns;
+    const cols = state.laid = d.laid = laid(d.columns, v);
     const on = inForce(state.filters, d.columns).length;
     filter.label = on ? `Filter: ${on}` : "Filter";
     filter.classList.toggle("on", on > 0);
@@ -592,12 +692,12 @@ function databaseBox(page, inside = false) {
     if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
     const sort = v.sort?.[0], sorted = (c) => (sort?.prop !== c.id ? null : sort.descending ? "down" : "up");
     const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] button`) ?? area;
-    const head = el("tr", {}, ...d.columns.map((c) => el("th", { scope: "col", dataset: { column: c.id } },
-      el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
-        onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
-      c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null))),
+    const head = el("tr", {}, ...cols.map((c) => el("th", { scope: "col", dataset: { column: c.id }, ...sizeOf(v, c) },
+      headOf(el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
+        onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, more: state.mode === "table" ? inView(() => heads(c.id), c) : [], sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
+      c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null), c), edgeOf(c))),
     el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
-    const body = d.rows.map((r, i) => el("tr", { dataset: { row: r.id } }, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, gripOf(r, i, d.rows, Boolean(sort)), cellInput(page, c, r, state),
+    const body = d.rows.map((r, i) => el("tr", { dataset: { row: r.id } }, ...cols.map((c) => el("td", sizeOf(v, c), c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, gripOf(r, i, d.rows, Boolean(sort)), cellInput(page, c, r, state),
       el("c-iconbutton", { className: "dbopen", icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: () => dropRow(page, r, draw) }, icon("trash", 14)))));
     const board = state.mode === "board" ? boardView(page, d, state, draw)
@@ -607,11 +707,11 @@ function databaseBox(page, inside = false) {
             : state.mode === "timeline" ? timelineView(page, d, draw) : null;
     tabs();
     area.replaceChildren(
-      board ?? el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
+      board ?? el("div", { className: "dbscroll" }, el("table", { className: `dbtable${cols.some((c) => wideOf(v, c.id)) ? " fit" : ""}` }, el("thead", {}, head), el("tbody", {}, ...body), footOf(v, state.rows))),
       // the next row, where it will stand
       ...(state.mode === "table" && !state.find && !(more > 0) ? [el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: addRow })] : []),
       ...(d.rows.length || (state.mode === "table" && !state.find && !on) ? [] : [el("div", { className: "empty", text: state.find || on ? "No row matches" : "No rows yet" })]),
-      ...(more > 0 ? [el("c-button", { variant: "quiet", size: "small", label: `${more} more`, onclick: () => stepInto(page, beside?.insets.has(page) ? beside.mirror.id : shown) })] : []),
+      ...(more > 0 ? [el("c-button", { variant: "quiet", size: "small", label: `${more} more`, onclick: () => stepInto(page, hasTable(beside, page) ? beside.mirror.id : shown) })] : []),
       ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: () => deletedInTable(page, draw) }, icon("trash", 14), "Deleted")] : []));
   };
   // another choice of rows, shown once the typing pauses
@@ -639,7 +739,7 @@ function databaseBox(page, inside = false) {
       filter,
       top),
     area);
-  return { holder, draw, first: async () => { const d = await read(); show(d); return d; } };
+  return { holder, draw, first: async () => { const d = await read(); show(d); return d; }, view: () => state.view, look: (view) => { state.view = view; state.made = []; draw(); } };
 }
 
 async function dropRow(page, r, redraw) {
@@ -668,7 +768,7 @@ async function openRow(page, r) {
     await saveCell();
     const { id } = await ask({ do: "open_row", page, row: r.id });
     if (!tree.some((n) => n.id === id)) hear(await ask({ do: "open" }));
-    if (beside?.insets.has(page)) stepInto(id, beside.mirror.id, null, !r.cells.name);
+    if (hasTable(beside, page)) stepInto(id, beside.mirror.id, null, !r.cells.name);
     else if (!roomy.matches) stepInto(id, shown, null, !r.cells.name);
     else await openBeside(id, page, r);
   } catch (e) { fail(e); }
@@ -710,10 +810,12 @@ function shutBeside(cursor = true) {
   // (a press on a button does not give it the focus everywhere)
   if (cursor) (document.querySelector(`.pages-screen tr[data-row="${CSS.escape(v.row)}"] .dbopen button`) ?? v.from)?.focus({ preventScroll: true });
 }
+// whether the page on a side of the screen has the table in it
+const hasTable = (v, db) => Boolean(v) && [...v.insets.values()].some((x) => x.db === db);
 // the table `db`, wherever it stands on the screen
 function drawTables(db) {
   if (shown === db) redrawTable?.();
-  for (const v of sheets()) v.insets.get(db)?.draw();
+  for (const v of sheets()) for (const x of v.insets.values()) if (x.db === db) x.draw();
 }
 // its fields; `draw` reads them again, not under someone's hands
 function rowFields({ db, id }) {
@@ -723,7 +825,7 @@ function rowFields({ db, id }) {
   const draw = async () => {
     owed = true;
     await cells.saved;
-    const made = cells.made, d = await ask({ do: "db_read", page: db, row: id, inside: true });
+    const made = cells.made, d = joined(await ask({ do: "db_read", page: db, row: id, inside: true }));
     if (!d.rows.length) return;
     // what is worked out follows all the same
     if (busy()) {
@@ -744,14 +846,14 @@ function rowFields({ db, id }) {
 
 // the list: one line a row, its Name and its other cells beside it
 function listView(page, d, redraw) {
-  const rest = d.columns.filter((c) => c.id !== "name");
+  const rest = d.laid.filter((c) => c.id !== "name");
   return el("div", { className: "dblist" }, ...d.rows.map((r) => el("button", { type: "button", className: "dbrow", onclick: () => openRow(page, r) },
     el("b", { text: r.cells.name || "Untitled" }), el("span", { className: "rest" }, ...rest.map((c) => cellSeen(c, r.cells[c.id], d)).filter(Boolean).map((x) => el("span", {}, x))))));
 }
 
 // a card's first cells that have something in them, each under its column's name
-const firstCells = (d, r, but = "") => d.columns.filter((c) => c.id !== "name" && c.id !== but).map((c) => [c, cellSeen(c, r.cells[c.id], d)]).filter(([, x]) => x).slice(0, 3)
-  .map(([c, x]) => el("span", { className: "gline", title: c.name }, ["select", "checkbox"].includes(c.type) ? null : el("i", { text: c.name }), x));
+const firstCells = (d, r, but = "") => d.laid.filter((c) => c.id !== "name" && c.id !== but).map((c) => [c, cellSeen(c, r.cells[c.id], d)]).filter(([, x]) => x).slice(0, 3)
+  .map(([c, x]) => el("span", { className: "gline", title: c.name }, ["select", "choices", "checkbox"].includes(kindOf(c)) ? null : el("i", { text: c.name }), x));
 
 // the gallery: a card a row, its first few cells on it
 function galleryView(page, d, redraw) {
@@ -864,7 +966,7 @@ function boardView(page, d, state, redraw) {
 }
 
 const columnsOf = fields({ ask, fail, el, menu: openMenu, edit: dbEdit, toast, tables: () => tree.filter((n) => n.kind === "database"),
-  popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)) });
+  popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)), picker: () => import("../../kit/picker.js").then((m) => m.picker) });
 
 const PRIVATE_SECTION = "private";
 const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared with me"]];
@@ -1037,8 +1139,8 @@ const pastShown = () => Boolean(past?.panel.isConnected && past.past());
 // The page with the lines of another time, drawn as the page is: only read, and
 // copied from. `lines`: [{ b, how }]
 async function pastEl(page, lines) {
-  const tables = await Promise.all(lines.map(({ b }) => (b.inline && tree.some((n) => n.id === b.page && n.kind === "database") ? pastTable(b).catch(() => null) : null))); // its line stands there
-  const of = (gone) => ({ id: page, v: view, blocks: lines.filter((x) => (x.how === "gone") === gone).map((x) => (x.b.inline ? { ...x.b, inline: false } : x.b)) });
+  const tables = await Promise.all(lines.map(({ b }) => ((b.inline || b.type === "shown") && tree.some((n) => n.id === b.page && n.kind === "database") ? pastTable(b).catch(() => null) : null))); // its line stands there
+  const of = (gone) => ({ id: page, v: view, blocks: lines.filter((x) => (x.how === "gone") === gone).map((x) => (x.b.inline ? { ...x.b, inline: false } : x.b.type === "shown" ? { ...x.b, type: "text" } : x.b)) });
   const kept = of(false), gone = of(true), at = { true: 0, false: 0 };
   const rows = lines.map(({ b, how }, n) => {
     const on = how === "gone" ? gone : kept, i = at[how === "gone"]++, row = tables[n] ?? view.ed.line(on.blocks[i], on, i);
@@ -1070,6 +1172,7 @@ async function pastEl(page, lines) {
 async function pastTable(b) {
   const { holder, first } = databaseBox(b.page, true), d = await first();
   holder.querySelector(".dbbar").remove();
+  for (const x of holder.querySelectorAll(".dburl c-iconbutton, .dbedge")) x.remove();
   for (const x of holder.querySelectorAll("td .dbpick")) x.replaceWith(el("span", { className: "dbval" }, ...x.childNodes));
   for (const x of holder.querySelectorAll("td input")) {
     const text = x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;
@@ -1323,13 +1426,15 @@ function pathOf(page) {
 
 // each is made once, and goes along when the lines are drawn again
 function insetEl(b, mirror) {
-  const { insets } = mirror.v;
-  const had = insets.get(b.page);
+  // one shown from another page is that line's, and has its own tab
+  const { insets } = mirror.v, other = b.type === "shown", key = other ? b.id : b.page;
+  const nameOfIt = (x) => (other ? tree.find((n) => n.id === x.page)?.title ?? "" : x.title);
+  const had = insets.get(key);
   if (had) { had.says(b, mirror); return had.row; }
-  const { holder, draw, first } = databaseBox(b.page, true);
   let now = b, on = mirror;
+  const box = other ? databaseBox(b.page, true, { view: b.shown || null, keep: (view) => { now.shown = view; sendTo(on.id, { do: "set_prop", block: now.id, key: "shown", value: view }); } }) : databaseBox(b.page, true), { holder, draw, first } = box;
   const go = (to) => { const next = on.blocks[mirror.v.ed.near(on, on.blocks.indexOf(now), to)]; if (next) mirror.v.ed.focusAt(next.id, to < 0 ? "end" : 0); };
-  const title = el("div", { className: "pititle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "The table's title", dataset: { placeholder: "Untitled" }, textContent: b.title,
+  const title = el("div", { className: "pititle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "The table's title", dataset: { placeholder: "Untitled" }, textContent: nameOfIt(b),
     oninput: () => {
       const was = now.title, to = plain(title);
       now.title = to;
@@ -1345,10 +1450,16 @@ function insetEl(b, mirror) {
     } });
   const more = el("c-iconbutton", { icon: "more", size: "small", label: "Table", popup: "menu", onclick: () => openMenu(more, [
     { label: "Open as a page", icon: "full", onpick: () => stepInto(now.page, on.id, now.id) },
-    { label: "Show as a line", icon: "minus", onpick: () => { insets.delete(now.page); setInline(now, on, false); } },
-    { label: "Delete", icon: "trash", danger: true, onpick: () => { insets.delete(now.page); removeLine(now, on); } }]) });
+    ...(other ? [{ label: "Show as a link", icon: "link", onpick: async () => { insets.delete(key); on.v.send({ do: "set_prop", block: now.id, key: "shown", value: null }); await flush(); await takeIn(); } },
+      { label: "Take out of this page", icon: "x", onpick: () => { insets.delete(key); on.v.ed.takeOut(now, on); } }]
+      : [{ label: "Show as a line", icon: "minus", onpick: () => { insets.delete(key); setInline(now, on, false); } },
+        { label: "Delete", icon: "trash", danger: true, onpick: () => { insets.delete(key); removeLine(now, on); } }])]) });
   const row = el("div", { className: "blk pinset", dataset: { id: b.id } }, el("div", { className: "pihead" }, title, more), holder);
-  insets.set(b.page, { row, draw, says: (x, m) => { now = x; on = m; row.className = "blk pinset"; row.dataset.id = x.id; if (plain(title) !== x.title) title.textContent = x.title; } });
+  insets.set(key, { row, draw, db: b.page, says: (x, m) => {
+    now = x; on = m; row.className = "blk pinset"; row.dataset.id = x.id;
+    if (plain(title) !== nameOfIt(x)) title.textContent = nameOfIt(x);
+    if (other && x.shown && x.shown !== box.view()) box.look(x.shown);
+  } });
   first().catch(fail);
   return row;
 }
@@ -1555,7 +1666,8 @@ function rowEl(b, mirror, index) {
       el("c-iconbutton", { icon: "pen", size: "small", label: "Change the button", onclick: () => setButton(b, mirror) }),
       el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
   }
-  if (b.type === "page" && b.inline) return insetEl(b, mirror);
+  if ((b.type === "page" && b.inline) || (b.type === "shown" && tree.some((n) => n.id === b.page))) return insetEl(b, mirror);
+  if (b.type === "shown") return el("div", { className: "blk pline", dataset: { id: b.id } }, el("span", { className: "empty", text: "This table is in Deleted" }), el("c-iconbutton", { className: "dbx", size: "small", icon: "x", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
   if (b.type === "page") {
     return el("div", { className: "blk pline", dataset: { id: b.id } },
       el("button", { type: "button", className: "pinside", onclick: () => stepInto(b.page, mirror.id, b.id), onkeydown: (e) => { // the whole line opens it
@@ -1592,6 +1704,7 @@ const hostOf = (v, aside) => ({
   },
   picked(k, b, mirror) { if (k.type === "file") pickFile(b, mirror); else if (k.type === "photo") pickPhoto(b, mirror); },
   drop(b, mirror) {
+    v.insets.delete(b.id);
     if (b.type !== "page") return false;
     v.insets.delete(b.page);
     removeLine(b, mirror);
@@ -1629,6 +1742,7 @@ const hostOf = (v, aside) => ({
     get person() { return spacesOf().length ? (b) => { v.who = v.ed.putHere(b, "@"); v.ed.ask(); } : undefined; },
     template: (b, mirror) => template(b, mirror).catch(fail),
     preview: (b, mirror) => askPreview(b, mirror).catch(fail),
+    show: (b, mirror) => showTable(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
     address: () => copyAddress(v.mirror.id),
@@ -1650,6 +1764,24 @@ const hostOf = (v, aside) => ({
     return field;
   },
 });
+
+// a table that is somewhere else already, shown in this page too: its rows are the same
+async function showTable(b, mirror) {
+  const { picker: list } = await import("../../kit/picker.js"), row = mirror.v.ed.body.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
+  list(row, { label: "Show an existing table", items: tree.filter((n) => n.kind === "database").map((n) => ({ value: n.id, label: n.title || "Untitled", icon: "all" })), none: "There is no table yet", onpick: (db) => {
+    const own = b.type === "text" && !b.text?.trim(), block = own ? b.id : `new-${crypto.randomUUID()}`, column = mirror.v.ed.columnOf(b, mirror), all = [];
+    const add = (id, after) => {
+      all.push({ do: "add_block", after, new: id, type: "text" });
+      if (b.depth) all.push({ do: "set_prop", block: id, key: "depth", value: b.depth });
+      if (column) all.push({ do: "set_prop", block: id, key: "column", value: column });
+    };
+    if (!own) add(block, b.id);
+    all.push({ do: "link", block, start: 0, end: 0, page: db }, { do: "set_prop", block, key: "shown", value: lookedAt(db) ?? "" });
+    // a line to go on at
+    if (mirror.blocks.at(-1).id === b.id) add(`new-${crypto.randomUUID()}`, block);
+    mirror.v.own.keep(mirror, all);
+  } });
+}
 
 // a page, read for drawing: `copy` says that it is the window's own, as its edits wait
 async function readWhole(page, still) {
