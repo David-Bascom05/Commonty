@@ -2447,6 +2447,13 @@ fn desktop() -> Vec<Step> {
         // nothing on screen left empty
         s("PhotosNoTiles", "__w.world({ photosNoTiles: true }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc || sc.scrollTop > 0) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); const none = on.filter((t) => t.classList.contains('none')); window.__note = `${on.length} tiles on screen, ${none.length} without a picture`; return on.length > 10 && none.length > 10 && on.every((t) => t.querySelector('canvas, img') || (t.classList.contains('none') && getComputedStyle(t).backgroundColor !== 'rgba(0, 0, 0, 0)' && t.querySelector('.icon'))) && none.some((t) => t.querySelector('.ph-dur')); })()"),
         s("PhotosNoTilesDone", "__w.world({ photosNoTiles: false }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-tile.none')"),
+        // search, as one types on the same page: the words found, a suggestion taken, a photo and back
+        s("PhotosSearch", "(() => { const f = document.querySelector('c-header .search input'); f.focus(); __w.type('c-header .search input', 'dec'); })()", "=document.querySelector('.ph-head h1').textContent === '“dec”' && document.querySelector('.ph-count').textContent === '40 photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length >= 20 && [...document.querySelectorAll('.ph-suggest button')].map((b) => b.dataset.search).join() === 'December 2025,Decorating' && document.activeElement === document.querySelector('c-header .search input') && document.activeElement.placeholder === 'Search photos'"),
+        s("PhotosSearchSuggested", "document.querySelector('.ph-suggest button').click()", "=document.querySelector('.ph-head h1').textContent === '“December 2025”' && document.querySelector('c-header .search input').value === 'December 2025' && document.activeElement === document.querySelector('c-header .search input') && !document.querySelector('.ph-suggest button')"),
+        s("PhotosSearchPhoto", "document.querySelector('.ph-tile').click()", "=document.querySelector('.ph-viewer .ph-pic img')?.naturalWidth > 0"),
+        s("PhotosSearchBack", "document.querySelector('.ph-bar button').click()", "=document.querySelector('.ph-head h1')?.textContent === '“December 2025”' && document.querySelector('c-header .search input').value === 'December 2025' && document.querySelectorAll('.ph-tile').length >= 20"),
+        s("PhotosSearchNone", "__w.type('c-header .search input', 'zebra')", "=document.querySelector('.ph-sizer .empty')?.textContent === 'Nothing found' && !document.querySelector('.ph-tile')"),
+        s("PhotosSearchCleared", "__w.type('c-header .search input', '')", "=document.querySelector('.ph-head h1').textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-suggest button')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
         // shared albums (photos.md, Sharing): the list, an album, a photo,
         // adding and taking out photos, and who sees it, each timed
@@ -4532,6 +4539,16 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
+        // a search: "december" finds the newest month's, "acadia" twelve of the one before
+        "open" | "month" if action["view"].as_str().is_some_and(|v| v.starts_with("search/")) => {
+            let typed = action["view"].as_str().unwrap_or_default()["search/".len()..].to_lowercase();
+            let (k, n) = if "december 2025".starts_with(&typed) { (0, 40) } else if typed == "acadia" || typed == "lake" { (1, 12) } else { (0, 0) };
+            let entries = Value::Array(walk_month(month_of(k)).as_array().into_iter().flatten().take(n).cloned().collect());
+            if action["do"] == "month" { return Ok(entries); }
+            let suggest = if typed == "dec" { json!([{ "what": "month", "name": "December 2025", "search": "December 2025", "count": 40 }, { "what": "album", "name": "Decorating", "search": "Decorating", "count": 3 }]) } else { json!([]) };
+            Ok(json!({ "token": walk_token(), "summary": if n == 0 { json!([]) } else { json!([{ "month": month_of(k), "count": n }]) },
+                "first": if n == 0 { Value::Null } else { json!({ "month": month_of(k), "entries": entries }) }, "suggest": suggest }))
+        }
         "month" => {
             let mut late = MONTHS_LATE.0.lock().unwrap_or_else(|e| e.into_inner());
             if late.0 {

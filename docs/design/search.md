@@ -4,7 +4,8 @@ How a search finds what is in a person's files: text, code, Markdown, CSV,
 PDF with text, Word, Excel and OpenDocument. The screens are Files' own search
 and the one on Home. Mail's search (email.md, A large mailbox) uses the same
 index; Pages looks through the pages it holds in memory (pages.md, Search),
-which are all there already.
+which are all there already. So does Photos (photos.md, Search), whose
+library's records are in memory too.
 
 ## What a person sees
 

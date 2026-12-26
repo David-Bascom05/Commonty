@@ -173,6 +173,14 @@ export const search = {
           })));
       }));
     }
+    // Photos opens on all of them, so one line says how many
+    if (selected.some((s) => !s.id) && appOn("photos", null)) {
+      const view = `search/${q}`;
+      jobs.push(invoke("photos", { action: { do: "open", view } }).then((o) => {
+        const n = o.summary.reduce((sum, m) => sum + m.count, 0);
+        if (n) show("Photos", [hit(own ?? selected[0], "photos", n === 1 ? "1 photo" : `${n.toLocaleString()} photos`, "", "", () => go("photos", { view, query: q }))]);
+      }));
+    }
     // Pages looks through every page there is, of all spaces, at once
     if (selected.some((s) => !s.id) && appOn("pages", null)) {
       jobs.push(invoke("pages", { action: { do: "search", query: q } }).then((answer) => {
