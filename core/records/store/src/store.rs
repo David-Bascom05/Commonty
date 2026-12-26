@@ -987,7 +987,7 @@ impl Syncing<'_> {
             }
         }
         // the batches go only once another listed device has what is under it,
-        // and the box gives this device's copy back whole
+        // and the box gives this device's copy back whole, and every page
         if !held_elsewhere {
             return Ok(());
         }
@@ -999,10 +999,31 @@ impl Syncing<'_> {
         if gone.is_empty() || !self.kept_as(b, &mine, cp.id())? {
             return Ok(());
         }
+        // a member may have put anything under a page's name, where the true one
+        // cannot be written over it: that goes, and the true one takes its place
+        for hash in pages.iter() {
+            let name = self.keys.page_name(hash);
+            if there.contains(&name) && !self.gives_page(b, hash)? {
+                let page = self.replica.page(hash).ok_or(Error::Keys)?;
+                let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
+                self.away(|| if b.exists(&name)? { b.delete(&name) } else { Ok(()) })?;
+                self.away(|| b.put(&name, &sealed))?;
+                if !self.gives_page(b, hash)? {
+                    return Ok(());
+                }
+            }
+        }
         for name in gone {
             self.away(|| b.delete(&name))?;
         }
         Ok(())
+    }
+
+    /// Whether the box gives back the page `hash` names
+    fn gives_page(&mut self, b: &dyn PieceStore, hash: &commonty_records::Hash) -> Result<bool, Error> {
+        let name = self.keys.page_name(hash);
+        let held = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes));
+        Ok(held.is_some_and(|(plain, _)| commonty_records::hash(&plain) == *hash))
     }
 
     /// Whether what a box holds as the settled checkpoint of `log` is one this

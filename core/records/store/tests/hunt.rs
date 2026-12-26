@@ -444,16 +444,36 @@ fn a_count_before_the_app_has_looked() {
 /// deleted, and a new device reads everything
 #[test]
 fn a_settled_checkpoint_that_is_none() {
-    assert_eq!(read_by_a_new_device(false).as_deref(), Some("song"), "with every member honest");
-    assert_eq!(read_by_a_new_device(true).as_deref(), Some("song"), "with one that lies");
+    assert_eq!(read_by_a_new_device(Lie::None).as_deref(), Some("song"), "with every member honest");
+    assert_eq!(read_by_a_new_device(Lie::Settled).as_deref(), Some("song"), "with one that lies");
 }
 
-fn read_by_a_new_device(lies: bool) -> Option<String> {
+/// The same with a true checkpoint whose pages are none: names are written
+/// once, so the true pages must take their place first
+#[test]
+fn a_settled_checkpoint_whose_pages_are_none() {
+    assert_eq!(read_by_a_new_device(Lie::Pages).as_deref(), Some("song"));
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Lie {
+    None,
+    Settled,
+    Pages,
+}
+
+fn read_by_a_new_device(lie: Lie) -> Option<String> {
     let d = tempfile::TempDir::new().unwrap();
     let place = DirStore::create_local(&d.path().join("box")).unwrap();
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (mut a, mut bad) = (open(&d.path().join("a"), 11), open(&d.path().join("bad"), 12));
     let song = add(&mut a, "song");
+    if lie == Lie::Pages {
+        // enough for the list to have pages of its own
+        for i in 0..1500 {
+            add(&mut a, &format!("song number {i} with a longer name"));
+        }
+    }
     for _ in 0..2 {
         sync(&mut a, &boxes, days(1));
         sync(&mut bad, &boxes, days(1));
@@ -468,8 +488,19 @@ fn read_by_a_new_device(lies: bool) -> Option<String> {
     };
     let (keys, log) = (keys(12), bad.store().unwrap().log());
     let name = keys.settled_name(total, &log);
-    if lies {
+    if lie == Lie::Settled {
         place.put(&name, &keys.seal_as(&name, b"nothing").unwrap()).unwrap();
+    }
+    if lie == Lie::Pages {
+        let mut store = a.store().unwrap();
+        let cp = store.replica.make_checkpoint().unwrap();
+        let pages = store.replica.page_names(&cp).unwrap();
+        assert!(!pages.is_empty());
+        for page in pages {
+            let name = keys.page_name(&page);
+            assert!(!place.exists(&name).unwrap());
+            place.put(&name, &keys.seal_as(&name, b"nothing").unwrap()).unwrap();
+        }
     }
     for _ in 0..3 {
         sync(&mut bad, &boxes, days(1));
