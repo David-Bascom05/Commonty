@@ -218,7 +218,7 @@ MAY = {
     "core/passwords/src/recent.rs": {ASKED: "drop_all"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
-        ASKED: "delete_folder delete_grant delete_send remove_attachment",
+        ASKED: "delete_folder delete_grant delete_send",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {
