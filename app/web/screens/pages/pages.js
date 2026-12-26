@@ -1362,6 +1362,7 @@ narrow.addEventListener("change", () => {
 });
 
 export const pages = {
+  settings: "pagesSettings",
   frame: "app",
   service: "Pages",
   placeholder: "Search pages",
