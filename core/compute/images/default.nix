@@ -2,8 +2,8 @@
 # (commonty-compute-box's `images`). The box copies one into its own state the
 # first time a computer is made from it, so a disk's backing file outlives
 # the release that brought it. `os`: nixos (nixos.nix) or games (games.nix,
-# a game server's).
-{ pkgs, lib, inputs, os ? "nixos" }:
+# a game server's); `extraModules`: modules a test adds to it.
+{ pkgs, lib, inputs, os ? "nixos", extraModules ? [ ] }:
 let
   image = import (pkgs.path + "/nixos/lib/make-disk-image.nix") {
     inherit pkgs lib;
@@ -12,7 +12,7 @@ let
       (import (pkgs.path + "/nixos") {
         system = pkgs.stdenv.hostPlatform.system;
         configuration = {
-          imports = [ (./. + "/${os}.nix") ../../../os/base/system/kernel.nix ];
+          imports = [ (./. + "/${os}.nix") ../../../os/base/system/kernel.nix ] ++ extraModules;
           _module.args = { inherit inputs; };
         };
       }).config;
