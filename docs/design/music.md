@@ -686,7 +686,7 @@ As Movies' TMDB, from the device only:
 - A size cap per device (default a tenth of the free space); Settings,
   Music shows what each download takes.
 - The button waits for the offline mode every app gets, and uses that
-  (Gaps, 5).
+  (Gaps, 6).
 - The smart cache, inside its own cap (default 2 GB on a phone): the
   queue's next tracks, the most played of the last month, the newest
   additions to playlists the person plays, and the next episodes of
@@ -1276,25 +1276,7 @@ pull request), **in main**.
      Music's page.
    - Stands on: nothing outside Music.
    - State: open (#1639).
-2. **Playing one's own library: crossfade, equalizer, sleep timer.**
-   - Does: one song fades into the next over a time the person sets; an album
-     played in its order stays gapless and never fades. An equalizer with a
-     few presets and the person's own bands. A sleep timer: after some
-     minutes, at the end of the song, or at the end of the album.
-   - How: in the player (`core/music/play`), on the decoded samples, before
-     the volume. The crossfade mixes the end of the stream that plays with
-     the next one, which is open by then. The equalizer is a row of
-     second-order filters, written here, and lowers the whole by as much as
-     its highest band raises, so that nothing clips. The timer is the
-     player's own, so it holds with the window closed or the phone locked.
-     A speaker sent the file itself (Casting) gets neither fade nor
-     equalizer, and the setting says so.
-   - Where: Music's settings, full width; the timer also in the player. The
-     equalizer and the crossfade are kept on this device, as its speakers or
-     headphones are its own.
-   - Stands on: nothing outside Music; no new library.
-   - State: not begun.
-3. **The phone's controls, and the car.**
+2. **The phone's controls, and the car.**
    - Does: play, pause, next, previous and seek on the lock screen, in the
      notification and on headphones; the music plays on after the lock. After
      that, the car's screen.
@@ -1311,46 +1293,7 @@ pull request), **in main**.
    - State: not begun. First a test on the emulator: whether Android stops
      the music after the lock today, which is only known from reading the
      code.
-4. **Adding songs from a phone.**
-   - Does: "Add music" on a phone picks songs, or a folder with all in it, in
-     the system's dialog.
-   - How: the phone gives each file's name and address; Import opens one
-     after another by its descriptor and reads it by range, as a file on a
-     computer. No copy is made on the phone's storage.
-   - Stands on: one picker of the phone's files (`app/device`, `Phone.kt`),
-     the same for Photos and Music.
-   - State: not begun. Until then "Add songs" and "Add a folder" fail on a
-     phone.
-5. **Download.**
-   - Does: a song, an album or a playlist kept on the device, to play without
-     a network; what is kept and its size in Music's settings.
-   - How: the general offline mode every app gets. Music says which files
-     belong to what was chosen; keeping, sizes, caps and removal are the
-     mode's. Nothing of Music's own is built for it.
-   - Stands on: the general offline mode.
-   - State: waiting for that mode to be in main. The store can keep files
-     already (`download_start` and what follows); whether the mode takes that
-     over or uses it is settled when it is there.
-6. **A watched folder** on a computer.
-   - Does: songs put into a folder the person chose are added by themselves.
-     It goes one way: a file deleted there stays in Music.
-   - How: the watcher Photos' backup has (`photos_backup.rs`: looked through
-     after each unlock and every few minutes, a file still being written
-     waits, what was sent is remembered), handing its files to Import.
-   - Stands on: that watcher, moved by Photos to `app/shared/`.
-   - State: waiting for the move.
-7. **Chromecast.**
-   - Does: plays on a Google Cast speaker or TV, chosen where the other
-     speakers are.
-   - How: Movies' own Cast part (`movies_cast.rs`, `movies_cast_auth.rs`:
-     finding, framing, the device check with its pinned roots, playing) in a
-     shared place both use, not a copy. Music gives it a song's address on
-     the home network, as it does for Sonos (`music_cast_serve.rs`), and the
-     container the speaker can play (Casting).
-   - Stands on: that shared part.
-   - State: waiting. Who moves it, once, is to be agreed with those who work
-     on Movies and TV.
-8. **A family's library.**
+3. **A family's library.**
    - Does: an organisation has a music library, played and added to by its
      members; playlists, stars and history stay each person's own.
    - How: as Movies' family library and with no sharing of Music's own: the
@@ -1372,8 +1315,66 @@ pull request), **in main**.
        playlist goes out as a list only (Sharing outside Commonty).
    - Stands on: organisations and the access record (accounts.md), shared
      content (shared-content.md), the shared part for links.
-   - State: not begun. Built on a branch and tested with stand-ins; switched
-     on only when David says so, as shared storage has open work.
+   - State: not begun. It goes in switched on as soon as its own tests are
+     green, and waits for nothing underneath that does not change what it
+     calls (David, 2026-12-26).
+4. **Playing one's own library: crossfade, equalizer, sleep timer.**
+   - Does: one song fades into the next over a time the person sets; an album
+     played in its order stays gapless and never fades. An equalizer with a
+     few presets and the person's own bands. A sleep timer: after some
+     minutes, at the end of the song, or at the end of the album.
+   - How: in the player (`core/music/play`), on the decoded samples, before
+     the volume. The crossfade mixes the end of the stream that plays with
+     the next one, which is open by then. The equalizer is a row of
+     second-order filters, written here, and lowers the whole by as much as
+     its highest band raises, so that nothing clips. The timer is the
+     player's own, so it holds with the window closed or the phone locked.
+     A speaker sent the file itself (Casting) gets neither fade nor
+     equalizer, and the setting says so.
+   - Where: Music's settings, full width; the timer also in the player. The
+     equalizer and the crossfade are kept on this device, as its speakers or
+     headphones are its own.
+   - Stands on: nothing outside Music; no new library.
+   - State: not begun.
+5. **Adding songs from a phone.**
+   - Does: "Add music" on a phone picks songs, or a folder with all in it, in
+     the system's dialog.
+   - How: the phone gives each file's name and address; Import opens one
+     after another by its descriptor and reads it by range, as a file on a
+     computer. No copy is made on the phone's storage.
+   - Stands on: one picker of the phone's files (`app/device`, `Phone.kt`),
+     the same for Photos and Music.
+   - State: not begun. Until then "Add songs" and "Add a folder" fail on a
+     phone.
+6. **Download.**
+   - Does: a song, an album or a playlist kept on the device, to play without
+     a network; what is kept and its size in Music's settings.
+   - How: the general offline mode every app gets. Music says which files
+     belong to what was chosen; keeping, sizes, caps and removal are the
+     mode's. Nothing of Music's own is built for it.
+   - Stands on: the general offline mode.
+   - State: waiting for that mode to be in main. The store can keep files
+     already (`download_start` and what follows); whether the mode takes that
+     over or uses it is settled when it is there.
+7. **A watched folder** on a computer.
+   - Does: songs put into a folder the person chose are added by themselves.
+     It goes one way: a file deleted there stays in Music.
+   - How: the watcher Photos' backup has (`photos_backup.rs`: looked through
+     after each unlock and every few minutes, a file still being written
+     waits, what was sent is remembered), handing its files to Import.
+   - Stands on: that watcher, moved by Photos to `app/shared/`.
+   - State: waiting for the move.
+8. **Chromecast.**
+   - Does: plays on a Google Cast speaker or TV, chosen where the other
+     speakers are.
+   - How: Movies' own Cast part (`movies_cast.rs`, `movies_cast_auth.rs`:
+     finding, framing, the device check with its pinned roots, playing) in a
+     shared place both use, not a copy. Music gives it a song's address on
+     the home network, as it does for Sonos (`music_cast_serve.rs`), and the
+     container the speaker can play (Casting).
+   - Stands on: that shared part.
+   - State: waiting. Who moves it, once, is to be agreed with those who work
+     on Movies and TV.
 9. **Media keys on computers.**
    - Does: a keyboard's or headphones' keys control the player while another
      window has the focus, and the system's own media panel shows the song.
@@ -1467,5 +1468,5 @@ Not yet, and what each waits for:
 - **Multi-room** between Commonty devices, then Sendspin and Snapcast: the
   last two need David's OK on libraries.
 - **Media controls** are built on the systems' own interfaces, without a
-  library (Gaps, 3 and 9).
+  library (Gaps, 2 and 9).
 - **CD ripping**: its library needs David's OK first.
