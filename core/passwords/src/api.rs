@@ -346,6 +346,15 @@ impl Api {
         }
     }
 
+    /// The thirty days of the passwords made, while open (`recent::age`)
+    pub fn age_made(&self, dir: &std::path::Path, now: i64) {
+        let i = self.inner();
+        if let Some(o) = i.open.as_ref() {
+            // not read or written now: the next look does it, later
+            let _ = crate::recent::age(dir, &o.keys.user_key, now);
+        }
+    }
+
     /// The Passwords screen's reads and writes (passwords.md, The Passwords
     /// screen): the same records, plain, only while Passwords is open. A
     /// change made here reaches the connected Bitwarden apps as SyncVault
