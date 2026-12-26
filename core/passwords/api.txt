@@ -18,6 +18,7 @@ crate: impl Passwords :: pub fn approve(&self, id: &str, minutes: u32, check: im
 crate: impl Passwords :: pub fn attach(&self, host: Arc<dyn Host>)
 crate: impl Passwords :: pub fn authority_pem(&self) -> Option<String>
 crate: impl Passwords :: pub fn close(&self)
+crate: impl Passwords :: pub fn dir(&self) -> &Path
 crate: impl Passwords :: pub fn locked(&self)
 crate: impl Passwords :: pub fn new(dir: &Path, cert: Arc<Certificate>) -> Passwords
 crate: impl Passwords :: pub fn open(&self, kept_keys: Option<&[u8]>, minutes: u32) -> Result<Option<Vec<u8>>, String>
@@ -36,13 +37,19 @@ crate: pub const SERVICE: &str
 crate: pub const STAY_OPEN: &[u32]
 crate: pub mod api
 crate: pub mod cipher
+crate: pub mod codes
 crate: pub mod crypto
 crate: pub mod draft
 crate: pub mod emergency
+crate: pub mod fit
 crate: pub mod hub
 crate: pub mod icons
 crate: pub mod import
 crate: pub mod keys
+crate: pub mod made
+crate: pub mod passkey
+crate: pub mod recent
+crate: pub mod rush
 crate: pub mod sends
 crate: pub mod sharing
 crate: pub mod sso
@@ -51,12 +58,14 @@ crate: pub mod vault
 crate: pub struct Passwords
 crate: pub use commonty_loopback::SUPPORTED
 crate::api: impl Api
+crate::api: impl Api :: pub fn age_made(&self, dir: &std::path::Path, now: i64)
 crate::api: impl Api :: pub fn approve(&self, id: &str) -> Result<(), String>
 crate::api: impl Api :: pub fn close(&self)
 crate::api: impl Api :: pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn empty_trash(&self, now: i64)
 crate::api: impl Api :: pub fn has_trash(&self) -> bool
 crate::api: impl Api :: pub fn is_open(&self) -> bool
+crate::api: impl Api :: pub fn made(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn new(host: Arc<dyn Host>) -> Api
 crate::api: impl Api :: pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String>
 crate::api: impl Api :: pub fn open_now(&self) -> bool
@@ -95,6 +104,10 @@ crate::cipher: pub fn open(sent: &Value, user: &SymKey) -> Result<Value, Error>
 crate::cipher: pub fn seal(record: &Value, user: &SymKey) -> Result<Value, Error>
 crate::cipher: pub fn size_name(n: u64) -> String
 crate::cipher: pub fn type_ok(t: i64) -> bool
+crate::codes: impl Codes
+crate::codes: impl Codes :: pub fn at(&self, secs: u64) -> String
+crate::codes: impl Codes :: pub fn read(kept: &str) -> Option<Codes>
+crate::codes: pub struct Codes
 crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey
 crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey :: pub enc: [u8; 32]
 crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey :: pub mac: [u8; 32]
@@ -201,6 +214,33 @@ crate::emergency: pub trait Holder: Send + Sync :: fn keep(&self, grant: &str, w
 crate::emergency: pub trait Holder: Send + Sync :: fn refuse(&self, grant: &str) -> Result<(), Refused>
 crate::emergency: pub trait Holder: Send + Sync :: fn release(&self, grant: &str, now: Time) -> Result<Vec<String>, Refused>
 crate::emergency: pub trait Holder: Send + Sync :: fn request(&self, grant: &str, at: Time) -> Result<(), Refused>
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Here
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Near(String)
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub host: String
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub https: bool
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub port: u16
+crate::fit: impl Site
+crate::fit: impl Site :: pub fn address(&self) -> String
+crate::fit: impl Site :: pub fn fits(&self, page: &Site) -> Option<Fit>
+crate::fit: impl Site :: pub fn open(&self) -> bool
+crate::fit: impl Site :: pub fn origin(s: &str) -> Option<Site>
+crate::fit: impl Site :: pub fn page(s: &str) -> Option<String>
+crate::fit: impl Site :: pub fn saved(s: &str) -> Option<Site>
+crate::fit: pub const FOUND: usize
+crate::fit: pub fn asks(r: &Value) -> bool
+crate::fit: pub fn changed(r: &Value, page: &Site, user: &str, password: &str, now: &str) -> Result<Value, String>
+crate::fit: pub fn code(r: &Value, page: &Site, sure: bool, proved: bool, secs: u64) -> Result<Value, String>
+crate::fit: pub fn find<'a>(items: impl Iterator<Item = &'a Value>, page: Option<&Site>, text: &str) -> Vec<Value>
+crate::fit: pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value
+crate::fit: pub fn has_code(r: &Value, page: &Site, sure: bool) -> Result<(), String>
+crate::fit: pub fn item(r: &Value, page: &Site) -> Option<Fit>
+crate::fit: pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value
+crate::fit: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Value>
+crate::fit: pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String>
+crate::fit: pub fn others(found: &[Value]) -> impl Iterator<Item = &str> + Clone
+crate::fit: pub fn values(r: &Value, page: &Site, sure: bool, proved: bool) -> Result<Value, String>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Bool(bool)
@@ -332,6 +372,49 @@ crate::keys: pub struct DeviceKeys :: pub stamp: String
 crate::keys: pub struct DeviceKeys :: pub token: Zeroizing<[u8; 32]>
 crate::keys: pub struct DeviceKeys :: pub user: String
 crate::keys: pub struct DeviceKeys :: pub user_key: SymKey
+crate::made: pub const LENGTHS: std::ops::RangeInclusive<usize>
+crate::made: pub fn password(length: usize, digits: bool, symbols: bool) -> String
+crate::passkey: pub fn counted(r: &Value, id: &str, counter: u32) -> Value
+crate::passkey: pub fn id_bytes(id: &str) -> Option<Vec<u8>>
+crate::passkey: pub fn ids(allow: &Value) -> Vec<Vec<u8>>
+crate::passkey: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, a: &Asked) -> Vec<Value>
+crate::passkey: pub fn may_ask(site: &Site, rp: &str) -> bool
+crate::passkey: pub fn once(host: &str, challenge: &str) -> String
+crate::passkey: pub fn sign(r: &Value, id: &str, a: &Asked, verified: bool) -> Result<(Value, Option<u32>), String>
+crate::passkey: pub struct Asked<'a>
+crate::passkey: pub struct Asked<'a> :: pub allow: &'a[Vec<u8>]
+crate::passkey: pub struct Asked<'a> :: pub challenge: &'a str
+crate::passkey: pub struct Asked<'a> :: pub rp: &'a str
+crate::passkey: pub struct Asked<'a> :: pub site: &'a Site
+crate::recent: pub const MOST: usize
+crate::recent: pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String>
+crate::recent: pub fn any(dir: &Path) -> bool
+crate::recent: pub fn drop_all(dir: &Path)
+crate::recent: pub fn keep(dir: &Path, user: &SymKey, password: &str) -> Result<(), String>
+crate::recent: pub fn read(dir: &Path, user: &SymKey) -> Result<Vec<Value>, String>
+crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Held
+crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Held :: Ask(Many)
+crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Held :: Wait
+crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Many
+crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Many :: Found
+crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Many :: Logins
+crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Many :: Sites
+crate::rush: #[derive(Default)] pub struct Rush
+crate::rush: impl Many
+crate::rush: impl Rush
+crate::rush: impl Rush :: pub fn answered(&mut self, now: Instant, what: Many, yes: bool)
+crate::rush: impl Rush :: pub fn compare(&mut self, now: Instant, host: &str) -> Result<(), Held>
+crate::rush: impl Rush :: pub fn found<'a>(&mut self, now: Instant, ids: impl Iterator<Item = &'a str> + Clone) -> Result<(), Held>
+crate::rush: impl Rush :: pub fn given(&mut self, now: Instant, id: &str, host: &str)
+crate::rush: impl Rush :: pub fn login(&mut self, now: Instant, id: &str) -> Result<(), Held>
+crate::rush: impl Rush :: pub fn site(&mut self, now: Instant, host: &str) -> Result<(), Held>
+crate::rush: impl Rush :: pub fn take(&mut self, now: Instant, id: &str, host: &str, what: &str) -> bool
+crate::rush: impl Seen
+crate::rush: pub const AT_ONCE: usize
+crate::rush: pub const LOGINS: usize
+crate::rush: pub const SHOWN: usize
+crate::rush: pub const SITES: usize
+crate::rush: pub fn say(h: Held) -> Result<Value, String>
 crate::sends: pub const MOST_FILE: usize
 crate::sends: pub const MOST_TEXT: usize
 crate::sends: pub fn open(body: &Value, user: &SymKey, old: Option<&Value>) -> Result<Value, String>

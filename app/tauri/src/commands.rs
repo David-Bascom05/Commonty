@@ -569,7 +569,13 @@ pub fn agent(
         Do::Answer { id, allow, write, albums, level } => {
             // for Photos, how much the person chose: read unless they said add
             let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone() });
-            agent.answer(id, allow, grant, level.as_deref().and_then(commonty_agent::proto::Level::parse));
+            // a login that asks for the PIN (extension.md): the Allow is the PIN
+            let proved = allow && agent.proof(id);
+            if proved {
+                let me = device.with_client(|c| Ok(c.device_key().public()))?;
+                commonty_app_device::devkey::confirm(device.store.as_ref(), pin.as_ref().map(|p| p.as_str()).filter(|p| !p.is_empty()), &me, "fill this login")?;
+            }
+            agent.answer(id, allow, proved, grant, level.as_deref().and_then(commonty_agent::proto::Level::parse));
             Ok(agent.state(&app))
         }
         Do::Service { name, on } => {
@@ -1100,6 +1106,12 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
         return open_site(&app, &action);
+    }
+    // a secret copied, gone from the clipboard after a while; on a phone the page copies
+    #[cfg(desktop)]
+    if action["do"].as_str() == Some("copy") {
+        let text = zeroize::Zeroizing::new(action["text"].as_str().ok_or("copy what")?.to_string());
+        return crate::copying::copy(&app, text, crate::copying::STAYS).map(|()| serde_json::json!({ "copied": true }));
     }
     // an export or an attachment goes where the person says, not to the window
     if let Some(name) = crate::save::of_passwords(&action) {
