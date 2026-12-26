@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use commonty_music_play::gain::{self, Gain};
-use commonty_music_play::player::AHEAD_MS;
+use commonty_music_play::player::{Refused, AHEAD_MS};
 use commonty_music_play::{encode_small, LockedQueue, Network, Repeat, State};
 
 const R: u32 = 44_100;
@@ -57,6 +57,55 @@ fn next_track_is_opened_and_decoded_ahead() {
 }
 
 #[test]
+fn next_plays_what_was_opened_while_the_song_before_played() {
+    let mut lib = Lib::default();
+    let refs: Vec<_> = ["a", "b", "c"].iter().map(|n| lib.add(n, wav(R, 2, &tone(R, 2, 30 * 44_100, 440.0, 0.3)))).collect();
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    // each is open long before the one that plays ends, and is not opened again by the press
+    for (at, all) in [(0, vec!["a", "b"]), (1, vec!["a", "b", "c"]), (2, vec!["a", "b", "c"])] {
+        clock.take(441);
+        assert_eq!(p.status().at, at);
+        if at < 2 {
+            eventually("the next song is ready", || { clock.take(1); p.status().next_ready_ms.is_some_and(|ms| ms >= 1000) });
+        }
+        assert_eq!(lib.opened(), all);
+        p.next().unwrap();
+    }
+}
+
+// the next song opened ahead could not be read then: it is opened again when it is its turn
+#[test]
+fn a_next_song_that_failed_ahead_of_its_turn_is_tried_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    struct Away(Arc<AtomicUsize>, Arc<Slow>);
+    impl commonty_music_play::FileHandle for Away {
+        fn open(&self) -> std::io::Result<Arc<dyn commonty_music_play::RangeSource>> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 { Err(std::io::Error::other("away")) } else { Ok(self.1.clone()) }
+        }
+    }
+    struct Two(Arc<Slow>, Arc<AtomicUsize>);
+    impl commonty_music_play::Library for Two {
+        fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<commonty_music_play::Item, commonty_music_play::Error> {
+            let original: Arc<dyn commonty_music_play::FileHandle> = if r.id == "b" { Arc::new(Away(self.1.clone(), self.0.clone())) } else { Arc::new(SlowFile(self.0.clone())) };
+            Ok(commonty_music_play::Item { track_ref: r.clone(), track: entry(&r.id, &self.0.bytes), original, small: None })
+        }
+    }
+    let gate = Arc::new(Gate { open: std::sync::Mutex::new(true), cv: Default::default(), reading: Default::default() });
+    let opens = Arc::new(AtomicUsize::new(0));
+    let lib = Two(Arc::new(Slow { bytes: wav(R, 2, &tone(R, 2, 30 * 44_100, 440.0, 0.3)), gate }), opens.clone());
+    let refs = ["a", "b"].map(|id| commonty_music_core::entry::TrackRef::new("me", id));
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    eventually("the next song is tried", || { clock.take(1); opens.load(Ordering::SeqCst) == 1 });
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    p.next().unwrap();
+    assert!(clock.take(4410).iter().any(|s| *s != 0.0), "it sounds");
+    assert_eq!((p.status().at, p.status().last_error), (1, None));
+}
+
+#[test]
 fn songs_added_play_after_the_last_and_only_in_the_queue_they_are_for() {
     let mut lib = Lib::default();
     let refs: Vec<_> = ["a", "b", "c"].iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 8000, 440.0, 0.3)))).collect();
@@ -87,6 +136,86 @@ fn songs_added_play_after_the_last_and_only_in_the_queue_they_are_for() {
     assert!(p.add(&p.alive(), queue(2)).unwrap());
     clock.run_ms(500);
     assert_eq!(p.status().at, 1);
+}
+
+#[test]
+fn the_queue_is_changed_by_hand_while_it_plays() {
+    let mut lib = Lib::default();
+    let names = ["a", "b", "c", "d", "x", "y"];
+    let refs: Vec<_> = names.iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 8000, 440.0, 0.3)))).collect();
+    let (p, clock) = player(8000, 1);
+    let queue = |some: &[usize]| LockedQueue::build(&lib, &some.iter().map(|&i| refs[i].clone()).collect::<Vec<_>>()).unwrap();
+    // the songs as they will play, and the one that does
+    let now = || {
+        let s = p.snapshot();
+        let name = |i: usize| names[refs.iter().position(|r| *r == s.queue[i]).unwrap()];
+        (s.order.iter().map(|&i| name(i)).collect::<String>(), s.order.get(s.at).map(|&i| name(i)).unwrap_or("-"))
+    };
+    assert_eq!(p.insert(queue(&[4]), true), Err(Refused::Empty));
+    p.set_queue(queue(&[0, 1, 2, 3]), 1).unwrap();
+    clock.run_ms(100);
+    let at = p.status().position_ms;
+    p.insert(queue(&[4]), true).unwrap();
+    p.insert(queue(&[5, 0]), false).unwrap();
+    assert_eq!(now(), ("abxcdya".into(), "b"));
+    assert!(p.status().position_ms >= at && p.status().playing, "what plays goes on");
+    // the second of a song that stands twice, and one already gone
+    p.take_out(6, &refs[0]).unwrap();
+    p.take_out(5, &refs[5]).unwrap();
+    p.take_out(5, &refs[5]).unwrap();
+    assert_eq!(now(), ("abxcd".into(), "b"));
+    p.move_to(4, 0, &refs[3]).unwrap();
+    assert_eq!(now(), ("dabxc".into(), "b"));
+    p.move_to(0, 9, &refs[3]).unwrap();
+    p.move_to(1, 3, &refs[1]).unwrap();
+    assert_eq!(now(), ("axcbd".into(), "b"));
+    p.move_to(3, 1, &refs[1]).unwrap();
+    // shuffled and back, the order made by hand stands
+    p.set_shuffle(true).unwrap();
+    assert_eq!(now().1, "b");
+    p.insert(queue(&[5]), true).unwrap();
+    assert!(now().0.starts_with("by"));
+    p.set_shuffle(false).unwrap();
+    assert_eq!(now(), ("abyxcd".into(), "b"));
+    assert!(!p.status().by_hand);
+    // it plays in that order, through what was opened ahead before the change
+    clock.run_ms(700);
+    eventually("the next song opened ahead", || { clock.run_ms(1); p.status().next_ready_ms.is_some() });
+    p.move_to(3, 2, &refs[4]).unwrap();
+    clock.run_ms(400);
+    assert_eq!(now(), ("abxycd".into(), "x"));
+    assert!(p.status().by_hand);
+    // the one that plays taken out: the next, playing as it was
+    p.take_out(2, &refs[4]).unwrap();
+    assert_eq!((now(), p.status().playing), (("abycd".into(), "y"), true));
+    p.pause();
+    p.take_out(2, &refs[5]).unwrap();
+    assert_eq!((now(), p.status().playing), (("abcd".into(), "c"), false));
+    p.play().unwrap();
+    // the first of two alike pressed is the first, the second the second
+    p.insert(queue(&[0]), false).unwrap();
+    p.play_item(4).unwrap();
+    assert_eq!(p.status().at, 4);
+    // taken out at the end it stops; one more goes on
+    p.take_out(4, &refs[0]).unwrap();
+    assert_eq!((now(), p.status().playing), (("abcd".into(), "d"), false));
+    p.insert(queue(&[4]), true).unwrap();
+    clock.run_ms(100);
+    assert_eq!((now(), p.status().playing), (("abcdx".into(), "x"), true));
+    // paused at the last song is not played out: nothing starts by itself
+    p.pause();
+    p.insert(queue(&[5]), false).unwrap();
+    assert_eq!((now(), p.status().playing), (("abcdxy".into(), "x"), false));
+    // the last one goes, and with it the queue
+    p.set_queue(queue(&[0]), 0).unwrap();
+    p.take_out(0, &refs[0]).unwrap();
+    assert!(p.snapshot().queue.is_empty() && !p.status().playing);
+    // locked, nothing goes in or out
+    p.set_queue(queue(&[0, 1]), 0).unwrap();
+    p.lock();
+    assert_eq!(p.insert(queue(&[4]), true), Err(Refused::Locked));
+    assert_eq!(p.take_out(1, &refs[1]), Err(Refused::Locked));
+    assert_eq!(p.move_to(1, 0, &refs[1]), Err(Refused::Locked));
 }
 
 #[test]
