@@ -507,11 +507,14 @@ impl Phone {
     }
     // asked, and done once its day is over
     fn off(&self, w: &World, ben: &Device) {
-        let signer = ben.with_client(|c| Ok(c.device_key())).unwrap();
         for _ in 0..2 {
-            ben.users().unwrap().remove_way(&self.me, &Speak(signer.as_ref()), &self.key.verifying_key().to_bytes()).unwrap();
+            self.ask_off(ben);
             w.ahead.fetch_add(commonty_people::DAY + 60, Ordering::SeqCst);
         }
+    }
+    fn ask_off(&self, ben: &Device) {
+        let signer = ben.with_client(|c| Ok(c.device_key())).unwrap();
+        ben.users().unwrap().remove_way(&self.me, &Speak(signer.as_ref()), &self.key.verifying_key().to_bytes()).unwrap();
     }
     fn says(&self, say: Say) -> Vec<u8> {
         self.says_with(say, b"")
@@ -1188,6 +1191,18 @@ fn a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed() {
     assert_eq!(told("the new key"), 4);
     assert_eq!(told("and no more"), 4);
     // what no box takes puts it in doubt
+    not_taken(ann, ben);
+    assert_eq!((told("after it was not taken"), told("and then no more")), (5, 5));
+    // the friendship over, no key is kept; the end itself asked for none
+    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+    w.until(&all, "the end comes", || names(ben, "friends").is_empty());
+    rounds(ann);
+    assert_eq!(w.asked_key("ann", ben), 5);
+    assert!(crate::kept::read(ann).unwrap().all.keys.is_empty());
+}
+
+// something ann said to ben, of which no box knew the key
+fn not_taken(ann: &Device, ben: &Device) {
     in_line(ann, || {
         let r = crate::kept::read(ann).unwrap();
         let item = r.all.of(&ben.account_key().unwrap()).tell(r.pair(ann.account_key().unwrap(), ben.account_key().unwrap()), Say::Face([1; 32]), now()).unwrap();
@@ -1199,13 +1214,75 @@ fn a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed() {
         r.mine.out.clear();
         crate::kept::write(ann, &mut r.mine, now()).unwrap();
     });
-    assert_eq!((told("after it was not taken"), told("and then no more")), (5, 5));
-    // the friendship over, no key is kept; the end itself asked for none
-    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
-    w.until(&all, "the end comes", || names(ben, "friends").is_empty());
-    rounds(ann);
-    assert_eq!(w.asked_key("ann", ben), 5);
-    assert!(crate::kept::read(ann).unwrap().all.keys.is_empty());
+}
+
+// ann and ben are friends and ben takes `n` devices off: asked for, and not done yet.
+// Then ann, what she says next, and the key she says it under
+fn asked_off(n: u8, what: impl Fn(&World, &Device, &Device, &dyn Fn(u64), &dyn Fn() -> u64)) {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    befriend(&w, ann, ben, &[ann, ben]);
+    let first = Phone::of(ben, ann);
+    let more: Vec<Phone> = (0..n).map(|i| Phone { key: SigningKey::from_bytes(&[60 + i; 32]), pass: Pass(first.pass.0), ..first }).collect();
+    more.iter().for_each(|m| m.on(ben));
+    let said = std::cell::Cell::new(0);
+    let gen = || {
+        said.set(said.get() + 1);
+        let name = format!("Ann {}", said.get());
+        ann.people(&Ask::SetName { name: name.clone() }).unwrap();
+        w.until(&[ann, ben], "ben reads it", || face(ben, ann)["name"] == name.as_str());
+        crate::kept::read(ann).unwrap().all.keys[&id(ben)].gen
+    };
+    let (key, now, _) = ben.test_mail_key();
+    assert_eq!(gen(), now);
+    more.iter().for_each(|m| m.ask_off(ben));
+    let moved = |by: u64| ben.test_publish_mail_key(now + by, key);
+    what(&w, ann, ben, &moved, &|| gen() - now);
+}
+
+// A removal is done a day after it is asked, and the key moves when it is asked
+#[test]
+fn a_friends_new_key_is_used_while_the_removal_is_only_asked_for() {
+    for n in [1, 2] {
+        asked_off(n, |_, _, _, moved, says| {
+            moved(1);
+            assert_eq!(says(), 1, "{n} taken off");
+        });
+    }
+}
+
+// However late the new key comes, and with two devices taken off, after the first
+// new key the second: neither is missed, and the users service is asked once a week
+#[test]
+fn a_friends_new_key_is_used_however_late_it_comes() {
+    for n in [1, 2] {
+        asked_off(n, |w, ann, ben, moved, says| {
+            let asked = || w.asked_key("ann", ben);
+            let week = || {
+                for d in [ann, ben] {
+                    days_later(d, 8);
+                    w.reach(d);
+                }
+            };
+            for by in 1..=u64::from(n) {
+                assert_eq!(says(), by - 1);
+                week();
+                assert_eq!(says(), by - 1, "still the one before");
+                let before = asked();
+                assert_eq!((says(), asked()), (by - 1, before), "at most once a week by now");
+                not_taken(ann, ben);
+                assert_eq!((says(), asked()), (by - 1, before + 1), "and once more for what was not taken");
+                assert_eq!((says(), asked()), (by - 1, before + 1));
+                moved(by);
+                week();
+                assert_eq!(says(), by, "{n} taken off");
+            }
+            // as many came as were taken off: that one stands
+            let before = asked();
+            week();
+            assert_eq!((says(), asked()), (u64::from(n), before));
+        });
+    }
 }
 
 // A round reads the list, and the device is locked and unlocked before it saves:

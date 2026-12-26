@@ -107,9 +107,15 @@ The users Worker gives out the published key an item is sealed to, as when a mai
 written, and could note who asked for whose. It is asked when somebody asks or answers, so
 it can still work out who became friends with whom, and about when. It is not asked at
 each message after that: the key is kept, sealed, in this person's list, until the
-friendship ends. It is asked for again when a device was taken off that account or its recovery key
-moved, for a week or until the next key is there, and when no box knew the pass a message
-came with (`a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed`). So it does not see that a
+friendship ends. It is asked for again once when no box knew the pass a message came with, and when a device
+was taken off that account or its recovery key moved, from the day that is asked: the key moves
+then, or whenever another of their devices next syncs, which nothing tells. So it is asked for before each message for
+a week, and after that at most once a week while something is sent, until as many newer keys came as
+devices were taken off. For a friend who had taken one off before the first message, or two under one
+new key, that count is never reached and the users service goes on being asked, about once a week at most. It can
+then see that this friendship goes on (`a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed`,
+`a_friends_new_key_is_used_while_the_removal_is_only_asked_for`, `a_friends_new_key_is_used_however_late_it_comes`).
+For every other friend it does not see that a
 friendship goes on or, by itself, that it ended. That it reads the names log anew before a message names nobody.
 
 When stamps are drawn and used is a hint too. A device draws them when an ask finds
