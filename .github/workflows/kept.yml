@@ -11,6 +11,7 @@ on:
       - Cargo.nix
       - core/rust.nix
       - tests/kept.nix
+      - core/ci/engine.nix
       - os/base/system/kernel.nix
       - .github/kept.py
       - .github/nix-crates.py

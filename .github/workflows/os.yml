@@ -178,7 +178,15 @@ jobs:
       - name: No live service
         run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - run: bash tests/ci/plan-repository.sh
+      # the engine as main built it (kept.yml); without it, it is built here
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kept
+          key: nix-kept-
+          restore-keys: nix-kept-
+      - run: |
+          if [ -e "$RUNNER_TEMP/kept/nix-cache-info" ]; then export NIX_CONFIG="extra-substituters = file://$RUNNER_TEMP/kept?trusted=true"; fi
+          bash tests/ci/plan-repository.sh
 
   # core/ci's crates as the Windows guest builds them (core/ci/windows)
   ci-windows:
