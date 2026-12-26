@@ -15,6 +15,7 @@ import { around, carried, cut, marked, runsOf, toTell, turned, typed, under } fr
 import { moved, parted } from "./take.js";
 import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
+import { menus } from "./menus.js";
 import { MOST, along, behind, beside, border, columnAt, columns, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach } from "./nest.js";
 
 // Kinds without a text of their own. One has words all the same where another
@@ -121,7 +122,7 @@ const bar = {
 //   keep()                  a field of a row of its own with the cursor in it, saved
 export function editor(host) {
   const body = el("div", { className: "blocks", ariaLabel: host.label ?? "Text" });
-  const { send, fail } = host;
+  const { send, fail } = host, openMenu = menus(fail);
   const marksHas = (key) => !host.marks || host.marks.includes(key);
   const has = (k) => {
     if (k.does === "tone") return marksHas(k.key);
@@ -201,6 +202,7 @@ export function editor(host) {
         redraw(mirror, (mirror.blocks[index] ?? mirror.blocks.at(-1)).id, 0);
       };
       return el("div", { className: "blk tablecard", dataset: { id: b.id } }, tableEl(b, {
+        menu: openMenu,
         line: (c) => textEl(c, mirror), act: (edit, to) => host.shaped({ ...edit, block: b.id }, to), remove, become: host.become && (() => host.become(b, mirror)), sides: host.sides !== false,
         turn: (key) => { b.table[key] = !b.table[key]; send({ do: "set_prop", block: b.id, key, value: b.table[key] }); redraw(mirror, null, 0); } }));
     }
@@ -909,7 +911,7 @@ export function editor(host) {
 
   // ---- drawing ----
 
-  const grip = handle({ body, rows, items: (i) => lineItems(now.blocks[i], now), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)),
+  const grip = handle({ body, rows, menu: openMenu, items: (i) => lineItems(now.blocks[i], now), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)),
     drop(i, { gap, column, by }) {
       const b = now.blocks[i], d = depths(now.blocks);
       if (by !== undefined) moveAside(b, now, by);

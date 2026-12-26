@@ -26,13 +26,14 @@ import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/ed
 import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { picker } from "./move.js";
-import { menu as openMenu } from "../../shared/editor/menus.js";
+import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
 import { asDatabase, lines } from "../../shared/editor/table.js";
 import { depths } from "../../shared/editor/nest.js";
 import { steps } from "../../shared/editor/undo.js";
 
 const ask = (action) => invoke("pages", { action });
+const openMenu = menus(fail);
 
 // edits go one command per animation frame, for the page they were made on
 let shown = null;
