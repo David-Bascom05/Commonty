@@ -384,7 +384,8 @@ in
   # links that show (tests/ui/crawl.js), and a repository's settings used with a
   # box that answers late or not at all (tests/ui/settings.js), and its front page
   # over runs run again and a count still going (tests/ui/front.js), and a pull
-  # request's files with comments on their lines (tests/ui/pull.js)
+  # request's files with comments on their lines (tests/ui/pull.js), and each tab
+  # of a repository pressed for the first time (tests/ui/tabs.js)
   ui-crawl =
     pkgs.runCommand "ui-crawl"
       {
@@ -403,6 +404,8 @@ in
         bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium front ${../app/site} >> log || { cat log; exit 1; }
         rm -rf served home
         bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium pull ${../app/site} >> log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium tabs ${../app/site} >> log || { cat log; exit 1; }
         cat log
         mv log $out
       '';

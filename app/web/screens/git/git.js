@@ -751,16 +751,19 @@ function notifications(p, host, root) {
   const WHY = { yours: "Yours", mention: "Mentioned", participating: "Participating", watching: "Watching" };
   host.data.notifications().then((n) => {
     read.hidden = !n.unread;
-    list.replaceChildren(...(n.items.length ? n.items.map((i) => link(i.what === "starred" ? to.repo(i.owner, i.repo) : (i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number), { className: `nrow${i.unread ? " unread" : ""}` },
-      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.what === "starred" ? "star" : i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
+    list.replaceChildren(...(n.items.length ? n.items.map((i) => link(noticeOf(i), { className: `nrow${i.unread ? " unread" : ""}` },
+      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.what === "starred" ? "star" : !i.number ? "warn" : i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
       el("span", { className: "what" },
-        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.what} `, el("span", { className: "ttl", text: i.title }), i.number ? el("span", { className: "num", text: ` #${i.number}` }) : null),
+        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.number || i.what === "starred" ? i.what : "failed"} `, el("span", { className: "ttl", text: i.title }), i.number ? el("span", { className: "num", text: ` #${i.number}` }) : null),
         i.text ? el("span", { className: "snip", text: i.text, title: i.text }) : null,
         el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
       i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
       : [nothing("Nothing yet")]));
   }).catch((e) => list.replaceChildren(wrong(e)));
 }
+
+// where a notice leads: its thread; a star, its repository; a failed run, its runs
+const noticeOf = (i) => (i.number ? (i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number) : (i.what === "starred" ? to.repo : to.actions)(i.owner, i.repo));
 
 // another member's public repository, forked under the person's own name
 // (git.md, Forks): the original's name unless they give another
@@ -2449,6 +2452,7 @@ export function appData(call, me, onChange) {
     return out;
   };
   const own = (o) => o === me();
+  const ahead = new Set(); // whose tabs were read ahead
   const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
   const whose = (o) => (own(o) ? null : o);
   const merge = (a, b) => {
@@ -2474,7 +2478,7 @@ export function appData(call, me, onChange) {
     // and the list are read again when next drawn, now if shown
     moved: (r) => { k.stale(`${me()}/${r}\n`); k.stale("\nrepos"); looked.delete(r); looked.delete(""); k.changed(); },
     // everything kept dropped, as after a restart
-    forget: () => { k.clear(); cards.clear(); looked.clear(); },
+    forget: () => { k.clear(); cards.clear(); looked.clear(); ahead.clear(); },
     mine: () => {
       const list = k.read("\nrepos", () => call({ do: "repos" }));
       if (mayLook("")) {
@@ -2570,11 +2574,16 @@ export function appData(call, me, onChange) {
     libraryAdd: (r, path, commit, follow, visibility) => wrote(call({ do: "libraryAdd", repo: r, path, ref: commit, follow, visibility })),
     libraryUpdate: (name, ref) => wrote(call({ do: "libraryUpdate", name, ref: ref || null })),
     // what the repository's other tabs show, read behind the one open, so
-    // moving to them is instant
+    // moving to them is instant; what one tab alone shows is read ahead once,
+    // and again by that tab
     prefetch(o, r, ref) {
       const quiet = (p) => p.catch(() => {});
       for (const get of [() => this.branches(o, r), () => this.tags(o, r), () => this.runs(o, r), () => this.releases(o, r), () => this.issues(o, r, "issue", "open"), () => this.issues(o, r, "pull", "open"),
         () => this.tree(o, r, ref, ""), () => this.commits(o, r, ref, "", 1), () => this.readme(o, r, ref), () => this.commits(o, r, ref, "", 30)]) quiet(get());
+      if (ahead.has(`${o}/${r}`)) return;
+      ahead.add(`${o}/${r}`);
+      for (const get of [() => this.packages(o, r), () => this.activity(o, r), () => this.issues(o, r, "issue", "closed"), () => this.issues(o, r, "pull", "closed"),
+        ...(own(o) ? [() => this.images(r, ref), () => this.caches(r), () => this.actions(r)] : [])]) quiet(get());
     },
     newForkPull: (r, title, body, base, head, draft) => wrote(call({ do: "newForkPull", repo: r, title, body, base, head, draft })),
     notifications: () => call({ do: "notifications" }),
@@ -2589,7 +2598,7 @@ export function appData(call, me, onChange) {
     archive: (r, ref, format) => call({ do: "archive", repo: r, ref: ref || null, format }),
     saveRelease: (r, tag, name) => call({ do: "releaseSave", repo: r, tag, name }),
     deleteCaches: (r, key) => wrote(call({ do: "cacheDelete", repo: r, key: key ?? null })),
-    actions: (r) => call({ do: "actions", repo: r }),
+    actions: (r) => k.read(at(me(), r, "actions"), () => call({ do: "actions", repo: r })),
     actionUpdates: (r) => call({ do: "actionUpdates", repo: r }),
     updateAction: (r, uses, toCommit) => wrote(call({ do: "actionUpdate", repo: r, uses, to: toCommit })),
     addAction: (r, uses) => wrote(call({ do: "actionAdd", repo: r, uses })),
