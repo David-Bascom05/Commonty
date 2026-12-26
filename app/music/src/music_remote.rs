@@ -98,8 +98,8 @@ pub struct Remote {
     blocks: Mutex<VecDeque<Block>>,
     start: Arc<Mutex<Vec<Block>>>,
     coming: Arc<(Mutex<Coming>, Condvar)>,
-    // the parts on their way behind the one that plays (`read_on`): from, and up to
-    onward: (Mutex<Option<(u64, u64)>>, Condvar),
+    // the parts on their way, for the player or behind the one that plays (`read_on`): from, and up to
+    onward: (Mutex<Vec<(u64, u64)>>, Condvar),
     // the part a player read last
     at: AtomicU64,
 }
@@ -377,12 +377,23 @@ impl Remote {
         drop(c);
         // on its way already: it is waited for, as long as it is wanted
         let mut on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner());
-        while on.is_some_and(|(a, b)| a <= i && i < b) && !self.here(i) {
+        while on.iter().any(|(a, b)| *a <= i && i < *b) && !self.here(i) {
             if !wanted() { return Err(let_go()); }
             on = self.onward.1.wait_timeout(on, Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
         }
+        // on its way now: `read_on` does not ask for it beside this
+        on.push((i, i + 1));
         drop(on);
-        self.ask(i, two, wanted)
+        let got = self.ask(i, two, wanted);
+        self.landed((i, i + 1));
+        got
+    }
+
+    /// `parts` are not on their way any more.
+    fn landed(&self, parts: (u64, u64)) {
+        let mut on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = on.iter().position(|p| *p == parts) { on.remove(k); }
+        self.onward.1.notify_all();
     }
 
     fn ask(&self, i: u64, two: bool, wanted: Wanted) -> io::Result<Vec<u8>> {
@@ -439,9 +450,10 @@ impl Remote {
         // two parts in a row: a player that reads the tag and goes past the picture does not ask for the picture
         if i == 0 || next * BLOCK >= self.size || self.here(next) || !self.here(i - 1) || next < HEAD && !self.listed { return; }
         let mut on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner());
-        if on.is_some() || self.here(next) { return; }
+        if !on.is_empty() || self.here(next) { return; }
         // the head's parts are waited for where its answer is kept (`Coming`)
-        *on = Some(if next < HEAD { (0, 0) } else { (next, next + ONWARD) });
+        let parts = if next < HEAD { (0, 0) } else { (next, next + ONWARD) };
+        on.push(parts);
         drop(on);
         let (file, left, feeding) = (self.clone(), left.clone(), Feeding::new());
         let run = move || {
@@ -449,12 +461,11 @@ impl Remote {
             let wanted = || !left.load(Ordering::Acquire);
             // what does not come is asked for by who needs it
             if next < HEAD { for k in next..HEAD.min(file.size.div_ceil(BLOCK)) { if file.block(k, false, &wanted).is_err() { break; } } } else { let _ = file.ask(next, false, &wanted); }
-            *file.onward.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            file.onward.1.notify_all();
+            file.landed(parts);
             // the player came to the last part in hand meanwhile, and was told one is on its way
             if wanted() { file.read_on(file.at.load(Ordering::SeqCst), &left); }
         };
-        if std::thread::Builder::new().name("music-onward".into()).spawn(run).is_err() { *self.onward.0.lock().unwrap_or_else(|e| e.into_inner()) = None; }
+        if std::thread::Builder::new().name("music-onward".into()).spawn(run).is_err() { self.landed(parts); }
     }
 }
 
@@ -753,6 +764,8 @@ pub(crate) mod tests {
             if i == 4 { assert!(sent() < four + 3 * BLOCK as usize, "played before the whole answer is in: {}", sent()); }
         }
         assert!(whole == file, "every byte, once, in its place");
+        let t = std::time::Instant::now();
+        while sent() < file.len() { assert!(t.elapsed().as_secs() < 20); std::thread::sleep(Duration::from_millis(2)); } // it counts what it has sent
         assert_eq!(sent(), file.len(), "and none asked for twice");
     }
 
