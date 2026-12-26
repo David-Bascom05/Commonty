@@ -16,6 +16,7 @@ import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
+import { siteData, sitePage } from "./site.js";
 
 // ---- addresses
 
@@ -40,6 +41,7 @@ export const to = {
   commit: (o, r, id) => `/${enc(o)}/${enc(r)}/commit/${enc(id)}`,
   branches: (o, r) => `/${enc(o)}/${enc(r)}/branches`,
   settings: (o, r) => `/${enc(o)}/${enc(r)}/settings`,
+  site: (o, r) => `/${enc(o)}/${enc(r)}/site`,
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
   packages: (o, r) => `/${enc(o)}/${enc(r)}/packages`,
@@ -82,6 +84,7 @@ export function parse(href) {
     case "commit": return segs.length === 4 ? { view: "commit", ...base, id: segs[3] } : { view: "missing" };
     case "branches": return segs.length === 3 ? { view: "branches", ...base } : { view: "missing" };
     case "settings": return segs.length === 3 ? { view: "settings", ...base } : { view: "missing" };
+    case "site": return segs.length === 3 ? { view: "site", ...base } : { view: "missing" };
     case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
@@ -254,11 +257,11 @@ export function render(href, host) {
   const p = parse(href);
   const root = el("div", { className: "git" });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, site, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications };
   const view = views[p.view];
   // issues and pull requests are the app's: the site has no reader of their records
   const appOnly = ["threads", "thread", "newIssue", "newPull", "notifications"].includes(p.view);
-  if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings" || p.view === "newPull")) || (host.web && appOnly)) {
+  if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings" || p.view === "site" || p.view === "newPull")) || (host.web && appOnly)) {
     problem("Not found", root);
     return root;
   }
@@ -505,6 +508,7 @@ function repoPage(p, host, root, active, fill) {
       { key: "packages", label: "Packages", href: to.packages(p.owner, p.repo) },
       { key: "actions", label: "Actions", href: to.actions(p.owner, p.repo) },
       ...(host.web || p.owner !== host.me() ? [] : [{ key: "images", label: "Images", href: to.images(p.owner, p.repo, p.ref) }]),
+      ...(host.web || host.readOnly || p.owner !== host.me() || !host.sites ? [] : [{ key: "site", label: "Site", href: to.site(p.owner, p.repo) }]),
       ...(host.web || host.readOnly || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
@@ -1348,6 +1352,15 @@ function settings(p, host, root) {
   });
 }
 
+// the repository's site (docs/design/sites.md)
+function site(p, host, root) {
+  if (p.owner !== host.me() || !host.sites) { problem("Not found", root); return; }
+  repoPage(p, host, root, "site", (main) => {
+    main.classList.add("settings-main");
+    sitePage(p, host, main, { ago, commit: (id) => link(to.commit(p.owner, p.repo, id), { className: "id", text: short(id) }), pull: (n) => to.pull(p.owner, p.repo, n), actions: to.actions(p.owner, p.repo) });
+  });
+}
+
 // ---- issues and pull requests (docs/design/git.md, Collaboration)
 
 const STATE = { open: ["Open", "green"], closed: ["Closed", "grey"], merged: ["Merged", "blue"] };
@@ -1935,6 +1948,7 @@ export function appData(call, me, onChange) {
     watch: (o, r, level) => call({ do: "watch", owner: whose(o), repo: r, level: level ?? null }),
     fork: (o, r, name) => wrote(call({ do: "fork", owner: o, repo: r, name: name || null })),
     ...ciData(call, wrote),
+    ...siteData(call, k, at, me),
     deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
     newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),

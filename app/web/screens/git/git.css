@@ -444,5 +444,12 @@ c-repohead .forked a { color: var(--link); }
 .git .ci-secrets .rrows .rrow { padding-left: 0; padding-right: 0; }
 .git .note { color: var(--ink-3); }
 .git .run-summary { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--edge); border-radius: var(--r); }
+.git .run-log pre { margin: 8px 0 0; padding: 10px 14px; max-height: 420px; overflow: auto; background: var(--bar); border: 1px solid var(--edge); border-radius: var(--r); font: var(--t-sm)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .git .set .grow-row.ci-fails { flex-direction: column; align-items: flex-start; gap: 4px; }
 .git .ci-secrets p.note, .git .ci-fails p.note { margin: 0; }
+
+.git .site-form { display: flex; flex-direction: column; gap: 14px; }
+.git .set p.note { margin: 0; }
+.git .set .grow-row.site-switch { flex-direction: column; align-items: flex-start; gap: 4px; }
+.git .site-row .by { flex-wrap: wrap; row-gap: 2px; }
+@media (max-width: 640px) { .git .site-row { grid-template-columns: minmax(0, 1fr); gap: 10px; } }

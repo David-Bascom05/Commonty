@@ -475,11 +475,17 @@ impl Ci<'_> {
         } else {
             &artifacts
         };
-        let run = self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, name, p.sent, &output, &masked, kept_artifacts)?;
+        let passed = output.verdict == commonty_ci_client::Verdict::Verified;
+        let mut refused = None;
+        if let Some(spec) = p.spec.as_ref().filter(|_| passed) {
+            let (said, why) = self.deploy_site(spec, kept_artifacts);
+            masked.extend_from_slice(said.as_bytes());
+            refused = why;
+        }
+        let run = self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, name, p.sent, &output, &masked, kept_artifacts, refused)?;
         if report.outputs.iter().any(|o| o.name == "check") {
             self.keep_check(&p.repo, &p.box_key, &get("check")?)?;
         }
-        let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         let mut outputs = commonty_git::runs::report_of(&artifacts).outputs;
         outputs.retain(|_, v| !held.iter().any(|s| !s.is_empty() && v.contains(s.as_str())));
         if let Some(spec) = &p.spec {
@@ -589,10 +595,36 @@ impl Ci<'_> {
         self.act_on(&queue, moved)
     }
 
+    /// The files a passed job left for the repository's site, kept as a
+    /// deployment (docs/design/sites.md). What came of it, for the end of the
+    /// run's log, and why it was not deployed: that fails no run
+    fn deploy_site(&self, spec: &commonty_git::dispatch::JobSpec, artifacts: &[u8]) -> (String, Option<String>) {
+        let Some(built) = built_for_site(spec) else { return Default::default() };
+        self.git_ahead(&spec.repo, false);
+        let kept = self.git_change(|c| {
+            if commonty_git::sites::now(c, &spec.repo)?.is_none() {
+                return Ok(None);
+            }
+            let fresh = commonty_git::repo::Fresh::sync(c, 0);
+            commonty_git::sites::deploy(c, &spec.repo, &built, &mut &artifacts[..], commonty_sites::way::TUNNEL, &fresh)
+        });
+        match kept {
+            Ok(None) => Default::default(),
+            Ok(Some(d)) => {
+                let shown = match crate::sites::show(self, &spec.repo) {
+                    Ok(said) => said,
+                    Err(e) => format!("not on the boxes yet, and tried again: {e}"),
+                };
+                (format!("\ncommonty: kept as the site's deployment {}, {} files\ncommonty: {shown}\n", &d.id[..12], d.files), None)
+            }
+            Err(e) => (format!("\ncommonty: the site was not deployed: {e}\n"), Some(e)),
+        }
+    }
+
     /// A job's opened results stored as the repository's CI run (Logs)
     #[allow(clippy::too_many_arguments)]
     fn store_run(&self, repo: &str, job: &str, revision: &str, workflow: &str, job_name: &str, started: u64,
-        output: &commonty_ci_client::Output, log: &[u8], artifacts: &[u8]) -> Result<serde_json::Value, String> {
+        output: &commonty_ci_client::Output, log: &[u8], artifacts: &[u8], refused: Option<String>) -> Result<serde_json::Value, String> {
         let tmp = self.dir.join("ci-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let log_path = tmp.join(format!("{}.log", &job[..16]));
@@ -618,6 +650,12 @@ impl Ci<'_> {
             std::fs::write(&summary_path, page).map_err(|e| e.to_string())?;
             files.push(commonty_git::ci::File { name: "summary.md".into(), kind: commonty_git::record::OutputKind::Artifact, path: summary_path.clone() });
         }
+        // for the Site tab (siteapp.rs)
+        let refused_path = tmp.join(format!("{}.txt", &job[..16]));
+        if let Some(why) = refused {
+            std::fs::write(&refused_path, why).map_err(|e| e.to_string())?;
+            files.push(commonty_git::ci::File { name: commonty_git::siteapp::REFUSED.into(), kind: commonty_git::record::OutputKind::Artifact, path: refused_path.clone() });
+        }
         self.git_ahead(repo, false);
         let r = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
@@ -626,9 +664,24 @@ impl Ci<'_> {
         let _ = std::fs::remove_file(&log_path);
         let _ = std::fs::remove_file(&art_path);
         let _ = std::fs::remove_file(&summary_path);
+        let _ = std::fs::remove_file(&refused_path);
         let rec = r?;
         Ok(serde_json::json!({ "job": job, "run": rec.run, "conclusion": conclusion, "image": output.image }))
     }
+}
+
+/// The deployment a passed job may make: a push to a branch, or a pull request
+/// of the repository's own. A stranger's pages are not shown at a member's
+/// address
+fn built_for_site(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_git::sites::Built<'_>> {
+    let git_ref = spec.context.github["ref"].as_str().unwrap_or("");
+    let pull = match (spec.event.as_str(), spec.pull) {
+        ("push", None) if !git_ref.starts_with("refs/tags/") => None,
+        ("pull_request", Some(n)) => Some(n.try_into().ok()?),
+        _ => return None,
+    };
+    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now() };
+    (!spec.fork).then_some(built)
 }
 
 /// A public job this device submitted (docs/design/ci.md, Carrying a public
@@ -886,6 +939,13 @@ impl Ci<'_> {
                 }).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
             };
             let repos: Vec<String> = self.git_beside(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
+            for repo in &repos {
+                if let Some(Err(e)) = self.git_behind(|c| commonty_git::siteapp::end_previews(c, &local, repo)) {
+                    eprintln!("previews of {repo}: {e}");
+                }
+            }
+            crate::sites::show_all(self, &repos);
+            crate::sites::check_all(self, &local, &repos);
             for repo in repos {
                 if let Some(Err(e)) = self.git_behind(|c| commonty_git::pulls::queue(c, &local, &repo, &name_of, left > 0, at)) {
                     eprintln!("pull requests of {repo}: {e}");
@@ -1093,11 +1153,18 @@ impl Ci<'_> {
             })
         };
         let result = get("result")?.ok_or("no result")?;
-        let (output, log, artifacts) = commonty_ci_client::private::open_results(
+        let (output, mut log, artifacts) = commonty_ci_client::private::open_results(
             &p.made.kept(assignment), &result, &get("log")?.ok_or("no log")?, &get("artifacts")?.ok_or("no artifacts")?,
         )?;
         let name = p.spec.name.as_deref().unwrap_or(&p.spec.job_name);
-        self.store_run(&p.spec.repo, &p.made.job, &p.spec.commit, &p.spec.workflow, name, p.submitted, &output, &log, &artifacts)?;
+        let passed = output.verdict == commonty_ci_client::Verdict::Verified;
+        let mut refused = None;
+        if passed {
+            let (said, why) = self.deploy_site(&p.spec, &artifacts);
+            log.extend_from_slice(said.as_bytes());
+            refused = why;
+        }
+        self.store_run(&p.spec.repo, &p.made.job, &p.spec.commit, &p.spec.workflow, name, p.submitted, &output, &log, &artifacts, refused)?;
         if let Some(bytes) = get("check")? {
             self.keep_check(&p.spec.repo, &assignment_runner(p), &bytes)?;
         }
@@ -1114,7 +1181,6 @@ impl Ci<'_> {
         commonty_ci_client::approve_candidate(&mut attempt, key)?;
         let approval = commonty_control_worker::engine::Approval { result: attempt };
         control.call(sign, subject, "approve", serde_json::to_string(&approval).map_err(|e| e.to_string())?)?;
-        let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         self.keep_artifacts(&p.spec, &artifacts)?;
         self.report_run(&p.spec, passed, commonty_git::runs::report_of(&artifacts).outputs)
     }
@@ -1168,6 +1234,22 @@ mod sender_tests {
             "context": commonty_ci_workflow::context::Context::default(), "run_id": 1, "queued": 1,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn only_the_repositorys_own_pushes_and_pull_requests_deploy_a_site() {
+        let of = |event: &str, git_ref: &str, pull: Option<u64>, fork: bool| {
+            let mut s = spec(&["ubuntu-24.04"]);
+            (s.event, s.pull, s.fork) = (event.into(), pull, fork);
+            s.context.github = serde_json::json!({ "ref": git_ref });
+            built_for_site(&s).map(|b| b.pull)
+        };
+        assert_eq!(of("push", "refs/heads/main", None, false), Some(None));
+        assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), false), Some(Some(7)));
+        assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), true), None, "a fork's");
+        assert_eq!(of("push", "refs/tags/main", None, false), None, "a tag named as the branch");
+        assert_eq!(of("release", "refs/tags/v1", None, false), None);
+        assert_eq!(of("schedule", "refs/heads/main", None, false), None);
     }
 
     #[test]

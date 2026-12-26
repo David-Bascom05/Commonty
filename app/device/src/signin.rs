@@ -24,11 +24,11 @@ pub use commonty_accounts::Users;
 pub const BUILT_IN: &str = include_str!("../../../fleet/fleet.json");
 
 /// Every address in it of a live service or box, and what only serves to
-/// reach one: users, storage, control, mail, push, alerts, the Git site and
-/// where updates are looked for. Its keys and names are not addresses
-const PINNED: [&str; 13] = [
+/// reach one: users, storage, control, mail, push, alerts, the Git site,
+/// members' sites and where updates are looked for. Its keys and names are not addresses
+const PINNED: [&str; 14] = [
     "usersUrl", "storageUrl", "controlUrl", "mailUrl", "alertsUrl", "crashUrl", "unlockUrl", "gitUrl",
-    "transportRelays", "fcm", "mailPushVapid", "releaseSources", "releaseCaches",
+    "sitesDomain", "transportRelays", "fcm", "mailPushVapid", "releaseSources", "releaseCaches",
 ];
 
 /// A test is given none of them: tests are built refusing, and the app's
@@ -72,6 +72,11 @@ pub fn fleet() -> serde_json::Value {
         }
     }
     fleet
+}
+
+/// Whether the fleet names `field`: what it does not name is not offered.
+pub fn has(field: &str) -> bool {
+    fleet()[field].is_string()
 }
 
 /// One text setting of fleet.json
