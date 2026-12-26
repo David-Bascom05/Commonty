@@ -24,7 +24,8 @@ for (const type of ["copy", "cut", "paste"]) document.addEventListener(type, (e)
 // lines themselves; whole(b): a line with what goes along; back(id): the cursor into a line;
 // act(name, lines, e): does it with them (`lines` in order, only the outermost ones), and says
 // so, or not; copied(lines): what stands for them on the clipboard; paste(e, line)
-export function manyLines({ body, rows, lines, whole, shut, back, act, copied, paste }) {
+// `leaves`: what the editor stands in shuts at Esc, which then goes on to it
+export function manyLines({ body, rows, lines, whole, shut, back, act, copied, paste, leaves }) {
   // `from`: where it began, `to`: where it was drawn last
   let ids = new Set(), from = null, to = null;
   const name = body.ariaLabel;
@@ -96,7 +97,7 @@ export function manyLines({ body, rows, lines, whole, shut, back, act, copied, p
     } else if (key === "Tab") does(e.shiftKey ? "out" : "in");
     else if (key === "Delete" || key === "Backspace") does("delete");
     else if (key === "Enter") { const id = to; clear(); back(id); }
-    else if (key === "Escape") { const id = to; clear(); back(id, true); }
+    else if (key === "Escape") { const id = to; clear(); if (leaves) done = false; else back(id, true); }
     else done = false;
     if (done) { e.preventDefault(); e.stopPropagation(); }
   });
