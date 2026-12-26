@@ -1,6 +1,7 @@
 // Docs in a real window with the real guides: its folders fold, a guide has
 // the window's width at every size, a search says each guide once in a few
-// wrapped lines, and a guide found opens.
+// wrapped lines, a guide found opens, and the headings beside a guide follow
+// the reading.
 //   node docs.mjs <app/web> <docs/guide> <chromium> [folder for pictures]
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -37,7 +38,7 @@ const leaf = (path) => `document.querySelector(${JSON.stringify(`.doc-list .leaf
 async function widths() {
   const p = await opened({ width: 1280, height: 800 }, "start-here/recovery-key");
   let last = 0;
-  for (const [w, h] of [[900, 700], [1200, 800], [1280, 800], [1600, 900], [1920, 1080], [2560, 1440]]) {
+  for (const [w, h] of [[900, 700], [1200, 800], [1280, 800], [1600, 900], [1920, 1080], [2560, 1440], [3440, 1440]]) {
     await p.resize(w, h);
     await p.rest();
     const is = await p.run(`(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), side = r(".doc-side"), text = r(".doc-page"), heads = r(".doc-heads"), size = parseFloat(getComputedStyle(document.querySelector(".doc-page .md")).fontSize);
@@ -49,6 +50,16 @@ async function widths() {
     last = is.size;
     await shot(p, `docs-${w}`);
   }
+  await p.close();
+}
+
+// in a very wide window a guide's text goes on beside its picture, which keeps its size
+async function pictured() {
+  const p = await opened({ width: 2560, height: 1440 }, "apps/files/index");
+  const is = await p.run(`(() => { const i = document.querySelector(".doc-page .md img"); if (!i) return null; const a = i.parentElement.getBoundingClientRect(), all = [...document.querySelectorAll(".doc-page .md > :not(:has(> img))")].map((e) => e.getBoundingClientRect());
+    return { wide: a.width, edge: document.querySelector(".doc-page").getBoundingClientRect().right - a.right, beside: all.filter((r) => r.top < a.bottom && r.bottom > a.top && r.left < a.left).length }; })()`);
+  check("2560 wide: the text goes on beside a picture", is && is.wide >= 900 && is.edge < 1 && is.beside > 0, is);
+  await shot(p, "docs-picture-2560");
   await p.close();
 }
 
@@ -94,7 +105,36 @@ async function finds() {
   }
 }
 
-for (const part of [widths, folds, finds]) try { await part(); } catch (e) { bad.push(`stopped: ${e.message}`); }
+// the headings at the right: the one being read is marked, each has its turn
+// from the top to the end, and one pressed is marked though the end is near
+async function follows() {
+  for (const [w, h] of [[1200, 700], [1920, 700]]) {
+    const p = await opened({ width: w, height: h }, "start-here/recovery-key"), at = `${w} wide`;
+    const on = () => p.run(`[...document.querySelectorAll(".doc-heads a[aria-current]")].map((a) => a.textContent).join("|")`);
+    const all = await p.run(`[...document.querySelectorAll(".doc-page .md :is(h2, h3)")].map((x) => x.textContent)`);
+    check(`${at}: the first heading is marked at the top`, await on() === all[0], await on());
+    const seen = [];
+    const most = await p.run(`(() => { const m = document.querySelector(".doc-main"); return m.scrollHeight - m.clientHeight; })()`);
+    check(`${at}: the guide is longer than the window`, most > 100, most);
+    for (let y = 0; y <= most; y += Math.max(8, most / 60)) {
+      await p.run(`document.querySelector(".doc-main").scrollTop = ${Math.ceil(y)}`);
+      await p.rest();
+      const now = await on();
+      if (now !== seen.at(-1)) seen.push(now);
+    }
+    check(`${at}: each heading has its turn, in order`, seen.join() === all.join(), seen);
+    await shot(p, `docs-reading-${w}`);
+    for (const i of [all.length - 1, all.length - 2, 0]) {
+      await p.click(...await middle(p, `document.querySelectorAll(".doc-heads a")[${i}]`));
+      await p.rest();
+      const is = await p.run(`(() => { const r = document.querySelectorAll(".doc-page .md :is(h2, h3)")[${i}].getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`);
+      check(`${at}: "${all[i]}" pressed is marked and in view`, is && await on() === all[i], await on());
+    }
+    await p.close();
+  }
+}
+
+for (const part of [widths, folds, finds, follows, pictured]) try { await part(); } catch (e) { bad.push(`stopped: ${e.message}`); }
 await b.close();
 site.close();
 for (const x of bad) console.error(`docs: ${x}`);

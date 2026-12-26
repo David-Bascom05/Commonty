@@ -3,7 +3,7 @@ title: Edit a photo
 description: Crop, turn, straighten, adjust the light and colour, add a filter, and draw on a photo.
 ---
 
-Your original is never changed, so you can always go back to it.
+Your original is never changed, so you can always go back to it. An edit is kept beside it.
 
 ![The editor: the photo with crop, adjust, filter and markup controls](edit.png)
 
@@ -28,9 +28,18 @@ Point at a symbol to see its name.
 
 To leave without saving, click **Cancel** and then **Discard**.
 
-To go back, open the editor, click **Reset**, then **Save**.
+## Where the edit shows
 
-Saving replaces an edit you made before.
+The edit shows when you open the photo in the editor. The timeline, the large picture and shared albums go on showing the original. To get a file with the edit in it, [save a copy with `--edited`](save-copies.md#save-the-edited-version).
+
+## Go back to the original
+
+1. Open the photo and click **Edit**.
+2. Click **Reset**, then **Save**.
+
+## If something goes wrong
+
+- Editing a video changes nothing: edits are for photos.
 
 ## A blur does not hide the original
 
@@ -38,4 +47,5 @@ The blur is in the editor and in photos you export with their edits. Looking thr
 
 ## Related
 
+- [Save copies to a folder](save-copies.md)
 - [Look through photos and videos](view.md)

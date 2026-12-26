@@ -157,12 +157,33 @@ export function show(box, params, files) {
     return [el("h1", { text: page.title }), md];
   };
 
+  // the headings beside the guide: the one being read is marked. Where that is
+  // goes down the window as the guide does, so the last ones have their turn too
+  let parts = [], gone = null;
+  const mark = (h) => {
+    [...heads.children].forEach((a, i) => {
+      a.ariaCurrent = parts[i] === h ? "location" : null;
+      if (parts[i] === h) heads.scrollTop = Math.min(a.offsetTop, Math.max(heads.scrollTop, a.offsetTop + a.offsetHeight - heads.clientHeight));
+    });
+  };
+  const follow = () => {
+    const main = article.parentElement;
+    if (gone !== null && Math.abs(main.scrollTop - gone) < 2) return; // still where a press went
+    gone = null;
+    const most = main.scrollHeight - main.clientHeight, top = main.getBoundingClientRect().top;
+    const line = top + 32 + (most > 0 ? main.scrollTop / most : 0) * (main.clientHeight - 32);
+    mark(parts.findLast((h) => h.getBoundingClientRect().top <= line) ?? parts[0]);
+  };
+  const goTo = (h) => { h.scrollIntoView(); gone = article.parentElement.scrollTop; mark(h); };
+
   draw = ({ id, hash }) => {
     article.replaceChildren(...content(id));
     article.parentElement.scrollTop = 0;
-    if (hash) article.querySelector(`#doc-${slug(hash)}`)?.scrollIntoView();
-    const parts = [...article.querySelectorAll(".md h2, .md h3")];
-    heads.replaceChildren(...parts.map((h) => anchor(`#${h.id}`, { className: h.localName, text: h.textContent, ongo: () => h.scrollIntoView() })));
+    parts = [...article.querySelectorAll(".md h2, .md h3")];
+    heads.replaceChildren(...parts.map((h) => anchor(`#${h.id}`, { className: h.localName, text: h.textContent, ongo: () => goTo(h) })));
+    const asked = hash && article.querySelector(`#doc-${slug(hash)}`);
+    gone = null;
+    if (asked) goTo(asked); else follow();
     for (const p of around(tree, id)) if (!opened.has(p)) opened.add(p);
     side.current = id;
     if (!list.firstChild) listed();
@@ -178,7 +199,7 @@ export function show(box, params, files) {
       el("c-button", { variant: "quiet", icon: "back", label: "Back", onclick: () => back() }),
       query,
       list),
-    el("div", { className: "doc-main" },
+    el("div", { className: "doc-main", onscroll: follow },
       el("c-button", { className: "doc-all", variant: "quiet", icon: "back", label: "All guides", onclick: () => box.classList.remove("reading") }),
       article, heads));
   open(first);
