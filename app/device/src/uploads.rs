@@ -556,6 +556,9 @@ impl Device {
             u["cut"] = json!({ "done": c.done, "count": c.count, "whole": c.whole });
         }
         u["waits"] = json!(self.space_waits()?);
+        // said once
+        let refused = self.names_refused();
+        if !refused.is_empty() { u["unnamed"] = json!(refused); }
         u["down"] = self.downloads()?;
         Ok(u)
     }

@@ -15,8 +15,10 @@ use zeroize::Zeroizing;
 /// change it
 pub type Readers = Vec<(String, Vec<(String, bool)>)>;
 
+mod names;
 mod placed;
 mod waiting;
+pub use names::Rename;
 pub use placed::To;
 
 // Session metadata is durable when it changes, not on every read/open.
@@ -452,10 +454,14 @@ impl Device {
     /// One turn of sending what is kept; true: there is more
     pub(crate) fn shared_give(&self)->Result<bool,String>{
         self.backs_left();
+        // a rename waits for what was saved before it, and may free a name
+        if let Err(e)=self.names_left(){eprintln!("shared: renamed here, sent later: {e}");}
         self.shared_outbox()?;
+        self.names_left()?;
         self.shared_left()
     }
     pub(crate) fn shared_left(&self)->Result<bool,String>{
+        if self.names_wait()?{return Ok(true);}
         match std::fs::read_dir(self.dir.join("shared/outbox")){
             // one refused waits for the person
             Ok(mut left)=>Ok(left.any(|e|e.is_ok_and(|e|e.file_name().to_string_lossy().ends_with(".stream") && !self.is_refused(&e.path()) && !self.is_held(&e.path())))),
@@ -464,9 +470,13 @@ impl Device {
         }
     }
     pub(crate) fn shared_save_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
+        // renamed here and not sent yet: saved under the name it has there, and
+        // sent before the rename
+        let (name,renames)=self.space_was(record,name).unwrap_or_else(|e|{eprintln!("shared: what is renamed here is not known: {e}");(name.into(),Vec::new())});let name=name.as_str();
         let edit=self.shared_file_namespace(record,name).and_then(|namespace|self.with_shared(namespace,false,|content|content.file_edit(name,&[],now()))).ok();
         let (edit,after)=self.space_over(record,name,edit)?;
-        self.queue_shared_reader(record,name,input,edit,after)?;
+        let kept=self.queue_shared_reader(record,name,input,edit,after)?;
+        self.names_after(&renames,&kept)?;
         if let Err(error)=self.shared_outbox(){eprintln!("shared file saved locally, awaiting sync: {error}");}Ok(())
     }
 
@@ -481,6 +491,7 @@ impl Device {
         // these wait for no turn of the pass, nor for what stops it
         self.backs_left();
         let result=self.shared_maintenance_pass();
+        if let Err(e)=self.names_left(){eprintln!("shared: renamed here, sent later: {e}");}
         if let Err(error)=&result {
             let status=commonty_app_core::commands::SharedProtection{pending:1,checked_at:now(),error:Some(error.clone()),..Default::default()};
             let bytes=serde_json::to_vec(&status).map_err(|e|e.to_string())?;
@@ -795,7 +806,7 @@ impl Device {
         })?;
         if let Some(lost)=lost{return self.space_lost(filename,lost);}
         if complete {
-            if let Some((mark,name))=went{self.space_followed(filename,&namespace,&name,mark)?;}
+            if let Some((mark,name))=went{self.space_listed_with(&namespace.record,&namespace.thing,&name,(intent.source.bytes,intent.time),mark)?;self.names_follow(filename,&namespace.thing,&intent.name,&name)?;self.space_followed(filename,&namespace,&name,mark)?;}
             commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"),path).map_err(|e|e.to_string())?;
             self.beside_done(filename);
         }
@@ -855,14 +866,18 @@ impl Device {
         // each waiting file once, in turn, so that a save is not left behind an
         // older one; after three failures the rest wait for the next pass
         // (away from the boxes each would fail slowly)
-        let mut tried = std::collections::BTreeSet::new();
+        let (mut tried, mut held) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         let mut failures = Vec::new();
         while tried.len() < 32 && failures.len() < 3 {
             let Some(path)=commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())? else { break };
+            // one that waits for another gets its turn once that one is sent
+            if self.is_refused(&path) || self.is_held(&path) {
+                if !held.insert(path) { break; }
+                continue;
+            }
             if !tried.insert(path.clone()) { break; }
-            if self.is_refused(&path) || self.is_held(&path) { continue; }
             let attempt=if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(&path)}else{self.migrate_legacy_outbox(&path)};
-            let Err(error) = attempt else { continue };
+            let Err(error) = attempt else { held.clear(); continue };
             // one that is refused holds up no other: Files shows it, with why
             match (self.refused_for_good(&path, &error), path.file_name().and_then(|n| n.to_str()), self.this_sitting()) {
                 (Some((intent, why)), Some(kept), Some(s)) => {

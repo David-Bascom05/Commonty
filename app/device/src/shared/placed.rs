@@ -193,6 +193,15 @@ impl Device {
 
     /// Held from here on: Files shows it, and it is tried no more
     pub(super) fn space_lost(&self, kept: &str, lost: Lost) -> Result<(), String> {
+        let mut intent = self.space_kept(kept)?;
+        if let (Some(edit), Some(now)) = (intent.edit.as_mut(), &lost.now) {
+            // renamed from here meanwhile: no question, it goes along
+            if self.named_here(&edit.namespace.thing, &edit.name, now) {
+                edit.name = now.clone();
+                (intent.name, intent.progress, intent.chain) = (now.clone(), None, [0; 32]);
+                return self.save_stream_intent(kept, &intent);
+            }
+        }
         self.keep_beside(kept, Beside { lost: Some(lost), ..self.beside(kept) })?;
         self.tell_page("files");
         Ok(())

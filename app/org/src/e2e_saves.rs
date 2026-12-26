@@ -329,6 +329,99 @@ fn a_save_whose_file_was_renamed_meanwhile_waits_for_the_person() {
     });
 }
 
+// Renamed with no connection: shown so at once, to open and to save, there
+// after a restart, and on the boxes once they are reached, with what was saved
+// before it and after it in the one file
+#[test]
+fn a_rename_with_no_connection_shows_at_once_and_is_sent_with_what_is_saved() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        for (n, t) in [("trip/a.txt", "a"), ("trip/day/b.txt", "b"), ("tour.txt", "c")] { ann.shared_save_file(id, n, t.as_bytes()).unwrap(); }
+        within("the list has them", || ann.space_things(id).unwrap().iter().filter(|t| !t.unsent).count() == 4);
+        let thing = |d: &Device, name: &str| d.things().unwrap().into_iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no {name}")).namespace;
+        let name = |d: &Device, l: &[(&str, &str, &str)]| {
+            let names: Vec<_> = l.iter().map(|(of, from, to)| json!({ "thing": thing(d, of), "from": from, "to": to })).collect();
+            d.files(&serde_json::from_value(json!({ "do": "name", "space": id, "names": names })).unwrap())
+        };
+        let shown = |d: &Device| { let mut l: Vec<_> = d.things().unwrap().into_iter().map(|t| t.name).collect(); l.sort(); l };
+        let text = |d: &Device, n: &str| d.space_view(n, thing(d, n).as_deref()).unwrap().text;
+
+        cut.store(true, SeqCst);
+        ann.shared_save_file(id, "trip/a.txt", b"before").unwrap();
+        ann.shared_save_file(id, "trip/new.txt", b"new").unwrap();
+        name(&ann, &[("trip/a.txt", "trip/", "journey")]).unwrap();
+        name(&ann, &[("journey/a.txt", "journey/a.txt", "journey/plan.txt"), ("plan.txt", "plan.txt", "notes.txt")]).unwrap();
+        // within its folder it moves, a taken name gets a number
+        assert_eq!(name(&ann, &[("journey/day/b.txt", "journey/day/b.txt", "journey/plan.txt")]).unwrap()["names"], json!(["journey/plan (2).txt"]));
+        // from one shared folder to another it is not moved, nor out of the space's names
+        for bad in ["tour/b.txt", "b.txt", "journey/../x", "journey//x"] { assert!(name(&ann, &[("journey/plan (2).txt", "journey/plan (2).txt", bad)]).is_err(), "{bad}"); }
+        assert!(ann.files(&serde_json::from_value(json!({ "do": "name", "space": "00".repeat(32), "names": [] })).unwrap()).is_err(), "another space than the one shown");
+        ann.shared_save_file(id, "journey/plan.txt", b"after").unwrap();
+        let now = ["journey/new.txt", "journey/plan (2).txt", "journey/plan.txt", "notes.txt", "tour.txt"];
+        assert_eq!(shown(&ann), now);
+        assert_eq!(text(&ann, "journey/plan.txt").as_deref(), Some("after"));
+        for p in files_under(ann.storage_dir().parent().unwrap()).into_iter().filter(|p| p.to_string_lossy().contains("shared")) {
+            assert!(!std::fs::read(&p).unwrap().windows(7).any(|w| w == b"journey"), "to be read in {}", p.display());
+        }
+
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!(shown(&ann), now);
+        cut.store(false, SeqCst);
+        reached(&ann);
+        within("all of it is there", || {
+            let went = ann.shared_maintenance();
+            assert_eq!(shown(&ann), now, "never the old names again");
+            let (boxes, wait) = (there(&ann, id), ann.things().unwrap().into_iter().filter(|t| t.unsent).map(|t| (t.name, t.namespace)).collect::<Vec<_>>());
+            println!("there: {boxes:?}, waiting: {wait:?}, {went:?}, {}", ann.uploads().unwrap()["waits"]);
+            boxes == now && wait.is_empty()
+        });
+        assert_eq!((reads(&ann, id, "journey/plan.txt").as_deref(), reads(&ann, id, "journey/plan (2).txt").as_deref(), reads(&ann, id, "journey/new.txt").as_deref()), (Some("after"), Some("b"), Some("new")));
+        assert_eq!(ann.uploads().unwrap()["waits"], json!([]), "its own rename asks nothing");
+        // with a connection: the same, and nothing of it is left to send
+        name(&ann, &[("tour.txt", "tour.txt", "notes.txt")]).unwrap();
+        within("sent", || there(&ann, id).iter().any(|n| n == "notes (2).txt"));
+        assert_eq!(reads(&ann, id, "notes (2).txt").as_deref(), Some("c"));
+    });
+}
+
+// Somebody else took the name, or the file, before the rename came
+#[test]
+fn a_rename_that_comes_second_takes_nobodys_file() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        for (n, t) in [("trip/a.txt", "a"), ("trip/b.txt", "b")] { ann.shared_save_file(id, n, t.as_bytes()).unwrap(); }
+        within("the list has them", || ann.space_things(id).unwrap().iter().filter(|t| !t.unsent).count() == 3);
+        let thing = ann.things().unwrap().into_iter().find(|t| t.name == "trip/a.txt").unwrap().namespace.unwrap();
+        let name = |from: &str, to: &str| ann.files(&serde_json::from_value(json!({ "do": "name", "space": id, "names": [{ "thing": thing, "from": from, "to": to }] })).unwrap()).unwrap();
+        // changed by somebody else, while this device has the list from before
+        let lists = ann.storage_dir().parent().unwrap().join("shared/lists");
+        let before: Vec<_> = files_under(&lists).into_iter().map(|p| (std::fs::read(&p).unwrap(), p)).collect();
+        let of = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing: thing.clone() };
+        ann.with_shared(of, true, |c| {
+            c.put("trip/x.txt", b"theirs", 5)?;
+            c.remove("trip/b.txt")?;
+            c.commit().map(|_| ())
+        })
+        .unwrap();
+        cut.store(true, SeqCst);
+        for (bytes, p) in before { std::fs::write(p, bytes).unwrap(); }
+        name("trip/a.txt", "trip/x.txt");
+        name("trip/x.txt", "trip/y.txt");
+        name("trip/b.txt", "trip/z.txt");
+        cut.store(false, SeqCst);
+        reached(&ann);
+        within("sent", || {
+            let _ = ann.shared_maintenance();
+            let now = there(&ann, id);
+            println!("there: {now:?}");
+            now == ["plan.txt", "trip/x.txt", "trip/y.txt"]
+        });
+        assert_eq!((reads(&ann, id, "trip/x.txt").as_deref(), reads(&ann, id, "trip/y.txt").as_deref()), (Some("theirs"), Some("a")));
+    });
+}
+
 // The file is there and nobody touched it: saved over with no connection it
 // is one file with what was saved last, and no copy beside it
 #[test]
