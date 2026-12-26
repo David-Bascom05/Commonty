@@ -222,15 +222,17 @@ impl Api {
 
     /// What is seen in Trash for the first time is noted, its 30 days begin
     /// (`Vault::goes_at`). What was there for all of them goes, one at a time,
-    /// so that nothing else waits for it; ends when Passwords closes
-    pub fn empty_trash(&self) {
+    /// so that nothing else waits for it; ends when Passwords closes. `now`,
+    /// in milliseconds since 1970, is confirmed by another computer: a wrong
+    /// clock here would erase what was deleted today, on every device
+    pub fn empty_trash(&self, now: i64) {
         let old = {
             let mut i = self.inner();
             let Some(o) = i.open.as_mut() else { return };
             let store = o.store.clone();
             // not noted now (no room): its days begin at the next look, later
-            let _ = o.vault.note_trash(store.as_ref());
-            o.vault.long_in_trash()
+            let _ = o.vault.note_trash(store.as_ref(), now);
+            o.vault.long_in_trash(now)
         };
         if old.is_empty() {
             return;
@@ -239,7 +241,7 @@ impl Api {
             let mut i = self.inner();
             let Some(o) = i.open.as_mut() else { return };
             // taken out of Trash since it was listed: it stays
-            if o.vault.long_in_trash().contains(&id) {
+            if o.vault.long_in_trash(now).contains(&id) {
                 let store = o.store.clone();
                 // not deleted now (no room, or changed on another device meanwhile): the next opening looks again
                 let _ = o.vault.purge(store.as_ref(), &id);
@@ -249,6 +251,11 @@ impl Api {
         if let Some(user) = user {
             self.hub.sync_vault(&user);
         }
+    }
+
+    /// Whether anything is in Trash, while open
+    pub fn has_trash(&self) -> bool {
+        self.inner().open.as_ref().is_some_and(|o| o.vault.items.values().any(|r| r["deletedDate"].is_string()))
     }
 
     pub fn is_open(&self) -> bool {
