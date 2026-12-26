@@ -47,6 +47,29 @@ function music() {
 const settled = () => new Promise((ok) => setImmediate(ok));
 const LYRICS = { synced: [[0, "one"], [5000, "two"]] };
 
+// the search as it runs, with the sources a stand-in: what each is asked
+function searching(own) {
+  const asked = [];
+  const page = node("div");
+  page.isConnected = true;
+  const body = node("div");
+  body.append(node("div"), node("div"));
+  Object.defineProperty(body, "lastChild", { get: () => body.children.at(-1) });
+  body.children[1].classList.add = body.children[1].classList.remove = () => {};
+  const ask = (a) => { asked.push(a); return Promise.resolve(a.do === "catalogueSuggest" ? { genres: [{ source: "made" }] } : { items: [] }); };
+  const m = new Function("el", "page", "ask", "whole", "fillOwn", "fill", "recordCard", "ownOnly", `const search = { turn: 0, sources: null, names: [] }, view = { kind: "search" }, query = "rope", lib = {};
+    ${cut("function fillSearch(")}
+    return fillSearch;`)(el, page, ask, (l) => l, () => () => true, () => {}, () => ({}), () => own);
+  m(body);
+  return asked;
+}
+test("a search of one's own music alone asks no catalogue, and one of everything does", async () => {
+  const own = searching(true), all = searching(false);
+  await settled(); await settled();
+  assert.deepEqual(own.filter((a) => a.do === "catalogueSearch"), []);
+  assert.equal(all.filter((a) => a.do === "catalogueSearch" && a.words === "rope").length, 2);
+});
+
 test("lyrics that come once the player has stopped draw nothing and throw nothing", async () => {
   const m = music();
   m.set({ track: "t1", ms: 6000, order: [], queue: [], at: 0 }, "lyrics");
@@ -84,9 +107,9 @@ function bar(castTo = "") {
   page.append(el("div", { className: "mu-bar" }));
   const asked = [];
   const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
-  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false;
+  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null;
     const document = { activeElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
-    const names = () => ({}), show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
+    const noJump = () => {}, names = () => ({}), show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
     ${cut("function drawBar() {")}
     ${cut("function control(")}
@@ -152,4 +175,18 @@ test("Pause pauses the speaker that is played to, and Play plays it", () => {
   b.big().onclick();
   b.big().onclick();
   assert.deepEqual(b.asked.map((a) => [a.do, a.op]), [["castDo", "pause"], ["castDo", "play"]]);
+});
+
+test("a song's menu takes it out of the music, in a playlist too", () => {
+  const all = readFileSync(new URL("../../app/web/screens/music/playlists.js", import.meta.url), "utf8");
+  const code = all.replace(/^import .*$/gm, "").replace("export function playlists(", "function playlists(");
+  let items, gone;
+  const lists = new Function("el", "popup", "confirmPopup", "toast", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {})(
+    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; } });
+  for (const p of [undefined, { id: "p1", tracks: ["s2"] }]) {
+    gone = null;
+    lists.ofSong(null, "s2", p, 0);
+    items.find((i) => i.label === "Move to Trash")?.onpick();
+    assert.equal(gone, "s2");
+  }
 });

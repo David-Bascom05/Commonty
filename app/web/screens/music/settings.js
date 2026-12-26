@@ -1,43 +1,29 @@
-// Settings, Music (docs/design/music.md): one column inside Commonty's
-// Settings, with a way back to Music. What is here is what Music does now:
-// the small copies Import makes, and what this device holds.
+// Music's own settings page (docs/design/music.md), opened from Music's side bar,
+// with a way back to Music: the small copies Import makes, what is looked up,
+// what this device holds, and the Subsonic server. Moved out of Commonty's
+// Settings: an app's settings live inside the app.
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { says } from "../../kit/failure.js";
-import { invoke, go, fail, take } from "../../app.js";
+import { invoke, fail, take } from "../../app.js";
+import { appSettings, section, block, toggle } from "../appsettings.js";
 
 const ask = (action, pin) => invoke("music", { action, pin: pin ?? null });
 
-function section(title, body) {
-  return el("section", { className: "sect" }, el("h2", { text: title }), body);
-}
+export const musicSettings = appSettings({ app: "music", label: "Music", load: async () => {
+  let p = await ask({ do: "prefs" });
+  const save = (key, on) => ask({ do: "prefs", [key]: on }).then((n) => (p = n)[key], (e) => { fail(e); return p[key]; });
+  return [
+    section("Import", el("c-row", { icon: "music", title: "Make a small copy of each song", meta: "A smaller Ogg Opus copy for phones and mobile data; the original is always kept",
+      end: toggle("Make a small copy of each song", p.smallCopies !== false, (on) => save("smallCopies", on)) })),
+    section("Look-ups", el("c-row", { icon: "globe", title: "Look up lyrics and covers", meta: "Asks LRCLIB, MusicBrainz and the Cover Art Archive with a song's or album's names; off, nothing is asked",
+      end: toggle("Look up lyrics and covers", p.lookups === true, (on) => save("lookups", on)) })),
+    section("In your library", el("c-row", { icon: "folder", title: "Songs", meta: `${p.songs} song${p.songs === 1 ? "" : "s"}${p.trash ? `, ${p.trash} in Trash for 30 days` : ""}` })),
+    serverSection(),
+  ];
+} });
 
-function toggle(label, on, change) {
-  const t = el("c-toggle", { label, checked: on });
-  // shown as the app has it, whatever became of the change
-  t.addEventListener("change", (e) => change(e.detail).then((now) => { t.checked = now; }));
-  return t;
-}
-
-export function musicTab() {
-  const body = el("div", { className: "tab music-tab" }, el("div", { className: "empty", text: "Loading…" }));
-  ask({ do: "prefs" }).then((p) => {
-    const save = (key, on) => ask({ do: "prefs", [key]: on }).then((n) => (p = n)[key], (e) => { fail(e); return p[key]; });
-    body.replaceChildren(
-      el("button", { type: "button", className: "link-back", onclick: () => go("music"), text: "← Back to Music" }),
-      section("Import", el("div", { className: "card rows" },
-        el("c-row", { icon: "music", title: "Make a small copy of each song", meta: "A smaller Ogg Opus copy for phones and mobile data; the original is always kept",
-          end: toggle("Make a small copy of each song", p.smallCopies !== false, (on) => save("smallCopies", on)) }))),
-      section("Look-ups", el("div", { className: "card rows" },
-        el("c-row", { icon: "globe", title: "Look up lyrics and covers", meta: "Asks LRCLIB, MusicBrainz and the Cover Art Archive with a song's or album's names; off, nothing is asked",
-          end: toggle("Look up lyrics and covers", p.lookups === true, (on) => save("lookups", on)) }))),
-      section("In your library", el("div", { className: "card rows" },
-        el("c-row", { icon: "folder", title: "Songs", meta: `${p.songs} song${p.songs === 1 ? "" : "s"}${p.trash ? `, ${p.trash} in Trash for 30 days` : ""}` }))),
-      serverSection());
-  }).catch((e) => { body.replaceChildren(says(el("div", { className: "empty" }), `Music could not be read: ${e}`)); });
-  return body;
-}
+export const screens = { musicSettings };
 
 // The Subsonic server (music.md, The in-app Subsonic server): off until the
 // person turns it on with the device PIN, on this computer only
@@ -70,5 +56,5 @@ function serverSection() {
         el("c-row", { icon: "x", title: "Turn off", meta: "Stops the server", end: el("button", { type: "button", className: "link-back", text: "Turn off", onclick: () => ask({ do: "subsonic", op: "disable" }).then(draw, fail) }) })));
   };
   ask({ do: "subsonic", op: "state" }).then(draw, () => box.replaceChildren(el("div", { className: "empty", text: "The Subsonic server could not be read" })));
-  return section("Subsonic apps", box);
+  return block("Subsonic apps", box);
 }
