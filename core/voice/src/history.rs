@@ -53,10 +53,10 @@ pub struct Record {
 pub const SKEW: u64 = 300;
 
 impl Record {
-    /// `dictation/history/<yyyy-mm>/<id>.json` in the member's own space.
+    /// `.commonty/dictation/history/<yyyy-mm>/<id>.json` in the member's own space.
     pub fn path(&self) -> String {
         let (y, m) = year_month(self.at);
-        format!("dictation/history/{y:04}-{m:02}/{}.json", self.id)
+        format!(".commonty/dictation/history/{y:04}-{m:02}/{}.json", self.id)
     }
 
     pub fn expired(&self, now: u64, keep: Retention) -> bool {
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn paths_by_month() {
-        assert_eq!(rec(1_766_188_800, "x").path(), "dictation/history/2025-12/id1766188800.json");
+        assert_eq!(rec(1_766_188_800, "x").path(), ".commonty/dictation/history/2025-12/id1766188800.json");
         assert_eq!(year_month(0), (1970, 1));
         assert_eq!(year_month(951_782_400), (2000, 2)); // 2000-02-29
     }

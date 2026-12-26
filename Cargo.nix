@@ -6828,6 +6828,21 @@ rec {
             features = [ "rt" ];
           }
         ];
+        devDependencies = [
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
 
       };
       "commonty-app-files" = rec {

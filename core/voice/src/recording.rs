@@ -70,7 +70,6 @@ pub fn path_ok(path: &str) -> bool {
         && !path.contains('\\')
         && !path.split('/').any(|p| p.is_empty() || p == "." || p == "..")
         && !path.starts_with(".commonty/")
-        && !path.starts_with("dictation/")
         && claims::is_media(path)
 }
 
@@ -227,10 +226,10 @@ mod tests {
 
     #[test]
     fn only_plain_recordings_in_the_members_own_space_may_be_asked_for() {
-        for ok in ["Calls/a.m4a", "x.wav", "a/b/c.MKV"] {
+        for ok in ["Calls/a.m4a", "x.wav", "a/b/c.MKV", "dictation/a letter.m4a"] {
             assert!(path_ok(ok), "{ok}");
         }
-        for bad in ["", "/etc/x.mp3", "../x.mp3", "a/../x.mp3", "a//b.mp3", ".commonty/dictation/account.mp3", "dictation/library/x.mp3", "a\\b.mp3", "notes.txt", "a/b.mp3\n", "./x.mp3"] {
+        for bad in ["", "/etc/x.mp3", "../x.mp3", "a/../x.mp3", "a//b.mp3", ".commonty/dictation/account.mp3", ".commonty/dictation/library/x.mp3", "a\\b.mp3", "notes.txt", "a/b.mp3\n", "./x.mp3"] {
             assert!(!path_ok(bad), "{bad:?}");
         }
     }

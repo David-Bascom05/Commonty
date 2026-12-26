@@ -96,8 +96,8 @@ pub fn typing_refused(e: &PortalError) -> String {
     }
 }
 
-fn token_path(id: &str) -> String {
-    format!("dictation/portal-{id}")
+pub(crate) fn token_path(id: &str) -> String {
+    format!("{}portal-{id}", commonty_voice::settings::FOLDER)
 }
 
 /// Waits until the person changes the shortcut in Settings (to be asked again) or the sitting ends.

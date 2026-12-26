@@ -19,8 +19,8 @@ pub trait Files {
     fn list(&self, prefix: &str) -> Vec<String>;
 }
 
-pub const LIBRARY: &str = "dictation/library/";
-pub const HISTORY: &str = "dictation/history/";
+pub const LIBRARY: &str = ".commonty/dictation/library/";
+pub const HISTORY: &str = ".commonty/dictation/history/";
 const MOST_TEXT: usize = 2 * 1024 * 1024;
 const MOST_TITLE: usize = 200;
 const MOST_VOCAB: usize = 5000;
@@ -332,7 +332,7 @@ pub mod tests {
         assert_eq!(b.run(&json!({ "do": "state" })).unwrap()["counts"]["library"], 1);
         assert!(b.run(&json!({ "do": "remove", "id": "a/b" })).is_err());
         // a file whose name is not its id is ignored
-        m.put("dictation/library/zzz.json", &serde_json::to_vec(&entry("other", "meeting", "", "t", "x")["entry"]).unwrap()).unwrap();
+        m.put(".commonty/dictation/library/zzz.json", &serde_json::to_vec(&entry("other", "meeting", "", "t", "x")["entry"]).unwrap()).unwrap();
         assert_eq!(b.run(&json!({ "do": "state" })).unwrap()["counts"]["library"], 1);
     }
 

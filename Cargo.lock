@@ -1697,6 +1697,7 @@ name = "commonty-app-dictation"
 version = "0.1.0"
 dependencies = [
  "commonty-ai-runtime",
+ "commonty-app-core",
  "commonty-app-device",
  "commonty-transport",
  "commonty-voice",
@@ -1709,6 +1710,7 @@ dependencies = [
  "commonty-voice-typex",
  "hex",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
