@@ -160,7 +160,7 @@
 .mu-bar c-iconbutton.small button { width: 36px; height: 36px; color: var(--mu-soft); }
 .mu-bar c-iconbutton button:hover:not(:disabled) { background: none; color: var(--mu-ink); }
 /* on: amber, with a dot under it */
-.mu-bar c-iconbutton button[aria-pressed="true"], .mu-bar c-iconbutton button[aria-pressed="true"]:hover:not(:disabled), .mu-actions c-iconbutton button[aria-pressed="true"] { background: none; color: var(--mu-amber); }
+.mu-bar c-iconbutton button[aria-pressed="true"], .mu-bar c-iconbutton button[aria-pressed="true"]:hover:not(:disabled), .mu-actions c-iconbutton button[aria-pressed="true"], .mu-actions c-iconbutton button[aria-pressed="true"]:hover:not(:disabled) { background: none; color: var(--mu-amber); }
 .mu-bar c-iconbutton:has([aria-pressed="true"])::after, .mu-actions c-iconbutton:has([aria-pressed="true"])::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--mu-amber); pointer-events: none; }
 .mu-castto { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mu-amber); font-weight: 600; }
 .mu-loud { display: flex; align-items: center; gap: 4px; }
