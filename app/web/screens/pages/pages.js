@@ -429,6 +429,12 @@ function databaseBox(page, inside = false) {
   // drops what is typed in a field that is replaced, without a word): drawn once it is left
   let owed = false, reading = false;
   const inCell = () => area.contains(document.activeElement) && document.activeElement.matches("td input, td select");
+  // the button the person is on is made again too, and stays theirs
+  const keepFocus = (f) => {
+    const all = () => [...area.querySelectorAll("button")], i = all().indexOf(document.activeElement);
+    f();
+    if (i >= 0) all()[i]?.focus({ preventScroll: true });
+  };
   const draw = async () => {
     owed = true;
     if (reading) return;
@@ -438,7 +444,7 @@ function databaseBox(page, inside = false) {
         owed = false;
         const made = cells.made, d = await read();
         // read before something was saved: once more
-        if (inCell() || made !== cells.made) owed = true; else show(d);
+        if (inCell() || made !== cells.made) owed = true; else keepFocus(() => show(d));
       }
     } catch (e) { fail(e); } finally { reading = false; }
   };
