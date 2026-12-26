@@ -464,3 +464,36 @@ fn what_the_first_version_wrote_is_read_whole_and_written_on() {
     assert_eq!(keys.len(), made.len() + 1, "{keys:?}");
     assert_eq!(titles(&d, team), ["Paint the door", "Mend the gate", "Order the tiles", "Hang the lamp"].map(String::from).into());
 }
+
+// a picture is there at once and after a lock, is no file of the person's, and
+// nothing else of theirs is read by an address
+#[test]
+fn a_picture_in_a_text_is_kept_and_read_by_its_address() {
+    use base64::Engine as _;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let team = id(ask(&d, json!({ "do": "newTeam", "name": "Home", "prefix": "HM" })).unwrap());
+    let png = b64(b"\x89PNG\r\n\x1a\nthe rest");
+    let add = |team: &str, what: &str| pictures::add(&d, WHO, &json!({ "team": team, "base64": what }));
+    let url = add(&team, &png).unwrap()["url"].as_str().unwrap().to_string();
+    let show = |name: &str| pictures::show(&d, &json!({ "name": name }));
+    let here = || pictures::kept(&d).at(&url).is_some();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while here() {
+        assert!(std::time::Instant::now() < until, "it does not go to storage");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for _ in 0..2 {
+        assert_eq!(show(&url).unwrap(), json!({ "mime": "image/png", "base64": png }));
+        assert!(commonty_app_core::apps::hidden_from_files(&url), "{url}");
+        again(&d);
+    }
+    assert!(add("another", &png).is_err() && add(&team, &b64(b"<svg onload=x>")).is_err() && add(&team, "?").is_err());
+    put(&d, "secret.png", b"\x89PNG mine");
+    for other in ["secret.png", "projects/you", ".commonty/apps", &format!("{url}/../x"), &format!(".commonty/projects/{team}/f/{}", "0".repeat(32))] {
+        assert!(show(other).is_err(), "{other}");
+    }
+    d.lock(Why::Asked);
+    assert!(show(&url).is_err() && add(&team, &png).is_err());
+}

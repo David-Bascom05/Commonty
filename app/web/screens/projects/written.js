@@ -3,7 +3,10 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { invoke } from "../../app.js";
 import { textEditor, textView } from "../../shared/editor/text.js";
+
+const ask = (action) => invoke("projects", { action });
 
 // descriptions with words in them that are not saved yet: each saves its own
 const unsaved = new Set();
@@ -16,7 +19,45 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) settl
 // belongs to it), and who waits for it to be left
 let writing = null;
 export const writingIn = (root) => (writing?.el.isConnected && root.contains(writing.el) ? writing : null);
-export function forgetWritten() { unsaved.clear(); writing = null; }
+export function forgetWritten() { unsaved.clear(); writing = null; pictures.clear(); }
+
+// ---- pictures ----
+// One pasted into a text or chosen from this device is kept beside the texts
+// (pictures.rs), and the text holds its address
+
+const OURS = /^\.commonty\/projects\//;
+const pictures = new Map(); // address -> what an <img> shows, for as long as the app is open
+// (one of the web's is not fetched: whoever has it would learn who reads this)
+function image(url) {
+  if (!OURS.test(url)) return null;
+  if (!pictures.has(url)) {
+    const got = ask({ do: "pictureShow", name: url }).then((r) => `data:${r.mime};base64,${r.base64}`);
+    pictures.set(url, got);
+    got.catch(() => pictures.delete(url)); // not here yet: asked for again when it is next drawn
+  }
+  return pictures.get(url);
+}
+
+const base64 = (file) => new Promise((done, not) => {
+  const r = new FileReader();
+  r.onload = () => done(r.result.slice(r.result.indexOf(",") + 1));
+  r.onerror = () => not(r.error);
+  r.readAsDataURL(file);
+});
+const chosen = () => new Promise((done) => {
+  const f = el("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true }); // never on the page: it opens the system's window to choose
+  f.addEventListener("change", () => done([...f.files]));
+  f.addEventListener("cancel", () => done([]));
+  f.click();
+});
+const attach = (team) => async (only, given) => {
+  const out = [];
+  for (const f of given ?? await chosen()) {
+    const { url } = await ask({ do: "picture", team: team(), base64: await base64(f) });
+    out.push({ name: f.name.replace(/\.\w+$/, "") || "Picture", url, image: true });
+  }
+  return out;
+};
 
 // Whom "@" can name before the cursor, by any word of their name or by their
 // account: { query, hits } as the editor takes them, or null
@@ -36,10 +77,10 @@ export function whom(people, text, at) {
 // description, a comment, one changed, an update, a project's page. Gives the
 // editor's { el, value, focus }. A key it has no use for goes on to the page
 // (Ctrl Enter sends, Esc leaves). `people()`: whom "@" offers, where being
-// named is told to them
-export function longText({ cls, small = true, onleave, people, ...o }) {
+// named is told to them; `team()`: whose pictures those put into it are
+export function longText({ cls, small = true, onleave, people, team, ...o }) {
   const me = { el: null, left: [] };
-  const text = textEditor({ small, ...o, ...(people ? { offers: (words, at) => whom(people(), words, at), choose: (hit, put) => put(`@${hit.link} `) } : {}), onleave: (words) => {
+  const text = textEditor({ small, image, ...o, ...(team ? { attach: attach(team), takes: ["image"] } : {}), ...(people ? { offers: (words, at) => whom(people(), words, at), choose: (hit, put) => put(`@${hit.link} `) } : {}), onleave: (words) => {
     onleave?.(words);
     if (writing === me) writing = null;
     for (const f of me.left.splice(0)) f();
@@ -53,7 +94,7 @@ export function longText({ cls, small = true, onleave, people, ...o }) {
 // `text` as it reads; `open(url)`: a link pressed; `people`: who is named in it
 // by their name
 export function written(text, { open, people = [] }) {
-  const box = textView(text, { open });
+  const box = textView(text, { open, image });
   box.classList.add("pj-written");
   if (people.length && text.includes("@")) named(box, new Map(people.map((p) => [p.account.toLowerCase(), p])));
   return box;
@@ -73,10 +114,10 @@ function named(box, by) {
 }
 
 // a description: written where it stands, and saved when it is left
-export function description({ text, cls = "", open, fail, save, people }) {
+export function description({ text, cls = "", open, fail, save, people, team }) {
   let now = text;
   const keep = () => { unsaved.delete(keep); if (now === text) return null; text = now; return save(now); };
-  const box = longText({ cls: `pj-desc ${cls}`.trim(), small: false, value: text, label: "Description", hint: "Add a description, or press / for commands", open, fail, people,
+  const box = longText({ cls: `pj-desc ${cls}`.trim(), small: false, value: text, label: "Description", hint: "Add a description, or press / for commands", open, fail, people, team,
     onchange: (to) => { now = to; unsaved.add(keep); }, onleave: keep });
   box.el.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); document.activeElement.blur(); } });
   return box.el;
