@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { frontMatter, resolve, search, sections, slug, unpack } from "../../app/web/screens/docs/guide.js";
+import { around, folders, frontMatter, resolve, search, sections, slug, unpack } from "../../app/web/screens/docs/guide.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const guide = join(root, "docs", "guide");
@@ -22,6 +22,15 @@ test("every guide is in the sidebar once, with a title and a description", () =>
     const { meta } = frontMatter(text(id));
     assert.ok(meta.title && meta.description, id);
   }
+});
+
+test("the sidebar's folders hold every guide, and tell where each is", () => {
+  const tree = folders(JSON.parse(readFileSync(join(guide, "order.json"), "utf8")), pages);
+  for (const id of written) assert.ok(around(tree, id)?.length, id);
+  assert.deepEqual(around(tree, "apps/photos/albums"), ["Apps", "Apps/Photos"]);
+  assert.equal(around(tree, "apps/photos/none"), null);
+  const paths = (list) => list.flatMap((e) => [e.path, ...paths(e.kids ?? [])]);
+  assert.equal(new Set(paths(tree)).size, paths(tree).length);
 });
 
 test("every link and picture in a guide is there", () => {
