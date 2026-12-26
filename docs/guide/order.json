@@ -23,7 +23,7 @@
       "apps/computers/index", "apps/computers/create", "apps/computers/connect", "apps/computers/manage"
     ] },
     { "title": "Mail", "pages": [
-      "apps/mail/index", "apps/mail/read", "apps/mail/write", "apps/mail/sort", "apps/mail/addresses", "apps/mail/command-line"
+      "apps/mail/index", "apps/mail/read", "apps/mail/find", "apps/mail/write", "apps/mail/drafts", "apps/mail/sort", "apps/mail/spam", "apps/mail/addresses", "apps/mail/phone", "apps/mail/command-line"
     ] },
     { "title": "Games", "pages": [
       "apps/games/index", "apps/games/start", "apps/games/invite", "apps/games/manage", "apps/games/worlds", "apps/games/mods"

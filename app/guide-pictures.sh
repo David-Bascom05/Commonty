@@ -23,6 +23,7 @@ picture() {
     MailRead) echo apps/mail/message ;;
     MailCompose) echo apps/mail/write ;;
     MailAddresses) echo apps/mail/addresses ;;
+    MailDrafts) echo apps/mail/drafts ;;
     Computers) echo apps/computers/list ;;
     ComputerNewPopup) echo apps/computers/new ;;
     ComputerRunning) echo apps/computers/one ;;
