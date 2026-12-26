@@ -681,8 +681,11 @@ function play(t, v, resume, convert = false, burn = null, before = null, paused 
   const pictureOut = () => Promise.race([atPlace?.out, new Promise((ok) => setTimeout(ok, 250))]);
   // paused, the window now and then showed black at the new place until it
   // played on (AV1): the picture there is kept as soon as it is told of
+  let landedAt;
   const landed = () => {
     video.style.zIndex = "";
+    // (looking at a copy holds the page up: not while the new picture is drawn)
+    landedAt = performance.now();
     if (!video.paused) return;
     if (atPlace?.came) keepSure();
     const told = (_, frame) => {
@@ -1032,7 +1035,7 @@ function play(t, v, resume, convert = false, burn = null, before = null, paused 
   const ticker = setInterval(() => {
     if (!video.isConnected) return;
     paint();
-    if (!document.hidden && !video.paused && !video.seeking && leaving === null && !(performance.now() - kept.sure < 1000)) keepSure();
+    if (!document.hidden && !video.paused && !video.seeking && leaving === null && !(performance.now() - kept.sure < 1000) && !(performance.now() - landedAt < 300)) keepSure();
   }, 250);
   video.addEventListener("timeupdate", () => {
     if (!video.seeking && leaving === null && video.currentTime) wanted = video.currentTime;
