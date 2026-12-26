@@ -4,7 +4,8 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail, size } from "../../app.js";
+import { invoke, fail, size, toast } from "../../app.js";
+import { currentSpace } from "../../space.js";
 
 const ask = (action) => invoke("movies", { action: { space: null, ...action } });
 
@@ -26,6 +27,27 @@ function toggle(label, on, change) {
   const t = el("c-toggle", { label, checked: on });
   t.addEventListener("change", (e) => change(e.detail));
   return t;
+}
+
+// what was removed from the library the header shows, each with Restore
+function trash() {
+  const space = currentSpace()?.id ?? null;
+  const rows = el("div", { className: "card rows movies-trash" });
+  const none = () => rows.replaceChildren(el("c-row", { icon: "trash", title: "Trash is empty" }));
+  const day = (s) => new Date(s * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+  ask({ space, do: "trashed" }).then(({ titles }) => {
+    if (!titles.length) { none(); return; }
+    rows.replaceChildren(...titles.map((t) => {
+      const back = el("button", { type: "button", className: "act", text: "Restore", ariaLabel: `Restore ${t.name}` });
+      const row = el("c-row", { icon: "film", title: t.year ? `${t.name} (${t.year})` : t.name, meta: `Removed ${day(t.trashed)}`, end: back });
+      back.addEventListener("click", () => {
+        back.disabled = true;
+        ask({ space, do: "restore", id: t.id }).then(() => { row.remove(); if (!rows.children.length) none(); toast(`${t.name} restored`); }, (e) => { back.disabled = false; fail(e); });
+      });
+      return row;
+    }));
+  }).catch((e) => { rows.replaceChildren(el("c-row", { icon: "trash", title: "Trash could not be read" })); fail(e); });
+  return rows;
 }
 
 export function moviesTab() {
@@ -51,7 +73,8 @@ export function moviesTab() {
           end: toggle("Remove once watched", p.autoRemove, (on) => save({ autoRemove: on, ahead: p.ahead })) }),
         el("c-row", { icon: "down", title: "Episodes kept ahead", end: select("Episodes kept ahead",
           [1, 2, 3, 4, 5, 8, 10].map((n) => [String(n), String(n)]), String(p.ahead), (v) => save({ autoRemove: p.autoRemove, ahead: Number(v) })) }),
-        here)));
+        here)),
+      section("Trash", trash()));
     ask({ do: "downloads" }).then((d) => {
       if (d.videos.length) here.update({ meta: `${d.videos.length} video${d.videos.length === 1 ? "" : "s"} · ${size(d.bytes)}` });
     }).catch(() => {});

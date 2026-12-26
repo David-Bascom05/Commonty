@@ -74,7 +74,8 @@ only opaque, padded objects.
 - Phone-friendly copies (`movies/c/<id>`), when made (Playing).
 - Subtitles (`movies/s/<id>/<n>`): sidecar files that came with a video,
   and ones found later (Subtitles).
-- Trash: removing a title or a file moves it to Movies' Trash, kept for the
+- Trash: removing a title says so with Undo, and Settings, Movies lists what
+  was removed from the library shown, each with Restore. Removing a title or a file moves it to Movies' Trash, kept for the
   same time as Photos' (30 days by default), then gone. The bytes are freed
   by the same freeing pass as Photos (marks, a week's grace, references
   counted again just before).
