@@ -121,7 +121,7 @@ button { font: inherit; color: inherit; }
 .i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
 .i-repo { --i: url(icons/repo.svg); } .i-branch { --i: url(icons/branch.svg); } .i-commit { --i: url(icons/commit.svg); }
 .i-issue { --i: url(icons/issue.svg); } .i-pull { --i: url(icons/pull.svg); } .i-merge { --i: url(icons/merge.svg); } .i-fork { --i: url(icons/fork.svg); } .i-bell { --i: url(icons/bell.svg); } .i-star { --i: url(icons/star.svg); }
-.i-globe { --i: url(icons/globe.svg); } .i-code { --i: url(icons/code.svg); } .i-trash { --i: url(icons/trash.svg); }
+.i-globe { --i: url(icons/globe.svg); } .i-cube { --i: url(icons/cube.svg); } .i-code { --i: url(icons/code.svg); } .i-trash { --i: url(icons/trash.svg); }
 
 /* c-logo */
 c-logo { display: inline-flex; align-items: center; gap: 10px; font: 700 20px var(--sans); color: var(--navy); }
@@ -479,3 +479,4 @@ c-sections > .half.right { float: right; clear: right; }
 c-sections:has(> .half > .sect-head) > .half > h2:first-child { min-height: 38px; display: flex; align-items: center; }
 /* fields that fill a wide page side by side, each as wide as a field is */
 .c-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--s3) var(--s4); align-items: start; }
+.i-home { --i: url(icons/home.svg); } .i-grid { --i: url(icons/grid.svg); } .i-list { --i: url(icons/list.svg); }
