@@ -96,7 +96,6 @@ export const file = {
       if (!q || e.isComposing || !was.matches("input[type=search]")) return;
       const text = was.value, at = was.selectionStart, open = header.classList.contains("searching");
       go("files", { view: "search", query: q });
-      if (page.isConnected) return; // changes not saved here: the app asks first
       header.classList.toggle("searching", open);
       const field = header.querySelector("input[type=search]");
       field.value = text;

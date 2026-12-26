@@ -341,6 +341,15 @@ const tests = {
     now().focus();
     for (const c of "steps ") { const f = now(); f.setRangeText(c, f.value.length, f.value.length, "end"); f.dispatchEvent(new Event("input", { bubbles: true })); check(`"${c}" typed over an open file`, here() === "files" && document.activeElement === now() && now().selectionStart === now().value.length, now().value); }
     check("found from an open file", now().value === "steps " && names().join() === "Lake house/steps.bin", names());
+    // with something in it not saved, a letter asks first and takes nothing
+    go("file", { name: "lake.txt" });
+    const { file } = await import("/screens/files/view.js"), had = now();
+    file.unsaved = () => true;
+    had.focus(); had.value = "steps"; had.dispatchEvent(new Event("input", { bubbles: true }));
+    await until("the question", () => document.querySelector(".c-popup"));
+    check("the file stays open while it is asked", here() === "file" && now() === had && had.value === "steps" && document.querySelector(".c-popup h2").textContent === "Discard your changes?", here());
+    [...document.querySelectorAll(".c-popup-foot button")].find((b) => b.textContent === "Discard").click();
+    await until("found once they are let go", () => here() === "files" && names().join() === "Lake house/steps.bin");
     go("file", { name: "lake.txt" }); go("home");
     now().value = "x"; now().dispatchEvent(new Event("input", { bubbles: true }));
     check("a file that was left hears no more", here() === "home", here());
