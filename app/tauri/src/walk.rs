@@ -585,6 +585,12 @@ fn list_things(space: Option<&str>) -> Value {
     }
 }
 
+/// The files of the shared space that is picked; None in one's own
+pub(crate) fn of_a_space() -> Option<Value> {
+    let picked = world().space.is_some();
+    picked.then(|| list_things(None))
+}
+
 fn open_thing(name: String) -> Result<Value, String> {
     if world().space.is_some() {
         return if name == "Design/overview.txt" { Ok(json!({ "name": name, "size": 24, "text": "Acme's private design" })) }
@@ -1481,6 +1487,39 @@ fn desktop() -> Vec<Step> {
         // the frame round a dialog's field stands whole inside what scrolls
         s("MusicImportFrame", "(document.querySelector('.mu-add') ?? document.querySelector('.mu-plus')).click(); setTimeout(() => [...document.querySelectorAll('[role=menuitem]')].find((b) => b.textContent === 'Import a playlist…').click(), 200)", "=(() => { const t = document.querySelector('.mu-modal .mu-paste'); if (!t || document.activeElement !== t) return false; const r = t.getBoundingClientRect(); for (let p = t.parentElement; p; p = p.parentElement) { if (getComputedStyle(p).overflowY === 'visible') continue; const q = p.getBoundingClientRect(); if (r.left - q.left < 4 || q.right - r.right < 4 || r.top - q.top < 4) return false; } return true; })()"),
         s("MusicImportClosed", "document.querySelector('.mu-modal-head button').click()", "=!document.querySelector('.mu-modal')"),
+        // A page changes only where something changed: a long playlist, scrolled and playing, while a sync
+        // ends, a change comes from another device, a dialog is open, a song is taken out and the next begins.
+        // `__steady(doing)`: what of the page was put away meanwhile
+        s("MusicSteadyOpen", r#"window.__steady = async (doing) => { const page = document.querySelector('.mu-page'), main = page.querySelector('.mu-main'), body = page.querySelector('.mu-body'); main.scrollTop = 900; const top = main.scrollTop, rows = [...main.querySelectorAll('tbody tr')], art = [...body.querySelectorAll('.mu-art')]; let gone = 0; const see = new MutationObserver((l) => { for (const r of l) gone += r.removedNodes.length; }); see.observe(body, { childList: true, subtree: true }); await doing(); await new Promise((r) => setTimeout(r, 1000)); see.disconnect(); window.__kept = { gone, top: main.scrollTop - top, rows: rows.filter((x) => !x.isConnected).length, art: art.filter((x) => !x.isConnected).length }; window.__note = JSON.stringify(window.__kept); }; window.__told = () => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['music'] } })); __w.world({ musicLong: true, musicOffline: false }).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'playlist', id: 'long' } })); setTimeout(() => { [...document.querySelectorAll('.mu-side .mu-chip')].find((b) => b.textContent === 'Albums').click(); document.querySelectorAll('.mu-table .mu-pc')[4].click(); document.querySelector('.mu-main').scrollTop = 900; }, 800)"#,
+          "=document.querySelectorAll('.mu-table tbody tr').length === 60 && document.querySelector('.mu-main').scrollTop === 900 && document.querySelectorAll('.mu-table tr.playing').length >= 1 && [...document.querySelectorAll('.mu-side .mu-item img')].filter((i) => i.naturalWidth > 0).length === 2"),
+        // a song added here, then syncs that bring nothing new: nothing is drawn
+        s("MusicSteadySync", "window.__kept = null; document.querySelectorAll('.mu-more')[8].click(); window.__pick('Add to a playlist…'); window.__pick('Long evening'); setTimeout(() => window.__steady(async () => { for (let i = 0; i < 3; i++) { window.__told(); await new Promise((r) => setTimeout(r, 200)); } }), 500)",
+          "=window.__kept && document.querySelectorAll('.mu-table tbody tr').length === 61 && window.__kept.gone === 0 && window.__kept.top === 0"),
+        s("MusicSteadyElsewhere", "window.__kept = null; window.__steady(() => __w.world({ musicElsewhere: 2 }).then(window.__told))",
+          "=window.__kept && window.__side().split(',').includes('Mango Season') && window.__kept.gone === 0 && window.__kept.top === 0"),
+        s("MusicSteadyDialog", "window.__kept = null; document.querySelector('.mu-actions c-iconbutton').click(); window.__pick('Rename…'); document.querySelector('.c-popup c-field').value = 'Half typed'; window.__steady(() => __w.world({ musicElsewhere: 4 }).then(window.__told))",
+          "=window.__kept && window.__side().split(',').includes('Fence Line') && window.__kept.gone === 0 && window.__kept.top === 0 && document.querySelector('.c-popup c-field')?.value === 'Half typed' && document.querySelector('.c-popup').contains(document.activeElement)"),
+        // a song taken out: its row goes, the others stay and are counted again
+        s("MusicSteadyTake", "document.querySelector('.c-popup-x')?.click(); window.__kept = null; window.__steady(async () => { document.querySelectorAll('.mu-table .mu-more')[12].click(); window.__pick('Remove from this playlist'); })",
+          "=window.__kept && document.querySelectorAll('.mu-table tbody tr').length === 60 && window.__kept.rows === 1 && window.__kept.art === 0 && window.__kept.top === 0 && [...document.querySelectorAll('.mu-table .num')].every((n, i) => n.textContent === String(i + 1))"),
+        // a row pressed after that plays what it says, not what stood there before
+        s("MusicSteadyPlay", "window.__row = document.querySelectorAll('.mu-table tbody tr')[12]; window.__row.click()", "=document.querySelector('.mu-now > span:last-child b').textContent === window.__row.querySelector('td b').textContent && window.__row.querySelector('td b').textContent === 'Small Hours'"),
+        s("MusicSteadyNext", "window.__kept = null; window.__steady(async () => { document.querySelector('.mu-ctls c-iconbutton:last-child').click(); })", "=window.__kept && document.querySelector('.mu-now > span:last-child b').textContent === 'Late Tram' && window.__kept.gone === 0 && window.__kept.top === 0"),
+        // a record's page with its cover, and the sidebar's, while a change comes
+        s("MusicSteadyRecord", "window.__kept = null; [...document.querySelectorAll('.mu-side .mu-item')].find((b) => b.textContent.includes('Rooftop Arithmetic')).click(); setTimeout(() => window.__steady(() => __w.world({ musicElsewhere: 6 }).then(window.__told)), 700)",
+          "=window.__kept && window.__side().split(',').includes('Kitchen Radio') && window.__kept.gone === 0 && document.querySelector('.mu-hero .mu-art img')?.naturalWidth > 0"),
+        // the next song of the same record: the bar's cover stays
+        s("MusicSteadyCover", "document.querySelector('.mu-table .mu-pc').click(); setTimeout(() => { window.__pic = document.querySelector('.mu-now .mu-art img'); document.querySelector('.mu-ctls c-iconbutton:last-child').click(); }, 700)",
+          "=window.__pic && document.querySelectorAll('.mu-table tbody tr')[1].classList.contains('now') && document.querySelector('.mu-now .mu-art img') === window.__pic"),
+        // the cover and the title in the bar open the player over the page, a second press and Esc close it
+        s("MusicPlayer", "window.__at = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); }; window.__at('.mu-now .mu-art').click(); window.__open = [document.querySelector('.mu-bar.open') !== null]; window.__at('.mu-now .mu-art').click(); window.__open.push(document.querySelector('.mu-bar.open') !== null); window.__at('.mu-now > span b').click(); window.__open.push(document.querySelector('.mu-bar.open') !== null); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); window.__open.push(document.querySelector('.mu-bar.open') !== null); window.__at('.mu-now > span b').click()",
+          "=window.__open.join() === 'true,false,true,false' && document.querySelector('.mu-bar.open .mu-now .mu-art img')?.getBoundingClientRect().width > 200 && document.querySelector('.mu-body').inert && document.querySelector('.mu-right').getBoundingClientRect().bottom <= innerHeight && document.querySelector('.mu-lead.of').textContent === 'Rooftop Arithmetic'"),
+        // the names in it lead to their pages, and the player is away then
+        s("MusicPlayerMaker", "window.__at('.mu-lead.by').click(); window.__shut = !document.querySelector('.mu-bar.open') && !document.querySelector('.mu-body').inert", "=window.__shut && document.querySelector('.mu-h1')?.textContent === 'Kite Assembly'"),
+        s("MusicPlayerRecord", "window.__at('.mu-now .mu-art').click(); window.__at('.mu-lead.of').click()", "=!document.querySelector('.mu-bar.open') && document.querySelector('.mu-hero h1')?.textContent === 'Rooftop Arithmetic'"),
+        // the same for a song of one's own, its artist from the bar itself
+        s("MusicPlayerOwn", "import('./app.js').then((m) => m.go('music', { view: { kind: 'songs' } })); setTimeout(() => { document.querySelector('.mu-table tbody tr').click(); setTimeout(() => window.__at('.mu-lead.by').click(), 300); }, 500)", "=document.querySelector('.mu-hero .kind')?.textContent === 'Artist' && document.querySelector('.mu-hero h1').textContent === 'The Low Tide Choir' && !document.querySelector('.mu-bar.open')"),
+        s("MusicPlayerAlbum", "window.__at('.mu-now .mu-art').click(); window.__at('.mu-lead.of').click()", "=document.querySelector('.mu-hero .kind')?.textContent === 'Album' && document.querySelector('.mu-hero h1').textContent === 'Night Ferry'"),
         s("MusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek

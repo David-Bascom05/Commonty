@@ -7,6 +7,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
+import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
 import { kindOf, iconOf } from "./kinds.js";
 import { catalog } from "../../apps.js";
@@ -68,6 +69,7 @@ export const files = {
   frame: "app",
   service: "Files",
   placeholder: "Search files",
+  monty: "files.search",
   sub: (p) => Boolean(p.folder) || Boolean(p.view && p.view !== "mine"),
   onSearch(q) { go("files", q ? { view: "search", query: q } : {}); },
   render(p) {
@@ -230,7 +232,7 @@ export const files = {
     const said = (u) => {
       const ask = (action) => () => store.upload({ ...action, id: u.id });
       if (u.state === "exists") return el("span", { className: "fs-ask" }, small("Keep both", ask({ do: "answer", how: "both" })), small("New version", ask({ do: "answer", how: "version" })), small("Skip", ask({ do: "answer", how: "skip" })));
-      if (u.state === "failed") return el("span", { className: "fs-ask" }, el("span", { className: "bad", text: u.why, title: u.why }), small("Retry", ask({ do: "retry" })), small("Skip", ask({ do: "stop" })));
+      if (u.state === "failed") return el("span", { className: "fs-ask" }, el("span", { className: "bad", text: u.why, title: u.why }), copyDetails(keep(failure(u.why))), small("Retry", ask({ do: "retry" })), small("Skip", ask({ do: "stop" })));
       return progress(base(u.name), u.size ? (u.sent / u.size) * 100 : 0);
     };
     const progress = (label, pct) => {
@@ -410,7 +412,7 @@ export const files = {
     };
     const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
     const drawBar = () => {
-      const newB = el("c-button", { label: "New", icon: "plus", full: true, onclick: () => parts().then(([m]) => m.menu(newB, [...(arranges() ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
+      const newB = el("c-button", { label: "New", icon: "plus", full: true, onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
         { label: "Upload files", icon: "upload", onpick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onpick: pickFiles(true) }])])).catch(fail) });
       const spaces = spaceList().filter((s) => s.id);
       Object.assign(bar, { top: mine && (view === "mine") ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,

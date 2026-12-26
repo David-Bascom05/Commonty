@@ -1589,13 +1589,15 @@ impl Device {
         true
     }
 
-    #[cfg(test)]
+    // its tests run on Unix alone
+    #[cfg(all(test, unix))]
     pub(crate) fn waiting_for_client(&self) -> usize {
         let inner = self.inner();
         inner.writers + inner.syncs
     }
 
-    #[cfg(test)]
+    // its tests run on Unix alone
+    #[cfg(all(test, unix))]
     pub(crate) fn delete_for_test(&self, name: &str) {
         self.with_client_mut(|c| c.delete(name).map(|_| ()).map_err(|e| e.to_string())).unwrap();
     }
@@ -4348,7 +4350,8 @@ pub(crate) mod tests {
         c
     }
 
-    // a device, and the account's other one, on one box
+    // a device, and the account's other one, on one box (its tests run on Unix alone)
+    #[cfg(unix)]
     pub(crate) fn with_a_second(dir: &Path) -> (Device, Client) {
         let box_dir = dir.join("box");
         let keys = old_device_with(dir, Some(&box_dir));
