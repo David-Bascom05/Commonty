@@ -11,7 +11,7 @@
    grouped inside one of its parts */
 .settings { --sect-gap: 36px; }
 .settings .tab { display: flex; flex-direction: column; gap: var(--sect-gap); }
-.settings :not(.tab, .org-pair) > .sect + .sect { margin-top: var(--sect-gap); }
+.settings :not(.tab) > .sect + .sect { margin-top: var(--sect-gap); }
 .me-line { display: flex; align-items: center; gap: 16px; }
 .me-line .avatar { width: 44px; height: 44px; font-size: 18px; }
 .me-line .names { display: flex; flex-direction: column; gap: 2px; }
