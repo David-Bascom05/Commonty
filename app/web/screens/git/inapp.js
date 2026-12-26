@@ -7,6 +7,7 @@ import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
 import { currentSpace } from "../../space.js";
+import { preview, changed } from "../../shared/preview/preview.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
 // an answer that changed behind a page draws it again in place, unless
@@ -46,6 +47,8 @@ const host = {
   back: () => { git.back(); },
   toast,
   fail,
+  preview,
+  changed,
 };
 
 let at = "/";
