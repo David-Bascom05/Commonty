@@ -589,8 +589,16 @@ struct Kept {
     conflicts: BTreeMap<String, String>,
 }
 
-/// The repository of a read its front page makes, which its first copy
-/// answers before it is whole
+// the images a repository defines, from the copy in `bare`
+fn images_in(bare: &Path, reference: Option<&str>, default_branch: &str) -> Result<Value, String> {
+    let commit = crate::images::commit_of(bare, reference.unwrap_or(default_branch))?;
+    let mut found = crate::images::repo_images(bare, &commit, commonty_ci_workflow::DEFAULT_FOLDER)?;
+    found["entries"] = Value::Null;
+    Ok(found)
+}
+
+/// The repository of a read that its first copy answers before it is whole:
+/// what its front page and the tabs beside it draw
 pub fn front(a: &Action) -> Option<&str> {
     match a {
         Action::Repo { repo }
@@ -600,7 +608,11 @@ pub fn front(a: &Action) -> Option<&str> {
         | Action::Blob { repo, .. }
         | Action::Commits { repo, .. }
         | Action::Readme { repo, .. }
-        | Action::Last { repo, .. } => Some(repo),
+        | Action::Last { repo, .. }
+        | Action::Paths { repo, .. }
+        | Action::Commit { repo, .. }
+        | Action::About { repo, .. }
+        | Action::Images { repo, .. } => Some(repo),
         _ => None,
     }
 }
@@ -874,6 +886,11 @@ impl Local {
         crate::about::count(&self.bare(repo), &self.kept(repo), reference, &card.default_branch)
     }
 
+    /// The repositories of the kept list with no copy here yet
+    pub fn uncopied(&self) -> Vec<String> {
+        self.saved_cards().unwrap_or_default().into_iter().map(|c| c.name).filter(|r| self.cold(r)).collect()
+    }
+
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
@@ -1065,6 +1082,7 @@ impl Local {
             Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
             Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
             Action::About { reference, .. } => crate::about::about(dir, &self.kept(repo), reference.as_deref(), d),
+            Action::Images { reference, .. } => images_in(dir, reference.as_deref(), d),
             _ => Err("not a read".into()),
         }
     }
@@ -1393,7 +1411,10 @@ impl Local {
                 let kept = commonty_storage::kept::read(&dir.join("card.json")).ok().flatten().and_then(|b| serde_json::from_slice::<Kept>(&b).ok());
                 // with commits missing, who changed a file last is not known
                 let kept = kept.filter(|k| k.card.commits > 0 || !matches!(a, Action::Last { .. }));
-                if let Some(v) = kept.and_then(|k| self.read_from(a, repo, &dir, &k.card, &k.conflicts, &Default::default()).ok()) {
+                let said = kept.and_then(|k| self.read_from(a, repo, &dir, &k.card, &k.conflicts, &Default::default()).ok());
+                // an image that cannot be read may have files still to come
+                let said = said.filter(|v| !matches!(a, Action::Images { .. }) || v["images"].as_array().is_some_and(|l| l.iter().all(|i| i.get("error").is_none())));
+                if let Some(v) = said {
                     return Some(Ok(v));
                 }
             }
@@ -1458,9 +1479,10 @@ impl Local {
                     let listed = repo::list_seen(c, Some(&self.dir.join("kept")));
                     let mut cold = false;
                     for m in &listed {
-                        // one with no copy here yet is listed by its records;
-                        // the fresh look behind the list makes its copy
-                        if !fresh && self.cold(&m.repo) {
+                        // one with no copy here yet is listed by its records:
+                        // its first copy, long for a large one, is made behind
+                        // the list (`uncopied`), or as it is opened
+                        if self.cold(&m.repo) {
                             cold = true;
                             cards.push(self.listed_card(c, m));
                             continue;
@@ -1475,7 +1497,13 @@ impl Local {
                     self.cards(|m| m.retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d)));
                     // every one read: the cards are the whole list from now on
                     if cold {
+                        // nor are the copies here the whole list any more
+                        LISTED.lock().unwrap_or_else(|e| e.into_inner()).1.remove(&repos);
                         sort(&mut cards);
+                        if fresh {
+                            self.order_all(c)?;
+                            self.keep_cards(&cards);
+                        }
                         return to_json(cards);
                     }
                     if cards.len() == listed.len() {
@@ -1489,7 +1517,12 @@ impl Local {
                 if fresh {
                     self.order_all(c)?;
                 }
-                self.keep_cards(&cards);
+                // not over the list of a fresh look that found more meanwhile
+                let l = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+                if fresh || !whole || l.1.contains(&repos) {
+                    self.keep_cards(&cards);
+                }
+                drop(l);
                 to_json(cards)
             }
             Action::Repo { repo } => to_json(self.known(c, &repo)?.0),
@@ -1567,7 +1600,14 @@ impl Local {
             Action::Paths { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
-            Action::Activity => Ok(self.activity(&self.saved_cards().unwrap_or_default())),
+            // a change here dropped the kept list: read again, as Git's home does
+            Action::Activity => {
+                let cards = match self.saved_cards() {
+                    Some(cards) => cards,
+                    None => serde_json::from_value(self.run(c, Action::Repos)?).map_err(|e| e.to_string())?,
+                };
+                Ok(self.activity(&cards))
+            }
             Action::About { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 crate::about::about(&self.bare(&repo), &self.kept(&repo), reference.as_deref(), &card.default_branch)
             }),
@@ -1910,13 +1950,7 @@ impl Local {
                 Ok(serde_json::json!({ "path": dest }))
             }
             Action::Packages { repo } => to_json(crate::packages::list(c, &repo)?),
-            Action::Images { repo, reference } => self.read_copy(c, &repo, &|card, _| {
-                let bare = self.bare(&repo);
-                let commit = crate::images::commit_of(&bare, reference.as_deref().unwrap_or(&card.default_branch))?;
-                let mut found = crate::images::repo_images(&bare, &commit, commonty_ci_workflow::DEFAULT_FOLDER)?;
-                found["entries"] = Value::Null;
-                Ok(found)
-            })
+            Action::Images { repo, reference } => self.read_copy(c, &repo, &|card, _| images_in(&self.bare(&repo), reference.as_deref(), &card.default_branch))
             .map(|mut found| {
                 // the library entries made from this repository's files, and
                 // whether the branch shown has moved past their pin
