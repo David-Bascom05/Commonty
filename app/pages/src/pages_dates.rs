@@ -91,14 +91,19 @@ mod tests {
         }
     }
 
-    // The released 0.14 opened such a page as another device of the account, typed before and
-    // behind the date, made it bold and its line a checkbox, parted the line under it before
-    // its date, and saved. The files are what stood in the account then (app-v0.14's code, from
-    // `write_for_an_older_app`)
+    // An app without dates opened such a page as another device of the account, typed before
+    // and behind the date, made it bold and its line a checkbox, parted the line under it before
+    // its date, and saved. The files are what stood in the account then, from
+    // `write_for_an_older_app`: by the code of the released 0.14, and of main at 71e2410b8.
+    // (what 0.14 moves to a line of its own comes there as words alone, bold and links too)
     #[test]
     fn an_older_app_keeps_the_dates() {
+        kept(include_bytes!("../tests/dates-0.14.json"), Value::Null);
+        kept(include_bytes!("../tests/dates-main.json"), json!([{ "text": "New Year", "marks": [], "date": "2027-01-01" }]));
+    }
+    fn kept(saved: &[u8], moved: Value) {
         let (_, mb, files) = two();
-        let kept: BTreeMap<String, String> = serde_json::from_slice(include_bytes!("../tests/dates-0.14.json")).unwrap();
+        let kept: BTreeMap<String, String> = serde_json::from_slice(saved).unwrap();
         for (name, b) in &kept { files.borrow_mut().insert(name.clone(), STANDARD.decode(b).unwrap()); }
         let mut p = Pages::new(mb.device());
         p.pull(&mb).unwrap();
@@ -106,7 +111,7 @@ mod tests {
         let r = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].clone();
         assert_eq!(r[0]["spans"], json!([{ "text": "Now paint by ", "marks": [] }, { "text": "Monday", "marks": ["bold"], "date": "2026-12-28T15:00/60" }, { "text": " please, all", "marks": [] }]));
         assert_eq!((&r[0]["type"], &r[1]["text"]), (&json!("todo"), &json!("Then ")));
-        assert_eq!(r[2]["spans"], json!([{ "text": "New Year", "marks": [], "date": "2027-01-01" }]));
+        assert_eq!((&r[2]["text"], &r[2]["spans"]), (&json!("New Year"), &moved));
         assert_eq!(p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"].as_array().unwrap().len(), 1);
     }
 
