@@ -196,7 +196,7 @@ export const extent = (text, [w, h]) => { const lines = text.split("\n"); return
 export function text(layer, words, { t, size: [w, h], width, h: side = "center", v = "center", colour, slant = 0 }) {
   const lines = words.split("\n"), all = lines.length;
   if (words.length > 100_000) throw new Bad(TOO_MUCH);
-  const first = v === "top" ? UP.top : v === "bottom" ? UP.bottom - (all - 1) * PITCH : UP.center - ((all - 1) * PITCH) / 2;
+  const first = v === "base" ? 0 : v === "top" ? UP.top : v === "bottom" ? UP.bottom - (all - 1) * PITCH : UP.center - ((all - 1) * PITCH) / 2;
   lines.forEach((line, n) => {
     const way = wayOf(line) * w;
     let x = side === "left" ? width * 0.65 : side === "right" ? -way - width * 0.65 : -way / 2;

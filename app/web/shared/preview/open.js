@@ -16,7 +16,7 @@ const picture = [() => import("./picture.js"), () => new Worker(new URL("./pictu
 const table = [() => import("./table.js"), () => new Worker(new URL("./table-worker.js", import.meta.url), { type: "module" })];
 const fg = [() => import("./fg.js"), () => new Worker(new URL("./fg-worker.js", import.meta.url), { type: "module" })];
 const plan = [() => import("./plan.js"), () => new Worker(new URL("./plan-worker.js", import.meta.url), { type: "module" })];
-const VIEWERS = { stl: solid, "3mf": solid, step: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, kicad_sch: plan, kicad_sym: plan };
+const VIEWERS = { stl: solid, "3mf": solid, step: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, gerber: plan, drill: plan, kicad_sch: plan, kicad_sym: plan };
 
 adopt("preview", `
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -167,7 +167,7 @@ export function open(root, of) {
       all[to] = [];
       for (const piece of bytes) { worker?.postMessage({ of: to, piece }); await new Promise((done) => setTimeout(done, 0)); }
     }
-    worker?.postMessage({ kind: of.kind, ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
+    worker?.postMessage({ kind: of.kind, name: of.name, ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
     try { await coming; } catch (e) { console.error("preview:", e); plainly(e.said ?? "This device can't show this file."); }
   })();
 

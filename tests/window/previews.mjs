@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { browser, page, pixels, serve } from "./corner.mjs";
 import { png, rich, svgOf, wrapped } from "../web/preview/pictures.mjs";
 import * as kicad from "../web/preview/kicad.mjs";
+import * as boards from "../web/preview/boards.mjs";
 import { written } from "../web/preview/cshp.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
 
@@ -63,6 +64,7 @@ const made = {
   "parts.3mf": parts(),
   "large.stl": binary(ball([0, 0, 0], 50, 300)),
   "lamp.kicad_sch": kicad.sheet(), "lamp2.kicad_sch": kicad.sheet(kicad.placed(40, 60, 130, 0, "U9")),
+  "copper.gbr": boards.copper(), "copper2.gbr": boards.copper("G04 none*"), "holes.drl": boards.holes(),
   "lamp.kicad_pcb": kicad.board(), "lamp2.kicad_pcb": kicad.board("", kicad.part(20, 20, 0) + kicad.part(40, 18, 90, "R2")),
   "lamp.kicad_mod": kicad.footprint(), "lamp.kicad_sym": kicad.library(...Array.from({ length: 30 }, (_, i) => kicad.CHIP(`CHIP${10 + i}`))),
   "cut.kicad_sch": kicad.sheet().subarray(0, 900),
@@ -258,6 +260,17 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     const o = await p.keep(`${kind}-over-${width}`);
     hold(share(o, GREEN) > 0.0003 && (kind === "sch" || share(o, RED) > 0.0003), `what came and went of a ${kind} ${at}`);
   }
+  // a layer as it goes to be made, and its holes
+  await p.show("copper.gbr");
+  hold(await p.run("p.querySelector('.size').textContent") === "58 × 28 mm", `a Gerber layer's size ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(share(await p.keep(`gerber-${width}`), copper) > 0.02, `copper is drawn ${at}`);
+  await p.show("copper2.gbr", "copper.gbr");
+  await tab("Overlay");
+  await p.rest();
+  hold(share(await p.keep(`gerber-over-${width}`), GREEN) > 0.0003, `a pad that came ${at}`);
+  await p.show("holes.drl");
+  hold(await p.run("[...p.querySelectorAll('.pv-list button')].map((b) => b.textContent).join('; ')") === "0.6 mm, 2; 1 mm, 1; 3.2 mm, 2", `holes by their tools ${at}`);
+  await p.keep(`holes-${width}`);
   await p.show("cut.kicad_sch");
   hold(await p.run("p.dataset.state === 'plain' && p.innerText.endsWith('the text of cut.kicad_sch')"), `a damaged one gives way ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no drawing is wider than the window ${at}`);
