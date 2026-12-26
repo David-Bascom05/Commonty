@@ -931,11 +931,12 @@ impl Syncing<'_> {
         let under: Vec<(LogId, u64)> = cp.frontier.iter().map(|(l, h)| (*l, h.count)).collect();
         let mut settled = self.settled(b)?;
         // a later one is its holders' to look after; a name alone is not one
-        while let Some((_, log, name)) = settled.pop_if(|x| x.0 > total) {
-            if self.believed(b, &log, &name)? {
+        for (_, log, name) in settled.iter().rev().take_while(|x| x.0 > total) {
+            if self.believed(b, log, name)? {
                 return Ok(());
             }
         }
+        settled.retain(|x| x.0 <= total);
         // another's copy under this number is that one's word only
         let mine = self.keys.settled_name(total, &self.replica.log);
         let put = settled.iter().any(|x| x.2 == mine);
