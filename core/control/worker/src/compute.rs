@@ -415,7 +415,7 @@ pub fn past_any_box(b: &Candidate, cap: Res) -> String {
 /// commonty/nixos), NixOS first: the library's fleet images for computers and
 /// no others (.github/tests/test_computer_images.py); a member's own images
 /// follow once boxes build them
-pub const IMAGES: &[(&str, &str)] = &[("commonty/nixos", "nixos"), ("commonty/ubuntu", "ubuntu")];
+pub const IMAGES: &[(&str, &str)] = &[("commonty/nixos", "nixos"), ("commonty/ubuntu", "ubuntu"), ("commonty/debian", "debian"), ("commonty/fedora", "fedora")];
 
 pub fn image_os(id: &str) -> Option<&'static str> {
     IMAGES.iter().find(|(i, _)| *i == id).map(|(_, o)| *o)

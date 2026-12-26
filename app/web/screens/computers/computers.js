@@ -57,7 +57,7 @@ export const busy = (c) => ["starting", "stopping", "purging"].includes(c.state)
 export const gone = (c) => ["trash", "purging"].includes(c.state);
 export const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
 export const fmt = (n) => String(Math.round(n * 100) / 100);
-export const osName = (c) => images.find((i) => i.base === c.os)?.name ?? { nixos: "NixOS", ubuntu: "Ubuntu" }[c.os] ?? c.os;
+export const osName = (c) => images.find((i) => i.base === c.os)?.name ?? { nixos: "NixOS", ubuntu: "Ubuntu", debian: "Debian", fedora: "Fedora" }[c.os] ?? c.os;
 const disk = (c) => (c.system ?? 0) + (c.home ?? 0);
 export const sshLine = (c) => `commonty computer ssh ${c.name}`;
 

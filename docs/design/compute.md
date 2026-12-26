@@ -635,8 +635,8 @@ Built:
   network the computer is on, its internet NIC by DHCP. Written as
   JSON, so nothing a member names can change its shape.
 - The NixOS image (`core/compute/images`), with the guest agent, sshd and
-  /home built in; its NICs from the seed. The Ubuntu image beside it
-  ([images.md](images.md), Other systems for computers).
+  /home built in; its NICs from the seed. The Ubuntu, Debian and Fedora images beside
+  it ([images.md](images.md), Other systems for computers).
 - A computer's private networks (`attach.rs`, `qmp::start`): its saved
   settings name each network and its node there (`name.owner`, at most 4,
   one NIC each). At start the box asks its network service's attach socket
@@ -651,7 +651,7 @@ Built:
 - Proved in Lean (`proofs/model/Compute/Box.lean`): orders are taken in
   strictly increasing sequence, so never twice; no two computers on a box
   share a user, and each user is the range's; disks only grow.
-- The `compute-boot` VM test (`compute-boot-ubuntu` the same on Ubuntu's image): the controller's orders make and start a real
+- The `compute-boot` VM test (`compute-boot-ubuntu`, `-debian` and `-fedora` the same on theirs): the controller's orders make and start a real
   NixOS guest on its owner's private network; SSH from her laptop to
   `craft.alice.internal` over it, and from inside, the internet answers while
   10.0.2.2, the box's LAN and WAN addresses, its home's LAN, port 25 and a
@@ -917,7 +917,7 @@ Built:
 
 Not yet, in the order they are built (David, 2026-12-26):
 
-1. Ubuntu, then Debian and Fedora, from the shared library
+1. Boxes building Ubuntu, Debian and Fedora from the shared library
    ([images.md](images.md), Other systems for computers).
 2. Backups. A computer's disks are on one box only: Save now freezes the
    guest and marks the changed blocks, and nothing is copied out. Until it

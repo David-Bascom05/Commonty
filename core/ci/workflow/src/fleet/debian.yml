@@ -1,0 +1,9 @@
+# Debian for remote computers: its own cloud image with the computer's
+# layer (core/compute/images/debian.nix)
+name: debian
+description: Debian 13, Debian's own image
+base: debian-13
+use: computers
+disk: 8G
+recipe:
+  computers: compute-image-debian

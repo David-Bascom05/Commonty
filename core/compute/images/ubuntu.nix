@@ -16,7 +16,7 @@ import ./cloud.nix {
   inherit pkgs lib;
   os = "ubuntu";
   base = pkgs.fetchurl { inherit (source.base) url hash; };
-  root = "cloudimg-rootfs";
+  mount = "-t ext4 LABEL=cloudimg-rootfs";
   debs = [
     (deb "main/libu/liburing/liburing2_2.5-1build1_amd64.deb" "c2aef62accee92a06263c3ad4ef46132c13e409b54296c44792a20491830a7b0")
     (deb "universe/q/qemu/qemu-guest-agent_8.2.2+ds-0ubuntu1.20_amd64.deb" "75d80869997ee7dbaed34778de506eee3ae25875088f9ac67eaac113b01f9db2")

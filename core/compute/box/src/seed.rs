@@ -93,6 +93,11 @@ pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[
         // a new system disk's first boot mounts /home after systemd looked for
         // what to grow: later boots grow it by the mount's option
         runcmd.push(json!(["systemctl", "start", "systemd-growfs@home.service"]));
+        // SELinux lets nobody log in to a /home without labels: a new disk's,
+        // or one another system wrote
+        if c.os == Os::Fedora {
+            runcmd.push(json!(["restorecon", "-R", "/home"]));
+        }
     }
     runcmd.push(json!(["systemctl", "try-restart", "systemd-resolved"]));
     config["users"] = json!([me]);
@@ -189,6 +194,9 @@ mod tests {
         assert!(c["mounts"][0][3].as_str().unwrap().split(',').any(|o| o == "x-systemd.growfs"), "/home grows with its disk");
         assert_eq!(c["runcmd"][0], json!(["systemctl", "start", "systemd-growfs@home.service"]), "on a rebuild's first boot too");
         assert!(c.get("packages").is_none() && !all.contains("apt"), "a first boot fetches nothing: the image has the guest agent");
+        assert!(!all.contains("restorecon"), "only Fedora has SELinux");
+        let f = config(&seed(&Computer { os: Os::Fedora, ..settings() }, 1, "dana", &[SSH.into()], &[]));
+        assert_eq!(f["runcmd"][1], json!(["restorecon", "-R", "/home"]));
         assert!(!all.contains("vsock"));
         let n: Value = serde_json::from_str(&seed(&settings(), 1, "dana", &[SSH.into()], &[]).network_config).unwrap();
         assert_eq!(n["ethernets"]["wan"]["dhcp4-overrides"]["use-dns"], false);
