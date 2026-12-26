@@ -56,8 +56,10 @@ jobs:
           BASE: ${{ inputs.base }}
         run: python3 -B .github/changes.py proofs
 
+  # only when something is wrong: where all passed it is skipped, and waits for
+  # no machine to say so (docs/design/ci.md)
   proofs-required:
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     needs: [changes, current, models, code]
     runs-on: ubuntu-24.04
     steps:
