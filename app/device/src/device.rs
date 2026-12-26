@@ -1942,11 +1942,6 @@ impl Device {
         }) && crate::saves::folder(&self.storage_dir()).written(most)
     }
 
-    /// The app is about to start again: no save waits for its pace any more
-    pub fn saves_end(&self, most: std::time::Duration) -> bool {
-        crate::saves::folder(&self.storage_dir()).settle(most)
-    }
-
     /// `told` runs once as each sitting ends, whatever ended it, before the
     /// lock waits for anything: the window covers what it shows. The state
     /// may be held, so it must wait for nothing and ask the device nothing
@@ -3532,7 +3527,6 @@ pub(crate) mod tests {
         let began = std::time::Instant::now();
         f.save("mail", "mail/drafts/one", b"1", Some(first), false).unwrap();
         assert!(began.elapsed() >= crate::saves::PACE - Duration::from_millis(100));
-        assert!(d.saves_end(Duration::from_secs(30)));
     }
 
     #[test]

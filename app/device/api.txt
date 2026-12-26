@@ -266,7 +266,6 @@ crate::device: impl Device :: pub fn read_copy(&self) -> Result<Arc<Client>, Str
 crate::device: impl Device :: pub fn refused_for_room(&self) -> u64
 crate::device: impl Device :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl Device :: pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String>
-crate::device: impl Device :: pub fn saves_end(&self, most: std::time::Duration) -> bool
 crate::device: impl Device :: pub fn session(&self) -> Option<u64>
 crate::device: impl Device :: pub fn set_developer(&self, on: bool) -> Result<(), String>
 crate::device: impl Device :: pub fn set_services(&self, on: Option<Vec<String>>) -> Result<(), String>

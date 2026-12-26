@@ -201,12 +201,13 @@ pub mod again {
         if !noted(&device.dir, now(), open) {
             return stay(app);
         }
+        // a save may have come meanwhile, or the page answered
+        if !written(|| device.written_after_lock(WRITTEN), || *locks() == (lock, true), late) {
+            return;
+        }
         eprintln!("the page does not answer: the app starts again");
         if crate::agenttest::restarts() {
             return;
-        }
-        if !device.saves_end(WRITTEN) {
-            eprintln!("the app starts again with a save still under way");
         }
         commonty_app_device::instance::release();
         app.restart();
