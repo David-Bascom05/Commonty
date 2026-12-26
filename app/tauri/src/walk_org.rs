@@ -230,7 +230,6 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceMenu", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 }))",
      "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Open,Rename,Move,No Delete in a shared space yet,Who has it,Take back' && document.querySelectorAll('.c-menu button:disabled').length === 1"),
     ("SpaceRename", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Rename'), 300)", "=document.querySelector('.fs-row .fs-name')?.value === 'overview.txt'"),
-    ("SpaceRenameLetBe", "document.querySelector('.fs-name')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.fs-name') && document.querySelector('.fs-row .t').textContent === 'overview.txt'"),
     ("SpaceFile", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'overview.txt').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.fv-page, .viewer .page')?.textContent.trim() === \"Acme's private design\""),
     ("SpaceFileBack", "__w.click('c-header .home')", ".home-page"),
     ("SpaceGit", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)",

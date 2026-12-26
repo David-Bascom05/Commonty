@@ -51,6 +51,9 @@ fn writes() -> std::sync::MutexGuard<'static, ()> {
     WRITES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// and one sender: two would each say what the space refused
+static SENDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn covers(from: &str, name: &str) -> bool {
     name == from || (from.ends_with('/') && name.starts_with(from))
 }
@@ -275,6 +278,8 @@ impl Device {
 
     /// Sends the renames whose turn it is. One that cannot go now is kept
     pub(crate) fn names_left(&self) -> Result<(), String> {
+        if !self.names_wait()? { return Ok(()); }
+        let _one = SENDS.lock().unwrap_or_else(|e| e.into_inner());
         let mut failed = None;
         loop {
             let ready = self.names_ready()?;
