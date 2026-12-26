@@ -19,15 +19,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A file's chunks, each with what opens it alone, and the file's size.
-/// `known` gives the hash of a chunk by its key, which is then not read again.
-pub fn chunks(content: &Content<'_>, name: &str, known: &HashMap<&str, &str>) -> Result<(Vec<Chunk>, u64), String> {
+/// `known` gives a chunk's hash by [`Opener::chunk`]: it is then not read
+/// again, also when the space's reader key has moved since.
+pub fn chunks(content: &Content<'_>, name: &str, known: &HashMap<String, &str>) -> Result<(Vec<Chunk>, u64), String> {
     let file = content.range_file(name)?;
     let mut chunks = Vec::new();
     let mut at = 0u64;
     for opener in file.openers() {
         let key = serde_json::to_string(&opener).map_err(|e| e.to_string())?;
         let len = opener.size() as u64;
-        let hash = match known.get(key.as_str()) {
+        let hash = match known.get(&opener.chunk()) {
             Some(hash) => hash.to_string(),
             None => hex::encode(Sha256::digest(file.read_range(at, len)?)),
         };
@@ -38,6 +39,11 @@ pub fn chunks(content: &Content<'_>, name: &str, known: &HashMap<&str, &str>) ->
         return Err("a file's chunks do not add up to its size".into());
     }
     Ok((chunks, at))
+}
+
+/// The hashes in chunks made before, for [`chunks`].
+pub fn hashes<'a>(made: impl Iterator<Item = &'a Chunk>) -> HashMap<String, &'a str> {
+    made.filter_map(|c| Some((serde_json::from_str::<Opener>(&c.key).ok()?.chunk(), c.hash.as_str()))).collect()
 }
 
 /// The list of everything in the bucket. `content` is its space, open. `last`
@@ -52,12 +58,7 @@ pub fn list(
     last: Option<&List>,
 ) -> Result<List, String> {
     let view = View::read(content).map_err(|_| "the bucket cannot be read")?;
-    let known: HashMap<&str, &str> = last
-        .iter()
-        .flat_map(|l| l.files.values())
-        .flat_map(|f| &f.chunks)
-        .map(|c| (c.key.as_str(), c.hash.as_str()))
-        .collect();
+    let known = hashes(last.iter().flat_map(|l| l.files.values()).flat_map(|f| &f.chunks));
     let mut files = std::collections::BTreeMap::new();
     for name in view.files.keys().filter(|n| !n.starts_with(OWN)) {
         let Some(kept) = view.kept(name) else { continue };

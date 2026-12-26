@@ -9720,6 +9720,10 @@ rec {
             packageId = "hex";
           }
           {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }
@@ -9736,10 +9740,6 @@ rec {
           {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
           }
           {
             name = "ssh-key";

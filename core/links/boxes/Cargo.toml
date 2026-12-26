@@ -16,13 +16,13 @@ commonty-accounts-keys = { path = "../../accounts/keys" }
 commonty-accounts-limited = { path = "../../accounts/limited" }
 ed25519-dalek = "2"
 hex = "0.4"
+serde_json = "1"
 sha2 = "0.10"
 
 [dev-dependencies]
 commonty-accounts-worker = { path = "../../accounts/worker" }
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }
-serde_json = "1"
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
 tempfile = "3"
 tokio = { version = "1", features = ["net", "rt-multi-thread"] }

@@ -16,6 +16,10 @@ use std::sync::{Mutex, MutexGuard};
 const SPELL: u64 = 10;
 /// Questions a day the boxes may put to the Worker for this door's reads.
 pub const ASKS_A_DAY: u64 = 12_000;
+/// Of these, what one member's links may always have. More only while less
+/// than half of all are used, so that one with very many readers leaves the
+/// others theirs.
+pub const SHARE: u64 = 1_200;
 const DAY: u64 = 24 * 3600;
 /// Chunks fetched at once; readers of the same one wait for one fetch.
 const LANES: usize = 32;
@@ -49,7 +53,8 @@ impl Kept {
 struct Spells {
     day: u64,
     asks: u64,
-    of: HashMap<Key, u64>,
+    /// When each member's last spell began, and what they have used today.
+    of: HashMap<Key, (u64, u64)>,
 }
 
 pub struct Pieces {
@@ -157,14 +162,16 @@ impl Pieces {
         if s.day != now / DAY {
             *s = Spells { day: now / DAY, ..Spells::default() };
         }
-        if s.of.get(account).is_some_and(|from| now.saturating_sub(*from) < SPELL) {
+        let last = s.of.get(account).copied();
+        if last.is_some_and(|(from, _)| now.saturating_sub(from) < SPELL) {
             return true;
         }
-        if s.asks + self.boxes > ASKS_A_DAY {
+        let (all, own) = (s.asks + self.boxes, last.map_or(0, |(_, used)| used) + self.boxes);
+        if all > ASKS_A_DAY || (own > SHARE && all > ASKS_A_DAY / 2) {
             return false;
         }
-        s.asks += self.boxes;
-        s.of.insert(*account, now);
+        s.asks = all;
+        s.of.insert(*account, (now, own));
         true
     }
 

@@ -71,9 +71,10 @@ pub trait Worker: Send + Sync {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Request<'a> {
-    pub account: Key,
+    /// The link's: whose it is, the door knows from the indexes it holds.
     pub id: Key,
-    pub pack: u32,
+    /// None: the list.
+    pub pack: Option<u32>,
     pub from: u64,
     pub to: u64,
     pub proof: Option<&'a Key>,
@@ -89,9 +90,20 @@ pub enum Answer {
     Password,
     /// Not now: ask again after so many seconds.
     Later(u64),
-    /// Each chunk and the part of it to send. The seat is given up when
-    /// dropped: hold it until the last byte is sent.
-    Bytes(Vec<(Chunk, u64, u64)>, Seat),
+    Bytes(Given),
+}
+
+/// What to send, and the place it is sent from.
+#[derive(Debug)]
+pub struct Given {
+    /// The member whose link it is.
+    pub account: Key,
+    /// Each chunk and the part of it to send.
+    pub chunks: Vec<(Chunk, u64, u64)>,
+    /// How long the whole pack is.
+    pub length: u64,
+    /// Given up when dropped: hold it until the last byte is sent.
+    pub seat: Seat,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -102,6 +114,8 @@ pub enum Refused {
     Old,
     /// No index held names these parts.
     Unknown,
+    /// Another member has a link of the same id: it was theirs first.
+    Taken,
     /// The box serves as many members as it can.
     Full,
     /// The box's own disk.
@@ -126,6 +140,8 @@ struct Member {
 #[derive(Default)]
 struct Members {
     all: HashMap<Key, Member>,
+    /// Whose each link is.
+    ids: HashMap<Key, Key>,
     /// When the Worker last answered, here and by its own clock.
     answered: Option<(u64, u64)>,
     tried: Option<u64>,
@@ -134,7 +150,7 @@ struct Members {
     used: u64,
 }
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 struct Counts {
     window: u64,
     requests: HashMap<IpAddr, u32>,
@@ -158,8 +174,21 @@ struct Seats {
 #[derive(Debug)]
 pub struct Seat {
     seats: Arc<Mutex<Seats>>,
+    counts: Arc<Mutex<Counts>>,
     link: Key,
+    account: Key,
     address: IpAddr,
+    /// Bytes set aside of the day's, and not sent yet.
+    unsent: u64,
+    day: u64,
+}
+
+impl Seat {
+    /// So many bytes went out. What is not said here by the end is given back
+    /// to the day's limits: they count what was sent, not what was asked for.
+    pub fn sent(&mut self, bytes: u64) {
+        self.unsent = self.unsent.saturating_sub(bytes);
+    }
 }
 
 impl Drop for Seat {
@@ -172,10 +201,21 @@ impl Drop for Seat {
                 }
             }
         }
-        let mut seats = lock(&self.seats);
-        seats.all -= 1;
-        less(&mut seats.links, &self.link);
-        less(&mut seats.addresses, &self.address);
+        {
+            let mut seats = lock(&self.seats);
+            seats.all -= 1;
+            less(&mut seats.links, &self.link);
+            less(&mut seats.addresses, &self.address);
+        }
+        let mut c = lock(&self.counts);
+        if c.day == self.day {
+            let c = &mut *c;
+            for (of, key) in [(&mut c.links, &self.link), (&mut c.accounts, &self.account)] {
+                if let Some(n) = of.get_mut(key) {
+                    *n = n.saturating_sub(self.unsent);
+                }
+            }
+        }
     }
 }
 
@@ -185,7 +225,7 @@ pub struct Door {
     members: Mutex<Members>,
     /// Held while the Worker is asked: one question at a time.
     asking: Mutex<()>,
-    counts: Mutex<Counts>,
+    counts: Arc<Mutex<Counts>>,
     seats: Arc<Mutex<Seats>>,
 }
 
@@ -201,10 +241,17 @@ fn counted(address: IpAddr) -> IpAddr {
     }
 }
 
-fn read(path: &Path, most: u64) -> Option<Vec<u8>> {
+// an index read is checked to have ids of 64 hex digits only
+fn id_of(hex: &str) -> Key {
+    let mut out = [0; 32];
+    let _ = hex::decode_to_slice(hex, &mut out);
+    out
+}
+
+fn read(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
-    std::fs::File::open(path).ok()?.take(most + 1).read_to_end(&mut out).ok()?;
-    (out.len() as u64 <= most).then_some(out)
+    std::fs::File::open(path)?.take(most + 1).read_to_end(&mut out)?;
+    (out.len() as u64 <= most).then_some(out).ok_or_else(|| io::Error::other("a file too large to be the door's"))
 }
 
 /// Whole or not at all.
@@ -228,7 +275,8 @@ impl Door {
             if hex::decode_to_slice(stem, &mut account).is_err() {
                 continue;
             }
-            let Some(bytes) = read(&path, crate::index::MOST_INDEX as u64) else { continue };
+            // one that cannot be read now is not none: its parts would go
+            let bytes = read(&path, crate::index::MOST_INDEX as u64)?;
             let Some(index) = Index::read(&bytes) else { continue };
             let held = Held { index: Arc::new(index), digest: digest(&bytes) };
             match kind.to_str() {
@@ -242,7 +290,7 @@ impl Door {
             dir,
             members: Mutex::new(members),
             asking: Mutex::default(),
-            counts: Mutex::default(),
+            counts: Arc::default(),
             seats: Arc::default(),
         };
         door.sweep(&mut lock(&door.members));
@@ -265,6 +313,11 @@ impl Door {
         let mut members = lock(&self.members);
         if !members.all.contains_key(account) && members.all.len() >= MOST_ACCOUNTS {
             return Err(Refused::Full);
+        }
+        // the ids are 256 bits a device made: only who has the link knows one
+        let theirs = |id: &String| members.ids.get(&id_of(id)).is_some_and(|a| a != account);
+        if index.links.keys().any(theirs) {
+            return Err(Refused::Taken);
         }
         let held = Held { index: Arc::new(index), digest: digest(bytes) };
         let missing = |held: &Held| {
@@ -292,24 +345,38 @@ impl Door {
         Ok(missing)
     }
 
+    /// How long the parts of this digest are, if an index of the member's here
+    /// names them: asked before a byte of them is received.
+    pub fn parts_len(&self, account: &Key, digest: &Key) -> Option<u64> {
+        Self::named(&lock(&self.members), account, &hex::encode(digest))
+    }
+
+    fn named(members: &Members, account: &Key, name: &str) -> Option<u64> {
+        let m = members.all.get(account)?;
+        let held = [&m.current, &m.next].into_iter().flatten();
+        held.flat_map(|h| h.index.links.values()).find(|e| e.parts == name).map(|e| e.parts_len)
+    }
+
     /// Takes one link's parts: only those an index here names.
     pub fn take_parts(&self, account: &Key, bytes: &[u8]) -> Result<(), Refused> {
         let name = hex::encode(digest(bytes));
         // held to the end: nothing sweeps the file away before it is counted in
         let members = lock(&self.members);
-        let named = members.all.get(account).is_some_and(|m| {
-            let held = [&m.current, &m.next].into_iter().flatten();
-            held.flat_map(|h| h.index.links.values()).any(|e| e.parts == name && e.parts_len == bytes.len() as u64)
-        });
-        if !named {
+        if Self::named(&members, account, &name) != Some(bytes.len() as u64) {
             return Err(Refused::Unknown);
         }
         serde_json::from_slice::<Parts>(bytes).map_err(|_| Refused::Malformed)?;
         write(&self.parts_file(&name), bytes).map_err(|_| Refused::Disk)
     }
 
-    /// Lets go of parts no index names.
+    /// Notes whose each link is, and lets go of parts no index names.
     fn sweep(&self, members: &mut Members) {
+        members.ids = members
+            .all
+            .iter()
+            .flat_map(|(a, m)| [&m.current, &m.next].into_iter().flatten().map(move |h| (a, h)))
+            .flat_map(|(a, h)| h.index.links.keys().map(move |id| (id_of(id), *a)))
+            .collect();
         let named: HashSet<&str> = members
             .all
             .values()
@@ -336,11 +403,11 @@ impl Door {
             .map(|e| e.parts.clone())
             .collect();
         let parts = names.iter().filter_map(|n| self.read_parts(n));
-        parts.flat_map(|p| p.packs.into_iter().flatten()).map(|c| c.hash).collect()
+        parts.flat_map(|p| p.packs.into_values().flatten()).map(|c| c.hash).collect()
     }
 
     fn read_parts(&self, name: &str) -> Option<Parts> {
-        let bytes = read(&self.parts_file(name), crate::index::MOST_PARTS)?;
+        let bytes = read(&self.parts_file(name), crate::index::MOST_PARTS).ok()?;
         (hex::encode(digest(&bytes)) == name).then(|| serde_json::from_slice(&bytes).ok())?
     }
 
@@ -442,14 +509,14 @@ impl Door {
             *lock(&self.counts).misses.entry(address).or_default() += 1;
             Answer::Nothing
         };
-        // a member with nothing here costs the Worker no question
-        let stale = {
+        // a link that no index here has costs the Worker no question
+        let (account, stale) = {
             let members = lock(&self.members);
-            if !members.all.contains_key(&req.account) {
+            let Some(account) = members.ids.get(&req.id).copied() else {
                 drop(members);
                 return miss();
-            }
-            members.answered.is_none_or(|(at, _)| now.saturating_sub(at) >= ASK)
+            };
+            (account, members.answered.is_none_or(|(at, _)| now.saturating_sub(at) >= ASK))
         };
         if stale {
             self.refresh(now);
@@ -459,7 +526,7 @@ impl Door {
             let word = members.answered.filter(|(at, _)| now.saturating_sub(*at) <= FRESH);
             let again = ASK - members.tried.map_or(0, |t| now.saturating_sub(t)).min(ASK - 1);
             let Some((at, time)) = word else { return Answer::Later(again) };
-            let Some(m) = members.all.get(&req.account) else {
+            let Some(m) = members.all.get(&account) else {
                 drop(members);
                 return miss();
             };
@@ -493,16 +560,20 @@ impl Door {
         }
         // the parts are sent right after the index
         let Some(parts) = self.parts(&entry.parts) else { return Answer::Later(ASK) };
-        let Some(chunks) = parts.range(req.pack, req.from, req.to) else { return Answer::Nothing };
-        let Some(seat) = self.seat(req.id, address) else { return Answer::Later(1) };
+        let pack = req.pack.unwrap_or(parts.list);
+        let (Some(chunks), Some(length)) = (parts.range(pack, req.from, req.to), parts.len_of(pack)) else { return Answer::Nothing };
+        let Some(mut seat) = self.seat(req.id, account, address) else { return Answer::Later(1) };
         let mut c = lock(&self.counts);
         let used = |of: &HashMap<Key, u64>, key: &Key| of.get(key).copied().unwrap_or(0).saturating_add(bytes);
-        if used(&c.links, &req.id) > LINK_DAY || used(&c.accounts, &req.account) > ACCOUNT_DAY {
+        if used(&c.links, &req.id) > LINK_DAY || used(&c.accounts, &account) > ACCOUNT_DAY {
+            drop(c);
             return Answer::Later(DAY - now % DAY);
         }
         *c.links.entry(req.id).or_default() += bytes;
-        *c.accounts.entry(req.account).or_default() += bytes;
-        Answer::Bytes(chunks, seat)
+        *c.accounts.entry(account).or_default() += bytes;
+        (seat.unsent, seat.day) = (bytes, c.day);
+        drop(c);
+        Answer::Bytes(Given { account, chunks, length, seat })
     }
 
     // None: go on. Whoever gave the password once today goes on while others
@@ -530,7 +601,7 @@ impl Door {
         None
     }
 
-    fn seat(&self, link: Key, address: IpAddr) -> Option<Seat> {
+    fn seat(&self, link: Key, account: Key, address: IpAddr) -> Option<Seat> {
         let mut seats = lock(&self.seats);
         let of_link = seats.links.get(&link).copied().unwrap_or(0);
         let of_address = seats.addresses.get(&address).copied().unwrap_or(0);
@@ -540,7 +611,7 @@ impl Door {
         seats.all += 1;
         seats.links.insert(link, of_link + 1);
         seats.addresses.insert(address, of_address + 1);
-        Some(Seat { seats: self.seats.clone(), link, address })
+        Some(Seat { seats: self.seats.clone(), counts: self.counts.clone(), link, account, address, unsent: 0, day: 0 })
     }
 
     fn parts(&self, name: &str) -> Option<Arc<Parts>> {

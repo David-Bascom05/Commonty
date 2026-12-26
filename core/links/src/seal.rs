@@ -21,8 +21,6 @@ const NONCE: usize = 12;
 const STEP: usize = 4096;
 /// A list larger than this is not made and not read.
 pub const MOST_LIST: usize = 16 << 20;
-/// The pack that holds the list.
-pub const LIST: u32 = 0;
 
 const PART: &[u8] = b"commonty link part v1";
 const NAMES: &[u8] = b"commonty link list v1";

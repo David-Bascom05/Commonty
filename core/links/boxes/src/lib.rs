@@ -5,15 +5,15 @@
 
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::policy::Purpose;
-use commonty_accounts_keys::content::Content;
+use commonty_accounts_keys::content::{Content, Opener};
 use commonty_accounts_limited::ordered;
-use commonty_buckets_files::publish::chunks;
+use commonty_buckets_files::publish::{chunks, hashes};
 use commonty_links::door::{Door, Order, Refused, Worker};
-use commonty_links::index::{Index, Parts};
+use commonty_links::index::{Entry, Index, Parts};
 use commonty_links::link::Key;
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,25 +29,53 @@ fn pack_name(id: &Key, pack: u32) -> String {
     format!("{}/{pack}", hex::encode(id))
 }
 
-/// Puts one of a link's packs into the space. The caller commits, once for all.
-pub fn put_pack(content: &mut Content<'_>, id: &Key, pack: u32, from: &mut dyn Read, time: u64) -> Result<(), String> {
-    content.put_reader(&pack_name(id, pack), from, time)
+/// Puts one of a link's packs into the space under a number no pack had, and
+/// says which. `next` is [`Parts::next`], or 0 for a new link, and moves on.
+/// The caller commits, once for all.
+pub fn put_pack(content: &mut Content<'_>, id: &Key, next: &mut u32, from: &mut dyn Read, time: u64) -> Result<u32, String> {
+    let there: HashSet<String> = content.entries().into_iter().map(|e| e.name).collect();
+    // one there already is from a change that stopped half way: a door may know
+    // it, so it is not written over
+    let pack = (*next..u32::MAX).find(|n| !there.contains(&pack_name(id, *n))).ok_or("this link's numbers are used up")?;
+    *next = pack + 1;
+    content.put_reader(&pack_name(id, pack), from, time).map(|_| pack)
 }
 
-/// Takes a link's packs out of the space. The caller commits.
-pub fn remove_packs(content: &mut Content<'_>, id: &Key) -> Result<(), String> {
+/// Takes a link's packs out of the space, but those to `keep`: all of them for
+/// an ended link, and what a changed one no longer shows. Only once the index
+/// without them is ordered, or the link would name what is gone. The caller
+/// commits.
+pub fn remove_packs(content: &mut Content<'_>, id: &Key, keep: Option<&Parts>) -> Result<(), String> {
     let of = format!("{}/", hex::encode(id));
-    let names: Vec<String> = content.entries().into_iter().map(|e| e.name).filter(|n| n.starts_with(&of)).collect();
+    let kept: HashSet<String> = keep.iter().flat_map(|p| p.packs.keys()).map(|n| pack_name(id, *n)).collect();
+    let names: Vec<String> =
+        content.entries().into_iter().map(|e| e.name).filter(|n| n.starts_with(&of) && !kept.contains(n)).collect();
     names.iter().try_for_each(|n| content.remove(n))
 }
 
-/// What a door needs to serve a link's packs `0..packs`. `last`: the parts made
-/// before, whose chunks are not read again for their hashes.
-pub fn parts(content: &Content<'_>, id: &Key, packs: u32, last: Option<&Parts>) -> Result<Parts, String> {
-    let known: HashMap<&str, &str> =
-        last.iter().flat_map(|p| p.packs.iter().flatten()).map(|c| (c.key.as_str(), c.hash.as_str())).collect();
-    let packs = (0..packs).map(|n| chunks(content, &pack_name(id, n), &known).map(|(c, _)| c));
-    Ok(Parts { packs: packs.collect::<Result<_, _>>()? })
+/// What a door needs to serve a link that shows `packs`, with its list in the
+/// pack `list`. `last`: the parts made before, whose chunks are not read again
+/// for their hashes.
+pub fn parts(content: &Content<'_>, id: &Key, list: u32, packs: &BTreeSet<u32>, next: u32, last: Option<&Parts>) -> Result<Parts, String> {
+    let known = hashes(last.iter().flat_map(|p| p.packs.values().flatten()));
+    let each = packs.iter().chain([&list]).map(|n| chunks(content, &pack_name(id, *n), &known).map(|(c, _)| (*n, c)));
+    Ok(Parts { list, next, packs: each.collect::<Result<_, _>>()? })
+}
+
+/// Whether doors can still read what these parts name: the space's reader key
+/// moves when one of the member's devices goes, and with it every opener.
+pub fn current(content: &Content<'_>, id: &Key, parts: &Parts) -> Result<bool, String> {
+    let Some(made) = parts.packs.get(&parts.list).and_then(|p| p.first()) else { return Ok(false) };
+    let made: Opener = serde_json::from_str(&made.key).map_err(|e| e.to_string())?;
+    let now = content.range_file(&pack_name(id, parts.list))?.openers();
+    Ok(now.first().is_some_and(|o| o.reader() == made.reader()))
+}
+
+/// The same parts with openers that work now. No chunk is read for it. Every
+/// device of the member looks after each unlock and now and then, and the one
+/// that took another device away at once (docs/design/links.md).
+pub fn renewed(content: &Content<'_>, id: &Key, parts: &Parts) -> Result<Parts, String> {
+    self::parts(content, id, parts.list, &parts.packs.keys().copied().collect(), parts.next, Some(parts))
 }
 
 /// The id a member's index has at the users Worker.
@@ -55,31 +83,54 @@ pub fn list_id(account: &Key) -> Key {
     Sha256::digest([b"commonty links index v1\0".as_slice(), account].concat()).into()
 }
 
-/// The number the next index has.
-pub fn next_number(users: &Users, account: &Key) -> Result<u64, String> {
-    let (now, _) = users.read_list(account, &list_id(account))?;
-    now.map_or(0, |o| o.number).checked_add(1).ok_or_else(|| "the index's numbers are used up".into())
+/// The next index, made from the one the users Worker says holds now: the only
+/// kind that can be ordered.
+pub struct Next(Index);
+
+impl Next {
+    /// `base` is the index this device knows, None if there never was one, and
+    /// `links` what the next has. Refused if another holds at the Worker: a
+    /// device with an old one would otherwise order an ended link in again.
+    /// Read what is there then, and make the change to that.
+    pub fn new(users: &Users, account: &Key, base: Option<&Index>, links: BTreeMap<String, Entry>) -> Result<Next, String> {
+        let (now, _) = users.read_list(account, &list_id(account))?;
+        let known = base.map(|b| (b.number, commonty_links::index::digest(&b.bytes())));
+        if now.map(|o| (o.number, o.digest)) != known {
+            return Err("another device changed the links meanwhile".into());
+        }
+        let number = now.map_or(0, |o| o.number).checked_add(1).ok_or("the index's numbers are used up")?;
+        let index = Index { number, links };
+        // one a door does not read would stop every link of the member's
+        match Index::read(&index.bytes()) {
+            Some(_) => Ok(Next(index)),
+            None => Err("these are more links than one can have".into()),
+        }
+    }
+
+    pub fn index(&self) -> &Index {
+        &self.0
+    }
+
+    /// Has the users Worker order it: every door serves by it within
+    /// [`commonty_links::door::FRESH`] seconds, and by none before it. Refused
+    /// if another device ordered one since it was made.
+    pub fn order(&self, users: &Users, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        let next = ordered::Order {
+            number: self.0.number,
+            digest: commonty_links::index::digest(&self.0.bytes()),
+            public: !self.0.links.is_empty(),
+        };
+        users.order_list(account, by, &list_id(account), &next)
+    }
 }
 
-/// Has the users Worker order `index`: every door serves by it within
-/// [`commonty_links::door::FRESH`] seconds, and by none before it. Refused if
-/// another device ordered one meanwhile: read what is there and make it anew.
-pub fn order(users: &Users, account: &Key, by: &dyn Speaker, index: &Index) -> Result<(), String> {
-    let next = ordered::Order {
-        number: index.number,
-        digest: commonty_links::index::digest(&index.bytes()),
-        public: !index.links.is_empty(),
-    };
-    users.order_list(account, by, &list_id(account), &next)
+fn sent_bytes(fleet: &Key, account: &Key, digest: &Key) -> Vec<u8> {
+    [b"commonty links to a door v1\0".as_slice(), fleet, account, digest].concat()
 }
 
-fn sent_bytes(fleet: &Key, account: &Key, bytes: &[u8]) -> Vec<u8> {
-    [b"commonty links to a door v1\0".as_slice(), fleet, account, &commonty_links::index::digest(bytes)].concat()
-}
-
-/// A device's signature under an index or parts it sends a door.
+/// A device's signature under an index it sends a door.
 pub fn sign(users: &Users, account: &Key, by: &dyn Speaker, bytes: &[u8]) -> [u8; 64] {
-    by.sign(&sent_bytes(&users.owner(), account, bytes))
+    by.sign(&sent_bytes(&users.owner(), account, &commonty_links::index::digest(bytes)))
 }
 
 /// The users Worker as a door asks it, and who is a member.
@@ -109,9 +160,10 @@ impl Asked {
         read.1
     }
 
-    /// Whether a device of the member `account`, now, sent these bytes.
-    pub fn sent(&self, account: &Key, by: &Key, bytes: &[u8], signature: &[u8; 64], now: u64) -> bool {
-        let signed = sent_bytes(&self.users.owner(), account, bytes);
+    /// Whether a device of the member `account`, now, sends what has this
+    /// digest: known before a byte of it is received.
+    pub fn sent(&self, account: &Key, by: &Key, digest: &Key, signature: &[u8; 64], now: u64) -> bool {
+        let signed = sent_bytes(&self.users.owner(), account, digest);
         let holds = |k: VerifyingKey| k.verify_strict(&signed, &Signature::from_bytes(signature)).is_ok();
         if !VerifyingKey::from_bytes(by).is_ok_and(holds) {
             return false;
@@ -146,7 +198,7 @@ impl Worker for Asked {
 
 /// Takes what a device sent for the next index.
 pub fn stage(door: &Door, asked: &Asked, account: &Key, by: &Key, bytes: &[u8], signature: &[u8; 64], now: u64) -> Result<Vec<String>, Refused> {
-    if !asked.sent(account, by, bytes, signature, now) {
+    if !asked.sent(account, by, &commonty_links::index::digest(bytes), signature, now) {
         return Err(Refused::Unknown);
     }
     door.stage(account, bytes)

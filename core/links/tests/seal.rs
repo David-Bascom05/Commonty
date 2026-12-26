@@ -17,18 +17,21 @@ fn has(all: &[u8], part: &[u8]) -> bool {
 
 #[test]
 fn a_link_is_read_back_and_keeps_its_secret_after_the_hash() {
-    let link = Link::new([7; 32]).unwrap();
+    let link = Link::new().unwrap();
     let address = link.address("links.example.org");
     let (before, after) = address.split_once('#').unwrap();
     assert_eq!(before, "https://links.example.org/", "nothing of it is sent to anyone");
-    assert_eq!(after.len(), 86);
+    assert_eq!(after.len(), 44);
+    assert!(matches!(after.as_bytes()[..2], [b'A', b'Q'..=b'Z' | b'a'..=b'f']), "the version is the first byte");
     let read = Link::read(&address).unwrap();
     assert!(read == link);
     assert_eq!(read.id(), link.id());
     // what a box is told gives neither the secret nor the list's key
     let keys = link.keys(None);
     assert_ne!(keys.id, *keys.list);
-    assert!(Link::new([7; 32]).unwrap().id() != link.id());
+    assert!(Link::new().unwrap().id() != link.id());
+    // one of a version made after this is not taken for one of this
+    assert!(Link::read(&address.replace("#A", "#B")).is_none());
     for bad in ["", "https://links.example.org/", "https://links.example.org/#", "#abc", &format!("{}A", *address)] {
         assert!(Link::read(bad).is_none(), "{bad}");
     }
@@ -36,7 +39,7 @@ fn a_link_is_read_back_and_keeps_its_secret_after_the_hash() {
 
 #[test]
 fn a_password_changes_every_key_but_the_link_and_its_id() {
-    let link = Link::new([7; 32]).unwrap();
+    let link = Link::new().unwrap();
     let (none, one, two) = (link.keys(None), link.keys(Some("correct horse")), link.keys(Some("correct horsf")));
     assert!(none.id == one.id && one.id == two.id);
     assert!(none.list != one.list && one.list != two.list && one.proof != two.proof);
@@ -81,14 +84,14 @@ fn a_box_that_alters_moves_or_cuts_what_is_sealed_is_seen() {
     assert!(shorter.open_all(&bytes[..2 * step]).is_none());
     // the same bytes sealed again shows nothing of being the same
     assert!(sealed(&plain).1 != bytes);
-    let link = Link::new([7; 32]).unwrap();
+    let link = Link::new().unwrap();
     let list = List { title: "a".into(), ..List::default() }.seal(&link.keys(None)).unwrap();
-    assert!(List::open(&list, &Link::new([7; 32]).unwrap().keys(None)).is_none());
+    assert!(List::open(&list, &Link::new().unwrap().keys(None)).is_none());
 }
 
 #[test]
 fn names_are_sealed_and_a_lists_length_does_not_tell_them() {
-    let keys = Link::new([7; 32]).unwrap().keys(None);
+    let keys = Link::new().unwrap().keys(None);
     let list = |names: &[&str]| {
         let item = |n: &&str| Item { name: n.to_string(), parts: [(WHOLE.to_string(), sealed(b"x").0)].into(), about: json!({ "type": "image/jpeg" }) };
         List { kind: "photos".into(), title: "Oma's garden".into(), items: names.iter().map(item).collect() }
@@ -104,8 +107,7 @@ fn names_are_sealed_and_a_lists_length_does_not_tell_them() {
 // already given
 #[test]
 fn the_format_is_as_pinned() {
-    let link = Link::read(&format!("x#{}Ag", "AgIC".repeat(21))).unwrap();
-    assert_eq!(link.account, [2; 32]);
+    let link = Link::read(&format!("x#AQIC{}", "AgIC".repeat(10))).unwrap();
     let vectors: serde_json::Value = serde_json::from_str(include_str!("vectors.json")).unwrap();
     let is = |keys: &Keys, of: &str| {
         let v = &vectors[of];

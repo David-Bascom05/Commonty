@@ -1,5 +1,7 @@
-//! A link: `https://<site>/#<account><secret>`. A browser sends nothing after
-//! the `#` to anyone. All keys are made from the secret where the link is
+//! A link: `https://<site>/#<version><secret>`. A browser sends nothing after
+//! the `#` to anyone. The version says how everything else is done, the rounds
+//! a password goes through too: it comes with the link, never from a box. The
+//! link names no member, so two of them do not show that they are one person's. All keys are made from the secret where the link is
 //! opened, with what every browser has built in.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -10,13 +12,15 @@ use zeroize::Zeroizing;
 
 pub type Key = [u8; 32];
 
+/// The first byte after the `#`: this module and `seal` as they are. Another
+/// way of sealing, or other rounds, is another version.
+pub const VERSION: u8 = 1;
+
 /// Rounds of PBKDF2-HMAC-SHA256 a password goes through.
 pub const ROUNDS: u32 = 600_000;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Link {
-    /// Whose it is: a box finds the member's links by it.
-    pub account: Key,
     secret: Zeroizing<Key>,
 }
 
@@ -55,28 +59,26 @@ fn stretched(password: &str, salt: &Key) -> Zeroizing<Key> {
 }
 
 impl Link {
-    pub fn new(account: Key) -> Result<Link, String> {
+    pub fn new() -> Result<Link, String> {
         let mut secret = Zeroizing::new([0; 32]);
         getrandom::getrandom(secret.as_mut_slice()).map_err(|e| e.to_string())?;
-        Ok(Link { account, secret })
+        Ok(Link { secret })
     }
 
     /// `site` is the links site's name, such as `links.example.org`.
     pub fn address(&self, site: &str) -> Zeroizing<String> {
-        let mut both = Zeroizing::new([0; 64]);
-        both[..32].copy_from_slice(&self.account);
-        both[32..].copy_from_slice(self.secret.as_slice());
-        Zeroizing::new(format!("https://{site}/#{}", URL_SAFE_NO_PAD.encode(both.as_slice())))
+        let mut all = Zeroizing::new([VERSION; 33]);
+        all[1..].copy_from_slice(self.secret.as_slice());
+        Zeroizing::new(format!("https://{site}/#{}", URL_SAFE_NO_PAD.encode(all.as_slice())))
     }
 
-    /// The link in an address, whatever site it names.
+    /// The link in an address, whatever site it names. None for a version made
+    /// after this.
     pub fn read(address: &str) -> Option<Link> {
         let (_, after) = address.split_once('#')?;
-        let both = Zeroizing::new(URL_SAFE_NO_PAD.decode(after).ok()?);
-        if both.len() != 64 {
-            return None;
-        }
-        Some(Link { account: both[..32].try_into().ok()?, secret: Zeroizing::new(both[32..].try_into().ok()?) })
+        let all = Zeroizing::new(URL_SAFE_NO_PAD.decode(after).ok()?);
+        let (version, secret) = all.split_first()?;
+        (*version == VERSION).then(|| secret.try_into().ok().map(|s| Link { secret: Zeroizing::new(s) }))?
     }
 
     /// The box's name for it: says nothing of the secret.

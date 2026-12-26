@@ -16,12 +16,12 @@ use commonty_accounts_worker::{
     wire::{Act, SSH_NAMESPACE},
 };
 use commonty_buckets_files::publish::FromBoxes;
-use commonty_links::door::{Answer, Door, Refused, Request, Worker as _, ASK, FRESH};
-use commonty_links::index::{Index, Parts};
+use commonty_links::door::{Answer, Door, Given, Refused, Request, Worker as _, ASK, FRESH};
+use commonty_links::index::{digest, Entry as Listed, Index, Parts, MOST_LINKS, MOST_PARTS};
 use commonty_links::link::{Key, Keys, Link};
 use commonty_links::pieces::Pieces;
-use commonty_links::seal::{seal_part, sealed_len, Item, List, Sealed, LIST, WHOLE};
-use commonty_links_boxes::{list_id, next_number, order, parts, put_pack, remove_packs, sign, stage, Asked};
+use commonty_links::seal::{seal_part, sealed_len, Item, List, Sealed, WHOLE};
+use commonty_links_boxes::{current, list_id, parts, put_pack, remove_packs, renewed, sign, stage, Asked, Next};
 use commonty_storage::{
     boxes::{DirStore, MemStore, PieceStore},
     keys::FileDeviceKey,
@@ -30,7 +30,7 @@ use commonty_storage_net::remote::parse_spec;
 use commonty_storage_net::{remote::RemoteStore, server::PieceServer, service::direct, shared::SharedGate};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -151,25 +151,42 @@ impl World {
 
     /// Seals `files` to the link and stores them, as a device does.
     fn put(&self, keys: &Keys, files: &[(&str, Vec<u8>)]) -> Parts {
+        let mut next = 0;
+        let n = 0;
         let mut pack = Vec::new();
         let mut list = List { kind: "files".into(), title: "Summer".into(), items: Vec::new() };
         for (name, data) in files {
-            let whole = seal_part(1, pack.len() as u64, &mut data.as_slice(), &mut pack).unwrap();
+            let whole = seal_part(n, pack.len() as u64, &mut data.as_slice(), &mut pack).unwrap();
             let parts = BTreeMap::from([(WHOLE.to_string(), whole)]);
             list.items.push(Item { name: name.to_string(), parts, about: json!({ "type": "image/jpeg" }) });
         }
         let sealed = list.seal(keys).unwrap();
-        self.content(|c| {
-            put_pack(c, &keys.id, LIST, &mut sealed.as_slice(), 5).unwrap();
-            put_pack(c, &keys.id, 1, &mut pack.as_slice(), 5).unwrap();
+        let list = self.content(|c| {
+            assert_eq!(put_pack(c, &keys.id, &mut next, &mut pack.as_slice(), 5).unwrap(), n);
+            let list = put_pack(c, &keys.id, &mut next, &mut sealed.as_slice(), 5).unwrap();
             c.commit().unwrap();
+            list
         });
+        self.serve_new();
+        self.content(|c| parts(c, &keys.id, list, &BTreeSet::from([n]), next, None)).unwrap()
+    }
+
+    /// What the disks have, on the boxes of the network too.
+    fn serve_new(&self) {
         for (disk, to) in self.disks.iter().zip(&self.served) {
             for name in disk.list("s/").unwrap().iter().filter(|n| n.contains("/pieces/")) {
                 to.put(name, &disk.get(name).unwrap()).unwrap();
             }
         }
-        self.content(|c| parts(c, &keys.id, 2, None)).unwrap()
+    }
+
+    /// Orders what comes after `base`.
+    fn next(&self, base: Option<&Index>, links: &[(&Keys, &Parts)]) -> Result<Next, String> {
+        Next::new(&self.users, &self.owner, base, entries(links))
+    }
+
+    fn order(&self, next: &Next) {
+        next.order(&self.users, &self.owner, &self.way).unwrap();
     }
 
     fn send(&self, door: &Door, asked: &Asked, index: &Index, all: &[&Parts]) {
@@ -183,10 +200,11 @@ impl World {
     }
 
     /// What a browser gets of a pack, or what the door says.
-    fn fetch(&self, door: &Door, pieces: &Pieces, id: &Key, (pack, from, to): (u32, u64, u64), now: u64) -> Result<Vec<u8>, String> {
-        let req = Request { account: self.owner, id: *id, pack, from, to, proof: None, address: [192, 0, 2, 1].into() };
+    fn fetch(&self, door: &Door, pieces: &Pieces, id: &Key, (pack, from, to): (Option<u32>, u64, u64), now: u64) -> Result<Vec<u8>, String> {
+        let req = Request { id: *id, pack, from, to, proof: None, address: [192, 0, 2, 1].into() };
         match door.serve(&req, now) {
-            Answer::Bytes(chunks, _seat) => {
+            Answer::Bytes(Given { account, chunks, seat: _seat, .. }) => {
+                assert_eq!(account, self.owner);
                 let got = chunks.iter().map(|(c, a, b)| pieces.read(&self.owner, c, *a, *b, now));
                 Ok(got.collect::<Option<Vec<_>>>().ok_or("no box has it")?.concat())
             }
@@ -195,8 +213,12 @@ impl World {
     }
 }
 
+fn entries(links: &[(&Keys, &Parts)]) -> BTreeMap<String, Listed> {
+    links.iter().map(|(k, p)| (hex::encode(k.id), p.entry(0, k.lock()))).collect()
+}
+
 fn index(number: u64, links: &[(&Keys, &Parts)]) -> Index {
-    Index { number, links: links.iter().map(|(k, p)| (hex::encode(k.id), p.entry(0, k.lock()))).collect::<BTreeMap<_, _>>() }
+    Index { number, links: entries(links) }
 }
 
 fn has(all: &[u8], part: &[u8]) -> bool {
@@ -207,7 +229,7 @@ fn has(all: &[u8], part: &[u8]) -> bool {
 fn a_stranger_opens_a_link_and_no_box_learns_a_name_or_a_byte() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let (asked, link) = (w.asked(), Link::new(w.owner).unwrap());
+    let (asked, link) = (w.asked(), Link::new().unwrap());
     let keys = link.keys(None);
     // text that does not compress away, over more than one stored chunk
     let film: Vec<u8> = (0..60_000u32).flat_map(|i| format!("the beach {i};").into_bytes()).collect();
@@ -216,20 +238,19 @@ fn a_stranger_opens_a_link_and_no_box_learns_a_name_or_a_byte() {
     let p = w.put(&keys, &files);
     let door = Door::new(dir.path().join("door"), Box::new(asked.clone())).unwrap();
     let pieces = w.pieces(&dir.path().join("cache"), 0);
-    let first = index(next_number(&w.users, &w.owner).unwrap(), &[(&keys, &p)]);
-    w.send(&door, &asked, &first, &[&p]);
-    assert!(w.fetch(&door, &pieces, &keys.id, (LIST, 0, 9), 0).unwrap_err().starts_with("Later"), "not ordered yet");
-    order(&w.users, &w.owner, &w.way, &first).unwrap();
+    let first = w.next(None, &[(&keys, &p)]).unwrap();
+    w.send(&door, &asked, first.index(), &[&p]);
+    assert!(w.fetch(&door, &pieces, &keys.id, (None, 0, 9), 0).unwrap_err().starts_with("Later"), "not ordered yet");
+    w.order(&first);
 
     // the browser: from the address alone
     let there = Link::read(&link.address("links.example.org")).unwrap().keys(None);
-    let len = |pack: usize| p.packs[pack].iter().map(|c| c.len).sum::<u64>();
-    let list = List::open(&w.fetch(&door, &pieces, &there.id, (LIST, 0, len(0)), 100).unwrap(), &there).unwrap();
+    let list = List::open(&w.fetch(&door, &pieces, &there.id, (None, 0, p.len_of(p.list).unwrap()), 100).unwrap(), &there).unwrap();
     assert_eq!(list.items.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Summer/beach.mp4", "Summer/empty", "oma.jpg"]);
     for (f, (_, data)) in list.items.iter().zip(&files) {
         let whole: &Sealed = &f.parts[WHOLE];
         let (from, to) = (whole.at, whole.at + sealed_len(whole.size));
-        let sealed = w.fetch(&door, &pieces, &there.id, (whole.pack, from, to), 100).unwrap();
+        let sealed = w.fetch(&door, &pieces, &there.id, (Some(whole.pack), from, to), 100).unwrap();
         assert!(whole.open_all(&sealed).unwrap() == *data);
     }
 
@@ -250,12 +271,12 @@ fn a_stranger_opens_a_link_and_no_box_learns_a_name_or_a_byte() {
         assert!(!secrets.iter().any(|s| has(h, s)));
     }
     // nor do the doors' openers, which give the stored chunks, give more
-    let chunks: Vec<u8> = p.packs.iter().flatten().flat_map(|c| pieces.read(&w.owner, c, 0, c.len, 100).unwrap()).collect();
+    let chunks: Vec<u8> = p.packs.values().flatten().flat_map(|c| pieces.read(&w.owner, c, 0, c.len, 100).unwrap()).collect();
     assert!(!secrets.iter().any(|s| has(&chunks, s)));
 
     // one box gone: the others have it
     let fresh = w.pieces(&dir.path().join("cache2"), 1);
-    assert!(w.fetch(&door, &fresh, &there.id, (1, 0, 5000), 101).is_ok());
+    assert!(w.fetch(&door, &fresh, &there.id, (Some(0), 0, 5000), 101).is_ok());
 }
 
 #[test]
@@ -266,33 +287,167 @@ fn ending_a_link_ends_it_and_the_others_stay() {
     let door = |name: &str| Door::new(dir.path().join(name), Box::new(asked.clone())).unwrap();
     let (here, away) = (door("here"), door("away"));
     let pieces = w.pieces(&dir.path().join("cache"), 0);
-    let (one, two) = (Link::new(w.owner).unwrap().keys(None), Link::new(w.owner).unwrap().keys(None));
+    let (one, two) = (Link::new().unwrap().keys(None), Link::new().unwrap().keys(None));
     let (p, q) = (w.put(&one, &[("a", vec![1; 5000])]), w.put(&two, &[("b", vec![2; 5000])]));
-    let both = index(1, &[(&one, &p), (&two, &q)]);
-    [&here, &away].iter().for_each(|d| w.send(d, &asked, &both, &[&p, &q]));
-    order(&w.users, &w.owner, &w.way, &both).unwrap();
+    let both = w.next(None, &[(&one, &p), (&two, &q)]).unwrap();
+    [&here, &away].iter().for_each(|d| w.send(d, &asked, both.index(), &[&p, &q]));
+    w.order(&both);
     for d in [&here, &away] {
-        assert!(w.fetch(d, &pieces, &one.id, (1, 0, 9), 100).is_ok() && w.fetch(d, &pieces, &two.id, (1, 0, 9), 100).is_ok());
+        assert!(w.fetch(d, &pieces, &one.id, (Some(0), 0, 9), 100).is_ok() && w.fetch(d, &pieces, &two.id, (Some(0), 0, 9), 100).is_ok());
     }
     // one box and one door cannot be reached while it ends
     w.disks[2].offline.store(true, Ordering::SeqCst);
-    let less = index(next_number(&w.users, &w.owner).unwrap(), &[(&two, &q)]);
-    w.send(&here, &asked, &less, &[]);
-    order(&w.users, &w.owner, &w.way, &less).unwrap();
+    let less = w.next(Some(both.index()), &[(&two, &q)]).unwrap();
+    w.send(&here, &asked, less.index(), &[]);
+    w.order(&less);
     let now = 100 + FRESH;
-    assert_eq!(w.fetch(&here, &pieces, &one.id, (1, 0, 9), now), Err("Nothing".into()));
-    assert!(w.fetch(&away, &pieces, &one.id, (1, 0, 9), now).is_err());
-    assert!(w.fetch(&here, &pieces, &two.id, (1, 0, 9), now).is_ok());
+    assert_eq!(w.fetch(&here, &pieces, &one.id, (Some(0), 0, 9), now), Err("Nothing".into()));
+    assert!(w.fetch(&away, &pieces, &one.id, (Some(0), 0, 9), now).is_err());
+    assert!(w.fetch(&here, &pieces, &two.id, (Some(0), 0, 9), now).is_ok());
     w.disks[2].offline.store(false, Ordering::SeqCst);
-    assert!(w.fetch(&away, &pieces, &one.id, (1, 0, 9), now + 1000).is_err(), "back, it asks before it serves");
+    assert!(w.fetch(&away, &pieces, &one.id, (Some(0), 0, 9), now + 1000).is_err(), "back, it asks before it serves");
     // its bytes leave the space, and nothing else does
     w.content(|c| {
-        remove_packs(c, &one.id).unwrap();
+        remove_packs(c, &one.id, None).unwrap();
         c.commit().unwrap();
         assert!(c.entries().iter().all(|e| e.name.starts_with(&hex::encode(two.id))) && c.entries().len() == 2);
     });
     // another device that still thinks the first index holds changes nothing
-    assert!(order(&w.users, &w.owner, &w.way, &both).is_err());
+    assert!(both.order(&w.users, &w.owner, &w.way).is_err());
+}
+
+#[test]
+fn a_device_with_an_old_list_does_not_bring_an_ended_link_back() {
+    let w = World::new();
+    let (ended, kept, new) = (Link::new().unwrap().keys(None), Link::new().unwrap().keys(None), Link::new().unwrap().keys(None));
+    let p = w.put(&ended, &[("a", vec![1; 5000])]);
+    let first = w.next(None, &[(&ended, &p), (&kept, &p)]).unwrap();
+    w.order(&first);
+    // two devices hold that list; one ends a link
+    let less = w.next(Some(first.index()), &[(&kept, &p)]).unwrap();
+    let late = w.next(Some(first.index()), &[(&ended, &p), (&kept, &p), (&new, &p)]).unwrap();
+    w.order(&less);
+    // the other adds one to what it knows: made before, or made now, whatever
+    // number the Worker has
+    assert!(late.order(&w.users, &w.owner, &w.way).is_err());
+    assert!(w.next(Some(first.index()), &[(&ended, &p), (&new, &p)]).is_err());
+    assert!(w.next(None, &[(&ended, &p)]).is_err(), "nor one that knows of none");
+    let renumbered = Index { number: 2, ..first.index().clone() };
+    assert!(w.next(Some(&renumbered), &[(&ended, &p)]).is_err(), "nor by its number alone");
+    let again = w.next(Some(less.index()), &[(&kept, &p), (&new, &p)]).unwrap();
+    w.order(&again);
+    // and a retry of the same order is no harm
+    w.order(&again);
+}
+
+#[test]
+fn what_no_door_would_read_is_never_ordered() {
+    let w = World::new();
+    let entry = Listed { until: 0, lock: None, parts: hex::encode([1; 32]), parts_len: 9 };
+    let next = |n: usize, entry: &Listed| {
+        let links = (0..n).map(|i| (hex::encode(digest(&i.to_be_bytes())), entry.clone())).collect();
+        Next::new(&w.users, &w.owner, None, links)
+    };
+    assert!(next(MOST_LINKS + 1, &entry).is_err());
+    assert!(next(5, &Listed { parts_len: MOST_PARTS, ..entry.clone() }).is_err(), "more parts than a door takes");
+    let most = next(MOST_LINKS, &entry).unwrap();
+    assert!(Index::read(&most.index().bytes()).is_some());
+}
+
+#[test]
+fn a_link_follows_a_folder_and_writes_no_pack_twice() {
+    let w = World::new();
+    let keys = Link::new().unwrap().keys(None);
+    let p = w.put(&keys, &[("a", vec![1; 5000])]);
+    assert_eq!((p.packs.keys().copied().collect::<Vec<_>>(), p.list, p.next), (vec![0, 1], 1, 2));
+    // the file is gone from the folder, and another came
+    let mut next = p.next;
+    let put = |c: &mut Content<'_>, next: &mut u32, byte: u8| put_pack(c, &keys.id, next, &mut &[byte; 6000][..], 6).unwrap();
+    let (file, list) = w.content(|c| {
+        let both = (put(c, &mut next, 2), put(c, &mut next, 3));
+        c.commit().unwrap();
+        both
+    });
+    assert_eq!((file, list, next), (2, 3, 4));
+    let q = w.content(|c| {
+        let q = parts(c, &keys.id, list, &BTreeSet::from([file]), next, Some(&p)).unwrap();
+        remove_packs(c, &keys.id, Some(&q)).unwrap();
+        c.commit().unwrap();
+        assert_eq!(c.entries().len(), 2);
+        q
+    });
+    assert_eq!(q.packs.keys().copied().collect::<Vec<_>>(), [2, 3]);
+    // a change that stopped half way: its number is passed over, not written on
+    let mut next = q.next;
+    w.content(|c| (put(c, &mut next, 4), c.commit().unwrap()));
+    let mut again = q.next;
+    assert_eq!(w.content(|c| put(c, &mut again, 5)), 5);
+}
+
+#[test]
+fn links_go_on_when_a_device_of_the_member_is_taken_away() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let asked = w.asked();
+    let door = Door::new(dir.path().join("door"), Box::new(asked.clone())).unwrap();
+    // a second device, in the key group
+    let second = key(3);
+    w.users.add_way(&w.owner, &w.way, &second, 0, None).unwrap();
+    let mut ring = KeyRing::new(Speaker::public(&key(200)), w.owner, Arc::new(second.clone()));
+    let mut record = [0; 32];
+    hex::decode_to_slice(&w.namespace.record, &mut record).unwrap();
+    let settle = |ring: Option<&mut KeyRing>| {
+        let mut own = w.ring.lock().unwrap();
+        own.sync(&w.users, &w.transport, &record).unwrap();
+        if let Some(r) = ring {
+            r.sync(&w.users, &w.transport, &record).unwrap();
+        }
+    };
+    ring.publish(&w.transport).unwrap();
+    (0..4).for_each(|_| settle(Some(&mut ring)));
+
+    let keys = Link::new().unwrap().keys(None);
+    let p = w.put(&keys, &[("a", (0..700_000u32).map(|i| (i / 9) as u8).collect())]);
+    let first = w.next(None, &[(&keys, &p)]).unwrap();
+    w.send(&door, &asked, first.index(), &[&p]);
+    w.order(&first);
+    let span = (Some(0), 0, 5000);
+    let before = w.fetch(&door, &w.pieces(&dir.path().join("c1"), 0), &keys.id, span, 100).unwrap();
+    assert!(w.content(|c| current(c, &keys.id, &p)).unwrap());
+
+    // the second device is lost and taken away: the space's reader key moves
+    // (one device asks for it, and the recovery key does it at once)
+    for by in [&w.way, &key(5)] {
+        w.users.remove_way(&w.owner, by, &Speaker::public(&second)).unwrap();
+    }
+    (0..4).for_each(|_| settle(None));
+    assert!(!w.content(|c| current(c, &keys.id, &p)).unwrap(), "seen by any device that looks");
+    // the openers the door has read nothing more from the boxes
+    let late = w.pieces(&dir.path().join("c3"), 0);
+    let stops = || w.fetch(&door, &late, &keys.id, span, 101).is_err();
+    let waits = std::time::Instant::now();
+    while !stops() {
+        assert!(waits.elapsed().as_secs() < 30, "the boxes ask at most ten seconds later");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let _ = std::fs::remove_dir_all(dir.path().join("c3"));
+        std::fs::create_dir_all(dir.path().join("c3")).unwrap();
+    }
+
+    // renewed, with not one chunk read: every box is away meanwhile
+    let q = w.content(|c| {
+        w.disks.iter().for_each(|d| d.offline.store(true, Ordering::SeqCst));
+        let q = renewed(c, &keys.id, &p);
+        w.disks.iter().for_each(|d| d.offline.store(false, Ordering::SeqCst));
+        q.unwrap()
+    });
+    let hashes = |p: &Parts| p.packs.values().flatten().map(|c| c.hash.clone()).collect::<Vec<_>>();
+    assert!(hashes(&p) == hashes(&q) && p != q);
+    let second = w.next(Some(first.index()), &[(&keys, &q)]).unwrap();
+    w.send(&door, &asked, second.index(), &[&q]);
+    w.order(&second);
+    let fresh = w.pieces(&dir.path().join("c2"), 0);
+    assert_eq!(w.fetch(&door, &fresh, &keys.id, span, 200).unwrap(), before);
+    assert!(w.content(|c| current(c, &keys.id, &q)).unwrap());
 }
 
 #[test]
@@ -315,11 +470,11 @@ fn only_a_members_own_device_gives_a_door_anything() {
     assert_eq!(give(&own, &w.way, &i, sign(&w.users, &own, &w.way, &i)), Err(Refused::Unknown), "nor for another member");
     assert_eq!(give(&w.owner, &w.way, &i, good), Ok(vec![]));
     assert_ne!(list_id(&w.owner), list_id(&own));
-    assert!(door_is_quiet(&door, &w.owner));
+    assert!(door_is_quiet(&door));
 }
 
-fn door_is_quiet(door: &Door, account: &Key) -> bool {
-    let req = Request { account: *account, id: [1; 32], pack: 0, from: 0, to: 1, proof: None, address: [192, 0, 2, 1].into() };
+fn door_is_quiet(door: &Door) -> bool {
+    let req = Request { id: [1; 32], pack: None, from: 0, to: 1, proof: None, address: [192, 0, 2, 1].into() };
     matches!(door.serve(&req, ASK), Answer::Later(_) | Answer::Nothing)
 }
 
@@ -341,8 +496,7 @@ fn a_door_that_cannot_read_the_names_takes_nobody_for_gone() {
     let users = Users::new(Box::new(NoNames(w.transport.clone())), Speaker::public(&key(200)), vec![admin().public_key().to_openssh().unwrap()]);
     users.set_names_key(Some(Speaker::public(&key(77))));
     assert!(Asked::new(Arc::new(users)).orders(&[w.owner]).is_none(), "no answer, not: no member");
-    let index = index(1, &[]);
-    order(&w.users, &w.owner, &w.way, &index).unwrap();
+    w.order(&w.next(None, &[]).unwrap());
     let (orders, _) = w.asked().orders(&[w.owner, [3; 32]]).unwrap();
     assert!(orders[0].is_some_and(|o| o.number == 1 && !o.public) && orders[1].is_none());
 }

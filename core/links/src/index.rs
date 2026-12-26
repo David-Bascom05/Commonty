@@ -39,10 +39,17 @@ pub struct Index {
     pub links: BTreeMap<String, Entry>,
 }
 
-/// The stored chunks of a link's packs, in order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The stored chunks of a link's packs. A pack is written once and never
+/// again under its number: what changes goes into a new one, and one that
+/// nothing shown is in is left out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Parts {
-    pub packs: Vec<Vec<Chunk>>,
+    /// The pack that holds the list.
+    pub list: u32,
+    /// The number the next pack gets: higher than any before it, also than
+    /// those left out since.
+    pub next: u32,
+    pub packs: BTreeMap<u32, Vec<Chunk>>,
 }
 
 fn digest_ok(hex: &str) -> bool {
@@ -88,12 +95,17 @@ impl Parts {
         Entry { until, lock: lock.map(hex::encode), parts: hex::encode(digest(&bytes)), parts_len: bytes.len() as u64 }
     }
 
+    /// How long a pack is; None where there is none.
+    pub fn len_of(&self, pack: u32) -> Option<u64> {
+        self.packs.get(&pack)?.iter().try_fold(0u64, |all, c| all.checked_add(c.len))
+    }
+
     /// The chunks that hold bytes `from..to` of a pack, and the part of each.
     /// None where the pack has no such bytes.
     pub fn range(&self, pack: u32, from: u64, to: u64) -> Option<Vec<(Chunk, u64, u64)>> {
         let mut at = 0u64;
         let mut out = Vec::new();
-        for c in self.packs.get(pack as usize)? {
+        for c in self.packs.get(&pack)? {
             let end = at.checked_add(c.len)?;
             let (a, b) = (from.max(at), to.min(end));
             if a < b {

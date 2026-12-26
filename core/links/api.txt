@@ -5,11 +5,10 @@ crate: pub mod link
 crate: pub mod pieces
 crate: pub mod seal
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a>
-crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub account: Key
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub address: IpAddr
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub from: u64
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub id: Key
-crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub pack: u32
+crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub pack: Option<u32>
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub proof: Option<&'a Key>
 crate::door: #[derive(Clone, Copy, Debug)] pub struct Request<'a> :: pub to: u64
 crate::door: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order
@@ -17,25 +16,34 @@ crate::door: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pu
 crate::door: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub number: u64
 crate::door: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub public: bool
 crate::door: #[derive(Debug)] pub enum Answer
-crate::door: #[derive(Debug)] pub enum Answer :: Bytes(Vec<(Chunk, u64, u64)>, Seat)
+crate::door: #[derive(Debug)] pub enum Answer :: Bytes(Given)
 crate::door: #[derive(Debug)] pub enum Answer :: Later(u64)
 crate::door: #[derive(Debug)] pub enum Answer :: Nothing
 crate::door: #[derive(Debug)] pub enum Answer :: Password
+crate::door: #[derive(Debug)] pub struct Given
+crate::door: #[derive(Debug)] pub struct Given :: pub account: Key
+crate::door: #[derive(Debug)] pub struct Given :: pub chunks: Vec<(Chunk, u64, u64)>
+crate::door: #[derive(Debug)] pub struct Given :: pub length: u64
+crate::door: #[derive(Debug)] pub struct Given :: pub seat: Seat
 crate::door: #[derive(Debug)] pub struct Seat
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Disk
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Full
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Malformed
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Old
+crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Taken
 crate::door: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Unknown
 crate::door: impl Door
 crate::door: impl Door :: pub fn chunks(&self) -> HashSet<String>
 crate::door: impl Door :: pub fn new(dir: PathBuf, worker: Box<dyn Worker>) -> io::Result<Door>
+crate::door: impl Door :: pub fn parts_len(&self, account: &Key, digest: &Key) -> Option<u64>
 crate::door: impl Door :: pub fn serve(&self, req: &Request, now: u64) -> Answer
 crate::door: impl Door :: pub fn stage(&self, account: &Key, bytes: &[u8]) -> Result<Vec<String>, Refused>
 crate::door: impl Door :: pub fn take_parts(&self, account: &Key, bytes: &[u8]) -> Result<(), Refused>
 crate::door: impl Door :: pub fn tidy(&self, now: u64)
 crate::door: impl Drop for Seat
+crate::door: impl Seat
+crate::door: impl Seat :: pub fn sent(&mut self, bytes: u64)
 crate::door: pub const ACCOUNT_DAY: u64
 crate::door: pub const ADDRESS_SEATS: usize
 crate::door: pub const ASK: u64
@@ -53,8 +61,6 @@ crate::door: pub const WRONG: u32
 crate::door: pub struct Door
 crate::door: pub trait Worker: Send + Sync
 crate::door: pub trait Worker: Send + Sync :: fn orders(&self, accounts: &[Key]) -> Option<(Vec<Option<Order>>, u64)>
-crate::index: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Parts
-crate::index: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Parts :: pub packs: Vec<Vec<Chunk>>
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub lock: Option<String>
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub parts: String
@@ -63,12 +69,17 @@ crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Index
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Index :: pub links: BTreeMap<String, Entry>
 crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Index :: pub number: u64
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Parts
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Parts :: pub list: u32
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Parts :: pub next: u32
+crate::index: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Parts :: pub packs: BTreeMap<u32, Vec<Chunk>>
 crate::index: impl Index
 crate::index: impl Index :: pub fn bytes(&self) -> Vec<u8>
 crate::index: impl Index :: pub fn read(bytes: &[u8]) -> Option<Index>
 crate::index: impl Parts
 crate::index: impl Parts :: pub fn bytes(&self) -> Vec<u8>
 crate::index: impl Parts :: pub fn entry(&self, until: u64, lock: Option<Key>) -> Entry
+crate::index: impl Parts :: pub fn len_of(&self, pack: u32) -> Option<u64>
 crate::index: impl Parts :: pub fn range(&self, pack: u32, from: u64, to: u64) -> Option<Vec<(Chunk, u64, u64)>>
 crate::index: pub const MOST_ALL_PARTS: u64
 crate::index: pub const MOST_INDEX: usize
@@ -76,16 +87,16 @@ crate::index: pub const MOST_LINKS: usize
 crate::index: pub const MOST_PARTS: u64
 crate::index: pub fn digest(bytes: &[u8]) -> Key
 crate::link: #[derive(Clone, PartialEq, Eq)] pub struct Link
-crate::link: #[derive(Clone, PartialEq, Eq)] pub struct Link :: pub account: Key
 crate::link: impl Keys
 crate::link: impl Keys :: pub fn lock(&self) -> Option<Key>
 crate::link: impl Link
 crate::link: impl Link :: pub fn address(&self, site: &str) -> Zeroizing<String>
 crate::link: impl Link :: pub fn id(&self) -> Key
 crate::link: impl Link :: pub fn keys(&self, password: Option<&str>) -> Keys
-crate::link: impl Link :: pub fn new(account: Key) -> Result<Link, String>
+crate::link: impl Link :: pub fn new() -> Result<Link, String>
 crate::link: impl Link :: pub fn read(address: &str) -> Option<Link>
 crate::link: pub const ROUNDS: u32
+crate::link: pub const VERSION: u8
 crate::link: pub fn locks(proof: &Key) -> Key
 crate::link: pub struct Keys
 crate::link: pub struct Keys :: pub id: Key
@@ -101,6 +112,7 @@ crate::pieces: impl Pieces :: pub fn keep_only(&self, chunks: &HashSet<String>)
 crate::pieces: impl Pieces :: pub fn new(dir: PathBuf, most: u64, boxes: usize, from: Box<dyn Chunks>) -> io::Result<Pieces>
 crate::pieces: impl Pieces :: pub fn read(&self, account: &Key, chunk: &Chunk, from: u64, to: u64, now: u64) -> Option<Vec<u8>>
 crate::pieces: pub const ASKS_A_DAY: u64
+crate::pieces: pub const SHARE: u64
 crate::pieces: pub struct Pieces
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List
 crate::seal: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub items: Vec<Item>
@@ -122,7 +134,6 @@ crate::seal: impl Sealed
 crate::seal: impl Sealed :: pub fn open(&self, n: u32, sealed: &[u8]) -> Option<Vec<u8>>
 crate::seal: impl Sealed :: pub fn open_all(&self, sealed: &[u8]) -> Option<Vec<u8>>
 crate::seal: impl Sealed :: pub fn span(&self, from: u64, to: u64) -> (u64, u64)
-crate::seal: pub const LIST: u32
 crate::seal: pub const MOST_LIST: usize
 crate::seal: pub const SEGMENT: usize
 crate::seal: pub const WHOLE: &str

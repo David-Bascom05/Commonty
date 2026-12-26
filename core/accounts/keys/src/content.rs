@@ -859,6 +859,12 @@ impl Opener {
                 if hex(record) && hex(thing) && !service.is_empty() && service.bytes().all(|b| b.is_ascii_lowercase()))
     }
 
+    /// Which chunk it opens, whatever the reader key: the same name, the same
+    /// bytes.
+    pub fn chunk(&self) -> String {
+        format!("{}{}", self.prefix, hex::encode(self.id))
+    }
+
     /// The seed of the key reads of its pieces are signed with
     /// (`FileDeviceKey::from_secret`).
     pub fn reader(&self) -> &Key {
