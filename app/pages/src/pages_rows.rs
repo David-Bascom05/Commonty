@@ -44,6 +44,13 @@ impl Pages {
             .and_then(|(_, c)| c.get("name").map(formula::text_of)).unwrap_or_default().chars().take(LONGEST).collect())
     }
 
+    // the name a row's page has kept, where the table does not know it any more
+    pub(super) fn title_of_row(&self, db: &str, row: &str) -> String {
+        let page = page_of(db, row);
+        self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).map(|(_, n, _)| n.title)
+            .or_else(|| self.sidebars.values().flat_map(|d| d.deleted_pages()).find(|g| g.page == page).map(|g| g.title)).unwrap_or_default()
+    }
+
     /// For the page list: the pages of rows that are there, with the row's name
     pub(super) fn row_names(&mut self) -> HashMap<String, String> {
         let nodes = self.all_nodes();
@@ -114,14 +121,13 @@ impl Pages {
     }
 
     /// The row of a page that came back from Deleted comes back too
-    pub(super) fn row_back(&mut self, page: &str) -> Result<(), String> {
-        let Some((_, _, Some(db))) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page && n.kind == ROW) else { return Ok(()) };
-        if !self.find(&db).is_some_and(|(_, n)| n.kind == "database") { return Ok(()); }
+    pub(super) fn row_back(&mut self, page: &str) -> Result<Vec<String>, String> {
+        let Some((_, _, Some(db))) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page && n.kind == ROW) else { return Ok(vec![]) };
+        if !self.find(&db).is_some_and(|(_, n)| n.kind == "database") { return Ok(vec![]); }
         let d = self.page_doc(&db)?;
-        let Some(row) = d.gone_rows().keys().find(|r| page_of(&db, r) == page).cloned() else { return Ok(()) };
-        d.put_back_row(&row).map_err(err)?;
-        self.touched.push(unhex(&db).ok_or("not a page")?);
-        Ok(())
+        let Some(row) = d.gone_rows().keys().find(|r| page_of(&db, r) == page).cloned() else { return Ok(vec![]) };
+        let r = self.db_edit(&json!({ "page": db, "edits": [{ "do": "put_back_row", "row": row }] }))?;
+        Ok(r["lost"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect())
     }
 }
 
@@ -138,6 +144,62 @@ mod tests {
     fn open(p: &mut Pages, db: &str, row: &str) -> String { act(p, json!({ "do": "open_row", "page": db, "row": row }))["id"].as_str().unwrap().to_string() }
     fn listed(p: &mut Pages, id: &str) -> Value { act(p, json!({ "do": "open" }))["tree"].as_array().unwrap().iter().find(|n| n["id"] == id).cloned().unwrap_or(Value::Null) }
     fn name(p: &mut Pages, db: &str) -> Value { act(p, json!({ "do": "db_read", "page": db, "row": "r1" }))["rows"][0]["cells"]["name"].clone() }
+
+    // The released 0.14 deleted a row that has a page, as another device of the account. The
+    // file is what stood in the account then: made by its code (app-v0.14) from
+    // `write_for_an_older_app`
+    #[test]
+    fn a_row_an_older_app_deleted_comes_back_whole() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let kept: BTreeMap<String, String> = serde_json::from_slice(include_bytes!("../tests/rows-0.14.json")).unwrap();
+        for by_page in [false, true] {
+            let (_, mb, files) = crate::pages::tests::two();
+            for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+            let mut p = Pages::new(mb.device());
+            p.pull(&mb).unwrap();
+            let (db, _) = p.all_nodes().into_iter().map(|(_, n, _)| (n.page, n.kind)).find(|(_, k)| k == "database").unwrap();
+            let page = page_of(&db, "r1");
+            let table = |p: &mut Pages| act(p, json!({ "do": "db_read", "page": db }));
+            let words = |p: &mut Pages| act(p, json!({ "do": "read", "page": page }))["blocks"][0]["text"].clone();
+            assert_eq!((table(&mut p)["rows"].as_array().unwrap().len(), &table(&mut p)["deleted"], words(&mut p)), (1, &json!(1), json!("grey ones")));
+            assert_eq!(act(&mut p, json!({ "do": "db_deleted", "page": db }))["rows"], json!([{ "id": "r1", "name": "Tiles" }]));
+            let r = act(&mut p, if by_page { json!({ "do": "put_back", "page": page }) } else { json!({ "do": "db_edit", "page": db, "edits": [{ "do": "put_back_row", "row": "r1" }] }) });
+            assert_eq!(r["lost"], json!([]));
+            let t = table(&mut p);
+            assert_eq!((&t["rows"][1]["cells"], &t["deleted"], words(&mut p)), (&json!({ "name": "Tiles", "c": 12.0 }), &json!(0), json!("grey ones")));
+            assert_eq!(open(&mut p, &db, "r1"), page);
+        }
+    }
+
+    // Nothing is known of the row but its page: it comes back with that name, and is told
+    #[test]
+    fn a_row_known_by_its_page_alone_comes_back_and_is_told() {
+        let mut p = Pages::new([7; 32]);
+        let db = costs(&mut p);
+        let page = open(&mut p, &db, "r1");
+        *p.page_doc(&db).unwrap() = Doc::new(unhex(&db).unwrap(), &[7; 32]).unwrap();
+        let back = json!({ "do": "db_edit", "page": db, "edits": [{ "do": "put_back_row", "row": "r1" }] });
+        assert_eq!(act(&mut p, back.clone())["lost"], json!(["r1"]));
+        assert_eq!((name(&mut p, &db), listed(&mut p, &page)["id"].clone()), (json!("Tiles"), json!(page)));
+        assert_eq!(act(&mut p, back)["lost"], json!([]), "it is there");
+        assert!(p.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "put_back_row", "row": "r9" }] })).is_err());
+    }
+
+    #[test]
+    #[ignore = "writes the files an older app is given"]
+    fn write_for_an_older_app() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (mut ma, _, files) = crate::pages::tests::two();
+        let mut p = Pages::new(ma.device());
+        let db = costs(&mut p);
+        act(&mut p, json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_column", "column": "c", "def": { "name": "Cost", "type": "number" } }, { "do": "set_cell", "row": "r1", "prop": "c", "value": 12 }] }));
+        let page = open(&mut p, &db, "r1");
+        let line = act(&mut p, json!({ "do": "read", "page": page }))["blocks"][0]["id"].clone();
+        act(&mut p, json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": line, "text": "grey ones" }] }));
+        p.push(&mut ma).unwrap();
+        let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("ROWS").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
 
     #[test]
     fn a_row_has_a_page_with_one_name() {

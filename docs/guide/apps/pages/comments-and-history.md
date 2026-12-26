@@ -9,7 +9,8 @@ description: Talk about a page, and go back to how it was.
 
 1. Open the page, open its menu (the button in the corner) and choose **Comments**.
 2. Write in the **Add a comment…** box and click **Comment**.
-3. Use **Reply** to answer, and **Resolve** when it is done. **Reopen** brings it back.
+3. To comment on one line, type `/comment` in it and press Enter. The line then shows how many comments it has; press the number to read them.
+4. Use **Reply** to answer, and **Resolve** when it is done. **Reopen** brings it back.
 
 ## Go back to an earlier version
 

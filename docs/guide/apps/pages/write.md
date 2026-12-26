@@ -14,6 +14,8 @@ To write side by side, type `/columns` and press Enter. To put a line beside ano
 
 To take a line to another page, press the handle beside it and choose **Move to**.
 
+To start from ready-made lines, such as a week plan or meeting notes, type `/template` and press Enter. You can also pick one of your own pages there: its lines are copied, and that page stays as it is.
+
 For a photo, click **Choose photo** on the block and pick one of yours.
 
 ## Format words

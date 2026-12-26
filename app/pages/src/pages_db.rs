@@ -150,8 +150,10 @@ impl Pages {
 
     // what was deleted in a table: rows by their name, columns
     pub(super) fn db_deleted(&mut self, a: &Value) -> Result<Value, String> {
-        let d = self.database(a["page"].as_str().ok_or("no page")?)?;
-        let rows: Vec<Value> = d.gone_rows().iter().map(|(id, r)| json!({ "id": id, "name": r.get("name").map(formula::text_of).unwrap_or_default() })).collect();
+        let page = a["page"].as_str().ok_or("no page")?;
+        let gone = self.database(page)?.gone_rows();
+        let rows: Vec<Value> = gone.iter().map(|(id, r)| json!({ "id": id, "name": r.get("name").map(formula::text_of).unwrap_or_else(|| self.title_of_row(page, id)) })).collect();
+        let d = self.database(page)?;
         let columns: Vec<Value> = d.gone_schema().iter().map(|(id, c)| json!({ "id": id, "name": c["name"], "type": c["type"] })).collect();
         Ok(json!({ "rows": rows, "columns": columns }))
     }
@@ -275,6 +277,8 @@ impl Pages {
         }
         // the rows there are, read once: a cell of a deleted one is not written unseen
         let mut on: Option<std::collections::HashSet<String>> = None;
+        // rows that came back without what was in them
+        let mut lost: Vec<String> = vec![];
         for e in edits {
             let s = |k: &str| e[k].as_str().ok_or_else(|| format!("no {k}"));
             let d = self.database(&page)?;
@@ -296,7 +300,19 @@ impl Pages {
                     // back already, and pressed again as the disk had refused it: kept now
                     if on.contains(s("row")?) { continue; }
                     if on.len() >= MAX_ROWS { return Err("that database is full".into()); }
-                    d.put_back_row(s("row")?).map_err(err)?;
+                    // (one an older app deleted may be known by its page alone)
+                    let row = s("row")?;
+                    let title = self.title_of_row(&page, row);
+                    let has_page = self.every_page().iter().any(|(p, _)| *p == rows::page_of(&page, row));
+                    let d = self.database(&page)?;
+                    let known = match d.put_back_row(row) {
+                        Err(_) if has_page => { d.add_row(row, usize::MAX).map_err(err)?; false }
+                        r => r.map_err(err)?,
+                    };
+                    if !known {
+                        if !title.is_empty() { d.set_cell(row, "name", &Cell::Text(title)).map_err(err)?; }
+                        lost.push(row.to_string());
+                    }
                     on.insert(s("row")?.to_string());
                 }
                 Some("put_back_column") => {
@@ -343,7 +359,7 @@ impl Pages {
         }
         self.touched.push(id);
         self.rows_changed(&page, edits)?;
-        Ok(json!({ "ok": true }))
+        Ok(json!({ "ok": true, "lost": lost }))
     }
 }
 
