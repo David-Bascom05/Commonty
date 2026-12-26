@@ -35,6 +35,9 @@ pub const APP: &str = "people";
 pub enum Ask {
     /// everything the screen shows
     List,
+    /// the same for a screen that stays open: read from here, the boxes asked
+    /// again only after a while
+    ListAgain,
     /// how many asks wait, for the account button; null while Friends does
     /// not work yet, which shows none of it
     Count,
@@ -206,7 +209,10 @@ impl PeopleExt for Device {
             list()
         };
         match ask {
-            Ask::Servers => servers::shown(&sitting, &me, &st),
+            Ask::Servers => {
+                self.people_look();
+                servers::shown(&sitting, &me, &st)
+            }
             Ask::ShowServer { server, game, on } => {
                 servers::show(&sitting, &me, server, game, *on)?;
                 self.people_post();
@@ -220,6 +226,10 @@ impl PeopleExt for Device {
             Ask::Scan => scan(),
             Ask::List => {
                 self.people_post();
+                list()
+            }
+            Ask::ListAgain => {
+                self.people_look();
                 list()
             }
             Ask::Count => {
@@ -338,6 +348,19 @@ fn scan() -> Result<Value, String> {
     }
 }
 
+trait Looks {
+    fn people_look(&self);
+}
+impl Looks for Device {
+    // for a screen that shows what friends sent, at every read of it
+    fn people_look(&self) {
+        let every = post::look_every(self.feed.following().is_some());
+        if self.this_sitting().is_some_and(|s| post::look_due(&s, every)) {
+            self.people_post();
+        }
+    }
+}
+
 trait Maker {
     fn maker(&self, link: &str, st: &Names) -> Result<(Code, Key, String), String>;
 }
@@ -370,6 +393,11 @@ impl Service for People {
         if !device.bound().is_some_and(|b| b.guest) {
             device.people_post();
         }
+    }
+    // a box said that something came: what another person left is no file of
+    // this one's, so only a look at the inbox finds it
+    fn records_changed(&self, device: &Device) {
+        self.after_sync(device);
     }
 }
 

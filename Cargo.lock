@@ -1922,6 +1922,7 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-feed",
  "commonty-network",
  "commonty-people",
  "commonty-storage",
