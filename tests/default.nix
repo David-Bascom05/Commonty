@@ -838,6 +838,7 @@ in
         cp -r ${../app/web/fonts} site/app/web/fonts
         mkdir -p site/app/web/screens/docs
         cp ${../app/web/screens/docs/guide.js} site/app/web/screens/docs/guide.js
+        cp ${../app/web/screens/docs/find.js} site/app/web/screens/docs/find.js
         mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         # /add leads into the app: the Android links file, one copy
@@ -1016,6 +1017,18 @@ in
         cat log
         mv log $out
       '';
+  # the sidebar's tree in a real Chromium: keys, presses and drags, in Docs and
+  # in Git (tests/window/tree.mjs)
+  tree-window =
+    pkgs.runCommand "tree-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/tree.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # Photos at a phone's and a window's sizes in a real Chromium: its photos
   # show below the menu (tests/window/photos.mjs)
   photos-window =
@@ -1045,6 +1058,18 @@ in
         cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
         cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
         HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+  # Docs in a real Chromium with the real guides: folders fold, a guide has the
+  # window's width, results are short and open (tests/window/docs.mjs)
+  docs-window =
+    pkgs.runCommand "docs-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/docs.mjs ${../app/web} ${../docs/guide} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
       '';
@@ -1266,7 +1291,7 @@ in
       };
     in
     pkgs.runCommand "cargo-nix-current" { nativeBuildInputs = [ pkgs.crate2nix pkgs.cargo ]; } ''
-      cp -r ${rust.cargoSource [ ]} src
+      cp -r ${rust.manifests} src
       chmod -R u+w src
       cd src
       export CARGO_HOME=$TMPDIR/cargo-home
