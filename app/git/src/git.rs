@@ -84,6 +84,9 @@ pub fn changes(a: &Action) -> bool {
         | Action::Notifications { .. }
         | Action::NotificationsRead { .. }
         | Action::Watch { .. }
+        // a star is a record too
+        | Action::Star { .. }
+        | Action::Stars { .. }
         | Action::Issue { .. }
         | Action::NewIssue { .. }
         | Action::Comment { .. }
@@ -182,6 +185,8 @@ pub fn writes(a: &Action) -> bool {
                 | Action::SecretSet { .. }
                 | Action::SecretDelete { .. }
                 | Action::OnFailure { choice: Some(_), .. }
+                | Action::Star { on: Some(_), .. }
+                | Action::Stars { show: Some(_), .. }
         )
 }
 
@@ -201,6 +206,7 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         | Action::DeleteBranch { repo, .. }
         | Action::Delete { repo }
         | Action::NewIssue { repo, .. }
+        | Action::Star { repo, .. }
         | Action::Merge { repo, .. }
         | Action::ReleaseNew { repo, .. }
         | Action::ReleaseSave { repo, .. }
@@ -271,6 +277,31 @@ fn count_behind(device: &Device, me: &str, action: &Action, answer: &Result<Valu
             sitting.memory(|Counting(going)| going.remove(&a));
         }
     });
+}
+
+// The stars given before the member chose to show or hide their list, each
+// read from the site and written again: one after another, the client let go
+// between them. What the site did not answer for stays for the next fresh look
+fn stars_follow(d: &Device, me: &str) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut local = local(d, &d.dir.join("git"), me);
+    let left = match commonty_git::stars::left(&local) {
+        Ok(l) if l.is_empty() => return,
+        Ok(l) => l,
+        Err(e) => return eprintln!("git: which stars do not say yet whether the list shows: {e}"),
+    };
+    if let Ok(users) = d.users() {
+        local = local.with_names(std::sync::Arc::new(NamesLog { users, state: std::sync::OnceLock::new() }));
+    }
+    for (owner, repo) in left {
+        match d.git_behind(|c| commonty_git::stars::go_on(c, &local, &owner, &repo)) {
+            Some(Ok(())) => {}
+            Some(Err(e)) => eprintln!("git: the star of {owner}/{repo} does not say yet whether the list shows: {e}"),
+            // locked meanwhile
+            None => return,
+        }
+    }
 }
 
 /// What git.rs adds to the device (an extension: the device itself is commonty-app-device's)
@@ -354,6 +385,10 @@ impl GitExt for Device {
             self.git_beside(run)
         };
         count_behind(self, &me, &action, &answer);
+        if matches!(action, Action::Stars { show: Some(_), .. }) && answer.is_ok() {
+            let me = me.clone();
+            self.behind("git", move |sitting| stars_follow(sitting.device(), &me));
+        }
         if let Action::Refresh { repo } = &action {
             self.sync_behind();
             self.git_tidy(&me, repo.clone());
@@ -392,6 +427,9 @@ impl GitExt for Device {
             });
             if let Err(e) = done {
                 eprintln!("git: not finished at the boxes: {e}");
+            }
+            if repo.is_none() {
+                stars_follow(d, &me);
             }
         });
     }

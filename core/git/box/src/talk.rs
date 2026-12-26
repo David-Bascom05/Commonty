@@ -34,6 +34,9 @@ pub const ACCOUNT: &str = commonty_storage::account::ACCOUNT;
 pub struct Talk {
     // the batches kept, by id
     pub batches: Arc<Vec<String>>,
+    // those that hold stars, with their writers: served apart, together, so
+    // reading an issue never fetches them
+    pub stars: Arc<Vec<(String, Key)>>,
     // their writers' account chains, by key (hex): readers check against them
     pub accounts: Arc<BTreeMap<String, Vec<u8>>>,
     // their records, for branch protection (openings without tickets checked)
@@ -67,6 +70,7 @@ pub fn people(f: &collab::Fold) -> BTreeSet<Key> {
         out.extend(t.merged.iter().map(|m| m.by));
         out.extend(t.head.iter().filter_map(|h| h.fork.as_ref()).map(|(k, _)| *k));
     }
+    out.extend(f.stars.iter().filter(|s| s.listed).map(|s| s.who));
     out
 }
 
@@ -102,11 +106,19 @@ pub fn refused(fold: &collab::Fold, writer: &Key, batch: &talk::Opened) -> Optio
     // who may post: 0 any member; collaborators only (none but the owner
     // here yet), members the owner follows (not known to boxes yet) and
     // closed all refuse, failing closed
-    if fold.posting != 0 {
+    let star = commonty_git::stars::only(&batch.records);
+    if star.is_none() {
+        return Some("a star comes in a batch of its own");
+    }
+    // stars are anyone's who may read it, whoever may post
+    if fold.posting != 0 && star != Some(true) {
         return Some("the repository takes posts only from some people");
     }
     if fold.blocked.binary_search(writer).is_ok() {
         return Some("its writer is blocked here");
+    }
+    if batch.records.iter().any(|r| matches!(r, Body::Set(s) if s.field == collab::Field::Star && s.seq > commonty_git::stars::MOST_CHANGES)) {
+        return Some("a star changed too many times");
     }
     for r in &batch.records {
         let n = r.thread();
@@ -294,7 +306,10 @@ pub fn intake(
     let recs = recs_of(&held);
     let shown: Vec<collab::Rec> = held.iter().flat_map(|(_, _, b, o)| talk::recs(o, rid, b, names_key, None)).collect();
     let shown = collab::fold(&talk::access(owner, true), &shown);
-    let mut ids: Vec<String> = held.into_iter().map(|h| h.0).collect();
+    let (stars, rest): (Vec<Held>, Vec<Held>) = held.into_iter().partition(|h| commonty_git::stars::only(&h.3.records) == Some(true));
+    let mut ids: Vec<String> = rest.into_iter().map(|h| h.0).collect();
     ids.sort();
-    Talk { batches: Arc::new(ids), accounts: Arc::new(accounts), recs: Arc::new(recs), shown: Arc::new(shown) }
+    let mut stars: Vec<(String, Key)> = stars.into_iter().map(|h| (h.0, h.1)).collect();
+    stars.sort();
+    Talk { batches: Arc::new(ids), stars: Arc::new(stars), accounts: Arc::new(accounts), recs: Arc::new(recs), shown: Arc::new(shown) }
 }
