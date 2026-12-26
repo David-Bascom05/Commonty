@@ -338,6 +338,15 @@ fn take(sitting: &Sitting, me: &Key, n: &Named, item: &Item) -> Result<bool, Str
     })
 }
 
+/// What a person may hear of as not sent yet: neither what no box knows the key
+/// of, nor what comes after it under the same key. That is for the other side to
+/// take or not, and nothing here is missing for it
+pub(crate) fn waits(out: &[Out]) -> Vec<&Out> {
+    let by = |o: &Out| key(o).ok().map(|k| k.verifying_key().to_bytes());
+    let not_known: BTreeSet<Option<Key>> = out.iter().filter(|o| o.unknown_since.is_some()).map(by).collect();
+    out.iter().filter(|o| !not_known.contains(&by(o))).collect()
+}
+
 // What waits to be sent. To one person in the order it was made: what comes
 // after something not taken yet waits with it. What waits for a box to know its
 // key holds up only what goes under the same one

@@ -91,6 +91,10 @@ fn change<T>(sitting: &Sitting, change: impl FnOnce(&mut Faces, &Faces) -> T) ->
     let mut mine = had.clone();
     let out = change(&mut mine, &all);
     if mine != had {
+        // as in `changing`
+        if !sitting.now() {
+            return Err("locked".into());
+        }
         device.by("people").save_file(&own, &serde_json::to_vec(&mine).map_err(|e| e.to_string())?)?;
     }
     Ok(out)

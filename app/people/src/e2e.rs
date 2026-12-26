@@ -246,7 +246,7 @@ impl World {
             if began.elapsed() > Duration::from_secs(60) {
                 let lists: Vec<String> = all.iter().map(|d| list(d).to_string()).collect();
                 let stored: Vec<Vec<String>> = self.boxes.iter().map(|b| b.store.list("").unwrap().into_iter().filter(|n| n.contains("/people/")).collect()).collect();
-                panic!("never: {what}\n{}\n{stored:?}", lists.join("\n"));
+                panic!("never: {what}\n{}\n{stored:?}\n{}", lists.join("\n"), all.iter().map(|d| waiting(d)).collect::<Vec<_>>().join("\n"));
             }
             for d in all {
                 d.people_post();
@@ -476,8 +476,10 @@ fn an_end_and_an_unblock_stand_when_another_devices_file_is_older() {
     ben.people(&Ask::Unblock { person: id(cat) }).unwrap();
     assert!(names(ben, "friends").is_empty() && names(ben, "blocked").is_empty());
     // 91 days on, this device saves something
-    let mut mine = crate::kept::read(ben).unwrap().mine;
-    crate::kept::write(ben, &mut mine, now() + 91 * commonty_people::DAY).unwrap();
+    in_line(ben, || {
+        let mut mine = crate::kept::read(ben).unwrap().mine;
+        crate::kept::write(ben, &mut mine, now() + 91 * commonty_people::DAY).unwrap();
+    });
     assert_eq!((names(ben, "friends"), names(ben, "blocked")), (vec![], vec![]));
 }
 
@@ -518,6 +520,14 @@ impl Phone {
         let item = Item { from: self.me, to: self.to.0, id: self.ask, at: now() + 1, say };
         item.seal_with(text, &self.to.1, &self.key.verifying_key().to_bytes(), &|m| ed25519_dalek::Signer::sign(&self.key, m).to_bytes()).unwrap()
     }
+}
+
+fn waiting(d: &Device) -> String {
+    let (r, t) = (crate::kept::read(d).unwrap(), now() as i64);
+    let ago = |at: u64| format!("{}s ago", t - at as i64);
+    let out: Vec<String> = r.mine.out.iter().map(|o| format!("{} to {} made {}, key unknown since {:?}", format!("{:?}", o.send.item.say).chars().take(12).collect::<String>(), &hex::encode(o.send.item.to)[..6], ago(o.send.item.at), o.unknown_since.map(ago))).collect();
+    let looked = std::fs::read_to_string(d.dir.join("friends-looked")).ok().and_then(|t| t.parse().ok()).map(ago);
+    format!("{} waits to send {out:?}; inbox read {looked:?}", d.username().unwrap())
 }
 
 fn rounds(d: &Device) {
@@ -929,6 +939,26 @@ fn another_devices_name_is_told_and_a_damaged_file_stops_nothing_else() {
 // `days` go by for `d`: what it keeps of people is that much older, and so is
 // when it last read its inbox; it is off and on again
 fn days_later(d: &Device, days: u64) {
+    // A round still under way has read the lists already, and would save them as
+    // they were before these days: it ends first, in the line of all changes, and
+    // one that waits there finds its sitting over
+    in_line(d, || {
+        d.lock(commonty_app_core::lock::Why::Asked);
+        d.unlock(Some("654321")).unwrap();
+        age(d, days);
+    });
+}
+
+// `f` in the line of all changes to what `d` keeps of people: none of the app's
+// is half done meanwhile
+fn in_line<T>(d: &Device, f: impl FnOnce() -> T) -> T {
+    let line = |h: &mut crate::Held| (h.line.clone(), h.faces.clone());
+    let (lists, faces) = d.this_sitting().unwrap().memory(line).unwrap();
+    let _one = (lists.lock().unwrap(), faces.lock().unwrap());
+    f()
+}
+
+fn age(d: &Device, days: u64) {
     fn older(v: &mut Value, by: u64) {
         match v {
             Value::Object(o) => o.iter_mut().for_each(|(k, v)| match v.as_u64() {
@@ -950,8 +980,6 @@ fn days_later(d: &Device, days: u64) {
     if let Some(t) = std::fs::read_to_string(&looked).ok().and_then(|t| t.parse::<u64>().ok()) {
         std::fs::write(looked, t.saturating_sub(by).to_string()).unwrap();
     }
-    d.lock(commonty_app_core::lock::Why::Asked);
-    d.unlock(Some("654321")).unwrap();
 }
 
 // The boxes keep an end for 30 days. A device off for longer never reads it,
@@ -990,8 +1018,25 @@ fn a_device_off_for_longer_than_a_box_keeps_an_end_still_learns_of_it() {
     w.until(&all, "a friend's name is back", || face(ben, cat) == json!({ "name": "Cat" }));
     rounds(ben);
     assert_eq!(list(ben)["unsent"], 0, "nothing for ben to do or to see");
+    // what is on its way gets no older with the days: cat has read it before they pass
+    let to_cat = format!("{}{INBOX}/", owner_prefix(&cat.with_client(|c| Ok(c.owner())).unwrap()));
+    w.until(&all, "cat reads what ben said", || {
+        let told = crate::faces::faces(&ben.this_sitting().unwrap()).unwrap().told[&id(cat)].at;
+        now() < told + commonty_people::DAY && sent(ben) && w.boxes.iter().all(|b| b.store.list(&to_cat).unwrap().is_empty())
+    });
+    // ten days on ben sets a name. What tells ann waits behind what no box took, and is nothing for
+    // him to hear of; cat is told all the same
+    for d in all {
+        days_later(d, 10);
+        w.reach(d);
+    }
+    ben.people(&Ask::SetName { name: "Ben".into() }).unwrap();
+    w.until(&all, "cat is told", || face(cat, ben) == json!({ "name": "Ben" }));
+    rounds(ben);
+    let to_ann = crate::kept::read(ben).unwrap().mine.out.iter().filter(|o| hex::encode(o.send.item.to) == id(ann)).count();
+    assert_eq!((to_ann, &list(ben)["unsent"]), (2, &json!(0)));
     // a box may have yet to hear of a key: it takes as long as for a yes
-    days_later(ben, 31);
+    days_later(ben, 21);
     w.reach(ben);
     w.until(&all, "ben hears of the end", || names(ben, "friends") == ["cat"]);
     rounds(ben);
@@ -1050,8 +1095,10 @@ fn an_end_that_never_left_its_device_is_learned_all_the_same() {
         w.cut("ann", true);
         ann.net.reset();
         ann.people(&Ask::Remove { person: id(ben) }).unwrap();
-        let mut mine = crate::kept::read(ann).unwrap().mine;
-        crate::kept::write(ann, &mut mine, now() + 31 * commonty_people::DAY).unwrap();
+        in_line(ann, || {
+            let mut mine = crate::kept::read(ann).unwrap().mine;
+            crate::kept::write(ann, &mut mine, now() + 31 * commonty_people::DAY).unwrap();
+        });
         w.cut("ann", false);
     });
 }
@@ -1157,15 +1204,17 @@ fn a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed() {
     later(9);
     assert_eq!(told("and no more"), asked + 1);
     // what no box takes puts it in doubt
-    let r = crate::kept::read(ann).unwrap();
-    let item = r.all.of(&ben.account_key().unwrap()).tell(r.pair(ann.account_key().unwrap(), ben.account_key().unwrap()), Say::Face([1; 32]), now()).unwrap();
-    let mut mine = r.mine;
-    let o = crate::kept::Out { send: item, link: None, stamp: None, text: None, sealed: None, unknown_since: None };
-    mine.out.push(o.clone());
-    let mut r = crate::kept::Read { all: r.all, mine };
-    assert!(r.unknown(&o, now()));
-    r.mine.out.clear();
-    crate::kept::write(ann, &mut r.mine, now()).unwrap();
+    in_line(ann, || {
+        let r = crate::kept::read(ann).unwrap();
+        let item = r.all.of(&ben.account_key().unwrap()).tell(r.pair(ann.account_key().unwrap(), ben.account_key().unwrap()), Say::Face([1; 32]), now()).unwrap();
+        let mut mine = r.mine;
+        let o = crate::kept::Out { send: item, link: None, stamp: None, text: None, sealed: None, unknown_since: None };
+        mine.out.push(o.clone());
+        let mut r = crate::kept::Read { all: r.all, mine };
+        assert!(r.unknown(&o, now()));
+        r.mine.out.clear();
+        crate::kept::write(ann, &mut r.mine, now()).unwrap();
+    });
     assert_eq!((told("after it was not taken"), told("and then no more")), (asked + 2, asked + 2));
     // the friendship over, no key is kept; the end itself asked for none
     ann.people(&Ask::Remove { person: id(ben) }).unwrap();
@@ -1173,4 +1222,36 @@ fn a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed() {
     rounds(ann);
     assert_eq!(w.asked_key("ann", ben), asked + 2);
     assert!(crate::kept::read(ann).unwrap().all.keys.is_empty());
+}
+
+// A round reads the list, and the device is locked and unlocked before it saves:
+// what was chosen meanwhile stands
+#[test]
+fn a_round_of_a_sitting_that_is_over_saves_nothing() {
+    let (_w, p) = World::new(&["ann"]);
+    let ann = &p[0];
+    ann.people(&Ask::Who { who: Who::Nobody }).unwrap();
+    let late = crate::changing(&ann.this_sitting().unwrap(), |_| {
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        ann.unlock(Some("654321")).unwrap();
+        ann.people(&Ask::Who { who: Who::Link })?;
+        Ok(())
+    });
+    assert_eq!(late, Err("locked".into()));
+    assert_eq!(list(ann)["who"], "link");
+}
+
+// The page says that something waits for a box only while there is none
+#[test]
+fn what_waits_is_said_to_wait_for_a_box_only_without_one() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    ann.unlock(Some("654321")).unwrap();
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    rounds(ann);
+    assert_eq!((&list(ann)["unsent"], &list(ann)["away"]), (&json!(1), &json!(true)));
+    w.reach(ann);
+    assert_eq!(list(ann)["away"], false);
+    w.until(&[ann, ben], "it goes", || names(ben, "asks") == ["ann"] && sent(ann));
 }
