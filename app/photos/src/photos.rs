@@ -134,6 +134,7 @@ impl Blobs for Store<'_> {
     // while a sync runs, anything else into the client), larger ones as the
     // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
             return self.0.by("photos").save_file(name, bytes);
@@ -146,16 +147,20 @@ impl Blobs for Store<'_> {
     }
     // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
+        // its own names only: any other file there is the person's, never read,
+        // joined or freed as the app's
+        self.0.with_client(|c| Ok(c.list_under(prefix).into_iter().filter(|l| commonty_app_core::apps::own_file(&l.name))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
+        self.0.by("photos").take_file(name, r)
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
@@ -221,6 +226,7 @@ impl Blobs for Sending<'_> {
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { Store(self.d).put_reader(name, r) }
 
     fn put_source(&self, name: &str, r: &mut dyn std::io::Read, len: u64) -> Result<(), String> {
+        commonty_app_core::apps::declared("photos", name)?;
         if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
         commonty_app_device::plans::changed(&self.d.dir, name);
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
@@ -988,5 +994,26 @@ mod tests {
         assert!(r[1]["id"].is_string(), "{r}");
         // storage's own refusals begin with the name: said once
         assert_eq!(not_added("a.jpg", "a.jpg: busy"), json!({ "name": "a.jpg", "error": "busy" }));
+    }
+}
+
+#[cfg(all(test, unix, not(target_os = "android")))]
+mod whose {
+    use super::*;
+
+    // a person may have a folder called photos: what is in it is no concern of
+    // the app's, which reads, joins and frees what it lists
+    #[test]
+    fn an_app_lists_its_own_files_alone() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let own = format!("photos/gone/{id}", id = "a".repeat(64));
+        for n in [own.as_str(), "photos/gone/list", "photos/gone/a.txt", "photos/cat.jpg"] {
+            d.save_file(n, b"1").unwrap();
+        }
+        let names: Vec<String> = Store(&d).list("photos/").unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, [own]);
     }
 }
