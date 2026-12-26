@@ -71,6 +71,7 @@ jobs:
       - name: No live service
         run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: ./.github/actions/nix-crates
       # the flake's inputs, which an evaluation of every check downloads on a
       # fresh runner (disko, lanzaboote, sops-nix, the released tree and more,
       # each pinned by flake.lock): fetched here first, a failed download tried
@@ -190,6 +191,7 @@ jobs:
       - name: No live service
         run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: ./.github/actions/nix-crates
       - run: >-
           nix build -L --no-link --keep-going
           .#checks.x86_64-linux.accounts-worker
