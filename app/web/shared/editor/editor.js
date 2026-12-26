@@ -273,6 +273,7 @@ export function editor(host) {
     return b.spans.map((sp) => {
       let node = sp.emoji ? el("span", {}, ...emojiEls(sp)) : document.createTextNode(sp.text);
       if (sp.page) node = host.link(sp, node);
+      if (sp.mention) node = el("span", { className: "pwho" }, node);
       if (sp.date) node = el("span", { className: `pdate${reminds(sp.date) ? " rings" : ""}`, title: reminds(sp.date) || "Change the date", dataset: { date: sp.date } }, node);
       for (const m of sp.marks) node = el(MARK_TAGS[m] ?? "span", {}, node);
       const tones = [sp.color && `t-${sp.color}`, sp.highlight && `bg-${sp.highlight}`].filter(Boolean).join(" ");
@@ -890,6 +891,17 @@ export function editor(host) {
     pick(k);
   }
   function asksPage(b, mirror, at) { const asks = host.offers?.(b.text, at); if (asks) offer(rowOf(b.id), b, mirror, asks.hits, asks.query); }
+  // what "@" offers at the cursor, as it is known now
+  function ask() {
+    const text = document.activeElement, b = body.contains(text) && lineOf(text);
+    if (b) asksPage(b, now, caret(text));
+  }
+  // words at the cursor of a line; where they begin
+  function putHere(b, words) {
+    const at = caret(rowOf(b.id));
+    putWords(b, at, at, words);
+    return at;
+  }
   function askEmoji(b, at) {
     pickEmoji({ anchor: rowOf(b.id), used: host.recent, choose: (v) => putEmoji(b, at, at, v), own: host.useOwn ? (e) => putOwn(b, at, at, e) : null }).catch(fail);
   }
@@ -897,7 +909,7 @@ export function editor(host) {
     const { b, mirror } = menuState;
     closeSlash();
     menuAt = 0;
-    if (k.link) { host.choose(k, b, mirror); return; }
+    if (k.link || k.person) { host.choose(k, b, mirror); return; }
     if (k.does) { act(k, b, mirror); return; }
     if (k.part) { command(k, b, mirror); return; }
     if (k.own) { putOwn(b, k.from, k.to, k.own); return; }
@@ -995,7 +1007,7 @@ export function editor(host) {
 
   return { holder: grip.holder, body, tail, redraw, line: blockEl, aside, columnOf, setColumn,
     pictureOf: async (file) => { await readEmoji(file); return drawnEmoji.get(file); },
-    focusAt, whole, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink,
+    focusAt, whole, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink, ask, putHere,
     closeMenu: closeSlash, shutBar: bar.shut, composing: () => composing,
     // the cursor or the selection, and the line it is in
     cursor() {

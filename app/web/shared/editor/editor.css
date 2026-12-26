@@ -14,6 +14,7 @@
 .editor .blk.quote .txt { border-left: 3px solid var(--navy); padding-left: 14px; color: var(--ink-2); }
 .editor .blk.code .txt { font: 14px/1.5 var(--mono, monospace); background: var(--panel); border-radius: var(--r-sm); padding: 10px 12px; }
 .editor .blk .txt :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--panel); font: .9em var(--mono, monospace); }
+.editor .pwho { padding: 0 3px; border-radius: 4px; background: var(--panel); color: var(--link); font-weight: 600; }
 .editor .pdate { padding: 0 3px; border-radius: 4px; background: var(--panel); color: var(--ink-2); cursor: pointer; }
 .editor .pdate.rings { background: var(--ok-bg); color: var(--ok-ink); }
 .editor .blk .txt a { color: var(--green); text-decoration: underline; cursor: pointer; }

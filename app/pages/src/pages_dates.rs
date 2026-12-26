@@ -4,6 +4,10 @@
 use super::*;
 
 pub(super) const DATE: &str = "date";
+/// A person named in the text: their account's key, 32 bytes. The words stay the name it had
+pub(super) const PERSON: &str = "mention";
+pub(super) fn a_person(v: &str) -> bool { v.len() == 64 && v.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) }
+
 /// The furthest ahead of a date it is reminded of: four weeks, in minutes
 const AHEAD: u32 = 28 * 24 * 60;
 
@@ -120,7 +124,7 @@ mod tests {
         kept(include_bytes!("../tests/dates-0.14.json"), Value::Null);
         kept(include_bytes!("../tests/dates-main.json"), json!([{ "text": "New Year", "marks": [], "date": "2027-01-01" }]));
     }
-    fn kept(saved: &[u8], moved: Value) {
+    fn shown(saved: &[u8]) -> (Pages, Value) {
         let (_, mb, files) = two();
         let kept: BTreeMap<String, String> = serde_json::from_slice(saved).unwrap();
         for (name, b) in &kept { files.borrow_mut().insert(name.clone(), STANDARD.decode(b).unwrap()); }
@@ -128,10 +132,36 @@ mod tests {
         p.pull(&mb).unwrap();
         let page = p.all_nodes()[0].1.page.clone();
         let r = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].clone();
+        (p, r)
+    }
+    fn kept(saved: &[u8], moved: Value) {
+        let (mut p, r) = shown(saved);
         assert_eq!(r[0]["spans"], json!([{ "text": "Now paint by ", "marks": [] }, { "text": "Monday", "marks": ["bold"], "date": "2026-12-28T15:00/60" }, { "text": " please, all", "marks": [] }]));
         assert_eq!((&r[0]["type"], &r[1]["text"]), (&json!("todo"), &json!("Then ")));
         assert_eq!((&r[2]["text"], &r[2]["spans"]), (&json!("New Year"), &moved));
         assert_eq!(p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"].as_array().unwrap().len(), 1);
+    }
+
+    // The same with a person named where the date stood, and with the name alone in the line under it
+    const ANN: &str = "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
+    #[test]
+    fn an_older_app_keeps_the_people() {
+        for saved in [&include_bytes!("../tests/people-0.14.json")[..], include_bytes!("../tests/people-main.json")] {
+            let r = shown(saved).1;
+            assert_eq!(r[0]["spans"], json!([{ "text": "Now paint by ", "marks": [] }, { "text": "@annie", "marks": ["bold"], "mention": ANN }, { "text": " please, all", "marks": [] }]));
+            assert_eq!((&r[1]["text"], &r[2]["text"]), (&json!("Then "), &json!("New Year")));
+        }
+    }
+
+    #[test]
+    fn a_person_is_an_accounts_key() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "@annie" }, { "do": "mark", "block": b, "start": 0, "end": 6, "key": "mention", "value": ANN }]));
+        assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["spans"], json!([{ "text": "@annie", "marks": [], "mention": ANN }]));
+        for v in [json!("annie"), json!(ANN.to_uppercase()), json!(&ANN[1..]), json!(true)] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "mark", "block": b, "start": 0, "end": 5, "key": "mention", "value": v }] })).is_err());
+        }
     }
 
     #[test]
@@ -140,10 +170,11 @@ mod tests {
         let (mut ma, _, files) = two();
         let mut p = Pages::new(ma.device());
         let (page, b) = first(&mut p);
-        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "Paint by Monday please" },
-            { "do": "mark", "block": b, "start": 9, "end": 15, "key": "date", "value": "2026-12-28T15:00/60" },
+        let (word, key, v, v2) = if std::env::var("PEOPLE").is_ok() { ("@annie", PERSON, ANN, ANN) } else { ("Monday", DATE, "2026-12-28T15:00/60", "2027-01-01") };
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": format!("Paint by {word} please") },
+            { "do": "mark", "block": b, "start": 9, "end": 15, "key": key, "value": v },
             { "do": "add_block", "after": b, "new": "w", "type": "text" }, { "do": "set_text", "block": "w", "text": "Then New Year" },
-            { "do": "mark", "block": "w", "start": 5, "end": 13, "key": "date", "value": "2027-01-01" }]));
+            { "do": "mark", "block": "w", "start": 5, "end": 13, "key": key, "value": v2 }]));
         p.push(&mut ma).unwrap();
         let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
         std::fs::write(std::env::var("DATES").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();

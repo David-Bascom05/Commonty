@@ -1234,8 +1234,8 @@ pub const MARKS: &[&str] = &["bold", "italic", "underline", "strike", "code"];
 
 /// Those that say more than that they are there: an address, or a colour's name
 /// or, on a name like `:cat:`, the page's own copy of that picture (docs/design/app.md, Emoji)
-/// or the day the words mean (pages_dates.rs)
-pub const VALUED: &[&str] = &["color", "highlight", "link", "emoji", "date"];
+/// or the day or the person the words mean (pages_dates.rs)
+pub const VALUED: &[&str] = &["color", "highlight", "link", "emoji", "date", dates::PERSON];
 /// The colours of words and of what is behind them, each its own tone in the window
 pub const TONES: &[&str] = &["grey", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
 
@@ -1262,7 +1262,7 @@ fn an_icon(i: &str) -> bool {
 }
 
 fn fits(key: &str, v: &str) -> bool {
-    match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), "emoji" => files::a_picture(v), dates::DATE => dates::a_date(v), _ => false }
+    match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), "emoji" => files::a_picture(v), dates::DATE => dates::a_date(v), dates::PERSON => dates::a_person(v), _ => false }
 }
 
 /// How deep a line stands at most

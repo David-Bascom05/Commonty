@@ -846,6 +846,15 @@ the document model in JavaScript).
   written down outside the documents. No notice of the system comes yet: it
   would show a page's words on a locked screen.
 
+## People
+
+- "@" offers the people of the organisations and families the person is in,
+  then the pages; "/person" only people. They are asked for once "@" is
+  typed, not with every page, and forgotten at the lock.
+- The words are "@" and the name, and carry the account's key as the mark
+  `mention`, there since the first engine. Older apps show the words and
+  keep the mark. Nobody is told of it yet: that comes with shared pages.
+
 ## Links to pages
 
 - "@" or "[[" in a text, with what a page is called behind it, makes a link

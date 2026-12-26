@@ -1,5 +1,5 @@
 // The marked runs of a block's text in the window: { text, marks: [names],
-// color, highlight, link, emoji: the picture of a name, date: the day meant (dates.js), page: the page it leads to }. The app has the last word at the next read; here
+// color, highlight, link, emoji: the picture of a name, date: the day meant (dates.js), mention: the person, page: the page it leads to }. The app has the last word at the next read; here
 // they follow the typing, so a mark is seen the moment it is made
 "use strict";
 
@@ -7,8 +7,8 @@ import { change } from "./take.js";
 
 // as in the core: these go on under what is typed behind them, the others stop
 const GROWS = ["bold", "italic", "underline", "strike", "color", "highlight"];
-const STOPS = ["code", "link", "emoji", "date"];
-const SAID = ["color", "highlight", "link", "emoji", "date", "page"];
+const STOPS = ["code", "link", "emoji", "date", "mention"];
+const SAID = ["color", "highlight", "link", "emoji", "date", "mention", "page"];
 // a link to a page is made by an edit of its own
 const TOLD = SAID.filter((k) => k !== "page");
 const ORDER = ["bold", "code", "italic", "strike", "underline"];
