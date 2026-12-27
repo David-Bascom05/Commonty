@@ -151,6 +151,25 @@ test("the clock is at the place of a jump the moment it is asked for, and the la
   assert.deepEqual([clockAt(), video.currentTime], [30, 30]);
 });
 
+// Which soundtrack a film begins with, and how the menu names them
+const cut = (name) => text.slice(text.indexOf(`function ${name}(`), text.indexOf("\n}\n", text.indexOf(`function ${name}(`)) + 2);
+const THREES = text.slice(text.indexOf("const THREE = "), text.indexOf("// Which captions a film begins with"));
+test("a film begins with the soundtrack in the language chosen last, else its first", () => {
+  const soundFor = new Function(`${THREES}${cut("soundFor")}; return soundFor;`)();
+  assert.equal(soundFor(["eng", "ger"], "de"), 1);
+  assert.equal(soundFor(["eng", "ger"], ""), 0);
+  assert.equal(soundFor(["eng", "ger"], "fre"), 0);
+  assert.equal(soundFor(["", "ger"], ""), 0);
+  assert.equal(soundFor(undefined, "ger"), 0);
+});
+
+test("soundtracks in one language, or in none, are told apart", () => {
+  const names = new Function("langName", `${cut("soundNames")}; return soundNames;`)((l) => ({ eng: "English", ger: "German" })[l] ?? "");
+  assert.deepEqual(names(["eng", "eng", "ger"]), ["English", "English 2", "German"]);
+  assert.deepEqual(names(["", ""]), ["Soundtrack 1", "Soundtrack 2"]);
+  assert.deepEqual(names(undefined), []);
+});
+
 // Which captions a film begins with
 const capFrom = text.indexOf("const THREE = ");
 const captionsFor = new Function(`${text.slice(capFrom, text.indexOf("\n}\n", text.indexOf("function captionsFor(")) + 2)}; return captionsFor;`)();

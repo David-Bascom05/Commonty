@@ -285,7 +285,7 @@ pub trait MoviesExt {
     fn movies_warm(&self, action: &Value);
     fn movie_art(&self, path: &str) -> Result<Vec<u8>, String>;
     fn movie_bytes(&self, path: &str, start: u64, len: u64) -> Result<commonty_app_device::played::Played, String>;
-    fn movie_copy(&self, video: &str, how: Option<&str>) -> Option<(commonty_movies_convert::plan::Copy, String)>;
+    fn movie_copy(&self, video: &str, how: Option<&str>, sound: u32) -> Option<(commonty_movies_convert::plan::Copy, String)>;
     fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String>;
     fn movie_file(&self, video: &str) -> Result<(u64, String), String>;
     fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>;
@@ -464,6 +464,7 @@ impl MoviesExt for Device {
                     lookup: action["lookup"].as_bool().unwrap_or(was.lookup),
                     volume: action["volume"].as_u64().map_or(was.volume, |v| v.min(100) as u8),
                     muted: action["muted"].as_bool().unwrap_or(was.muted),
+                    sound: action["sound"].as_str().map_or(was.sound, str::to_string),
                 };
                 // kept here at once; the person's own storage written with the library free
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).prefs_here(p.clone())?;
@@ -595,10 +596,10 @@ impl MoviesExt for Device {
     /// What is copied rather than encoded for `video` ("all": its video and
     /// sound, "video": its video, the sound made AAC), with the MediaSource
     /// type of the result; None to convert it whole.
-    fn movie_copy(&self, video: &str, how: Option<&str>) -> Option<(commonty_movies_convert::plan::Copy, String)> {
+    fn movie_copy(&self, video: &str, how: Option<&str>, sound: u32) -> Option<(commonty_movies_convert::plan::Copy, String)> {
         let o = opened(self, &self.movies_space()).ok()?;
         let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-        copy_of(&m.library().videos.get(video)?.tracks, how?)
+        copy_of(&m.library().videos.get(video)?.tracks, how?, sound)
     }
 
     /// The video's stored object: its name, the header before the video,
@@ -1013,13 +1014,13 @@ fn by_token(device: &Device, token: &str) -> Result<Opened, String> {
 }
 
 /// What of a file with `tracks` is copied as it is ("all": its picture and
-/// sound, "video": its picture, the sound made AAC), and the MediaSource
-/// type of the result.
-pub fn copy_of(tracks: &[library::Track], how: &str) -> Option<(commonty_movies_convert::plan::Copy, String)> {
+/// soundtrack `nth`, "video": its picture, the sound made AAC), and the
+/// MediaSource type of the result.
+pub fn copy_of(tracks: &[library::Track], how: &str, nth: u32) -> Option<(commonty_movies_convert::plan::Copy, String)> {
     let audio = match how { "all" => true, "video" => false, _ => return None };
     let picture = tracks.iter().find(|t| t.kind == "video")?;
     let mut out = vec![picture.clone()];
-    let sound = tracks.iter().find(|t| t.kind == "audio");
+    let sound = tracks.iter().filter(|t| t.kind == "audio").nth(nth as usize);
     match (sound, audio) {
         (Some(s), true) => out.push(s.clone()),
         (Some(_), false) => out.push(library::Track { kind: "audio".into(), codec: "mp4a.40.2".into(), ..Default::default() }),
@@ -1110,6 +1111,11 @@ fn place_json(p: Option<&Place>) -> Value {
     p.map_or(Value::Null, |p| json!({ "at": p.at, "of": p.of, "when": p.when, "device": p.device, "done": p.done, "started": p.started() }))
 }
 
+/// The languages of a file's soundtracks, in the file's order.
+pub fn sounds_of(tracks: &[library::Track]) -> Vec<&str> {
+    tracks.iter().filter(|t| t.kind == "audio").take(commonty_movies_convert::plan::MOST_SOUNDS as usize).map(|t| t.language.as_str()).collect()
+}
+
 fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
     let rec = m.records().get(&v.title);
     let ep = v.season.zip(v.episode).and_then(|(s, e)| meta::shown(m.details(&v.title), now)?.seasons.get(&s)?.get(&e).cloned());
@@ -1123,6 +1129,8 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
         "quality": v.tracks.iter().find(|t| t.kind == "video").map(|t| t.width.max(t.height * 16 / 9)).and_then(|w| match w {
             w if w >= 3800 => Some("4K"), w if w >= 1900 => Some("1080p"), w if w >= 1260 => Some("720p"), w if w > 0 => Some("SD"), _ => None }),
         "mime": commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"),
+        // its soundtracks, each by its language ("" where the file names none)
+        "sounds": sounds_of(&v.tracks),
         "subs": v.subtitles.iter().map(|(lang, _)| lang).collect::<Vec<_>>(),
         // text tracks in it this could not read: language and why
         "unread": v.unread.iter().map(|(lang, why)| json!({ "lang": lang, "why": why })).collect::<Vec<_>>(),
@@ -1153,7 +1161,7 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Valu
         "unread": m.unread(),
         "space": space,
         "subtitles": { "language": m.prefs().language, "size": m.prefs().size },
-        "sound": { "volume": m.prefs().volume, "muted": m.prefs().muted },
+        "sound": { "volume": m.prefs().volume, "muted": m.prefs().muted, "language": m.prefs().sound },
         "lookup": m.prefs().lookup,
         "downloads": { "autoRemove": m.prefs().auto_remove, "ahead": m.prefs().ahead,
             "videos": m.downloads().iter().map(|(v, d)| (v.clone(), json!(d.done))).collect::<serde_json::Map<String, Value>>() },

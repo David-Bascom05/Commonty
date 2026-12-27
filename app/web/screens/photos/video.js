@@ -62,8 +62,9 @@ export function ahead(url) {
 /// `cannot(why)` when this window cannot play it; `turned(degrees)` when the
 /// file's picture is turned and this window does not turn it itself (some
 /// engines ignore the matrix in a MediaSource). Returns a stop function.
-export function play(video, source, url, cannot, turned = () => {}) {
-  return player(video, source, url).start(cannot, turned);
+/// `sound`: which of its soundtracks, counted from 0.
+export function play(video, source, url, cannot, turned = () => {}, sound = 0) {
+  return player(video, source, url, sound).start(cannot, turned);
 }
 
 // The video tile a tap is most likely to open, made ready to play before it
@@ -117,7 +118,7 @@ export function takeHeld(url) {
   return { video: h.video, source: h.source, start: h.p.start };
 }
 
-function player(video, source, url) {
+function player(video, source, url, sound = 0) {
   // until start: what the file said, told once there is someone to tell
   let waiting = true, cannot = null, turned = null, why = null, turnedBy = 0;
   const file = createFile();
@@ -262,7 +263,8 @@ function player(video, source, url) {
     const mime = (t) => `${t.type === "audio" ? "audio" : "video"}/mp4; codecs="${t.codec}"`;
     if (!window.MediaSource || !MediaSource.isTypeSupported(mime(videoTrack))) { fail(`this window cannot play ${videoTrack.codec}`); return; }
     // the sound, when the window can play it; else the picture alone
-    const tracks = [videoTrack, ...(info.audioTracks ?? []).slice(0, 1).filter((t) => MediaSource.isTypeSupported(mime(t)))];
+    const spoken = info.audioTracks?.[sound] ?? info.audioTracks?.[0];
+    const tracks = [videoTrack, ...(spoken && MediaSource.isTypeSupported(mime(spoken)) ? [spoken] : [])];
     // segments of about a second, so the first is whole after few bytes and plays at once
     const nbSamples = Math.max(8, Math.round(fps(videoTrack)));
     try {

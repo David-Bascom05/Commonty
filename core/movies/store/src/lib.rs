@@ -206,6 +206,9 @@ pub struct Prefs {
     pub volume: u8,
     #[serde(default)]
     pub muted: bool,
+    /// the soundtrack's language, where a film has several; empty while none was chosen
+    #[serde(default)]
+    pub sound: String,
 }
 
 fn full() -> u8 { 100 }
@@ -213,7 +216,7 @@ fn full() -> u8 { 100 }
 fn on() -> bool { true }
 
 impl Default for Prefs {
-    fn default() -> Prefs { Prefs { language: String::new(), size: String::new(), auto_remove: false, ahead: 0, lookup: true, volume: 100, muted: false } }
+    fn default() -> Prefs { Prefs { language: String::new(), size: String::new(), auto_remove: false, ahead: 0, lookup: true, volume: 100, muted: false, sound: String::new() } }
 }
 
 const PREFS: &str = "movies/prefs";
@@ -679,6 +682,7 @@ impl Movies {
     /// The person's choices, checked and kept on this device.
     pub fn prefs_here(&mut self, p: Prefs) -> Result<(), String> {
         let ok = |s: &str| s.len() <= 16 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
+        if !ok(&p.sound) { return Err("not a soundtrack choice".into()); }
         if !ok(&p.language) || !matches!(p.size.as_str(), "" | "small" | "medium" | "large") { return Err("not a subtitle choice".into()); }
         if p.volume > 100 { return Err("not a volume".into()); }
         self.local.prefs = p;

@@ -15,6 +15,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub lookup: bool
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub muted: bool
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub size: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub sound: String
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prefs :: pub volume: u8
 crate: impl Default for Prefs
 crate: impl Movies
