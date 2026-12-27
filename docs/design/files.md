@@ -269,7 +269,8 @@ goes with the space's next round, also after a restart.
   it. In the space, Details lists the same under Who has it. Someone who was
   given a file without being in the space is told of nobody else.
 - Pages and Projects keep a space's pages and issues in the same service, under
-  `.commonty/pages/` and `.commonty/projects/`. Files does not list them, say
+  `.commonty/pages/` and `.commonty/projects/`. Files does not list them (nor
+  `.commonty/computers/`, a computer's backups, were they in a space), say
   who has them, take them back or put anything there (given.rs, `an_apps`;
   `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back`).
 - Take back deletes from the space what this person put there, by the signed

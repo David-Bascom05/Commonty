@@ -55,9 +55,10 @@ pub(crate) fn people(a: &Access) -> BTreeSet<Key> {
 }
 
 /// What Pages and Projects keep in a space, in the `files` service as its files
-/// are: theirs to show and to delete, never Files'
+/// are: theirs to show and to delete, never Files'. A computer's backups belong
+/// in no space; were they in one, a pack gone there would break several
 pub fn an_apps(name: &str) -> bool {
-    [".commonty/pages/", ".commonty/projects/"].iter().any(|own| name.starts_with(own))
+    [".commonty/pages/", ".commonty/projects/", ".commonty/computers/"].iter().any(|own| name.starts_with(own))
 }
 
 fn picked(items: &[&Item], name: &str) -> bool {

@@ -255,7 +255,7 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         assert!(!there().contains(&"lake/a.txt".to_string()) && there().contains(&"lake/b.txt".to_string()), "{:?}", there());
         // what Pages and Projects keep in the space is theirs: not listed, not said, not
         // taken back even when asked by its id, and nothing is put among it
-        let kept = [".commonty/pages/o/1", ".commonty/projects/t/1"];
+        let kept = [".commonty/pages/o/1", ".commonty/projects/t/1", ".commonty/computers/c/packs/1"];
         let theirs = ann.create_shared_namespace(id, "files").unwrap();
         ann.with_shared(theirs.clone(), true, |c| { for n in kept { c.put(n, b"theirs", 1)?; } c.commit().map(|_| ()) }).unwrap();
         assert!(kept.iter().all(|n| there().iter().any(|t| t == n)), "{:?}", there());
