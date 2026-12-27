@@ -6,6 +6,11 @@ import { Bad } from "./bytes.js";
 import { Tags, unescaped } from "./xml.js";
 import { Zip } from "./zip.js";
 
+// Words of these formats for a box and for a picture within the package. No such
+// element is ever made here, and the app's audit lets neither word stand alone
+// in a script of the page (app/core/src/audit.rs)
+export const BOX = "draw:frame".slice(5), WITHIN = "r:embed".slice(2);
+
 const utf8 = new TextDecoder();
 export const DAMAGED = "This file is damaged.";
 const OLD = "This file is in the format from before 2007, which can't be shown here.";

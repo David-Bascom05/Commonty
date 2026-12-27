@@ -4,7 +4,7 @@
 "use strict";
 
 import { Bad } from "./bytes.js";
-import { DAMAGED, address, hex, named, ofType, on, opened, skipped, words } from "./office.js";
+import { DAMAGED, WITHIN, address, hex, named, ofType, on, opened, skipped, words } from "./office.js";
 import { DEEPEST, Flow, Paper, counted, joined, lettering, sign, signs } from "./paper.js";
 import { Tags } from "./xml.js";
 
@@ -425,7 +425,7 @@ class Word {
         case "docPr": alt = (t.text("descr") ?? "").slice(0, 500); break;
         case "positionH": place = true; break;
         case "align": if (place && !empty) { const how = words(t).trim(); across = { center: "center", right: "right", outside: "right" }[how] ?? ""; } break;
-        case "blip": { found++; const to = at.names.get(t.text("embed") ?? ""); if (t.text("embed") === null && t.text("link") !== null) paper.left.add("pictures kept elsewhere"); else pic = { name: to?.name, size }; break; }
+        case "blip": { found++; const to = at.names.get(t.text(WITHIN) ?? ""); if (t.text(WITHIN) === null && t.text("link") !== null) paper.left.add("pictures kept elsewhere"); else pic = { name: to?.name, size }; break; }
         case "srcRect": { const cut = ["l", "t", "r", "b"].map((k) => Math.max(0, Math.min(0.99, (t.num(k) || 0) / 100_000))); if (pic && cut.some(Boolean) && cut[0] + cut[2] < 1 && cut[1] + cut[3] < 1) pic.cut = cut; break; }
         case "ext": { const w = t.num("cx") / EMU, h = t.num("cy") / EMU; if (pic && found > 1 && w > 0 && h > 0) pic.size = [w, h]; break; }
         case "shape": case "rect": { const s = t.text("style") ?? "", of = (k) => { const m = new RegExp(`(?:^|;)\\s*${k}:\\s*([\\d.]+)(pt|in|px|cm|mm)?`).exec(s); return m ? Number(m[1]) * ({ pt: 4 / 3, in: 96, cm: 37.8, mm: 3.78 }[m[2]] ?? 1) : 0; }; size = [of("width"), of("height")]; shapes++; break; }

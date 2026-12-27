@@ -780,7 +780,7 @@ export const photos = {
     let shown = "";
     const show = (o) => {
       if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
-      meant.replaceChildren(...suggestions(o.suggest, take));
+      meant.replaceChildren(...suggestions(o.suggest, choose));
       const key = JSON.stringify(o.summary);
       if (key === shown) return;
       shown = key;
@@ -854,7 +854,7 @@ export const photos = {
         open();
       }, 80);
     };
-    function take(search) { field().value = search; field().focus(); look(search); }
+    function choose(search) { field().value = search; field().focus(); look(search); }
     header.addEventListener("input", (e) => { if (e.target.matches("input[type=search]")) look(e.target.value); }, { signal: typing.signal });
     open();
     // another device's photos: read again and drawn in place, where the grid

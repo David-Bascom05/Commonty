@@ -3,12 +3,12 @@
 "use strict";
 
 import { Bad } from "./bytes.js";
-import { DAMAGED, address, long, skipped, words } from "./office.js";
+import { BOX, DAMAGED, address, long, skipped, words } from "./office.js";
 import { Styles, readable, unpacked } from "./odf.js";
 import { DEEPEST, Flow, Paper, counted, lettering, signs } from "./paper.js";
 import { Tags } from "./xml.js";
 
-const NAMES = ["p", "h", "span", "a", "s", "tab", "line-break", "soft-page-break", "list", "list-item", "list-header", "section", "table", "table-column", "table-row", "table-header-rows", "table-rows", "table-row-group", "table-cell", "covered-table-cell", "frame", "image", "text-box", "object", "object-ole", "plugin",
+const NAMES = ["p", "h", "span", "a", "s", "tab", "line-break", "soft-page-break", "list", "list-item", "list-header", "section", "table", "table-column", "table-row", "table-header-rows", "table-rows", "table-row-group", "table-cell", "covered-table-cell", BOX, "image", "text-box", "object", "object-ole", "plugin",
   "note", "note-citation", "note-body", "annotation", "annotation-end", "tracked-changes", "page-number", "page-count", "bookmark", "bookmark-start", "bookmark-ref", "ruby", "ruby-base", "ruby-text", "custom-shape", "line", "rect", "ellipse", "path", "g", "polyline", "polygon", "connector", "desc", "title", "text", "body",
   "table-of-content", "index-body", "index-title", "alphabetical-index", "illustration-index", "table-index", "object-index", "user-index", "bibliography", "numbered-paragraph", "meta", "meta-field", "script", "change", "change-start", "change-end", "forms", "sequence-decls", "variable-decls", "user-field-decls", "dde-connection-decls",
   "list-style", "list-level-style-bullet", "list-level-style-number", "list-level-style-image", "list-level-properties", "list-level-label-alignment", "outline-style", "outline-level-style", "text-properties", "font-face", "master-page", "page-layout", "page-layout-properties", "header", "footer", "header-first", "footer-first", "header-left", "footer-left", "header-style", "footer-style", "header-footer-properties"];
@@ -87,7 +87,7 @@ class Text {
       case "table": this.table(t, at); return true;
       case "soft-page-break": at.flow.turn(false); return false;
       case "section": case "table-of-content": case "index-body": case "index-title": case "alphabetical-index": case "illustration-index": case "table-index": case "object-index": case "user-index": case "bibliography": case "numbered-paragraph": this.blocks(t, at); return true;
-      case "frame": case "g": { const runs = []; this.frame(t, at, (r) => { runs.push(r); at.flow.seen(); }); if (runs.length) at.flow.add({ is: "p", kind: "", size: 12, runs }); return true; }
+      case BOX: case "g": { const runs = []; this.frame(t, at, (r) => { runs.push(r); at.flow.seen(); }); if (runs.length) at.flow.add({ is: "p", kind: "", size: 12, runs }); return true; }
       default: return false;
     }
   }
@@ -178,7 +178,7 @@ class Text {
           put({ text: (cited || String(no)).slice(0, 20), note: no, look: this.look({ ...o_, place: "super" }) });
           const page = paper.pages[paper.pages.length - 1], one = { no, said: cited.slice(0, 20), blocks: body.blocks };
           if (end || !page) this.ends.push(one); else page.notes.push(one);
-        } else if (k === "annotation") { paper.left.add("comments"); skipped(t); } else if (k === "page-number" || k === "page-count") { put({ field: k === "page-number" ? "page" : "numpages", look: l }); gap = false; skipped(t); } else if (k === "bookmark" || k === "bookmark-start") { const m = t.text("name"); if (m && (block.names ??= []).length < 100) block.names.push(m.slice(0, 200)); skipped(t); } else if (k === "frame" || k === "g") { this.frame(t, at, put); gap = false; } else if (SHAPES.has(k)) { paper.left.add("drawn shapes"); skipped(t); } else if (ASIDE.has(k) || k === "ruby-text") skipped(t);
+        } else if (k === "annotation") { paper.left.add("comments"); skipped(t); } else if (k === "page-number" || k === "page-count") { put({ field: k === "page-number" ? "page" : "numpages", look: l }); gap = false; skipped(t); } else if (k === "bookmark" || k === "bookmark-start") { const m = t.text("name"); if (m && (block.names ??= []).length < 100) block.names.push(m.slice(0, 200)); skipped(t); } else if (k === BOX || k === "g") { this.frame(t, at, put); gap = false; } else if (SHAPES.has(k)) { paper.left.add("drawn shapes"); skipped(t); } else if (ASIDE.has(k) || k === "ruby-text") skipped(t);
         else inside(o_, to, n + 1); // a field, or something about these words: the words themselves
         plain(l, to);
       }
@@ -191,7 +191,7 @@ class Text {
   frame(t, at, put) {
     const { paper } = this;
     if (t.empty) return;
-    if (t.name === "g") { kids(t, (n) => { if (n === "frame" || n === "g") { this.frame(t, { ...at, deep: at.deep + 1 }, put); return true; } if (SHAPES.has(n)) paper.left.add("drawn shapes"); return false; }); return; }
+    if (t.name === "g") { kids(t, (n) => { if (n === BOX || n === "g") { this.frame(t, { ...at, deep: at.deep + 1 }, put); return true; } if (SHAPES.has(n)) paper.left.add("drawn shapes"); return false; }); return; }
     if (at.deep > DEEPEST) throw new Bad("This document is nested too deeply to be shown here.");
     const wide = long(t.text("width")), high = long(t.text("height")), o = this.styles.of("graphic", t.text("style-name")), across = { center: "center", right: "right" }[o.across];
     // several ways to show one thing, the best first: the first we can

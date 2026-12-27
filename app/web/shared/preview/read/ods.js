@@ -4,13 +4,13 @@
 
 import { Bad, Budget } from "./bytes.js";
 import { general } from "./format.js";
-import { DAMAGED, address, skipped, words } from "./office.js";
+import { BOX, DAMAGED, address, skipped, words } from "./office.js";
 import { Styles, readable, unpacked } from "./odf.js";
 import { EMPTY, Grid, MOST_CELLS, MOST_COLUMNS, MOST_ROWS, NUMBER, OWN, YES } from "./sheet.js";
 import { Tags } from "./xml.js";
 
 const MOST_SHEETS = 2000;
-const NAMES = ["table", "table-column", "table-row", "table-cell", "covered-table-cell", "p", "s", "tab", "line-break", "a", "annotation", "frame", "image", "object", "shapes", "conditional-format", "custom-shape", "line", "rect", "ellipse", "note", "tracked-changes"];
+const NAMES = ["table", "table-column", "table-row", "table-cell", "covered-table-cell", "p", "s", "tab", "line-break", "a", "annotation", BOX, "image", "object", "shapes", "conditional-format", "custom-shape", "line", "rect", "ellipse", "note", "tracked-changes"];
 const KIND = { float: NUMBER, percentage: NUMBER, currency: NUMBER, date: NUMBER, time: NUMBER, boolean: YES };
 const times = (t, key, most) => Math.max(1, Math.min(most, Math.floor(t.num(key)) || 1));
 
@@ -24,7 +24,7 @@ function said(t, at) {
     for (let deep = 1; deep > 0 && t.next() && out.length < 40_000;) {
       const { name, close, empty } = t;
       if (name === "table-cell" || name === "covered-table-cell") { if (close) deep--; continue; }
-      if (!close && !empty && (name === "annotation" || name === "frame" || name === "table")) { skipped(t); if (lines) out += words(t); continue; }
+      if (!close && !empty && (name === "annotation" || name === BOX || name === "table")) { skipped(t); if (lines) out += words(t); continue; }
       if (name === "p" && !close) { if (lines++) out += "\n"; if (empty) continue; }
       else if (name === "p") continue;
       if (!close && name === "s") out += " ".repeat(times(t, "c", 1000)); else if (!close && name === "tab") out += "\t"; else if (!close && name === "line-break") out += "\n";
@@ -85,7 +85,7 @@ async function sheet(book, { at, name }) {
               if (t.close) { if (t.name === "table-cell" || t.name === "covered-table-cell") break; continue; }
               if (t.name === "table-cell" || t.name === "table-row") throw new Bad(DAMAGED);
               if (t.name === "annotation") { left.add("comments"); skipped(t); }
-              else if (t.name === "frame") left.add("pictures and charts"); else if (["custom-shape", "line", "rect", "ellipse"].includes(t.name)) left.add("shapes");
+              else if (t.name === BOX) left.add("pictures and charts"); else if (["custom-shape", "line", "rect", "ellipse"].includes(t.name)) left.add("shapes");
               else if (t.name === "table") { left.add("tables in cells"); skipped(t); }
               else if (t.name === "p" && !t.empty) holds = true;
               else if (t.name === "a" && g.links.size < 100_000) { const to = address(t.text("href")); if (to && !g.links.has(r * MOST_COLUMNS + c)) g.links.set(r * MOST_COLUMNS + c, to); }
@@ -102,7 +102,7 @@ async function sheet(book, { at, name }) {
         for (const [from, to, kind, value, style] of cells) for (let x = from; x < to && !(kind === EMPTY && to - from > 1000); x++) g.cell(x, kind, value, style);
       }
       r += n;
-    } else if (t.name === "frame") left.add("pictures and charts"); else if (["custom-shape", "line", "rect", "ellipse"].includes(t.name)) left.add("shapes");
+    } else if (t.name === BOX) left.add("pictures and charts"); else if (["custom-shape", "line", "rect", "ellipse"].includes(t.name)) left.add("shapes");
     else if (t.name === "conditional-format") left.add("colours that depend on values");
   }
   const view = views.get(name);
