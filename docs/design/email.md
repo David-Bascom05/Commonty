@@ -122,7 +122,8 @@ appears. Replies to outside addresses are not built yet; the message says so.
   message, in any order: by its subject, its sender (of sent mail, its recipient)
   or its text. `"a phrase"` stays together, and `from:`, `to:`, `subject:`,
   `label:`, `has:attachment`, `is:unread` and `is:read` mean what they do in other
-  mail programs.
+  mail programs; so do `after:2026-03-09` (that day and later) and `before:` (up
+  to the day before), also with a month or a year alone.
 - The list works from the keyboard; `?` shows the keys. Several messages are
   archived, marked spam or marked read as one change of the list.
 - Archive puts a message out of the inbox and its count, and nowhere else: it

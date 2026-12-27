@@ -43,6 +43,11 @@ function shutPdf() {
 const ARCHIVED = " archived", TRASHED = " trash";
 const OWN = ["filtered", ARCHIVED, TRASHED]; // said by where a message stands
 
+// "after:2026-03" and "before:2026-03-09" in a search, from when the day began
+// here: the app does not know the person's zone
+const dated = (text) => text.replace(/(^|\s)(before|after):(\d{4})(?:[-/.](1[0-2]|0?[1-9])(?:[-/.](3[01]|[12]\d|0?[1-9]))?)?(?=\s|$)/giu,
+  (_, gap, sign, y, m = 1, d = 1) => `${gap}${sign}:${Math.max(new Date(y, m - 1, d) / 1000, 10000)}`);
+
 function filter(text) {
   return {
     unread: view.show === "unread",
@@ -54,7 +59,7 @@ function filter(text) {
     trash: view.folder === "trash",
     to: view.to,
     label: view.label,
-    text: text || null,
+    text: text ? dated(text) : null,
   };
 }
 
