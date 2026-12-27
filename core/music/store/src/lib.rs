@@ -58,6 +58,8 @@ pub const CLOCK_DOUBT: i64 = 86_400;
 pub const CACHE_PHONE: u64 = 2 << 30;
 /// The service's name in a shared namespace, and its family library's thing.
 pub const SERVICE: &str = "music";
+/// Its name in an access record, which has a later kind by its number (accounts.md, The access record)
+pub const KIND: &str = "kind-5";
 
 /// Downloads' cap unless the person sets one: a tenth of the free space.
 pub fn download_cap(free: u64) -> u64 { free / 10 }
@@ -67,7 +69,7 @@ pub fn download_cap(free: u64) -> u64 { free / 10 }
 pub fn family_thing(record: &[u8; 32]) -> String { hex_of(&blake3::derive_key("commonty music family library v1", record)) }
 
 /// The organisation's change that starts Music in its space.
-pub fn open_change() -> serde_json::Value { serde_json::json!({"do": "open", "service": SERVICE}) }
+pub fn open_change() -> serde_json::Value { serde_json::json!({"do": "open", "service": KIND}) }
 
 /// The person's own storage: playlists, marks, history, the queue and
 /// settings go only here.
@@ -284,7 +286,7 @@ pub struct CacheAsk {
     pub in_queue: bool,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Own {
     #[serde(default)]
     playlists: BTreeMap<String, Playlist>,
@@ -309,7 +311,10 @@ struct Own {
     settings: Settings,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+/// A view of the library kept aside (`Music::before`).
+pub struct Before(Local);
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Local {
     tracks: BTreeMap<String, Taken>,
     #[serde(default)]
@@ -549,6 +554,39 @@ impl Music {
     /// record position this device knows, read at `seen`: what its own
     /// writes may do, and how fresh its view is for folding others'.
     pub fn set_standing(&mut self, position: u64, s: Standing, seen: i64) { (self.position, self.standing, self.record_seen) = (position, s, seen); }
+
+    /// The record positions a refresh of a shared library asks after: those of
+    /// what this device holds and of what was read.
+    pub fn positions(&self, f: &Fetched) -> BTreeSet<u64> {
+        #[derive(Deserialize)]
+        struct At { position: u64 }
+        let l = &self.local;
+        let mut all: BTreeSet<u64> = l.tracks.values().flat_map(|t| [t.entry.position, t.ingested]).collect();
+        all.extend(l.lyrics.values().flat_map(|h| [h.signed.position, h.ingested]));
+        all.extend(l.details.values().flat_map(|h| [h.signed.position, h.ingested]));
+        all.extend(l.settings.iter().flat_map(|h| [h.signed.position, h.ingested]));
+        all.extend(f.got.values().filter_map(|b| Some(serde_json::from_slice::<At>(b).ok()?.position)));
+        all.extend(f.settings.iter().filter_map(|b| Some(serde_json::from_slice::<At>(b).ok()?.position)));
+        all.insert(self.position);
+        all
+    }
+
+    /// This device's view of the library as it is now, for a change that may
+    /// not reach a shared library.
+    pub fn before(&self) -> Before { Before(self.local.clone()) }
+
+    /// That change did not reach it: the view as it was, with what it had read
+    /// till then. Anything that came since is read again at the next refresh.
+    pub fn put_back(&mut self, b: Before) -> Result<(), String> {
+        self.local = b.0;
+        self.save()
+    }
+
+    /// Whether something a person emptied is due to be freed (`finish_emptied`).
+    pub fn emptied_due(&self, now: i64) -> bool {
+        self.may_free() && self.local.tracks.values().any(|t| !t.entry.freed && self.is_emptied(&t.entry)
+            && self.local.seen_marks.get(&t.entry.track.id).is_some_and(|at| now.saturating_sub(*at) >= EMPTIED_HOLD))
+    }
 
     /// The last refresh left a shared library's versions untaken: this
     /// device's view of the access record is older than `RECORD_LAG`.

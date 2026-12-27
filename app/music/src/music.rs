@@ -6,9 +6,10 @@
 //! copy. The page never holds a key or a path; it names tracks by their
 //! random ids.
 //!
-//! Built here: the person's own library ("me"), importing files and
-//! folders (tags, covers, lyrics, the small Opus copy), playing it. Not yet
-//! (docs/design/music.md, Built and not yet): a family library, playing
+//! Built here: the person's own library ("me") and a family's
+//! (music_family.rs), importing files and folders (tags, covers, lyrics, the
+//! small Opus copy), playing them. Not yet
+//! (docs/design/music.md, Built and not yet): playing
 //! while locked (the player is stopped and its queue dropped at a lock),
 //! metered detection, downloads and the smart cache from the window, history.
 use commonty_app_core::apps::own_file;
@@ -17,19 +18,20 @@ use commonty_music_core::access::Library as Whose;
 use commonty_music_core::entry::{Track, TrackRef};
 use commonty_music_core::rights::Standing;
 use commonty_music_core::tags::{self, Tags};
+use crate::music_family::space_of;
 use crate::music_servers::Ask as _;
 use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat};
 use commonty_shared_take::picked::{Picked, ReadSeek};
 use commonty_music_store::mine::{FreeSong, FREE};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, OfflineFile, Quality};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// The person's own library's space.
-const ME: &str = "me";
+pub(crate) const ME: &str = "me";
 /// Most files one Import takes, and how deep a folder is walked.
 const MOST_FILES: usize = 20_000;
 const MOST_DEPTH: usize = 8;
@@ -40,8 +42,9 @@ pub(crate) struct Opened {
     pub(crate) lib: Arc<RwLock<Music>>,
     token: String,
 }
-fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
-    static OPEN: OnceLock<Mutex<HashMap<PathBuf, Opened>>> = OnceLock::new();
+// by the device and the space
+fn open() -> &'static Mutex<HashMap<(PathBuf, String), Opened>> {
+    static OPEN: OnceLock<Mutex<HashMap<(PathBuf, String), Opened>>> = OnceLock::new();
     OPEN.get_or_init(Default::default)
 }
 // one library opened at a time
@@ -55,6 +58,8 @@ pub(crate) trait Backend: Send + Sync {
     fn range(&self, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>;
     /// Whether the network is there: asked once a read failed.
     fn up(&self) -> bool { true }
+    /// Another library whose songs are in the queue too, and what reads it.
+    fn other(&self, _space: &str) -> Option<(Arc<RwLock<Music>>, Arc<dyn Backend>)> { None }
 }
 
 struct Bytes {
@@ -117,14 +122,17 @@ impl Items for Maker {
     fn item(&self, r: &TrackRef) -> Result<Item, PlayError> {
         // a podcast episode: from the web by ranges, nothing of the library in it
         if r.space == crate::music_podcast::SPACE { return self.ready.as_ref().and_then(|s| crate::music_podcast::item(r, s, &crate::music_remote::net_of(s.device()))).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
-        let lib = self.lib.read().unwrap_or_else(|e| e.into_inner());
-        if r.space != lib.space() { return Err(PlayError::Unsupported("a track of another library".into())); }
+        let here = self.lib.read().unwrap_or_else(|e| e.into_inner()).space() == r.space;
+        let (lib, backend) = if here { (self.lib.clone(), self.backend.clone()) } else {
+            self.backend.other(&r.space).ok_or_else(|| PlayError::Unsupported("a track of another library".into()))?
+        };
+        let lib = lib.read().unwrap_or_else(|e| e.into_inner());
         let track: Track = lib.track(&r.id).cloned().ok_or_else(|| PlayError::Broken("no such track".into()))?;
         let handle = |q| -> Option<Arc<dyn FileHandle>> {
             match lib.offline_file(&r.id, q) {
                 Some(f) => Some(Arc::new(Kept(Arc::new(f)))),
                 None if self.offline_only => None,
-                None => Some(Arc::new(Handle { backend: self.backend.clone(), track: r.id.clone(), q })),
+                None => Some(Arc::new(Handle { backend: backend.clone(), track: r.id.clone(), q })),
             }
         };
         let original = handle(Quality::Original).ok_or_else(|| PlayError::Unsupported("not kept on this device".into()))?;
@@ -136,13 +144,14 @@ impl Items for Maker {
 struct DeviceBackend {
     app: tauri::AppHandle,
     lib: Arc<RwLock<Music>>,
+    space: String,
 }
 impl Backend for DeviceBackend {
     fn range(&self, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
         use tauri::Manager;
         let device = self.app.state::<Device>();
         device.unlocked_here()?;
-        let got = self.lib.read().unwrap_or_else(|e| e.into_inner()).track_range(&Store(&device), track, q, start, len);
+        let got = self.lib.read().unwrap_or_else(|e| e.into_inner()).track_range(reader(&device, &self.space).as_ref(), track, q, start, len);
         got
     }
     // locked, it is not the network that is missing
@@ -150,6 +159,11 @@ impl Backend for DeviceBackend {
         use tauri::Manager;
         let device = self.app.state::<Device>();
         device.unlocked_here().is_err() || crate::music_remote::up_of(&device)()
+    }
+    fn other(&self, space: &str) -> Option<(Arc<RwLock<Music>>, Arc<dyn Backend>)> {
+        use tauri::Manager;
+        let lib = opened_in(&self.app.state::<Device>(), space).ok()?.lib;
+        Some((lib.clone(), Arc::new(DeviceBackend { app: self.app.clone(), lib, space: space.into() })))
     }
 }
 
@@ -181,9 +195,7 @@ pub(crate) fn the_player() -> Option<Arc<Player>> { player_slot().lock().unwrap_
 /// The queue's songs in the words the phone shows; none when Commonty is locked.
 #[cfg(target_os = "android")]
 pub(crate) fn songs_for_the_phone(s: &commonty_app_device::sitting::Sitting, queue: &[TrackRef]) -> Option<Vec<Value>> {
-    let o = opened(s.device()).ok()?;
-    let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
-    Some(crate::music_phone::songs(&lib, queue, &|id| crate::music_podcast::who(id, s)))
+    Some(crate::music_phone::songs(&|r| words_of(s.device(), r), queue, &|id| crate::music_podcast::who(id, s)))
 }
 
 /// A cover by the name the window has for it.
@@ -280,7 +292,11 @@ fn refused(r: Refused) -> String {
 /// The device locked: nothing plays and no key stays in the player. (Playing
 /// on while locked, within the queue, is not wired in the app yet.)
 pub fn forget(device: &Device) {
-    let lib = open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir).map(|o| o.lib);
+    let lib = {
+        let mut all = open().lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|(dir, space), _| *dir != device.dir || space == ME);
+        all.remove(&(device.dir.clone(), ME.into())).map(|o| o.lib)
+    };
     // what is cast stops with its address, and what a lock must not keep is let go
     crate::music_cast::Cast::lock(&mut casting().lock().unwrap_or_else(|e| e.into_inner()).cast);
     let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -336,7 +352,7 @@ fn restore_queue(device: &Device, sitting: &commonty_app_device::sitting::Sittin
     let Some(q) = crate::music_queue::read(device) else { return };
     let state = {
         let l = lib.read().unwrap_or_else(|e| e.into_inner());
-        crate::music_queue::state(&q, &|t| t.space == l.space() && l.track(&t.id).is_some(), from_start)
+        crate::music_queue::state(&q, &|t| if t.space == l.space() { l.track(&t.id).is_some() } else { words_of(device, t).is_some() }, from_start)
     };
     let Some(state) = state else { return };
     between();
@@ -514,10 +530,10 @@ pub(crate) fn read_playlist(m: &Music, text: &str) -> Result<Value, String> {
 
 /// The songs the person kept (those this library has, in the order given),
 /// saved as a playlist of their own.
-pub(crate) fn save_playlist(m: &mut Music, mine: &Mine, name: &str, ids: &[&str], now: i64) -> Result<Value, String> {
+pub(crate) fn save_playlist(m: &mut Music, mine: &Mine, name: &str, ids: &[&str], shared: &Families, now: i64) -> Result<Value, String> {
     if name.trim().is_empty() { return Err("name the playlist".into()); }
     let mut p = Music::new_playlist(name.trim(), now)?;
-    p.tracks = ids.iter().filter(|id| m.track(id).is_some()).map(|id| TrackRef::new(ME, id)).collect();
+    p.tracks = ids.iter().map(|id| listed(id, shared)).filter(|r| r.space != ME || m.track(&r.id).is_some()).collect();
     let (id, kept) = (p.id.clone(), p.tracks.len());
     m.save_playlist(mine, p)?;
     Ok(json!({ "id": id, "songs": kept }))
@@ -529,9 +545,14 @@ fn free_parts(id: &str) -> Option<(&str, &str, &str)> {
     let mut p = id.splitn(3, '/');
     Some((p.next()?, p.next()?, p.next()?))
 }
-/// A song as a playlist names it: one of the library, or a catalogue's.
-fn listed(id: &str) -> TrackRef {
-    match free_parts(id) { Some((source, record, song)) => TrackRef::new(FREE, &FreeSong::id(source, record, song)), None => TrackRef::new(ME, id) }
+/// Which of the songs pressed are a family's, by their ids: they are random, so an id is one song's.
+type Families = BTreeMap<String, String>;
+/// A song as a playlist names it: one of a library, or a catalogue's.
+fn listed(id: &str, shared: &Families) -> TrackRef {
+    match free_parts(id) {
+        Some((source, record, song)) => TrackRef::new(FREE, &FreeSong::id(source, record, song)),
+        None => TrackRef::new(shared.get(id).map_or(ME, String::as_str), id),
+    }
 }
 fn free_json(f: &FreeSong) -> Value {
     let art = f.cover.then(|| format!("mr/{}/{}", f.source, f.record));
@@ -549,12 +570,12 @@ fn free_songs(ids: &Value, m: &RwLock<Music>, shelf: &crate::catalogue::shelf::S
 
 /// What plays of the songs pressed: those of the library as they are, a catalogue's made ready with
 /// nobody asked. And the record of the one it begins with, if it is of one.
-fn to_play(ids: &[&str], start: usize, m: &RwLock<Music>, shelf: &crate::catalogue::shelf::Shelf, ready: &dyn crate::music_podcast::Ready) -> Result<(Vec<TrackRef>, Option<crate::catalogue::Found>), String> {
+fn to_play(ids: &[&str], start: usize, m: &RwLock<Music>, shared: &Families, shelf: &crate::catalogue::shelf::Shelf, ready: &dyn crate::music_podcast::Ready) -> Result<(Vec<TrackRef>, Option<crate::catalogue::Found>), String> {
     use crate::catalogue::{Found, Kind, Page, Song};
     let mut began = None;
     let agent = crate::music_remote::new_agent(true);
     let refs = ids.iter().enumerate().map(|(i, id)| {
-        let Some((source, record, song)) = free_parts(id) else { return Ok(TrackRef::new(ME, id)) };
+        let Some((source, record, song)) = free_parts(id) else { return Ok(listed(id, shared)) };
         let kept = m.read().unwrap_or_else(|e| e.into_inner()).free().items.get(&FreeSong::id(source, record, song)).cloned();
         // not kept yet: pressed while it was being added
         let (found, song) = match kept {
@@ -570,11 +591,11 @@ fn to_play(ids: &[&str], start: usize, m: &RwLock<Music>, shelf: &crate::catalog
 }
 
 /// What the window does with playlists and their folders. Answers the id of what was made or changed.
-pub(crate) fn change_playlists(m: &mut Music, mine: &Mine, action: &Value, now: i64) -> Result<Value, String> {
+pub(crate) fn change_playlists(m: &mut Music, mine: &Mine, action: &Value, shared: &Families, now: i64) -> Result<Value, String> {
     let word = |k: &str| action[k].as_str().map(str::trim).filter(|s| !s.is_empty());
     let id = word("id");
     let named = || word("name").ok_or("give it a name".to_string());
-    let songs = |m: &Music| -> Vec<TrackRef> { action["tracks"].as_array().into_iter().flatten().filter_map(Value::as_str).map(listed).filter(|r| if r.space == FREE { m.free().items.contains_key(&r.id) } else { m.track(&r.id).is_some() }).collect() };
+    let songs = |m: &Music| -> Vec<TrackRef> { action["tracks"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|id| listed(id, shared)).filter(|r| if r.space == FREE { m.free().items.contains_key(&r.id) } else if r.space != ME { true } else { m.track(&r.id).is_some() }).collect() };
     // a playlist changed: this change is the newest word on it
     let change = |m: &mut Music, mine: &Mine, with: &dyn Fn(&mut commonty_music_store::mine::Playlist)| -> Result<Value, String> {
         let mut p = m.playlist(id.unwrap_or_default()).filter(|p| !p.deleted).cloned().ok_or("that playlist is not there any more")?;
@@ -599,7 +620,7 @@ pub(crate) fn change_playlists(m: &mut Music, mine: &Mine, action: &Value, now: 
         // the song at a place; where another device changed the list meanwhile, the same song
         // nearest to it, and one already taken out there is out
         Some("take") => {
-            let (at, song) = (action["at"].as_u64().ok_or("no place")? as usize, listed(word("song").ok_or("no song")?));
+            let (at, song) = (action["at"].as_u64().ok_or("no place")? as usize, listed(word("song").ok_or("no song")?, shared));
             let tracks = m.playlist(id.unwrap_or_default()).filter(|p| !p.deleted).map(|p| &p.tracks).ok_or("that playlist is not there any more")?;
             match (0..tracks.len()).filter(|i| tracks[*i] == song).min_by_key(|i| i.abs_diff(at)) {
                 Some(at) => change(m, mine, &|p| { p.tracks.remove(at); }),
@@ -633,9 +654,14 @@ pub(crate) fn refresh_library(lib: &RwLock<Music>, b: &dyn Blobs, mine: &Mine, n
 
 /// The library as the window draws it: every song, the albums and artists
 /// they group into, the person's playlists.
-pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
-    let g = lib.grouped();
-    let mut songs: Vec<Value> = lib.tracks().map(song).collect();
+#[cfg(test)]
+pub(crate) fn library_json(lib: &Music, token: &str) -> Value { shown_json(lib, lib, &|_| None, token) }
+
+/// The library `shown`, and the person's own things (`lib`): playlists hold songs of any library, and
+/// `other` gives the words of one that is not in the library shown.
+pub(crate) fn shown_json(shown: &Music, lib: &Music, other: &dyn Fn(&TrackRef) -> Option<Value>, token: &str) -> Value {
+    let g = shown.grouped();
+    let mut songs: Vec<Value> = shown.tracks().map(song).collect();
     songs.sort_by_key(|s| s["title"].as_str().unwrap_or_default().to_lowercase());
     let albums: Vec<Value> = g.albums.values().map(|a| json!({
         "id": a.key.id(), "title": a.title, "artist": a.artist, "year": a.year, "art": a.art, "ms": a.length_ms,
@@ -644,13 +670,16 @@ pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
     let artists: Vec<Value> = g.artists.values().map(|a| json!({ "id": a.key, "name": a.name, "albums": a.albums.len(), "tracks": a.tracks })).collect();
     let free = |t: &TrackRef| (t.space == FREE).then(|| lib.free().items.get(&t.id)).flatten();
     let named: BTreeMap<&str, &FreeSong> = lib.playlists().flat_map(|p| &p.tracks).filter_map(|t| Some((t.id.as_str(), free(t)?))).collect();
+    // the songs of playlists that are in another library than the one shown
+    let far: BTreeMap<&TrackRef, Value> = lib.playlists().flat_map(|p| &p.tracks).filter(|t| t.space != FREE && t.space != shown.space()).collect::<BTreeSet<_>>().into_iter()
+        .filter_map(|t| Some((t, if t.space == lib.space() { song(lib.track(&t.id)?) } else { other(t)? }))).collect();
     let playlists: Vec<Value> = lib.playlists().map(|p| json!({
-        "id": p.id, "name": p.name, "tracks": p.tracks.iter().filter_map(|t| if t.space == lib.space() { Some(t.id.clone()) } else { free(t).map(free_key) }).collect::<Vec<_>>(), "folder": lib.folders().of(&p.id),
+        "id": p.id, "name": p.name, "tracks": p.tracks.iter().filter_map(|t| if t.space == shown.space() || far.contains_key(t) { Some(t.id.clone()) } else { free(t).map(free_key) }).collect::<Vec<_>>(), "folder": lib.folders().of(&p.id),
     })).collect();
     let mut folders: Vec<(&String, &str)> = lib.folders().active().map(|(id, f)| (id, f.name.as_str())).collect();
     folders.sort_by_key(|(id, name)| (name.to_lowercase(), *id));
     let folders: Vec<Value> = folders.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "free": named.into_values().map(free_json).collect::<Vec<_>>(), "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
+    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "free": named.into_values().map(free_json).chain(far.values().cloned()).collect::<Vec<_>>(), "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
 }
 
 /// What is in Trash, the newest there first.
@@ -740,14 +769,18 @@ pub(crate) struct Imported {
 
 /// Add each file to `lib`: tags and cover read, the original streamed in,
 /// the small Opus copy made here when the library wants one.
+#[cfg(test)]
 pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[Picked], now: i64, progress: &dyn Fn(usize)) -> Imported {
+    import_by(lib, files, &|song| import_one(lib, b, song, now), progress)
+}
+fn import_by(lib: &RwLock<Music>, files: &[Picked], one: &dyn Fn(&Picked) -> Result<String, String>, progress: &dyn Fn(usize)) -> Imported {
     let mut out = Imported::default();
     // a big folder writes this device's state every so often, not after each song
     let held = || lib.read().unwrap_or_else(|e| e.into_inner());
     held().hold_saves();
     for (i, song) in files.iter().enumerate() {
         progress(i);
-        match import_one(lib, b, song, now) {
+        match one(song) {
             Ok(id) => out.added.push(id),
             Err(e) => out.failed.push((song.name.clone(), e)),
         }
@@ -758,7 +791,13 @@ pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[Picked],
 
 /// One of them: the id of the song it became
 pub(crate) fn import_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: i64) -> Result<String, String> {
-    let (held, free) = (|| lib.read().unwrap_or_else(|e| e.into_inner()), || lib.write().unwrap_or_else(|e| e.into_inner()));
+    let added = store_one(lib, b, song, now)?;
+    lib.write().unwrap_or_else(|e| e.into_inner()).added(added)
+}
+
+/// Its bytes and its entry stored, not yet in this device's view of the library
+pub(crate) fn store_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: i64) -> Result<commonty_music_store::Added, String> {
+    let held = || lib.read().unwrap_or_else(|e| e.into_inner());
     let source = || song.open_parts().and_then(FileSource::new).map_err(|e| e.to_string());
     let src = source()?;
     let mut read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
@@ -774,13 +813,13 @@ pub(crate) fn import_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now:
     let small_open = small.map(|bytes| move || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(bytes.clone()))) });
     // stored with the library free: the screens and the player go on
     let adder = held().adder(b)?;
-    let added = adder.store(b, &open, &read, Tags::default(), small_open.as_ref().map(|f| f as &dyn Fn() -> std::io::Result<Box<dyn Read>>), now, &|fp| held().holds(fp))?;
-    free().added(added)
+    adder.store(b, &open, &read, Tags::default(), small_open.as_ref().map(|f| f as &dyn Fn() -> std::io::Result<Box<dyn Read>>), now, &|fp| held().holds(fp))
 }
 
 /// Import, behind the screen: the files that could not be looked at are named with those that did not go in
-fn import(device: &Device, files: Vec<Picked>, unread: Vec<(String, String)>) -> Result<Value, String> {
-    let o = opened(device)?;
+fn import(device: &Device, files: Vec<Picked>, unread: Vec<(String, String)>, space: &str) -> Result<Value, String> {
+    let o = opened_in(device, space)?;
+    let space = space.to_string();
     let sitting = device.this_sitting().ok_or("Commonty is locked")?;
     let total = files.len();
     let was_running = sitting.memory(|st: &mut Importing| {
@@ -792,7 +831,8 @@ fn import(device: &Device, files: Vec<Picked>, unread: Vec<(String, String)>) ->
     let began = device.behind("music", move |s| {
         let store = Store(s.device());
         let progress = |i: usize| { s.memory(|st: &mut Importing| st.done = i); };
-        let done = import_files(&o.lib, &store, &files, now() as i64, &progress);
+        let one = |song: &Picked| if space == ME { import_one(&o.lib, &store, song, now() as i64) } else { crate::music_family::add(s.device(), &space, &o.lib, song, now() as i64) };
+        let done = import_by(&o.lib, &files, &one, &progress);
         let failed = unread.into_iter().chain(done.failed).collect();
         s.memory(|st: &mut Importing| *st = Importing { running: false, done: total, total, added: done.added.len(), failed });
     });
@@ -817,21 +857,58 @@ fn fingerprint_key(c: &commonty_storage::client::Client) -> Result<zeroize::Zero
     Ok(zeroize::Zeroizing::new(blake3::derive_key("commonty music fingerprint v1", &gen0.data)))
 }
 
-pub(crate) fn opened(device: &Device) -> Result<Opened, String> {
-    if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
+/// The person's own library.
+pub(crate) fn opened(device: &Device) -> Result<Opened, String> { opened_in(device, ME) }
+
+/// The library of a space, from this device's copy.
+pub(crate) fn opened_in(device: &Device, space: &str) -> Result<Opened, String> {
+    let at = (device.dir.clone(), space.to_string());
+    if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&at) { return Ok(o.clone()); }
+    if space != ME && !commonty_app_core::org::key_ok(space) { return Err("not a space".into()); }
     let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
+    if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&at) { return Ok(o.clone()); }
     let dir = device.dir.join("music");
     let (device_key, fp) = device.with_client(|c| Ok((c.device_key(), fingerprint_key(c)?)))?;
     let key = cache_key(&dir, device_key.as_ref())?;
     // the index and covers sealed under this device's key; downloads and the cache under a second
     let index_key = blake3::derive_key("commonty music index v1", &*key);
-    let lib = Music::open(&dir.join("cache"), index_key, *key, *fp, ME, Whose::Personal(ME.into()), ME)?;
+    let lib = if space == ME { Music::open(&dir.join("cache"), index_key, *key, *fp, ME, Whose::Personal(ME.into()), ME)? } else {
+        // a file has one name for everybody in the family, whoever adds it; what is kept here is under this device's keys
+        let fp = blake3::derive_key("commonty music family fingerprint v1", space.as_bytes());
+        let of = |k: &[u8; 32]| *blake3::keyed_hash(k, space.as_bytes()).as_bytes();
+        let me = hex::encode(device.account_key()?);
+        Music::open(&dir.join("s").join(space), of(&index_key), of(&key), fp, space, Whose::Shared(space.into()), &me)?
+    };
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let o = Opened { lib: Arc::new(RwLock::new(lib)), token };
-    open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
+    open().lock().unwrap_or_else(|e| e.into_inner()).insert(at, o.clone());
     Ok(o)
 }
+
+/// What reads a library's bytes from storage.
+fn reader<'d>(device: &'d Device, space: &'d str) -> Box<dyn Blobs + 'd> {
+    if space == ME { Box::new(Store(device)) } else { Box::new(crate::music_family::Lazy { d: device, space }) }
+}
+
+/// A song of any library as the window draws it, from this device's copy.
+fn words_of(device: &Device, r: &TrackRef) -> Option<Value> {
+    let o = opened_in(device, &r.space).ok()?;
+    let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+    lib.track(&r.id).map(song)
+}
+
+/// Which of these songs are a family's: those not in the person's own library, looked for in the
+/// one shown and in those opened since the unlock.
+fn shared_of(device: &Device, own: &RwLock<Music>, ids: &[&str]) -> Families {
+    let mine = |id: &str| own.read().unwrap_or_else(|e| e.into_inner()).track(id).is_some();
+    let all: Vec<(String, Arc<RwLock<Music>>)> = open().lock().unwrap_or_else(|e| e.into_inner()).iter()
+        .filter(|((dir, space), _)| *dir == device.dir && space != ME).map(|((_, space), o)| (space.clone(), o.lib.clone())).collect();
+    ids.iter().filter(|id| free_parts(id).is_none() && !mine(id)).filter_map(|id| {
+        all.iter().find(|(_, l)| l.read().unwrap_or_else(|e| e.into_inner()).track(id).is_some()).map(|(space, _)| (id.to_string(), space.clone()))
+    }).collect()
+}
+/// The songs an action names.
+fn named(action: &Value) -> Vec<&str> { action["tracks"].as_array().into_iter().flatten().chain([&action["track"], &action["song"]]).filter_map(Value::as_str).collect() }
 
 /// The catalogues as this sitting holds them: a lock lets them go, with their key.
 #[derive(Default)]
@@ -852,7 +929,7 @@ fn shelf(device: &Device, sitting: &commonty_app_device::sitting::Sitting) -> Re
 
 /// The radio or the mix that plays (docs/design/music.md, Radio and the mix): its queue's token and
 /// what is still to come.
-struct Radio { of: commonty_music_play::Alive, pool: Mutex<crate::catalogue::mix::Pool>, down: Mutex<Option<std::time::Instant>> }
+struct Radio { of: commonty_music_play::Alive, lib: Arc<RwLock<Music>>, pool: Mutex<crate::catalogue::mix::Pool>, down: Mutex<Option<std::time::Instant>> }
 #[derive(Default)]
 struct Going(Option<Arc<Radio>>);
 impl commonty_app_device::sitting::OfSitting for Going {
@@ -896,7 +973,7 @@ fn radio_next(n: usize, pool: &mut crate::catalogue::mix::Pool, shelf: &crate::c
     use crate::catalogue::mix::Next;
     let (songs, up) = pool.next(n, &|id| lib.read().unwrap_or_else(|e| e.into_inner()).tracks().any(|t| t.id == id), &|f| if sitting.now() { shelf.streams(&f.source, &f.id) } else { Err("locked".into()) });
     let refs = songs.into_iter().filter_map(|s| match s {
-        Next::Own(id) => Some((TrackRef::new(ME, &id), None)),
+        Next::Own(id) => Some((TrackRef::new(lib.read().unwrap_or_else(|e| e.into_inner()).space(), &id), None)),
         // one that cannot be read is left out
         Next::Far(page, song, stream) => Some((crate::catalogue::ready(&page, &[(song, stream)], None, sitting).ok()?.0.pop()?, Some(page.found))),
     }).collect();
@@ -920,7 +997,7 @@ fn radio_on(device: &Device, radio: Arc<Radio>, shelf: Arc<crate::catalogue::she
             added |= p.add(&radio.of, more) == Ok(true);
             if none || !radio.of.is() { break; }
         }
-        if added {
+        if added && lib.read().unwrap_or_else(|e| e.into_inner()).space() == ME {
             let own = p.snapshot().queue.into_iter().filter(|r| r.space == ME).map(|r| r.id).collect();
             keep_queue(s.device(), lib, own);
         }
@@ -930,28 +1007,29 @@ fn radio_on(device: &Device, radio: Arc<Radio>, shelf: Arc<crate::catalogue::she
 fn word<'a>(action: &'a Value, field: &str) -> Result<&'a str, String> { action[field].as_str().ok_or_else(|| format!("no {field}")) }
 
 /// Every name of the person's own library, for the suggestions.
-fn own_names(m: &Music) -> Vec<crate::catalogue::suggest::Name> {
+fn own_names(m: &Music, own: &Music) -> Vec<crate::catalogue::suggest::Name> {
     use crate::catalogue::suggest::Name;
     let name = |kind, id: &str, text: &str, by: &str, art: &Option<String>, weight| Name { kind, source: String::new(), id: id.into(), text: text.into(), by: by.into(), art: art.as_ref().map(|a| format!("mu/{a}")), weight };
     let mut all: Vec<Name> = m.tracks().map(|t| { let (title, by, _) = text_of(&t.tags()); name("song", &t.id, &title, &by, &t.art, 30) }).collect();
     let g = m.grouped();
     all.extend(g.albums.values().map(|a| name("album", &a.key.id(), &a.title, &a.artist, &a.art, 32)));
     all.extend(g.artists.values().map(|a| name("artist", &a.key, &a.name, "", &None, 34)));
-    all.extend(m.saved().active().into_iter().map(|r| Name { kind: "album", source: r.source.clone(), id: r.id.clone(), text: r.title.clone(), by: r.by.clone(), art: r.cover.then(|| format!("mr/{}/{}", r.source, r.id)), weight: 31 }));
-    all.extend(m.playlists().map(|p| name("playlist", &p.id, &p.name, "", &None, 34)));
+    all.extend(own.saved().active().into_iter().map(|r| Name { kind: "album", source: r.source.clone(), id: r.id.clone(), text: r.title.clone(), by: r.by.clone(), art: r.cover.then(|| format!("mr/{}/{}", r.source, r.id)), weight: 31 }));
+    all.extend(own.playlists().map(|p| name("playlist", &p.id, &p.name, "", &None, 34)));
     all
 }
-/// A number that changes when a name in the library does.
-fn names_stamp(m: &Music) -> u64 {
+/// A number that changes when a name in the library does, or another library is shown.
+fn names_stamp(m: &Music, own: &Music) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    m.space().hash(&mut h);
     for t in m.tracks() {
         t.id.hash(&mut h);
         for g in [&t.edited, &t.read] { (&g.title, &g.artists, &g.album, &g.album_artists).hash(&mut h); }
         t.art.hash(&mut h);
     }
-    for p in m.playlists() { (&p.id, &p.name).hash(&mut h); }
-    for r in m.saved().active() { (&r.source, &r.id).hash(&mut h); }
+    for p in own.playlists() { (&p.id, &p.name).hash(&mut h); }
+    for r in own.saved().active() { (&r.source, &r.id).hash(&mut h); }
     h.finish()
 }
 
@@ -963,9 +1041,9 @@ pub trait MusicExt {
     fn music_unlocked(&self) -> Result<(), String>;
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
     fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
-    fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String>;
+    fn music_import_picked(&self, picked: Vec<PathBuf>, action: &Value) -> Result<Value, String>;
     #[cfg(target_os = "android")]
-    fn music_import_files(&self, picked: Vec<Picked>) -> Result<Value, String>;
+    fn music_import_files(&self, picked: Vec<Picked>, action: &Value) -> Result<Value, String>;
     fn music_import_state(&self) -> Value;
     fn music_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String>;
     fn music_folders_look(&self);
@@ -1050,6 +1128,34 @@ impl MusicExt for Device {
         let pressed = std::time::Instant::now();
         self.unlocked_here()?;
         let o = opened(self)?;
+        // the library shown: the person's own, or a family's
+        let space = space_of(action)?;
+        let l = opened_in(self, &space)?;
+        let shared = shared_of(self, &o.lib, &named(action));
+        // the library a song is in, whichever is shown
+        let of = |id: &str| shared.get(id).map_or_else(|| Ok(o.clone()), |s| opened_in(self, s));
+        // a change of the library a song is in
+        let change = |id: &str, f: &dyn Fn(&mut Music, &dyn Blobs) -> Result<(), String>| -> Result<Value, String> {
+            let lib = of(id)?.lib;
+            match shared.get(id) {
+                Some(s) => crate::music_family::change(self, s, &lib, |m, b| f(m, b))?,
+                None => f(&mut lib.write().unwrap_or_else(|e| e.into_inner()), &Store(self))?,
+            }
+            Ok(json!({ "ok": true }))
+        };
+        // the library shown, and what may be done in it, from this device's copy
+        let shown = |rights: Value| -> Value {
+            let own = o.lib.read().unwrap_or_else(|e| e.into_inner()).playlists().flat_map(|p| p.tracks.clone()).collect::<BTreeSet<_>>();
+            let far: BTreeMap<TrackRef, Value> = own.into_iter().filter(|t| t.space != ME && t.space != FREE && t.space != space).filter_map(|t| Some((t.clone(), words_of(self, &t)?))).collect();
+            let other = |t: &TrackRef| far.get(t).cloned();
+            let mut v = if space == ME {
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                shown_json(&m, &m, &other, &o.token)
+            } else { shown_json(&l.lib.read().unwrap_or_else(|e| e.into_inner()), &o.lib.read().unwrap_or_else(|e| e.into_inner()), &other, &l.token) };
+            v["space"] = rights;
+            v["import"] = self.music_import_state();
+            v
+        };
         let sitting = self.this_sitting().ok_or("Commonty is locked")?;
         // unlocked again: the player takes every control, the open library the proof
         if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -1057,7 +1163,7 @@ impl MusicExt for Device {
         }
         // a Subsonic server the person turned on runs, and reads the open library
         crate::music_server::resume(self, app, &o);
-        let backend = || -> Arc<dyn Backend> { Arc::new(DeviceBackend { app: app.clone(), lib: o.lib.clone() }) };
+        let backend = || -> Arc<dyn Backend> { Arc::new(DeviceBackend { app: app.clone(), lib: o.lib.clone(), space: ME.into() }) };
         // the kept queue, once a sitting, into a player with none of its own
         restore_queue(self, &sitting, &o.lib, backend(), &|| player(self), &|| {});
         // a record still opening does not take over from what is pressed after it
@@ -1075,12 +1181,22 @@ impl MusicExt for Device {
             Some("open") => {
                 // the sound output is opened now, behind the page, so the first press does not wait for it
                 self.behind("music", |s| { let _ = player(s.device()); });
-                let mut v = library_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token);
-                v["import"] = self.music_import_state();
+                let mut v = shown(crate::music_family::rights_held(self, &space));
                 v["player"] = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p, Some(&sitting)));
                 Ok(v)
             }
             // behind the first screen: what other devices added
+            Some("refresh") if space != ME => {
+                let rights = crate::music_family::rights(self, &space)?;
+                // one nobody has added to yet has nothing to read
+                if rights["ready"] == true && rights["read"] == true { crate::music_family::refresh(self, &space, &l.lib)?; }
+                Ok(json!({ "ok": true }))
+            }
+            // a family's library made ready, by someone who may add to it
+            Some("setUp") => {
+                crate::music_family::start(self, &space)?;
+                Ok(shown(crate::music_family::rights(self, &space)?))
+            }
             Some("refresh") => {
                 let store = Store(self);
                 let mine = Mine(&store);
@@ -1106,7 +1222,7 @@ impl MusicExt for Device {
                     if let Some(r) = sitting.memory(|r: &mut Going| r.0.clone()).flatten().filter(|r| r.of.is()) {
                         let snap = p.snapshot();
                         let rests = r.down.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < RADIO_REST);
-                        if snap.playing && !rests && snap.at + RADIO_LEFT >= snap.order.len() { radio_on(self, r, shelf(self, &sitting)?, o.lib.clone(), backend(), p.clone()); }
+                        if snap.playing && !rests && snap.at + RADIO_LEFT >= snap.order.len() { { let lib = r.lib.clone(); radio_on(self, r, shelf(self, &sitting)?, lib, backend(), p.clone()); } }
                     }
                 }
                 Ok(player.map_or(Value::Null, |p| status_json(&p, Some(&sitting))))
@@ -1116,7 +1232,7 @@ impl MusicExt for Device {
                 let start = action["start"].as_u64().unwrap_or(0) as usize;
                 let shelf = shelf(self, &sitting)?;
                 let press = shelf.press();
-                let (refs, record) = to_play(&ids, start, &o.lib, &shelf, &sitting)?;
+                let (refs, record) = to_play(&ids, start, &o.lib, &shared, &shelf, &sitting)?;
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player(self)?;
                 if !shelf.still_pressed(press) { return Err("something else was chosen since".into()); }
@@ -1125,7 +1241,7 @@ impl MusicExt for Device {
                 keep_queue(self, o.lib.clone(), refs.into_iter().filter(|r| r.space == ME).map(|r| r.id).collect());
                 if let Some(f) = &record { let _ = shelf.has_played(f); }
                 // for the mix; one that cannot be written does not stop the song
-                if let Some(id) = ids.get(start).filter(|id| free_parts(id).is_none() && !o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().history_paused) { let _ = shelf.own_played(id); }
+                if let Some(id) = ids.get(start).filter(|id| free_parts(id).is_none() && !shared.contains_key(**id) && !o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().history_paused) { let _ = shelf.own_played(id); }
                 Ok(status_json(&p, Some(&sitting)))
             }
             // songs into the queue, after the one that plays (`next`) or after the last: `tracks`, or the
@@ -1137,7 +1253,7 @@ impl MusicExt for Device {
                     crate::catalogue::ready(&page, &songs, None, &sitting)?.0
                 } else {
                     let ids: Vec<&str> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(Value::as_str).collect();
-                    to_play(&ids, 0, &o.lib, &shelf, &sitting)?.0
+                    to_play(&ids, 0, &o.lib, &shared, &shelf, &sitting)?.0
                 };
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player(self)?;
@@ -1179,24 +1295,22 @@ impl MusicExt for Device {
                 Ok(status_json(&p, Some(&sitting)))
             }
             Some("remove") => {
-                let store = Store(self);
                 let id = action["track"].as_str().ok_or("no track")?;
-                o.lib.write().unwrap_or_else(|e| e.into_inner()).remove(&store, id, now() as i64)?;
-                Ok(json!({ "ok": true }))
+                change(id, &|m, b| m.remove(b, id, now() as i64))
             }
             Some("restore") => {
-                let store = Store(self);
-                o.lib.write().unwrap_or_else(|e| e.into_inner()).restore(&store, action["track"].as_str().ok_or("no track")?)?;
-                Ok(json!({ "ok": true }))
+                let id = action["track"].as_str().ok_or("no track")?;
+                change(id, &|m, b| m.restore(b, id))
             }
             // what the person saw in Trash and said yes to, and nothing that came there since
             Some("emptyTrash") => {
                 let store = Store(self);
                 let ids: Vec<String> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(|t| t.as_str().map(String::from)).collect();
-                let gone = o.lib.write().unwrap_or_else(|e| e.into_inner()).empty_trash(&store, &ids, now() as i64)?;
+                let gone = if space == ME { o.lib.write().unwrap_or_else(|e| e.into_inner()).empty_trash(&store, &ids, now() as i64)? }
+                    else { crate::music_family::change(self, &space, &l.lib, |m, b| m.empty_trash(b, &ids, now() as i64))? };
                 Ok(json!({ "gone": gone }))
             }
-            Some("trash") => Ok(trash_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()))),
+            Some("trash") => Ok(trash_json(&l.lib.read().unwrap_or_else(|e| e.into_inner()))),
             // the library's own settings (the small copies Import makes) and what it holds
             Some("prefs") => {
                 if let Some(on) = action["smallCopies"].as_bool() {
@@ -1223,25 +1337,26 @@ impl MusicExt for Device {
             }
             Some("lyrics") => {
                 let id = action["track"].as_str().ok_or("no track")?;
-                let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                let of = of(id)?;
+                let lib = of.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(lib.lyrics(id).map_or(json!({ "plain": null, "synced": [] }), |l| json!({ "plain": l.plain, "synced": l.synced })))
             }
             // lyrics and covers from outside, when the person has look-ups on
             Some("lookup") => Ok(crate::music_lookup::start(self, o.lib.clone(), action["retry"].as_bool().unwrap_or(false))),
             Some("lookupState") => Ok(crate::music_lookup::state(self)),
             // a playlist from a file or pasted text: each line matched to a song of this library, for the person to look over
-            Some("playlistRead") => read_playlist(&o.lib.read().unwrap_or_else(|e| e.into_inner()), action["text"].as_str().ok_or("no text")?),
+            Some("playlistRead") => read_playlist(&l.lib.read().unwrap_or_else(|e| e.into_inner()), action["text"].as_str().ok_or("no text")?),
             // the ones the person kept, as a playlist of their own
             Some("playlistSave") => {
                 let store = Store(self);
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(Value::as_str).collect();
-                save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, now() as i64)
+                save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, &shared, now() as i64)
             }
             Some("playlist") => {
                 let store = Store(self);
                 let free = free_songs(&action["tracks"], &o.lib, &*shelf(self, &sitting)?, now() as i64)?;
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).keep_free(&Mine(&store), free)?;
-                change_playlists(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action, now() as i64)
+                change_playlists(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action, &shared, now() as i64)
             }
             // podcasts: followed in the person's own storage, listed and played from the web
             // speakers on this network: asked for by the person opening the picker, never in the background
@@ -1369,7 +1484,7 @@ impl MusicExt for Device {
             // the names in the queue that are not the library's, by their ids there
             Some("queued") => {
                 let queue = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.snapshot().queue).unwrap_or_default();
-                Ok(queue.iter().filter(|t| t.space == crate::music_podcast::SPACE).filter_map(|t| Some((t.id.clone(), crate::music_podcast::look(&*crate::music_podcast::who(&t.id, &sitting)?)))).collect::<serde_json::Map<_, _>>().into())
+                Ok(queue.iter().filter(|t| t.space != space).filter_map(|t| Some((t.id.clone(), if t.space == crate::music_podcast::SPACE { crate::music_podcast::look(&*crate::music_podcast::who(&t.id, &sitting)?) } else { words_of(self, t)? }))).collect::<serde_json::Map<_, _>>().into())
             }
             // the catalogues (catalogue/, docs/design/music.md): Home, search, suggestions and albums
             // from what is kept here, a source asked behind them
@@ -1404,8 +1519,11 @@ impl MusicExt for Device {
             Some("catalogueSearch") => shelf(self, &sitting)?.search(word(action, "source")?, word(action, "words")?, action["turn"].as_u64().ok_or("no turn")?, action["kept"] == true,
                 &|| std::thread::sleep(crate::catalogue::shelf::PAUSE)),
             Some("catalogueSuggest") => {
-                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-                Ok(shelf(self, &sitting)?.suggest(word(action, "words")?, names_stamp(&m), || own_names(&m)))
+                let shelf = shelf(self, &sitting)?;
+                let own = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                let other = (space != ME).then(|| l.lib.read().unwrap_or_else(|e| e.into_inner()));
+                let m = other.as_ref().unwrap_or(&own);
+                Ok(shelf.suggest(word(action, "words")?, names_stamp(m, &own), || own_names(m, &own)))
             }
             Some("catalogueRecent") => {
                 let shelf = shelf(self, &sitting)?;
@@ -1472,6 +1590,8 @@ impl MusicExt for Device {
                 let shelf = shelf(self, &sitting)?;
                 let press = shelf.press();
                 let mut dice = Dice(u64::from_le_bytes(commonty_storage::crypto::random_bytes::<8>().map_err(|e| e.to_string())?));
+                // a family's song goes on into others of its library
+                let from_lib = action["track"].as_str().map_or_else(|| Ok(o.clone()), &of)?.lib;
                 let maker = || Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) };
                 let own_near = |id: &str, dice: &mut Dice| near(id, o.lib.read().unwrap_or_else(|e| e.into_inner()).tracks(), dice);
                 let own = |ids: Vec<String>| ids.into_iter().map(Pick::Own).collect::<Vec<_>>();
@@ -1479,7 +1599,7 @@ impl MusicExt for Device {
                 // the song that sounds first, at once; what follows it is worked out behind
                 enum From { Own(String), Far(crate::catalogue::Found, String), Mix }
                 let (first, from, mut pool) = if let Some(id) = action["track"].as_str() {
-                    (TrackRef::new(ME, id), From::Own(id.into()), None)
+                    (listed(id, &shared), From::Own(id.into()), None)
                 } else if action["id"].is_string() {
                     let (page, mut songs) = shelf.streams_when_back(word(action, "source")?, word(action, "id")?, &*crate::music_remote::up_of(self), &|| sitting.now() && shelf.still_pressed(press))?;
                     let at = match action["song"].as_str() { Some(id) => songs.iter().position(|(s, _)| s.id == id).ok_or("that song is not there any more")?, None => 0 };
@@ -1505,11 +1625,11 @@ impl MusicExt for Device {
                 let of = p.alive();
                 // what was pressed counts as played; one that cannot be written stops nothing
                 match &from {
-                    From::Own(id) if !o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().history_paused => { let _ = shelf.own_played(id); }
+                    From::Own(id) if !shared.contains_key(id) && !o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().history_paused => { let _ = shelf.own_played(id); }
                     From::Far(f, _) => { let _ = shelf.has_played(f); }
                     _ => {}
                 }
-                let (lib, back, player) = (o.lib.clone(), backend(), p.clone());
+                let (lib, back, player) = (from_lib, backend(), p.clone());
                 self.behind("music", move |s| {
                     let pool = pool.take().unwrap_or_else(|| {
                         let all = |lib: &RwLock<Music>| lib.read().unwrap_or_else(|e| e.into_inner()).tracks().map(|t| t.id.clone()).collect::<Vec<_>>();
@@ -1529,7 +1649,7 @@ impl MusicExt for Device {
                             From::Mix => Pool::new(Vec::new(), None, next),
                         }
                     });
-                    let radio = Arc::new(Radio { of, pool: Mutex::new(pool), down: Mutex::new(None) });
+                    let radio = Arc::new(Radio { of, lib: lib.clone(), pool: Mutex::new(pool), down: Mutex::new(None) });
                     if !radio.of.is() { return; } // something else plays by now
                     s.memory(|r: &mut Going| r.0 = Some(radio.clone()));
                     radio_on(s.device(), radio, shelf, lib, back, player);
@@ -1610,16 +1730,17 @@ impl MusicExt for Device {
 
     /// The person picked files or folders in the system's dialog: Import
     /// runs on a thread of its own and `importState` says how far it is.
-    fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String> {
+    /// `action` says which library they go into: the one shown when the dialog was asked for.
+    fn music_import_picked(&self, picked: Vec<PathBuf>, action: &Value) -> Result<Value, String> {
         self.unlocked_here()?;
         let (files, unread) = walk_audio(&picked);
-        import(self, files.into_iter().map(Picked::at).collect(), unread)
+        import(self, files.into_iter().map(Picked::at).collect(), unread, &space_of(action)?)
     }
 
     #[cfg(target_os = "android")]
-    fn music_import_files(&self, picked: Vec<Picked>) -> Result<Value, String> {
+    fn music_import_files(&self, picked: Vec<Picked>, action: &Value) -> Result<Value, String> {
         self.unlocked_here()?;
-        import(self, picked.into_iter().filter(|d| is_audio(Path::new(&d.name))).take(MOST_FILES).collect(), Vec::new())
+        import(self, picked.into_iter().filter(|d| is_audio(Path::new(&d.name))).take(MOST_FILES).collect(), Vec::new(), &space_of(action)?)
     }
 
     fn music_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String> {
@@ -1642,7 +1763,9 @@ impl MusicExt for Device {
         self.unlocked_here()?;
         let mut parts = path.trim_start_matches('/').splitn(3, '/');
         let token = parts.next().unwrap_or_default();
-        let o = open().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).filter(|o| o.token == token).cloned().ok_or("not open")?;
+        let mut all = open().lock().unwrap_or_else(|e| e.into_inner()).iter()
+            .filter(|((dir, _), _)| *dir == self.dir).map(|((_, space), o)| (space.clone(), o.clone())).collect::<Vec<_>>();
+        if !all.iter().any(|(_, o)| o.token == token) { return Err("not open".into()); }
         let kind = parts.next();
         let name = parts.next().unwrap_or_default();
         if kind == Some("mr") {
@@ -1651,9 +1774,12 @@ impl MusicExt for Device {
         }
         if kind != Some("mu") { return Err("no such picture".into()); }
         if let Some(a) = self.this_sitting().and_then(|s| crate::music_podcast::Ready::picture(&s, name)) { return Ok(a.to_vec()); }
-        let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(a) = lib.art_local(name) { return Ok(a.to_vec()); }
-        Ok(lib.art(&Store(self), name)?.to_vec())
+        // the queue and the playlists show songs of other libraries too: whichever has it here, then the one shown
+        for (_, o) in &all { if let Some(a) = o.lib.read().unwrap_or_else(|e| e.into_inner()).art_local(name) { return Ok(a.to_vec()); } }
+        all.sort_by_key(|(_, o)| (!o.lib.read().unwrap_or_else(|e| e.into_inner()).tracks().any(|t| t.art.as_deref() == Some(name)), o.token != token));
+        let (space, o) = all.first().ok_or("not open")?;
+        let a = o.lib.read().unwrap_or_else(|e| e.into_inner()).art(reader(self, space).as_ref(), name)?;
+        Ok(a.to_vec())
     }
 }
 
@@ -1761,7 +1887,7 @@ pub(crate) mod tests {
         // no names on them: nothing is near, and the pool is the rest of the music
         assert!(near(&first, lib.read().unwrap().tracks(), &mut Dice(1)).0.is_empty());
         let pool = Pool::new(done.added.iter().cloned().map(Pick::Own).collect(), Some((&Pick::Own(first.clone()), "")), Dice(2));
-        let radio = Arc::new(Radio { of: p.alive(), pool: Mutex::new(pool), down: Mutex::new(None) });
+        let radio = Arc::new(Radio { of: p.alive(), lib: lib.clone(), pool: Mutex::new(pool), down: Mutex::new(None) });
         let more = || radio_on(&d, radio.clone(), shelf(&d, &sitting).unwrap(), lib.clone(), backend.clone(), p.clone());
         let until = |n: usize| { let t = std::time::Instant::now(); while p.snapshot().queue.len() < n { assert!(t.elapsed().as_secs() < 20, "{} songs", p.snapshot().queue.len()); std::thread::sleep(std::time::Duration::from_millis(5)); } };
         more();
@@ -1878,7 +2004,7 @@ pub(crate) mod tests {
         let record = format!("/{}/mr/archive/an-item", first.token);
         for bad in ["mr/archive", "mr/nobody/x", "mr/archive/../x", "mr/archive/a/b", "mc/archive/a"] { assert!(d.music_art(&format!("/{}/{bad}", first.token)).is_err(), "{bad}"); }
         d.lock(commonty_app_core::lock::Why::Asked);
-        assert!(!open().lock().unwrap().contains_key(&d.dir), "the lock let the library go");
+        assert!(!open().lock().unwrap().contains_key(&(d.dir.clone(), ME.into())), "the lock let the library go");
         assert!(d.music_art(&cover).is_err() && d.unlocked_here().is_err(), "nothing of it is answered while locked");
         assert!(d.music_art(&record).is_err());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
@@ -1888,7 +2014,7 @@ pub(crate) mod tests {
         assert!(!Arc::ptr_eq(&again.lib, &first.lib), "a fresh library");
         // no longer a member: nothing of it stays open
         revoked();
-        assert!(!open().lock().unwrap().contains_key(&d.dir));
+        assert!(!open().lock().unwrap().contains_key(&(d.dir.clone(), ME.into())));
     }
 
     // a person who had folders of these names before the app keeps them as they were
@@ -1939,7 +2065,7 @@ pub(crate) mod tests {
         assert_eq!(v["songs"].as_array().unwrap().len(), 1);
         // no tags: what its name says, wherever the song is shown or looked for
         assert_eq!((v["songs"][0]["title"].as_str(), v["songs"][0]["artist"].as_str()), (Some("Harbour Lights"), Some("The Low Tide Choir")));
-        assert!(own_names(&lib.read().unwrap()).iter().any(|n| n.text == "Harbour Lights"), "suggested by it");
+        assert!(own_names(&lib.read().unwrap(), &lib.read().unwrap()).iter().any(|n| n.text == "Harbour Lights"), "suggested by it");
         // the player reads it by range through the same path the app uses
         let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem: mem.clone() });
         let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
@@ -2042,7 +2168,9 @@ pub(crate) mod tests {
             while !m.download_part(&*mem, &o, i).unwrap() { i += 1; }
         }
         // the queue's songs only; one of nobody's library is left out
-        let shown = songs(&lib.read().unwrap(), &[refs[0].clone(), TrackRef::new("someone", "x"), refs[1].clone()], &|_| None);
+        let m = lib.read().unwrap();
+        let words = |r: &TrackRef| m.track(&r.id).filter(|_| r.space == m.space()).map(song);
+        let shown = songs(&words, &[refs[0].clone(), TrackRef::new("someone", "x"), refs[1].clone()], &|_| None);
         assert_eq!(shown.iter().map(|s| (s["title"].as_str().unwrap(), s["artist"].as_str().unwrap())).collect::<Vec<_>>(), [("Harbour Lights", "The Low Tide Choir"), ("Rope", "")]);
         // nothing plays: nothing to show, and a press does nothing
         assert_eq!(now(None), json!({}));
@@ -2396,16 +2524,16 @@ pub(crate) mod tests {
         assert_eq!(lines[2]["match"]["id"], a.as_str());
         // saving keeps what the person chose, drops an id the library does not have, and needs a name
         let mine = Mine(&mem);
-        let saved = save_playlist(&mut lib, &mine, " Sunday ", &[a.as_str(), "nope"], 200).unwrap();
+        let saved = save_playlist(&mut lib, &mine, " Sunday ", &[a.as_str(), "nope"], &Families::new(), 200).unwrap();
         assert_eq!(saved["songs"], 1);
         let p = lib.playlists().next().unwrap().clone();
         assert_eq!((p.name.as_str(), p.tracks.len()), ("Sunday", 1));
-        assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], 200).is_err());
+        assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], &Families::new(), 200).is_err());
         assert!(read_playlist(&lib, "").is_err());
 
         // what `+` and a playlist's own page do, each the newest word even within one second
         let id = p.id.clone();
-        let mut does = |v: Value| change_playlists(&mut lib, &mine, &v, 200);
+        let mut does = |v: Value| change_playlists(&mut lib, &mine, &v, &Families::new(), 200);
         does(json!({ "op": "add", "id": id, "tracks": [b, a, "nope"] })).unwrap();
         does(json!({ "op": "rename", "id": id, "name": " Monday " })).unwrap();
         let quiet = does(json!({ "op": "newFolder", "name": "Quiet" })).unwrap()["id"].clone();
@@ -2423,12 +2551,12 @@ pub(crate) mod tests {
         assert!(lists.contains(&("Monday".into(), 2, quiet.clone())) && lists.contains(&("Empty".into(), 0, quiet.clone())) && lists.contains(&("Outside".into(), 0, Value::Null)), "{lists:?}");
         assert_eq!(folders, 1);
         // a folder removed leaves its playlists; a playlist removed takes no more songs
-        change_playlists(&mut lib, &mine, &json!({ "op": "removeFolder", "id": quiet }), 200).unwrap();
+        change_playlists(&mut lib, &mine, &json!({ "op": "removeFolder", "id": quiet }), &Families::new(), 200).unwrap();
         let (lists, folders) = look(&lib);
         assert!(folders == 0 && lists.contains(&("Monday".into(), 2, Value::Null)), "{lists:?}");
-        change_playlists(&mut lib, &mine, &json!({ "op": "remove", "id": id }), 200).unwrap();
+        change_playlists(&mut lib, &mine, &json!({ "op": "remove", "id": id }), &Families::new(), 200).unwrap();
         assert!(look(&lib).0.iter().all(|p| p.0 != "Monday"));
-        assert!(change_playlists(&mut lib, &mine, &json!({ "op": "add", "id": id, "tracks": [a] }), 200).is_err());
+        assert!(change_playlists(&mut lib, &mine, &json!({ "op": "add", "id": id, "tracks": [a] }), &Families::new(), 200).is_err());
         assert!(lib.track(&b).is_some(), "its songs stay in the library");
     }
 
@@ -2455,32 +2583,32 @@ pub(crate) mod tests {
         let free = free_songs(&all, &lib, &shelf, 5).unwrap();
         let mut m = lib.write().unwrap();
         m.keep_free(&mine, free).unwrap();
-        let id = change_playlists(&mut m, &mine, &json!({ "op": "new", "name": "Evening", "tracks": all }), 10).unwrap()["id"].clone();
+        let id = change_playlists(&mut m, &mine, &json!({ "op": "new", "name": "Evening", "tracks": all }), &Families::new(), 10).unwrap()["id"].clone();
         let drawn = library_json(&m, "t");
         assert_eq!(drawn["playlists"][0]["tracks"], all, "each at its place, one twice");
         assert_eq!(drawn["free"].as_array().unwrap().len(), 2);
         let one = drawn["free"].as_array().unwrap().iter().find(|f| f["id"] == *songs[0]).unwrap();
         assert_eq!((one["album"].as_str(), one["artist"].as_str(), one["record"]["id"].as_str()), (Some("Barton Hall"), Some("The Low Tide Choir"), Some("gd77")));
         // the second of the two alike is the one taken out
-        change_playlists(&mut m, &mine, &json!({ "op": "take", "id": id, "at": 3, "song": songs[0] }), 20).unwrap();
+        change_playlists(&mut m, &mine, &json!({ "op": "take", "id": id, "at": 3, "song": songs[0] }), &Families::new(), 20).unwrap();
         assert_eq!(library_json(&m, "t")["playlists"][0]["tracks"], json!([songs[0], own, songs[1]]));
         // one that is nowhere is not put in
-        change_playlists(&mut m, &mine, &json!({ "op": "add", "id": id, "tracks": ["archive/none/x.mp3"] }), 30).unwrap();
+        change_playlists(&mut m, &mine, &json!({ "op": "add", "id": id, "tracks": ["archive/none/x.mp3"] }), &Families::new(), 30).unwrap();
         assert_eq!(m.playlist(id.as_str().unwrap()).unwrap().tracks.len(), 3);
         drop(m);
         let kept = crate::music_podcast::tests::Kept::default();
         let ids = [songs[0].as_str(), &own, &songs[1]];
-        let (refs, began) = to_play(&ids, 0, &lib, &shelf, &kept).unwrap();
+        let (refs, began) = to_play(&ids, 0, &lib, &Families::new(), &shelf, &kept).unwrap();
         assert_eq!(refs.iter().map(|r| r.space.as_str()).collect::<Vec<_>>(), ["podcast", ME, "podcast"]);
         assert_eq!(began.unwrap().title, "Barton Hall");
         let look = crate::music_podcast::look(&kept.get(&refs[0].id).unwrap().0);
         assert_eq!(format!("archive/gd77/{}", look["record"]["song"].as_str().unwrap()), songs[0], "the row that plays is the one lit");
-        assert!(to_play(&ids, 1, &lib, &shelf, &kept).unwrap().1.is_none());
+        assert!(to_play(&ids, 1, &lib, &Families::new(), &shelf, &kept).unwrap().1.is_none());
         assert_eq!(table.asked().len(), asked, "nobody was asked for any of it");
         // a long list is made ready at once
         let long: Vec<&str> = (0..1000).map(|i| songs[i % 2].as_str()).collect();
         let t = std::time::Instant::now();
-        to_play(&long, 0, &lib, &shelf, &crate::music_podcast::tests::Kept::default()).unwrap();
+        to_play(&long, 0, &lib, &Families::new(), &shelf, &crate::music_podcast::tests::Kept::default()).unwrap();
         assert!(t.elapsed().as_millis() < 1000, "{} ms", t.elapsed().as_millis());
     }
 

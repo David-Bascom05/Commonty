@@ -205,7 +205,24 @@ fn status() -> Value {
     }
 }
 
+// a family's library, before and after it is started
+static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn family() -> Value {
+    let on = STARTED.load(Ordering::SeqCst);
+    let songs = if on { vec![json!({ "id": "f1", "title": "Kitchen Waltz", "artist": "Aunt Ida", "album": "Home tapes", "ms": 180_000, "art": null, "lyrics": false, "added": 90 })] } else { vec![] };
+    json!({ "token": "walk", "songs": songs, "free": [], "albums": [], "artists": [], "playlists": [], "folders": [], "saved": [], "loose": [], "trash": 0,
+        "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] }, "player": status(),
+        "space": { "shared": true, "ready": on, "read": true, "write": on, "empties": on, "canSetUp": !on } })
+}
+
 pub fn music(action: &Value) -> Result<Value, String> {
+    if action["space"].is_string() {
+        match action["do"].as_str() {
+            Some("setUp") => { STARTED.store(true, Ordering::SeqCst); return Ok(family()); }
+            Some("open") => return Ok(family()),
+            _ => {}
+        }
+    }
     if ["play", "cataloguePlay", "radio", "archivePlay", "serverPlay", "podcastPlay"].contains(&action["do"].as_str().unwrap_or("")) { *FROM.lock().unwrap_or_else(|e| e.into_inner()) = action["from"].clone(); }
     match action["do"].as_str().unwrap_or("") {
         "open" => Ok(library()),

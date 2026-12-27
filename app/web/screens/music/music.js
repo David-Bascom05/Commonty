@@ -11,6 +11,7 @@ import { carry } from "../../monty/corner.js";
 import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import { invoke, go, fail, toast } from "../../app.js";
+import { currentSpace } from "../../space.js";
 import { suggestions } from "./search.js";
 import { playlists } from "./playlists.js";
 import { hub } from "./hub.js";
@@ -19,8 +20,11 @@ import { confirmPopup } from "../../kit/popup.js";
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
 })();
+// the library of the space the header shows: the person's own, or their family's
+const spaceId = () => currentSpace()?.id ?? null;
+const may = () => lib?.space?.write !== false;
 const ask = (action) => {
-  const r = invoke("music", { action });
+  const r = invoke("music", { action: { space: spaceId(), ...action } });
   // how many answers had come when the first screen was drawn (the walk: only the library's own)
   r.then(() => { window.__music.answered++; }, () => {}); // timed only: the caller has the error
   return r;
@@ -28,6 +32,7 @@ const ask = (action) => {
 
 // the last answer, drawn at once on the next visit; the session's token
 let lib = null;
+let libSpace = null;
 let base = null;
 export function forgetSession() {
   itemFiles = null; warmed.clear(); nextAsked = ""; haveCovers.clear(); waitingCovers.clear(); fetching.clear(); fetchingCovers = 0; barShape = ""; barBits = null; around.forget(); open = false; starting = 0;
@@ -40,7 +45,7 @@ const art = (name) => (name && base ? `${base}${name.includes("/") ? name : `mu/
 // what timing the walk reads
 window.__music = { first: -1, play: -1, answered: 0, before: -1 };
 
-const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], free: [], folders: [], saved: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null });
+const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], free: [], folders: [], saved: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null, space: { shared: Boolean(spaceId()), ready: true, write: !spaceId(), empties: !spaceId() } });
 const whole = (l) => ({ ...nothing(), ...l });
 
 const clock = (ms) => {
@@ -218,6 +223,9 @@ export const music = {
     const t0 = performance.now();
     readMenu().catch(fail);
     view = params.view ?? view;
+    // another space: its library, from its first page
+    if (libSpace !== spaceId()) { lib = null; view = params.view ?? { kind: "home" }; }
+    libSpace = spaceId();
     page = el("div", { className: "mu-page c-dark" },
       el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main", tabIndex: -1, onscroll: (e) => nearRows(e.currentTarget) })),
       el("section", { className: "mu-hub", ariaLabel: "What plays", hidden: true }),
@@ -246,7 +254,7 @@ export const music = {
   changed(services) {
     if (!services.includes("music") || !page?.isConnected) return;
     readShelves(true);
-    ask({ do: "refresh" }).then(() => reread()).then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); }, () => {}); // what is here stays; under Recent errors
+    refresh();
   },
 };
 
@@ -263,7 +271,9 @@ function readShelves(kept) {
 
 function load() {
   if (volume !== 100) tellVolume().catch(() => {}); // the slider says it again; under Recent errors
+  const space = spaceId();
   ask({ do: "open" }).then((l) => {
+    if (space !== spaceId()) return; // the library of the space left meanwhile
     base = `${scheme}${l.token}/`;
     lib = l;
     if (!starting) status = l.player;
@@ -292,11 +302,20 @@ function behind() {
   ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the same
   ask({ do: "prefs" }).then((p) => { lookups = p.lookups; if (page?.isConnected && lib && view.kind === "home") drawHome(); }, () => {}); // the look-ups stay off; under Recent errors
   // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
-  ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
+  if (!spaceId()) ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
   // what other devices added, behind the first screen
-  ask({ do: "refresh" }).then(() => reread()).then((n) => {
+  refresh();
+}
+
+// what others added, taken in. A device new to a family is given its keys by the next one that has
+// them: looked for again a few times
+function refresh(tries = 0) {
+  const space = spaceId();
+  let missed = false;
+  ask({ do: "refresh" }).catch(() => { missed = true; }).then(() => reread()).then((n) => {
     lib = n;
     if (page?.isConnected) draw(whole(n));
+    if (missed && space && tries < 5) setTimeout(() => { if (page?.isConnected && spaceId() === space) refresh(tries + 1); }, 5000 * 2 ** tries);
   }, () => {}); // what was drawn stays; under Recent errors
 }
 
@@ -357,10 +376,10 @@ function keep(going) { edits++; keeping.add(going); going.catch(() => {}).then((
 // what the person just did never goes back on the page
 async function reread() {
   for (;;) {
-    const at = edits;
+    const at = edits, space = spaceId();
     await Promise.allSettled([...keeping]);
     const l = await ask({ do: "open" });
-    if (at === edits) return l;
+    if (at === edits && space === spaceId()) { base = `${scheme}${l.token}/`; return l; }
   }
 }
 function change(op, here) {
@@ -371,7 +390,7 @@ function change(op, here) {
     return r; },
     (e) => { fail(e); reread().then((l) => { lib = l; redraw(); }, () => {}); return null; }); // what was refused is said; what is drawn stays
 }
-const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v), trash: toTrash, radio: radioOf, queueing });
+const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v), trash: toTrash, trashes: (id) => may() && Boolean(lib?.songs.some((s) => s.id === id)), radio: radioOf, queueing });
 
 // a song to Trash and back: on the page at once, then kept; the library as it then is says the rest
 function trashed(action, here) {
@@ -393,7 +412,7 @@ function trashView() {
   // asked first, and only what is on the page: a song that comes to Trash meanwhile stays
   const empty = el("c-button", { label: "Empty Trash", variant: "secondary", size: "small", hidden: true, onclick: () => {
     const ids = shown;
-    confirmPopup({ title: "Empty Trash?", text: `${plural(ids.length, "song")} will be deleted for good on all your devices. The space is free after 30 days.`, yes: "Empty Trash",
+    confirmPopup({ title: "Empty Trash?", text: `${plural(ids.length, "song")} will be deleted for good ${lib?.space?.shared ? "for everyone here" : "on all your devices"}. The space is free after 30 days.`, yes: "Empty Trash",
       onyes: async () => { await trashed({ do: "emptyTrash", tracks: ids }); read(); } });
   } });
   const body = el("div", { className: "mu-podcast" }, el("div", { className: "mu-trashtop" }, el("h1", { className: "mu-h1", text: "Trash" }), empty), list);
@@ -402,9 +421,9 @@ function trashView() {
   const read = () => ask({ do: "trash" }).then((r) => {
     if (view !== mine) return;
     shown = r.songs.map((s) => s.id);
-    empty.hidden = !shown.length;
+    empty.hidden = !shown.length || lib?.space?.empties === false;
     fill(list, r.songs.length ? r.songs.map((s) => ({ name: s.id, of: [s.title, s.artist, s.art], draw: () => {
-      const back = el("c-button", { label: "Put back", variant: "secondary", size: "small", onclick: () => { back.disabled = true; trashed({ do: "restore", track: s.id }).then((done) => { back.disabled = done; read(); }); } });
+      const back = el("c-button", { label: "Put back", variant: "secondary", size: "small", hidden: !may(), onclick: () => { back.disabled = true; trashed({ do: "restore", track: s.id }).then((done) => { back.disabled = done; read(); }); } });
       return el("div", { className: "mu-gonerow" }, cover(s.title, s.art), el("span", {}, el("b", { text: s.title }), el("small", { text: s.artist || "Unknown artist" })), back);
     } })) : [none]);
   }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), e)));
@@ -415,8 +434,8 @@ function trashView() {
 function openMenu(button) {
   const run = (folders) => ask({ do: "importPick", folders }).then((s) => { lib = { ...lib, import: s }; if (s.running) followImport(); else drawMain(); }, fail);
   menu(button, [
-    { label: "Add songs…", onpick: () => run(false) },
-    { label: "Add a folder…", onpick: () => run(true) },
+    may() && { label: "Add songs…", onpick: () => run(false) },
+    may() && { label: "Add a folder…", onpick: () => run(true) },
     { label: "Import a playlist…", onpick: playlistImport },
     { label: "Follow a podcast…", onpick: podcastFollow },
     { label: "Add a server…", onpick: serverAdd },
@@ -710,7 +729,8 @@ function homeParts(l, played, now) {
   const row = (r) => shelfPart(r.title, r.items.map(recordCard), () => show({ kind: "row", source: r.source, key: r.key, title: r.title }), `row:${r.source}:${r.key}`);
   return [
     // nothing of one's own and no row either: the songs of this computer are what there is
-    !l.songs.length && !rows.length && !asking && !l.pending && { name: "start", of: lookups, draw: startCard },
+    l.space.shared && !l.space.ready ? { name: "family", of: l.space.canSetUp, draw: familyCard }
+      : !l.songs.length && !rows.length && !asking && !l.pending && l.space.write && { name: "start", of: lookups, draw: startCard },
     quick.length > 0 && { name: "quick", draw: () => el("div", { className: "mu-quick" }), again: (n) => fill(n, quick.map((q) => ({ name: `${q.to.kind}:${q.to.id}`, of: [q.name, q.art], draw: () => el("button", { type: "button", className: "mu-qt", onclick: () => show(q.to) }, cover(q.name, q.art), el("b", { text: q.name })) }))) },
     shelfPart("Mixes and radio", listen) || coming("listen", false),
     shelfPart("Popular songs", some.map((x) => { const id = `${x.found.source}/${x.found.id}/${x.id}`, go = () => radioRecord(x.found, x); return card(id, { name: x.title, sub: x.by, art: x.found.art, is: among([id]) }, go, false, go, null, () => warmRecord(x.found, x)); }).map((c, i) => ({ ...c, again: (n) => { n.__more = (b) => songMenu(b, some[i].found, some[i]); } }))) || coming("songs", false),
@@ -734,11 +754,21 @@ function comingShelf() {
   return n;
 }
 
+// a family's library nobody has started: its keys are made once, by someone who may add to it
+function familyCard() {
+  const b = el("c-button", { label: "Start the library", onclick: () => {
+    b.disabled = true;
+    ask({ do: "setUp" }).then(() => reread()).then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); }, (e) => { b.disabled = false; fail(e); });
+  } });
+  return el("div", { className: "mu-start" }, el("h2", { text: "A library for everyone here" }),
+    lib?.space?.canSetUp ? b : el("p", { text: "Someone who can add songs starts it." }));
+}
+
 function startCard() {
   return el("div", { className: "mu-start" }, el("h2", { text: "Add your music" }),
-    el("p", { text: "Songs and folders from this computer play on every device." }),
+    el("p", { text: lib?.space?.shared ? "Songs and folders from this computer play for everyone here." : "Songs and folders from this computer play on every device." }),
     el("button", { type: "button", className: "mu-play wide", onclick: (e) => openMenu(e.currentTarget) }, icon("plus"), "Add songs"),
-    lookups === null ? null : lookupChoice());
+    lookups === null || lib?.space?.shared ? null : lookupChoice());
 }
 
 function homeView() {

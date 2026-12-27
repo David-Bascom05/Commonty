@@ -666,7 +666,7 @@ fn the_family_library_is_one_thing_per_record() {
     assert_eq!(commonty_music_store::family_thing(&a).len(), 64);
     let want: String = blake3::derive_key("commonty music family library v1", &a).iter().map(|x| format!("{x:02x}")).collect();
     assert_eq!(commonty_music_store::family_thing(&a), want);
-    assert_eq!(commonty_music_store::open_change(), serde_json::json!({"do": "open", "service": "music"}));
+    assert_eq!(commonty_music_store::open_change(), serde_json::json!({"do": "open", "service": "kind-5"}));
 }
 
 // Lyrics, look-ups and the library's settings fold by the rights as entries

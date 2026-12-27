@@ -774,7 +774,9 @@ crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Nam
 crate::shared: impl Device :: pub fn with_shared_device<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Drop for PendingFile
 crate::shared: impl Speaker for Way
+crate::shared: pub const MUSIC: commonty_accounts_core::access::Service
 crate::shared: pub const ORGANISATIONS: bool
+crate::shared: pub fn sections(a: &commonty_accounts_core::access::Access, k: &Key) -> Vec<commonty_accounts_core::access::Service>
 crate::signin: #[cfg(any(test, feature = "testing"))] pub fn use_pinned()
 crate::signin: #[cfg(target_os = "android")] pub fn fleet_str(name: &str) -> Option<String>
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound

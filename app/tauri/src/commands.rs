@@ -799,7 +799,7 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
             if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
             // a lock while the dialog was open: nothing picked in it is imported, even after an unlock
             if device.sitting() != began { return Err("locked".into()); }
-            device.music_import_picked(picked)
+            device.music_import_picked(picked, &action)
         }
         #[cfg(target_os = "android")]
         Some("importPick") => {
@@ -808,7 +808,7 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
             let picked = if action["folders"].as_bool().unwrap_or(false) { commonty_app_device::android::pick_folder()? } else { commonty_app_device::android::pick_files()? };
             if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
             if device.sitting() != began { return Err("locked".into()); }
-            device.music_import_files(picked)
+            device.music_import_files(picked, &action)
         }
         // folders whose new songs come in by themselves (music_folders.rs)
         #[cfg(not(target_os = "android"))]

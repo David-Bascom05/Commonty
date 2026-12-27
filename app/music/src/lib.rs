@@ -6,6 +6,7 @@ pub mod music;
 mod music_archive;
 mod music_cast;
 mod music_cast_serve;
+mod music_family;
 mod music_folders;
 mod music_lookup;
 mod music_network;
@@ -17,6 +18,8 @@ mod music_queue;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod e2e_queue;
+#[cfg(all(test, unix))]
+mod e2e_family;
 mod music_servers;
 mod music_remote;
 mod music_server;

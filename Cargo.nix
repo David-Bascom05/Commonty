@@ -7715,12 +7715,32 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
           }
           {
             name = "commonty-loopback";
@@ -7799,14 +7819,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-accounts-core";
-            packageId = "commonty-accounts-core";
-          }
-          {
-            name = "commonty-accounts-worker";
-            packageId = "commonty-accounts-worker";
-          }
-          {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
           }
@@ -7816,8 +7828,21 @@ rec {
             features = [ "testing" ];
           }
           {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" ];
           }
         ];
 

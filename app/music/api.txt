@@ -79,13 +79,13 @@ crate::music: impl tags::Source for FileSource
 crate::music: pub fn forget(device: &Device)
 crate::music: pub fn revoked()
 crate::music: pub trait MusicExt
-crate::music: pub trait MusicExt :: #[cfg(target_os = "android")] fn music_import_files(&self, picked: Vec<Picked>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: #[cfg(target_os = "android")] fn music_import_files(&self, picked: Vec<Picked>, action: &Value) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Vec<u8>, String>
 crate::music: pub trait MusicExt :: fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_folders_look(&self)
-crate::music: pub trait MusicExt :: fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_import_picked(&self, picked: Vec<PathBuf>, action: &Value) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
 crate::music_cast: impl Cast
@@ -111,6 +111,12 @@ crate::music_cast_serve: impl Serve :: pub fn start(source: Arc<dyn RangeSource>
 crate::music_cast_serve: impl Serve :: pub fn url(&self) -> String
 crate::music_cast_serve: pub struct Serve
 crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
+crate::music_family: impl Blobs for InShared<'_, '_>
+crate::music_family: impl Blobs for Lazy<'_>
+crate::music_family: impl Blobs for Nothing
+crate::music_family: impl OfSitting for Mem
+crate::music_family: impl Record
+crate::music_family: impl<'a> InShared<'_, 'a>
 crate::music_folders: impl OfSitting for Folders
 crate::music_folders: impl Take for Taking<'_>
 crate::music_lookup: impl Fetch for Http

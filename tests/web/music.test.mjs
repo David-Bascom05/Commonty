@@ -333,17 +333,20 @@ test("a song's menu takes it out of the music, in a playlist too", () => {
   const code = all.replace(/^import .*$/gm, "").replace("export function playlists(", "function playlists(");
   let items, gone;
   const lists = new Function("el", "popup", "confirmPopup", "toast", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {})(
-    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, queueing: () => [] });
+    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, trashes: (id) => id !== "s3", queueing: () => [] });
   for (const p of [undefined, { id: "p1", tracks: ["s2"] }]) {
     gone = null;
     lists.ofSong(null, "s2", p, 0);
     items.find((i) => i.label === "Move to Trash")?.onpick();
     assert.equal(gone, "s2");
   }
+  // one of a family's library the person only reads
+  lists.ofSong(null, "s3", undefined, 0);
+  assert.ok(items.length && !items.some((i) => i.label === "Move to Trash"));
 });
 
 test("the first screen waits for one answer, and what is behind it for the window to show it", async () => {
-  const run = (frames) => {
+  const run = (frames, spaceId = () => null) => {
     const asked = [], later = [], due = [];
     const code = `let lib = null, base = "", status = null, starting = 0, volume = 100, podcasts = [], servers = [], lookups = null, view = { kind: "home" };
       const page = { isConnected: true, __t0: 0, querySelector: () => null }, scheme = "";
@@ -352,11 +355,12 @@ test("the first screen waits for one answer, and what is behind it for the windo
       ${cut("function load() {")}
       ${cut("function shown(")}
       ${cut("function behind() {")}
+      ${cut("function refresh(")}
       ${cut("function draw(")}
       return load;`;
     const win = { __music: { first: -1, before: -1, answered: 0 } };
-    const load = new Function("window", "asked", "requestAnimationFrame", "setTimeout", "clearTimeout", "performance", code)(
-      win, asked, (f) => { if (frames) later.push(f); }, (f, ms = 0) => due.push([f, ms]), () => {}, { now: () => 5 });
+    const load = new Function("spaceId", "window", "asked", "requestAnimationFrame", "setTimeout", "clearTimeout", "performance", code)(
+      spaceId, win, asked, (f) => { if (frames) later.push(f); }, (f, ms = 0) => due.push([f, ms]), () => {}, { now: () => 5 });
     load();
     return { asked, later, due, timing: win.__music };
   };
@@ -369,6 +373,12 @@ test("the first screen waits for one answer, and what is behind it for the windo
   assert.deepEqual(seen.asked, ["open", "podcasts", "servers", "prefs", "lookup", "refresh", "open"]);
   // drawn again before the window showed the first: still the first's
   assert.equal(seen.timing.before, 1);
+  // another space was picked before the answer: the library of the one left is not drawn
+  let space = null;
+  const left = run(true, () => space);
+  space = "b2";
+  await settled();
+  assert.deepEqual([left.asked, left.timing.before, left.later.length], [["open"], -1, 0]);
   // a window that shows nothing is not waited for
   const hidden = run(false);
   await settled();

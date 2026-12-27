@@ -7,7 +7,6 @@
 use crate::music_podcast::Playing;
 use commonty_music_core::entry::TrackRef;
 use commonty_music_play::Player;
-use commonty_music_store::Music;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -15,15 +14,14 @@ use std::sync::Arc;
 fn key(r: &TrackRef) -> String { format!("{}/{}", r.space, r.id) }
 
 /// The queue's songs as the phone shows them; one not known is left out
-pub(crate) fn songs(m: &Music, queue: &[TrackRef], who: &dyn Fn(&str) -> Option<Arc<Playing>>) -> Vec<Value> {
+pub(crate) fn songs(words: &dyn Fn(&TrackRef) -> Option<Value>, queue: &[TrackRef], who: &dyn Fn(&str) -> Option<Arc<Playing>>) -> Vec<Value> {
     queue.iter().filter_map(|r| {
         if r.space == crate::music_podcast::SPACE {
             let p = who(&r.id)?;
             return Some(json!({ "id": key(r), "title": p.title, "artist": p.show, "album": "", "art": p.art }));
         }
-        let t = m.track(&r.id).filter(|_| r.space == m.space())?;
-        let (title, artist, album) = crate::music::text_of(&t.tags());
-        Some(json!({ "id": key(r), "title": title, "artist": artist, "album": album, "art": t.art }))
+        let w = words(r)?;
+        Some(json!({ "id": key(r), "title": w["title"], "artist": w["artist"], "album": w["album"], "art": w["art"] }))
     }).collect()
 }
 

@@ -1268,7 +1268,7 @@ first:
    grouping, rights, history, matching, with property tests and the
    proofs Access, Private and Rights); `core/music/store` (the library in
    storage, originals and small copies, playlists, history, Trash, the
-   family library namespace "music" started as Movies' is); `core/music/play`
+   family library, started as Movies' is); `core/music/play`
    (Symphonia, libopus, cpal, gapless, reading by range, playing while
    locked within the queue); Import (tags, the Opus copies, pictures from
    files); the Music screen (library, ribbon, now playing, queue, the
@@ -1327,15 +1327,25 @@ pull request), **in main**.
    - Does: an organisation has a music library, played and added to by its
      members; playlists, stars and history stay each person's own.
    - How: as Movies' family library and with no sharing of Music's own: the
-     organisation's shared namespace "music", one for each access record, its
-     thing derived from the record, started once by a member who may write
-     (`Op::Open`).
-     - The access record needs Music as a service of its own, whose key set
-       comes by `Open`, so that every record made before folds as it did. An
-       app that does not know a service refuses it: it says that a newer
-       Commonty is needed, and never takes it for one it knows. That
-       refusal is in the apps people have before the first record holds
-       Music.
+     organisation's shared namespace `kind-5`, one for each access record,
+     its thing derived from the record, started once by a member who may
+     write (`Op::Open`). `app/music/src/music_family.rs` is what Music adds to
+     the shared part. The header's space switcher says which library shows.
+     - In the access record Music is the kind `kind-5` (accounts.md, Kinds of
+       things). "Start the library" is offered once every app and box of
+       the record's people knows it (`Device::takes_kind`), by itself.
+     - A song is in a queue or a playlist with the library it is in, so those
+       of both libraries play in one queue. The playlist stays the person's.
+     - Where a writer stood is folded from the access record at the position
+       an entry names. That they could write when it came in is storage's
+       word (who signed the file, checked at its ordered position), so
+       a song stays when the person who added it leaves. An entry that
+       names another writer than its signer is not read, and a mark that
+       empties Trash counts only from an Owner.
+     - A change is made on the device and stored, or neither: without a box
+       in reach it is said not to have worked. The shared part has a waiting
+       line for shared files (`Device::queue_shared_file`), not yet
+       for an app's own namespace; Music uses that once it is there.
      - Read plays; a guest has it only where it is given. Write adds songs,
        edits their tags, lyrics and pictures, and puts them in Trash. Only an
        Owner empties Trash. That is Movies' rule; the finer setting in Rights
@@ -1345,9 +1355,11 @@ pull request), **in main**.
        playlist goes out as a list only (Sharing outside Commonty).
    - Stands on: organisations and the access record (accounts.md), shared
      content (shared-content.md), the shared part for links.
-   - State: not begun. It goes in switched on as soon as its own tests are
-     green, and waits for nothing underneath that does not change what it
-     calls (David, 2026-12-26).
+   - State: built, and switched on. Not in it: looked-up lyrics and
+     covers, its songs in the Subsonic server, and keeping them on the
+     device for playing offline. An
+     organisation cannot hide Music in its space yet (the users
+     service's list of apps to hide).
 4. **Playing one's own library: crossfade, equalizer, sleep timer.**
    - Does: one song fades into the next over a time the person sets; an album
      played in its order stays gapless and never fades. An equalizer with a
@@ -1444,13 +1456,9 @@ Not yet, and what each waits for:
   at the lock, with its keys, and the player stops. Tests: the store's
   `t19_a_kept_file_plays_from_its_own_key_alone`, the app's
   `a_queue_kept_whole_plays_on_when_locked_and_any_other_stops`.
-- **A family library in the app** moves to part 2. The store, the keys
-  tests (T5, T16) and Service::Music in accounts are built; what the app
-  needs is the access record's signed rights for Music (who adds, edits and
-  deletes: `Rights`), which accounts does not hold yet, so a writer's
-  standing at a record position cannot be folded for the app. Part 2 adds
-  that record with the organisation's Open change and the space switch, as
-  Movies' are.
+- **A family library in the app** is built (Gaps, 3) with Movies' rule. The
+  finer setting (who adds, edits and deletes: `Rights`) is not: the access
+  record does not hold it yet.
 - **Part 2, as built (2026-12-22, branch music-subsonic):** the OpenSubsonic
   server (core/music/subsonic; app/tauri/src/music_server.rs, off until
   turned on with the PIN, user name `commonty`, locked it streams only the
@@ -1461,7 +1469,7 @@ Not yet, and what each waits for:
   before saving (unmatched lines are left out: a playlist holds songs of
   the library, so the placeholders are not built). Not yet in part 2: Radio
   Browser and the free catalogues, podcasts, other Subsonic servers as
-  sources, sharing a playlist as a list, the family library.
+  sources, sharing a playlist as a list.
 - **Metered detection, downloads and the cache from the window,** history
   (`played`), playlists and stars written from the window, the speaker
   picker beyond "This device", Radio and Podcasts (part 2),
