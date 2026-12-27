@@ -271,7 +271,11 @@ Decided 2026-12-05 (David approved the direction).
   `commonty git private <repo> --lose-missing`
   goes private without them (they are gone): a box can then hold
   going private up only until the owner says so, and nothing is ever left
-  in the clear to get there. Going public that fails part
+  in the clear to get there. Issues and pull requests are held to the same:
+  a box that does not answer, or a comment it lists that no box gives back,
+  stops going private and a new name before anything is changed, and the
+  owner may go on without what is missing (in the app, or with the same
+  flag). Going public that fails part
   way takes back the parts it wrote. Going public deletes from storage
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
@@ -341,7 +345,10 @@ almost nothing:
   are under a new name (a rename that stopped half way is known by that id,
   and renaming again finishes it), and into its encrypted storage when it
   goes private. Those written before it was public stay encrypted while it
-  is, and are shown again when it is private. What other members wrote on a
+  is, and are shown again when it is private. One that another of the
+  owner's devices wrote while this went on, or offline under the old name,
+  is set aside when that place is cleared and taken in at the next look:
+  what was written in private stays private. What other members wrote on a
   public repository is in their own space, under the name it had.
 
 ### Who may post
