@@ -258,7 +258,9 @@ impl Pages {
         let grouped: Vec<Value> = if v.group_by.is_some() {
             groups.iter().map(|g| json!({ "key": from_cell(&g.key), "rows": g.rows })).collect()
         } else { vec![] };
-        let ids: Vec<&String> = groups.iter().flat_map(|g| g.rows.iter()).collect();
+        // the rows in their own order, whatever they are grouped by
+        let of: Vec<_> = if v.group_by.is_some() { view::compute(&values, &order, &View { group_by: None, ..v.clone() }) } else { groups.clone() };
+        let ids: Vec<&String> = of.iter().flat_map(|g| g.rows.iter()).collect();
         let rows: Vec<Value> = ids.iter().filter(|id| a["row"].as_str().is_none_or(|r| r == id.as_str())).map(|id| json!({
             "id": id,
             "with": with.remove(id.as_str()).unwrap_or_default(),

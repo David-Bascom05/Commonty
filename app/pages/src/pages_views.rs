@@ -93,6 +93,8 @@ pub(super) fn set(d: &mut Doc, view: &str, set: &Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::two;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use std::collections::BTreeMap;
     use super::*;
 
     const PAGE: [u8; 16] = [7; 16];
@@ -164,6 +166,80 @@ mod tests {
         }
         for i in 0..MAX_VIEWS { edit(&mut p, &db, json!([{ "do": "set_view", "view": format!("v{i}"), "set": { "type": "list" } }])).unwrap(); }
         assert!(edit(&mut p, &db, json!([{ "do": "set_view", "view": "more", "set": { "type": "list" } }])).is_err());
+    }
+
+    // one of several, all of several, and one in the other; more than one sort; and
+    // the rows in their own order in a board too
+    #[test]
+    fn groups_of_filters_and_several_sorts_choose_the_rows() {
+        let (ma, _, _) = two();
+        let mut p = Pages::new(ma.device());
+        let db = costs(&mut p);
+        for (r, name, s, n) in [("r3", "Lamp", "todo", 9), ("r4", "Door", "done", 1)] {
+            edit(&mut p, &db, json!([{ "do": "add_row", "row": r }, { "do": "set_cell", "row": r, "prop": "name", "value": name }, { "do": "set_cell", "row": r, "prop": "s", "value": s }, { "do": "set_cell", "row": r, "prop": "n", "value": n }])).unwrap();
+        }
+        let mut of = |set: Value| { edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": set }])).unwrap(); let r = view(&mut p, &db, Value::Null); names(&r).join(" ") };
+        let (done, cheap) = (json!({ "prop": "s", "how": "is", "value": "done" }), json!({ "prop": "n", "how": "below", "value": 6 }));
+        let group = |how: &str, of: Value| json!({ "prop": "name", "how": how, "value": 1, "of": of });
+        assert_eq!(of(json!({ "filter": [group("any", json!([done, cheap]))] })), "Tiles Paint Door");
+        assert_eq!(of(json!({ "filter": [group("all", json!([done, cheap]))] })), "Door");
+        assert_eq!(of(json!({ "filter": [{ "prop": "n", "how": "is", "value": 9 }, group("any", json!([done, group("all", json!([cheap, done]))]))] })), "Tiles");
+        // one that asks nothing, one not known, and one too deep hold nothing back
+        let mut deep = done.clone();
+        for _ in 0..8 { deep = group("any", json!([deep])); }
+        for f in [group("any", json!([])), group("some", json!([done])), deep] { assert_eq!(of(json!({ "filter": [f] })), "Tiles Paint Lamp Door", "{f}"); }
+        assert_eq!(of(json!({ "filter": null, "sort": [{ "prop": "n", "descending": true }, { "prop": "name" }] })), "Lamp Tiles Paint Door");
+        assert_eq!(of(json!({ "sort": null, "type": "board", "group": "s" })), "Tiles Paint Lamp Door");
+    }
+
+    // how a view is drawn: every part is optional, kept as it is, and refused where it is none
+    #[test]
+    fn a_view_keeps_how_it_is_drawn() {
+        let (ma, _, _) = two();
+        let mut p = Pages::new(ma.device());
+        let db = costs(&mut p);
+        let all = drawn();
+        edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": all }])).unwrap();
+        let got = view(&mut p, &db, Value::Null)["views"][0].clone();
+        for (k, v) in all.as_object().unwrap() { assert_eq!(&got[k], v, "{k}"); }
+        for bad in [json!({ "by": 1 }), json!({ "noempty": "yes" }), json!({ "week": "0" }), json!({ "lanes": "a" }), json!({ "shut": [1] }), json!({ "paint": [{ "prop": "s", "how": "is" }] }), json!({ "card": "x".repeat(65) })] {
+            assert!(edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": bad }])).is_err(), "{bad}");
+        }
+    }
+
+    fn drawn() -> Value {
+        json!({ "by": "week", "week": 0, "span": "week", "scale": "year", "until": "none", "open": "full", "card": "cover", "size": "large", "noempty": true, "beside": true, "lanes": ["done", ""], "shut": ["todo"],
+            "paint": [{ "prop": "s", "how": "is", "value": "done", "tone": "green" }], "filter": [{ "prop": "name", "how": "any", "value": 1, "of": [{ "prop": "s", "how": "is", "value": "done" }] }] })
+    }
+
+    // A table with all of that, opened by 0.14 and by the main of 2026-12-26, which know
+    // none of it: a row more (and a sort, in main's), and the view as it was
+    #[test]
+    fn an_older_app_keeps_how_a_view_is_drawn() {
+        for (saved, sort) in [(&include_bytes!("../tests/drawn-0.14.json")[..], Value::Null), (include_bytes!("../tests/drawn-main.json"), json!([{ "prop": "n" }]))] {
+            let (_, m, files) = two();
+            let kept: BTreeMap<String, String> = serde_json::from_slice(saved).unwrap();
+            for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+            let mut p = Pages::new(m.device());
+            p.pull(&m).unwrap();
+            let db = p.all_nodes().into_iter().find(|(_, n, _)| n.kind == "database").unwrap().1.page.clone();
+            let r = view(&mut p, &db, Value::Null);
+            for (k, v) in drawn().as_object().unwrap() { assert_eq!(&r["views"][0][k], v, "{k}"); }
+            assert_eq!((names(&r), &r["views"][0]["sort"]), (vec!["Tiles"], &sort));
+            edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": { "filter": null } }])).unwrap();
+            assert!(names(&view(&mut p, &db, Value::Null)).contains(&"Older"), "the row it added");
+        }
+    }
+    #[test]
+    #[ignore = "writes the files an older app is given"]
+    fn write_drawn() {
+        let (mut ma, _, files) = two();
+        let mut p = Pages::new(ma.device());
+        let db = costs(&mut p);
+        edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": drawn() }])).unwrap();
+        p.push(&mut ma).unwrap();
+        let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("DRAWN").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
     }
 
     // offline both, and the first view too, which neither had written yet

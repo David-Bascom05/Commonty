@@ -24,7 +24,7 @@ import { columnId, fields } from "./fields.js";
 import { files, isOwn, ownName } from "./files.js";
 import { addressIn, filling, goes, joined, kindOf, namesOf, toneOf } from "./grid.js";
 import { hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, wideOf } from "./layout.js";
-import { BY, canGroup, groupsOf, SCALES } from "./groups.js";
+import { BY, canGroup, SCALES } from "./groups.js";
 import { TONES } from "../../shared/kit/tones.js";
 import { groupedBy, datesOf, views } from "./views.js";
 import { iconButton } from "../../shared/emoji/picker.js";
@@ -497,7 +497,6 @@ function viewTabs({ page, state, keep, draw }) {
       { label: "Columns shown", icon: "all", onpick: () => shownColumns(v, tab) },
       { label: "Group", icon: "list", onpick: () => grouping(v, tab) },
       { label: "Row colours", icon: "tone", onpick: () => colours(v, tab) },
-      { label: "Copy link to this view", icon: "clip", onpick: () => copyAddress(page, v.id) },
       { label: "Duplicate", icon: "copy", onpick: () => { const view = newId(); made([{ do: "set_view", view, set: { ...known(rest), ...partsOf(rest), name: `${nameOf(v)} 2`, at: last() } }], view); } },
       ...(i > 0 ? [{ label: "Move left", onpick: () => move(i, i - 1) }] : []), ...(i < state.views.length - 1 ? [{ label: "Move right", onpick: () => move(i, i + 1) }] : []),
       ...(state.views.length > 1 ? [{ label: "Delete", icon: "trash", danger: true, onpick: () => drop(v) }] : []),
@@ -752,7 +751,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     state.rows = d.rows;
     const more = state.more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
     if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
-    const sort = v.sort?.[0], sorted = (c) => (sort?.prop !== c.id ? null : sort.descending ? "down" : "up");
+    const sort = v.sort?.[0], sorted = (c) => { const x = v.sort?.find((y) => y.prop === c.id); return x ? (x.descending ? "down" : "up") : null; };
     const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] button`) ?? area;
     const headRow = () => el("tr", {}, ...cols.map((c) => el("th", { scope: "col", dataset: { column: c.id }, ...sizeOf(v, c) },
       el("div", { className: "dbhead" }, headOf(el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
@@ -1208,7 +1207,7 @@ async function commentsPanel(block = null) {
 }
 const talked = (v) => talks().then((c) => { v.marked = () => c.mark(v); return c.read(v); }).catch(fail);
 
-const copyAddress = (page, view = "") => navigator.clipboard.writeText(linkOf(page, view)).then(() => toast("Link copied"), () => fail("Could not copy"));
+const copyAddress = (page) => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy"));
 
 // Who has the page, and asking others in. The first time it goes among the shared ones, and
 // is read anew there
