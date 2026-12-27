@@ -1,0 +1,15 @@
+[package]
+name = "commonty-backup-testing"
+description = "Tests only: what the VM test of whole-disk backups runs on its made-up disks (tests/backup)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "commonty-backup-disk"
+path = "src/main.rs"
+
+[dependencies]
+commonty-backup = { path = ".." }
