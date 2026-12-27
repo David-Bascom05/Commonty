@@ -404,6 +404,33 @@ async function adds() {
 }
 const all1 = all;
 
+// ---- a page
+
+async function written() {
+  const blocks = [{ type: "h1", text: "Friday" }, { type: "text", text: "x", spans: [{ text: "Take the ", marks: [] }, { text: "ferry", marks: ["bold"], color: "red" }, { text: " here", marks: [], link: "https://example.org/a" }, { text: " bad", marks: [], link: "javascript:alert(1)", highlight: "x\" onclick=" }] },
+    { type: "todo", text: "Tent", checked: true }, { type: "bullet", text: "One" }, { type: "bullet", text: "In one", depth: 1 }, { type: "bullet", text: "Two" },
+    { type: "toggle", text: "More" }, { type: "text", text: "inside the toggle", depth: 1 },
+    { type: "table", text: "", table: { header: true, side: false, rows: [[{ text: "Day" }, { text: "Cost" }], [{ text: "Fri" }, { text: "12" }]] } },
+    { type: "text", text: "left", column: 1 }, { type: "text", text: "right", column: 2 }, { type: "text", text: "<img src=x onerror=alert(1)>" },
+    { type: "callout", text: "Mind the step", icon: "!", tone: "yellow" }, { type: "file", name: "map.png" }, { type: "file", name: "tickets.zip" }, { type: "divider" }, { type: "newer than this page", text: "still its words" }];
+  const l = await link({ title: "Trip", kind: "pages", items: [["Trip.md", Buffer.from("# Trip\n"), null, { lines: Buffer.from(JSON.stringify(blocks)) }], ["files/map.png", items[0][1]], ["files/tickets.zip", Buffer.alloc(900)]] });
+  links.set(l.id, l);
+  const p = await open(l.hash, { width: 390, height: 780 });
+  await p.until("document.querySelector('.lk-lines')", "the page");
+  await p.run("document.querySelector('.lk-picture')?.scrollIntoView()");
+  await p.until("document.querySelector('.lk-picture img')?.naturalWidth > 0", "the picture in it");
+  const q = (s) => p.run(`Boolean(document.querySelector(${JSON.stringify(`.lk-lines ${s}`)}))`);
+  check("words with their looks", await q("span.t-red b") && await q("h2") && await q("input:checked") && await q("ul.bullet > li li") && await q("details p") && await q("th") && await q(".callout.bg-yellow"));
+  check("a link leads to a web address or nowhere", (await p.run("[...document.querySelectorAll('.lk-lines a')].map((a) => a.href).join()")) === "https://example.org/a");
+  check("nothing in it is markup", !await q("p img") && (await words(p)).includes("<img src=x onerror=alert(1)>") && (await words(p)).includes("still its words"));
+  check("two columns", (await p.run("document.querySelector('.lk-lines .columns').children.length")) === 2);
+  check("as wide as the phone", await p.run("document.documentElement.scrollWidth <= innerWidth"));
+  check("a file to save", (await p.run("document.querySelector('button.lk-file b').textContent")) === "tickets.zip");
+  await p.run("scrollTo(0, 0)");
+  await shot(p, "written");
+  await p.close();
+}
+
 // ---- a playlist
 
 async function music() {
@@ -444,7 +471,7 @@ async function photos() {
   await p.close();
 }
 
-for (const f of [vectors, adds, photos, music, seen, plays, saves, hostile, password, ends, comes]) {
+for (const f of [vectors, adds, photos, music, written, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

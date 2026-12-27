@@ -17,6 +17,7 @@ pub mod attach;
 pub mod pages;
 pub mod pages_boxes;
 pub mod pages_md;
+mod pages_outside;
 pub mod pages_pdf;
 
 pub use crate::pages::{exported, web_address};
@@ -234,6 +235,9 @@ struct PagesService;
 impl commonty_app_device::hooks::Service for PagesService {
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
+    fn linked(&self, device: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        Some(pages_outside::linked(device, from))
+    }
     fn after_sync(&self, device: &Device) {
         // a page's files before the words that name them. Nothing here holds up the words
         attach::give_now(device);
@@ -268,6 +272,8 @@ pub mod prelude {
 mod e2e_hold;
 #[cfg(all(test, unix))]
 mod e2e_files;
+#[cfg(all(test, unix))]
+mod e2e_shown;
 #[cfg(test)]
 mod e2e_open_page;
 
