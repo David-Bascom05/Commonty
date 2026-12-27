@@ -108,17 +108,28 @@ pub(super) fn id_ok(id: &str) -> Result<(), String> {
 const ALSO: &str = "*also";
 const LATER: &str = "a newer version of the app made that column: update to change it";
 const MAX_FILTERS: usize = 50;
+// groups of conditions in groups
+const MAX_DEEP: usize = 5;
 
 // The window's conditions (filter.js), all of which hold. One on a column that is
 // not there, as another device just deleted it, holds nothing back
 // `stored`: they stand in the document, where another version may have put one that
 // is not known here: that one is left out
-fn filters(asked: &Value, schema: &BTreeMap<String, Value>, stored: bool) -> Result<Vec<Filter>, String> {
+fn filters(asked: &Value, schema: &BTreeMap<String, Value>, stored: bool) -> Result<Vec<Filter>, String> { filters_in(asked, schema, stored, MAX_DEEP) }
+fn filters_in(asked: &Value, schema: &BTreeMap<String, Value>, stored: bool, deep: usize) -> Result<Vec<Filter>, String> {
     let asked = asked.as_array().map_or(&[][..], |l| l);
     if asked.len() > MAX_FILTERS { return Err("too many filters".into()); }
     let mut out = vec![];
     for f in asked {
         let prop = f["prop"].as_str().ok_or("a filter names a column")?.to_string();
+        // a group of them: one of those in it is enough, or all hold
+        if f["of"].is_array() {
+            if deep == 0 { if stored { continue; } return Err("too many groups in groups".into()); }
+            let of = filters_in(&f["of"], schema, stored, deep - 1)?;
+            if of.is_empty() { continue; }
+            match f["how"].as_str() { Some("any") => out.push(Filter::Any { of }), Some("all") => out.push(Filter::All { of }), _ if stored => {} _ => return Err("not a filter".into()) }
+            continue;
+        }
         if !schema.contains_key(&prop) { continue; }
         let one = || -> Result<Filter, String> { let value = to_cell(&f["value"])?; Ok(match f["how"].as_str() {
             Some("has") => Filter::Contains { prop, text: f["value"].as_str().ok_or("a filter's words")?.to_string() },
@@ -253,6 +264,9 @@ impl Pages {
             "with": with.remove(id.as_str()).unwrap_or_default(),
             "cells": values[*id].iter().filter(|(k, _)| *k != ALSO).map(|(k, c)| (k.clone(), from_cell(c))).collect::<serde_json::Map<_, _>>(),
         })).collect();
+        // the pictures over the rows' own pages, for their cards
+        let covers: serde_json::Map<String, Value> = self.all_nodes().iter().filter_map(|(_, n, _)| Some((n.page.clone(), look::shown(&n.look).get("cover")?.clone()))).collect();
+        let covers: serde_json::Map<String, Value> = if covers.is_empty() { covers } else { order.iter().filter_map(|r| Some((r.clone(), covers.get(&rows::page_of(&page, r))?.clone()))).collect() };
         let mut columns: Vec<Value> = schema.iter().map(|(k, def)| {
             let mut c = def.clone();
             c["id"] = json!(k);
@@ -263,7 +277,7 @@ impl Pages {
         // the Name column first, the rest in the order they were made (ids sort by time)
         columns.sort_by_key(|c| (c["id"] != "name", c["id"].as_str().unwrap_or_default().to_string()));
         Ok(json!({ "title": title, "icon": icon, "own": own_icon(&own), "look": look::shown(&look), "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted,
-            "views": views, "view": on.map(|v| v["id"].clone()), "group": v.group_by }))
+            "covers": covers, "views": views, "view": on.map(|v| v["id"].clone()), "group": v.group_by }))
     }
 
     pub(super) fn db_edit(&mut self, a: &Value) -> Result<Value, String> {

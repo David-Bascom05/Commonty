@@ -19,14 +19,22 @@ fn part_ok(part: &str, v: &Value) -> Result<(), String> {
     let short = |n: usize| v.as_str().is_some_and(|t| !t.trim().is_empty() && t.chars().count() <= n);
     // a column's own: its width in the table, whether it is left out, what is worked out under it
     if let Some((of, col)) = part.split_once('/') {
-        let ok = match of { "wide" => v.as_f64().is_some_and(|w| (40.0..=2000.0).contains(&w)), "hide" => v.is_boolean(), "sum" => short(20), _ => return Err("a view has no such part".into()) };
+        let ok = match of { "wide" => v.as_f64().is_some_and(|w| (40.0..=2000.0).contains(&w)), "hide" => v.is_boolean(), "sum" => short(20), "wrap" => v.is_boolean(), _ => return Err("a view has no such part".into()) };
         return if ok { db::id_ok(col) } else { Err(format!("not a view's {of}")) };
     }
     let ok = match part {
         "name" => short(80),
         "type" | "group" | "date" => short(64),
-        "at" => v.is_number(),
-        "gone" => v.is_boolean(),
+        "at" | "week" => v.is_number(),
+        "gone" | "noempty" | "beside" => v.is_boolean(),
+        // how a view is drawn, by the names the window has for it: how dates are grouped, month or
+        // week, a timeline's scale, a column with the last day, where a row opens, a card's picture
+        // and size, the column up to which a table stays in sight
+        "by" | "span" | "scale" | "until" | "open" | "card" | "size" | "freeze" => short(64),
+        // its groups: in which order, and which are left out
+        "lanes" | "shut" => v.as_array().is_some_and(|l| l.len() <= 200 && l.iter().all(|k| k.as_str().is_some_and(|k| k.len() <= 200))),
+        // the rows' colours: a condition each, as a filter's
+        "paint" => v.as_array().is_some_and(|l| l.len() <= 50 && l.iter().all(|f| ["prop", "how", "tone"].iter().all(|k| f[k].is_string()))),
         "order" => v.as_array().is_some_and(|l| l.len() <= db::MAX_COLUMNS && l.iter().all(|c| c.as_str().is_some_and(|c| db::id_ok(c).is_ok()))),
         "sort" => v.as_array().is_some_and(|l| l.len() <= 10 && l.iter().all(|s| s["prop"].is_string())),
         "filter" => v.as_array().is_some_and(|l| l.len() <= 50 && l.iter().all(|f| f["prop"].is_string() && f["how"].is_string())),
