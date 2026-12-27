@@ -66,6 +66,11 @@ pub trait Service: Sync + Send {
     fn linked(&self, _device: &Device, _from: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>> {
         None
     }
+    /// Its links hold secrets: each is made for so many openings, never for any
+    /// number
+    fn links_open_so_often(&self) -> bool {
+        false
+    }
     /// The window closes or the app quits, still unlocked: what the service
     /// has not saved yet is saved now, before the last send
     fn closing(&self, _device: &Device) {}

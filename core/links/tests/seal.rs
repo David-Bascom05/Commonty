@@ -96,7 +96,7 @@ fn names_are_sealed_and_a_lists_length_does_not_tell_them() {
     let keys = Link::new().unwrap().keys(None);
     let list = |names: &[&str]| {
         let item = |n: &&str| Item { name: n.to_string(), parts: [(WHOLE.to_string(), sealed(b"x").0)].into(), about: json!({ "type": "image/jpeg" }) };
-        List { kind: "photos".into(), title: "Oma's garden".into(), items: names.iter().map(item).collect(), coming: 0, adds: None }
+        List { kind: "photos".into(), title: "Oma's garden".into(), items: names.iter().map(item).collect(), coming: 0, adds: None, opens: 0 }
     };
     let one = list(&["Summer/beach.jpg"]);
     let bytes = one.seal(&keys).unwrap();

@@ -26,7 +26,7 @@ const derived = async (from, what) => new Uint8Array(await subtle.deriveBits({ n
 const gcm = async (key, iv, additionalData, data) => new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv, additionalData }, await subtle.importKey("raw", key, "AES-GCM", false, ["encrypt"]), data));
 const SEGMENT = 256 * 1024;
 
-async function link({ title, items, password = null, kind = "files", coming, adds, secret = crypto.getRandomValues(new Uint8Array(32)) }) {
+async function link({ title, items, password = null, kind = "files", coming, adds, opens, secret = crypto.getRandomValues(new Uint8Array(32)) }) {
   const id = await derived(secret, "id");
   let list = await derived(secret, "list"), proof = null;
   if (password) {
@@ -54,7 +54,7 @@ async function link({ title, items, password = null, kind = "files", coming, add
     said.push({ name, parts, about });
   }
   packs[n++] = cat(...out);
-  let plain = Buffer.from(JSON.stringify({ kind, title, items: said, coming, adds }));
+  let plain = Buffer.from(JSON.stringify({ kind, title, items: said, coming, adds, opens }));
   plain = cat(plain, Buffer.alloc(4096 - 28 - (plain.length - (4096 - 28)) % 4096 % 4096, " ")).subarray(0, Math.ceil((plain.length + 28) / 4096) * 4096 - 28);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = cat(iv, await gcm(list, iv, cat(text.encode("commonty link list v1"), id), plain));
@@ -99,6 +99,10 @@ const door = createServer(async (req, res) => {
   if (l.proof && req.headers["link-proof"] !== l.proof) return say(401);
   if (busy > 0) { busy--; return say(429, { "retry-after": "1" }); }
   if (l.late) return say(429, { "retry-after": "5000" });
+  if (l.once && pack !== "list") {
+    l.who ??= req.headers["link-opening"];
+    if (!l.who || l.who !== req.headers["link-opening"]) return say(404);
+  }
   const all = pack === "list" ? l.list : l.packs[pack], from = Number(url.searchParams.get("from")), to = Number(url.searchParams.get("to"));
   if (!all || !(from < to && to <= all.length && to - from <= 4 << 20)) return say(404);
   if (slow) await new Promise((r) => setTimeout(r, slow));
@@ -445,6 +449,28 @@ async function music() {
   await p.close();
 }
 
+// ---- a password, which opens once
+
+async function once() {
+  const rows = [{ label: "Username", value: "ana", secret: false }, { label: "Password", value: "<b>made-up</b> 1", secret: true }, { label: "Website", value: "javascript:fetch('/ran')", secret: false }];
+  const l = await link({ title: "Bank", kind: "passwords", opens: 1, items: [["Bank.txt", Buffer.from("x"), null, { rows: Buffer.from(JSON.stringify(rows)) }]] });
+  links.set(l.id, { ...l, once: true });
+  const [p, other] = [await open(l.hash, { width: 390, height: 780 }), await open(l.hash)];
+  for (const x of [p, other]) await x.until("[...document.querySelectorAll('c-button')].some((b) => b.textContent.trim() === 'Open it')", "the button");
+  check("to look at it opens nothing", links.get(l.id).who === undefined && (await words(p)).includes("This opens once") && !(await words(p)).includes("ana"));
+  await shot(p, "once");
+  await press(p, "document.querySelector('.lk-card c-button button')");
+  await p.until("document.querySelectorAll('.lk-entry c-copyfield').length === 3", "what it holds");
+  check("the password is hidden until shown", !(await words(p)).includes("made-up") && (await words(p)).includes("ana"));
+  await shot(p, "once-opened");
+  await p.run("[...document.querySelectorAll('.lk-entry button')].find((b) => b.textContent.trim() === 'Show').click()");
+  check("and is words, as is a website", (await words(p)).includes("<b>made-up</b> 1") && await p.run("!document.querySelector('.lk-entry a, .lk-entry .val b')"));
+  check("as wide as the phone", await p.run("document.documentElement.scrollWidth <= innerWidth"));
+  await press(other, "document.querySelector('.lk-card c-button button')");
+  await other.until("document.querySelector('.lk-card h1')?.textContent === 'This link has ended'", "that it has ended for anyone else");
+  await p.close(); await other.close();
+}
+
 // ---- photos
 
 async function photos() {
@@ -471,7 +497,7 @@ async function photos() {
   await p.close();
 }
 
-for (const f of [vectors, adds, photos, music, written, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
+for (const f of [vectors, adds, photos, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

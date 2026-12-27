@@ -15,5 +15,6 @@ pub mod door;
 pub mod inbox;
 pub mod index;
 pub mod link;
+pub mod opens;
 pub mod pieces;
 pub mod seal;
