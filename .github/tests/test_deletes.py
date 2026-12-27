@@ -175,10 +175,11 @@ MAY = {
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "move_to_with named_in pack_reached transfer_lfs",
-        ASKED: "delete rename",
+        ASKED: "delete_as",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
+        "the comment is in its repository now, stored there first": "take_in_talk",
         "the owner's order to delete the repository is written, and no newer one is under its name": "clear_private remove_from",
     },
     "core/git/remote/src/runs.rs": {OWN: "artifacts_commit", SPENT: "advance leave"},

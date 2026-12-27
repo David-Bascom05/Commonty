@@ -557,9 +557,10 @@ fn all_answer(c: &dyn Storage) -> bool {
 // is not carried. Only while this device may write the repository in the
 // clear, and at most REPAIR_BYTES a pass (a pack's size is known from its
 // parts before it is read; one larger than a pass is not carried); the rest
-// the next time. Boxes never talk to each
-// other: the device carries it. Large files, conversations, releases and the
-// like are not carried yet. How many files were written
+// the next time. The owner's issues, pull requests and comments are carried
+// too, each checked to be signed as theirs. Boxes never talk to each
+// other: the device carries it. Large files, releases and the like are not
+// carried yet. How many files were written
 pub const REPAIR_BYTES: u64 = 256 << 20;
 
 pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String> {
@@ -583,6 +584,21 @@ pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path
         records.push((format!("tips/{}", hex(id)), t.encode()));
     }
     records.retain(|(n, _)| lacking(n));
+    if let Some(rid) = m.rid {
+        let mut spent = 0;
+        for n in p.names(crate::talk::DIR).into_iter().map(|n| format!("{}/{n}", crate::talk::DIR)).filter(|n| lacking(n)) {
+            // one box lists it and none gives it: nothing to carry
+            let Ok(b) = p.get(&n) else { continue };
+            if !crate::talk::written_by(&b, &rid, &owner, &signers) {
+                continue;
+            }
+            spent += b.len() as u64;
+            if spent > REPAIR_BYTES {
+                break;
+            }
+            records.push((n, b));
+        }
+    }
     let packs: Vec<(String, u32)> = p
         .parts("packs")
         .into_keys()
@@ -1135,6 +1151,9 @@ pub fn move_to_with(
         }
         return Ok(m);
     }
+    // what its owner wrote in issues and pull requests while public, read
+    // before anything is ordered: where some of it is missing nothing changed
+    let talk = if public { Vec::new() } else { crate::talk::for_move(area(c, repo, true).as_mut(), m.rid, lose_missing, Vec::new())? };
     // the new record, ordered before anything moves: once going private is
     // ordered, no device that asks the users service publishes again
     let mut next = m.clone();
@@ -1162,9 +1181,9 @@ pub fn move_to_with(
     // artifacts were made for the repository's readers then)
     let (mut runs, mut run_objects) = if was_public && !public {
         let (mut files, objects) = crate::ci::for_move(from.as_mut(), &owner, repo, &signers);
-        // and what its owner wrote in issues and pull requests while public,
-        // beside what was written before
-        files.extend(crate::talk::for_move(from.as_mut())?);
+        // and the issues and pull requests, with what was written since,
+        // beside those from before it was public
+        files.extend(crate::talk::for_move(from.as_mut(), m.rid, lose_missing, talk)?);
         (files, objects)
     } else {
         (Vec::new(), BTreeMap::new())
@@ -1374,6 +1393,24 @@ fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, verified: bool, seen:
     try_purge(c, p, verified, seen);
 }
 
+// what the owner's devices wrote on the public copy and the private one lacks
+fn late_comments(c: &mut dyn Storage, repo: &str, m: &Meta) -> Result<(), String> {
+    let Some(rid) = m.rid else { return Ok(()) };
+    let (owner, signers) = (c.owner(), c.signers());
+    let had: BTreeSet<String> = area(c, repo, false).names(crate::talk::DIR).into_iter().collect();
+    let mut p = Public::of(c, repo);
+    let names: Vec<String> = p.names(crate::talk::DIR).into_iter().filter(|n| !had.contains(n)).map(|n| format!("{}/{n}", crate::talk::DIR)).collect();
+    let got = p.get_many(&names);
+    drop(p);
+    let late: Vec<_> = names.into_iter().zip(got).filter_map(|(n, b)| Some((n, b.ok()?))).filter(|(_, b)| crate::talk::written_by(b, &rid, &owner, &signers)).collect();
+    if late.is_empty() {
+        return Ok(());
+    }
+    let mut a = area(c, repo, false);
+    a.put_all(None, &late)?;
+    a.done()
+}
+
 // one written-down purge, tried now; `verified`, `seen` as for `purge_public`
 fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
     if p.history {
@@ -1398,6 +1435,11 @@ fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
             eprintln!("git {repo}: the public copy's purge waits: {e}");
             return;
         }
+    }
+    // a comment that came to a box since the change read them
+    if let Err(e) = late_comments(c, &repo, &m) {
+        eprintln!("git {repo}: the public copy's purge waits for its comments: {e}");
+        return;
     }
     let private = format!("git/{}/", commonty_git_core::name::repo_key(&repo));
     if !c.on_boxes(&private) {
@@ -1834,7 +1876,7 @@ pub fn finish_deletes(c: &mut dyn Storage) -> BTreeMap<String, usize> {
         .collect();
     let mut waiting = BTreeMap::new();
     for key in keys {
-        match finish_delete(c, &key) {
+        match finish_delete(c, &key, None) {
             Ok(0) => {}
             Ok(n) => {
                 waiting.insert(key, n);
@@ -1847,7 +1889,11 @@ pub fn finish_deletes(c: &mut dyn Storage) -> BTreeMap<String, usize> {
 
 // The public copy from each box that has not removed it, then the encrypted
 // files. How many boxes still have not
-fn finish_delete(c: &mut dyn Storage, key: &str) -> Result<usize, String> {
+//
+// `moved`: the repository lives on under another name (its id, and the names
+// of the comments it has there): what others of its owner's devices wrote
+// under this one since is set aside before it goes, for `take_in_talk`
+fn finish_delete(c: &mut dyn Storage, key: &str, moved: Option<(&[u8; 16], &BTreeSet<String>)>) -> Result<usize, String> {
     let marks = marks(c, key);
     let seq = number(&marks);
     if seq == 0 {
@@ -1861,6 +1907,17 @@ fn finish_delete(c: &mut dyn Storage, key: &str) -> Result<usize, String> {
         let waiting = not_removed(c, key);
         let boxes: Vec<(u64, String)> = c.boxes().iter().map(|b| (b.place, b.name.clone())).collect();
         for (place, name) in boxes.iter().filter(|b| waiting.contains(&b.0)) {
+            if let (Some((rid, had)), Some(store)) = (moved, c.store(*place).cloned()) {
+                let (owner, signers) = (c.owner(), c.signers());
+                let mut on = Public::at(vec![store], &prefix);
+                for n in on.names(crate::talk::DIR).into_iter().filter(|n| !had.contains(n)) {
+                    let Ok(b) = on.get(&format!("{}/{n}", crate::talk::DIR)) else { continue };
+                    if crate::talk::written_by(&b, rid, &owner, &signers) {
+                        c.put(&format!("{under}left-{seq}/public/{}/{n}", crate::talk::DIR), &b)?;
+                        changed = true;
+                    }
+                }
+            }
             let removed = match c.store(*place) {
                 Some(store) => remove_from(c, store.as_ref(), &prefix, seq),
                 None => Err("not reached".into()),
@@ -1881,7 +1938,7 @@ fn finish_delete(c: &mut dyn Storage, key: &str) -> Result<usize, String> {
             changed = true;
         }
     }
-    changed |= clear_private(c, key, &marks, seq)?;
+    changed |= clear_private(c, key, &marks, seq, moved.map(|m| m.1))?;
     if changed {
         if let Err(e) = c.sync() {
             eprintln!("git {key}: not synced: {e}");
@@ -1908,7 +1965,7 @@ fn remove_from(c: &dyn Storage, store: &dyn PieceStore, prefix: &str, seq: u64) 
 // copy: its records are moved beside the order, where nothing reads them as
 // the repository's; packs and large files stay, named by nothing. Until the
 // name is in use again. Whether anything changed
-fn clear_private(c: &mut dyn Storage, key: &str, marks: &BTreeSet<String>, seq: u64) -> Result<bool, String> {
+fn clear_private(c: &mut dyn Storage, key: &str, marks: &BTreeSet<String>, seq: u64, moved: Option<&BTreeSet<String>>) -> Result<bool, String> {
     if marks.contains(&format!("made-{seq}")) {
         return Ok(false);
     }
@@ -1921,7 +1978,9 @@ fn clear_private(c: &mut dyn Storage, key: &str, marks: &BTreeSet<String>, seq: 
         .filter(|p| p.strip_prefix(&under).is_some_and(|n| !cleared || !(n.starts_with("packs/") || n.starts_with("lfs/"))))
         .collect();
     for path in &files {
-        if cleared {
+        // written while it got its new name
+        let late = || path[under.len()..].strip_prefix(crate::talk::DIR).and_then(|n| n.strip_prefix('/')).is_some_and(|n| moved.is_some_and(|had| !had.contains(n)));
+        if cleared || late() {
             let bytes = c.get(path)?;
             c.put(&format!("{DELETED}{key}/left-{seq}/{}", &path[under.len()..]), &bytes)?;
         }
@@ -1940,7 +1999,7 @@ fn made_again(c: &mut dyn Storage, repo: &str) -> Result<u64, String> {
     let marks = marks(c, &key);
     let seq = number(&marks);
     if seq != 0 && !marks.contains(&format!("made-{seq}")) {
-        clear_private(c, &key, &marks, seq)?;
+        clear_private(c, &key, &marks, seq, None)?;
         c.put(&format!("{DELETED}{key}/made-{seq}"), b"")?;
     }
     Ok(seq + 1)
@@ -1958,6 +2017,11 @@ pub struct Deleted {
 // before anything is removed: from then the repository is not listed, and
 // whatever is left to do is done at a later request
 pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
+    delete_as(c, repo, None)
+}
+
+// `moved` as for finish_delete
+fn delete_as(c: &mut dyn Storage, repo: &str, moved: Option<(&[u8; 16], &BTreeSet<String>)>) -> Result<Deleted, String> {
     if let Some(result) = c.delete_repository(repo) { return result.map(|()| Deleted { waiting: 0, finished: true }); }
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
@@ -1974,7 +2038,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
     c.put(&format!("{DELETED}{key}/order-{seq}"), b"")?;
     // a purge of its public copy still written down is this one now
     let _ = std::fs::remove_file(purges_dir(c).join(&key));
-    Ok(match finish_delete(c, &key) {
+    Ok(match finish_delete(c, &key, moved) {
         Ok(waiting) => Deleted { waiting, finished: true },
         Err(e) => {
             eprintln!("git {key}: the delete is not finished: {e}");
@@ -2015,6 +2079,11 @@ fn stopped_between(c: &mut dyn Storage, repo: &str, there: &Meta) -> Result<bool
 // name, in order, each following the new ids of the ones it followed, its
 // packs copied, and the old name's files deleted.
 pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String> {
+    rename_with(c, repo, to, fresh, false)
+}
+
+// `lose_missing`: without the comments no box gives back (talk::for_move)
+pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String> {
     if !repo_ok(to.as_bytes()) {
         return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
     }
@@ -2050,6 +2119,8 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     }
     let to = there.as_ref().map_or(to, |m| m.repo.as_str());
     // known by its id under both names, should this stop between them
+    // one that has no id until now has no comments either
+    let id = locate(c, repo).0.and_then(|(_, m)| m.rid);
     crate::talk::ensure_rid(c, repo, fresh)?;
     // read while the old name still has its record
     let secrets = crate::secrets::held(c, repo)?;
@@ -2079,13 +2150,13 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         run_objects.extend(objects);
     }
     // issues, pull requests and comments
-    renamed_records.extend(crate::talk::for_move(from.as_mut())?);
+    renamed_records.extend(crate::talk::for_move(from.as_mut(), id, lose_missing, Vec::new())?);
     // and what was left private when it went public, which stays private
     let (old_private, private_objects, private_talk) = if public {
         drop(from);
         let mut p = area(c, repo, false);
         let (files, objects) = crate::ci::for_move(p.as_mut(), &owner, repo, &signers);
-        (files, objects, crate::talk::for_move(p.as_mut())?)
+        (files, objects, crate::talk::for_move(p.as_mut(), id, lose_missing, Vec::new())?)
     } else {
         drop(from);
         (Vec::new(), BTreeMap::new(), Vec::new())
@@ -2159,8 +2230,59 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     if on_failure.is_some() {
         crate::secrets::set_on_failure(c, to, on_failure)?;
     }
-    delete(c, repo)?;
+    let had = [true, false].iter().flat_map(|p| area(c, to, *p).names(crate::talk::DIR)).collect();
+    let rid = m.rid.unwrap_or_default();
+    delete_as(c, repo, Some((&rid, &had)))?;
+    // the repository has its new name now, whatever comes of this: a look at
+    // it does the same
+    if let Err(e) = take_in_talk(c, &m) {
+        eprintln!("git {to}: what was written under its old name is not taken in yet: {e}");
+    }
     Ok(m)
+}
+
+// Issues, pull requests and comments a device of the owner wrote under a name
+// the repository no longer has (offline, or while it was renamed) were set
+// aside when that name was cleared (`clear_private`). They are signed for
+// its id: taken in here, and theirs alone. What was written in private stays
+// private, though the repository is public now. How many
+pub fn take_in_talk(c: &mut dyn Storage, m: &Meta) -> Result<usize, String> {
+    let Some(rid) = m.rid else { return Ok(0) };
+    let (owner, signers) = (c.owner(), c.signers());
+    let aside: Vec<String> = c
+        .list()
+        .into_iter()
+        .map(|l| l.path)
+        .filter(|p| p.strip_prefix(DELETED).is_some_and(|n| n.contains("/left-") && n.rsplit('/').nth(1) == Some(crate::talk::DIR)))
+        .collect();
+    let mut mine = Vec::new();
+    for path in aside {
+        let b = c.get(&path)?;
+        if crate::talk::written_by(&b, &rid, &owner, &signers) {
+            mine.push((path, b));
+        }
+    }
+    if mine.is_empty() {
+        return Ok(0);
+    }
+    for public in [false, true] {
+        let records: Vec<_> = mine
+            .iter()
+            .filter(|(p, _)| (m.public && p.contains("/public/")) == public)
+            .map(|(_, b)| (format!("{}/{}", crate::talk::DIR, hex(&id_of(b))), b.clone()))
+            .collect();
+        if !records.is_empty() {
+            let mut a = area(c, &m.repo, public);
+            a.put_all(None, &records)?;
+            a.done()?;
+        }
+    }
+    // it is where it belongs: the copy aside goes
+    for (path, _) in &mine {
+        c.delete(path)?;
+    }
+    c.sync()?;
+    Ok(mine.len())
 }
 
 #[cfg(test)]
