@@ -331,6 +331,20 @@ Any other            OpenAI-compatible        a base URL the member types  Beare
 - A custom base URL must be HTTPS, except a loopback or private-network
   address the member types (their own server), which the app says in one
   line. Redirects are not followed, so a key never goes to another host.
+- A model that thinks before it answers thinks as much as its maker chose,
+  often most of the wait (Gemini Helium's own level is high). A chat asks
+  for little, "Quick", unless the person picks "Thorough" beside the model;
+  that is kept with the chat. What asks for it is a line per provider
+  (`levels`, core/ai/core/src/provider.rs). A model that refuses it is asked
+  with the next, at last without, and remembered. A program's question and
+  the member's own server get nothing of it.
+- Until the first word the page says who is waited for, the seconds, and
+  that it thinks where the stream shows it. A provider that is full or
+  overloaded is said at once, with "Try again"; nothing else answers in its
+  place.
+- `ai.log`, beside the device's files, has a line an answer: the provider,
+  the model, and the milliseconds from Send to the request, the provider's
+  answer, the first word and the end. No word of a chat, no key.
 - Each provider's answers are labelled with its name and "your key", and
   its request id is kept in the provenance.
 

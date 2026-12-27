@@ -49,6 +49,7 @@ crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub at: u64
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub folder: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub pin: Limit
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub thorough: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub title: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub at: u64
@@ -303,7 +304,7 @@ crate::provider: pub const ANTHROPIC_VERSION: &str
 crate::provider: pub const PROVIDERS: &[Provider]
 crate::provider: pub fn anthropic_body(model: &str, messages: &[Message], tools: &[Tool], max_tokens: u32) -> Value
 crate::provider: pub fn base_ok(url: &str) -> Result<(String, bool), String>
-crate::provider: pub fn chat_request(key: &Key, model: &str, job: &Job) -> Result<Request, String>
+crate::provider: pub fn has_levels(p: &Provider) -> bool
 crate::provider: pub fn models_request(key: &Key) -> Result<Request, String>
 crate::provider: pub fn parse_models(body: &[u8]) -> Vec<String>
 crate::provider: pub fn provider(id: &str) -> Option<&'static Provider>

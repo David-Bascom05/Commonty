@@ -63,14 +63,29 @@ function leafUnder(c, id) {
 
 // how much of a long text this device's model has read
 const reading = (far) => el("c-meter", { percent: Math.round(far * 100), text: `${Math.round(far * 100)}%`, note: "read" });
-const answered = (live) => live.text ? body(live.text) : live.far ? reading(live.far) : el("div", { className: "ai-wait", role: "status", ariaLabel: "Writing" });
+const CHATGPT = "chatgpt";
+const keyOf = (id) => (ai.state?.keys ?? []).find((k) => k.id === id);
+const providerOf = (id) => ai.state?.providers.find((p) => p.id === keyOf(id)?.provider);
+// whom an answer is waited for: a provider by its name, the person's own server by the key's
+const whom = (pin) => { const p = providerOf(pin?.provider); return pin?.provider === CHATGPT ? "ChatGPT" : p?.custom ? keyOf(pin.provider).name : p?.name; };
+// until the first word: who is waited for, how long already, and whether it thinks
+function waiting(live) {
+  if (!live.whom) return el("div", { className: "ai-wait", role: "status", ariaLabel: "Writing" });
+  const secs = el("span", { className: "ai-secs", ariaHidden: "true" });
+  const tick = () => { secs.textContent = `${Math.max(0, Math.floor((Date.now() - live.since) / 1000))} s`; };
+  tick();
+  const timer = setInterval(() => (secs.isConnected ? tick() : clearInterval(timer)), 1000);
+  return el("div", { className: "ai-waits" }, el("div", { className: "ai-wait" }), el("span", { role: "status", text: live.thinking ? "Thinking" : `Waiting for ${live.whom}` }), secs);
+}
+const answered = (live) => live.text ? body(live.text) : live.far ? reading(live.far) : waiting(live);
 
 const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat === chatId) ?? null;
 
 // Where the next answer runs: the person's box, this device's model, or a key and its model.
 // The chat's own, else what the person last picked here, else the first
-const CHATGPT = "chatgpt";
 let picked = null;
+// two keys of one name are told apart by their last characters
+const keyName = (k) => (ai.state.keys.some((o) => o !== k && o.name === k.name) ? `${k.name} …${k.last4}` : k.name);
 function picker(meta, changed) {
   const sel = el("c-select", { className: "ai-pick", label: "Model", bare: true, size: "small", options: [] });
   const value = (p) => (p?.provider ? `${p.provider}\n${p.model}` : p?.routes?.[0] === "own" ? "own" : "");
@@ -90,7 +105,7 @@ function picker(meta, changed) {
       if (!ai.names.has(k.id)) {
         try { ai.names.set(k.id, (await ask({ do: "models", key: k.id })).models); } catch { continue; }
       }
-      for (const m of ai.names.get(k.id)) opts.push({ value: `${k.id}\n${m}`, label: `${m} · ${k.name}` });
+      for (const m of ai.names.get(k.id)) opts.push({ value: `${k.id}\n${m}`, label: `${m} · ${keyName(k)}` });
     }
     const chatgpt = ai.state?.chatgpt.signedIn;
     if (chatgpt) {
@@ -106,7 +121,7 @@ function picker(meta, changed) {
   };
   // filled again when a model or a key came or went
   const refresh = () => {
-    const now = JSON.stringify([readyModel()?.id, readyBox()?.model.id, (ai.state?.keys ?? []).map((k) => k.id), ai.state?.chatgpt.signedIn && ai.state.chatgpt.email]);
+    const now = JSON.stringify([readyModel()?.id, readyBox()?.model.id, (ai.state?.keys ?? []).map(keyName), ai.state?.chatgpt.signedIn && ai.state.chatgpt.email]);
     if (now !== made) { made = now; fill(); }
   };
   return { el: sel, pin, refresh };
@@ -142,8 +157,10 @@ function composer(chatId, meta) {
   const act = el("c-iconbutton", { className: "ai-send", variant: "primary" });
   const plan = el("div", { className: "ai-plan", hidden: true }, el("span", { text: "Using ChatGPT plan" }));
   // a device's and a box's model read text only, and ChatGPT takes no pictures from apps
+  const pace = el("c-select", { className: "ai-pick ai-pace", label: "Thinking", bare: true, size: "small", hidden: true,
+    options: [{ value: "quick", label: "Quick" }, { value: "thorough", label: "Thorough" }], value: meta?.thorough ? "thorough" : "quick" });
   const elsewhere = () => { const p = where.pin(); return Boolean(p.provider || p.routes); };
-  const where = picker(meta, (pin) => { attach.hidden = !pin.provider || pin.provider === CHATGPT; plan.hidden = pin.provider !== CHATGPT; ahead(); });
+  const where = picker(meta, (pin) => { attach.hidden = !pin.provider || pin.provider === CHATGPT; plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; ahead(); });
   // A long text is read by this device's model as soon as it is there, not only once it is sent
   const LONG = 800;
   const read = { text: "", parent: null, refused: null, done: false, timer: 0 };
@@ -187,11 +204,13 @@ function composer(chatId, meta) {
     const text = again ? "" : edited ? edited.text : box.value;
     const sent = again ? [] : edited ? edited.images : images;
     const parent = (again ?? edited)?.parent ?? (again || edited ? null : parentNow());
+    const since = Date.now();
+    const pin = where.pin();
     act.disabled = true;
     try {
       await kept.read();
       await kept.save();
-      const r = await ask({ do: "send", chat: chatId ?? kept.chat, parent, text, images: sent, regenerate: Boolean(again), pin: where.pin() });
+      const r = await ask({ do: "send", ago: Date.now() - since, thorough: pace.value === "thorough", chat: chatId ?? kept.chat, parent, text, images: sent, regenerate: Boolean(again), pin });
       if (!again && !edited) {
         kept.sent();
         box.value = "";
@@ -212,7 +231,8 @@ function composer(chatId, meta) {
       // a quick answer may be whole already
       if (!oc.records.has(r.answer)) {
         oc.leaf = r.question;
-        if (!ai.live.has(r.answer)) ai.live.set(r.answer, { chat: r.chat, id: r.answer, text: "" });
+        // its first events may be here before this
+        ai.live.set(r.answer, { chat: r.chat, id: r.answer, text: "", ...ai.live.get(r.answer), whom: whom(pin), since });
       }
       ai.chats = [{ id: r.chat, title: r.meta.title, at: r.meta.at }, ...(ai.chats ?? []).filter((x) => x.id !== r.chat)];
       if (chatId !== r.chat) go("ai", { chat: r.chat });
@@ -223,7 +243,7 @@ function composer(chatId, meta) {
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   box.addEventListener("input", () => { grow(); kept.type(box.value); canSend(); ahead(); });
   const wrap = el("div", { className: "ai-composer" }, attached, box, far, el("div", { className: "ai-bar" },
-    attach, where.el, el("span", { className: "grow" }),
+    attach, where.el, pace, el("span", { className: "grow" }),
     act), fileIn);
   const button = () => {
     where.refresh();
@@ -280,7 +300,8 @@ function message(c, r, comp, redraw, edit) {
   const at = sib.findIndex((x) => x.id === r.id);
   return el("div", { className: "ai-answer" },
     words(r) ? body(words(r)) : null,
-    r.error ? ai.state?.chatgpt.unknown?.line === r.error ? chatgptUnknown() : el("c-notice", { tone: "warn", text: r.error }) : null,
+    r.error ? ai.state?.chatgpt.unknown?.line === r.error ? chatgptUnknown() : el("div", { className: "ai-failed" }, el("c-notice", { tone: "warn", text: r.error }),
+      el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: () => comp.send({ again: r }) })) : null,
     el("div", { className: "ai-foot" },
       sib.length > 1 ? el("span", { className: "ai-branch" },
         el("c-iconbutton", { icon: "back", label: "Previous answer", size: "small", disabled: at === 0, onclick: () => { if (at > 0) { c.leaf = leafUnder(c, sib[at - 1].id); redraw(); } } }),
@@ -379,6 +400,8 @@ const aiScreen = {
       const c = chatId ? ai.opened.get(chatId) : null;
       if (c) {
         const w = writing(chatId);
+        // one found as the chat was opened
+        if (w) w.whom ??= whom(c.meta.pin);
         // what is read stays where it is; a new question is followed
         const end = fresh || atEnd() || (w && !thread.querySelector(`[data-live="${w.id}"]`));
         const typing = edit.now?.node.contains(document.activeElement);

@@ -450,6 +450,11 @@ pub fn run(http: &dyn Http, reach: &Reach, access: &str, model: &str, job: &Job,
                     return Ok((Done { usage, finish: Finish::Stopped }, id));
                 }
             }
+            "response.output_item.added" if v["item"]["type"] == "reasoning" => {
+                if out(Event::Thinking) == Flow::Stop {
+                    return Ok((Done { usage, finish: Finish::Stopped }, id));
+                }
+            }
             "response.completed" => return Ok((Done { usage, finish: Finish::Stop }, id)),
             "response.incomplete" => return Ok((Done { usage, finish: Finish::Length }, id)),
             "response.failed" => return Err(failed(&of["error"], access)),
