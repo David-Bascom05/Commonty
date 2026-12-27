@@ -76,7 +76,7 @@
    can be added, seen as the pointer is on the top */
 .pages-screen .pcover { position: relative; height: 30vh; max-height: 280px; background: var(--panel); }
 .pages-screen .pcover[hidden] { display: none; }
-.pages-screen .pcover img { display: block; width: 100%; height: 100%; object-fit: cover; user-select: none; }
+.pages-screen .pcover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; user-select: none; }
 .pages-screen .pcover.moves img { cursor: grab; touch-action: none; }
 .pages-screen .pcover.moves img:active { cursor: grabbing; }
 .pages-screen .pcoverhow { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 6px 12px; border-radius: var(--r-sm); background: var(--navy-deep); color: var(--paper); font-size: var(--t-sm); pointer-events: none; }
