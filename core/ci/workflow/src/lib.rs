@@ -18,6 +18,7 @@ pub mod release;
 pub mod report;
 pub mod resolve;
 pub mod secrets;
+pub mod warrant;
 pub mod workflow;
 
 use commonty_ci_core::trigger::{decide, Request, SecretMode, TriggerDecision};
