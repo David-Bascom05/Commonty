@@ -56,7 +56,7 @@ mod tests {
         set(&mut p, &page, "cover", &json!({ "file": pic, "y": 30 }).to_string());
         let all = json!({ "font": "serif", "small": true, "wide": true, "lock": true, "cover": { "file": pic, "y": 30 } });
         assert_eq!(look(&mut p, &page), all);
-        assert_eq!(p.files_all(), [pic.clone()], "it goes along when the page is shared");
+        assert_eq!(p.files_all(), std::slice::from_ref(&pic), "it goes along when the page is shared");
         // taken back one after the other, the lock not
         assert_eq!(p.handle(&json!({ "do": "undo", "page": page })).unwrap()["did"], true);
         assert_eq!(look(&mut p, &page)["cover"], Value::Null);

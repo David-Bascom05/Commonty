@@ -110,7 +110,7 @@
 .pages-screen .pcovered > .picon-wrap { margin-top: -42px; }
 .pages-screen .pserif .ptitle, .pages-screen .pserif .txt:not(.blk.code .txt) { font-family: Georgia, "Noto Serif", "Liberation Serif", serif; }
 .pages-screen .pmono .ptitle, .pages-screen .pmono .txt { font-family: var(--mono); }
-.pages-screen .psmall .txt:not(.h1, .h2, .h3) { font-size: var(--t-sm); }
+.pages-screen .psmall .txt:not(.h1):not(.h2):not(.h3) { font-size: var(--t-sm); }
 .pages-screen .psmall .txt.h1 { font-size: var(--t-xl); }
 .pages-screen .psmall .txt.h2 { font-size: var(--t-lg); }
 .pages-screen .psmall .txt.h3 { font-size: var(--t-md); }
