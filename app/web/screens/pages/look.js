@@ -46,6 +46,7 @@ export function pageTop({ look = {}, send, table = false, fixed = false, src, up
   // which part of the picture is seen: it is drawn up and down, or moved with the arrows
   function reposition() {
     const img = cover.querySelector("img"), was = now.cover.y;
+    if (!img) return;
     let y = was;
     const show = (to) => { y = Math.round(Math.min(100, Math.max(0, to))); img.style.objectPosition = `50% ${y}%`; };
     const done = (keep) => { if (keep && y !== was) put("cover", { ...now.cover, y }); drawn = null; draw(); cover.querySelector(".pcoveracts button")?.focus(); };
@@ -75,9 +76,9 @@ export function pageTop({ look = {}, send, table = false, fixed = false, src, up
       cover.hidden = !c;
       cover.className = `pcover${c?.pick ? ` pcover-${c.pick}` : ""}`;
       const acts = c && !fixed ? el("div", { className: "pcoveracts" }, act("Change cover", "photos", (e) => choose(e.currentTarget)), c.file ? act("Reposition", "arrow", reposition) : null, act("Remove", "x", () => put("cover", null))) : null;
-      const img = c?.file ? el("img", { alt: "", draggable: false, style: `object-position: 50% ${c.y}%` }) : null;
-      cover.replaceChildren(...[img, acts].filter(Boolean));
-      if (img) src(c.file).then((s) => { if (s) img.src = s; }, () => null); // the page is there without it
+      cover.replaceChildren(...[acts].filter(Boolean));
+      // (another may have been chosen while it was fetched)
+      if (c?.file) src(c.file).then((s) => { if (s && drawn === as && !cover.querySelector("img")) cover.prepend(el("img", { alt: "", draggable: false, src: s, style: `object-position: 50% ${c.y}%` })); }, () => null); // the page is there without it
     }
     add.cover.hidden = Boolean(c);
     if (!page) return;
