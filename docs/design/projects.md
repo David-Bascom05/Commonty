@@ -194,8 +194,8 @@ wrong, unless encryption forces it. What comes next, in this order:
 2. Notifications of the device's own on phone and desktop: built
    (Notifications, below) while Commonty is unlocked; a phone that is locked
    or closed waits for the preview notes there.
-3. An issue linked to pages, files, photos and Git: pages, files and photos
-   are built (Integrations, Pages, Files and Photos); Git next.
+3. An issue linked to pages, files, photos and Git: built (Integrations)
+   but for "Link issue" and the linked issues on Git's own pages, next.
 4. On a phone, the list and an issue as screens of their own.
 
 Four need a new stored form that an older app skips, one PR each, each with
@@ -810,6 +810,20 @@ issues, and people join the two with links where they want them.
   repository's pull requests (links or closes); from a pull request's page
   in Git, "Link issue" does the same. A hand link of the closing kind closes
   the issue when that pull request merges, as the words do.
+
+- Built: linking the member's own repositories, and their branches, pull
+  requests and issues, from Projects; the words, and the status following.
+  The app reads the linked repositories' records behind the window (Git's
+  `Records`, core/git/remote/src/records.rs): at an unlock, when a sync
+  brought something of Git's, when something was changed in Git here, and at
+  a look at an issue, at most twice a minute. A public repository's records
+  count only when the site gave them whole; until then what was read before
+  stands, and one never read is judged as by someone who cannot read it. The
+  commits' words are read from the repository's copy, so a device without one
+  goes by the title, the text and the branch.
+- Not built: "Link issue" on a pull request's page and the linked issues on
+  Git's pages; repositories of a shared space, which have no pull requests
+  or issues in the app, and other members' public ones.
 
 ### Pages
 

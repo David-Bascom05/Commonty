@@ -33,14 +33,14 @@ const manages = (r) => ["manage", "owner"].includes(r);
 
 // where a web page is, in short: what one with no title is called
 const host = (url) => { try { const u = new URL(url); return u.host.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname); } catch { return url; } };
-const inGit = (name, path) => { const [owner, ...repo] = name.split("/"); ctx.go("git", { to: path(owner, repo.join("/")) }); };
+const inGit = (name, path) => { const [owner, ...repo] = name.split("/"); own("git", { to: path(owner, repo.join("/")) })(); };
+// a place of the person's own, whichever space is picked
+const own = (...to) => async () => { if (currentSpace()?.id) await pickSpace(null); ctx.go(...to); };
 
 // what a press on a link opens, where the app has a place for it
 function opener(l) {
   if (!l.open || l.id === "new") return null;
   if (l.kind === "web") return () => ctx.openSite(l.url);
-  // the person's own, whichever space is picked
-  const own = (...to) => async () => { if (currentSpace()?.id) await pickSpace(null); ctx.go(...to); };
   if (l.kind === "page") return own("pages", { page: l.ref });
   if (l.kind === "file" && l.ref) return own("file", { name: l.title });
   if (l.kind === "photo" && l.ref) return own("photo", { id: l.ref, view: "timeline" });

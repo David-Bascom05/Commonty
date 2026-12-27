@@ -2,8 +2,9 @@
 //! saved through the system's own dialog, and the pages, files and photos an
 //! issue or a project links to
 use commonty_app_device::device::{persons_files, Device};
+use commonty_app_git::prelude::*;
 use commonty_app_pages::PagesExt;
-use commonty_app_projects::Thing;
+use commonty_app_projects::{Repository, Thing};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -82,6 +83,18 @@ impl commonty_app_projects::Beside for Beside {
         out.extend(files.into_iter().take(OFFERED).map(|l| (("file", commonty_storage::client::show_version(&l.version)), l.name)));
         out.extend(or_none("photos", photos(d, |_, name| holds(name), OFFERED)));
         Ok(out)
+    }
+
+    // the person's own: a shared space's have no pull requests or issues yet
+    fn repositories(&self, d: &Device, ids: &BTreeSet<String>) -> Result<Vec<Repository>, String> {
+        let got = d.git_in(None, commonty_git::app::Action::Records { ids: ids.iter().cloned().collect() })?;
+        serde_json::from_value(got).map_err(|e| format!("Git's records: {e}"))
+    }
+
+    fn identify(&self, d: &Device, name: &str) -> Result<String, String> {
+        let repo = name.split_once('/').map_or(name, |n| n.1).to_string();
+        let got = d.git_in(None, commonty_git::app::Action::Identify { repo })?;
+        got["id"].as_str().map(String::from).ok_or_else(|| "this repository has no id".into())
     }
 }
 
@@ -173,5 +186,19 @@ mod tests {
         assert!(offered("hinge").is_empty());
         d.pages(&json!({ "do": "delete_page", "page": spec })).unwrap();
         assert_eq!(titles(), ["Old/times.csv".to_string()].into());
+    }
+
+    // as Git writes them (app/git/src/e2e_git.rs, another_app_reads…)
+    #[test]
+    fn gits_records_are_read_as_git_writes_them() {
+        let got: Vec<Repository> = serde_json::from_value(json!([
+            { "id": null, "repo": "shed", "name": "david/shed", "defaultBranch": "main" },
+            { "id": "ab", "repo": "garden", "name": "david/garden", "defaultBranch": "main", "held": {
+                "branches": ["eng-7-beans", "main"], "issues": [{ "number": 2, "title": "Slugs", "open": true }],
+                "pulls": [{ "number": 1, "title": "Beans", "text": "Fixes ENG-7", "state": "review", "base": "main", "branch": "eng-7-beans", "checks": "", "messages": ["Where the beans go"] }] } },
+        ])).unwrap();
+        assert_eq!((got[0].id.as_deref(), got[0].held.is_none()), (None, true));
+        let held = got[1].held.as_ref().unwrap();
+        assert_eq!((held.pulls[0].state, held.issues[0].number), (commonty_projects::links::PullState::Review, 2));
     }
 }

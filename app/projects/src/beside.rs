@@ -1,23 +1,50 @@
 //! What an issue or a project links to in the person's other apps: pages,
-//! files and photos, by their titles as this device can open them. Projects
-//! knows none of those apps; the app gives it a `Beside` (app/tauri). A title
-//! is read with no memory in hand and behind the window, so a look at an
-//! issue never waits for another app
-use super::{with, Device, Open, Value, APP};
-use commonty_projects::links::{self, From, Library, To};
+//! files and photos, by their titles as this device can open them, and
+//! repositories with their branches, pull requests and issues. Projects knows
+//! none of those apps; the app gives it a `Beside` (app/tauri). They are read
+//! with no memory in hand and behind the window, so a look at an issue never
+//! waits for another app
+use super::{carry, now, tell, together, who, with, Device, Open, Value, APP};
+use commonty_projects::links::{self, From, GitIssue, GitView, Library, Pull, Repo, To};
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// A page, file or photo: its kind (`page`, `file` or `photo`) and its id there
 pub type Thing = (&'static str, String);
 
-/// The person's pages, files and photos
+/// A repository of the person's. It has an id from its first issue, pull
+/// request or link on; `held`: what it holds, for one asked for and read whole
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Repository {
+    pub id: Option<String>,
+    /// `owner/name`
+    pub name: String,
+    pub default_branch: String,
+    #[serde(default)]
+    pub held: Option<RepositoryHolds>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct RepositoryHolds {
+    pub branches: Vec<String>,
+    pub pulls: Vec<Pull>,
+    pub issues: Vec<GitIssue>,
+}
+
+/// The person's pages, files, photos and repositories
 pub trait Beside: Send + Sync {
     /// The titles of these; one that cannot be opened here is left out
     fn titles(&self, device: &Device, of: &BTreeSet<Thing>) -> Result<BTreeMap<Thing, String>, String>;
     /// Those whose title holds `text`, the best to offer first
     fn offer(&self, device: &Device, text: &str) -> Result<Vec<(Thing, String)>, String>;
+    /// Every repository, and what those with these ids hold
+    fn repositories(&self, device: &Device, ids: &BTreeSet<String>) -> Result<Vec<Repository>, String>;
+    /// The id of the repository of this name, made if it has none
+    fn identify(&self, device: &Device, name: &str) -> Result<String, String>;
 }
 
 static BESIDE: OnceLock<Box<dyn Beside>> = OnceLock::new();
@@ -47,6 +74,160 @@ impl Library for Titles {
     }
 }
 
+/// The linked repositories' records, as last read whole. One not read yet is
+/// not among them: what cites it is then judged as by a person who cannot
+/// read it, and nothing that holds is undone while this device is behind
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct Records {
+    repos: BTreeMap<String, (Repo, RepositoryHolds)>,
+    version: u64,
+}
+
+impl GitView for Records {
+    fn repos(&self) -> Vec<Repo> {
+        self.repos.values().map(|r| r.0.clone()).collect()
+    }
+    fn pulls(&self, repo: &str) -> Vec<Pull> {
+        self.repos.get(repo).map(|r| r.1.pulls.clone()).unwrap_or_default()
+    }
+    fn branches(&self, repo: &str) -> Vec<String> {
+        self.repos.get(repo).map(|r| r.1.branches.clone()).unwrap_or_default()
+    }
+    fn issues(&self, repo: &str) -> Vec<GitIssue> {
+        self.repos.get(repo).map(|r| r.1.issues.clone()).unwrap_or_default()
+    }
+    fn version(&self) -> u64 {
+        self.version
+    }
+}
+
+/// What is held of Git in a sitting
+#[derive(Default)]
+pub(crate) struct Followed {
+    records: Records,
+    at: Option<Instant>,
+    // being read, and something changed since
+    reading: bool,
+    again: bool,
+}
+
+// a look at an issue reads them again only so often; a change in Git at once
+const LOOKED: Duration = Duration::from_secs(30);
+
+// one with no id yet, as the picker gives it back
+const NAMED: &str = "name:";
+
+/// The repositories a picker offers
+pub(crate) fn repositories(device: &Device) -> Result<Value, String> {
+    device.unlocked_here()?;
+    let all = BESIDE.get().ok_or("nothing to link")?.repositories(device, &BTreeSet::new())?;
+    Ok(json!({ "repos": all.into_iter().map(|r| json!({ "id": r.id.unwrap_or_else(|| format!("{NAMED}{}", r.name)), "name": r.name })).collect::<Vec<_>>() }))
+}
+
+fn linked(o: &mut Open) -> BTreeSet<String> {
+    o.ws.iter().flat_map(|w| &w.teams).flat_map(|e| links::links(&e.team)).filter_map(|l| l.to.repo().map(String::from)).collect()
+}
+
+/// The linked repositories' records read again, and what they say written on
+/// the issues they name; whether anything changed. `also`: one about to be linked
+pub(crate) fn read_git(device: &Device, who: &str, also: Option<String>) -> Result<bool, String> {
+    let sitting = device.this_sitting().ok_or("locked")?;
+    let mut ids = sitting.memory(linked).ok_or("locked")?;
+    ids.extend(also);
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    let all = BESIDE.get().ok_or("nothing to link")?.repositories(device, &ids)?;
+    let was = sitting.memory(|o: &mut Open| o.followed.records.clone()).ok_or("locked")?;
+    let mut new = Records { repos: BTreeMap::new(), version: was.version };
+    for r in all {
+        let Some(id) = r.id.filter(|id| ids.contains(id)) else { continue };
+        let before = was.repos.get(&id);
+        let held = match (r.held, before) {
+            (Some(mut h), before) => {
+                // a pull request is never gone; one missing is of a box that
+                // did not answer for it this time
+                let have: BTreeSet<u64> = h.pulls.iter().map(|p| p.number).collect();
+                h.pulls.extend(before.iter().flat_map(|b| &b.1.pulls).filter(|p| !have.contains(&p.number)).cloned());
+                h
+            }
+            (None, Some(b)) => b.1.clone(),
+            (None, None) => continue,
+        };
+        new.repos.insert(id.clone(), (Repo { id, name: r.name, default_branch: r.default_branch }, held));
+    }
+    let same = new == was;
+    if !same {
+        new.version += 1;
+    }
+    let shared = sitting
+        .memory(|o: &mut Open| {
+            o.followed.at = Some(Instant::now());
+            o.followed.records = new.clone();
+        })
+        .ok_or("locked")
+        .and_then(|()| {
+            if same {
+                return Ok(false);
+            }
+            with(device, who, |w| {
+                let versions = |w: &commonty_projects::Workspace| w.teams.iter().filter(|e| together::is_space(&e.space)).map(|e| e.team.version).sum::<u64>();
+                let held = versions(w);
+                w.git = Arc::new(new);
+                w.sync_git(now());
+                versions(w) != held
+            })
+            .map_err(|_| "locked")
+        })?;
+    if shared {
+        carry(device);
+    }
+    Ok(!same)
+}
+
+/// Git's records changed, or may have: read again behind the window, once at
+/// a time, and once more when they changed meanwhile
+pub fn git_changed(device: &Device) {
+    follow(device, false);
+}
+
+fn follow(device: &Device, looked: bool) {
+    if !here() {
+        return;
+    }
+    let Some(sitting) = device.this_sitting() else { return };
+    let begin = |o: &mut Open| {
+        if o.ws.is_none() || (looked && o.followed.at.is_some_and(|a| a.elapsed() < LOOKED)) || linked(o).is_empty() {
+            return false;
+        }
+        o.followed.again |= o.followed.reading;
+        !std::mem::replace(&mut o.followed.reading, true)
+    };
+    if !sitting.memory(begin).unwrap_or(false) {
+        return;
+    }
+    let began = device.behind(APP, |s| loop {
+        match who(s.device()).and_then(|w| read_git(s.device(), &w, None)) {
+            Ok(true) => {
+                s.device().tell_page(APP);
+                tell::news(s);
+            }
+            Ok(false) => {}
+            Err(e) => eprintln!("projects: Git's records: {e}"),
+        }
+        let more = s.memory(|o: &mut Open| {
+            o.followed.reading = std::mem::take(&mut o.followed.again);
+            o.followed.reading
+        });
+        if more != Some(true) {
+            return;
+        }
+    });
+    if !began {
+        let _ = sitting.memory(|o: &mut Open| o.followed.reading = false);
+    }
+}
+
 fn thing(to: &To) -> Option<Thing> {
     match to {
         To::Page { page } => Some(("page", page.clone())),
@@ -63,14 +244,27 @@ pub(crate) fn offer(device: &Device, text: &str) -> Result<Value, String> {
 }
 
 /// Before a link is made: whether what it leads to can be opened here is
-/// known first
-pub(crate) fn before(device: &Device, who: &str, action: &Value) -> Result<(), String> {
+/// known first, and a repository with no id gets one. The action, with it
+pub(crate) fn before<'a>(device: &Device, who: &str, action: &'a Value) -> Result<Cow<'a, Value>, String> {
     if action["do"] != "link" || !here() {
-        return Ok(());
+        return Ok(Cow::Borrowed(action));
     }
-    let Some(t) = serde_json::from_value::<To>(action["to"].clone()).ok().as_ref().and_then(thing) else { return Ok(()) };
+    let mut action = Cow::Borrowed(action);
+    if let Some(name) = action["to"]["repo"].as_str().and_then(|r| r.strip_prefix(NAMED)) {
+        let id = BESIDE.get().ok_or("nothing to link")?.identify(device, name)?;
+        action.to_mut()["to"]["repo"] = json!(id);
+    }
+    let Ok(to) = serde_json::from_value::<To>(action["to"].clone()) else { return Ok(action) };
     with(device, who, |_| ())?;
-    read(device, BTreeSet::from([t])).map(|_| ())
+    if let Some(t) = thing(&to) {
+        read(device, BTreeSet::from([t]))?;
+    } else if let Some(repo) = to.repo() {
+        let known = |o: &mut Open| o.followed.records.repos.contains_key(repo);
+        if device.this_sitting().and_then(|s| s.memory(known)) != Some(true) {
+            read_git(device, who, Some(repo.into()))?;
+        }
+    }
+    Ok(action)
 }
 
 /// After a look at an issue's or a project's links: their titles are read
@@ -85,6 +279,7 @@ pub(crate) fn after(device: &Device, action: &Value) {
     if !here() {
         return;
     }
+    follow(device, true);
     let linked = |o: &mut Open| -> BTreeSet<Thing> {
         o.ws.iter().flat_map(|w| &w.teams).flat_map(|e| links::links(&e.team)).filter(|l| l.from == from).filter_map(|l| thing(&l.to)).collect()
     };

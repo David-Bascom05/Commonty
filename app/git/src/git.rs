@@ -81,6 +81,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::QueueSetting { .. } => true,
         // talking needs no git: a phone opens issues, comments and reviews
         Action::Issues { .. }
+        | Action::Records { .. }
+        | Action::Identify { .. }
         | Action::Notifications { .. }
         | Action::NotificationsRead { .. }
         | Action::Watch { .. }
@@ -177,6 +179,7 @@ pub fn writes(a: &Action) -> bool {
         || matches!(
             a,
             Action::NewIssue { .. }
+                | Action::Identify { .. }
                 | Action::Comment { .. }
                 | Action::LineComment { .. }
                 | Action::SetIssue { .. }
@@ -207,6 +210,7 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         | Action::DeleteBranch { repo, .. }
         | Action::Delete { repo }
         | Action::NewIssue { repo, .. }
+        | Action::Identify { repo }
         | Action::Star { repo, .. }
         | Action::Merge { repo, .. }
         | Action::ReleaseNew { repo, .. }

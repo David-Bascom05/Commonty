@@ -42,7 +42,7 @@ mod e2e_together;
 mod tests;
 mod you;
 
-pub use beside::{beside, Beside, Thing};
+pub use beside::{beside, git_changed, Beside, Repository, RepositoryHolds, Thing};
 
 const APP: &str = "projects";
 
@@ -63,6 +63,8 @@ struct Open {
     again: bool,
     // what the links lead to, by its title, as last read (beside.rs)
     titles: beside::Titles,
+    // the linked repositories' records
+    followed: beside::Followed,
     // the people of each shared team
     seats: BTreeMap<String, Arc<Seats>>,
     // the day and the teams' state that what is due was last looked at
@@ -147,6 +149,7 @@ fn workspace(device: &Device, who: &str, me: &str) -> Workspace {
     w.block_ahead = false;
     if beside::here() {
         w.library = Arc::new(beside::Titles::default());
+        w.git = Arc::new(beside::Records::default());
     }
     let (d, me) = (device.clone(), me.to_string());
     w.new_log = Box::new(move |team, space, money| {
@@ -374,6 +377,7 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     match action["do"].as_str() {
         Some("picture") => return pictures::add(device, &who(device)?, action),
         Some("library") if beside::here() => return beside::offer(device, action["text"].as_str().unwrap_or("")),
+        Some("gitRepos") if beside::here() => return beside::repositories(device),
         Some("pictureShow") => return pictures::show(device, action),
         Some("guests") => {
             with(device, &who(device)?, |_| ())?;
@@ -386,7 +390,7 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
         _ => {}
     }
     let who = who(device)?;
-    beside::before(device, &who, action)?;
+    let action = &*beside::before(device, &who, action)?;
     let space = action["space"].as_str().filter(|s| matches!(action["do"].as_str(), Some("newTeam" | "moveTeam")) && together::is_space(s));
     let Some(space) = space else {
         let done = with(device, &who, |w| {
@@ -508,6 +512,7 @@ impl Service for Hooks {
         if let Some(s) = device.this_sitting() {
             tell::news(&s);
         }
+        beside::git_changed(device);
     }
     fn after_sync(&self, device: &Device) {
         pictures::kept(device).give_now(device);
@@ -524,6 +529,9 @@ impl Service for Hooks {
         })
     }
     fn synced(&self, device: &Device, services: &BTreeSet<&'static str>) {
+        if services.contains("git") {
+            beside::git_changed(device);
+        }
         if let Some(s) = device.this_sitting().filter(|_| services.contains(APP)) {
             let _ = s.memory(|o: &mut Open| o.stale = true);
             // on the sync's own thread: the page is told when this is done
