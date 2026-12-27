@@ -107,6 +107,9 @@ pub trait PeopleExt {
     fn people_post(&self);
     /// Whom this person blocked, for what those would put in front of them
     fn people_blocked(&self) -> Result<Vec<[u8; 32]>, String>;
+    /// This person says yes to being invited to `thing`, somebody else's game
+    /// server: it is among theirs from now on
+    fn server_agreed(&self, thing: &str) -> Result<(), String>;
     /// This person's game server `name` is deleted: a new one of that name is
     /// shown to nobody
     fn server_deleted(&self, name: &str) -> Result<(), String>;
@@ -135,26 +138,43 @@ pub(crate) fn name_of(st: &Names, k: &Key) -> Option<String> {
 pub(crate) fn reading(sitting: &Sitting) -> Result<Read, String> {
     let line = sitting.memory(|h: &mut Held| h.line.clone()).ok_or("locked")?;
     let _one = line.lock().unwrap_or_else(|e| e.into_inner());
-    kept::read(sitting.device())
+    let r = kept::read(sitting.device())?;
+    tell_net(sitting, &r.all);
+    Ok(r)
+}
+
+// in the line of changes, so that an older list is never told after a newer
+fn tell_net(sitting: &Sitting, all: &Kept) {
+    if let Some(me) = sitting.device().account_key().ok().filter(|_| sitting.now()) {
+        sitting.device().privnet.let_in(kept::let_in(me, all, now()));
+    }
 }
 
 /// `change` to what this device keeps, in the line of all such changes: what
 /// it gives is saved before it is answered
 pub(crate) fn changing<T>(sitting: &Sitting, change: impl FnOnce(&mut Read) -> Result<T, String>) -> Result<T, String> {
+    writing(sitting, |r| {
+        if r.all.settings.is_none() {
+            let new = Settings::new()?;
+            (r.mine.settings, r.all.settings) = (Some(new), Some(new));
+        }
+        change(r)
+    })
+}
+
+// `changing` for what is no choice about Friends: it begins nothing there
+fn writing<T>(sitting: &Sitting, change: impl FnOnce(&mut Read) -> Result<T, String>) -> Result<T, String> {
     let line = sitting.memory(|h: &mut Held| h.line.clone()).ok_or("locked")?;
     let _one = line.lock().unwrap_or_else(|e| e.into_inner());
     let device = sitting.device();
     let mut r = kept::read(device)?;
-    if r.all.settings.is_none() {
-        let new = Settings::new()?;
-        (r.mine.settings, r.all.settings) = (Some(new), Some(new));
-    }
     let out = change(&mut r)?;
     // a round of a sitting that is over saves nothing into the next one
     if !sitting.now() {
         return Err("locked".into());
     }
     kept::write(device, &mut r.mine, now())?;
+    tell_net(sitting, &r.all);
     Ok(out)
 }
 
@@ -383,6 +403,15 @@ impl PeopleExt for Device {
     fn people_blocked(&self) -> Result<Vec<[u8; 32]>, String> {
         let all = reading(&self.this_sitting().ok_or("locked")?)?.all;
         Ok(all.people.iter().filter(|(_, r)| r.state == State::Blocked).filter_map(|(who, _)| person(who).ok()).collect())
+    }
+
+    fn server_agreed(&self, thing: &str) -> Result<(), String> {
+        commonty_accounts_guests::thing_owner(thing).ok_or("That is no game server.")?;
+        writing(&self.this_sitting().ok_or("locked")?, |r| {
+            r.mine.agreed.insert(thing.into(), now());
+            r.all.agreed.insert(thing.into(), now());
+            Ok(())
+        })
     }
 
     fn server_deleted(&self, name: &str) -> Result<(), String> {

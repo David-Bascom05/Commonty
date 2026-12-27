@@ -1632,6 +1632,9 @@ impl Device {
             }
         }
         self.offer_records();
+        if self.bound().is_some_and(|b| b.guest) {
+            self.privnet.let_in(crate::privnet::LetIn { all: true, ..Default::default() });
+        }
         self.privnet.run(self.net.router());
     }
 

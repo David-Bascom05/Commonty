@@ -25,7 +25,7 @@ use commonty_storage_net::remote::{spec, Route};
 use commonty_storage_net::server::PieceServer;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use commonty_storage::keys::Keys;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -490,6 +490,63 @@ fn an_ask_waits_for_the_boxes_and_a_lock_loses_nothing() {
     assert_eq!(names(ann, "asked"), ["ben"]);
     w.until(&[ann, ben], "the ask comes after the lock", || names(ben, "asks") == ["ann"]);
     assert!(sent(ann));
+}
+
+// Whose servers' networks a device is on (games.md): a friend's at once,
+// anybody else's after a yes, which all the person's devices know and which
+// begins nothing in Friends; and none of somebody blocked
+#[test]
+fn a_strangers_server_is_joined_after_a_yes_and_a_friends_at_once() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let thing = |d: &Device| commonty_accounts_guests::game_thing(&d.account_key().unwrap(), "craft");
+    let invites = |owner: &Device| {
+        placed(&w, ann, owner, "craft");
+        placed(&w, owner, owner, "craft");
+        let key = owner.with_client(|c| Ok(c.device_key())).unwrap();
+        owner.privnet.sign_invites(&owner.account_key().unwrap(), "craft", &[ann.account_key().unwrap()], &[], key.as_ref()).unwrap();
+        for d in [owner, ann] {
+            d.fresh_state().unwrap();
+            d.offer_records();
+        }
+        let chain = |d: &Device| d.with_client(|c| Ok(commonty_network::kept::chain_record(c.account()))).unwrap();
+        // (what ann holds already is refused as stale)
+        ann.privnet.held().unwrap().take(&[owner.feed.offered(), vec![chain(owner), chain(ann)]].concat(), now());
+        assert!(ann.privnet.server_list(&owner.account_key().unwrap(), "craft").is_some(), "the list is with ann");
+    };
+    // the game networks ann's device would be on, by their owners
+    let me = ann.with_client(|c| Ok(c.device_key().public())).unwrap();
+    let on = || {
+        let nets = ann.privnet.held().unwrap().networks(now());
+        let games = nets.iter().filter(|n| n.kind == commonty_network::rules::Kind::Game && n.nodes.iter().any(|x| x.carrier.0 == me));
+        games.map(|n| n.label.clone()).collect::<BTreeSet<_>>()
+    };
+    let of = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    invites(ben);
+    invites(cat);
+    assert_eq!(on(), of(&[]), "nothing read yet");
+    ann.people_blocked().unwrap();
+    assert_eq!(on(), of(&[]), "before the yes");
+    assert!(ann.server_agreed("game:craft").is_err());
+    ann.server_agreed(&thing(cat)).unwrap();
+    assert_eq!(on(), of(&["cat"]));
+    assert!(crate::kept::read(ann).unwrap().all.settings.is_none(), "it begins nothing in Friends");
+    befriend(&w, ann, ben, &[ann, ben]);
+    assert_eq!(on(), of(&["ben", "cat"]), "a friend's needs no yes");
+    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+    assert_eq!(on(), of(&["cat"]), "no friend any more");
+    // after a lock nothing, until it is known again
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    assert_eq!(on(), of(&[]), "locked");
+    ann.unlock(Some("654321")).unwrap();
+    ann.people_blocked().unwrap();
+    assert_eq!(on(), of(&["cat"]), "a yes is kept");
+    let other = serde_json::json!({ "agreed": { thing(ben): now() } }).to_string();
+    ann.save_file(&format!("{}{}", crate::kept::FOLDER, "ab".repeat(32)), other.as_bytes()).unwrap();
+    ann.people_blocked().unwrap();
+    assert_eq!(on(), of(&["ben", "cat"]), "said on another device");
+    ann.people(&Ask::Block { person: id(cat) }).unwrap();
+    assert_eq!(on(), of(&["ben"]), "blocked");
 }
 
 // what a person's other device chose counts on this one, and a list that

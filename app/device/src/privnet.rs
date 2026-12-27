@@ -17,7 +17,7 @@ use commonty_network::userspace::Stack;
 use commonty_network::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -103,8 +103,28 @@ pub struct ServerList {
     pub managers: Vec<[u8; 32]>,
 }
 
+/// Whose game servers this device joins the networks of. An invitation from
+/// anybody else is asked about first (docs/design/games.md)
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LetIn {
+    /// a guest: each server came by a link they opened themselves
+    pub all: bool,
+    /// this account, and its friends
+    pub owners: BTreeSet<[u8; 32]>,
+    /// servers this person said yes to
+    pub things: BTreeSet<String>,
+}
+
+impl LetIn {
+    fn has(&self, owner: &[u8; 32], thing: &str) -> bool {
+        self.all || self.owners.contains(owner) || self.things.contains(thing)
+    }
+}
+
 #[derive(Default)]
 pub struct Privnet {
+    // None: not known yet in this sitting, which lets nobody in
+    let_in: Arc<Mutex<Option<LetIn>>>,
     // one_list
     lists: Mutex<()>,
     keeper: Mutex<Option<Arc<Keeper>>>,
@@ -148,7 +168,13 @@ impl Privnet {
         let mut k = self.keeper.lock().unwrap_or_else(|e| e.into_inner());
         if k.is_none() {
             let s = signers?;
-            *k = Some(Arc::new(Keeper::new(s, Some(dir.join(RECORDS_FILE)))));
+            let made = Arc::new(Keeper::new(s, Some(dir.join(RECORDS_FILE))));
+            let let_in = self.let_in.clone();
+            made.join_only(Box::new(move |h| {
+                h.kind != commonty_network::records::HostedKind::GameServer
+                    || let_in.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|l| l.has(&h.owner, &h.thing))
+            }));
+            *k = Some(made);
             let s = Settings::read(dir);
             // the saved forwards' ports, taken now
             for f in &s.forwards {
@@ -162,6 +188,24 @@ impl Privnet {
 
     pub fn held(&self) -> Option<Arc<Keeper>> {
         self.keeper.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whose servers are joined, from now on
+    pub fn let_in(&self, now: LetIn) {
+        let mut l = self.let_in.lock().unwrap_or_else(|e| e.into_inner());
+        if l.as_ref() != Some(&now) {
+            *l = Some(now);
+            drop(l);
+            if let Some(k) = self.held() {
+                k.rule_changed();
+            }
+        }
+    }
+
+    /// Whether `owner`'s server `thing` is joined, or its invitation is still
+    /// to be asked about. None: not known yet
+    pub fn lets(&self, owner: &[u8; 32], thing: &str) -> Option<bool> {
+        self.let_in.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.has(owner, thing))
     }
 
     /// A guests ledger this device was given (a step's answer, a read):
@@ -320,6 +364,7 @@ impl Privnet {
     /// On lock: the networks are left with the transport
     pub fn stop(&self) {
         self.run(None);
+        *self.let_in.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     // binds a saved forward's port and holds it; one that cannot is down
