@@ -138,7 +138,6 @@ window.__layoutCheck = (scope = document.body) => {
       if (r.b - left > m.t + 2) out.add(`under Monty: ${say(node)}`);
     };
     for (const it of items) if (it.node.nodeType === 3 && !it.e.closest("#monty")) {
-      const range = document.createRange();
       range.selectNodeContents(it.node);
       for (const r of range.getClientRects()) under(it.node, it.e, box(r), it.e);
     }
