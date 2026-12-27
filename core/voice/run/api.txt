@@ -24,6 +24,7 @@ crate: impl Recorder :: pub fn level(&self) -> f32
 crate: impl Recorder :: pub fn new(source: Arc<dyn Source>) -> Recorder
 crate: impl Recorder :: pub fn recording(&self) -> Option<(Kind, f32)>
 crate: impl Recorder :: pub fn retry(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
+crate: impl Recorder :: pub fn run(&self) -> Option<u64>
 crate: impl Recorder :: pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<u64, String>
 crate: impl Recorder :: pub fn stop(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
 crate: impl Recorder :: pub fn stop_run(&self, run: u64, dir: &Path, ctx: &Context) -> Result<Finished, String>
