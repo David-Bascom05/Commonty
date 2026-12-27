@@ -16,7 +16,11 @@ export function ciData(call, wrote) {
     runWorkflow: (r, workflow, ref, inputs) => wrote(call({ do: "runWorkflow", repo: r, workflow, ref: ref ?? null, inputs })),
     runSummary: (r, run) => call({ do: "runSummary", repo: r, run }),
     runLog: (r, run) => call({ do: "runLog", repo: r, run }),
-    runLive: (r, commit, workflow) => call({ do: "runLive", repo: r, commit, workflow }),
+    runLive: (r, commit, workflow, job) => call({ do: "runLive", repo: r, commit, workflow, job: job ?? null }),
+    runPage: (r, commit, workflow) => call({ do: "runPage", repo: r, commit, workflow }),
+    runSteps: (r, run) => call({ do: "runSteps", repo: r, run }),
+    runStop: (r, commit, workflow) => wrote(call({ do: "runStop", repo: r, commit, workflow })),
+    runAgain: (r, commit, workflow, all) => wrote(call({ do: "runAgain", repo: r, commit, workflow, all })),
     secrets: (r) => call({ do: "secrets", repo: r }),
     setSecret: (r, name, value, branches, workflows) => wrote(call({ do: "secretSet", repo: r, name, value, branches, workflows })),
     deleteSecret: (r, name, environment) => wrote(call({ do: "secretDelete", repo: r, name, environment: environment ?? null })),
@@ -63,8 +67,38 @@ export const logOf = (p, host, run, label = "Build log") => shown(label, "run-lo
   return el("pre", { tabIndex: 0, ariaLabel: label, text: `${cut ? "The start is left out: the whole log is under Actions.\n\n" : ""}${lines || "The build said nothing."}` });
 });
 
-// the log of a build still going on, followed while it is shown. The page is
-// drawn anew when the build moves on: a log that was open is open again
+// Asks every three seconds for the log so far of a job still going on, while
+// `wanted()`. `drawn(text)` shows it, `say(why)` says in words what is not
+// there; what is shown stays when a box does not answer. Shared by a site's
+// build and a run's page
+export function follow(p, host, { commit, workflow, job }, { wanted, drawn, say }) {
+  let timer = 0, had = false;
+  const look = async () => {
+    clearTimeout(timer);
+    if (!wanted()) return;
+    let again = true;
+    try {
+      const { here, text, cut } = await host.data.runLive(p.repo, commit, workflow, job);
+      if (!wanted()) return;
+      again = here;
+      if (text !== null) { had = true; drawn(text.replace(COLOURS, "").trimEnd()); }
+      say(!here ? "Another of your devices follows this build. The log is here once it ends." : text === null ? "Nothing yet." : cut ? "The start is left out until the build ends." : "");
+    } catch { if (!had) say("Your box did not answer yet."); }
+    if (again) timer = setTimeout(look, 3000);
+  };
+  return { look, stop: () => clearTimeout(timer) };
+}
+
+// what grows in `box` is followed at its end, and left where it is when
+// someone reads further up
+export function atEnd(box, change) {
+  const end = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+  change();
+  if (end) box.scrollTop = box.scrollHeight;
+}
+
+// the log of a site's build, followed while it is shown. The page is drawn
+// anew when the build moves on: a log that was open is open again
 let followed = "";
 export function followLog(p, host, { commit, workflow }) {
   const its = `${p.owner}/${p.repo} ${commit}`;
@@ -73,31 +107,15 @@ export function followLog(p, host, { commit, workflow }) {
   const pre = el("pre", { tabIndex: 0, ariaLabel: label, hidden: true });
   const body = el("div", { className: "run-log", hidden: true }, says, pre);
   const button = opener(label, () => show(body.hidden));
-  let timer = 0;
   const say = (text) => { says.textContent = text; says.hidden = !text; };
-  const look = async () => {
-    if (body.hidden || !body.isConnected) return;
-    let again = true;
-    try {
-      const { here, text, cut } = await host.data.runLive(p.repo, commit, workflow);
-      again = here;
-      if (text !== null) {
-        // left where it is when someone reads further up
-        const end = pre.hidden || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
-        pre.textContent = text.replace(COLOURS, "").trimEnd();
-        pre.hidden = false;
-        if (end) pre.scrollTop = pre.scrollHeight;
-      }
-      say(!here ? "Another of your devices follows this build. The log is here once it ends." : text === null ? "Nothing yet." : cut ? "The start is left out until the build ends." : "");
-    } catch { if (pre.hidden) say("Your box did not answer yet."); } // what is shown stays, and it is asked again
-    if (again) timer = setTimeout(look, 3000);
-  };
+  const live = follow(p, host, { commit, workflow }, { say, wanted: () => !body.hidden && body.isConnected,
+    drawn: (text) => { pre.hidden = false; atEnd(pre, () => { pre.textContent = text; }); } });
   const show = (on) => {
-    clearTimeout(timer);
+    live.stop();
     body.hidden = !on;
     button.ariaExpanded = String(on);
     followed = on ? its : "";
-    if (on) { if (pre.hidden) say("Nothing yet."); look(); }
+    if (on) { if (pre.hidden) say("Nothing yet."); live.look(); }
   };
   if (followed === its) queueMicrotask(() => show(true));
   return [button, body];

@@ -110,6 +110,35 @@ done. The app's sender takes the queue:
 of this repository's workflows (not `release.yml`) and has the pinned engine
 plan each one as written.
 
+### The run page
+
+One page for a workflow's run on a commit, in the app
+(`app/web/screens/git/runs.js`, `core/git/remote/src/runpage.rs`), at
+`/<owner>/<repository>/actions/<commit>/<workflow file>`.
+
+- The graph: a job is a box, a matrix one box with its legs in it, and a line
+  leads from each job to the ones that need it. A line another way already
+  shows is left out.
+- While the run goes on, its state is the one its jobs are queued from, on
+  the device that sent it. Afterwards, and on every other device, it is worked
+  out from the workflow at the commit and the jobs' records.
+- It opens at the first job that failed, else the one running, and at the step
+  that failed. A step shows its last 1 MB, a log 8 MB in all; the whole log can
+  be saved. Colours and lines written over again are left out.
+- The search goes over the whole log shown and opens the steps it finds
+  something in.
+- Stop ends the run: jobs on a box are stopped, jobs not sent yet are recorded
+  as cancelled, and a job with `if: always()` still runs, as on GitHub.
+- Run again takes all of the workflow, or only what did not pass and the jobs
+  it needs (their outputs and artifacts are gone by then). The attempts before
+  stay readable. A run a person or the clock started is not run again
+  from here yet: its inputs are not kept.
+- While a job runs, its page shows the log so far (its last 64 KB, looked for
+  every three seconds) on the device that sent it, by the same code as a
+  site's build. The steps are there once the job ends. Other devices see the
+  log then.
+- Another member's repository shows its runs as a list, without this page.
+
 ## Where jobs run
 
 - Your own hardware: your boxes, and your computers running the app.
@@ -1365,6 +1394,20 @@ Home, so it holds alone; `NEEDS` names the one that relies on another
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
 splits them over up to five machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
+
+A step is an act in the page and a check of what it must show. It is looked at
+when the page is at rest (`walk_look.js`): no call to the app unanswered, no
+timer of 1.4 s or less due, nothing moving, two frames drawn. A page that never
+rests (a film) is looked at from 1.4 s on. The check must have been false
+before the act, or once it began; a check that holds all along proves nothing
+of its act, and the step fails. A step for what an act must leave as it is says
+why (`still`), and is looked at after 1.4 s, so what must not happen has time
+to.
+
+Four sections still wait those 1.4 s at every step, and may hold before their
+act: Games, Git, Computers and Pages (`UNSTEPPED` in walk.rs). The log says
+which of their steps held before ("held before its act"). A section leaves the
+list when its steps pass without it.
 
 ## Required proofs
 

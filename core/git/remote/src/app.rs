@@ -159,8 +159,21 @@ pub enum Action {
     RunSummary { repo: String, run: String },
     // the end of a run's log, to show
     RunLog { repo: String, run: String },
-    // the log so far of a workflow's job still running for a commit, to follow
-    RunLive { repo: String, commit: String, workflow: String },
+    // the log so far of a workflow's job still running for a commit, to follow;
+    // `job`: that queued job, else the first there is
+    RunLive {
+        repo: String,
+        commit: String,
+        workflow: String,
+        #[serde(default)]
+        job: Option<String>,
+    },
+    // one workflow's run for a commit as its page shows it, a job's log step
+    // by step, and the two things done to a run (runpage.rs)
+    RunPage { repo: String, commit: String, workflow: String },
+    RunSteps { repo: String, run: String },
+    RunStop { repo: String, commit: String, workflow: String },
+    RunAgain { repo: String, commit: String, workflow: String, all: bool },
     // the repository's CI secrets (values are set, never read back) and what
     // a failed job does to the others (ci.md, Failing at once)
     Secrets { repo: String },
@@ -2007,6 +2020,10 @@ impl Local {
                 crate::ci::read(c, &repo, &run, &name, &dest)?;
                 Ok(serde_json::json!({ "path": dest }))
             }
+            Action::RunPage { repo, commit, workflow } => crate::runpage::page(c, self, &repo, &commit, &workflow),
+            Action::RunSteps { repo, run } => crate::runpage::steps(c, self, &repo, &run),
+            Action::RunStop { repo, commit, workflow } => crate::runpage::stop(c, self, &repo, &commit, &workflow),
+            Action::RunAgain { repo, commit, workflow, all } => crate::runpage::again(c, self, &repo, &commit, &workflow, all),
             Action::RunSummary { repo, run } => {
                 let dest = self.dir.join(format!("summary-{}.tmp", std::process::id()));
                 let read = crate::ci::read(c, &repo, &run, "summary.md", &dest);
