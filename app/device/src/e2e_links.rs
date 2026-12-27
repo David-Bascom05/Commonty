@@ -1,200 +1,21 @@
-//! Links for people without Commonty, from the app to a stranger's browser: a
-//! users service, two boxes, the door's own program and two devices.
+//! Links for people without Commonty, from the app to a stranger's browser
+//! (testing/links.rs), as Files makes them.
 use crate::device::Device;
-use crate::links::Action;
-use crate::signin::{stand_in, Config};
+use crate::testing::links::*;
 use crate::testing::*;
-use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::transport::Http;
-use commonty_accounts::{Speaker, Users};
-use commonty_accounts_worker::local::serve;
-use commonty_accounts_worker::service::Service;
-use commonty_app_core::commands::{Manage, SignIn};
+use commonty_app_core::commands::Manage;
 use commonty_app_core::lock::Why;
-use commonty_app_keystore::FileStore;
 use commonty_links::link::Link;
-use commonty_links::seal::{sealed_len, List, WHOLE};
+use commonty_links::seal::WHOLE;
 use commonty_links_boxes::{list_id, serving};
-use commonty_storage::catalog::BoxRec;
-use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
-use zeroize::Zeroizing;
-
-fn ask(d: &Device, action: Value) -> Value {
-    d.links(&serde_json::from_value::<Action>(action).unwrap()).unwrap()
-}
-
-fn put(d: &Device, name: &str, bytes: &[u8]) {
-    d.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string())).unwrap();
-}
-
-fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
-    let began = Instant::now();
-    let end = began + Duration::from_secs(75);
-    loop {
-        if let Some(t) = f() {
-            eprintln!("{what}: after {:?}", began.elapsed());
-            return t;
-        }
-        assert!(Instant::now() < end, "never: {what}");
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
-fn link(d: &Device, id: &str) -> Option<Value> {
-    ask(d, json!({ "do": "list" }))["links"].as_array().unwrap().iter().find(|l| l["id"] == id).cloned()
-}
-
-fn ready(d: &Device, id: &str) -> Value {
-    until("ready", || {
-        let l = link(d, id).unwrap();
-        if l["state"] != "ready" { d.links_now(); }
-        (l["state"] == "ready").then_some(l)
-    })
-}
-
-// a stranger's browser: what there is, by name, or the door's refusal
-fn opened(site: &str, address: &str, password: Option<&str>) -> Result<(List, BTreeMap<String, Vec<u8>>), u16> {
-    opened_as(site, address, password, &|| {})
-}
-
-// `meanwhile`: what the app's own clock does
-fn opened_as(site: &str, address: &str, password: Option<&str>, meanwhile: &dyn Fn()) -> Result<(List, BTreeMap<String, Vec<u8>>), u16> {
-    let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
-    let keys = Link::read(address).unwrap().keys(password);
-    let end = Instant::now() + Duration::from_secs(75);
-    let get = |pack: &str, from: u64, to: u64| loop {
-        assert!(Instant::now() < end, "the door says: later");
-        let mut r = agent.get(format!("{site}/v1/packs/{}/{pack}?from={from}&to={to}", hex::encode(keys.id)));
-        if let Some(p) = keys.proof {
-            r = r.header("link-proof", hex::encode(p));
-        }
-        let mut r = r.header("cf-connecting-ip", "192.0.2.7").call().unwrap();
-        match r.status().as_u16() {
-            200 => return Ok((r.headers()["link-length"].to_str().unwrap().parse::<u64>().unwrap(), r.body_mut().with_config().limit(1 << 26).read_to_vec().unwrap())),
-            429 | 503 => {
-                std::thread::sleep(Duration::from_millis(200));
-                meanwhile();
-            }
-            other => return Err(other),
-        }
-    };
-    let (len, _) = get("list", 0, 4096)?;
-    let list = List::open(&get("list", 0, len)?.1, &keys).unwrap();
-    let mut files = BTreeMap::new();
-    for i in &list.items {
-        let part = &i.parts[WHOLE];
-        let (mut at, end, mut sealed) = (part.at, part.at + sealed_len(part.size), Vec::new());
-        while at < end {
-            let to = (at + (4 << 20)).min(end);
-            sealed.extend(get(&part.pack.to_string(), at, to)?.1);
-            at = to;
-        }
-        files.insert(i.name.clone(), part.open_all(&sealed).unwrap().to_vec());
-    }
-    Ok((list, files))
-}
-
-// one at a time: the links site is one for the whole process
-static ONE: Mutex<()> = Mutex::new(());
-
-struct World {
-    ann: Device,
-    phone: Device,
-    users: Users,
-    site: &'static str,
-    listen: std::net::SocketAddr,
-    door: tokio::task::JoinHandle<Result<(), String>>,
-    config: Box<dyn Fn() -> serving::Config>,
-    url: String,
-    rt: tokio::runtime::Runtime,
-    tmp: tempfile::TempDir,
-    _svc: Box<dyn std::any::Any>,
-    _one: MutexGuard<'static, ()>,
-}
-
-fn sync(d: &Device) {
-    d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
-}
-
-/// A person with two devices, two boxes and the door's own program.
-fn world() -> World {
-    let one = ONE.lock().unwrap_or_else(|p| p.into_inner());
-    let rt = runtime();
-    let tmp = tempfile::tempdir().unwrap();
-    let owner_key = [5; 32];
-    let (admin, admin_public) = ssh_key(tmp.path());
-    let names = SigningKey::from_bytes(&[77; 32]);
-    let names_key = Speaker::public(&names);
-    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
-    service.set_names_key(names);
-    let (addr, svc) = serve(service).unwrap();
-    let url = format!("http://{addr}");
-    let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
-    users.set_names_key(Some(names_key));
-    let first = invite_key(&new_secret().unwrap());
-    first_invite(&users, &admin, Speaker::public(&first));
-    users.hold(&first, "david").unwrap();
-    let way = SigningKey::from_bytes(&[6; 32]);
-    let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &way, None).unwrap();
-    let device = |name: &str, boxes: &[BoxRec]| {
-        let dir = tmp.path().join(name);
-        Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
-            transport: Arc::new(Http::new(&url)), owner: Some(owner_key), admins: vec![admin_public.clone()], boxes: boxes.to_vec(),
-            mail_url: None, mail_keys: vec![], names_key: Some(names_key), users_url: None, storage_url: None, storage_key: None,
-            transport_relays: Vec::new(), domain: "commonty.org".into(),
-        }, None, None)
-    };
-    let ann = device("ann", &[]);
-    let secret = new_secret().unwrap();
-    users.invite(&david, &way, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
-    ann.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();
-    let recovery = ann.test_sign_up(pin()).unwrap().recovery.unwrap();
-    let boxes: Vec<BoxRec> = (1..=2u8).map(|n| {
-        let key = SigningKey::from_bytes(&[20 + n; 32]);
-        let public = key.verifying_key().to_bytes();
-        let gate = box_gate(public, owner_key, names_key, &url);
-        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
-        BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
-    }).collect();
-    // a box takes nothing signed in the second it started
-    std::thread::sleep(Duration::from_millis(1100));
-    ann.with_client_mut(|c| {
-        for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
-        ann.net.connect(c);
-        Ok(())
-    }).unwrap();
-
-    // (known to the door as it starts: one that comes later is within a minute)
-    sync(&ann);
-    let phone = device("phone", &boxes);
-    phone.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery), pin: pin() }).unwrap();
-    phone.with_client_mut(|c| { phone.net.connect(c); Ok(()) }).unwrap();
-
-    // the door's own program
-    let page = tmp.path().join("page");
-    std::fs::create_dir_all(&page).unwrap();
-    std::fs::write(page.join("index.html"), "<script src=\"/_/site/page.js\"></script>").unwrap();
-    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
-    let site: &'static str = Box::leak(format!("http://{}", listener.local_addr().unwrap()).into_boxed_str());
-    stand_in("linksUrl", site);
-    let listen = listener.local_addr().unwrap();
-    let (paths, state, cache): (Vec<_>, _, _) = (boxes.iter().map(|b| b.path.clone()).collect(), tmp.path().join("state"), tmp.path().join("cache"));
-    let config = move || serving::Config {
-        listen, users_url: String::new(), fleet: hex::encode(owner_key), names_key: hex::encode(names_key),
-        admins: vec![admin_public.clone()], boxes: paths.clone(), state: state.clone(),
-        cache: cache.clone(), cache_bytes: 64 << 20, added_bytes: 64 << 20, page: page.clone(), tunnelled: true,
-    };
-    let door = rt.spawn(serving::run(config(), Box::new(Http::new(&url)), listener));
-    World { ann, phone, users, site, listen, door, config: Box::new(config), url, rt, tmp, _svc: Box::new(svc), _one: one }
-}
+use std::time::Duration;
 
 #[test]
 fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
-    let World { ann, phone, users, site, listen, door, config, url, rt, tmp, _svc, _one } = world();
+    let LinkWorld { ann, phone, users, site, listen, door, config, url, rt, tmp, _svc, _one } = world();
     let picture: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
     put(&ann, "Summer/notes.txt", b"sun");
     put(&ann, "Summer/deep/beach.jpg", &picture);
@@ -320,7 +141,7 @@ fn all_there(d: &Device, id: &str) -> bool {
 }
 
 /// The phone has the links and, once it asked and was answered, their keys.
-fn known_to_both(w: &World, id: &str) {
+fn known_to_both(w: &LinkWorld, id: &str) {
     sync(&w.ann);
     sync(&w.phone);
     until("the phone has the keys", || {
@@ -434,7 +255,7 @@ fn two_devices_that_send_one_link_leave_each_others_files() {
 }
 
 /// Adds a file as the page does.
-fn add_to(w: &World, address: &str, name: &str, data: &[u8]) -> u16 {
+fn add_to(w: &LinkWorld, address: &str, name: &str, data: &[u8]) -> u16 {
     let keys = Link::read(address).unwrap().keys(None);
     let (list, _) = opened(w.site, address, None).unwrap();
     let Some(adds) = list.adds else { return 0 };
@@ -442,7 +263,7 @@ fn add_to(w: &World, address: &str, name: &str, data: &[u8]) -> u16 {
     add_sealed(w, &keys.id, &sealed)
 }
 
-fn add_sealed(w: &World, id: &[u8; 32], sealed: &[u8]) -> u16 {
+fn add_sealed(w: &LinkWorld, id: &[u8; 32], sealed: &[u8]) -> u16 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(1);
     let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
@@ -541,5 +362,43 @@ fn a_file_sealed_to_a_key_that_is_not_here_yet_waits_for_it() {
     drop(hold);
     w.ann.lock(Why::Asked);
     w.phone.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+/// An app whose library cannot always be read.
+struct Shelf(std::sync::atomic::AtomicBool);
+static SHELF: Shelf = Shelf(std::sync::atomic::AtomicBool::new(true));
+impl crate::hooks::Service for Shelf {
+    fn forget(&self, _: &Device, _: u64) {}
+    fn linked(&self, _: &Device, _: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>> {
+        let make = |_: &Device| Ok(vec![(WHOLE.to_string(), b"one book".to_vec())]);
+        let want = || crate::links::Want { name: "book.txt".into(), version: "1".into(), size: 8, about: json!(null), from: crate::links::From::Made(Box::new(make)) };
+        Some(if self.0.load(std::sync::atomic::Ordering::SeqCst) { Ok(("Books".into(), vec![want()])) } else { Err("the shelf cannot be read".into()) })
+    }
+}
+
+#[test]
+fn an_app_that_cannot_be_read_hides_no_link_and_keeps_none_from_ending() {
+    crate::hooks::register("shelf", &SHELF);
+    let w = world();
+    let d = &w.ann;
+    put(d, "notes.txt", b"sun");
+    sync(d);
+    let make = |app: &str, from: &str| ask(d, json!({ "do": "make", "app": app, "from": [from] }))["made"].as_str().unwrap().to_string();
+    let (files, books) = (make("files", "notes.txt"), make("shelf", "all"));
+    ready(d, &files);
+    let address = ready(d, &books)["address"].as_str().unwrap().to_string();
+    SHELF.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    // it is said as it was, still opens, and the other is as it is
+    let said = link(d, &books).unwrap();
+    assert_eq!((said["title"].as_str(), said["files"].as_u64(), said["failed"].as_str()), (Some("Books"), Some(1), Some("the shelf cannot be read")));
+    assert_eq!(link(d, &files).unwrap()["state"], "ready");
+    d.links_now();
+    assert_eq!(opened(w.site, &address, None).unwrap().1["book.txt"], b"one book");
+    // and is ended
+    ask(d, json!({ "do": "end", "id": books }));
+    until("it is ended", || { d.links_now(); (opened(w.site, &address, None).err() == Some(404)).then_some(()) });
+    until("and gone from the list", || { d.links_now(); link(d, &books).is_none().then_some(()) });
+    d.lock(Why::Asked);
     w.rt.shutdown_background();
 }

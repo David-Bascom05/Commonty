@@ -36,7 +36,7 @@ async function link({ title, items, password = null, kind = "files", coming, add
   }
   const packs = {}, said = [];
   let n = 0, at = 0, out = [];
-  for (const [name, data] of items) {
+  const sealed1 = async (data) => {
     const key = crypto.getRandomValues(new Uint8Array(32)), from = at, many = Math.max(1, Math.ceil(data.length / SEGMENT));
     for (let i = 0; i < many; i++) {
       const iv = Buffer.alloc(12);
@@ -46,7 +46,12 @@ async function link({ title, items, password = null, kind = "files", coming, add
       out.push(s);
       at += s.length;
     }
-    said.push({ name, parts: { whole: { pack: n, at: from, size: data.length, key: hex(key) } } });
+    return { pack: n, at: from, size: data.length, key: hex(key) };
+  };
+  for (const [name, data, about, small = {}] of items) {
+    const parts = { whole: await sealed1(data) };
+    for (const [what, d] of Object.entries(small)) parts[what] = await sealed1(d);
+    said.push({ name, parts, about });
   }
   packs[n++] = cat(...out);
   let plain = Buffer.from(JSON.stringify({ kind, title, items: said, coming, adds }));
@@ -399,7 +404,33 @@ async function adds() {
 }
 const all1 = all;
 
-for (const f of [vectors, adds, seen, plays, saves, hostile, password, ends, comes]) {
+// ---- photos
+
+async function photos() {
+  const small = { tile: items[0][1], screen: items[0][1] };
+  const many = Array.from({ length: 60 }, (_, i) => [`IMG_${100 - i}.heic`, Buffer.from("no browser here opens this"), { w: 300, h: 200 }, small]);
+  const album = await link({ title: "Lake", kind: "photos", items: [...many, ["dive.mp4", Buffer.alloc(9), { length: 75_000 }, {}], ["odd.png", items[0][1], null, { tile: Buffer.from("broken") }]] });
+  links.set(album.id, album);
+  const p = await open(album.hash, { width: 390, height: 780 });
+  await p.until("document.querySelectorAll('.lk-photo img').length >= 9", "the photos");
+  await p.rest();
+  check("as they were taken, and how many", (await p.run("document.querySelector('.lk-photo').title")) === "IMG_100.heic" && (await words(p)).includes("62 photos"));
+  check("those far below are not fetched yet", (await p.run("document.querySelectorAll('.lk-photo img').length")) < 60);
+  check("a film says how long", (await p.run("document.querySelector('.lk-photo .long').textContent")) === "1:15");
+  check("three beside each other on a phone", (await p.run("new Set([...document.querySelectorAll('.lk-photo')].map((c) => c.offsetLeft)).size")) === 3 && await p.run("document.documentElement.scrollWidth <= innerWidth"));
+  await shot(p, "photos");
+  await p.run("scrollTo(0, 1e6)");
+  await p.until("document.querySelectorAll('.lk-photo')[59].querySelector('img')", "the last ones as they come near");
+  check("one whose picture is broken is still there", await p.run("Boolean(document.querySelectorAll('.lk-photo')[61].querySelector('.icon'))"));
+  await press(p, "document.querySelector('.lk-photo')");
+  await p.until("document.querySelector('.lk-stage img')?.naturalWidth === 300", "its larger picture, where the browser cannot open the file");
+  const swipe = (x) => p.run(`(() => { const s = document.querySelector(".lk-stage"), t = (clientX) => [new Touch({ identifier: 1, target: s, clientX, clientY: 300 })];
+    s.dispatchEvent(new TouchEvent("touchstart", { touches: t(200) })); s.dispatchEvent(new TouchEvent("touchend", { changedTouches: t(200 + ${x}) })); return document.querySelector(".lk-bar .name").textContent; })()`);
+  check("a swipe goes on, and back", (await swipe(-120)) === "IMG_99.heic" && (await swipe(-20)) === "IMG_99.heic" && (await swipe(120)) === "IMG_100.heic");
+  await p.close();
+}
+
+for (const f of [vectors, adds, photos, seen, plays, saves, hostile, password, ends, comes]) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

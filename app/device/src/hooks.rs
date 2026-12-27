@@ -60,6 +60,12 @@ pub trait Service: Sync + Send {
     /// This device is no longer a member of the account, or was just set up
     /// (anew): nothing kept of an earlier membership is to stay
     fn revoked(&self) {}
+    /// What a link to `from` shows to people without Commonty, and what it is
+    /// headed with (links.rs); `from` is as the app's own screen named it.
+    /// None: the app has no links
+    fn linked(&self, _device: &Device, _from: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>> {
+        None
+    }
     /// The window closes or the app quits, still unlocked: what the service
     /// has not saved yet is saved now, before the last send
     fn closing(&self, _device: &Device) {}

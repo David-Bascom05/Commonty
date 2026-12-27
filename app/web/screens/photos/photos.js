@@ -9,7 +9,7 @@
 import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
-import { invoke, go, fail, toast, when, status, take } from "../../app.js";
+import { invoke, go, fail, toast, when, size as bytes, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
 const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
@@ -18,6 +18,7 @@ import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { arrows } from "../../shared/photo/parts.js";
+import { linkPopup, linksWith, offered } from "../../shared/links.js";
 import { photoEdit } from "./editor.js";
 import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
@@ -870,6 +871,16 @@ const sharedTile = (album, id, tile) => (tile ? sharedUrl(album, "t", `${id}-${t
 let sharedList = null;
 const sharedViews = new Map();
 
+// whether a link made now would open (shared/links.js), as last heard; `then`
+// is told when it is another answer
+let linking = false;
+export function linkable(then) {
+  linksWith({ invoke, fail, size: bytes, when, go });
+  offered().then(({ on }) => { if (on !== linking) { linking = on; then?.(); } });
+  return linking;
+}
+export const copyLink = (from) => { linksWith({ invoke, fail, size: bytes, when, go }); return linkPopup("photos", from); };
+
 export const photoAlbums = {
   frame: "app",
   service: "Photos",
@@ -930,14 +941,21 @@ export const photoAlbums = {
       drawShared(sharedList ?? (sharedList = await invoke("photos", { action: { do: "sharedList" } })));
       invoke("photos", { action: { do: "sharedRefresh" } }).then((l) => { sharedList = l; if (shared.isConnected) drawShared(l); }, () => {});
     }).catch(fail);
+    const links = []; // each album's button, there once a link would open
+    const linked = () => { for (const b of links) b.hidden = !linking; };
+    linkable(linked);
     ready().then(() => invoke("photos", { action: { do: "albums" } })).then((list) => {
       if (!list.length) { grid.append(el("div", { className: "empty", text: "No albums yet" })); return; }
       for (const a of list) {
         const cover = el("span", { className: "ph-cover" });
         if (a.cover) noted([{ id: a.cover, edit: a.edit }]);
         if (a.cover) decoded(tileUrl(a.cover)).then((img) => { if (img) cover.append(img.isConnected ? img.cloneNode() : img); });
-        grid.append(el("button", { type: "button", className: "ph-album" }, cover, el("span", { className: "name", text: a.name }), el("span", { className: "meta", text: `${a.count} photos` })));
+        const link = el("c-iconbutton", { icon: "link", label: `Copy a link to ${a.name}`, className: "ph-album-link", onclick: () => copyLink([`album/${a.id}`]) });
+        if (a.count) links.push(link);
+        link.hidden = true;
+        grid.append(el("div", { className: "ph-album-cell" }, el("button", { type: "button", className: "ph-album" }, cover, el("span", { className: "name", text: a.name }), el("span", { className: "meta", text: `${a.count} photos` })), link));
       }
+      linked();
     }, fail);
     return el("div", { className: "ph-page" }, side("albums"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Albums" }), el("span", { className: "grow" }), share),

@@ -14,7 +14,8 @@ what is shown and how its page draws it.
 | The page, and a box's part (`os/services/links`) | built; on a box once its facts have `links` |
 | Files: a file, a folder; the list of one's links (`app/device/src/links.rs`) | built |
 | Adding through a link (`core/links/src/inbox.rs`, `app/device/src/links/added.rs`) | built |
-| Photos: a photo, an album | to do |
+| Photos: a photo, one's own album (`app/photos/src/photos_links.rs`) | built |
+| Photos: an album shared in an organisation | to do |
 | Passwords: Sends (passwords.md) | to do |
 | Music: an album, a playlist | to do |
 | Movies: a film | to do |
@@ -167,6 +168,36 @@ off until chosen, and a password holds for adding too.
 | A file that was begun and not finished | goes after 6 hours |
 
 What waits whole is never dropped for its age.
+
+## Photos
+
+- A link shows each photo **as its owner sees it**, with its edits, and as a
+  JPEG where it has any or is a raw file; else the file as it was added. Beside
+  each go the grid's picture and the screen's, so the page draws an album at
+  once, and a HEIC where the browser has none.
+- **Never where it was taken.** The place is overwritten in the copy, byte for
+  byte in its stead (`core/photos/core/src/whereabouts.rs`): EXIF's GPS part and
+  XMP's in a photo, the place in a video's index. The date and the camera stay.
+  A photo that still says a place after that is not given. Not covered: the
+  track an action camera writes along with the film.
+- Hidden and deleted photos are in no link. One that is hidden later leaves it.
+- What is blurred is blurred in every size. If the edits cannot be read or
+  drawn, the photo waits; it is never given without them.
+- An album's link follows the album.
+- What others add goes to Files, as with every link, not into the library.
+
+| Threat | Test |
+| --- | --- |
+| A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where` |
+| The place stays somewhere in the file, or all else is harmed | the tests in `whereabouts.rs` |
+
+## An app's part
+
+An app says what a link shows (`Service::linked`, `app/device/src/hooks.rs`): a
+title and things, each with a name, a version that names its bytes for good, and
+where they are: a file in storage, made when it is sent, or read piece by piece.
+The rest is `links.rs`'s. Its tests run against the door's own program with
+`testing/links.rs`.
 
 ## The page
 

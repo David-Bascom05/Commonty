@@ -10,7 +10,7 @@ import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { presses } from "./steps.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, month, forgetMonths, nowIn, leftHidden, linkable, copyLink } from "./photos.js";
 
 // A stored video played in `stage` (the viewer's, or a shared album's):
 // the player readied from the grid when there is one, else made now; one
@@ -109,6 +109,9 @@ export const photo = {
       if (!editOf(id)) { get("edited"); return; }
       import("../../kit/menu.js").then(({ menu }) => button.isConnected && menu(button, [{ label: "With your edits", onpick: () => get("edited") }, { label: "Original, without them", onpick: () => get("original") }], { label: "Download" }), fail);
     };
+    const link = act("Copy link", "link", () => copyLink([`photo/${list[at].id}`]));
+    const linked = (on) => { link.hidden = !on || view === "hidden" || view === "trash"; };
+    linked(linkable(() => linked(true)));
     const asked = new Map(); // with which edits each one's own pixels were asked for
     const eye = viewer({
       close,
@@ -118,6 +121,7 @@ export const photo = {
         "details",
         act("Favourite", "check", favourite),
         act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
+        link,
         ...(phone ? [] : [act("Download", "download", (e) => save(e.currentTarget))]),
         act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
         view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))

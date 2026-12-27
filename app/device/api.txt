@@ -478,6 +478,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn closing(&self, _device: &Devi
 crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device, ended: u64)
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
+crate::hooks: pub trait Service: Sync + Send :: fn linked(&self, _device: &Device, _from: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>>
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
@@ -541,12 +542,20 @@ crate::links: impl Device :: pub fn links(&self, action: &Action) -> Result<Valu
 crate::links: impl Device :: pub fn links_look(&self)
 crate::links: impl Device :: pub fn links_now(&self)
 crate::links: impl OfSitting for Looking
+crate::links: impl One
 crate::links: impl Seen
+crate::links: pub enum From
+crate::links: pub enum From :: Made(Makes)
+crate::links: pub enum From :: Read(Reads, Makes)
+crate::links: pub enum From :: Stored(String)
 crate::links: pub struct Want
+crate::links: pub struct Want :: pub about: Value
+crate::links: pub struct Want :: pub from: From
 crate::links: pub struct Want :: pub name: String
 crate::links: pub struct Want :: pub size: u64
-crate::links: pub struct Want :: pub stored: String
 crate::links: pub struct Want :: pub version: String
+crate::links: pub type Made = Vec<(String, Vec<u8>)>
+crate::links: pub use commonty_links::seal::WHOLE
 crate::links::added: impl Device
 crate::links::added: impl Read for FromBox<'_>
 crate::links::added: impl<R: Read> Read for Checked<R>
@@ -906,6 +915,7 @@ crate::testing: pub fn until_a_sync_waits(d: &Device, slow: &Slow)
 crate::testing: pub fn until_whole(d: &Device)
 crate::testing: pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration)
 crate::testing: pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>)
+crate::testing: pub mod links
 crate::testing: pub struct Plugged(pub Arc<Fake>)
 crate::testing: pub struct World
 crate::testing: pub struct World :: pub admins: Vec<String>
@@ -915,6 +925,28 @@ crate::testing: pub struct World :: pub owner: Key
 crate::testing: pub struct World :: pub tmp: tempfile::TempDir
 crate::testing: pub struct World :: pub url: String
 crate::testing: pub use commonty_storage_net::config::place_id
+crate::testing::links: pub fn ask(d: &Device, action: Value) -> Value
+crate::testing::links: pub fn link(d: &Device, id: &str) -> Option<Value>
+crate::testing::links: pub fn opened(site: &str, address: &str, password: Option<&str>) -> Result<(List, BTreeMap<String, Vec<u8>>), u16>
+crate::testing::links: pub fn opened_as(site: &str, address: &str, password: Option<&str>, meanwhile: &dyn Fn()) -> Result<(List, BTreeMap<String, Vec<u8>>), u16>
+crate::testing::links: pub fn put(d: &Device, name: &str, bytes: &[u8])
+crate::testing::links: pub fn ready(d: &Device, id: &str) -> Value
+crate::testing::links: pub fn sync(d: &Device)
+crate::testing::links: pub fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T
+crate::testing::links: pub fn world() -> LinkWorld
+crate::testing::links: pub struct LinkWorld
+crate::testing::links: pub struct LinkWorld :: pub _one: MutexGuard<'static, ()>
+crate::testing::links: pub struct LinkWorld :: pub _svc: Box<dyn std::any::Any>
+crate::testing::links: pub struct LinkWorld :: pub ann: Device
+crate::testing::links: pub struct LinkWorld :: pub config: Box<dyn Fn() -> serving::Config>
+crate::testing::links: pub struct LinkWorld :: pub door: tokio::task::JoinHandle<Result<(), String>>
+crate::testing::links: pub struct LinkWorld :: pub listen: std::net::SocketAddr
+crate::testing::links: pub struct LinkWorld :: pub phone: Device
+crate::testing::links: pub struct LinkWorld :: pub rt: tokio::runtime::Runtime
+crate::testing::links: pub struct LinkWorld :: pub site: &'static str
+crate::testing::links: pub struct LinkWorld :: pub tmp: tempfile::TempDir
+crate::testing::links: pub struct LinkWorld :: pub url: String
+crate::testing::links: pub struct LinkWorld :: pub users: Users
 crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
 crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration
 crate::trust: pub const ACCESS_SEEN: &str

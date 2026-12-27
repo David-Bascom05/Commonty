@@ -25,7 +25,8 @@ use commonty_accounts_worker::orgs::record_id;
 use commonty_links::added::Adds;
 use commonty_links::index::{digest, Entry, Index, Parts};
 use commonty_links::link::{Keys, Link};
-use commonty_links::seal::{Item, Layout, List, Sealed, WHOLE};
+pub use commonty_links::seal::WHOLE;
+use commonty_links::seal::{Item, Layout, List, Sealed};
 use commonty_links_boxes::{current, more_pack, pack_there, packs_there, parts, put_pack, remove_packs, renewed, sign, Next};
 use commonty_storage::client::Client;
 use commonty_storage::reader::FileReader;
@@ -52,7 +53,7 @@ const MOST: u64 = 32 * MIB;
 /// What is there already is shown while the rest is sent, so often.
 const SHOW: Duration = Duration::from_secs(60);
 /// What went away is kept so long: another device's change may come in halves.
-const GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 120 });
+const GRACE: Duration = Duration::from_secs(if cfg!(any(test, feature = "testing")) { 2 } else { 120 });
 /// A pack nothing names is let go of once it is so old, in seconds.
 const ORPHAN: u64 = 86_400;
 /// How often it is looked whether something changed, and the first and the
@@ -91,13 +92,33 @@ pub enum Action {
     End { id: String },
 }
 
-/// One thing a link is to show: its name there, and the version of a file in
-/// storage that holds it. A version never changes.
+/// One thing a link is to show. What has the same `version` is the same for
+/// good, down to the byte: it is sealed once.
 pub struct Want {
     pub name: String,
-    pub stored: String,
     pub version: String,
+    /// Of the whole; about, for one that is made.
     pub size: u64,
+    /// What the page shows it by: a size, a length.
+    pub about: Value,
+    pub from: From,
+}
+
+/// By what each is for (`seal::Item::parts`), [`WHOLE`] first.
+pub type Made = Vec<(String, Vec<u8>)>;
+type Makes = Box<dyn Fn(&Device) -> Result<Made, String> + Send>;
+type Reads = Box<dyn Fn(&Device, u64, u64) -> Result<Vec<u8>, String> + Send>;
+
+/// Where its bytes are.
+pub enum From {
+    /// A file in storage, as it is.
+    Stored(String),
+    /// Made by its app when it is sent, all of it in memory: at most some
+    /// tens of MB.
+    Made(Makes),
+    /// Read by its app, from one byte to another, of `size`; and what is shown
+    /// before that, made.
+    Read(Reads, Makes),
 }
 
 /// The storage as it is now, listed once for all links.
@@ -111,11 +132,12 @@ struct Seen {
 
 impl Seen {
     /// What a link of `app` shows now, and what it is headed with.
-    fn shows(&self, app: &str, from: &[String]) -> Result<(String, Vec<Want>), String> {
-        match app {
-            "files" => Ok(self.files.get_or_init(|| crate::files::Linkable::new(&self.c)).linked(from)),
-            _ => Err("no such app".into()),
+    fn shows(&self, d: &Device, app: &str, from: &[String]) -> Result<(String, Vec<Want>), String> {
+        if app == "files" {
+            return Ok(self.files.get_or_init(|| crate::files::Linkable::new(&self.c)).linked(from));
         }
+        let service = crate::hooks::services().into_iter().find(|(name, _)| *name == app).map(|(_, s)| s);
+        service.and_then(|s| s.linked(d, from)).ok_or("this app makes no links")?
     }
 
     /// Whether more is kept of a link than what the person chose.
@@ -124,8 +146,8 @@ impl Seen {
         self.kept.range(at.clone()..).take_while(|(p, _)| p.starts_with(&at)).any(|(p, _)| !["link", "adding"].contains(&&p[at.len()..]))
     }
 
-    fn of(&self, r: &Record) -> Result<(String, Vec<Want>), String> {
-        self.shows(&r.app, &r.from)
+    fn of(&self, d: &Device, r: &Record) -> Result<(String, Vec<Want>), String> {
+        self.shows(d, &r.app, &r.from)
     }
 }
 
@@ -159,6 +181,17 @@ struct One {
     name: String,
     version: String,
     sealed: Sealed,
+    /// What its app shows it by, and the smaller parts of it.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    about: Value,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    more: BTreeMap<String, Sealed>,
+}
+
+impl One {
+    fn packs(&self) -> impl Iterator<Item = u32> + '_ {
+        self.more.values().chain([&self.sealed]).map(|s| s.pack)
+    }
 }
 
 /// What a stranger is shown, and what it was made with.
@@ -175,6 +208,15 @@ struct Shown {
     next: u32,
     /// What the ordered index says of it.
     ordered: Option<Entry>,
+}
+
+/// One part of a pack that is being made.
+struct Unit {
+    /// Which of the group it is of.
+    of: usize,
+    what: String,
+    size: u64,
+    made: Option<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -256,9 +298,9 @@ impl Device {
             Action::List {} | Action::On {} => {}
             Action::Make { app, from } => {
                 let seen = self.links_seen()?;
-                let (_, wants) = seen.shows(app, from)?;
+                let (_, wants) = seen.shows(self, app, from)?;
                 if from.is_empty() || wants.is_empty() {
-                    return Err("There is no file in it to share".into());
+                    return Err("There is nothing in it to share".into());
                 }
                 if wants.len() > MOST_FILES {
                     return Err(format!("A link shows at most {MOST_FILES} files"));
@@ -474,19 +516,27 @@ impl Device {
             if r.ended && shown.is_none() {
                 continue;
             }
-            let (title, wants) = seen.of(&r)?;
             let shown = shown.unwrap_or_default();
-            let how = said.get(&id).cloned().unwrap_or_default();
+            let mut how = said.get(&id).cloned().unwrap_or_default();
+            let of = seen.of(self, &r);
+            // its app cannot be read now: the link is said as it was sent, and can be ended
+            if let Err(e) = &of {
+                how.failed = Some(e.clone());
+            }
+            let known = of.is_ok();
+            let (title, wants) = of.unwrap_or_else(|_| (shown.title.clone(), Vec::new()));
+            let (files, size) = if known { (wants.len(), wants.iter().map(|w| w.size).sum::<u64>()) } else { (shown.items.len(), shown.items.iter().map(|i| i.sealed.size).sum()) };
             let there: BTreeSet<&str> = shown.items.iter().map(|i| i.version.as_str()).collect();
             let whole = wants.iter().all(|w| there.contains(w.version.as_str()));
             let as_chosen = shown.password == r.password && shown.adds == self.link_adds(&seen, &id, &r)? && shown.ordered.as_ref().is_some_and(|e| e.until == r.until && e.lock == shown.lock);
             let state = match () {
                 _ if r.ended => "ending",
+                _ if !known => "sending",
                 _ if wants.is_empty() => "gone",
                 _ if whole && as_chosen && shown.coming == 0 => "ready",
                 _ => "sending",
             };
-            out.push(json!({ "id": id, "app": r.app, "from": r.from, "title": title, "files": wants.len(), "size": wants.iter().map(|w| w.size).sum::<u64>(),
+            out.push(json!({ "id": id, "app": r.app, "from": r.from, "title": title, "files": files, "size": size,
                 "address": r.address, "made": r.made, "until": r.until, "password": r.password, "adds": r.adds, "added": self.link_added(&s, &seen, &id)?, "state": state,
                 "opens": shown.ordered.is_some(), "holds": shown.ordered.is_none() || as_chosen, "sent": how.sent, "of": how.of, "failed": how.failed.filter(|_| state != "ready") }));
         }
@@ -716,7 +766,7 @@ impl Device {
 
     /// Brings one link to what it is to show.
     fn link_send(&self, s: &Sitting, seen: &Seen, id: &str, r: &Record, beside: bool) -> Result<(), String> {
-        let (title, wants) = seen.of(r)?;
+        let (title, wants) = seen.of(self, r)?;
         if wants.len() > MOST_FILES {
             return Err(format!("A link shows at most {MOST_FILES} files"));
         }
@@ -780,7 +830,7 @@ impl Device {
             let mut coming = 0;
             for w in &wants {
                 match new.get(&w.version) {
-                    Some(o) => items.push(One { name: w.name.clone(), ..o.clone() }),
+                    Some(o) => items.push(One { name: w.name.clone(), about: w.about.clone(), ..o.clone() }),
                     None => {
                         coming += 1;
                         items.extend(old.iter().find(|o| o.name == w.name).cloned());
@@ -865,10 +915,19 @@ impl Device {
     /// Seals and stores some files as one pack, step by step: read and sealed
     /// first, and the client held only while it is sent.
     fn link_pack(&self, job: &Job<'_>, group: &[&Want], shown: &mut Shown, meanwhile: &mut dyn FnMut(&Record, &mut Shown) -> Result<(), String>) -> Result<Vec<One>, String> {
-        let sizes: Vec<u64> = group.iter().map(|w| w.size).collect();
+        // what is made is made now, and is in memory till the pack is sent
+        let mut units: Vec<Unit> = Vec::new();
+        for (of, w) in group.iter().enumerate() {
+            match &w.from {
+                From::Made(make) => units.extend(make(self)?.into_iter().map(|(what, bytes)| Unit { of, what, size: bytes.len() as u64, made: Some(bytes) })),
+                From::Stored(_) | From::Read(..) => units.push(Unit { of, what: WHOLE.into(), size: w.size, made: None }),
+            }
+        }
+        let sizes: Vec<u64> = units.iter().map(|u| u.size).collect();
         let mut plan = Layout::plan(0, &sizes).map_err(|e| e.to_string())?;
         let (mut at, mut pack) = (0, None);
-        let long = group.len() == 1 && sizes[0] > LONG;
+        // one that is made again after a lock might differ: it begins anew
+        let long = group.len() == 1 && units.len() == 1 && units[0].made.is_none() && sizes[0] > LONG;
         if long {
             let making = self.link_kept::<Making>(&self.links_seen()?, &path(job.id, "making"))?.pop().filter(|m| m.version == group[0].version);
             if let Some(m) = making {
@@ -890,9 +949,18 @@ impl Device {
             }
             let to = (at + step).min(len);
             let mut read = |which: usize, from: u64, to: u64| -> std::io::Result<Vec<u8>> {
+                let w = group[units[which].of];
+                let stored = match (&units[which].made, &w.from) {
+                    (Some(made), _) => return Ok(made[from as usize..to as usize].to_vec()),
+                    (_, From::Read(read, _)) => {
+                        let got = read(self, from, to).map_err(std::io::Error::other)?;
+                        return if got.len() as u64 == to - from { Ok(got) } else { Err(std::io::Error::other("it is cut short")) };
+                    }
+                    (_, From::Stored(stored)) => stored,
+                    (_, From::Made(_)) => return Err(std::io::Error::other("it is not made")),
+                };
                 if open.as_ref().is_none_or(|o| o.0 != which) {
-                    let w = group[which];
-                    let v = job.c.resolve(&w.stored).map_err(|e| std::io::Error::other(e.to_string()))?;
+                    let v = job.c.resolve(stored).map_err(|e| std::io::Error::other(e.to_string()))?;
                     if crate::files::version_said(v.id) != w.version {
                         return Err(std::io::Error::other("it changed meanwhile"));
                     }
@@ -944,7 +1012,35 @@ impl Device {
             });
             told = at;
         }
-        Ok(group.iter().zip(plan).map(|(w, sealed)| One { name: w.name.clone(), version: w.version.clone(), sealed }).collect())
+        let mut out: Vec<One> = Vec::new();
+        for (i, w) in group.iter().enumerate() {
+            let mut parts: BTreeMap<String, Sealed> = units.iter().zip(&plan).filter(|(u, _)| u.of == i).map(|(u, s)| (u.what.clone(), s.clone())).collect();
+            if let From::Read(_, make) = &w.from {
+                parts.extend(self.link_beside(job, make(self)?, shown)?);
+            }
+            let sealed = parts.remove(WHOLE).ok_or("nothing of it was made")?;
+            out.push(One { name: w.name.clone(), version: w.version.clone(), sealed, about: w.about.clone(), more: parts });
+        }
+        Ok(out)
+    }
+
+    /// The small parts of a long one, in a pack of their own.
+    fn link_beside(&self, job: &Job<'_>, made: Made, shown: &mut Shown) -> Result<Vec<(String, Sealed)>, String> {
+        if made.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sizes: Vec<u64> = made.iter().map(|(_, b)| b.len() as u64).collect();
+        let mut plan = Layout::plan(0, &sizes).map_err(|e| e.to_string())?;
+        let mut read = |which: usize, from: u64, to: u64| Ok(made[which].1[from as usize..to as usize].to_vec());
+        let bytes = Layout(&plan).stretch(0, Layout(&plan).len(), &mut read).map_err(|e| e.to_string())?;
+        let _one = self.linking_packs.lock().unwrap_or_else(|p| p.into_inner());
+        self.link_stands(job.s, job.id)?;
+        let pack = self.with_shared(job.space.clone(), true, |content| {
+            let n = put_pack(content, &job.key, &mut shown.next, &mut bytes.as_slice(), now())?;
+            content.commit().map(|_| n)
+        })?;
+        plan.iter_mut().for_each(|p| p.pack = pack);
+        Ok(made.into_iter().map(|(what, _)| what).zip(plan).collect())
     }
 
     /// Seals the list of what is there, and has it shown.
@@ -958,10 +1054,14 @@ impl Device {
         let Some((_, keys)) = &*keys else { return Err("no keys".into()) };
         (shown.password, shown.lock) = (r.password.clone(), keys.lock().map(hex::encode));
         shown.adds = self.link_adds(&self.links_seen()?, job.id, r)?;
-        let item = |o: &One| Item { name: o.name.clone(), parts: [(WHOLE.to_string(), o.sealed.clone())].into(), about: Value::Null };
+        let item = |o: &One| Item {
+            name: o.name.clone(),
+            parts: o.more.iter().map(|(k, s)| (k.clone(), s.clone())).chain([(WHOLE.to_string(), o.sealed.clone())]).collect(),
+            about: o.about.clone(),
+        };
         let list = List { kind: r.app.clone(), title: shown.title.clone(), items: shown.items.iter().map(item).collect(), coming: shown.coming, adds: shown.adds.clone() };
         let sealed = list.seal(keys).map_err(|e| e.to_string())?;
-        let packs: BTreeSet<u32> = shown.items.iter().map(|i| i.sealed.pack).collect();
+        let packs: BTreeSet<u32> = shown.items.iter().flat_map(One::packs).collect();
         // what the index that holds may name, but its list, which is small
         let held: BTreeSet<u32> = shown.parts.iter().flat_map(|p| p.packs.keys().copied()).collect();
         let list_was = shown.parts.as_ref().map(|p| p.list);

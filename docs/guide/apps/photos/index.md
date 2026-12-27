@@ -22,6 +22,7 @@ To bring in many at once, [back up a folder](backup.md) or [import a library](im
 - [Edit a photo](edit-a-photo.md)
 - [Albums](albums.md)
 - [Share an album](share-an-album.md)
+- [Send photos with a link](send-a-link.md)
 - [The map](map.md)
 - [Hide photos](hidden.md)
 - [Delete and get back](trash.md)
