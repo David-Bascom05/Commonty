@@ -829,7 +829,7 @@ tests["what is deleted in a space is in that space's Trash, and comes back"] = a
     await until("back", () => names().includes("trip") && asked("unbin").length === 1);
     check("just what went", same(asked("unbin")[0].slice(1).sort(), [[a, `${at}trip/`], [b, `${at}trip/`]]), asked("unbin"));
     // the space's Trash is its own, and the person's is not in it
-    go("files", { view: "trash" }); await until("Trash", () => all(".fs-row .t").map((x) => x.textContent).join() === "plan.txt");
+    all(".fs c-sidebar button").find((x) => x.textContent === "Trash").click(); await until("Trash", () => all(".fs-row .t").map((x) => x.textContent).join() === "plan.txt");
     device.asked = []; all(".fs-row button").find((x) => x.textContent === "Put back").click();
     await until("empty", () => document.querySelector(".fs-none b")?.textContent === "Trash is empty" && asked("unbin").length === 1);
     check("by its name in Trash", same(asked("unbin"), [["b1", [b, `${at}plan.txt`]]]), asked("unbin"));
