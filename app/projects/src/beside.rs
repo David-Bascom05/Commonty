@@ -246,10 +246,18 @@ pub(crate) fn offer(device: &Device, text: &str) -> Result<Value, String> {
 /// Before a link is made: whether what it leads to can be opened here is
 /// known first, and a repository with no id gets one. The action, with it
 pub(crate) fn before<'a>(device: &Device, who: &str, action: &'a Value) -> Result<Cow<'a, Value>, String> {
-    if action["do"] != "link" || !here() {
+    if !matches!(action["do"].as_str(), Some("link" | "linkFromGit")) || !here() {
         return Ok(Cow::Borrowed(action));
     }
     let mut action = Cow::Borrowed(action);
+    if action["do"] == "linkFromGit" {
+        // from a page of Git's: the repository by its name
+        let id = BESIDE.get().ok_or("nothing to link")?.identify(device, action["repo"].as_str().unwrap_or(""))?;
+        action.to_mut()["repo"] = json!(id);
+        with(device, who, |_| ())?;
+        read_git(device, who, Some(id))?;
+        return Ok(action);
+    }
     if let Some(name) = action["to"]["repo"].as_str().and_then(|r| r.strip_prefix(NAMED)) {
         let id = BESIDE.get().ok_or("nothing to link")?.identify(device, name)?;
         action.to_mut()["to"]["repo"] = json!(id);
