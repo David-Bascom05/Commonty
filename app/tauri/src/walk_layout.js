@@ -368,7 +368,7 @@ window.__layoutAt = async (step, size, width, look, check) => {
       // without looking first, which is not a look)
       const resized = window.__size !== size;
       window.__size = size;
-      await window.__laidOut(resized);
+      const p0 = performance.now(); await window.__laidOut(resized); const p1 = performance.now();
       if (check) {
         const h0 = `${innerWidth}x${innerHeight}`, before = boxes();
         await new Promise((done) => setTimeout(done, 200));
@@ -384,6 +384,7 @@ window.__layoutAt = async (step, size, width, look, check) => {
       } catch (e) {
         found = [`the check failed: ${e}`];
       }
+      window.__TAURI__.core.invoke("set_setting", { name: "walk-note", value: `SPLIT look ${step} ${size} ${Math.round(p1 - p0)} ${Math.round(performance.now() - p1)} ${resized}` });
       const kept = (window.__layout ||= {});
       for (const f of found) (kept[`${size}: ${f}`] ||= []).push(step);
     }

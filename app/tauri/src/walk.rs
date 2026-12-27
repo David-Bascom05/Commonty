@@ -3879,6 +3879,7 @@ const EDITOR: [&str; 14] = ["PhotoEdit", "PhotoCrop", "PhotoCropKept", "PhotoDia
 // the window at `w`×`h`, then, once the page has that width and has laid
 // itself out again, its layout check (walk_layout.js)
 fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
+    let begun = std::time::Instant::now();
     let _ = win.set_size(tauri::LogicalSize::new(f64::from(w), f64::from(h)));
     let size = format!("{w}x{h}");
     let check = std::env::var_os("WALK_SETTLE_CHECK").is_some();
@@ -3892,6 +3893,7 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
         }
         seen.clone().unwrap_or_default()
     };
+    let before = begun.elapsed().as_millis();
     let start = std::time::Instant::now();
     loop {
         let said = ask(false);
@@ -3905,8 +3907,12 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    let sized = start.elapsed().as_millis();
+    if !look { eprintln!("SPLIT back {step} {size} {}", sized + before); }
     if look {
+        let at = std::time::Instant::now();
         ask(true);
+        eprintln!("SPLIT size {step} {size} {} {}", sized + before, at.elapsed().as_millis());
         shot(&format!("{step}@{size}"));
     }
 }
@@ -4024,7 +4030,8 @@ pub fn run(app: tauri::AppHandle) {
                 let _ = w.eval(format!(
                     "(() => {{ const t0 = Date.now(), e0 = window.__errors.length; const look = () => {{ let ok = false, why = ''; try {{ ok = Boolean({check}); }} catch (e) {{ why = String(e); }}\
                        if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) {{ const last = window.__errors.length > e0 ? window.__errors[window.__errors.length - 1] : why; window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : '') + (last ? '; last error: ' + last : ''); }} if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {{ step: {name:?}, held: ok }} }}); }}\
-                       else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
+                       else setTimeout(look, 100); }}; setTimeout(look, 1400);\
+                       const f0 = performance.now(); let n = 0; const first = () => {{ let ok = false; try {{ ok = Boolean({check}); }} catch {{}} n++; if (ok || performance.now() - f0 > 31000) window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: 'SPLIT held {name} ' + Math.round(performance.now() - f0) + ' ' + n }}); else setTimeout(first, 10); }}; first(); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),
                 ));
@@ -4045,6 +4052,7 @@ pub fn run(app: tauri::AppHandle) {
                     }
                 }
                 eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
+                eprintln!("SPLIT step {} {}", st.name, began.elapsed().as_millis());
                 shot(st.name);
                 // three more for a Projects popup, and a small laptop's window
                 // for the photo editor
