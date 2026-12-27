@@ -5,7 +5,8 @@
 //! Worker, two boxes), the device that is lost, and the new one. Each app is
 //! asked what its screen asks, before the loss and after it.
 //!
-//! What is shared among several people: `shared`.
+//! What is shared among several people: `shared`. The new device an Android
+//! phone: `phone`.
 //!
 //! Videos, in Photos and as films in Movies, on Linux alone: ffmpeg makes them.
 //!
@@ -18,6 +19,8 @@
 //! node with workers/mail, git
 #[cfg(target_os = "linux")]
 mod away;
+#[cfg(target_os = "linux")]
+mod phone;
 mod shared;
 
 use crate::services::prelude::*;
