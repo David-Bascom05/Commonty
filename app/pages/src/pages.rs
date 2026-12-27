@@ -1475,6 +1475,42 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn looks_in_and_out() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (_, mut mb, files) = two();
+        let kept: std::collections::BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(std::env::var("LOOKS").unwrap()).unwrap()).unwrap();
+        for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let (section, home, _) = p.all_nodes().into_iter().find(|(_, n, _)| n.title == "Home").unwrap();
+        edit(&mut p, &home.page, json!([{ "do": "set_title", "title": "Our home" }]));
+        p.handle(&json!({ "do": "add_page", "section": section, "parent": home.page, "title": "Garden" })).unwrap();
+        assert!(p.push(&mut mb).unwrap() > 0);
+        let all: std::collections::BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("OUT").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn drawn_in_and_out() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (_, mut mb, files) = two();
+        let kept: std::collections::BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(std::env::var("DRAWN").unwrap()).unwrap()).unwrap();
+        for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let db = p.all_nodes().into_iter().find(|(_, n, _)| n.kind == "database").unwrap().1.page.clone();
+        let r = p.handle(&json!({ "do": "db_read", "page": db })).unwrap();
+        println!("shows {} rows", r["rows"].as_array().unwrap().len());
+        assert_eq!(r["rows"].as_array().unwrap().len(), 2);
+        p.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_row", "row": "r9" }, { "do": "set_cell", "row": "r9", "prop": "name", "value": "Older" }, { "do": "set_view", "view": "first", "set": { "sort": [{ "prop": "n" }] } }] })).unwrap();
+        assert!(p.push(&mut mb).unwrap() > 0);
+        let all: std::collections::BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("OUT").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
+
+    #[test]
     fn two_devices_meet_through_objects() {
         let (mut ma, mut mb, files) = two();
         let mut a = Pages::new(ma.device());
