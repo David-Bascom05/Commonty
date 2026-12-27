@@ -200,3 +200,81 @@ fn first_opening_of_300_mb() {
     }
     println!("whole: {whole:.1?}");
 }
+
+/// Measured by hand, what a person sees of one of 300 MB with 5,000 commits,
+/// 1,000 files of code and 131 models, never opened here, over 50 Mbit/s:
+/// cargo test -p commonty-app-git at_1_5_and_20 -- --ignored --nocapture
+#[test]
+#[ignore = "about two minutes: 300 MB over a line of 50 Mbit/s"]
+fn what_is_there_at_1_5_and_20_seconds() {
+    use crate::gitworld::{World, BOX_MS, BOX_RATE};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mb: usize = std::env::var("MB").ok().and_then(|m| m.parse().ok()).unwrap_or(300);
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    w.push_large("seen", mb, 5000, 131).unwrap();
+    if let Ok(kind) = std::env::var("EXTRA") {
+        let work = tmp.path().join("work-seen");
+        let work = if work.exists() { work } else { std::fs::read_dir(tmp.path()).unwrap().flatten().map(|e| e.path()).inspect(|p| println!("{p:?}")).find(|p| p.ends_with("work-seen")).unwrap() };
+        let sh = format!(r#"set -e; cd {}
+          git rev-list HEAD > ../l; git rev-parse 'HEAD^{{tree}}' >> ../l
+          git ls-tree -r -t -l HEAD | awk '$2=="tree" || $4+0 <= 262144 {{print $3}}' >> ../l
+          if [ {kind} = trees ]; then git rev-list --objects HEAD | cut -d' ' -f1 | git cat-file --batch-check='%(objecttype) %(objectname)' | awk '$1=="tree"{{print $2}}' >> ../l; fi
+          sort -u ../l > ../m; git -c pack.compression=6 pack-objects --stdout -q --delta-base-offset < ../m > ../extra.pack; ls -l ../extra.pack; wc -l ../m"#, work.display());
+        let t = Instant::now();
+        let o = std::process::Command::new("bash").args(["-c", &sh]).output().unwrap();
+        println!("{} {} in {:.1?}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr), t.elapsed());
+        let b = std::fs::read(work.join("../extra.pack")).unwrap();
+        let mut c = commonty_storage::client::Client::open(&w.storage()).unwrap();
+        {
+            let mut a = commonty_git::repo::area(&mut c, "seen", false);
+            a.put_all(Some((commonty_git::record::hex(&commonty_git::record::id_of(&b)).as_str(), &b)), &[]).unwrap();
+            a.done().unwrap();
+        }
+        c.sync().unwrap();
+        assert!(c.reclaim_cache() > 0);
+    }
+    commonty_git::app::tell_moved("seen");
+    BOX_RATE.store(6_250_000, Relaxed);
+    BOX_MS.store(40, Relaxed);
+    let began = Instant::now();
+    let ask = |v: &Value| {
+        let a = act(v);
+        w.first(&a, |copy| { std::thread::spawn(copy); }).unwrap_or_else(|| w.run(a))
+    };
+    let count = |v: &Value| v.as_array().or(v["paths"].as_array()).map_or(0, Vec::len);
+    std::thread::scope(|s| {
+        for (what, v) in [
+            ("front: files", json!({ "do": "tree" })), ("front: README", json!({ "do": "readme" })), ("front: commits", json!({ "do": "commits" })),
+            ("folder app/screens", json!({ "do": "tree", "path": "app/screens" })), ("folder assets", json!({ "do": "tree", "path": "assets" })),
+            ("folder crates/kernel/src", json!({ "do": "tree", "path": "crates/kernel/src" })), ("folder models", json!({ "do": "tree", "path": "models" })),
+            ("folder tests/shapes", json!({ "do": "tree", "path": "tests/shapes" })), ("history of docs", json!({ "do": "commits", "path": "docs", "limit": 1 })),
+            ("file crates/kernel/src/part299.rs", json!({ "do": "blob", "path": "crates/kernel/src/part299.rs" })),
+        ] {
+            let ask = &ask;
+            s.spawn(move || {
+                let mut v = v;
+                v["repo"] = json!("seen");
+                let ok = ask(&v).is_ok();
+                println!("{:6.1} s  {what}{}", began.elapsed().as_secs_f32(), if ok { "" } else { ": failed" });
+            });
+        }
+        s.spawn(|| {
+            let mut had = 0;
+            loop {
+                let got = ask(&json!({ "do": "paths", "repo": "seen" })).unwrap();
+                if count(&got) > had {
+                    had = count(&got);
+                    println!("{:6.1} s  Go to file finds {had} files", began.elapsed().as_secs_f32());
+                }
+                if got["more"] != json!(true) { break }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+    });
+    while w.local().cold("seen") { std::thread::sleep(Duration::from_millis(100)) }
+    println!("{:6.1} s  the copy is whole", began.elapsed().as_secs_f32());
+    BOX_RATE.store(0, Relaxed);
+    BOX_MS.store(0, Relaxed);
+}
+
