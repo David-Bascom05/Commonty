@@ -1,0 +1,64 @@
+--- a/core/translate/src/commit.rs
++++ b/core/translate/src/commit.rs
+@@ -22,6 +22,9 @@
+         self.committed.concat()
+     }
+ 
++    pub fn committed_len(&self) -> usize { self.committed.len() }
++    pub fn force(&mut self, units: &[String], upto: usize) { self.take(units, upto) }
++
+     /// Takes the beginning of the translation that `offer` gets next: what in
+     /// it will be final then is final now. Its last word may still grow, so it
+     /// waits.
+--- a/core/translate/src/lib.rs
++++ b/core/translate/src/lib.rs
+@@ -40,3 +40,6 @@
+     En,
+     Zh,
+ }
++pub mod sim;
++pub mod voice;
++pub mod unsaid;
+--- a/core/translate/src/native.rs
++++ b/core/translate/src/native.rs
+@@ -142,6 +142,18 @@
+     }
+ }
+ 
++impl Native {
++    /// Measuring: byte end and probability of each token of the last answer
++    pub fn sure(&mut self) -> Vec<(usize, f32)> {
++        type Sure = unsafe extern "C" fn(*mut c_void, *mut c_char, usize) -> c_int;
++        let f = unsafe { std::mem::transmute::<*mut c_void, Sure>(find(c"libcommonty_translate.so", c"commonty_translate_sure").unwrap()) };
++        let mut out = vec![0u8; ROOM];
++        let n = unsafe { f(self.model, out.as_mut_ptr().cast(), out.len()) };
++        out.truncate(n as usize);
++        String::from_utf8(out).unwrap().lines().map(|l| { let (a, b) = l.split_once(' ').unwrap(); (a.parse().unwrap(), b.parse().unwrap()) }).collect()
++    }
++}
++
+ impl Translator for Native {
+     fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
+         let mut out = vec![0u8; ROOM];
+--- a/app/translate/src/unsaid.rs
++++ b/app/translate/src/unsaid.rs
+@@ -3,7 +3,7 @@
+ //! sounds of thinking, "you know" and "I mean" set off by commas, and words
+ //! said twice in a row. "It is" is said as "it's". Numbers and negations stay
+ //! as they are.
+-use commonty_translate::Lang;
++use crate::Lang;
+ 
+ const SOUNDS: [&str; 7] = ["um", "umm", "uh", "erm", "er", "hm", "hmm"];
+ const HAN_SOUNDS: [char; 5] = ['嗯', '呃', '唔', '啊', '哦'];
+--- a/app/translate/src/voice.rs
++++ b/app/translate/src/voice.rs
+@@ -2,7 +2,7 @@
+ //! (our own can take its place), and the queue of what is to be said.
+ //! Committed words only, in the pieces the engine gives, none twice
+ use crate::unsaid;
+-use commonty_translate::Lang;
++use crate::Lang;
+ use std::collections::{HashMap, VecDeque};
+ use std::time::{Duration, Instant};
+ use zeroize::Zeroize;

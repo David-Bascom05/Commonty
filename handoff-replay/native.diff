@@ -1,0 +1,90 @@
+diff -ru core/translate/native/translate.cpp b/translate.cpp
+--- core/translate/native/translate.cpp	2026-12-26 20:18:26.929183618 +0000
++++ b/translate.cpp	2026-12-26 19:38:15.717638074 +0000
+@@ -9,6 +9,7 @@
+ #include "llama.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <cstdlib>
+ #include <cstring>
+ #include <memory>
+@@ -54,6 +55,8 @@
+     llama_batch batch{};
+     tokens held;        // what the KV cache holds, in order
+     std::string before; // the last translation of this line
++    std::vector<float> sure; // of each choice of the last eval
++    std::string told; // measuring: byte end and probability of each token after `committed`
+ 
+     ~Translator() { if (batch.token) llama_batch_free(batch); }
+ 
+@@ -78,6 +81,7 @@
+         llama_memory_seq_rm(llama_get_memory(ctx.get()), 0, (llama_pos) keep, -1);
+         held.resize(keep);
+         tokens choices;
++        sure.clear();
+         for (size_t at = keep; at < all.size(); at += BATCH) {
+             const size_t n = std::min<size_t>(BATCH, all.size() - at);
+             batch.n_tokens = (int) n;
+@@ -92,7 +96,11 @@
+             for (size_t i = 0; i < n; i++) {
+                 if (at + i < first) continue;
+                 const float * l = llama_get_logits_ith(ctx.get(), (int) i);
+-                choices.push_back((llama_token) (std::max_element(l, l + n_vocab) - l));
++                const float * top = std::max_element(l, l + n_vocab);
++                double z = 0;
++                for (int v = 0; v < n_vocab; v++) z += std::exp((double) (l[v] - *top));
++                sure.push_back((float) (1 / z));
++                choices.push_back((llama_token) (top - l));
+             }
+         }
+         held = all;
+@@ -117,11 +125,14 @@
+         add(draft);
+ 
+         std::string text = committed;
++        told.clear();
++        const auto log = [&](float q) { told += std::to_string(text.size()) + " " + std::to_string(q) + "\n"; };
+         const tokens choices = eval(all, given - 1);
+         size_t ok = 0;
+-        while (ok < draft.size() && choices[ok] == draft[ok]) text += piece(choices[ok++]);
++        while (ok < draft.size() && choices[ok] == draft[ok]) { text += piece(choices[ok]); log(sure[ok]); ok++; }
+         all.resize(given + ok);
+         llama_token next = choices[ok];
++        float nq = sure[ok];
+         const size_t most = 32 + 3 * source.size();
+         // the draft is checked and the choice after it known: nearly all that
+         // becomes final is in there, and need not wait for the tokens after it
+@@ -132,11 +143,11 @@
+         };
+         tell();
+         for (int made = 1; !llama_vocab_is_eog(vocab, next) && all.size() - given < most && all.size() + 1 < CONTEXT; made++) {
+-            text += piece(next);
++            text += piece(next); log(nq);
+             all.push_back(next);
+             // the choice after the last one would be thrown away
+             if (!last && made >= AHEAD) break;
+-            next = eval(all, all.size() - 1).back();
++            next = eval(all, all.size() - 1).back(); nq = sure.back();
+             // the line is over: each word is final as it is made
+             if (last) tell();
+         }
+@@ -169,10 +180,10 @@
+             const auto type = ggml_backend_dev_type(ggml_backend_dev_get(i));
+             gpu |= type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU;
+         }
+-        if (!gpu) return nullptr;
++        (void) gpu;
+         auto t = std::make_unique<Translator>();
+         auto mp = llama_model_default_params();
+-        mp.n_gpu_layers = 99;
++        mp.n_gpu_layers = 0;
+         // the GPU has its own copy; what stays on the CPU (the words' rows) is
+         // read from the file as it is needed, and can be let go of
+         mp.load_mode = LLAMA_LOAD_MODE_MMAP;
+@@ -220,3 +231,5 @@
+ }
+ 
+ EXPORT void commonty_translate_close(Translator * t) { delete t; }
++
++EXPORT int commonty_translate_sure(Translator * t, char * out, size_t room) { return give(t->told, out, room); }
