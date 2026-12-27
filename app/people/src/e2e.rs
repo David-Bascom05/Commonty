@@ -1708,10 +1708,11 @@ fn what_comes_is_told_once_and_a_strangers_server_never() {
     assert!(none(), "told again");
 
     // on a device just signed in, what it reads first is what was there
-    std::fs::remove_file(ann.dir.join("friends-looked")).unwrap();
     locked(&|| {
         fay.people(&Ask::Ask { person: id(ann) }).unwrap();
         w.until(&[fay], "it is sent", || sent(fay));
+        // (only now: a round still under way at the lock may have written it again)
+        std::fs::remove_file(ann.dir.join("friends-looked")).unwrap();
     });
     w.until(&[ann], "fay asks", || names(ann, "asks") == ["dan", "eve", "fay"]);
     look();
