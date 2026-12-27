@@ -8,6 +8,18 @@
   const st = window.__jumps = { done: false };
   let v = __mv.v();
   const note = (m) => window.__TAURI__.core.invoke("set_setting", { name: "walk-note", value: m });
+  // the colour of each picture the page copies from the film (green: which one it was)
+  const draw = CanvasRenderingContext2D.prototype.drawImage, eye = Object.assign(document.createElement("canvas"), { width: 16, height: 9 }).getContext("2d", { willReadFrequently: true });
+  let copies = [];
+  CanvasRenderingContext2D.prototype.drawImage = function (from, ...a) {
+    draw.call(this, from, ...a);
+    if (from instanceof HTMLVideoElement || from instanceof HTMLCanvasElement) {
+      eye.clearRect(0, 0, 16, 9); draw.call(eye, this.canvas, 0, 0, 16, 9);
+      const d = eye.getImageData(0, 0, 16, 9).data; let g = 0, k = 0;
+      for (let i = 0; i < d.length; i += 4) { if (d[i + 1] > d[i] + 24 && d[i + 1] > d[i + 2] + 24) g++; if (!d[i + 3]) k++; }
+      copies.push([Date.now(), from.tagName[0], g, k]);
+    }
+  };
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   const drag = (t) => { const bar = document.querySelector(".mv-player .mv-seek"); bar.value = String(Math.round(t)); bar.dispatchEvent(new Event("input", { bubbles: true })); };
   const key = (k) => __mv.p().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
@@ -41,7 +53,7 @@
     const len = v.duration, at = v.currentTime, s0 = seeks, t0 = Date.now();
     look();
     const every = setInterval(look, 40);
-    const kind = HAND ? i % 10 : at > len - 30 ? 5 : i % 8;
+    const kind = HAND ? i % 10 : at > len - 30 ? 5 : at < 14 ? 6 : 7;
     if (HAND) await byHand(i, at, len);
     else if (kind === 0) key("ArrowRight");
     else if (kind === 1) key("ArrowLeft");
@@ -51,10 +63,10 @@
     else if (kind === 5) drag(3 + (i * 7) % 20);
     // to a key picture (the films have one at every even second)
     else if (kind === 6) drag(2 * Math.floor((len / 2 - 10) * ((i * 0.29) % 0.9)) + 2);
-    else { key("ArrowLeft"); look(); await pause(60); key("ArrowRight"); }
+    else { key("ArrowLeft"); look(); await pause([150, 250, 200, 300, 180, 350, 120][i % 7]); key("ArrowRight"); }
     look();
     let landed = 0, again;
-    while (Date.now() - t0 < 15000 && !(landed && Date.now() - landed > 700 && Date.now() - t0 > (HAND ? 1500 : 0))) {
+    while (Date.now() - t0 < 15000 && !(landed && Date.now() - landed > 450 && Date.now() - t0 > (HAND ? 1500 : 0))) {
       await pause(15);
       // begun again another way (the window's decoder stopped at the film): said, and the jump goes on in it
       if (__mv.v() && __mv.v() !== v) { v = __mv.v(); v.addEventListener("seeking", count); again = (window.__movies.trace ?? []).filter((x) => x.includes("cannot")).at(-1) ?? "?"; await note(`stopped: ${(window.__movies.trace ?? []).slice(-22).join(" | ")}`); }
@@ -65,7 +77,7 @@
     clearInterval(every);
     if (!landed) await note(`stuck: ready ${v.readyState}, network ${v.networkState}, error ${v.error?.message}, at ${v.currentTime}, held ${Array.from({ length: v.buffered.length }, (_, k) => `${v.buffered.start(k).toFixed(3)}-${v.buffered.end(k).toFixed(3)}`).join(" ")}, ${(window.__movies.trace ?? []).slice(-22).join(' | ')}`);
     const r = v.getBoundingClientRect();
-    await note(`jump ${JSON.stringify({ i, kind, t0, landed, again, paused: v.paused, from: Math.round(at * 1000), to: Math.round(v.currentTime * 1000), size: [v.videoWidth, v.videoHeight], steps: window.__movies.jump, box: [r.x, r.y, r.width, r.height], seen })}`);
+    await note(`jump ${JSON.stringify({ i, kind, t0, landed, again, paused: v.paused, from: Math.round(at * 1000), to: Math.round(v.currentTime * 1000), size: [v.videoWidth, v.videoHeight], steps: window.__movies.jump, copies: copies.splice(0).map(([t, ...x]) => [t - t0, ...x]), box: [r.x, r.y, r.width, r.height], seen })}`);
     if (HAND) { if (i % 10 === 9) { const was = v.paused; await ask({ keys: ["space"] }); for (let k = 0; k < 40 && v.paused === was; k++) await pause(50); await pause(300); } }
     else if (i % 5 === 4 && !v.paused) { key("k"); await pause(120); } else if (v.paused) { key("k"); await pause(80); }
   }

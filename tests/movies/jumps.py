@@ -310,7 +310,7 @@ def one(app, case, a, root, logs):
                         bad.append((j, "did not land in 15 s"))
                     wrong, stood = judge(j, readings)
                     with open(logs / f"{case}-readings.txt", "a") as f:
-                        print(f"RAW {j['i']} {j.get('steps')}", " ".join(f"{w[0] - j['t0']:.0f}:{w[1]}{'g' if 'green' in w[2] else 'k' if 'black' in w[2] else 'x' if w[2] else ''}" for w in readings if w[0] >= j["t0"] - 100), file=f)
+                        print(f"RAW {j['i']} {j.get('steps')} copies {j.get('copies')}", " ".join(f"{w[0] - j['t0']:.0f}:{w[1]}{'g' if 'green' in w[2] else 'k' if 'black' in w[2] else 'x' if w[2] else ''}" for w in readings if w[0] >= j["t0"] - 100), file=f)
                     stands.append(stood)
                     if wrong:
                         what = "; ".join(f"{w[0] - j['t0']:.0f} ms picture {w[1]} {' '.join(w[2])}".strip() for w in wrong[:4])
