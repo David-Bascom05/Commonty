@@ -1067,6 +1067,101 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn dates_in_and_out() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (_, mut mb, files) = two();
+        let kept: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(std::env::var("DATES").unwrap()).unwrap()).unwrap();
+        for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+        let w = std::env::var("WORD").unwrap_or("Monday".into());
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let page = p.all_nodes()[0].1.page.clone();
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].clone();
+        println!("0.14 shows: {r}");
+        let id = |i: usize| r[i]["id"].as_str().unwrap().to_string();
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": id(0), "text": format!("Now paint by {w} please") }, { "do": "set_text", "block": id(0), "text": format!("Now paint by {w} please, all") }, { "do": "mark", "block": id(0), "start": 13, "end": 19, "key": "bold" },
+            { "do": "split", "block": id(1), "at": 5, "new": "n1", "type": "text" }, { "do": "set_type", "block": id(0), "type": "todo" }]));
+        assert!(p.push(&mut mb).unwrap() > 0);
+        let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("OUT").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn row_deleted() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (_, mut mb, files) = two();
+        let kept: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(std::env::var("ROWS").unwrap()).unwrap()).unwrap();
+        for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let db = p.all_nodes().into_iter().find(|(_, n, _)| n.kind == "database").unwrap().1.page.clone();
+        p.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "delete_row", "row": "r1" }] })).unwrap();
+        assert!(p.push(&mut mb).unwrap() > 0);
+        let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("OUT").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn columns_in_and_out() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (_, mut mb, files) = two();
+        let kept: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(std::env::var("COLUMNS").unwrap()).unwrap()).unwrap();
+        for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let page = p.all_nodes()[0].1.page.clone();
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].clone();
+        println!("0.14 shows: {r}");
+        assert_eq!(r.as_array().unwrap().iter().map(|b| b["text"].as_str().unwrap()).collect::<Vec<_>>(), ["House", "Kitchen", "Tiles", "white", "Garden", "Hedge", "End"]);
+        let id = |i: usize| r[i]["id"].as_str().unwrap().to_string();
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": id(1), "text": "Kitchen and hall" }, { "do": "split", "block": id(4), "at": 3, "new": "n1", "type": "text" },
+            { "do": "set_prop", "block": id(5), "key": "checked", "value": true }, { "do": "add_block", "after": id(2), "new": "n2", "type": "text" }, { "do": "set_text", "block": "n2", "text": "put in" },
+            { "do": "add_block", "after": id(6), "new": "n3", "type": "text" }, { "do": "set_text", "block": "n3", "text": "last" }, { "do": "delete_block", "block": id(0) }]));
+        assert!(p.push(&mut mb).unwrap() > 0);
+        let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("OUT").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn looks_in_and_out() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (_, mut mb, files) = two();
+        let kept: std::collections::BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(std::env::var("LOOKS").unwrap()).unwrap()).unwrap();
+        for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let (section, home, _) = p.all_nodes().into_iter().find(|(_, n, _)| n.title == "Home").unwrap();
+        edit(&mut p, &home.page, json!([{ "do": "set_title", "title": "Our home" }]));
+        p.handle(&json!({ "do": "add_page", "section": section, "parent": home.page, "title": "Garden" })).unwrap();
+        assert!(p.push(&mut mb).unwrap() > 0);
+        let all: std::collections::BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("OUT").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn drawn_in_and_out() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (_, mut mb, files) = two();
+        let kept: std::collections::BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(std::env::var("DRAWN").unwrap()).unwrap()).unwrap();
+        for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let db = p.all_nodes().into_iter().find(|(_, n, _)| n.kind == "database").unwrap().1.page.clone();
+        let r = p.handle(&json!({ "do": "db_read", "page": db })).unwrap();
+        println!("shows {} rows", r["rows"].as_array().unwrap().len());
+        assert_eq!(r["rows"].as_array().unwrap().len(), 2);
+        p.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_row", "row": "r9" }, { "do": "set_cell", "row": "r9", "prop": "name", "value": "Older" }] })).unwrap();
+        assert!(p.push(&mut mb).unwrap() > 0);
+        let all: std::collections::BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("OUT").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
+
+    #[test]
     fn two_devices_meet_through_objects() {
         let (mut ma, mut mb, files) = two();
         let mut a = Pages::new(ma.device());
@@ -2697,6 +2792,54 @@ pub(crate) mod tests {
         // a place that is not in the history, and one that is not even a place
         assert!(p.handle(&json!({ "do": "history_view", "page": page, "peer": 1, "counter": 1 })).is_err());
         assert!(p.handle(&json!({ "do": "history_view", "page": page, "peer": "x", "counter": 1 })).is_err());
+    }
+
+
+    #[test]
+    #[ignore]
+    fn kinds_in_and_out() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (_, mut mb, files) = two();
+        let kept: std::collections::BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(std::env::var("KINDS").unwrap()).unwrap()).unwrap();
+        for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let of = |p: &Pages, k: &str| p.all_nodes().into_iter().find(|(_, n, _)| n.kind == k).unwrap().1.page.clone();
+        let (db, page) = (of(&p, "database"), of(&p, "page"));
+        let r = p.handle(&json!({ "do": "db_read", "page": db })).unwrap();
+        println!("shows {}", serde_json::to_string_pretty(&r).unwrap());
+        let mut site = r["columns"].as_array().unwrap().iter().find(|c| c["id"] == "c3").unwrap().clone();
+        site.as_object_mut().unwrap().remove("id");
+        site["name"] = json!("Address");
+        p.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "set_cell", "row": "r1", "prop": "name", "value": "Tiles and grout" }, { "do": "set_cell", "row": "r2", "prop": "c2", "value": "cleo" }, { "do": "set_cell", "row": "r2", "prop": "c1", "value": "red,green" },
+            { "do": "add_row", "row": "r3" }, { "do": "set_cell", "row": "r3", "prop": "name", "value": "Nails" }, { "do": "set_column", "column": "c3", "def": site }] })).unwrap();
+        let b = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].clone();
+        println!("page {b}");
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b[0]["id"], "text": "Above it" }]));
+        assert!(p.push(&mut mb).unwrap() > 0);
+        let all: std::collections::BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("OUT").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn icons_in_and_out() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let (_, mut mb, files) = two();
+        let kept: std::collections::BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(std::env::var("ICONS").unwrap()).unwrap()).unwrap();
+        for (n, b) in &kept { files.borrow_mut().insert(n.clone(), STANDARD.decode(b).unwrap()); }
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let of = |p: &Pages, t: &str| p.all_nodes().into_iter().find(|(_, n, _)| n.title == t).unwrap();
+        let (section, home, _) = of(&p, "Home");
+        println!("shows {:?} {:?}", home.icon, of(&p, "Trip").1.icon);
+        edit(&mut p, &home.page, json!([{ "do": "set_title", "title": "Our home" }]));
+        let trip = of(&p, "Trip").1.page;
+        edit(&mut p, &trip, json!([{ "do": "set_icon", "icon": "🚀" }]));
+        p.handle(&json!({ "do": "add_page", "section": section, "parent": home.page, "title": "Garden" })).unwrap();
+        assert!(p.push(&mut mb).unwrap() > 0);
+        let all: std::collections::BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("OUT").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
     }
 
     #[test]
