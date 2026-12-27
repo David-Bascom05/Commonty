@@ -92,8 +92,10 @@ fn levels(provider: &str, model: &str, level: Level) -> Vec<Value> {
     }
 }
 
+type Took = HashMap<(String, String, Level), usize>;
+
 /// Which of its `levels` a model took, so that it is asked once only: by provider, model and level
-static TOOK: Mutex<Option<HashMap<(String, String, Level), usize>>> = Mutex::new(None);
+static TOOK: Mutex<Option<Took>> = Mutex::new(None);
 
 /// Anthropic's API version, sent with every request
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
