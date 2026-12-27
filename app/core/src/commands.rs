@@ -346,6 +346,19 @@ pub struct Adding {
     pub check: Option<String>,
     /// an older app asks: there are no digits
     pub older: bool,
+    /// a TV asks: it gets films to play, and nothing of the account
+    /// (docs/design/tv.md)
+    pub tv: bool,
+}
+
+/// A TV that was let in, for Settings, Devices
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TvView {
+    /// its key, hex: what `manage` names it by
+    pub key: String,
+    pub name: String,
+    pub added: u64,
 }
 
 /// What a sign-in step gives back to show
@@ -366,6 +379,8 @@ pub struct Step {
     pub check: Option<Vec<u8>>,
     /// adding a device, on the device already in
     pub adding: Option<Adding>,
+    /// the TVs let in, when they were asked for
+    pub tvs: Option<Vec<TvView>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -486,6 +501,10 @@ pub enum Manage {
     Deny,
     /// a lost or stolen device or way in, cut off at the boxes and the users service
     Revoke { key: String, pin: Option<Zeroizing<String>> },
+    /// the TVs let in
+    Tvs,
+    /// a TV, cut off at every box within seconds
+    RemoveTv { key: String },
     AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
     AddPasskey { pin: Option<Zeroizing<String>> },
     SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> },

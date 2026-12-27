@@ -1741,6 +1741,11 @@ impl Device {
             Manage::Watch => self.watch(&users, &me)?,
             Manage::Allow => self.allow(&users, &account, &me)?,
             Manage::Deny => self.deny(&users, &me),
+            Manage::Tvs => Step { tvs: Some(self.tv_views()?), ..Step::default() },
+            Manage::RemoveTv { key } => {
+                self.remove_tv(&hex_key(key)?)?;
+                Step { done: true, ..Step::default() }
+            }
             Manage::Revoke { key, pin } => {
                 self.ask_again(pin)?;
                 let key = hex_key(key)?;
@@ -2110,6 +2115,11 @@ impl Device {
             c.save().map_err(|e| e.to_string())?;
             c.sync().map(|_| ()).map_err(|e| e.to_string())
         })
+    }
+
+    /// as if the last sync that took everything in was at `at`
+    pub fn test_view_from(&self, at: u64) {
+        self.inner().heard = at;
     }
 
     pub fn test_boxes(&self) -> Vec<BoxRec> {

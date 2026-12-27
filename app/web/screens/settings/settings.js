@@ -71,9 +71,38 @@ function account() {
       el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "devices.add-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
+    tvs(),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
     section("Recovery key", rows(recoveryRow(), a.rootAsk ? rootAskRow(a.rootAsk) : lostRow())),
     section("Close account", rows(closeRow())));
+}
+
+// the TVs let in (docs/design/tv.md): there once this device has read them,
+// and only when there are any
+function tvs() {
+  const list = rows();
+  const sect = section("TVs", list);
+  sect.hidden = true;
+  const draw = async () => {
+    const all = (await invoke("manage", { action: { do: "tvs" } })).tvs ?? [];
+    sect.hidden = !all.length;
+    list.replaceChildren(...all.map((t) => {
+      const row = el("c-row", {
+        icon: "cast", title: t.name, meta: "Plays your films and series", action: "Remove", danger: true,
+        confirm: `${t.name} will stop playing within seconds.`,
+      });
+      row.onaction = async () => {
+        try {
+          await invoke("manage", { action: { do: "removeTv", key: t.key } });
+          toast(`${t.name} removed`);
+          await draw();
+        } catch (e) { fail(e); }
+      };
+      return row;
+    }));
+  };
+  draw().catch(fail);
+  return sect;
 }
 
 function closeRow() {
@@ -740,12 +769,12 @@ export const addDevice = {
     };
     const other = form(async () => {
       const code = $code().value.trim();
-      if (!code) throw new Error("Type the code the new device shows.");
+      if (!code) throw new Error("Type the code the new device or TV shows.");
       problem.hidden = true;
       draw((await manage({ do: "read", code })).adding);
     },
-    el("h2", { text: "Or the new device shows a code" }),
-    el("c-field", { id: "approve-code", label: "The code on the new device", mono: true }),
+    el("h2", { text: "Or the new device or TV shows a code" }),
+    el("c-field", { id: "approve-code", label: "The code it shows", mono: true }),
     status?.canScan ? el("c-button", { label: "Scan its code", variant: "secondary", icon: "camera", full: true, onclick: scan }) : null,
     el("c-button", { label: "Continue", type: "submit", variant: "secondary", full: true }));
 
@@ -773,8 +802,9 @@ export const addDevice = {
         const no = el("c-button", { label: "No", full: true, autofocus: true, onclick: deny });
         const yes = el("c-button", { label: "Approve", variant: "secondary", full: true, disabled: true, onclick: allow });
         shown.replaceChildren(el("div", { className: "asking" },
-          el("h2", { text: "Let this device into your account?" }),
+          el("h2", { text: a.tv ? "Let this TV play your films?" : "Let this device into your account?" }),
           el("p", { className: "who", text: `“${a.name}” (${a.kind})` }),
+          a.tv ? el("p", { text: "Anyone at the TV can play all your films and series. It can't open anything else." }) : null,
           a.older
             ? el("c-notice", { tone: "warn", text: "It runs an older Commonty, so there is no number to compare. Approve only if it is your own and in front of you." })
             : el("div", {}, el("p", { text: "Its screen must show this number. If it doesn't, press No." }), el("div", { className: "check-number", text: a.check })),
@@ -793,7 +823,7 @@ export const addDevice = {
       clearInterval(watching);
       try {
         const s = await manage({ do: "allow" });
-        shown.replaceChildren(el("c-notice", { tone: "ok", text: `Added “${s.adding.name}”. It can now open your account.` }),
+        shown.replaceChildren(el("c-notice", { tone: "ok", text: s.adding.tv ? `Added “${s.adding.name}”. Your films will appear on it.` : `Added “${s.adding.name}”. It can now open your account.` }),
           el("c-button", { label: "Done", full: true, onclick: back }));
         other.hidden = true;
         await refresh();

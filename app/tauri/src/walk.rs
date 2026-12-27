@@ -91,6 +91,9 @@ struct World {
     took: bool,
     /// the digits are there to compare, on both sides
     compared: bool,
+    /// it is a TV that asks, and the TVs let in
+    tv: bool,
+    tvs: Vec<&'static str>,
     holding: Option<String>,
     update_ready: bool,
     empty: bool,
@@ -124,6 +127,8 @@ static WORLD: Mutex<World> = Mutex::new(World {
     camera: cfg!(target_os = "android"),
     took: false,
     compared: false,
+    tv: false,
+    tvs: Vec::new(),
     holding: None,
     update_ready: false,
     empty: false,
@@ -165,15 +170,16 @@ fn joining(w: &World) -> Value {
 }
 
 // the approving side, as the app tells it
-fn adding(state: &str) -> Value {
+fn adding(state: &str, tv: bool) -> Value {
     let shows = state == "waiting";
     let asks = !shows && state != "expired";
     json!({ "adding": {
         "state": state,
         "code": if shows { SHORT } else { "" },
         "qr": if shows { commonty_app_device::signin::qr(&format!("{}{SHORT}", commonty_app_core::commands::ADD_LINK)) } else { Vec::new() },
-        "name": if asks { "Pixel 9" } else { "" },
-        "kind": if asks { "phone" } else { "" },
+        "name": match (asks, tv) { (false, _) => "", (_, false) => "Pixel 9", _ => "Living room" },
+        "kind": match (asks, tv) { (false, _) => "", (_, false) => "phone", _ => "TV" },
+        "tv": tv,
         "check": (state == "ready" || state == "added").then_some(CHECK),
         "older": false,
     }, "done": state == "added" })
@@ -757,17 +763,27 @@ fn manage(action: Value) -> Result<Value, String> {
         "offer" => {
             let mut w = world();
             (w.compared, w.took) = (false, false);
-            Ok(adding("waiting"))
+            Ok(adding("waiting", w.tv))
         }
         "watch" => {
             let w = world();
-            Ok(adding(if w.compared { "ready" } else if w.took { "asking" } else { "waiting" }))
+            Ok(adding(if w.compared { "ready" } else if w.took { "asking" } else { "waiting" }, w.tv))
         }
         "read" => {
-            world().took = true;
-            Ok(adding("asking"))
+            let mut w = world();
+            w.took = true;
+            Ok(adding("asking", w.tv))
         }
-        "allow" => Ok(adding("added")),
+        "allow" => {
+            let mut w = world();
+            if w.tv { w.tvs.push("Living room"); }
+            Ok(adding("added", w.tv))
+        }
+        "tvs" => Ok(json!({ "tvs": world().tvs.iter().map(|n| json!({ "key": "bb01", "name": n, "added": 1_790_000_000 })).collect::<Vec<_>>() })),
+        "removeTv" => {
+            world().tvs.clear();
+            Ok(json!({ "done": true }))
+        }
         "deny" => {
             world().compared = false;
             Ok(json!({ "done": false }))
@@ -1199,6 +1215,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
         w.camera = value["camera"].as_bool().unwrap_or(w.camera);
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
+        w.tv = value["tv"].as_bool().unwrap_or(w.tv);
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
         }
@@ -2774,7 +2791,14 @@ fn desktop() -> Vec<Step> {
         s("AddDeviceAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Added')"),
         // the other direction: a phone reads the code a new device shows
         s("ScanCode", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('addDevice'); setTimeout(() => __w.click('.flow c-button button', 'Scan its code'), 600); }))", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"),
-        s("AddKey", "__w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
+        // a TV's code: what it may play is said before the press, and it is
+        // listed apart from the devices, to be removed
+        s("AddTvAsks", "__w.world({ camera: false, tv: true }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('settings', { tab: 'account' }); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); setTimeout(() => __w.world({ compared: true }), 900); }))", "=document.querySelector('.adding h2')?.textContent === 'Let this TV play your films?' && document.querySelector('.adding .who')?.textContent.includes('Living room') && document.querySelector('.adding .check-number')?.textContent === '482 913' && document.activeElement?.textContent === 'No'"),
+        s("AddTvAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Your films will appear on it')"),
+        s("TvListed", "__w.click('.adding c-button button', 'Done')", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.querySelector('c-row .title')?.textContent === 'Living room'"),
+        s("TvRemoveAsks", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').textContent.includes('will stop playing within seconds')"),
+        s("TvRemoved", "__w.click('.sect c-row .acts .danger', 'Remove')", "=!document.querySelector('.tab').textContent.includes('Living room') && [...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').hidden"),
+        s("AddKey", "__w.world({ camera: false, tv: false, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "=document.querySelector('c-pin#again') && [...document.querySelectorAll('h1')].some((h) => h.textContent === 'Add a passkey')"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
         s("ReplaceRecovery", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Replace'), 300)", "c-field#current-recovery"),

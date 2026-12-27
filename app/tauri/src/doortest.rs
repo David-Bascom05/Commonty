@@ -244,6 +244,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "allow" }),
         json!({ "do": "deny" }),
         json!({ "do": "revoke", "key": key, "pin": pin }),
+        json!({ "do": "tvs" }),
+        json!({ "do": "removeTv", "key": key }),
         json!({ "do": "addSecurityKey", "pin": pin, "keyPin": null }),
         json!({ "do": "addPasskey", "pin": pin }),
         json!({ "do": "setPassword", "password": "long enough a password", "pin": pin }),

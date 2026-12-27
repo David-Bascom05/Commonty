@@ -34,6 +34,7 @@ crate: pub mod shared
 crate: pub mod signin
 crate: pub mod sitting
 crate: pub mod trust
+crate: pub mod tvs
 crate: pub mod uploads
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
 crate::account: impl Device
@@ -70,6 +71,7 @@ crate::account: impl Device :: pub fn test_mail_key(&self) -> ([u8; 32], u64, St
 crate::account: impl Device :: pub fn test_publish_mail_key(&self, gen: u64, key: [u8; 32])
 crate::account: impl Device :: pub fn test_sign_up(&self, pin: Option<Zeroizing<String>>) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_storage_root(&self) -> Key
+crate::account: impl Device :: pub fn test_view_from(&self, at: u64)
 crate::account: impl Device :: pub fn users(&self) -> Result<Arc<Users>, String>
 crate::account: impl Device :: pub fn users_answered(&self) -> u64
 crate::account: impl Device :: pub fn ways(&self) -> Vec<String>
@@ -906,6 +908,26 @@ crate::trust: pub const MAIL_KEYS: &str
 crate::trust: pub const ORGS: &str
 crate::trust: pub fn read<R: DeserializeOwned, T>(dir: &Path, name: &str, row: impl Fn(R) -> Option<T>) -> Result<Vec<T>, String>
 crate::trust: pub fn write<R: Serialize + DeserializeOwned + PartialEq>(dir: &Path, name: &str, rows: &[R]) -> Result<(), String>
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Letter
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Letter :: pub boxes: Vec<LetterBox>
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Letter :: pub name: String
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Letter :: pub owner: Key
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Letter :: pub shelf: Key
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LetterBox
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LetterBox :: pub home: String
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LetterBox :: pub name: String
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LetterBox :: pub path: String
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LetterBox :: pub place: u64
+crate::tvs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LetterBox :: pub region: String
+crate::tvs: #[derive(Clone, Serialize, Deserialize)] pub struct Record
+crate::tvs: #[derive(Clone, Serialize, Deserialize)] pub struct Record :: pub added: u64
+crate::tvs: #[derive(Clone, Serialize, Deserialize)] pub struct Record :: pub given: BTreeMap<String, Value>
+crate::tvs: #[derive(Clone, Serialize, Deserialize)] pub struct Record :: pub name: String
+crate::tvs: #[derive(Clone, Serialize, Deserialize)] pub struct Record :: pub tv: Tv
+crate::tvs: impl Device
+crate::tvs: impl Device :: pub fn give_tv(&self, record: &Record, make: impl FnOnce(&mut Giving) -> Result<(Vec<u8>, BTreeSet<String>, BTreeSet<Key>), String>) -> Result<Option<Brought>, String>
+crate::tvs: impl Device :: pub fn tvs(&self) -> Result<Vec<Record>, String>
+crate::tvs: impl From<&BoxRec> for LetterBox
 crate::uploads: #[derive(Clone)] pub enum Source
 crate::uploads: #[derive(Clone)] pub enum Source :: Bytes(std::sync::Arc<Vec<u8>>)
 crate::uploads: #[derive(Clone)] pub enum Source :: Path(PathBuf)

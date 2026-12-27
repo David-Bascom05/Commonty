@@ -71,6 +71,8 @@ name, no title, and no key that opens anything.
 | Approved as a full device by mistake | a TV's code is not a device's: "Add a device", in an app from before TVs too, finds nobody waiting under it |
 | A box or the users Worker swaps the shelf | sealed under a key no box has, each file bound to its name; a list older than one seen is refused |
 | A device long away writes to a TV removed since | the next pass is made only from the one the Worker names |
+| A device that has not caught up takes films back | it gives nothing until it took in all the others wrote |
+| A TV at work that no device knows of | it gets nothing until its record is on the boxes |
 | An old request sent again | a proof is for one box and one request, once (limited-keys.md) |
 
 Each gets its test with the part that meets it.
@@ -81,8 +83,18 @@ Each gets its test with the part that meets it.
 its commitment and its six digits, with another ending. What both sides post
 under is made from the TV's code for TVs alone. Nothing is added to the
 account; the TV gets one letter, sealed to its key and bound to the request
-the person saw, and only once there were digits to compare. The letter will
-say whose TV it is, where the boxes are and what opens its shelf.
+the person saw, and only once there were digits to compare. The letter says
+whose TV it is, where the boxes are and what opens its shelf
+(`app/device/src/tvs.rs`).
+
+It is done under Settings, Account, Add a device: the code of a TV is typed or
+scanned where a new device's is, and the screen says before the press that
+anyone at the TV can play all films and series. A TV that was let in is listed
+there under TVs, apart from the devices, and removed there.
+
+The person's devices keep a record of each TV in the person's own storage. A
+TV gets nothing until that record is on the boxes: so there is never one at
+work that no other device could remove.
 
 ## The shelf
 
@@ -112,6 +124,13 @@ finds the removal, or no pass it may go on from. Removing is made from the TV's
 first pass and the Worker's number alone, and needs no box to answer. Where
 the Worker does not answer, the TV is not removed and the person is told.
 
+The app does this after a sync, behind it (`app/movies/src/movies_tv.rs`), and
+only where the films, the boxes or what the TV was given changed. A device
+gives nothing by a view of the library that is more than 10 minutes old, or
+with titles it could not read: it would take back what another device gave.
+The library is held for one title at a time and never while a box is asked, so
+nothing a person does waits.
+
 What it deletes is only what it made for that TV: a pass once the Worker has
 ordered a later one and the box holds that; an item the list before named and
 the new one does not, once the box holds the new one; the whole shelf once the
@@ -140,17 +159,17 @@ those added later with it.
 Tests: `core/storage/net/tests/tv.rs`, `core/storage/net/tests/tv_give.rs`,
 `core/accounts/limited/tests/tv.rs`,
 `core/storage/store/tests/adding_tv.rs`, `core/storage/store/tests/shelf.rs`,
-`core/movies/store/tests/tv.rs`. The app starts on an Android TV emulator in
+`core/movies/store/tests/tv.rs`, `app/movies/src/e2e_tv.rs`. The app starts on an Android TV emulator in
 `android-tv-vm` (`tests/android/tv.sh`), a run started by hand (ci.md).
 
 ## Built
 
-- The box's side: the pass, and serving a TV by it. No TV can be let in yet, so
-  no box holds a pass.
-- The exchange that lets a TV in, with no screen that uses it.
-- The shelf of a person's own Movies, made and read, and the writing of it and
-  of the pass to the boxes; the app does not do so yet.
+- The box's side: the pass, and serving a TV by it.
+- Letting a TV in, listing and removing it, in the app on phone and computer.
+- The shelf of a person's own Movies, made, and brought to the boxes after a
+  sync, with the pass.
 
-Not yet: the screens that let a TV in, the app writing its shelf by itself,
-Devices showing and removing it, reaching a box through a relay, and the TV's
-own screens.
+Not yet: the TV's own side of the app, so no TV shows a code; choosing single
+titles for a TV (it gets all); telling a TV of a box added later; a film stored
+before files had chunk keys of their own, which waits; taking in the note; the
+PIN; reaching a box through a relay.

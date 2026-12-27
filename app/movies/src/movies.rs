@@ -29,18 +29,18 @@ use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// The person's own library's space.
-const ME: &str = "me";
+pub(crate) const ME: &str = "me";
 const RECENT: usize = 12;
 
 #[derive(Clone)]
-struct Opened {
-    lib: Arc<RwLock<Movies>>,
+pub(crate) struct Opened {
+    pub(crate) lib: Arc<RwLock<Movies>>,
     token: String,
     space: String,
 }
 // what Movies holds while unlocked
 #[derive(Default)]
-struct Mem {
+pub(crate) struct Mem {
     // the libraries open, by space
     open: HashMap<String, Opened>,
     // the space the window shows now: converting and the scheme follow it
@@ -57,13 +57,17 @@ struct Mem {
     // videos downloading now, and the parts each has
     downloading: HashMap<String, u64>,
     keys: Option<(Secret, Secret)>,
+    // what each TV's films were made of when it last got them all (movies_tv.rs)
+    pub(crate) tvs: HashMap<[u8; 32], [u8; 32]>,
+    // held while they are given: one round at a time
+    pub(crate) giving: Arc<Mutex<()>>,
 }
 type Secret = zeroize::Zeroizing<[u8; 32]>;
 impl OfSitting for Mem {
     const APP: &'static str = "movies";
 }
 // `f` with what Movies holds now
-fn mem<R>(device: &Device, f: impl FnOnce(&mut Mem) -> R) -> Option<R> { device.this_sitting()?.memory(f) }
+pub(crate) fn mem<R>(device: &Device, f: impl FnOnce(&mut Mem) -> R) -> Option<R> { device.this_sitting()?.memory(f) }
 
 /// The space an action names: the person's own, or an organisation's record.
 fn space_of(action: &Value) -> Result<String, String> {
@@ -946,7 +950,7 @@ pub(crate) fn unsent(device: &Device, space: &str) -> Vec<String> {
     opened(device, space).unwrap().lib.read().unwrap_or_else(|e| e.into_inner()).unsent()
 }
 
-fn opened(device: &Device, space: &str) -> Result<Opened, String> {
+pub(crate) fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let s = device.this_sitting().ok_or("locked")?;
     let open = || s.memory(|m: &mut Mem| m.open.get(space).cloned()).ok_or("locked");
     if let Some(o) = open()? { return Ok(o); }
@@ -1013,7 +1017,7 @@ fn range(o: &Opened, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result
 // changed each time, what was read last is gone over once more where it
 // stands, with nothing asked of storage and the library never held while
 // storage is asked: what another device added is there, the change is kept
-fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
+pub(crate) fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
     let mut over = None;
     for _ in 0..3 {
         let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
@@ -1040,7 +1044,7 @@ fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
 }
 
 // Every picture the screens draw, kept on this device, read with the library free
-fn fetch_art(o: &Opened, b: &dyn Blobs) {
+pub(crate) fn fetch_art(o: &Opened, b: &dyn Blobs) {
     let missing = o.lib.read().unwrap_or_else(|e| e.into_inner()).art_missing();
     for name in missing {
         let Ok(obj) = Movies::art_object(&name) else { continue };

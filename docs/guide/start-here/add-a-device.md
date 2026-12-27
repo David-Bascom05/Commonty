@@ -23,7 +23,7 @@ No camera, or it will not read the code? Tap **Type the code instead** and type 
 
 1. On the new computer, choose **Show a code for a signed-in device**.
 2. On a signed-in phone or computer, open **Settings**, then **Account**, then **Add a device**.
-3. Type the new computer's code under **Or the new device shows a code**, or on a phone click **Scan its code**.
+3. Type the new computer's code under **Or the new device or TV shows a code**, or on a phone click **Scan its code**.
 4. Click **Continue**. Check that both screens show the same number, then click **Approve**.
 
 You can also start on the signed-in device and type its code on the new computer: choose **Type a code from a signed-in device**.

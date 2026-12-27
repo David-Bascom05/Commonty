@@ -5,6 +5,8 @@
 mod e2e;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
+mod e2e_tv;
+#[cfg(all(test, unix))]
 mod no_wait;
 #[cfg(all(test, unix))]
 mod trash;
@@ -12,6 +14,7 @@ pub mod movies;
 pub mod movies_cast;
 pub mod movies_cast_film;
 pub mod movies_convert;
+mod movies_tv;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
@@ -30,6 +33,9 @@ struct Movies;
 impl Service for Movies {
     fn keep_keys(&self, sitting: &Sitting, client: &Client) {
         movies::keep_keys(sitting, client);
+    }
+    fn after_sync(&self, device: &Device) {
+        device.behind("movies", |s| movies_tv::give(s.device()));
     }
     fn forget(&self, _: &Device, _: u64) {
         movies::forget();

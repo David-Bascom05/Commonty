@@ -38,6 +38,7 @@ pub mod shared;
 pub mod signin;
 pub mod sitting;
 pub mod trust;
+pub mod tvs;
 pub mod uploads;
 
 // what the end-to-end tests of the device and its services share
