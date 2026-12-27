@@ -5,6 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
 const text = readFileSync(new URL("../../app/web/app.js", import.meta.url), "utf8");
 function cut(from, to) {
@@ -238,4 +240,14 @@ test("the phone's back closes a popup, then goes the screen's way, then is the p
   assert.equal(run([], { back: () => false }), false, "at the top of a screen's own ways");
   assert.equal(run([], {}), false);
   assert.equal(run([], null), false);
+});
+
+// one name declared twice leaves the whole app without a page, and a test
+// that cuts out a function does not see it (2026-12-27)
+test("every page script can be read", () => {
+  const web = fileURLToPath(new URL("../../app/web/", import.meta.url));
+  const files = readdirSync(web, { recursive: true }).filter((f) => /\.m?js$/.test(f)).map((f) => web + f);
+  assert.ok(files.length > 50, `${files.length} scripts found`);
+  const read = `const { readFileSync } = require("node:fs"), vm = require("node:vm"); for (const f of process.argv.slice(1)) { const t = readFileSync(f, "utf8"); try { new vm.SourceTextModule(t); } catch (e) { try { new vm.Script(t); } catch { console.log(f + ": " + e.message); } } }`;
+  assert.equal(execFileSync(process.execPath, ["--no-warnings", "--experimental-vm-modules", "-e", read, ...files], { encoding: "utf8" }), "");
 });

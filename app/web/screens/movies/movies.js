@@ -503,7 +503,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   const played = el("i", { className: "played" });
   // the time under the pointer, over the bar
   const hover = el("div", { className: "mv-hover", ariaHidden: "true" });
-  const track = el("div", { className: "mv-bar" }, el("span", { className: "rail" }, buffered, played), seek, hover);
+  const barLine = el("div", { className: "mv-bar" }, el("span", { className: "rail" }, buffered, played), seek, hover);
   // a button a mouse presses keeps the focus where it was, so Space and
   // the keys below stay the player's, never a button's pressed again
   const btn = (props, ...kids) => el("button", { type: "button", onpointerdown: (e) => e.preventDefault(), ...props }, ...kids);
@@ -877,7 +877,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
     after = (at >= 0 && r.videos[at + 1]) || null;
     nextBtn.hidden = nextWide.hidden = !after;
   }, () => {});
-  const controls = el("div", { className: "mv-controls" }, track,
+  const controls = el("div", { className: "mv-controls" }, barLine,
     el("div", { className: "mv-c-row" }, playBtn,
       btn({ className: "mv-ic", ariaLabel: "Back 10 seconds", onclick: () => skip(-10) }, icon("skip-back")),
       btn({ className: "mv-ic", ariaLabel: "On 10 seconds", onclick: () => skip(10) }, icon("skip-fwd")),
@@ -1030,7 +1030,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   seek.addEventListener("pointermove", (e) => {
     clearTimeout(leaveTimer);
     clearTimeout(hoverTimer);
-    const r = track.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
+    const r = barLine.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
     if (!len || !r.width) return;
     const t = Math.max(0, Math.min(len - 1, ((e.clientX - r.left) / r.width) * len));
     hover.textContent = clock(t);

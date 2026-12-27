@@ -311,7 +311,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             });
             let target = commonty_movies_convert::plan::Target::for_link(12_000);
             let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
-            let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, f.container, read, target, from, copy, sound, None)?;
+            let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, f.container, read, target, from, copy, commonty_app_movies::movies_convert::Tracks { sound, burn: None })?;
             let session = sessions().keep(commonty_app_movies::movies_convert::Running::new(pieces, stop))?;
             LIVE.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone());
             held();

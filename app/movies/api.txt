@@ -162,6 +162,9 @@ crate::movies_cast_auth: pub fn check(reply: &[u8], nonce: &[u8; 16], tls_cert: 
 crate::movies_cast_auth: pub fn field_bytes(out: &mut Vec<u8>, n: u8, b: &[u8])
 crate::movies_cast_auth: pub fn fields(m: &[u8]) -> Option<Vec<(u64, Pb<'_>)>>
 crate::movies_cast_auth: pub fn varint(out: &mut Vec<u8>, mut v: u64)
+crate::movies_convert: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Tracks
+crate::movies_convert: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Tracks :: pub burn: Option<u32>
+crate::movies_convert: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Tracks :: pub sound: u32
 crate::movies_convert: #[derive(Default)] pub struct Pieces
 crate::movies_convert: #[derive(Default)] pub struct Sessions(HashMap<String, Running>)
 crate::movies_convert: impl Drop for Running
@@ -178,7 +181,7 @@ crate::movies_convert: pub enum Stop
 crate::movies_convert: pub enum Stop :: Box(tokio::task::AbortHandle)
 crate::movies_convert: pub enum Stop :: Here { child: Arc<Mutex<Option<std::process::Child>>>, _serve: serve::Session }
 crate::movies_convert: pub fn boxes_changed()
-crate::movies_convert: pub fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, sound: u32, burn: Option<u32>) -> Result<(Shared, Stop), String>
+crate::movies_convert: pub fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>
 crate::movies_convert: pub fn forget()
 crate::movies_convert: pub fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String>
 crate::movies_convert: pub fn still_of(f: &crate::movies::LocalFile, container: &str, duration_ms: u64) -> Option<Vec<u8>>
@@ -186,8 +189,8 @@ crate::movies_convert: pub struct Running
 crate::movies_convert: pub trait MoviesConvertExt
 crate::movies_convert: pub trait MoviesConvertExt :: fn fresh_box_places(&self) -> Result<Vec<u64>, String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
-crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, sound: u32, burn: Option<u32>) -> Result<(Shared, Stop), String>
-crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, sound: u32, burn: Option<u32>) -> Result<(Shared, Stop), String>
+crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>
+crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert_stop(&self, action: &Value)
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_piece(&self, path: &str) -> Result<Vec<u8>, String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movies_converts(&self, ask: bool) -> bool
