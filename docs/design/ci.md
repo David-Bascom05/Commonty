@@ -1062,10 +1062,8 @@ no longer gives, an answer it does not give, a changed `changes.py` or
 
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
-the lock, the toolchain and its workflow. A VM test's inputs are its
-machines: vm.yml's build job evaluates a test here, at the commit the change
-is measured against and where it last passed, and starts no job for one whose
-machines are the same. A moved pin of a plain source (`flake = false`)
+the lock, the toolchain and its workflow. What
+a VM test reads is under VM tests of this repository. A moved pin of a plain source (`flake = false`)
 starts only the VM tests whose Nix files name it (`repinned`); any other
 change to `flake.nix` or `flake.lock` starts all but the long ones.
 
@@ -1139,8 +1137,8 @@ os   checks            the flake's checks but the VM tests, the workflows' own
 storage tests          storage, transport and network, in both builds
 proofs current, models, code
 deps cargo-deny
-vm   build             every VM test the run needs, built once
-     vm (<test>)       one job a VM test, which builds nothing
+vm   changes           which VM tests have not passed as they are
+     vm (<tests>)      those, on at most twelve machines
 package                the app's packages (not a gate; see Packages)
 ```
 
@@ -1300,16 +1298,32 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-A test is a job, `vm (<name>)`, fifteen at a time, the longest first: it
-evaluates its test, builds what is not there yet, and runs it away from the
-network (`.github/vm-plan.py`). Where the test's machines are the same as at a
-commit where it passed, it runs nothing. A test whose cases need nothing of
-each other lists them (`parts`): each is a job, `vm (<name>) (<part>)`, and
-the test passed only if every one did. No job takes anything another one
-built, but three slow parts that only `flake.lock` changes (the ZFS module,
-the boot signer, the secrets' reader: `tests/kept.nix`), which main keeps in
-its cache by store path (`kept.yml`), as it does the outside crates of
-the flake's checks, each a derivation of its own. All on GitHub's own runners; what they need of one is in
+The run's first job looks up which tests have to run (`changes.py`, then
+`.github/vm-plan.py share`), and only those get a machine:
+
+1. By Git alone: a test whose newest result is a pass is left out when nothing
+   a VM test can be made from differs since. What none is made from is worked
+   out from the crates and the Nix files (`unread`, `changes.py`): the app but
+   for the public Git page, the crates of no box, notes. Where nothing else
+   changed, the run ends here.
+2. By hash: the others are evaluated, side by side, in a tree without the files
+   taken for unread, so a test that reads one fails there and is never passed
+   over. One whose machines have a hash that passed, or that a change leaves
+   as they were, is left out.
+
+What is left shares at most twelve machines, as few as let the run end soon,
+by the seconds and builds of `.github/vm-times.json`. A machine builds what its
+tests need once and runs them one after another, each in VMs of its own and
+away from the network. Each is a step of the job, named for the test and the
+hash of its machines: GitHub's record of that step is its result, whatever its
+neighbours do. A test whose cases need nothing of each other lists them
+(`parts`): each is a step of its own.
+
+No job takes anything another one built, but three slow parts that only
+`flake.lock` changes (the ZFS module, the boot signer, the secrets' reader:
+`tests/kept.nix`), which main keeps in its cache by store path (`kept.yml`), as
+it does the outside crates of the flake's checks, each a derivation of its own.
+All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises
