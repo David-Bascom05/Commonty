@@ -44,6 +44,12 @@ pub fn seen_status() {
 }
 
 pub fn start() {
+    if std::env::var_os("HANDRUN_DIR").is_some() {
+        ON.store(true, Ordering::SeqCst);
+        commonty_git::local_only();
+        commonty_app_device::signin::stand_in("controlUrl", "http://127.0.0.1:9");
+        return;
+    }
     if !std::env::args().any(|a| a == "--door-test") {
         return;
     }
@@ -94,7 +100,10 @@ impl Service for Hold {
 pub fn device(dir: &Path) -> Device {
     use commonty_storage::client::Client;
     use commonty_storage::keys::Keys;
+    let hand = std::env::var_os("HANDRUN_DIR").map(std::path::PathBuf::from);
+    let dir = hand.as_deref().unwrap_or(dir);
     let storage = dir.join(commonty_app_device::device::STORAGE);
+    if hand.is_none() || !storage.exists() {
     let keys = Keys::generate().unwrap_or_else(|e| fail(format!("keys: {e}")));
     let mut c = Client::create(&storage, "laptop", keys.clone()).unwrap_or_else(|e| fail(format!("storage: {e}")));
     for (i, b) in ["box1", "box2"].iter().enumerate() {
@@ -109,6 +118,7 @@ pub fn device(dir: &Path) -> Device {
     std::fs::write(storage.join("key"), keys.master()).unwrap_or_else(|e| fail(e.to_string()));
     let bound = commonty_app_device::signin::Bound { username: "ann".into(), account: "5a".repeat(32), joining: false, guest: false };
     commonty_app_device::signin::write_bound(dir, &bound).unwrap_or_else(|e| fail(e));
+    }
     let nowhere = "http://127.0.0.1:9";
     let cfg = || commonty_app_device::signin::Config {
         transport: std::sync::Arc::new(commonty_accounts::transport::Http::new(nowhere)),
@@ -129,6 +139,18 @@ pub fn device(dir: &Path) -> Device {
     // the first unlock of such a device makes its key under the PIN given
     let first = open();
     first.unlock_now(Some(PIN), &|_| Ok(())).unwrap_or_else(|e| fail(format!("the first unlock: {e}")));
+    if hand.is_some() {
+        use commonty_app_movies::movies::MoviesExt;
+        eprintln!("handrun sync: {:?} age {:?}", first.sync_whole(), first.change_age());
+        if let Some(f) = std::env::var_os("HANDRUN_FILES") {
+            let files = std::env::split_paths(&f).collect();
+            let plan = first.movies_import_picked(files, false).unwrap_or_else(|e| fail(e));
+            let titles: Vec<Value> = (0..plan["plan"].as_array().map_or(0, Vec::len)).map(|i| json!({ "at": i })).collect();
+            first.movies_import_run(&json!({ "titles": titles })).unwrap_or_else(|e| fail(e));
+            eprintln!("handrun: {}", first.movies_import_state());
+        }
+        return first;
+    }
     first.lock(commonty_app_core::lock::Why::Asked);
     drop(first);
     open()
@@ -660,7 +682,7 @@ fn during_a_lock(window: &tauri::WebviewWindow, app: &tauri::AppHandle, n: &mut 
 }
 
 pub fn run(app: tauri::AppHandle) {
-    if !on() {
+    if !on() || std::env::var_os("HANDRUN_DIR").is_some() {
         return;
     }
     std::thread::spawn(move || {

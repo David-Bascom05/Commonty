@@ -1,0 +1,1 @@
+S=/tmp/claude-0/s/831631675943/scratchpad; cd $S; for f in $1-*.txt; do echo "$f green $(grep ^RAW $f | grep -oE '[0-9]+:[0-9]+g' | wc -l) black $(grep ^RAW $f | grep -oE '[0-9]+:[0-9]+k' | wc -l) other $(grep ^RAW $f | grep -oE '[0-9]+:[0-9]+x' | wc -l) of $(grep ^RAW $f | grep -oE '[0-9]+:[0-9]+' | wc -l), jumps $(grep -c ^RAW $f)"; done

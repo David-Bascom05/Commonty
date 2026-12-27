@@ -1,0 +1,4 @@
+When #1694 (casting moved, order() takes an object) and mine meet:
+- look: Start over must send order("seek", { at: 0 })
+- subtitles: entries with vtt and no n do not reach the TV: leave them out of the menu while cast, or say so
+- track goes to movie_convert_begin (movies_convert.rs)
