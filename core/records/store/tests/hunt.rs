@@ -1507,3 +1507,85 @@ fn written_on_a_folder_put_back_before_it_synced() {
     }
     assert!(said.is_empty(), "{said:#?}");
 }
+
+/// Three counts reach the box and the last answer is lost; then the middle one
+/// goes bad in the journal. The last is not counted a second time under the new
+/// log: whether it arrived is not known, so it is counted once or asked about
+#[test]
+fn a_count_after_one_gone_bad_is_not_counted_twice() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let deaf = Unanswered(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let at = d.path().join("a");
+    let mut a = open(&at, 11);
+    let song = add(&mut a, "song");
+    a.checkpoint(&boxes).unwrap();
+    sync(&mut a, &boxes, days(1));
+    for by in [1, 2, 4] {
+        a.edit(&T, |e| e.count(song, PLAYS, by)).unwrap();
+        assert!(a.syncer().unwrap().sync_at(&[&deaf], days(1)).is_err());
+    }
+    let (log, middle) = {
+        let store = a.store().unwrap();
+        let own: Vec<_> = store.replica.batches().filter(|b| b.0 == store.log()).map(|b| b.2.to_vec()).collect();
+        assert!(own.len() >= 3, "the three went up as {}", own.len());
+        (store.log(), own[own.len() - 2].clone())
+    };
+    drop(a);
+    let journal = at.join(format!("journal-{}", log.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+    let mut bytes = fs::read(&journal).unwrap();
+    let from = bytes.windows(middle.len()).position(|w| w == middle).unwrap();
+    bytes[from + middle.len() / 2] ^= 1;
+    fs::write(&journal, bytes).unwrap();
+    let (mut a, _) = Db::recover(&at, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+    for _ in 0..3 {
+        sync(&mut a, &boxes, days(1));
+    }
+    let (total, asked) = (a.total(&T, song, PLAYS), a.unsent().len());
+    assert!(total == 7 || total < 7 && asked > 0, "{total} for 7, {asked} put to the person");
+}
+
+/// A directory that takes all it is given, and whose answer to that is lost
+struct Unanswered(DirStore);
+
+impl PieceStore for Unanswered {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.0.put(name, bytes)?;
+        Err(io::ErrorKind::ConnectionReset.into())
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.0.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.0.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.0.exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.0.delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.0.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.0.free()
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        Ok((self.free()?, 0))
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(Vec::new())
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    fn takes_records(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
+}
