@@ -145,7 +145,7 @@ Only a log's own writer can write its count. **One exception**: a record put bac
 while a clean-up forgets it loses what others had counted on it.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
 `own_total`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
-**Was false**: 2 (too few), 6, 28 (twice), 22 (another's overwritten).
+**Was false**: 2 (too few), 6, 28 (twice), 22, 41 (another's overwritten).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
