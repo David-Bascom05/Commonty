@@ -751,7 +751,7 @@ pub(crate) mod tests {
                     line.clear();
                 }
                 write!(c, "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {}-{}/{}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", want.0, want.1, file.len(), want.1 - want.0 + 1)?;
-                for part in file[want.0..=want.1].chunks(8 * 1024) { c.write_all(part)?; n.fetch_add(part.len(), Ordering::SeqCst); std::thread::sleep(Duration::from_millis(40)); }
+                for part in file[want.0..=want.1].chunks(8 * 1024) { n.fetch_add(part.len(), Ordering::SeqCst); c.write_all(part)?; std::thread::sleep(Duration::from_millis(40)); }
                 Ok(())
             });
         });
