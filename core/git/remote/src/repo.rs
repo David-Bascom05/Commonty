@@ -1552,14 +1552,7 @@ pub(crate) fn named_in(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String])
     if tips.is_empty() || packs.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let mut take = |git: &Git, refused: &mut Vec<String>| {
-        for (id, b) in packs {
-            if let Err(e) = git.index_pack(b) {
-                refused.push(refusal(id, &e));
-            }
-        }
-        Ok(())
-    };
+    let mut take = |git: &Git| Ok(packs.iter().filter_map(|(id, b)| git.index_pack(b).err().map(|e| refusal(id, &e))).collect());
     in_packs(dir, &mut take, tips, |git| pointed_at(git, tips))
 }
 
@@ -1573,16 +1566,17 @@ fn refusal(id: &str, e: &str) -> String {
 }
 
 // Every pack of a place into a scratch repository, one after the other by way
-// of a file, never whole in memory. One that no box gives stops it
-fn take_packs(a: &mut dyn Area, git: &Git, file: &Path, refused: &mut Vec<String>) -> Result<(), String> {
+// of a file, never whole in memory; which of them git refused. One that no box
+// gives stops it
+fn take_packs(a: &mut dyn Area, git: &Git, file: &Path) -> Result<Vec<String>, String> {
+    let mut refused = Vec::new();
     for id in a.packs() {
         pack_to_file(a, &id, file)?;
         if let Err(e) = git.index_pack_file(file) {
             refused.push(refusal(&id, &e));
         }
     }
-    let _ = std::fs::remove_file(file); // it goes with its folder
-    Ok(())
+    Ok(refused)
 }
 
 fn pack_to_file(a: &mut dyn Area, id: &str, file: &Path) -> Result<(), String> {
@@ -1604,10 +1598,10 @@ fn pack_to_file(a: &mut dyn Area, id: &str, file: &Path) -> Result<(), String> {
 }
 
 // `look` at a repository made of the packs `take` gives it, which hold every
-// one of `tips`
+// one of `tips`; `take` answers with those git refused
 fn in_packs<T>(
     dir: &Path,
-    take: &mut dyn FnMut(&Git, &mut Vec<String>) -> Result<(), String>,
+    take: &mut dyn FnMut(&Git) -> Result<Vec<String>, String>,
     tips: &[String],
     look: impl FnOnce(&Git) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -1622,8 +1616,7 @@ fn in_packs<T>(
         // a pack git refuses (a box's made-up bytes) is passed over only while
         // every signed tip is still whole without it: what is read here
         // decides which objects move, so a real pack missing stops it all
-        let mut refused = Vec::new();
-        take(&git, &mut refused)?;
+        let refused = take(&git)?;
         if let Some(t) = tips.iter().find(|t| !git.has(t)) {
             return Err(format!("the repository's packs do not hold commit {t} (refused: {}): nothing was moved", refused.join(", ")));
         }
@@ -1641,7 +1634,7 @@ pub(crate) fn objects_in(a: &mut dyn Area, l: &Loaded, tmp: &Path) -> Result<BTr
         return Ok(BTreeSet::new());
     }
     let dir = tmp.join(format!("scan-{}", std::process::id()));
-    let mut take = |git: &Git, refused: &mut Vec<String>| take_packs(a, git, &dir.join("coming"), refused);
+    let mut take = |git: &Git| take_packs(a, git, &dir.join("coming"));
     Ok(in_packs(&dir, &mut take, &tips, |git| pointed_at(git, &tips))?.into_keys().collect())
 }
 
@@ -1655,7 +1648,7 @@ pub(crate) fn not_reached(c: &mut dyn Storage, repo: &str, public: bool, commits
     if apart.is_empty() {
         return Ok(apart);
     }
-    let mut take = |git: &Git, refused: &mut Vec<String>| take_packs(a.as_mut(), git, &dir.join("coming"), refused);
+    let mut take = |git: &Git| take_packs(a.as_mut(), git, &dir.join("coming"));
     in_packs(&dir, &mut take, &tips, |git| {
         apart.retain(|o| !tips.iter().any(|t| git.is_ancestor(o, t).unwrap_or(false)));
         Ok(apart)
