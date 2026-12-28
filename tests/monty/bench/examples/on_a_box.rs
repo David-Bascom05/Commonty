@@ -164,6 +164,9 @@ impl Generate for Box_ {
                 Flow::Go
             })
             .map_err(|e| GenerateError::Failed(e.to_string()))?;
+        if std::env::var_os("ASK").is_some() {
+            println!("    written: {text:?}");
+        }
         self.read.set(done.usage.prompt);
         Ok(Generation { text, choices, prompt_tokens: done.usage.prompt as usize, output_tokens: done.usage.output as usize })
     }
@@ -243,6 +246,14 @@ fn main() {
     };
     let (_, first, _) = ask(&b, "hi");
     println!("the start read, and the first word of the first answer: {first:.1} s; {} tokens in all", b.read.get());
+    // only these, with what the model wrote: ASK="open my inbox|network"
+    if let Ok(only) = std::env::var("ASK") {
+        for m in only.split('|') {
+            let (o, ..) = ask(&b, m);
+            println!("{m}: {:.300}", what(&o));
+        }
+        return;
+    }
     // as after five quiet minutes: the model let go, what it read of the start kept
     let kept = b.engine.take_start().expect("a start");
     b.engine = Ggml::new();
