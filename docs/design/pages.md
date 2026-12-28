@@ -1304,7 +1304,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 133 are the same, 32 differ, 132 are missing. A pull request that closes
+297 lines: 145 are the same, 36 differ, 116 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1599,11 +1599,11 @@ then the rest from the top.
 | From one to the other | same |  |
 | Linked view of an existing one | same |  |
 | Several sources in one database | missing |  |
-| Row is a page: beside, in the middle, full | differs | beside or full, not in the middle, and not kept with the view |
+| Row is a page: beside, in the middle, full | differs | beside or full, not in the middle |
 | Next and previous row in the row beside | missing |  |
 | Templates for new rows | missing |  |
 | Duplicate, with or without the rows | differs | always with the rows |
-| Lock | missing |  |
+| Lock | differs | locks the rows as well |
 | Search in it | same |  |
 | Sub-items | missing |  |
 | Dependencies | missing |  |
@@ -1619,31 +1619,31 @@ then the rest from the top.
 | Table, board, calendar, gallery, list, timeline | same |  |
 | Chart | missing |  |
 | Feed and map | missing |  |
-| Tabs: new, rename, duplicate, move, delete | differs | moved by the menu, not by dragging |
+| Tabs: new, rename, duplicate, move, delete | same |  |
 | Link to a view | missing |  |
 | Properties shown and hidden | same |  |
 | Property order in each view | same |  |
 | Conditions, all of which hold | same |  |
-| Conditions joined with "or", in groups | missing |  |
+| Conditions joined with "or", in groups | same |  |
 | Sort by one property | same |  |
-| Sort by several | missing |  |
-| Groups in a table, list, gallery or timeline | missing |  |
+| Sort by several | same |  |
+| Groups in a table, list, gallery or timeline | same |  |
 | Groups in groups | missing |  |
-| Groups hidden, empty ones too | missing |  |
-| Colour of a row by a condition | missing |  |
+| Groups hidden, empty ones too | same |  |
+| Colour of a row by a condition | same |  |
 | Board: cards dragged between groups | same |  |
-| Board: cards dragged up and down, groups dragged | missing |  |
-| Board: by a person, several choices or a checkbox | missing | only by a Select |
-| Board and gallery: picture on a card, its size | missing |  |
+| Board: cards dragged up and down, groups dragged | same |  |
+| Board: by a person, several choices or a checkbox | same |  |
+| Board and gallery: picture on a card, its size | same |  |
 | Sum on a board's group | differs | only how many |
 | Calendar: month, drag to a day, press a day to add | same |  |
-| Calendar: week | missing |  |
-| Calendar: an entry over several days, drawn longer | missing |  |
-| Calendar: Today, first day of the week | missing |  |
-| Timeline: hours to years | missing | days only |
-| Timeline: bars dragged and drawn longer | missing |  |
-| Timeline: table beside it, Today | missing |  |
-| How rows open, for each view | missing |  |
+| Calendar: week | same |  |
+| Calendar: an entry over several days, drawn longer | differs | shown over all its days; drawn to another day, not longer |
+| Calendar: Today, first day of the week | same |  |
+| Timeline: hours to years | differs | weeks to years, no hours |
+| Timeline: bars dragged and drawn longer | same |  |
+| Timeline: table beside it, Today | differs | the names beside it, not the other columns |
+| How rows open, for each view | differs | beside or full, not in the middle |
 
 ### The table view
 
@@ -1723,6 +1723,23 @@ mistake. It is no right, and refuses nothing of a device that did not know of it
 
 Favourites are the person's own, on any page they have. They stand in the document of the
 person's private sidebar, as a map of pages with a number for their place.
+
+### As built: how a view is drawn
+
+A view keeps each of its choices as a value of its own in the database's document, so two
+devices change two of them at once. All are optional: `by` (dates in groups by day, week,
+month or year), `lanes` (the groups' order), `shut` (those left out), `noempty`, `paint`
+(conditions, each with the `tone` its rows get; the first that holds counts), `date` and
+`until` (the columns a calendar or timeline goes from and to), `span` and `week` (a week
+in place of a month, 0 where it begins on Sunday), `scale`, `beside`, `card`, `size` and `open`.
+
+A group of filters is stored as a filter on the name: `{"prop": "name", "how": "any" or
+"all", "value": 1, "of": [filters]}`. A version that knows no groups passes over a way it
+does not know, so it shows more rows, and keeps the filter. tests/drawn-0.14.json and
+drawn-main.json, written by the code of 0.14 and of main, prove both.
+
+The app filters and sorts; the window makes the groups (groups.js), for a row may stand in
+several of them, and moving it between them changes only the value it was drawn by.
 
 ## Open
 

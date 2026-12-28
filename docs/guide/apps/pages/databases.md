@@ -32,8 +32,18 @@ In the other page, type `/existing table` and press Enter, then choose the table
 
 ## Look at it another way
 
-Click **+** beside the tabs above the rows, and choose **Table**, **Board**, **List**, **Gallery**, **Calendar** or **Timeline**. A board groups cards by a column; a calendar and a timeline go by a date column. Draw a card to another group, or an entry of the calendar to another day. Each tab keeps its own order and filter.
+Click **+** beside the tabs above the rows, and choose **Table**, **Board**, **List**, **Gallery**, **Calendar** or **Timeline**. Draw a card to another group or between two others, an entry of the calendar to another day, and a bar of the timeline along its days, or by one end to make it longer. Each tab keeps its own order, filter and looks.
 
-Click the open tab again to rename, move or delete it, or to show it as something else.
+Click the open tab again for what can be done with it:
 
-**Search rows** narrows what you see, and **Filter** shows only the rows you ask for.
+- **Rename**, **Duplicate**, **Move left**, **Move right** and **Delete**. A tab can also be drawn to its place.
+- **Layout** holds what this kind of view has to choose: the dates it goes by, a week in place of a month, the timeline's scale, the picture on the cards and their size, and whether a row opens beside the table or as a page.
+- **Group** puts the rows in groups by a column. A group is folded with the arrow at its left, and its **⋯** hides it or moves it. A date can be grouped by day, week, month or year.
+- **Row colours** gives the rows that match a condition a colour.
+- **Columns shown** hides columns and brings them back.
+
+## Find and sort rows
+
+**Search rows** narrows what you see for now. **Filter** shows only the rows you ask for: with two filters or more, choose whether all of them must hold or any one is enough. **Add a group** puts filters together that count as one.
+
+**Sort** orders the rows by a column, then by the next one where two rows are equal.

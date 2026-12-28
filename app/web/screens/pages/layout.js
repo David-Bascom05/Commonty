@@ -29,7 +29,7 @@ export const wideOf = (view, id) => { const w = view.wide?.[id]; return Number.i
 // what a view says of its columns, as the parts it is stored in
 export function partsOf(view) {
   const out = view.order ? { order: view.order } : {};
-  for (const k of ["wide", "hide", "sum"]) for (const [id, v] of Object.entries(view[k] ?? {})) out[`${k}/${id}`] = v;
+  for (const k of ["wide", "hide", "sum", "wrap"]) for (const [id, v] of Object.entries(view[k] ?? {})) out[`${k}/${id}`] = v;
   return out;
 }
 
