@@ -237,7 +237,7 @@ class Asked(Case):
 
         self.assertEqual(asked("controller"), set())
         folders = changes.tests()
-        self.assertEqual({folders[t] for t in asked("released")}, {"storage", "network", "control"})
+        self.assertEqual({folders[t] for t in asked("released")}, {"storage", "network", "control", "ci"})
         # another input, or anything else of the flake's: all
         self.assertGreater(len(asked("nixpkgs")), 40)
         self.assertGreater(len(asked("controller", lambda f, text: text + "\n# more\n" if f == "flake.nix" else text)), 40)
