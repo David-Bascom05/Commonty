@@ -49,7 +49,7 @@ export function views({ edit, openRow, newRow, menu, seen, tag, src, drop }) {
   // the head of a group: its name as its column shows it, how many, and what can be done with it.
   // at: its place among those shown; keep(set): the view's parts
   function headOf({ page, d, v, col, g, all, at, keep, redraw, folded = null, toggle = null }) {
-    const label = g.key !== "" && !g.stage && ["select", "choices"].includes(kindOf(col)) ? tag(col, g.value) : el("span", { text: g.name });
+    const label = g.key !== "" && !g.stage && ["select", "choices"].includes(kindOf(col)) ? tag(col, g.value) : el("span", { text: g.name, title: g.name });
     const order = (to) => { const keys = all.map((x) => x.key); keys.splice(to, 0, ...keys.splice(all.indexOf(g), 1)); keep({ lanes: keys }); };
     const i = all.indexOf(g);
     const more = el("c-iconbutton", { icon: "more", size: "small", label: `More for ${g.name}`, popup: "menu", onclick: () => menu(more, [
