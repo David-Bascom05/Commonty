@@ -2,8 +2,8 @@
 // and search on the left, a page on the right
 import { el, link as anchor } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
-import { go } from "../../app.js";
-import { around, folders, resolve, slug, unpack } from "./guide.js";
+import { asks, go } from "../../app.js";
+import { around, folders, resolve, slug, unpack, without } from "./guide.js";
 import { find as search, passages } from "./find.js";
 import "../../kit/search.js";
 import "../../kit/tree.js";
@@ -31,18 +31,23 @@ let opened = null;
 const NAMES = { appimage: "Commonty.AppImage", deb: "Commonty.deb", macArm: "the Apple silicon download" };
 
 function unpacked([order, bundle]) {
-  if (!guides) {
+  if (!opened) {
     document.head.append(el("link", { rel: "stylesheet", href: "screens/docs/docs.css" }));
-    const pages = unpack(bundle);
-    const tree = folders(JSON.parse(order), pages);
+    opened = new Open();
+  }
+  // Friends' guides come when Friends does (docs/design/people.md)
+  const friends = asks !== null;
+  if (guides?.friends !== friends) {
+    const all = { order: JSON.parse(order), pages: unpack(bundle) };
+    const { order: groups, pages } = friends ? all : without("friends", all.order, all.pages);
+    const tree = folders(groups, pages);
     // where each is, as its result says it, and the names the site fills
     for (const p of pages.values()) {
       p.body = p.body.replace(/\{\{(\w+)_name\}\}/g, (_, k) => NAMES[k] ?? k);
       p.place = around(tree, p.id).at(-1).replaceAll("/", " > ");
       p.passages = passages(p.body);
     }
-    guides = { tree, pages };
-    opened = new Open();
+    guides = { tree, pages, friends };
   }
   return guides;
 }
