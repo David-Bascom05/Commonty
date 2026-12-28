@@ -25,6 +25,7 @@ pub mod passkey;
 pub mod recent;
 pub mod sso;
 pub mod tokens;
+pub mod versions;
 pub mod vault;
 
 use api::{Api, Host};

@@ -34,6 +34,9 @@ const APP = `(() => {
   ];
   const answers = {
     status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: true, sends: [] }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }), madeRead: () => ({ made: window.__made }),
+    earlier: () => ({ versions: [{ version: "v1", at: 1766000000000 }] }), settle: (a) => { window.__items = window.__items.filter((r) => r.id !== "d"); return { id: "a" }; },
+    compare: (a) => { const now = window.__items[0], other = { ...now, folderId: null, commontyAttachments: [], login: { ...now.login, username: "ana@new", password: "from the phone", fido2Credentials: [{ credentialId: "k", rpId: "bank.example" }] } };
+      return { id: "a", version: a.version ?? "v2", device: a.version ? null : "phone", at: "2026-12-20T10:00:00.000Z", now, other, differs: ["login.password", "login.username"], passkeys: other.login.fido2Credentials, attachments: [{ id: "f1", fileName: "key.txt" }, { id: "f2", fileName: "old.txt" }] }; },
     madeKeep: (a) => { window.__made.unshift({ password: a.password, at: Date.now() }); }, madeClear: () => { window.__made = []; },
     save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" + window.__items.length, editable: true }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
   };
@@ -207,6 +210,35 @@ await step("another device's version of an entry is deleted, the entry stays", a
   assert.equal(await p.run("window.__sent.length"), 0);
   await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
   assert.deepEqual(await sent("purge"), { do: "purge", id: "d" });
+});
+
+await step("of two devices' versions one is made: each part chosen, passkeys and attachments of both kept", async (p, { pick, sent, press }) => {
+  await pick("Bank (conflict, phone, 2026-12-20)");
+  await act(p, "Choose");
+  const box = `document.querySelector(".pw-choose")`;
+  await p.until(`${box}?.checkVisibility()`, "the question");
+  const said = await p.run(`${box}.innerText`);
+  for (const w of ["Password", "Username", "ana@new", "From phone", "bank.example", "Only in the other one", "key.txt"]) assert.ok(said.includes(w), w);
+  assert.ok(!said.includes("from the phone") && !said.includes("correct horse"), "a password is hidden until asked for");
+  const tick = (words) => p.run(`[...document.querySelectorAll(".pw-choose c-check")].find((x) => x.textContent.includes(${JSON.stringify(words)})).querySelector("input").click()`);
+  await tick("Show what is hidden");
+  await p.until(`${box}.innerText.includes("from the phone")`, "shown");
+  await p.run(`document.querySelector('.pw-choose section[aria-label="Username"] input[value="other"]').click()`);
+  await tick("old.txt");
+  await press("Save this entry");
+  assert.deepEqual(await sent("settle"), { do: "settle", id: "d", take: ["login.username"], passkeys: ["k"], attachments: ["f1"] });
+  await p.until(`!document.querySelector(".pw-choose")?.checkVisibility() && document.querySelector(".pw-it h1")?.textContent === "Bank"`, "the one entry");
+});
+
+await step("an earlier version of an entry is compared and nothing is chosen on Cancel", async (p, { pick, press }) => {
+  await pick("Cafe");
+  await act(p, "Show");
+  await p.until(`[...document.querySelectorAll("c-row button")].some((x) => x.checkVisibility() && x.textContent.trim() === "Compare")`, "the versions");
+  await p.run(`[...document.querySelectorAll("c-row button")].find((x) => x.checkVisibility() && x.textContent.trim() === "Compare").click()`);
+  await p.until(`document.querySelector(".pw-choose")?.checkVisibility()`, "the question");
+  await press("Cancel");
+  await p.until(`!document.querySelector(".pw-choose")?.checkVisibility()`, "closed");
+  assert.ok(!(await p.run(`window.__sent.some((a) => a.do === "settle")`)));
 });
 
 await step("a password made and used is there again, though the entry was never saved", async (p, { pick, sent, press }) => {

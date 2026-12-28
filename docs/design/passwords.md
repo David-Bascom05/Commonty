@@ -313,8 +313,14 @@ passwords/vault/                     (and the same in each shared folder)
   folder, the change that lost the head's compare-and-swap rebases and
   keeps both). The server shows the second version as its own item, named
   "<name> (conflict, <device>, <date>)", in the same folder, so autofill
-  still offers both; the Passwords screen offers keep this, keep that or
-  keep both. Nothing is merged field by field and nothing is dropped.
+  still offers both. The Passwords screen puts the two beside each other: a
+  person chooses for each part that differs, passkeys and attachments of both
+  stay unless unticked, and the one entry made of it takes the place of both
+  in one step. Nothing is chosen for them and nothing is dropped: a password
+  not chosen goes among the entry's older ones, and the whole version stays in
+  storage's history (storage.md), as long as that keeps versions. "Earlier
+  versions" on an entry lists the last 20 that can be read and puts parts of
+  one back the same way.
 - Unknown fields from a newer app version ride along untouched, so an older
   device does not strip them.
 - The device keeps every Passwords record offline (as files it has used;

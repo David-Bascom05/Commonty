@@ -56,6 +56,7 @@ crate: pub mod sharing
 crate: pub mod sso
 crate: pub mod tokens
 crate: pub mod vault
+crate: pub mod versions
 crate: pub struct Passwords
 crate: pub use commonty_loopback::SUPPORTED
 crate::api: impl Api
@@ -618,10 +619,21 @@ crate::vault: pub trait Store: Send + Sync
 crate::vault: pub trait Store: Send + Sync :: fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn delete(&self, name: &str) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn delete_version(&self, name: &str, _version: &str) -> Result<bool, String>
+crate::vault: pub trait Store: Send + Sync :: fn earlier(&self, _name: &str, _most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String>
 crate::vault: pub trait Store: Send + Sync :: fn fetch(&self)
 crate::vault: pub trait Store: Send + Sync :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
 crate::vault: pub trait Store: Send + Sync :: fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String>
+crate::vault: pub trait Store: Send + Sync :: fn has(&self, name: &str) -> bool
 crate::vault: pub trait Store: Send + Sync :: fn load(&self) -> Result<Vec<Stored>, String>
 crate::vault: pub trait Store: Send + Sync :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String>
+crate::vault: pub trait Store: Send + Sync :: fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String>
 crate::vault: pub trait Store: Send + Sync :: fn put_on(&self, name: &str, bytes: &[u8], _made_from: Option<&str>) -> Result<Option<String>, String>
+crate::versions: #[derive(Debug, Default)] pub struct Choice
+crate::versions: #[derive(Debug, Default)] pub struct Choice :: pub attachments: Option<BTreeSet<String>>
+crate::versions: #[derive(Debug, Default)] pub struct Choice :: pub passkeys: Option<BTreeSet<String>>
+crate::versions: #[derive(Debug, Default)] pub struct Choice :: pub take: BTreeSet<String>
+crate::versions: impl Vault
+crate::versions: impl Vault :: pub fn compare(&self, store: &dyn Store, id: &str, version: Option<&str>) -> Result<Value, VaultError>
+crate::versions: impl Vault :: pub fn earlier(&self, store: &dyn Store, id: &str) -> Result<Vec<(String, i64, Value)>, VaultError>
+crate::versions: impl Vault :: pub fn settle(&mut self, store: &dyn Store, id: &str, version: Option<&str>, choice: &Choice) -> Result<Value, VaultError>

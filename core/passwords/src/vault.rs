@@ -52,6 +52,24 @@ pub trait Store: Send + Sync {
     fn delete_version(&self, name: &str, _version: &str) -> Result<bool, String> {
         self.delete(name).map(|()| true)
     }
+    /// Written in the place of two versions there are now, the one that holds
+    /// the name and another beside it. Refused, and nothing done, if either is
+    /// not there any more
+    fn put_joined(&self, name: &str, bytes: &[u8], made_from: Option<&str>, with: &str) -> Result<Option<String>, String> {
+        let new = self.put_on(name, bytes, made_from)?;
+        self.delete_version(name, with)?;
+        Ok(new)
+    }
+    /// The versions this file had before, newest first, as far as they are
+    /// kept (storage's history), at most `most`: which, when written in
+    /// milliseconds since 1970, and the bytes
+    fn earlier(&self, _name: &str, _most: usize) -> Result<Vec<(String, i64, Vec<u8>)>, String> {
+        Ok(Vec::new())
+    }
+    /// Whether there is such a file now
+    fn has(&self, name: &str) -> bool {
+        self.get(name).is_ok()
+    }
     /// One file's bytes (an attachment: `load` leaves `files/` out)
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
     /// A file written from `reader` as it is read, not held whole: the member's storage takes it
@@ -196,7 +214,7 @@ pub fn parse_iso(s: &str) -> Option<i64> {
 /// Passkeys' signature counters only go up (passwords.md, Passkeys): a change
 /// that brings a passkey's counter below what the record has (an app that
 /// was behind) keeps the record's
-fn keep_highest_counters(old: &Value, new: &mut Value) {
+pub(crate) fn keep_highest_counters(old: &Value, new: &mut Value) {
     let seen: std::collections::HashMap<String, u64> = old
         .pointer("/login/fido2Credentials")
         .and_then(Value::as_array)
@@ -218,7 +236,7 @@ pub fn attachments(r: &Value) -> Vec<Value> {
     r.get(crate::cipher::ATTACHMENTS).and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
-fn file_name(item: &str, att: &str) -> String {
+pub(crate) fn file_name(item: &str, att: &str) -> String {
     format!("files/{item}/{att}")
 }
 
@@ -297,7 +315,9 @@ pub struct Copy {
     /// the file it is a copy of, and the device that wrote it
     pub of: String,
     pub device: String,
-    version: Option<String>,
+    pub(crate) version: Option<String>,
+    // the name it was saved with: `record`'s says that it is a copy
+    pub(crate) name: String,
 }
 
 /// The index of the member's records while Passwords is open
@@ -307,7 +327,7 @@ pub struct Vault {
     pub folders: BTreeMap<String, Value>,
     pub copies: BTreeMap<String, Copy>,
     // the version of each item as read or last saved, by its id
-    versions: BTreeMap<String, String>,
+    pub(crate) versions: BTreeMap<String, String>,
     /// Sends made here or in an app (`sends/<id>.json`, plain)
     pub sends: BTreeMap<String, Value>,
     /// Emergency access grants made by this member (`emergency/<id>.json`)
@@ -363,7 +383,7 @@ impl Vault {
                         let name = r.get("name").and_then(Value::as_str).unwrap_or("").to_string();
                         r["id"] = id.clone().into();
                         r["name"] = format!("{name} (conflict, {device}, {date})").into();
-                        v.copies.insert(id, Copy { record: r, of: s.name.clone(), device: device.clone(), version: s.version.clone() });
+                        v.copies.insert(id, Copy { record: r, of: s.name.clone(), device: device.clone(), version: s.version.clone(), name });
                     }
                     None => v.skipped.push(s.name.clone()),
                 },
@@ -463,7 +483,7 @@ impl Vault {
         true
     }
 
-    fn touch(&mut self) -> i64 {
+    pub(crate) fn touch(&mut self) -> i64 {
         // strictly later than before, so an app that missed a change sees it
         self.revision = now_ms().max(self.revision + 1);
         self.revision
@@ -494,7 +514,7 @@ impl Vault {
         Ok(())
     }
 
-    fn folder_ok(&self, r: &Value) -> Result<(), VaultError> {
+    pub(crate) fn folder_ok(&self, r: &Value) -> Result<(), VaultError> {
         match r.get("folderId") {
             None | Some(Value::Null) => Ok(()),
             Some(Value::String(f)) if self.folders.contains_key(f) || self.away.contains_key(&format!("folders/{f}.json")) => Ok(()),
@@ -673,7 +693,9 @@ impl Vault {
         if a["size"].as_u64().unwrap_or(0) > MOST_HELD {
             return Err(VaultError::Bad(format!("a file over {} MB is for a Bitwarden app: this window does not hold it", MOST_HELD / 1_048_576)));
         }
-        let bytes = store.get(&file_name(item, att)).map_err(VaultError::Storage)?;
+        // a second version's files are those of the entry it is of
+        let of = self.copies.get(item).and_then(|c| c.of.strip_prefix("items/")?.strip_suffix(".json")).unwrap_or(item);
+        let bytes = store.get(&file_name(of, att)).map_err(VaultError::Storage)?;
         Ok((a["fileName"].as_str().unwrap_or("attachment").to_string(), bytes))
     }
 
