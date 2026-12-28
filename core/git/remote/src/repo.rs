@@ -2069,6 +2069,9 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         return Err(format!("{} is there already", m.repo));
     }
     fresh.none_unseen(c, to)?;
+    if crate::rulesets::needs_others(c, repo) {
+        return Err(crate::rulesets::NAME_STAYS.into());
+    }
     // read while the old name still has its record
     let secrets = crate::secrets::held(c, repo)?;
     let on_failure = crate::secrets::on_failure(c, repo);

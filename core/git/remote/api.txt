@@ -960,6 +960,7 @@ crate::rulesets: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub 
 crate::rulesets: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Set :: pub rules: Vec<One>
 crate::rulesets: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Set :: pub tags: bool
 crate::rulesets: impl Set
+crate::rulesets: pub const NAME_STAYS: &str
 crate::rulesets: pub fn delete(c: &mut dyn Storage, local: &Local, repo: &str, name: &str) -> Result<Value, String>
 crate::rulesets: pub fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
 crate::rulesets: pub fn save(c: &mut dyn Storage, local: &Local, repo: &str, set: &Set) -> Result<Value, String>
