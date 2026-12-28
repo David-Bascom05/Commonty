@@ -31,6 +31,12 @@ pub const ARCHIVED: &str = " archived";
 /// where it was. A version that does not know it shows the message there still
 pub const TRASHED: &str = " trash";
 
+/// What `checks.dmarc` holds of unverified mail that a device of `from` signed
+/// which has since been removed from their account: nobody else vouches for it.
+/// Unverified mail has no checks otherwise, so a version that does not know it
+/// shows the name and that it is unverified
+pub const REMOVED_DEVICE: &str = "removed device";
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     // the message's id, hex
@@ -129,6 +135,10 @@ impl Entry {
             sent: false,
             attachments: 0,
         }
+    }
+
+    pub fn from_removed_device(&self) -> bool {
+        self.unverified && self.checks.dmarc == REMOVED_DEVICE
     }
 
     // one message's entry on two sides

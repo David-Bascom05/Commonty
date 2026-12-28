@@ -47,7 +47,8 @@
       "secrets": ["CF_API_TOKEN", "PUSH_VAPID", "WORKER_SEED"],
       "optional_secrets": {
         "OUTSIDE_LOGIN": "mail to people outside is off until it is set (docs/internal/mail.md)",
-        "OUTSIDE_HOOK": "the relay's reports are refused until it is set (docs/internal/mail.md)"
+        "OUTSIDE_HOOK": "the relay's reports are refused until it is set (docs/internal/mail.md)",
+        "OUTSIDE_ALLOW": "no stop on a member's mail to people outside was lifted yet (docs/internal/mail.md)"
       },
       "domains": ["mail.commonty.org"],
       "health": [{ "url": "https://mail.commonty.org/", "status": 405 }]

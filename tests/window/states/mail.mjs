@@ -14,14 +14,14 @@ const APP = `(() => {
   // the first is the newest of three
   const talk = ["41", "40", "1"], bob = { member: true, from: "bob", canReply: true };
   const older = [one("41", { sent: true, member: true, from: "ann", to: "bob" }), one("40", { ...bob, subject: "Re: About the boiler", read: false })];
-  const all = [one("1", { ...bob, read: false, conversation: talk, start: "It is loud again. <b>Could</b> you look at it on Tuesday, before the heating is due to go on" }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "" })];
+  const all = [one("1", { ...bob, read: false, conversation: talk, start: "It is loud again. <b>Could</b> you look at it on Tuesday, before the heating is due to go on" }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "" }), one("31", { fromAddress: "", label: "unchecked", subject: "From a new device" }), one("32", { from: "bob", fromAddress: "", label: "removed", canReply: true, subject: "From an old phone" })];
   const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
   const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
-    mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
+    mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "Best effort: one box holds this mail" : null, notOpened: some(["ab12: 4096 bytes, key 3: Crypto", "cd34: 7 bytes: Malformed"]) },
       people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits, waits: window.__waits }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
@@ -38,7 +38,7 @@ const APP = `(() => {
       stopOld: a.do === "stopOld" && (window.__old = { ...window.__old, running: false, stopped: true }, { ok: true }),
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
-        attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered",
+        attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: a.id === "31" ? "Sender not checked yet" : "Mail from outside cannot be answered",
         // the first went to several
         people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
         answer: { to: ["bob"], cc: [], bcc: [] }, answerAll: a.id === "1" ? { to: ["bob", "carol"], cc: ["jacob"], bcc: [] } : null },
@@ -187,6 +187,9 @@ await look({
         await p.resize(960, 680);
         await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "boiler" }))`);
         await see(`(() => { const h = document.querySelector(".list-head h1"); return h.textContent === "Results" && h.scrollWidth <= h.clientWidth; })()`, "a search's heading is cut off in a window as it opens");
+        // a day in a search is sent as the moment it began here; one there is not stays as typed
+        await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "loud after:2026-03-09 before:2026 before:2026-1 after:2026-13" }))`);
+        await see(`window.__mail.some((a) => a.do === "list" && a.filter.text === "loud after:" + new Date(2026, 2, 9) / 1000 + " before:" + new Date(2026, 0, 1) / 1000 + " before:" + new Date(2026, 0, 1) / 1000 + " after:2026-13")`, "a day in a search does not reach the app as a moment");
         await p.run(`document.querySelector('.list-head [aria-label="Clear search"]').click()`);
         await p.resize(1280, 720);
         await see(there("1"), "the list does not come back after a search");
@@ -957,6 +960,24 @@ await look({
       await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Discard"))?.click()`);
       await p.run(`window.__outside = null`);
       await pause();
+      // mail that does not open here is said in the inbox and nowhere else, and
+      // mail whose sender is still to be checked says so
+      await mail();
+      const line = `document.querySelector(".not-opened")`;
+      await see(`${line}?.checkVisibility() && ${line}.textContent === "2 emails do not open on this device" && ${line}.querySelector(".c-copy")`, "the inbox does not say that mail does not open");
+      await see(`document.querySelector('.msg[data-id="31"] .who')?.textContent === "Sender not checked yet"`, "the list does not say that a sender is not checked yet");
+      await row("31");
+      await see(`document.querySelector(".reader .names")?.textContent.includes("Sender not checked yet") && !document.querySelector(".reader .names").textContent.includes("Unverified")`, "a message does not say that its sender is not checked yet");
+      // so does mail from a device that was removed since
+      await mail();
+      await see(`document.querySelector('.msg[data-id="32"]')?.innerText.includes("From a device since removed")`, "the list does not mark mail from a removed device");
+      await row("32");
+      await see(`document.querySelector(".reader .names")?.textContent.includes("bobRemoved device") && document.querySelector(".reader")?.innerText.includes("Sent from a device that has since been removed") && !document.querySelector(".reader").innerText.includes("Unverified")`, "a message does not say that its device was removed");
+      if (await p.run("innerWidth") > 700) {
+        await press("Sent");
+        await see(`!${line}.checkVisibility()`, "Sent says that mail does not open");
+      }
+      await mail();
       // a list that stands stays when it cannot be read again; another folder never shows it as its own
       await mail();
       if (!await expect(list, "the list is not there")) return found;

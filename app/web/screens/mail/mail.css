@@ -49,6 +49,9 @@
 .phone-tabs { display: none; }
 .items { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
 .list > c-notice, .items > c-notice, .items > .rows-block > c-notice { width: auto; margin: 10px 12px; flex: none; }
+/* mail that does not open here, and what to give to who helps */
+.not-opened { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 8px 16px; flex: none; }
+.not-opened[hidden] { display: none; }
 /* one height for all: a part of a long list takes its room by it */
 .items .day { display: block; padding: 14px 16px 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .msg { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line-soft); background: var(--paper); cursor: pointer; font-family: var(--sans); color: var(--ink); }
@@ -233,7 +236,7 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .phone-tabs c-tabs { flex: 1; min-width: 0; }
   .mail.narrowed .list-head { display: flex; height: auto; min-height: 52px; background: var(--ground); order: 1; border-bottom: 0; }
   .list-head h1 { white-space: normal; overflow-wrap: anywhere; }
-  .list > c-notice { order: 2; }
+  .list > c-notice, .not-opened { order: 2; }
   .items { order: 3; }
   .items { margin-top: 8px; }
   .items .day { display: none; }

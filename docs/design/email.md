@@ -122,7 +122,8 @@ appears. Replies to outside addresses are not built yet; the message says so.
   message, in any order: by its subject, its sender (of sent mail, its recipient)
   or its text. `"a phrase"` stays together, and `from:`, `to:`, `subject:`,
   `label:`, `has:attachment`, `is:unread` and `is:read` mean what they do in other
-  mail programs.
+  mail programs; so do `after:2026-03-09` (that day and later) and `before:` (up
+  to the day before), also with a month or a year alone.
 - The list works from the keyboard; `?` shows the keys. Several messages are
   archived, marked spam or marked read as one change of the list.
 - Archive puts a message out of the inbox and its count, and nowhere else: it
@@ -431,7 +432,14 @@ hash. A device that has never read the list shows it empty, with the same line.
 - The sender's device signs the message, its summary, the address and the
   recipient's key: the recipient's app shows it as from that member's
   username only when a device the names table lists for them signed it for
-  this very recipient, else as unverified.
+  this very recipient, else as unverified. Signed by a device that was removed
+  from their account since, it has their name and is marked as sent from a
+  removed device: who holds that device can sign as it still.
+  A device the list last seen does not have is looked for in a newer
+  one first; while the users service does not answer, the mail stays on the
+  boxes and is shown as "Sender not checked yet", and is judged later.
+- Mail that does not open on a device stays on the boxes, and the inbox says
+  how many, with details to copy: ids, sizes and keys' numbers, no contents.
 
 ## Notices to members' own inboxes
 

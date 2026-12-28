@@ -214,11 +214,16 @@ fn heads(c: &Client) -> String {
 
 /// The list changed by the person: kept on this device when it returns
 pub(crate) fn change<R>(d: &Device, f: impl FnOnce(&mut Index) -> Result<R, String>) -> Result<R, String> {
-    changed(d, INDEX, |l: Option<&List>| {
+    let mut unchecked = Vec::new();
+    let r = changed(d, INDEX, |l: Option<&List>| {
         let mut index = l.map(|l| l.0.clone()).unwrap_or_default();
+        let lent = arrived::lend(d, &mut index);
         let r = f(&mut index)?;
+        unchecked = arrived::out_of(&mut index, &lent);
         Ok((List(index), r))
-    })
+    })?;
+    arrived::back(d, unchecked);
+    Ok(r)
 }
 
 /// The same for the spam filter
@@ -233,12 +238,19 @@ pub(crate) fn train(d: &Device, f: impl FnOnce(&mut spam::Filter)) -> Result<(),
 /// Both, as one: false, and nothing done, when they can only be changed one
 /// after the other now
 pub(crate) fn change_and_train(d: &Device, f: impl FnOnce(&mut Index, &mut spam::Filter) -> Result<(), String>) -> Result<bool, String> {
-    crate::records::update_two(d, [INDEX, FILTER], |l: Option<&List>, t: Option<&Training>| {
+    let mut unchecked = Vec::new();
+    let done = crate::records::update_two(d, [INDEX, FILTER], |l: Option<&List>, t: Option<&Training>| {
         let mut index = l.map(|l| l.0.clone()).unwrap_or_default();
         let mut filter = t.map(|t| t.0.clone()).unwrap_or_default();
+        let lent = arrived::lend(d, &mut index);
         f(&mut index, &mut filter)?;
+        unchecked = arrived::out_of(&mut index, &lent);
         Ok((List(index), Training(filter)))
-    })
+    })?;
+    if done {
+        arrived::back(d, unchecked);
+    }
+    Ok(done)
 }
 
 fn changed<T: Mergeable + Send + Sync + 'static, R>(d: &Device, name: &str, f: impl FnOnce(Option<&T>) -> Result<(T, R), String>) -> Result<R, String> {

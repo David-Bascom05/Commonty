@@ -1,7 +1,8 @@
 //! What a person typed into Mail's search: words, each of which a message has
 //! to say somewhere, in any order; "a phrase" in quotes stays together; and the
 //! signs other mail programs have, `from:`, `to:`, `subject:`, `label:`,
-//! `has:attachment`, `is:unread` and `is:read`
+//! `has:attachment`, `is:unread` and `is:read`; and `after:` and `before:` a
+//! day, which the page has made a moment, as only it knows the person's zone
 use commonty_app_core::message;
 use commonty_mail::index::Entry;
 
@@ -19,6 +20,9 @@ pub(crate) struct Asked {
     label: Vec<String>,
     attachment: bool,
     read: Option<bool>,
+    /// received from this moment on, and before that one
+    after: Option<u64>,
+    before: Option<u64>,
 }
 
 impl Asked {
@@ -31,7 +35,7 @@ impl Asked {
             };
             match (sign, of) {
                 // still being typed
-                ("from" | "to" | "subject" | "label" | "has" | "is" | "", "") => {}
+                ("from" | "to" | "subject" | "label" | "has" | "is" | "after" | "before" | "", "") => {}
                 ("from", of) => a.from.push(of.into()),
                 ("to", of) => a.to.push(of.into()),
                 ("subject", of) => a.subject.push(of.into()),
@@ -39,6 +43,11 @@ impl Asked {
                 ("has", "attachment" | "attachments") => a.attachment = true,
                 ("is", "unread") => a.read = Some(false),
                 ("is", "read") => a.read = Some(true),
+                ("after" | "before", of) if of.chars().all(|c| c.is_ascii_digit() || "-/.".contains(c)) => {
+                    let at = if sign == "after" { &mut a.after } else { &mut a.before };
+                    // (half a date is still being typed)
+                    *at = of.parse().ok().filter(|_| of.len() > 4).or(*at);
+                }
                 ("", of) => a.words.push(of.into()),
                 // no sign: a time, a web address, "re:"
                 _ => a.words.push(word.replace('"', "")),
@@ -60,7 +69,9 @@ impl Asked {
             && has(&[&subject], &self.subject)
             && self.label.iter().all(|w| e.labels.iter().any(|l| l.to_lowercase() == *w))
             && (!self.attachment || e.attachments > 0)
-            && self.read.is_none_or(|r| e.read == r);
+            && self.read.is_none_or(|r| e.read == r)
+            && self.after.is_none_or(|at| e.received >= at)
+            && self.before.is_none_or(|at| e.received < at);
         asked.then(|| {
             // of sent mail, whom it went to
             let to = if e.sent { e.to.as_str() } else { "" };
@@ -111,6 +122,10 @@ mod tests {
             "checks": commonty_mail::summary::Checks::default(), "member": true, "labels": ["shops"], "attachments": 1 })).unwrap();
         let left = |t: &str| Asked::of(t).left(&e).map(u32::count_ones);
         assert_eq!((left("due maria"), left("maria friday"), left("Mari label:Shops is:unread has:attachment")), (Some(0), Some(1), Some(0)));
+        let at = |received: u64, t: &str| Asked::of(t).left(&Entry { received, ..e.clone() }).is_some();
+        assert!(at(100_000, "after:100000 before:100001") && !at(99_999, "after:100000") && !at(100_001, "before:100001"));
+        // half a date, and what is none
+        assert!(at(1, "after:2026 before:2026-0") && Asked::of("before:noon").words == ["before:noon"]);
         for not in ["from:bob", "subject:friday", "label:shop", "is:read"] {
             assert_eq!(left(not), None, "{not}");
         }

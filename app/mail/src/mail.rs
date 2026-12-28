@@ -33,7 +33,7 @@ use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
 use crate::words;
 use commonty_accounts_worker::service::State;
-use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, TRASHED};
+use commonty_mail::index::{REMOVED_DEVICE, Entry, Filter, Index, ARCHIVED, TRASHED};
 use commonty_mail::keys::{mail_public, secret_for};
 use commonty_mail::open::{open_mail, Me, Opened, Origin};
 use commonty_mail::sealed::Sealed;
@@ -80,11 +80,37 @@ pub(crate) fn devices_in(st: Option<&State>, a: &Key) -> Vec<Key> {
         .unwrap_or_default()
 }
 
+// Mail signed by a device that was removed from its member's account: theirs,
+// and marked, since who holds that device now can sign as it still
+fn mark_removed(st: Option<&State>, o: &mut Opened) {
+    let Some((a, device)) = &o.claimed else { return };
+    let removed = st.and_then(|st| rules::find(&st.signin, a).map(|i| &st.signin.accounts[i].removed));
+    if removed.is_some_and(|r| r.contains(device)) {
+        o.summary.checks.dmarc = REMOVED_DEVICE.into();
+    }
+}
+
+// whether a newer member list may still say who sent it
+fn to_check(o: &Opened) -> bool {
+    o.claimed.is_some() && o.summary.checks.dmarc != REMOVED_DEVICE
+}
+
 // An opened message kept as a file of the account's own with its entry:
-// a copy this account sealed to itself of what it sent is kept as sent
-fn keep(c: &mut Client, index: &mut Index, (filter, rules): (&spam::Filter, &crate::rules::Now), opened: &Opened, username: Option<&str>, mine: &Key) -> Result<(), String> {
+// a copy this account sealed to itself of what it sent is kept as sent.
+// `marks`: what the person did with it while its sender was not checked
+fn keep(c: &mut Client, index: &mut Index, (filter, rules): (&spam::Filter, &crate::rules::Now), opened: &Opened, username: Option<&str>, mine: &Key, marks: Option<Entry>) -> Result<(), String> {
     let mut entry = entry_of(filter, opened, username, mine);
     rules.act(&mut entry, &opened.raw);
+    if let Some(m) = marks {
+        entry.read |= m.read;
+        if m.spam.is_some() {
+            entry.spam = m.spam;
+            entry.labels.retain(|l| l != "filtered");
+        }
+        entry.labels.extend(m.labels);
+        entry.labels.sort();
+        entry.labels.dedup();
+    }
     c.put(&message_file(&entry), &opened.raw).map_err(|e| e.to_string())?;
     index.add(entry);
     Ok(())
@@ -92,7 +118,15 @@ fn keep(c: &mut Client, index: &mut Index, (filter, rules): (&spam::Filter, &cra
 
 pub(crate) fn entry_of(filter: &spam::Filter, opened: &Opened, username: Option<&str>, mine: &Key) -> Entry {
     let mut entry = Entry::new(opened, username);
-    if opened.origin == Origin::Member(*mine) && !opened.summary.sent_to.is_empty() {
+    // nobody says when it came: it came now
+    if entry.received == 0 {
+        entry.received = commonty_app_device::device::now();
+    }
+    let removed = entry.from_removed_device().then_some(opened.claimed).flatten().map(|(a, _)| a);
+    if removed.is_some() {
+        entry.from = username.unwrap_or_default().to_string();
+    }
+    if (opened.origin == Origin::Member(*mine) || removed == Some(*mine)) && !opened.summary.sent_to.is_empty() {
         entry.sent = true;
         entry.read = true;
         entry.to = opened.summary.sent_to.clone();
@@ -133,6 +167,39 @@ const AT_ONCE: usize = 20;
 const HELD: usize = 8 << 20;
 
 const NOT_HERE: &str = "This email is not on this device and cannot be fetched now.";
+
+const NOT_CHECKED: &str = "Sender not checked yet";
+
+// mail that names a member whose device the list last seen does not know, as
+// it is shown until the list can be read again. A copy of this account's own
+// mail is not: it is one of the sent once it is judged
+fn unchecked(opened: Opened, mine: &Key) -> Option<One> {
+    if opened.claimed.is_some_and(|(a, _)| a == *mine) {
+        return None;
+    }
+    let mut entry = Entry::new(&opened, None);
+    if entry.received == 0 {
+        entry.received = commonty_app_device::device::now();
+    }
+    entry.attachments = message::count_attachments(&opened.raw);
+    Some(One { entry, start: words::of_text(&message::text_of(&opened.raw)), raw: Arc::new(opened.raw), unchecked: true })
+}
+
+/// Mail on the boxes that does not open here, a line each with nothing of
+/// what is in it: it stays there and is looked at again
+#[derive(Default)]
+struct NotOpened(Vec<String>);
+impl commonty_app_device::sitting::OfSitting for NotOpened {
+    const APP: &'static str = "mail";
+}
+
+fn not_opened(d: &Device, now: Vec<String>) {
+    let Some(s) = d.this_sitting() else { return };
+    let changed = s.memory(|n: &mut NotOpened| std::mem::replace(&mut n.0, now.clone()) != now);
+    if changed == Some(true) {
+        d.tell_page("mail");
+    }
+}
 
 const PENDING: &str = "Mail protection is pending. Incoming queue copies are being kept until the saved mail is recoverable.";
 
@@ -185,12 +252,13 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
                 let whole = threads.as_ref().map(|t| t.with(e)).unwrap_or_default();
-                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), ..view(e) }
+                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().or_else(|| arrived::one(d, &e.id).map(|o| o.start)).unwrap_or_default(), ..seen(d, e) }
             }).collect(),
             unread: lists::unread(c, &all),
             addresses: Vec::new(),
             labels: lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect(),
             folders: crate::folders::shown(&folders, &all),
+            not_opened: d.this_sitting().and_then(|s| s.memory(|n: &mut NotOpened| n.0.clone())).unwrap_or_default(),
             next: page.next,
         };
         Ok((list, behind))
@@ -245,7 +313,8 @@ fn start_of(raw: &[u8]) -> String {
 pub(crate) fn view(e: &Entry) -> MailEntry {
     // outside mail: the From header's display name, decoded, and whether it
     // dresses itself as another address
-    let (from, spoofed) = if e.member {
+    let removed = e.from_removed_device();
+    let (from, spoofed) = if e.member || removed {
         (e.from.clone(), false)
     } else {
         let name = message::display_name(&e.from);
@@ -254,6 +323,8 @@ pub(crate) fn view(e: &Entry) -> MailEntry {
     };
     let label = if e.member {
         String::new()
+    } else if removed {
+        "removed".into()
     } else if !e.unverified && e.checks.dmarc == "pass" {
         "verified".into()
     } else {
@@ -273,13 +344,19 @@ pub(crate) fn view(e: &Entry) -> MailEntry {
         read: e.read,
         spam: e.spam == Some(true),
         labels: e.labels.clone(),
-        can_reply: e.member,
+        can_reply: e.member || removed,
         sent: e.sent,
         spoofed,
         attachments: e.attachments,
         conversation: Vec::new(),
         start: String::new(),
     }
+}
+
+// the same, and whether its sender is still to be checked
+fn seen(d: &Device, e: &Entry) -> MailEntry {
+    let v = view(e);
+    MailEntry { label: if e.unverified && arrived::waits(d, &e.id) { "unchecked".into() } else { v.label }, ..v }
 }
 
 /// What the person marks of messages; none: left as it is
@@ -409,27 +486,44 @@ impl MailExt for Device {
         }
         let addresses = self.addresses(&account);
         let hold_keys = self.cfg.mail_keys.clone();
-        let devices_of = |a: &Key| devices_in(st.as_ref(), a);
-        let username_of = |a: &Key| st.as_ref().and_then(|st| st.username(a));
         let marker = self.dir.join(format!("mail-repaired-1-{}", hex::encode(account)));
         let me = self.bound().map(|b| b.username).unwrap_or_default();
         let domain = self.cfg.domain.clone();
         let last = last_list(self, &account);
         let sitting = self.this_sitting().ok_or("locked")?;
         let mut read_texts = std::collections::BTreeMap::new();
-        let open = |c: &Client, sealed: &Sealed| {
-            let (secret, gk) = (secret_for(c.ring(), sealed.head.gen)?, c.ring().gen(sealed.head.gen).ok()?);
-            let me = Me { public: mail_public(gk), addresses: &addresses, hold_keys: &hold_keys };
-            let opened = open_mail(&secret, sealed, &me, devices_of).ok()?;
-            let username = match opened.origin {
-                Origin::Member(a) => username_of(&a),
-                _ => None,
+        let open = |c: &Client, sealed: &Sealed, st: Option<&State>| {
+            let gen = sealed.head.gen;
+            let (Some(secret), Ok(gk)) = (secret_for(c.ring(), gen), c.ring().gen(gen)) else {
+                return Err(format!("this device does not have key {gen}"));
             };
-            Some((opened, username))
+            let me = Me { public: mail_public(gk), addresses: &addresses, hold_keys: &hold_keys };
+            let mut opened = open_mail(&secret, sealed, &me, |a| devices_in(st, a)).map_err(|e| format!("{e:?}"))?;
+            mark_removed(st, &mut opened);
+            let from = match opened.origin {
+                Origin::Member(a) => Some(a),
+                _ => opened.claimed.map(|(a, _)| a),
+            };
+            let username = from.and_then(|a| st.and_then(|st| st.username(&a)));
+            Ok((opened, username))
         };
+        // the member list read again, once a look, for mail whose sender the
+        // one last seen does not know, and whether the users service answered:
+        // without it this is what was known before, or a copy of it, and who
+        // is not in it is judged later
+        let newer = std::cell::OnceCell::new();
+        let read_again = || {
+            let before = self.users_answered();
+            let st = self.fresh_state().ok();
+            (st, self.users_answered() > before)
+        };
+        let (mut waits, mut judged, mut saved) = (Vec::new(), Vec::new(), false);
         // what waits on the boxes, asked first, and shown before any of it is
         // saved: the list is written whole, and synced
         let known = lists::here(self, &last).ok();
+        if let Some((known, _)) = &known {
+            arrived::listed(self, |id| known.saved(id));
+        }
         let known = known.as_ref().map(|k| k.0.all());
         let filter = lists::filter_here(self);
         let rules = crate::rules::now(self);
@@ -449,12 +543,16 @@ impl MailExt for Device {
                     let Ok(bytes) = store.get(name) else { continue };
                     if let Ok(sealed) = Sealed::decode(&bytes) {
                         let id = commonty_mail::member::hex(&sealed.head.id);
-                        let new = !known.iter().any(|e| e.id == id) && !first.iter().any(|o| o.entry.id == id);
-                        if let Some((opened, username)) = new.then(|| open(c, &sealed)).flatten() {
-                            let start = words::of_text(&message::text_of(&opened.raw));
-                            let mut entry = entry_of(&filter, &opened, username.as_deref(), &account);
-                            rules.act(&mut entry, &opened.raw);
-                            first.push(One { entry, raw: Arc::new(opened.raw), start });
+                        let new = !known.iter().any(|e| e.id == id) && !first.iter().any(|o| o.entry.id == id) && !arrived::waits(self, &id);
+                        match new.then(|| open(c, &sealed, st.as_ref())) {
+                            Some(Ok((opened, _))) if to_check(&opened) => first.extend(unchecked(opened, &account)),
+                            Some(Ok((opened, username))) => {
+                                let start = words::of_text(&message::text_of(&opened.raw));
+                                let mut entry = entry_of(&filter, &opened, username.as_deref(), &account);
+                                rules.act(&mut entry, &opened.raw);
+                                first.push(One { entry, raw: Arc::new(opened.raw), start, unchecked: false });
+                            }
+                            _ => {}
                         }
                     }
                     held += bytes.len();
@@ -465,11 +563,19 @@ impl MailExt for Device {
         })?;
         let shown: Vec<String> = first.iter().map(|o| o.entry.id.clone()).collect();
         arrived::show(self, first);
+        // asked before the client is lent, so that no change waits for the
+        // users service
+        if !waiting.is_empty() && arrived::any_waits(self) {
+            let _ = newer.set(read_again());
+        }
         // lent, not held: the boxes and the mail service are asked over the
         // network, and nothing that only reads waits for that
         let done = self.by("mail").with_client_lent(|c| {
             // nothing waits and the list is as it was last seen through:
             // nothing of it is read, however long it is
+            if waiting.is_empty() {
+                not_opened(self, Vec::new());
+            }
             if waiting.is_empty() && sitting.memory(|s: &mut lists::SeenThrough| s.is(c)) == Some(true) {
                 return Ok(0);
             }
@@ -494,9 +600,19 @@ impl MailExt for Device {
             let mut taken = Vec::new();
             let mut new = 0;
             let mut said = std::collections::BTreeMap::new();
+            // by message: a box each may have it
+            let mut closed = std::collections::BTreeMap::new();
             for (n, (store, name)) in waiting.into_iter().enumerate() {
                 let Some(bytes) = fetched.remove(&n).or_else(|| store.get(&name).ok()) else { continue };
-                let Ok(sealed) = Sealed::decode(&bytes) else { continue };
+                let short = name.rsplit('/').next().unwrap_or_default();
+                let short = short.split('.').next().unwrap_or_default().to_string();
+                let sealed = match Sealed::decode(&bytes) {
+                    Ok(sealed) => sealed,
+                    Err(e) => {
+                        closed.insert(short, format!("{} bytes: {e:?}", bytes.len()));
+                        continue;
+                    }
+                };
                 // an id already taken in: the box's copy is a duplicate
                 // (or an attempt to replace it) and is dropped unread
                 let id = commonty_mail::member::hex(&sealed.head.id);
@@ -504,15 +620,41 @@ impl MailExt for Device {
                     taken.push((store, name));
                     continue;
                 }
-                let Some((opened, username)) = open(c, &sealed) else { continue };
-                keep(c, &mut index, (&filter, &rules), &opened, username.as_deref(), &account)?;
+                let mut got = open(c, &sealed, st.as_ref());
+                if got.as_ref().is_ok_and(|(o, _)| to_check(o)) {
+                    let (st, answered) = newer.get_or_init(read_again);
+                    if let Some(st) = st {
+                        got = open(c, &sealed, Some(st));
+                    }
+                    if !answered && got.as_ref().is_ok_and(|(o, _)| to_check(o)) {
+                        if let (Ok((o, _)), false) = (got, waits.contains(&id)) {
+                            arrived::wait(self, unchecked(o, &account), HELD);
+                            waits.push(id);
+                        }
+                        continue;
+                    }
+                }
+                let (opened, username) = match got {
+                    Ok(got) => got,
+                    Err(why) => {
+                        closed.insert(id, format!("{} bytes, key {}: {why}", bytes.len(), sealed.head.gen));
+                        continue;
+                    }
+                };
+                let marks = arrived::judged(self, &id);
+                if marks.is_some() {
+                    judged.push(id.clone());
+                }
+                keep(c, &mut index, (&filter, &rules), &opened, username.as_deref(), &account, marks)?;
                 said.insert(id.clone(), message::text_of(&opened.raw));
                 listed.insert(id);
                 new += 1;
                 taken.push((store, name));
             }
+            closed.retain(|id, _| !listed.contains(id));
+            not_opened(self, closed.into_iter().map(|(id, why)| format!("{id}: {why}")).collect());
             if taken.is_empty() {
-                if read.is_some() {
+                if read.is_some() && waits.is_empty() {
                     sitting.memory(|s: &mut lists::SeenThrough| s.note(c, &last, &marker, index.entries.len()));
                 }
                 return Ok(0);
@@ -529,6 +671,7 @@ impl MailExt for Device {
             words::add(c, words::in_short(said.iter()));
             read_texts = std::mem::take(&mut said);
             c.save().map_err(|e| e.to_string())?;
+            saved = true;
             // The message is kept and shown from here on. What happens to the
             // copies waiting for it (the mail service's and the boxes' queue)
             // is another matter: acknowledging lets the service drop its own,
@@ -568,6 +711,13 @@ impl MailExt for Device {
             Ok(new)
         });
         // in the list now; what could not be saved is taken in again
+        // (one whose sender was checked just now with what was marked of it)
+        if saved {
+            arrived::done(self, &judged);
+        } else {
+            arrived::not_saved(self, &judged);
+        }
+        let shown: Vec<String> = shown.into_iter().filter(|id| !waits.contains(id) && !judged.contains(id)).collect();
         arrived::done(self, &shown);
         texts::add(self, &read_texts);
         done
@@ -716,7 +866,8 @@ impl MailExt for Device {
                 e.read |= !quietly;
                 let threads = lists::Threads::new(&all, e.trashed());
                 let whole = threads.with(&e);
-                let entry = MailEntry { conversation: ids_of(whole), ..view(&e) };
+                let entry = MailEntry { conversation: ids_of(whole), ..seen(self, &e) };
+                let waits = entry.label == "unchecked";
                 let others: Vec<&Entry> = whole.iter().copied().filter(|m| m.id != e.id).collect();
                 let conversation = others[others.len().saturating_sub(TURNS)..].iter().map(|m| MailTurn {
                     entry: view(m),
@@ -730,7 +881,7 @@ impl MailExt for Device {
                 let shown = message::show(&raw);
                 let (people, answer, answer_all) = send::people_of(self, &account, &entry, &raw);
                 let m = MailMessage {
-                    no_reply: (!entry.can_reply).then(|| NO_REPLY.to_string()),
+                    no_reply: (!entry.can_reply).then(|| if waits { NOT_CHECKED } else { NO_REPLY }.to_string()),
                     entry,
                     conversation,
                     text: shown.text,
@@ -745,7 +896,9 @@ impl MailExt for Device {
                     answer,
                     answer_all,
                 };
-                opened::keep(self, &e, raw);
+                if !waits {
+                    opened::keep(self, &e, raw);
+                }
                 json!(m)
             }
             Mail::Mark { id, read, spam } => {

@@ -111,6 +111,17 @@ Worker refuses it.
 To switch it off: `npx wrangler secret delete OUTSIDE_LOGIN --name commonty-mail-v2`.
 What waits stays, and goes when there is a login again.
 
+Three bounces for good in 30 days, or one complaint, stop a member's mail to
+people outside. No admin can lift that in the app; David does, by the member's
+name (several with a space between):
+
+```sh
+echo "$(date -u +%FT%TZ) ann" | npx wrangler secret put OUTSIDE_ALLOW --name commonty-mail-v2
+```
+
+It counts once, from the next request to the Worker on: a later stop holds until
+the command is given again. What waited then goes.
+
 ## The fleet and boxes
 
 - `fleet/fleet.json`: `mailUrl` (the Worker's URL) and `mailWorkerKey`

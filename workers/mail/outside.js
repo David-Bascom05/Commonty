@@ -6,7 +6,7 @@
 // Bindings: OUTSIDE (this Durable Object), OUTSIDE_LOGIN (secret, "name:password"
 // of an SMTP user who can only send), OUTSIDE_HOST ("mail.smtp2go.com:465", TLS
 // from the first byte), OUTSIDE_HOOK (secret: what the relay's reports carry),
-// OUTSIDE_CONNECT (tests: opens the connection in place of cloudflare:sockets).
+// OUTSIDE_ALLOW (secret: whose stop is lifted, `allow` below), OUTSIDE_CONNECT (tests: opens the connection in place of cloudflare:sockets).
 
 import { bodyStart, fromOf, parseHead } from './arc.js';
 import { checkSigned, hex, join, json, readAtMost, text, unhex } from './worker.js';
@@ -220,6 +220,7 @@ export class Outside {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    await this.allow();
     if (path === '/outside/events') return this.events(request);
     const account = JSON.parse(request.headers.get('x-account') ?? 'null');
     if (!account) return text(404, 'no such account');
@@ -227,12 +228,6 @@ export class Outside {
       for (const m of await this.mails()) if (m.account === account.id) await this.forget(m);
       await this.storage.delete(`a:${account.id}`);
       return json({ purged: true });
-    }
-    if (path === '/internal/allow') {
-      const member = await this.member(account.id);
-      await this.storage.put(`a:${account.id}`, { ...member, bad: [], stopped: null });
-      await this.soon();
-      return json({ allowed: true });
     }
     const send = path === '/mail/outside-send';
     let signed;
@@ -248,6 +243,26 @@ export class Outside {
     if (msg.op === 'outside-state') return json(await this.state(account.id));
     if (msg.op === 'outside-drop') return this.dropOne(msg, account.id);
     return text(404, 'no such action');
+  }
+
+  // Members who may send again, OUTSIDE_ALLOW: "<any word new each time> <name>
+  // <name>...". Only who holds the Cloudflare account can set it: no request
+  // lifts a stop. Each value counts once, so a later stop holds
+  async allow() {
+    const said = String(this.env.OUTSIDE_ALLOW ?? '').trim();
+    if (!said || (await this.storage.get('allowed')) === said) return;
+    const found = [];
+    for (const name of said.split(/\s+/).slice(1)) {
+      const d = this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName('directory'));
+      const r = await d.fetch(`https://mail/internal/deliver?address=${encodeURIComponent(name.toLowerCase())}`).catch(() => null);
+      if (!r?.ok) return; // the next request tries again
+      const who = await r.json();
+      if (who) found.push(who.account);
+    }
+    if ((await this.storage.get('allowed')) === said) return; // another request did it meanwhile
+    await this.storage.put('allowed', said);
+    for (const id of found) await this.storage.put(`a:${id}`, { ...(await this.member(id)), bad: [], stopped: null });
+    await this.soon();
   }
 
   async mails() {
@@ -368,6 +383,7 @@ export class Outside {
   }
 
   async alarm() {
+    await this.allow();
     const at = now();
     for (const m of await this.mails()) {
       if (m.state === 'unsure' && at - m.tried >= UNSURE) await this.storage.put(`q:${m.id}`, { ...m, state: 'waiting', next: at });

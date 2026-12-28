@@ -30,6 +30,7 @@ crate::mail: #[derive(Default)] pub struct Marks :: pub trashed: Option<bool>
 crate::mail: impl KeySigner for Signer
 crate::mail: impl MailExt for Device
 crate::mail: impl commonty_app_device::sitting::OfSitting for Looked
+crate::mail: impl commonty_app_device::sitting::OfSitting for NotOpened
 crate::mail: pub const FILTER: &str
 crate::mail: pub const INDEX: &str
 crate::mail: pub struct Signer(pub(crate) Arc<dyn DeviceKey>)

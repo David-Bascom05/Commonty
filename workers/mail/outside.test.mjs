@@ -289,6 +289,40 @@ test('reports: only the relay gives them; bounces are shown and stop a member', 
   assert.equal((await ask(env, 'outside-state', {}, bob, BOB))[1].mails.length, 0);
 });
 
+test('a stop is lifted by the setting only, for who it names, once', async () => {
+  const { env, r } = await service();
+  const complain = async (who, account, from) => {
+    const [, , , mid] = await send(env, { who, account, from });
+    await ring(env);
+    await tell(env, { event: 'spam', 'message-id': mid, rcpt: 'dan@example.net' });
+  };
+  const stopped = async (who, account) => (await ask(env, 'outside-state', {}, who, account))[1].stopped;
+  const [, , waits] = await send(env, { id: 'f'.repeat(32) });
+  await complain(ann, ANN, 'ann@commonty.org');
+  await complain(bob, BOB, 'bob@commonty.org');
+  assert.deepEqual([await stopped(ann, ANN), await stopped(bob, BOB)], ['reported', 'reported']);
+  // nothing a request can say lifts it
+  for (const path of ['/internal/allow', '/mail/outside-allow', '/outside/allow']) {
+    const at = await worker.fetch(new Request(`https://mail${path}`, { method: 'POST', body: JSON.stringify(signed(ann, { op: 'outside-allow', account: ANN })) }), env);
+    assert.ok(at.status >= 400, path);
+  }
+  assert.equal(await stopped(ann, ANN), 'reported');
+  // the first word is not a name
+  env.OUTSIDE_ALLOW = 'bob nobody Ann\n';
+  assert.deepEqual([await stopped(ann, ANN), await stopped(bob, BOB)], [null, 'reported']);
+  const [status, , next] = await send(env);
+  assert.equal(status, 200);
+  await ring(env);
+  assert.deepEqual([(await one(env, waits)).state, (await one(env, next)).state], ['sent', 'sent']);
+  // stopped again, the same value does not lift it; a new one does
+  await complain(ann, ANN, 'ann@commonty.org');
+  object(env).restart();
+  assert.equal(await stopped(ann, ANN), 'reported');
+  env.OUTSIDE_ALLOW = 'later ann bob';
+  assert.deepEqual([await stopped(ann, ANN), await stopped(bob, BOB)], [null, null]);
+  assert.ok(r.got.length >= 4);
+});
+
 test('dots, and a message that ends without a line end', () => {
   const [b, end] = dotted(utf8.encode('.\r\nx.\r\n.y'));
   assert.equal(new TextDecoder().decode(b) + new TextDecoder().decode(end), '..\r\nx.\r\n..y\r\n.\r\n');

@@ -647,7 +647,7 @@ pub(crate) fn people_of(d: &Device, account: &Key, e: &MailEntry, raw: &[u8]) ->
             _ => (People { to: all.to.clone(), ..People::default() }, Some(all)),
         }
     } else {
-        let from = new(if e.member { vec![e.from.clone()] } else { short(message::answer_to(raw)) }, true);
+        let from = new(if e.member || e.label == "removed" { vec![e.from.clone()] } else { short(message::answer_to(raw)) }, true);
         let to = [from.clone(), new(there.to.clone(), false)].concat();
         (People { to: from, ..People::default() }, Some(People { to, cc: new(there.cc.clone(), false), bcc: vec![] }))
     };

@@ -752,7 +752,9 @@ pub struct MailEntry {
     /// from a member, its signature checked: end to end
     pub member: bool,
     /// outside mail: "verified" when the sender passed DMARC as Cloudflare
-    /// saw it, else "unverified"; empty for member mail
+    /// saw it, else "unverified"; "unchecked" while a member's is still to be
+    /// checked, "removed" when their device was since removed from their
+    /// account; empty for member mail
     pub label: String,
     pub read: bool,
     pub spam: bool,
@@ -823,6 +825,8 @@ pub struct MailList {
     pub labels: Vec<String>,
     /// the person's own folders, by name
     pub folders: Vec<MailFolder>,
+    /// mail on the boxes that does not open here, a line each for who helps
+    pub not_opened: Vec<String>,
     /// set when there is more to look at: ask again with it as `after`
     pub next: Option<String>,
 }
