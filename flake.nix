@@ -17,6 +17,10 @@
     # it, the lock and tests/storage/released-package.nix
     released.url = "github:David-Bascom05/Commonty/v0.48";
     released.flake = false;
+    # box release 0.48, the oldest whose game servers a test rebuilds
+    # (tests/games/games-rebuild-vm.nix): stays while such servers are about
+    games-made-by.url = "github:David-Bascom05/Commonty/v0.48";
+    games-made-by.flake = false;
     # the controller that is live, which must open the state this tree's writes
     # (tests/default.nix, control-way-back). Changed on each deploy of a
     # controller, to its commit

@@ -81,7 +81,8 @@ takes no list without them (docs/design/transport.md). Put back a version from
 before (0.46 is one), and 24 hours later no box accepts any other box: repair,
 copies and the boxes' own sync stop, until a version that dates its list is
 deployed again. `workers.py` and `commonty storage deploy` refuse such a
-version and say so; `wrangler rollback` and Cloudflare's dashboard do not ask.
+version and say so (`workers.py` judges a live Worker that does not answer by
+the code it runs); `wrangler rollback` and Cloudflare's dashboard do not ask.
 Fix forward. If it did happen, deploy the current version: boxes take its list
 at their next read, within the hour, and nothing on them needs repair by hand.
 
