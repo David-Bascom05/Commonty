@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn a_person_put_back_is_that_person_again() {
-        let (mut ma, mut mb, _) = two();
+        let (mut ma, mb, _) = two();
         let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
         let db = act(&mut a, json!({ "do": "add_page", "section": "private", "kind": "database" }))["id"].as_str().unwrap().to_string();
         act(&mut a, json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_column", "column": "who", "def": { "name": "Who", "type": "text", "as": "people" } }, { "do": "add_row", "row": "r1" }] }));
