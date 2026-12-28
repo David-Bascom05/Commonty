@@ -134,7 +134,7 @@ export function address(t) {
 
 // Markdown's marks around words: { from, end, inner, key, to } once the letter
 // just typed at `at` closed one, else null
-const AROUND = [["**", "bold"], ["__", "bold"], ["~~", "strike"], ["`", "code"], ["*", "italic"], ["_", "italic"]];
+const AROUND = [["**", "bold"], ["__", "bold"], ["~~", "strike"], ["~", "strike"], ["`", "code"], ["*", "italic"], ["_", "italic"]];
 export function around(text, at) {
   const left = text.slice(0, at);
   const link = /\[([^\]\n]+)\]\(([^()\s]+)\)$/.exec(left);

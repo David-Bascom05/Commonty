@@ -27,6 +27,9 @@
 .editor .blk .tick { margin: 0 4px; align-self: center; }
 .editor .blk.todo:has(.tick input:checked) .txt { color: var(--ink-4); text-decoration: line-through; }
 .editor .blk[hidden] { display: none; }
+.editor .blocks { outline: 0; }
+.editor .blk.picked { border-radius: 4px; background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.editor-sweep { position: fixed; z-index: 4; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
 .editor .blocks { --step: 26px; }
 .editor .plines { position: relative; }
 /* columns side by side; one below the other where they would be too narrow */
@@ -36,10 +39,12 @@
 .editor .col .slash { width: min(320px, calc(100vw - 48px)); }
 .editor .col:last-child:not(:first-child) .slash { left: auto; right: 0; }
 @media (max-width: 720px) { .editor .cols { flex-direction: column; gap: 0; } .editor .col:last-child:not(:first-child) .slash { left: 0; right: auto; } }
-.editor .pgrip { position: absolute; left: calc(var(--col, 0px) - 32px); top: 0; opacity: 0; touch-action: none; cursor: grab; }
-.editor .pgrip.on,
-.editor .pgrip:focus-within { opacity: 1; }
-@media (max-width: 720px) { .editor .blocks { margin-right: 20px; } .editor .pgrip { left: auto; right: -14px; } }
+.editor :is(.pgrip, .pplus) { position: absolute; left: calc(var(--col, 0px) - 32px); top: 0; opacity: 0; }
+.editor .pgrip { touch-action: none; cursor: grab; }
+.editor .pplus[hidden] { display: none; }
+.editor .pplus { left: calc(var(--col, 0px) - 60px); }
+.editor :is(.pgrip, .pplus):is(.on, :focus-within) { opacity: 1; }
+@media (max-width: 720px) { .editor .blocks { margin-right: 20px; } .editor .pgrip { left: auto; right: -14px; } .editor .pplus { display: none; } }
 .editor .pdrop.side { width: 3px; }
 .editor .pdrop { position: absolute; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .editor .blk.moved { opacity: .45; }

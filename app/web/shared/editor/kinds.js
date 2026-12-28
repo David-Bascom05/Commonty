@@ -17,8 +17,8 @@ const KIND = [
   { type: "todo", label: "Checkbox", icon: "check", hint: "[] ", words: "check to-do todo task tick checklist list" },
   { type: "bullet", label: "Bulleted list", sign: "•", hint: "- ", words: "bullets points unordered ul" },
   { type: "number", label: "Numbered list", sign: "1.", hint: "1. ", words: "ordered steps ol 1" },
-  { type: "toggle", label: "Toggle", sign: "▸", hint: "", words: "fold collapse details expand hide list" },
-  { type: "quote", label: "Quote", sign: "”", hint: "> ", words: "citation blockquote" },
+  { type: "toggle", label: "Toggle", sign: "▸", hint: "> ", words: "fold collapse details expand hide list" },
+  { type: "quote", label: "Quote", sign: "”", hint: "\" ", words: "citation blockquote" },
   { type: "callout", label: "Callout", icon: "info", hint: "", words: "note tip info warning box aside" },
   { type: "code", label: "Code", icon: "code", hint: "```", words: "snippet monospace program" },
   { type: "divider", label: "Divider", sign: "—", hint: "---", words: "line rule separator hr horizontal" },
@@ -102,14 +102,18 @@ export function found(query) {
   return [...new Set(by.flat())];
 }
 
-// "## title" typed at the start of a block: its kind and what is left
-export function shortcut(text) {
+// "## title" typed at the start of a block: its kind and what is left. `has(k)`:
+// whether the text can have it; one without toggles has a quote for ">", as Markdown
+export function shortcut(text, has = () => true) {
+  if (text.startsWith("> ") && !has({ type: "toggle" })) return { type: "quote", rest: text.slice(2) };
   for (const k of KIND) {
     if (!k.type || !k.hint || k.type === "divider" || k.writes) continue;
     if (text.startsWith(k.hint) && (k.type !== "code" || text === k.hint)) return { type: k.type, rest: text.slice(k.hint.length) };
   }
   if (/^\[ \] /.test(text)) return { type: "todo", rest: text.slice(4) };
-  if (/^\d+\. /.test(text)) return { type: "number", rest: text.replace(/^\d+\. /, "") };
+  if (/^[*+] /.test(text)) return { type: "bullet", rest: text.slice(2) };
+  const number = /^(?:\d+|a|i)\. /.exec(text)?.[0];
+  if (number) return { type: "number", rest: text.slice(number.length) };
   if (text === "---") return { type: "divider", rest: "" };
   return null;
 }
