@@ -7139,7 +7139,6 @@ rec {
           {
             name = "libc";
             packageId = "libc";
-            target = { target, features }: (target."unix" or false);
           }
           {
             name = "ndk-context";
