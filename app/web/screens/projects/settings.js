@@ -3,10 +3,11 @@
 // at once, asked again behind; a change painted at once
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el, icon } from "../../kit/dom.js";
 import { invoke, fail } from "../../app.js";
 import { extraSections } from "./settings-extras.js";
-import { actRow, addLine, drawIdle, field, seg } from "./parts.js";
+import { actRow, addLine, choice, drawIdle, field, seg } from "./parts.js";
+import { markOfStatus, shortDate } from "./symbols.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -16,16 +17,18 @@ let picked = null;
 const follows = new Map(); // team id -> which Git steps its issues follow
 let root = null;
 let go = null; // to another page of the app
+let ask1Day = null; // asks for a day in a popup
 let form = null; // the New issue form, for a template
 // a lock: what was read goes
-export function forget() { teams = null; git = false; metas.clear(); picked = null; follows.clear(); root = null; go = null; form = null; }
+export function forget() { teams = null; git = false; metas.clear(); picked = null; follows.clear(); root = null; go = null; ask1Day = null; form = null; }
 
 function section(title, ...body) {
   return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
 }
 
-function row(label, control) {
-  return el("div", { className: "pj-set-row" }, el("span", { text: label }), control);
+// `mark`: what stands before its name, as wherever else it is shown
+function row(label, control, mark = null) {
+  return el("div", { className: "pj-set-row" }, el("span", { className: "name" }, mark, el("span", { text: label })), control);
 }
 
 async function set(team, key, value, extra = {}) {
@@ -41,7 +44,7 @@ function toggle(label, on, change) {
   return t;
 }
 
-const SCALES = [["off", "Off"], ["points", "Points (1, 2, 3, 5, 8)"], ["tshirt", "Sizes (XS to XL)"], ["hours", "Hours"]];
+const SCALES = [["off", "Off", "minus"], ["points", "Points (1, 2, 3, 5, 8)", "estimate"], ["tshirt", "Sizes (XS to XL)", "estimate"], ["hours", "Hours", "clock"]];
 
 function body() {
   const m = metas.get(picked);
@@ -53,12 +56,11 @@ function body() {
   const others = m.people.length > 1; // who may do what is asked only with somebody else in the team
   const name = el("input", { value: m.name, ariaLabel: "Name", maxLength: 100, disabled: !manage,
     onchange: (e) => set(m.id, "name", e.target.value) });
-  const scale = el("select", { ariaLabel: "Estimates", disabled: !manage, onchange: (e) => set(m.id, "estimates", e.target.value) },
-    ...SCALES.map(([v, t]) => el("option", { value: v, text: t, selected: v === m.estimates })));
-  const weeks = el("select", { ariaLabel: "Cycle length", disabled: !manage, onchange: (e) => set(m.id, "cycleWeeks", Number(e.target.value)) },
-    ...[[0, "Off"], [1, "One week"], [2, "Two weeks"], [3, "Three weeks"], [4, "Four weeks"]].map(([v, t]) => el("option", { value: v, text: t, selected: v === m.cycleWeeks })));
-  const start = el("input", { type: "date", value: m.cycleStart ?? "", ariaLabel: "First cycle starts", disabled: !manage,
-    onchange: (e) => e.target.value && set(m.id, "cycleStart", e.target.value) });
+  const scale = choice("Estimates", m.estimates, SCALES, (v) => set(m.id, "estimates", v), { disabled: !manage });
+  const weeks = choice("Cycle length", m.cycleWeeks, [[0, "Off", "minus"], [1, "One week", "cycle"], [2, "Two weeks", "cycle"], [3, "Three weeks", "cycle"], [4, "Four weeks", "cycle"]], (v) => set(m.id, "cycleWeeks", v), { disabled: !manage });
+  const said = `First cycle starts: ${m.cycleStart ? shortDate(m.cycleStart) : "none"}`;
+  const start = el("button", { type: "button", className: "pj-sym pj-chooser", ariaHasPopup: "dialog", ariaLabel: said, title: said, disabled: !manage, dataset: { choice: "First cycle starts" }, // as every symbol of Projects (symbols.js)
+    onclick: () => ask1Day(m.cycleStart, (d) => d && set(m.id, "cycleStart", d), "First cycle starts") }, icon("calendar", 16), el("span", { className: "w", text: m.cycleStart ? shortDate(m.cycleStart) : "Pick a day" }));
   const newLabel = field("New label", { readonly: !manage,
     onkeydown: async (e) => {
       const name = newLabel.value.trim();
@@ -89,13 +91,13 @@ function body() {
     }))) : [])) : null,
     section("Statuses", ...m.statuses.map((s) => row(s.name,
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
-        onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
+        onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) }), markOfStatus(m, s)))),
     section("Labels", ...m.labels.map((l) => actRow({ icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?` },
       () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel)), part(
     section("Templates", ...(m.issueTemplates ?? []).map((t) => actRow({ icon: "issue", title: t.name, meta: t.title, action: "Change" }, () => template(m, t))),
       addLine("New template", () => template(m))),
     others ? section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))) : null,
-    ...extraSections(m, manage, section, row, draw, load),
+    ...extraSections(m, manage, section, row, draw, load, ask1Day),
     section("Deleted", actRow({ icon: "clock", title: "Deleted issues", action: "Open" }, () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } })))));
   return out;
 }
@@ -139,8 +141,9 @@ export async function load(id = picked) {
 // The page at `place`: a team's settings, or with no team the person's own
 // (`mine`, the notification settings). The team's column stays the same
 // element while the page around it is drawn again
-export function page(place, { title, names, mine, moveTo, issueForm }) {
+export function page(place, { title, names, mine, moveTo, askDay, issueForm }) {
   go = moveTo;
+  ask1Day = askDay;
   form = issueForm;
   const tabs = seg("Whose settings", [["", "For me"], ...names.map((t) => [t.id, t.name])], place.team ?? "", (id) => moveTo({ ...place, team: id || undefined }));
   const box = el("div", { className: "pj-listwrap pj-settings-page" }, el("div", { className: "pj-bar" }, ...title, tabs));
