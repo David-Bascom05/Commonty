@@ -64,10 +64,30 @@ function inside(things, folders, folder) {
 }
 
 const COLUMNS = { name: "Name", time: "Changed", size: "Size" };
-function sorted(list) {
+function inTurn() {
   const by = { name: (a, b) => order.compare(base(a.name), base(b.name)), time: (a, b) => a.time - b.time, size: (a, b) => a.size - b.size }[look.by];
   // folders first, whichever way it is sorted
-  return list.sort((a, b) => Number(b.folder ?? false) - Number(a.folder ?? false) || (look.down ? -by(a, b) : by(a, b)) || order.compare(a.name, b.name));
+  return (a, b) => Number(b.folder ?? false) - Number(a.folder ?? false) || (look.down ? -by(a, b) : by(a, b)) || order.compare(a.name, b.name);
+}
+const sorted = (list) => list.sort(inTurn());
+// a long list put in its order before it is asked for, a few milliseconds of
+// the page at a time: `done` gets it, unless `on` says no by then
+function sortAhead(all, on, done) {
+  const compare = inTurn();
+  let runs = [], at = 0;
+  const turn = () => {
+    if (!on()) return;
+    for (const until = performance.now() + 5; performance.now() < until;) {
+      if (at < all.length) { runs.push(all.slice(at, at += 500).sort(compare)); continue; }
+      if (runs.length < 2) { done(runs[0] ?? []); return; }
+      // the two shortest into one
+      const [a, b] = runs.splice(0, 2), both = [];
+      for (let i = 0, j = 0; i < a.length || j < b.length;) both.push(j >= b.length || (i < a.length && compare(a[i], b[j]) <= 0) ? a[i++] : b[j++]);
+      runs.push(both);
+    }
+    setTimeout(turn, 0);
+  };
+  turn();
 }
 
 export const files = {
@@ -114,6 +134,17 @@ export const files = {
       status.settings = s;
       if (!on && view === "apps") go("files"); else { drawBar(); store.read(); readNamed(); }
     }, (x) => { fail(x); drawPane(); });
+    // all of the space's files in their order, for a search: at each letter it
+    // has only to pick from them
+    let ahead = null; // { of, how, done }
+    const howSorted = () => `${look.by} ${look.down}`;
+    const getReady = () => {
+      const of = store.list()?.things, how = howSorted();
+      if (!of || of.length < 1000 || (ahead?.of === of && ahead.how === how)) return;
+      const mine = ahead = { of, how, done: null };
+      // a list that changes again and again is sorted once it is still
+      setTimeout(() => sortAhead(of, () => ahead === mine && page.isConnected && howSorted() === how, (done) => { mine.done = done; }), 300);
+    };
     const listing = () => {
       const l = store.list();
       if (view === "trash") return (store.trash() ?? []).map((t) => t);
@@ -128,8 +159,9 @@ export const files = {
         }).filter(Boolean));
       }
       if (view === "search") {
-        const q = (p.query ?? "").toLowerCase();
-        return sorted([...l.things, ...(appsOn() && !key ? store.apps() : [])].filter((t) => t.name.toLowerCase().includes(q)));
+        const q = (p.query ?? "").toLowerCase(), has = (t) => t.name.toLowerCase().includes(q);
+        if (ahead?.done && ahead.of === l.things && ahead.how === howSorted() && !(appsOn() && !key)) return ahead.done.filter(has);
+        return sorted([...l.things, ...(appsOn() && !key ? store.apps() : [])].filter(has));
       }
       const all = view === "apps" ? inside(store.apps(), [], folder) : inside(l.things, l.folders, folder);
       // what is on its way here has its row already, and a folder of such has one
@@ -552,7 +584,7 @@ export const files = {
       if ((as !== sentAs || behind) && !(filling() && store.uploads()?.active)) { sentAs = as; behind = false; drawBody(); return; }
       for (const u of items) { const m = made.get(u.name); if (m) far(m.e, u); }
     };
-    const draw = () => { if (busy) return; if (held) { late = true; return; } drawBody(); drawTop(); drawComing(); drawFoot(); drawBar(); drawPane(); };
+    const draw = () => { if (busy) return; if (held) { late = true; return; } drawBody(); drawTop(); drawComing(); drawFoot(); drawBar(); drawPane(); getReady(); };
 
     // what was picked is carried to a folder: a row's, or one in the path
     const drag = (e, t) => {
