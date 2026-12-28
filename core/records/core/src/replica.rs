@@ -652,8 +652,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         self.append(&Self::entry(&log, n, sealed, false));
         // a second batch under an applied number undoes it, and where
-        // a log forked anything of it may say which one counts
-        if n < count(&self.fold.applied, &log) || self.lacking.contains_key(&log) || self.forks.contains_key(&log) {
+        // a log forked anything of it may say which one counts. One of its own
+        // read back may stand on what is not here yet
+        if n < count(&self.fold.applied, &log) || log == self.log || self.lacking.contains_key(&log) || self.forks.contains_key(&log) {
             self.refold();
         } else {
             self.note_shut(&log, n);
@@ -1507,6 +1508,20 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let folded = from < count(&self.base.checkpoint.frontier, &self.log);
         // what counts there already is not made again
         let first = if folded { from } else { along.from };
+        // of a count whose batches are gone, what shows is the last of a later
+        // self's. That one went on from the copy this folder was put back from:
+        // by the device's clock, what was counted here until then is in it, and
+        // what was counted since is not
+        let gone = !folded && count(&now.base.checkpoint.frontier, &self.log) > first;
+        let until = |key: &Key| {
+            let cells = now.cells();
+            let shown = cells.get(key).filter(|_| gone)?.last().filter(|v| v.at.log == self.log && v.at.n >= first)?.time;
+            Some((shown, self.held.range((self.log, first)..=(self.log, u64::MAX)).rev().find_map(|((_, n), v)| {
+                let h = v.iter().find(|h| h.own)?;
+                let ops = self.ops(&self.log, *n, h);
+                ops.iter().rev().find(|o| o.time <= shown && o.kind == key.kind && o.table == *key.table && o.record == key.record && o.field == *key.field && o.member == key.member)?.value.clone()?.try_into().ok().map(u64::from_le_bytes)
+            })))
+        };
         let floor = &now.base.checkpoint.floor;
         let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
         let now = now.cells();
@@ -1554,6 +1569,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 }
             });
         }
+        let mut untils: BTreeMap<Key, Option<(u64, u64)>> = BTreeMap::new();
         for (n, h) in own() {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
@@ -1565,7 +1581,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 // another part of the counter is written whole each time
                 if op.kind == Kind::Counter && op.member == self.log {
                     let total = op.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
-                    let counted = if folded { counts(&key) } else { self.own_total(&op, first) };
+                    let until = *untils.entry(key.clone()).or_insert_with(|| until(&key).map(|(shown, last)| (shown, last.unwrap_or_else(|| self.own_total(&op, first)))));
+                    if until.is_some_and(|(shown, _)| op.time <= shown) {
+                        continue;
+                    }
+                    let counted = match until {
+                        Some((_, counted)) => counted,
+                        None if folded => counts(&key),
+                        None => self.own_total(&op, first),
+                    };
                     op.value = Some(total.saturating_sub(counted).to_le_bytes().to_vec());
                 }
                 let record = now.record(&op.table, &op.record);
