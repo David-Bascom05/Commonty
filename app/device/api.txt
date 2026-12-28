@@ -29,6 +29,7 @@ crate: pub mod plans
 crate: pub mod played
 crate: pub mod privnet
 crate: pub mod reads
+crate: pub mod recovery_test
 crate: pub mod saves
 crate: pub mod send
 crate: pub mod shared
@@ -711,6 +712,12 @@ crate::reads: pub fn deferrable(name: &str) -> bool
 crate::reads: pub fn screens_of(name: &str) -> impl Iterator<Item = &'static str> + use<>
 crate::reads: pub fn services_of(name: &str) -> Vec<&'static str>
 crate::reads: pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String>
+crate::recovery_test: impl Device
+crate::recovery_test: impl Device :: pub fn test_recovery(&self, key: &str) -> Result<(), String>
+crate::recovery_test: impl Drop for Done
+crate::recovery_test: impl OfSitting for Tests
+crate::recovery_test: impl PieceStore for Until
+crate::recovery_test: impl Until
 crate::saves: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stamp
 crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved
 crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: Changed

@@ -12,6 +12,9 @@ mod commands;
 mod copying;
 mod page_export;
 mod doortest;
+// the test device and its boxes are Unix's alone
+#[cfg(all(test, unix))]
+mod e2e_every_device_lost;
 mod explain;
 mod frametest;
 mod headless;

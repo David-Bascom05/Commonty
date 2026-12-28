@@ -121,8 +121,10 @@ class Workflows(unittest.TestCase):
         writers = {(p.name, name) for p in WORKFLOWS.glob("*.yml") if p.name != "release.yml"
                    for name, job in jobs(p.read_text()).items() if re.search(r": write\b", job)}
         # each on main alone, or checking nothing out
-        self.assertEqual(writers, {("again.yml", "again"), ("app.yml", "caches"), ("queue-label.yml", "start"), ("queue.yml", "queue")})
+        self.assertEqual(writers, {("again.yml", "again"), ("app.yml", "caches"), ("queue-label.yml", "start"), ("queue.yml", "queue"),
+                                   ("restore-test.yml", "alert")})
         self.assertNotIn("checkout", (WORKFLOWS / "again.yml").read_text())
+        self.assertNotIn("checkout", jobs((WORKFLOWS / "restore-test.yml").read_text())["alert"])
         self.assertNotIn("GH_TOKEN", (GITHUB / "actions/vm-test/action.yml").read_text())
 
     # nothing signs or stores what passed: no queue run reads anything a run

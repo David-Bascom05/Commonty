@@ -8,6 +8,7 @@ pub mod ai;
 pub mod allowance;
 pub mod arbiter;
 pub mod backoff;
+pub mod bare;
 pub mod book_asks;
 pub mod closed;
 pub mod compute_now;

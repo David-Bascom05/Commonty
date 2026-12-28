@@ -33,6 +33,7 @@ pub mod plans;
 pub mod played;
 pub mod privnet;
 pub mod reads;
+pub mod recovery_test;
 pub mod saves;
 pub mod send;
 pub mod shared;
