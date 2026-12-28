@@ -33,7 +33,7 @@ const APP = `(() => {
     admin: (a) => ({ members: [{ name: "ann", key: "1", owner: true, me: true }, { name: "bo", key: "2" }], invites: [{ key: "1", email: "bo@example.com", sent: now }] })[a.do],
     monty: (a) => (a.do === "face" ? { tucked: true } : { on: true, notes: [{ id: 1, text: "Short answers" }] }),
     network: () => ({ system: false, systemOffered: true, forwards: [{ local: 41001, name: "db.blog.internal", port: 5432, state: "up" }], networks: [{ label: "ann", kind: "member", me: "laptop.ann", v6: "fd7a::1", v4: "100.64.0.2", joined: "app", nodes: [{ name: "laptop", hosted: false }] }] }),
-    buckets: () => ({ keys: [{ id: "K", name: "Backups", bucket: "my-backups", ends: 1.9e9, last_used: null, actions: ["get"] }] }),
+    buckets: () => ({ address: "http://127.0.0.1:41731", buckets: ["my-backups", "website"], public: {}, waiting: [], not_sent: null }),
     mail: (a) => (a.do === "aliases" ? [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }] : null),
     movies: (a) => (a.do === "downloads" ? { videos: [], bytes: 0 } : { downloads: { videos: {} }, subtitles: {} }),
     music: (a) => (a.do === "prefs" ? { songs: 1204, trash: 0 } : { supported: true, on: false }),
@@ -43,7 +43,8 @@ const APP = `(() => {
       notifySettings: { kinds: ["assigned", "mentioned", "comments", "status"].map((kind) => ({ kind, reach: "inbox" })), muted: [], off: [], teams: [{ id: "t", name: "Eng", projects: [] }] } })[a.do] ?? {},
     passwords: () => ({ on: true, open: true, setUp: true, supported: true, running: true, minutes: 60, icons: true, fingerprintAvailable: true, address: "https://127.0.0.1:1", waiting: [["1", "Desktop"]], signedIn: [["1", "Desktop", "Laptop"]], stores: [{ name: "Firefox", trust: { state: "trusted" } }] }),
     git: (a) => ({ repo: { name: "blog", public: false, defaultBranch: "main", description: "" }, repos: [], secrets: [{ name: "TOKEN", branches: [], workflows: [] }], onFailure: { onFailure: "default" }, rulesets: { sets: [{ name: "Main", tags: false, include: ["main"], enforcement: "active" }] } })[a.do] ?? {},
-    git_keys: () => ({ address: "https://git.internal", keys: [{ id: "k", name: "laptop", repos: ["blog"], actions: ["push"], lastUsed: now, ends: now }] }),
+    api_keys: () => ({ buckets: ["my-backups", "website"], repos: ["blog"], made: null, keys: [{ id: "K", name: "Backups", made: now, ends: 1.9e9, lastUsed: null, repos: null, buckets: { names: ["my-backups"], reach: 1, under: ["*"], asks: true, actions: ["bucket.read", "bucket.add", "bucket.overwrite", "bucket.delete"] } },
+      { id: "L", name: "Build server", made: now, ends: 1.9e9, lastUsed: now, buckets: { names: ["website"], reach: 1, under: ["*"], asks: false, actions: ["bucket.read", "bucket.add"] }, repos: { names: ["blog"], reach: 1, under: ["*"], asks: false, actions: ["repo.fetch", "repo.push"] } }] }),
     photos: (a) => ({ session: { token: "t" }, backupView: { folders: [{ name: "Pictures", at: 0 }], running: false, last: now, lastSent: 3, failed: [], done: 0, total: 0 } })[a.do] ?? { ok: true },
     computers: (a) => ({ list: { computers: [{ id: "c1", name: "dev", cores: 4, memory: 8, disk: 64, image: "nixos", box: "home2", ours: false, stage: "ready", state: "running", net: "x" }, { id: "c2", name: "build", cores: 2, memory: 4, disk: 32, image: "nixos", box: "home", ours: true, stage: "ready", state: "stopped", net: "x" }], images: [], nows: {}, room: null },
       access: { key: "SHA256:abc", opened: {} }, allowance: { takes: [{ kind: "computer", id: "c1", name: "dev", cores: 4, memory: 8 }], free: { cores: 2, memory: 4 } } })[a.do] ?? null,
@@ -56,7 +57,7 @@ const APP = `(() => {
 
 const settings = (tab, more = {}) => ({ name: `Settings, ${tab}`, screen: "settings", params: { tab, ...more }, room: ".settings > .page", ready: ".settings .page > :nth-child(2)" });
 const PAGES = [
-  ...["account", "apps", "admin", "storage", "hardware", "monty", "device", "network", "programs", "orgs", "developer"].map((t) => settings(t)),
+  ...["account", "apps", "admin", "storage", "hardware", "monty", "device", "network", "keys", "orgs", "developer"].map((t) => settings(t)),
   { ...settings("orgs", { org: "o" }), name: "Settings, an organisation", ready: ".org-tab > section" },
   { name: "Projects, for me", screen: "projects", params: { place: { kind: "settings" } }, room: ".pj-notify-cols", ready: ".pj-notify-cols" },
   { name: "Projects, a team", screen: "projects", params: { place: { kind: "settings", team: "t" } }, room: ".pj-settings", ready: ".pj-settings .pj-wip" },
