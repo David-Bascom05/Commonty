@@ -118,6 +118,9 @@ pub struct Engine {
     /// Commonty's own domains, which are nobody's (the same)
     #[serde(skip)]
     pub own_domains: Vec<String>,
+    /// The one its pages and boxes are under (the same)
+    #[serde(skip)]
+    pub box_domain: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -194,6 +197,7 @@ impl Engine {
             domains: Default::default(),
             sites_under: None,
             own_domains: Vec::new(),
+            box_domain: None,
             fleet: crate::fleet::Registry::default(),
             accounts_count: 0,
             accounts_head: [0; 32],

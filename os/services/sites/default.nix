@@ -51,6 +51,12 @@ in
       defaultText = lib.literalExpression "config.commonty.fleet.sites.ownerOnly";
       description = "Only the fleet's owner has sites, on the owner's own boxes. Then, and only then, the domain may be Commonty's own.";
     };
+    boxes = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = if (fleet.sites or null) != null then fleet.sites.boxes or [ ] else [ ];
+      defaultText = lib.literalExpression "config.commonty.fleet.sites.boxes";
+      description = "With ownerOnly, the only boxes a visitor is sent to, by storage key.";
+    };
     port = lib.mkOption {
       type = lib.types.port;
       default = 7497;

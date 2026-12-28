@@ -317,6 +317,7 @@ crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, Part
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct FleetService :: pub name: String
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct FleetService :: pub want: usize
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites
+crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub boxes: BTreeSet<String>
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub domain: String
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub doors: PathBuf
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub front: Option<String>
@@ -349,6 +350,8 @@ crate::copies: impl Decline :: pub fn from_json(v: &Value) -> Option<Decline>
 crate::copies: impl Decline :: pub fn signed(key: &SigningKey, service: [u8; 32], at: u64) -> Decline
 crate::copies: impl Decline :: pub fn to_json(&self) -> Value
 crate::copies: impl Default for CopiesConfig
+crate::copies: impl MemberSites
+crate::copies: impl MemberSites :: pub fn may_hold(&self, k: &Key) -> bool
 crate::copies: impl Payment for crate::allowance::Allowance
 crate::copies: impl Placement
 crate::copies: impl Placement :: pub fn ask(&self) -> Ask

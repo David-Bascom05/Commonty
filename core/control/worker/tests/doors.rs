@@ -271,3 +271,21 @@ fn under_commontys_own_domain_only_the_owners_boxes_have_the_key() {
     assert_eq!((w.open(), w.made), ([key(1), key(2)].into(), 2));
     assert!(w.tunnels.values().all(|on| !on.contains(&key(3))));
 }
+
+// `ownerOnly` lost from the file while the domain is still Commonty's
+#[test]
+fn a_domain_the_check_refuses_gives_nobody_a_key() {
+    let (mut e, mut w, mut now) = fleet(3);
+    e.pinned.insert(key(1));
+    e.box_domain = Some("commonty.org".into());
+    let mut s = Sites { domain: "commonty.org".into(), zone: "z".into(), owner_only: true, ..Default::default() };
+    e.sites_under = Some(s.clone());
+    w.run(&mut e, &mut now, 10, true, |_, _| {});
+    assert_eq!(w.open(), [key(1)].into());
+    s.owner_only = false;
+    assert!(s.check(Some("commonty.org")).is_err());
+    e.sites_under = Some(s);
+    // as sites_door asks: whether there are sites, and wanted
+    assert!(wanted(&e, now).is_empty(), "a box is given the key");
+    assert!((1..=3).all(|i| !trusted(&e, &key(i))));
+}

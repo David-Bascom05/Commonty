@@ -135,6 +135,11 @@
               default = [ ];
               description = "With ownerOnly, the owner's boxes besides the pinned ones that visitors may come in by, by key.";
             };
+            boxes = lib.mkOption {
+              type = lib.types.listOf (lib.types.strMatching "[0-9a-f]{64}");
+              default = [ ];
+              description = "With ownerOnly, the owner's boxes that hold sites, by storage key: the app puts sites on no other, and no front door sends a visitor to any other.";
+            };
             own = lib.mkOption {
               type = lib.types.nullOr (lib.types.attrsOf lib.types.int);
               default = null;

@@ -3,8 +3,10 @@
 # namespaces: a box, a home beside it and the internet. Needs root, nft, ip,
 # python3 and setpriv, and no VM.
 #   tests/lib/egress.sh <rules> <uid> sites    the sites program (os/services/sites)
+#   tests/lib/egress.sh <rules> <uid> tunnel   the sites' tunnel (os/services/control)
 #   tests/lib/egress.sh <rules> <uid> ci       a CI job's connections (os/services/ci)
-# where <rules> is what the check sites-config, or ci-egress-rules, builds.
+# where <rules> is what the check sites-config (its files sites and tunnel), or
+# ci-egress-rules, builds.
 set -euo pipefail
 rules=$(realpath "$1") uid=$2 whose=$3
 here=$(mktemp -d)
@@ -33,7 +35,7 @@ for _ in $(seq 50); do grep -q ready "$here/w" && break; sleep 0.1; done
 ip -n $box addr add 81.2.0.5/24 dev wan; ip -n $box addr add 192.168.1.5/24 dev wan
 ip -n $out addr add 81.2.0.9/24 dev far; ip -n $out addr add 192.168.1.7/24 dev far
 # the cloud's metadata address, the fleet's own network, another private one
-for a in 169.254.169.254 100.64.0.7 10.10.0.7; do ip -n $out addr add $a/32 dev far; done
+for a in 169.254.169.254 100.64.0.7 10.10.0.7 1.1.1.1 198.41.192.7; do ip -n $out addr add $a/32 dev far; done
 six=
 if [ -e /proc/sys/net/ipv6 ]; then
   six=2a02:1234::7
@@ -72,8 +74,8 @@ if kind == "udp": s.send(b"?")
 sys.exit(s.recv(3) != b"yes")
 P
 chmod 755 "$here"; chmod 644 "$here"/*
-ip netns exec $out python3 "$here/listen.py" 81.2.0.9,443 81.2.0.9,80 81.2.0.9,25 81.2.0.9,53 192.168.1.7,443 192.168.1.7,80 192.168.1.7,53 169.254.169.254,80 100.64.0.7,80 10.10.0.7,80 ${six:+$six,443} > "$here/a" &
-ip netns exec $box python3 "$here/listen.py" 127.0.0.1,443 127.0.0.1,7495 127.0.0.1,53 81.2.0.5,443 > "$here/b" &
+ip netns exec $out python3 "$here/listen.py" 81.2.0.9,443 81.2.0.9,80 81.2.0.9,25 81.2.0.9,53 192.168.1.7,443 192.168.1.7,80 192.168.1.7,53 169.254.169.254,80 100.64.0.7,80 10.10.0.7,80 1.1.1.1,53 1.1.1.1,443 198.41.192.7,7844 198.41.192.7,443 81.2.0.9,7844 ${six:+$six,443} > "$here/a" &
+ip netns exec $box python3 "$here/listen.py" 127.0.0.1,443 127.0.0.1,7495 127.0.0.1,7498 127.0.0.1,7844 127.0.0.1,53 81.2.0.5,443 > "$here/b" &
 # the program itself, by its account
 ip netns exec $box setpriv --reuid="$uid" --regid="$uid" --clear-groups python3 "$here/listen.py" 127.0.0.1,7497 > "$here/c" &
 for f in a b c; do for _ in $(seq 50); do grep -q ready "$here/$f" && break; sleep 0.1; done; grep -q ready "$here/$f"; done
@@ -91,7 +93,7 @@ home() {
   refused tcp 127.0.0.1 443; refused tcp 127.0.0.1 7495; refused udp 127.0.0.1 53; refused tcp 81.2.0.5 443
   if [ -n "$six" ]; then refused tcp $six 443; else echo "not tried: IPv6, which this kernel has not"; fi
 }
-reaches tcp 81.2.0.9 443
+[ $whose = tunnel ] || reaches tcp 81.2.0.9 443
 home
 case $whose in
   sites)
@@ -99,7 +101,14 @@ case $whose in
     if root tcp 127.0.0.1 7497; then echo "answers the front door"; else echo "DOES NOT ANSWER THE FRONT DOOR"; bad=1; fi
     refused tcp 127.0.0.1 7497
     refused tcp 81.2.0.9 80; refused tcp 81.2.0.9 25; refused udp 81.2.0.9 443; refused udp 81.2.0.9 53 ;;
+  tunnel)
+    # visitors go to the way in for sites; names and servers are Cloudflare's
+    reaches tcp 127.0.0.1 7498; reaches udp 1.1.1.1 53; reaches tcp 1.1.1.1 53
+    reaches tcp 198.41.192.7 7844; reaches udp 198.41.192.7 7844
+    refused tcp 127.0.0.1 7844; refused tcp 127.0.0.1 7497
+    refused tcp 81.2.0.9 443; refused tcp 81.2.0.9 80; refused tcp 81.2.0.9 25; refused udp 81.2.0.9 53
+    refused tcp 81.2.0.9 7844; refused tcp 198.41.192.7 443; refused tcp 1.1.1.1 443 ;;
   ci) reaches tcp 81.2.0.9 80; reaches udp 81.2.0.9 53 ;;
-  *) echo "whose: sites or ci"; exit 2 ;;
+  *) echo "whose: sites, tunnel or ci"; exit 2 ;;
 esac
 exit $bad

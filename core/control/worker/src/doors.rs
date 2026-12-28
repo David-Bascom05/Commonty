@@ -44,6 +44,10 @@ pub struct Sites {
     /// it a box can answer for any name under the domain that has no record
     #[serde(default, alias = "ownerOnly", skip_serializing_if = "std::ops::Not::not")]
     pub owner_only: bool,
+    /// the storage keys of the owner's boxes that hold sites: the app's and
+    /// the front doors' to read, nothing here goes by them
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub boxes: BTreeSet<String>,
     /// the owner's own boxes that are not pinned, by key; for `owner_only`
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub doors: BTreeSet<String>,
@@ -210,9 +214,13 @@ impl Doors {
     }
 }
 
-/// Whether a box may be given the sites' key at all
+/// Whether a box may be given the sites' key at all. None may while the
+/// domain is refused: `owner_only` lost from the file must not hand every
+/// member's box the key of the names under Commonty's own
 fn may(engine: &Engine, key: &str) -> bool {
-    engine.sites_under.as_ref().is_none_or(|s| !s.owner_only || engine.pinned.contains(key) || s.doors.contains(key))
+    engine.sites_under.as_ref().is_none_or(|s| {
+        s.check(engine.box_domain.as_deref()).is_ok() && (!s.owner_only || engine.pinned.contains(key) || s.doors.contains(key))
+    })
 }
 
 /// The boxes that are doors now, at most as many as a tunnel takes. Each

@@ -1,5 +1,5 @@
 //! commonty-test-site <folder> <address> [plain]: the folder as the site
-//! `site--test` under `test`, packed, signed and served by the same code as a
+//! `page--test` under `test`, packed, signed and served by the same code as a
 //! member's. `plain` leaves out the files compressed ahead, to compare.
 use commonty_sites::bundle::{Bundle, Writer};
 use commonty_sites::pack::Pack;
@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const SITE: &str = "site--test";
+const SITE: &str = "page--test";
 
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).unwrap() {
@@ -48,4 +48,9 @@ async fn main() {
     std::fs::remove_file(&bundle).unwrap();
     let listener = tokio::net::TcpListener::bind(address).await.unwrap();
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+}
+
+#[test]
+fn its_site_has_a_name_a_site_may_have() {
+    assert!(commonty_sites::record::site_ok(SITE));
 }

@@ -99,6 +99,7 @@ impl Deployment {
         engine.compute_policy = self.compute.clone();
         engine.sites_under = self.sites_under.clone();
         engine.own_domains = self.box_domain.iter().chain(self.sites.keys()).cloned().collect();
+        engine.box_domain = self.box_domain.clone();
         engine.tombstone();
         // a pin that does not read is passed over: one bad entry in a deploy
         // never stops the controller answering for every other box

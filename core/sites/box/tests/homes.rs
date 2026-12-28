@@ -104,6 +104,12 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
 /// The same with sites under `domain`, `owner_only` or not, and public Git
 /// answering at `git` for every name that is no site's.
 async fn homes_at(dir: &Path, n: u8, hers: u8, domain: &str, owner_only: bool, git: Option<String>) -> Vec<Home> {
+    homes_listed(dir, n, hers, hers, domain, owner_only, git).await
+}
+
+/// The same where the fleet's file lists the first `listed` as the owner's: a
+/// box of `hers` past those only says it is.
+async fn homes_listed(dir: &Path, n: u8, hers: u8, listed: u8, domain: &str, owner_only: bool, git: Option<String>) -> Vec<Home> {
     let (net, roster) = (Hub::new(), Roster::new());
     for b in 1..=n {
         roster.set(NodeKey(public(b)), Peer { kind: Kind::Box, name: format!("b{b}"), owner: String::new() });
@@ -119,7 +125,7 @@ async fn homes_at(dir: &Path, n: u8, hers: u8, domain: &str, owner_only: bool, g
         let app = router(shown.sites.clone(), shown.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let program = tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         let doors = at.join("doors.json");
-        let member_sites = Some(MemberSites { owner_only, domain: domain.into(), local: local.clone(), doors: doors.clone(), front: None });
+        let member_sites = Some(MemberSites { owner_only, domain: domain.into(), local: local.clone(), doors: doors.clone(), front: None, boxes: (1..=listed).map(|b| hex::encode(public(b))).collect() });
         let mut cfg = CopiesConfig { room: Some((4000, 8 << 30)), member_sites, ..CopiesConfig::default() };
         if let Some(at) = &git {
             cfg.fleet = vec![FleetService { name: "git".into(), want: 1, cpu_millis: 1, memory: 1, local: Some(at.clone()) }];
@@ -665,6 +671,29 @@ async fn under_commontys_own_domain_its_other_names_stay_as_they_are() {
         assert!(page.ends_with("hello"), "{page}");
         assert!(h.asked_by_tunnel("blog--ann.commonty.org").await.ends_with("hello"));
         assert!(h.get("none--ann.commonty.org", "/").await.starts_with("HTTP/1.1 404"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_visitor_is_sent_to_a_box_that_only_says_it_is_the_owners() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes_listed(dir.path(), 3, 3, 2, "commonty.org", true, None).await;
+    // the third takes the site, though it is a member's, and shows its own page
+    place(&[&all[2]], &all, SITE, 1, true);
+    show(&[&all[2]], 1, &make(dir.path(), ANN, SITE, "not hers"));
+    all.iter().for_each(Home::look);
+    for h in &all[..2] {
+        for page in [h.get("blog--ann.commonty.org", "/").await, h.asked_by_tunnel("blog--ann.commonty.org").await] {
+            assert!(page.starts_with("HTTP/1.1 503"), "{page}");
+        }
+    }
+    // placed at one of hers, each of hers has it for the visitor
+    place(&[&all[1]], &all, SITE, 2, true);
+    show(&[&all[1]], 1, &make(dir.path(), ANN, SITE, "hers"));
+    all.iter().for_each(Home::look);
+    for h in &all[..2] {
+        let page = h.asked_by_tunnel("blog--ann.commonty.org").await;
+        assert!(page.ends_with("hers") && !page.ends_with("not hers"), "{page}");
     }
 }
 
