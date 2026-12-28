@@ -90,7 +90,11 @@ WALK_FILES = {
 # the app's tests of itself, which run beside the walk on its first machine
 # (shards): that one starts, no section walks. Its list of what it offers
 # other crates (api.txt) is in no app
-WALK_FILES |= {f"app/tauri/src/{f}.rs": ["shell"] for f in ("agenttest", "doortest", "frametest", "smoke")} | {"app/tauri/api.txt": ["shell"]}
+WALK_FILES |= {f"app/tauri/src/{f}.rs": ["shell"] for f in ("agenttest", "doortest", "smoke")} | {
+    "app/tauri/api.txt": ["shell"],
+    # and Photos' walk moves the mouse with its hand
+    "app/tauri/src/frametest.rs": ["shell", "photos"],
+}
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
             "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
@@ -288,8 +292,10 @@ SECONDS = {"mail": 35, "photos": 228, "movies": 231, "files": 154, "git": 103, "
 # the tests beside the walk, on the first machine: the window that comes back
 # and the locked app (42), Developer settings (173), hostile mail (86)
 AGENT = 301
-# a section no longer than this gets no machine of its own
-SHORT = 60
+# sections no longer than this are walked beside those tests rather than on a
+# machine of their own. A second machine also needs the build in a job of its
+# own (app.yml, walk-build): with none started otherwise, it has to save more
+SHORT, ALONE = 60, 140
 # organisations' steps start from Settings (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}
 
@@ -306,10 +312,10 @@ def shards(sections, n=SHARDS):
         least[0] += sum(SECONDS[s] for s in group)
         least[1] += group
     # the agent, locked-app and mail-frame tests run on the first. When few
-    # sections walk, all went to other machines: then only one so short that a
-    # machine for it saves nothing is walked beside those tests
+    # sections walk, all went to other machines: the least of those comes back
+    # when a machine for it is not worth its start
     used = sorted((b for b in bins[1:] if b[1]), key=lambda b: b[0])
-    if used and not bins[0][1] and used[0][0] <= SHORT:
+    if used and not bins[0][1] and used[0][0] <= (SHORT if len(used) > 1 else ALONE):
         bins[0][1] = used.pop(0)[1]
     used = [bins[0][1] or ["shell"]] + [b[1] for b in bins if b in used] if sections else []
     return [{"shard": i + 1, "sections": ",".join(s), "agent": i == 0} for i, s in enumerate(used)]
