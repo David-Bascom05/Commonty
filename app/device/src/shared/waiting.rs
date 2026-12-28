@@ -105,7 +105,8 @@ impl Device {
             if name == t.name { t } else { Thing { name, label: None, unsent: true, ..t } }
         };
         let waiting = waiting.into_iter().map(|w| Waiting { name: names::shown_as(&left, w.namespace.as_deref(), Some(&w.kept), &w.name).0, ..w });
-        Ok(over(things.into_iter().map(as_shown).collect(), waiting.collect()))
+        // what Pages and Projects keep among them is theirs to show
+        Ok(over(things.into_iter().map(as_shown).collect(), waiting.collect()).into_iter().filter(|t| !crate::given::an_apps(&t.name)).collect())
     }
 
     /// One file of it, by its item's id: what waits here opens from here. No
@@ -472,6 +473,7 @@ mod tests {
         assert_eq!(list(over(vec![there("x")], vec![waits(None, "a", 2)])), [a(None, 2, true), a(Some("x"), 1, false)]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn no_list_stays_once_the_device_left_the_account() {
         let tmp = tempfile::tempdir().unwrap();

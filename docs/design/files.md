@@ -268,6 +268,11 @@ goes with the space's next round, also after a restart.
 - The question also says who can change what is given and who can only open
   it. In the space, Details lists the same under Who has it. Someone who was
   given a file without being in the space is told of nobody else.
+- Pages and Projects keep a space's pages and issues in the same service, under
+  `.commonty/pages/` and `.commonty/projects/`. Files does not list them (nor
+  `.commonty/computers/`, a computer's backups, were they in a space), say
+  who has them, take them back or put anything there (given.rs, `an_apps`;
+  `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back`).
 - Take back is not offered until spaces have a Trash: nothing is deleted there
   for good. The page shows it once the device says `takesBack` in the space's
   list; no device does. What stands here is how it is made.
