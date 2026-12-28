@@ -151,3 +151,13 @@ fn a_version_never_seen_is_not_deleted_when_a_change_there_is_dropped() {
     run_passes(7000132595, true);
     run_passes(7000138539, true);
 }
+
+#[test]
+fn a_file_storage_puts_where_its_move_goes_has_arrived() {
+    run_passes(9300030586, true);
+}
+
+#[test]
+fn new_bytes_on_a_version_replaced_since_are_a_file_of_their_own() {
+    run_passes(9300048314, true);
+}

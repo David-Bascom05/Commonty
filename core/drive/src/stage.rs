@@ -908,7 +908,20 @@ impl Stage {
                 e.over = None;
             }
         }
-        self.overlay.stored(n, at, version);
+        self.overlay.stored(n, at.clone(), version);
+        for s in self.overlay.carry.get(&n).cloned().unwrap_or_default() {
+            let Some(Local::File { stage, base, moved: true, .. }) = self.overlay.get(&s).map(|e| e.local.clone()) else { continue };
+            if s == at && base == version {
+                // storage put it where they did: there, and not on its way
+                if let Some(e) = self.overlay.get_mut(&s) {
+                    e.over = version;
+                }
+                self.overlay.set(&s, |l| *l = Local::File { stage, file: Some(n), base, moved: false });
+            } else if stage.is_some() && base != version {
+                // new bytes on a version replaced since: a file of their own
+                self.overlay.set(&s, |l| *l = Local::File { stage, file: None, base: None, moved: false });
+            }
+        }
     }
 
     // deleted by another device, or another file where it was: what only
