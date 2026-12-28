@@ -545,6 +545,14 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
     device.computers(&action)
 })}
 
+/// Commonty AI (docs/design/ai.md): chats, answers streamed as events,
+/// its settings. No key ever comes back to the window
+#[tauri::command(async)]
+pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    // words typed are saved even as it locks (`draft`): what was done stays done
+    device.in_one_sitting(|| commonty_app_ai::handle(&device, &action))
+}
+
 /// Developer settings (docs/design/agent.md): on or off, the programs that
 /// used Commonty, the question showing and its answer, Stop. Turning it on
 /// asks the PIN again, which arrives in memory that is wiped
@@ -1107,6 +1115,12 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     if action["do"].as_str() == Some("openSite") {
         return open_site(&app, &action);
     }
+    // a secret copied, gone from the clipboard after a while; on a phone the page copies
+    #[cfg(desktop)]
+    if action["do"].as_str() == Some("copy") {
+        let text = zeroize::Zeroizing::new(action["text"].as_str().ok_or("copy what")?.to_string());
+        return crate::copying::copy(&app, text, crate::copying::STAYS).map(|()| serde_json::json!({ "copied": true }));
+    }
     // an export or an attachment goes where the person says, not to the window
     if let Some(name) = crate::save::of_passwords(&action) {
         return crate::save::save(&app, name, |f| crate::save::all(f, &crate::save::bytes_of(&device.passwords(&action)?)?));
@@ -1257,6 +1271,14 @@ mod sitting_tests {
 // a phone's picker gives a file's bytes, all in memory
 #[cfg(target_os = "android")]
 const PHONE_MOST: usize = 500 << 20;
+
+/// "Keep on this device", for every app (docs/design/storage.md, Kept on this
+/// device): what is kept, one thing more, and one let go of
+#[tauri::command(async)]
+pub fn here(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    if action["do"] != "list" { device.activity(); }
+    device.here(&action)
+}) }
 
 /// Files' screen (docs/design/files.md): its lists, and a change to the
 /// person's own files. A change that waited for a sync past a lock is refused

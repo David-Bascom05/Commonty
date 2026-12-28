@@ -152,6 +152,14 @@ fn of<'a>(all: &'a [Entry], name: &'a str) -> impl Iterator<Item = &'a Entry> {
     all[all.partition_point(|e| e.shown.as_str() < name)..].iter().take_while(move |e| if is_folder(name) { e.shown.starts_with(name) } else { e.shown == name })
 }
 
+/// The stored names of the person's file `name`, or of all in the folder; None
+/// when there is none of that name
+pub fn stored(d: &Device, name: &str) -> Result<Option<Vec<String>>, String> {
+    let all = entries(&*d.read_copy()?);
+    let mut found = of(&all, name).peekable();
+    Ok(found.peek().is_some().then(|| found.filter(|e| !is_folder(&e.shown)).map(|e| e.stored.clone()).collect()))
+}
+
 fn none(name: &str) -> String {
     format!("{}: no such file", name.trim_end_matches('/'))
 }
@@ -260,7 +268,7 @@ fn gone(c: &Client) -> Vec<(String, commonty_storage::client::Listed)> {
 
 fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) -> Result<Value, String> {
     let mut taken = taken(&entries(c));
-    let (mut back, mut got) = (Vec::new(), Vec::new());
+    let (mut back, mut beside, mut got) = (Vec::new(), Vec::new(), Vec::new());
     for g in items {
         let id = version_of(&g.version).ok_or("which file?")?;
         // only what the person deleted: never an app's file, nor another's name
@@ -276,10 +284,9 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
         if to == shown || arranges {
             back.push((if to == shown { stored } else { names::place(&to) }, id));
         } else {
-            // its old name is taken: a new file of the same bytes
-            let bytes = was.clone();
-            let bytes = c.read_version(&bytes).map_err(|e| e.to_string())?;
-            c.put_on(&to, &bytes, None).map_err(|e| e.to_string())?;
+            // its old name is taken: a new file of the same bytes, which are
+            // not read: they may be on a box alone
+            beside.push((to.clone(), id));
         }
         taken.insert(to.clone());
         got.push(to);
@@ -290,7 +297,7 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
             make(c, &format!("{bare}/"))?;
         }
     }
-    c.restore_all(&back).map_err(|e| e.to_string())?;
+    c.restore_beside(&back, &beside).map_err(|e| e.to_string())?;
     Ok(json!({ "names": got }))
 }
 
@@ -316,6 +323,14 @@ impl Device {
             };
         }
         let change = |f: &dyn Fn(&mut Client) -> Result<Value, String>| self.by("files").with_client_mut(f);
+        // what is kept on this device stays so under its new name
+        let carried = |from: &mut dyn Iterator<Item = &String>, done: Result<Value, String>| {
+            if let Ok(done) = &done {
+                let to = done["names"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                self.here_moved("files", &from.cloned().zip(to.map(str::to_string)).collect::<Vec<_>>());
+            }
+            done
+        };
         match action {
             Action::List {} => {
                 let c = self.read_copy()?;
@@ -330,19 +345,19 @@ impl Device {
             }
             Action::NewFolder { .. } | Action::Rename { .. } | Action::Move { .. } | Action::MoveBack { .. } if !self.arranges() => Err("not in this version".into()),
             Action::NewFolder { name } => change(&|c| new_folder(c, name)),
-            Action::Rename { name, to } => change(&|c| {
+            Action::Rename { name, to } => carried(&mut [name].into_iter(), change(&|c| {
                 let to = if is_folder(name) { format!("{}/", to.trim_end_matches('/')) } else { to.clone() };
                 relocate(c, &[(name.clone(), to)], false)
-            }),
-            Action::Move { names, to } => change(&|c| {
+            })),
+            Action::Move { names, to } => carried(&mut names.iter(), change(&|c| {
                 let to = if to.is_empty() || is_folder(to) { to.clone() } else { format!("{to}/") };
                 let mut done = relocate(c, &names.iter().map(|n| (n.clone(), format!("{to}{}", last(n)))).collect::<Vec<_>>(), true)?;
                 // what takes it back: Undo hands it to MoveBack as it is
                 let back: Vec<_> = done["names"].as_array().into_iter().flatten().zip(names).map(|(now, before)| json!([now, before])).collect();
                 done["undo"] = json!({ "do": "moveBack", "names": back });
                 Ok(done)
-            }),
-            Action::MoveBack { names } => change(&|c| relocate(c, names, true)),
+            })),
+            Action::MoveBack { names } => carried(&mut names.iter().map(|(from, _)| from), change(&|c| relocate(c, names, true))),
             Action::Delete { names } => change(&|c| delete(c, names, self.arranges())),
             Action::PutBack { items, folders } => change(&|c| put_back(c, items, folders, self.arranges())),
             _ => Err("no such action".into()),
@@ -446,6 +461,44 @@ mod tests {
         assert!(d.place(&c, "mail/a.txt").is_err() && d.place(&c, "photos/state").is_err());
         assert_eq!(d.place(&c, "photos/cat.jpg").unwrap(), "photos/cat.jpg");
         assert!(c.list().iter().all(|l| !l.path.starts_with('~')));
+    }
+
+    // put back with its name free or taken since the Trash was drawn, its bytes
+    // here or on a box that says nothing: at once, whole after a restart, and
+    // stored as a file saved there
+    #[test]
+    fn a_file_is_put_back_beside_a_box_that_says_nothing() {
+        use crate::testing::{again, let_go, until_whole, with_slow_box};
+        for (here, taken) in [(true, false), (true, true), (false, false), (false, true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, slow) = with_slow_box(tmp.path());
+            let was = [b'a'; 5000];
+            d.save_file("a.txt", &was).unwrap();
+            ask(&d, json!({ "do": "delete", "names": ["a.txt"] })).unwrap();
+            let gone = ask(&d, json!({ "do": "trash" })).unwrap();
+            if taken { d.save_file("a.txt", b"another").unwrap(); }
+            until_whole(&d);
+            if !here { assert!(let_go(tmp.path()) > 0); }
+            slow.hold();
+            let (tell, told) = std::sync::mpsc::channel();
+            let (at, back) = (d.clone(), json!({ "do": "putBack", "items": [{ "name": "a.txt", "version": gone[0]["version"] }] }));
+            std::thread::spawn(move || tell.send(ask(&at, back)));
+            let done = told.recv_timeout(std::time::Duration::from_millis(500));
+            slow.release();
+            let name = if taken { "a (2).txt" } else { "a.txt" };
+            assert_eq!(done.expect("it waits for the box"), Ok(json!({ "names": [name] })), "its bytes here {here}, its name taken {taken}");
+            assert_eq!(d.with_client(|c| Ok(new_form(c))).unwrap(), [""; 0]);
+            until_whole(&d);
+            drop(d);
+            let d = again(tmp.path());
+            d.unlock(PIN).unwrap();
+            d.with_client_mut(|c| {
+                c.attach(crate::testing::PLACE, "r", "h", "box", slow.clone());
+                assert_eq!(c.get(name).unwrap(), was);
+                if taken { assert_eq!(c.get("a.txt").unwrap(), b"another"); }
+                Ok(())
+            }).unwrap();
+        }
     }
 
     // what of the stored versions earlier versions of the app never wrote: a

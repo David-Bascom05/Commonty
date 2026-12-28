@@ -20,6 +20,7 @@ pub mod emoji;
 pub mod feed;
 pub mod files;
 pub mod guest_words;
+pub mod here;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
@@ -55,6 +56,8 @@ extern crate self as commonty_app_device;
 mod example_app;
 #[cfg(all(test, unix))]
 mod e2e_no_answer;
+#[cfg(all(test, unix))]
+mod e2e_no_wait;
 #[cfg(all(test, unix))]
 mod careless;
 #[cfg(test)]

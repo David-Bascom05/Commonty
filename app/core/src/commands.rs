@@ -46,6 +46,7 @@ pub const COMMANDS: &[&str] = &[
     "guests",
     "network",
     "computers",
+    "ai",
     "crash",
     "buckets",
     "git_keys",
@@ -55,6 +56,7 @@ pub const COMMANDS: &[&str] = &[
     "explain",
     "emoji",
     "files",
+    "here",
 ];
 
 /// The commands a locked window may call: unlocking, signing in or
@@ -805,6 +807,7 @@ mod tests {
         assert!(COMMANDS.iter().enumerate().all(|(i, c)| !COMMANDS[..i].contains(c)));
         assert!(COMMANDS.contains(&"monty"));
         assert!(COMMANDS.contains(&"opened_code"));
+        assert!(COMMANDS.contains(&"ai"));
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"passwords"));

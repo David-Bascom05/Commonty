@@ -43,6 +43,7 @@
     "allow-guests",
     "allow-network",
     "allow-computers",
+    "allow-ai",
     "allow-crash",
     "allow-buckets",
     "allow-git-keys",
@@ -50,6 +51,7 @@
     "allow-projects",
     "allow-passwords",
     "allow-explain",
-    "allow-files"
+    "allow-files",
+    "allow-here"
   ]
 }

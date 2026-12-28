@@ -12,6 +12,7 @@ import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.j
 import { kindOf, iconOf } from "./kinds.js";
 import { catalog } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
+import * as here from "../../here.js";
 import * as store from "./store.js";
 import { base, parent, join, within } from "./store.js";
 
@@ -179,9 +180,18 @@ export const files = {
       naming = { name, id: name, fresh: true };
       draw();
     };
+    // the person's own files, by the names the device knows them by
+    const keeps = (l) => l.map((t) => ({ app: "files", id: t.folder ? `${t.name}/` : t.name, title: base(t.name) }));
+    // kept itself, or in a folder that is
+    const keptBy = (t) => {
+      if (!mine || view === "trash" || t.app) return null;
+      const [{ id }] = keeps([t]);
+      return here.kept()?.things.find((k) => k.app === "files" && (k.id === id || (k.id.endsWith("/") && id.startsWith(k.id)))) ?? null;
+    };
+    const keepItem = (l) => (l.some((t) => { const k = keptBy(t); return t.fresh || t.twin || (k && k.id !== keeps([t])[0].id); }) ? null : here.item(keeps(l)));
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
-      ...(mine && !l.some((t) => t.app) ? ["-",
+      ...(mine && !l.some((t) => t.app) ? ["-", keepItem(l),
         ...(arranges() ? [l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
           { label: "Move", icon: "folder", onpick: move }, "-"] : []),
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
@@ -250,26 +260,27 @@ export const files = {
     const more = (t) => el("button", { type: "button", className: "fs-more", ariaLabel: `More for ${base(t.name)}`, ariaHasPopup: "menu", // one a row
       onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom }, t); } }, icon("more", 18));
     const nameOf = (t) => (naming?.id === idOf(t) ? nameField(t) : null);
+    const markOf = (t) => { const k = keptBy(t); return k ? here.mark(k) : null; };
     const row = (t) => {
       const where = ["recent", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name) }) : null;
       const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
       return el("div", attrs(t, "fs-row"),
         el("span", { className: "face" }, face(t, false)),
-        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: base(t.name), title: base(t.name) }), where, t.app && !folder ? el("span", { className: "of", text: appName(t.app) }) : null),
+        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: base(t.name), title: base(t.name) }), where, t.app && !folder ? el("span", { className: "of", text: appName(t.app) }) : null, markOf(t)),
         t.up ? said(t.up) : el("span", { className: "when", text: t.unsent ? "Not sent yet" : t.time ? when(t.time, false) : "" }),
         el("span", { className: "sz", text: t.folder ? "" : size(t.size) }), end);
     };
     const card = (t) => el("div", attrs(t, `fs-card${t.folder ? " dir" : ""}`),
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
-        nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
+        nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), markOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
       t.up ? said(t.up) : t.unsent ? el("span", { className: "when", text: "Not sent yet" }) : null);
 
     // a row is made once and kept while what it says is the same: a list read
     // again, or an upload's next step, makes only what is new
     const made = new Map(); // by id: { says, e }
     let now = new Map(); // by id: what is there
-    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.unsent, t.up && [t.up.id, t.up.state, t.up.why], naming?.id === idOf(t)]);
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.unsent, t.up && [t.up.id, t.up.state, t.up.why], naming?.id === idOf(t), ...[keptBy(t)].map((k) => k && here.whole(k))]);
     const kept = (make) => (old) => {
       const t = now.get(idOf(old)) ?? old, says = saysOf(t);
       let m = made.get(idOf(t));
@@ -569,6 +580,8 @@ export const files = {
 
     // a name being typed is not drawn over: what was read shows once it is done
     const unwatch = store.watch((sent) => { if (naming) return; if (sent === "list") behind = true; if (sent) drawSent(); else draw(); });
+    const unkept = here.watch(() => { if (!naming) draw(); });
+    here.read().catch(() => {}); // the marks alone wait for it
     // files dropped on the window go into the folder that is open
     const dropped = ({ detail }) => {
       page.classList.toggle("over", detail === true && !key);
@@ -584,7 +597,7 @@ export const files = {
       picked.clear(); for (const id of l) picked.add(id);
       if (from) from = now(from);
     });
-    this.leave = () => { unwatch(); unnamed(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
+    this.leave = () => { unwatch(); unkept(); unnamed(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
     this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });

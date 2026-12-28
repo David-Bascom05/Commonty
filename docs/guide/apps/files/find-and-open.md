@@ -25,6 +25,17 @@ Any other file shows its name and what kind it is. To use it, open it from [the 
 
 The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder. In a PDF these keys are its own: use the buttons in the top bar.
 
+## Keep files on this device
+
+What you keep opens without a connection.
+
+1. Right-click a file or folder, or press the three dots beside it.
+2. Pick **Keep on this device**.
+
+An arrow beside its name turns green once all of it is here. What is added to a kept folder comes by itself. To undo it, pick **Stop keeping on this device**: the file stays on your boxes. [Storage](../../your-boxes/storage.md) in Settings lists everything you keep.
+
+What you opened lately also stays for a while.
+
 ## See its details
 
 1. Click **Details**, the round i at the top right.
@@ -44,6 +55,7 @@ You can look through them, not change them.
 - **No files yet**: nothing has been added. [Add some](upload.md).
 - **Nothing found**: no name has those letters in that order. Try a shorter part of it.
 - **This could not be shown**: the line under it says why. Click **Try again**.
+- **Not on this device**: you are offline, and it was not kept here. It opens once you are online.
 - A file you added on another device is not there: check that the other device is online and unlocked. The list changes by itself when the file arrives.
 
 ## Related
