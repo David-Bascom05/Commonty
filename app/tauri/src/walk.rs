@@ -1467,6 +1467,7 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
 
 // One step: what to do in the page, the screenshot's name, and what must be
 // on the page after
+#[derive(Clone, Copy)]
 struct Step {
     name: &'static str,
     act: &'static str,
@@ -3826,8 +3827,16 @@ fn android() -> Vec<Step> {
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
     ];
     // from the invite to Home the screens and their steps are the computer's
-    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail"));
-    steps.extend(phone());
+    // but where a phone shows the guides its own way: the list or a guide, by presses
+    let own = [
+        s("DocsWidth", "", "=(() => { const w = (q) => document.querySelector(q).getBoundingClientRect().width; window.__note = `list ${Math.round(w('.doc-side'))} of ${innerWidth}, text ${Math.round(w('.doc-page'))}`; return Math.abs(w('.doc-side') - innerWidth) < 2 && w('.doc-page') === 0; })()"),
+        s("DocsFolders", "__w.click('.doc-list .leaf .name', 'Apps'); __w.click('.leaf[data-path=\"Apps/Files\"] .name'); __w.click('.doc-list .leaf .name', 'Start here')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Start here\"]').ariaExpanded === 'false'"),
+        // the keyboard's own Enter opens the guide found, in the list's place
+        s("DocsSearchKeys", "{ const i = document.querySelector('.doc-side input'); __w.type('.doc-side input', 'recovery key'); window.__first = document.querySelector('.doc-found').dataset.page; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }", "=document.querySelector('.doc-found.on')?.dataset.page === window.__first && document.querySelector('.docs-page.reading .doc-page h1')?.getBoundingClientRect().width > 0"),
+    ];
+    let theirs = desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail");
+    steps.extend(theirs.map(|st| own.iter().find(|o| o.name == st.name).copied().unwrap_or(st)));
+    steps.extend(phone().into_iter().map(|st| if st.name == "PhoneHome" { Step { still: "the guides before it end on Home", ..st } } else { st }));
     steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
     // the other direction, from that screen: the phone reads a new device's code
     steps.push(s("ScanCode", "__w.click('.flow c-button button', 'Scan its code')", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"));
