@@ -254,9 +254,6 @@ pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, tim
     if let Some(c) = snap.volumes.iter().flat_map(named).find(|c| !ids.contains(c)) {
         return no(format!("the backup's list does not name chunk {}", &crate::hex(&c)[..12]));
     }
-    for d in disks {
-        holds_all_of(&snap, &|b| store.name(b), d, opener)?;
-    }
     let ids: Vec<ChunkId> = ids.into_iter().collect();
     let res = store.verify_from_boxes(&ids)?;
     if res.len() != ids.len() {
@@ -269,6 +266,11 @@ pub fn check_storage(s: &BootSession, store: &dyn BackupStore, device: &str, tim
     let bad = res.iter().filter(|r| **r != ChunkCheck::Good).count();
     if bad > 0 || ids.is_empty() {
         return no(format!("The check failed: {bad} chunks did not match"));
+    }
+    // last: the read-back may take hours, and what was written meanwhile is in
+    // no backup
+    for d in disks {
+        holds_all_of(&snap, &|b| store.name(b), d, opener)?;
     }
     let results = results_hash(&ids, &res);
     let backup = format!("{device}/{time}");
@@ -301,12 +303,13 @@ pub fn check_local(
     if snapshot.volumes.iter().flat_map(named).any(|c| !ids.contains(&c)) {
         return no("not every chunk of the backup is on the disk that holds it");
     }
-    for d in disks {
-        holds_all_of(snapshot, name, d, opener)?;
-    }
     let bad = crate::check::check_local(disk, chunks, name)?;
     if !bad.is_empty() || chunks.is_empty() {
         return no(format!("The check failed: {} chunks did not match", bad.len()));
+    }
+    // last, as in `check_storage`
+    for d in disks {
+        holds_all_of(snapshot, name, d, opener)?;
     }
     let ids: Vec<ChunkId> = ids.into_iter().collect();
     let results = results_hash(&ids, &vec![ChunkCheck::Good; ids.len()]);
