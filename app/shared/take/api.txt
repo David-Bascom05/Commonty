@@ -21,21 +21,24 @@ crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress 
 crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress :: pub on: bool
 crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress :: pub total: usize
 crate::watched: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Watched
-crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New
-crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub modified: i64
-crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub name: String
-crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub path: PathBuf
-crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub sha256: String
-crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub size: u64
+crate::watched: impl From for Disk
 crate::watched: impl Watched
 crate::watched: impl Watched :: pub fn add(&mut self, folders: Vec<PathBuf>)
 crate::watched: impl Watched :: pub fn folders(&self) -> &[PathBuf]
+crate::watched: impl Watched :: pub fn has(&self, path: &Path, size: u64, modified: i64) -> bool
 crate::watched: impl Watched :: pub fn learn(&mut self, pass: &Watched)
-crate::watched: impl Watched :: pub fn pass(&mut self, now: i64, app: &dyn Take)
+crate::watched: impl Watched :: pub fn pass(&mut self, now: i64, from: &dyn From, app: &dyn Take)
 crate::watched: impl Watched :: pub fn remove(&mut self, at: usize)
 crate::watched: impl Watched :: pub fn view(&self, now: &Progress) -> Value
 crate::watched: pub const EVERY: Duration
 crate::watched: pub const SETTLED: i64
+crate::watched: pub struct Disk
+crate::watched: pub struct New
+crate::watched: pub struct New :: pub file: Picked
+crate::watched: pub struct New :: pub path: PathBuf
+crate::watched: pub trait From
+crate::watched: pub trait From :: fn files(&self, folder: &Path) -> Option<Vec<New>>
+crate::watched: pub trait From :: fn settled(&self) -> i64
 crate::watched: pub trait Take
 crate::watched: pub trait Take :: fn going(&self) -> bool
 crate::watched: pub trait Take :: fn keep(&self, known: &Watched)

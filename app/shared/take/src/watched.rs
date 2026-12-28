@@ -2,15 +2,17 @@
 //! yet. The app says which files it wants, takes each new one and keeps what
 //! is known between two passes (`Watched`, sealed on the device: it names a
 //! person's files). It goes one way: a file deleted from a folder changes
-//! nothing in the app. A file is known by path, size, time and bytes, and one
+//! nothing in the app. Where the files are is the app's to say (`From`): this
+//! computer's disk, or what a phone lists. A file is known by path, size, time and bytes, and one
 //! still being written (changed in the last minute) waits.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use crate::picked::Picked;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 /// How often an app looks through its folders while it is unlocked
 pub const EVERY: Duration = Duration::from_secs(300);
@@ -31,15 +33,30 @@ pub struct Watched {
     last_sent: usize,
 }
 
-/// A file not taken yet
-#[derive(Clone, Debug, PartialEq)]
+/// A file a source has: where, and the file itself. One whose size it does not
+/// know is not whole yet
 pub struct New {
     pub path: PathBuf,
-    pub name: String,
-    pub size: u64,
-    /// Seconds since 1970, 0 where the system does not say
-    pub modified: i64,
-    pub sha256: String,
+    pub file: Picked,
+}
+
+/// Where the files of a watched folder are listed
+pub trait From {
+    /// In the order they are taken in; none when the folder is not there now
+    fn files(&self, folder: &Path) -> Option<Vec<New>>;
+    /// How long, in seconds, a file must have stayed as it is: none where the
+    /// source lists no file before it is whole
+    fn settled(&self) -> i64 {
+        SETTLED
+    }
+}
+
+/// This computer's own folders
+pub struct Disk;
+impl From for Disk {
+    fn files(&self, folder: &Path) -> Option<Vec<New>> {
+        Some(files(folder).ok()?.into_iter().map(|path| New { file: Picked::at(path.clone()), path }).collect())
+    }
 }
 
 /// How the pass under way is going, or how the last one went
@@ -105,62 +122,59 @@ impl Watched {
         })
     }
 
-    // the files wanted and not taken yet; one touched with the same bytes is
-    // known anew, not taken again
-    fn new_files(&mut self, now: i64, app: &dyn Take) -> Vec<New> {
+    /// Whether the file at this place was taken as it is now
+    pub fn has(&self, path: &Path, size: u64, modified: i64) -> bool {
+        self.sent.get(path).is_some_and(|b| (b.0, b.1) == (size, modified))
+    }
+
+    // the files wanted that are not known as they are now, by size and time
+    fn new_files(&self, now: i64, from: &dyn From, app: &dyn Take) -> Vec<(New, u64)> {
         let mut out = Vec::new();
         for folder in &self.folders {
             // an unplugged phone or camera: nothing to do there now
-            let Ok(files) = files(folder) else { continue };
-            for path in files.into_iter().filter(|p| app.wants(p)) {
-                let Ok(meta) = std::fs::metadata(&path) else { continue };
-                let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-                if now.saturating_sub(modified) < SETTLED {
-                    continue;
+            let Some(files) = from.files(folder) else { continue };
+            for new in files {
+                let (Some(size), modified) = (new.file.size, new.file.modified) else { continue };
+                if app.wants(&new.path) && now.saturating_sub(modified) >= from.settled() && !self.has(&new.path, size, modified) {
+                    out.push((new, size));
                 }
-                let before = self.sent.get(&path);
-                if before.is_some_and(|b| (b.0, b.1) == (meta.len(), modified)) {
-                    continue;
-                }
-                let Ok(sha256) = sha256(&path) else { continue };
-                if before.is_some_and(|b| b.2 == sha256) {
-                    self.sent.insert(path, (meta.len(), modified, sha256));
-                    continue;
-                }
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                out.push(New { path, name, size: meta.len(), modified, sha256 });
             }
         }
         out
     }
 
     /// Look through the folders at `now` and hand the app what is new
-    pub fn pass(&mut self, now: i64, app: &dyn Take) {
+    pub fn pass(&mut self, now: i64, from: &dyn From, app: &dyn Take) {
         if self.folders.is_empty() {
             return;
         }
         let mut how = Progress { on: true, ..Progress::default() };
         app.progress(&how);
-        let todo = self.new_files(now, app);
+        let todo = self.new_files(now, from, app);
         how.total = todo.len();
         app.progress(&how);
         let mut taken = 0;
-        for new in todo {
+        for (new, size) in todo {
             if !app.going() {
                 break;
             }
-            let (path, known) = (new.path.clone(), (new.size, new.modified, new.sha256.clone()));
-            match app.take(new) {
-                Ok(()) => {
-                    self.sent.insert(path, known);
-                    taken += 1;
-                    if taken % KEEP_EVERY == 0 {
-                        app.keep(self);
-                    }
-                }
-                Err(e) => how.failed.push(e),
-            }
             how.done += 1;
+            // one that does not read now comes again in the next pass
+            if let Ok(sha) = sha256(&new.file) {
+                let (path, known) = (new.path.clone(), (size, new.file.modified, sha));
+                // touched, the same bytes: known anew, not taken again
+                let same = self.sent.get(&path).is_some_and(|b| b.2 == known.2);
+                match if same { Ok(()) } else { app.take(new) } {
+                    Ok(()) => {
+                        self.sent.insert(path, known);
+                        taken += usize::from(!same);
+                        if !same && taken % KEEP_EVERY == 0 {
+                            app.keep(self);
+                        }
+                    }
+                    Err(e) => how.failed.push(e),
+                }
+            }
             app.progress(&how);
         }
         (self.last, self.last_sent) = (now, taken);
@@ -195,8 +209,8 @@ fn files(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-fn sha256(path: &Path) -> std::io::Result<String> {
-    let mut f = std::fs::File::open(path)?;
+fn sha256(file: &Picked) -> std::io::Result<String> {
+    let mut f = file.open()?;
     let mut h = Sha256::new();
     let mut part = vec![0; 1 << 20];
     loop {
@@ -211,6 +225,7 @@ fn sha256(path: &Path) -> std::io::Result<String> {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+    use std::time::UNIX_EPOCH;
 
     // an app that wants songs; `left` files are taken before the device locks
     struct Songs {
@@ -227,9 +242,9 @@ mod tests {
         fn wants(&self, p: &Path) -> bool { p.extension().is_some_and(|e| e == "flac") }
         fn going(&self) -> bool { self.left.get() > 0 }
         fn take(&self, n: New) -> Result<(), String> {
-            if n.name == self.refuses { return Err(format!("{}: no", n.name)); }
+            if n.file.name == self.refuses { return Err(format!("{}: no", n.file.name)); }
             self.left.set(self.left.get() - 1);
-            self.took.borrow_mut().push(n.name);
+            self.took.borrow_mut().push(n.file.name);
             Ok(())
         }
         fn keep(&self, w: &Watched) { self.kept.borrow_mut().push(w.clone()); }
@@ -238,7 +253,7 @@ mod tests {
     fn now() -> i64 { std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64 }
     fn took(w: &mut Watched, at: i64) -> Vec<String> {
         let app = songs();
-        w.pass(at, &app);
+        w.pass(at, &Disk, &app);
         app.took.into_inner()
     }
 
@@ -280,7 +295,7 @@ mod tests {
         let mut w = Watched::default();
         w.add(vec![d.path().to_path_buf()]);
         let app = Songs { left: Cell::new(30), refuses: "03.flac", ..songs() };
-        w.pass(now() + 100, &app);
+        w.pass(now() + 100, &Disk, &app);
         assert_eq!(app.took.borrow().len(), 30);
         assert_eq!(app.kept.borrow().iter().map(|w| w.sent.len()).collect::<Vec<_>>(), [20, 30], "kept as it goes");
         let said = app.said.borrow();
@@ -306,6 +321,31 @@ mod tests {
         assert_eq!(now_kept.folders(), [b.path(), c.path()]);
         assert_eq!(now_kept.sent.keys().collect::<Vec<_>>(), [&b.path().join("1.flac")]);
         assert_eq!(took(&mut now_kept, now() + 100), ["1.flac"], "the added folder's, not looked through yet");
+    }
+
+    // a phone's files are known by where they are, not by what its list calls
+    // them; one with no size yet is still being written
+    #[test]
+    fn a_source_that_is_no_disk_is_taken_from_in_its_order() {
+        let d = tempfile::tempdir().unwrap();
+        for f in ["old", "new", "coming"] { std::fs::write(d.path().join(f), f).unwrap(); }
+        struct Phone(PathBuf);
+        impl From for Phone {
+            fn files(&self, folder: &Path) -> Option<Vec<New>> {
+                (folder == Path::new("Music/Mine")).then(|| ["new", "coming", "old"].map(|f| {
+                    let mut file = Picked::at(self.0.join(f));
+                    if f == "coming" { file.size = None; }
+                    New { path: folder.join(f).with_extension("flac"), file }
+                }).into())
+            }
+        }
+        let mut w = Watched::default();
+        w.add(vec!["Music/Mine".into(), "Music/Away".into()]);
+        let app = songs();
+        w.pass(now() + 100, &Phone(d.path().into()), &app);
+        assert_eq!(*app.took.borrow(), ["new", "old"]);
+        assert!(w.has(Path::new("Music/Mine/new.flac"), 3, Picked::at(d.path().join("new")).modified));
+        assert_eq!(w.sent.len(), 2);
     }
 
     // what Photos' backup kept on devices before this was shared
