@@ -18,4 +18,4 @@ On a box that is not yours, the person who owns it could see into the computer: 
 
 ## If something goes wrong
 
-- **No room right now**: make it smaller, stop another computer, or choose **Any box**.
+- **No room right now**: make it smaller, choose another image, stop another computer, or choose **Any box**.

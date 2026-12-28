@@ -10,11 +10,12 @@ const APP = `(() => {
   const one = (id, name, state, more) => ({ id, name, state, os: "nixos", cores: 2, memory: 4, system: 16, home: 32, box: "cellar", address: "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240", ours: true, ...more });
   const all = [one("a", "dev", "running"), one("b", "a-computer-with-a-name-of-forty-letters1", "failed", { ours: false, box: "a-box-with-a-longer-name", failed: "its box has no room for 4 GB more" }),
     one("c", "build", "stopped", { cores: 0.25 }), one("d", "old", "trash")];
-  const room = { any: { cores: 8, memory: 24, box: "cellar" }, mine: null };
+  const images = [{ id: "nixos", name: "NixOS", base: "nixos" }, { id: "ubuntu", name: "Ubuntu", base: "ubuntu" }];
+  const room = { nixos: { any: { cores: 8, memory: 24, box: "cellar" }, mine: null }, ubuntu: { any: { cores: 1, memory: 2, box: "attic" }, mine: null } };
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["computers"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
-    computers: (a) => ({ known: null, list: { computers: window.__mode === "full" ? all : [], room: window.__mode === "full" ? room : { any: null, mine: null } },
+    computers: (a) => ({ known: null, list: { computers: window.__mode === "full" ? all : [], room: window.__mode === "full" ? room : {}, images: window.__mode === "full" ? images : images.slice(0, 1) },
       now: { running: true, since: now - 7200, cpu: 0.4, memory: { used: 3 * GB, total: 4 * GB }, system: { used: 5 * GB, total: 16 * GB }, home: { used: 30 * GB, total: 32 * GB },
         events: [{ what: "failed", why: "its box has no room for 4 GB more", at: now - 90 }, { what: "started", at: now - 7200 }] },
       saves: window.__mode === "full" ? { saves: Array.from({ length: 40 }, (_, n) => ({ at: now - 3000 - n * 86400, save: String(n).padStart(16, "0") })), doing: "save", step: { what: "saving", done: 3, of: 8 }, bytes: 18 * GB, error: null }
@@ -41,6 +42,9 @@ await look({
     ["all backups", "computersSettings", { tab: "backups" }, "", { full: [["No longer here", true]], empty: [["No backups yet", true]] }],
     ["one gone", "computersSettings", { tab: "backups", of: "z" }, "", { full: [["New computer", true], ["Go back", false]] }],
     ["new", "computers", {}, "document.querySelector('.cp-new-btn').click();", { full: [["on cellar", true]], empty: [[none, true]], refused: [[none, false], ["the controller does not answer", true]], waiting: [[none, false]] }],
+    // another system: only the boxes that hold it count
+    ["new ubuntu", "computers", {}, "document.querySelector('.cp-new-btn').click(); setTimeout(() => [...document.querySelectorAll('.cp-image')].find((b) => b.textContent === 'Ubuntu')?.click(), 300);",
+      { full: [["up to 1 core · 2 GB on attic", true], ["on cellar", false]], empty: [[none, true]], refused: [["the controller does not answer", true]], waiting: [[none, false]] }],
   ],
   // the form is open before the list has come: what there is room for stands in it once it has
   also: async (p, mode) => {

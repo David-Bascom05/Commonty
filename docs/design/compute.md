@@ -843,7 +843,8 @@ Built:
   and Delete or, from Trash, Restore and Purge. The controller takes no
   change of a computer's name, size or keys, so the page shows them only.
 - The room for a new computer (`compute::Computers::room`, in the
-  `computers` list's `room`): for Any box and for My hardware only, the
+  `computers` list's `rooms`, by OS, from only the boxes that hold its
+  image; `room` is NixOS's alone, for apps up to 0.14): for Any box and for My hardware only, the
   most cores and memory free on one box by the same rules as placement
   (its room, the pin share on the member's own boxes, the always-on
   allowance on others'), and that box. A computer of exactly that size is

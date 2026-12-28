@@ -68,7 +68,7 @@ function newTab() {
   const line = el("p", { className: "cp-start mono" });
   const fits = el("p", { className: "cp-quiet" });
   const draw = () => {
-    const most = room?.[where.value];
+    const most = room?.[system.value]?.[where.value];
     if (most) { cores.limit(Math.max(most.cores, now.cores)); memory.limit(Math.max(most.memory, now.memory)); }
     line.textContent = `${images.find((i) => i.id === system.value)?.name ?? system.value} · ${plural(cores.value, "core")} · ${fmt(memory.value)} GB · ${disk.value} GB disk`;
     fits.textContent = !known ? "" : most ? `Room now for up to ${plural(most.cores, "core")} · ${fmt(most.memory)} GB, on ${most.box}`

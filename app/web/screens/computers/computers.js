@@ -318,7 +318,7 @@ export function newComputer(like = null) {
   const from = startsWith();
   if (like) Object.assign(from, { cores: like.cores, memory: like.memory, disk: Math.max(16, Math.round(disk(like))) });
   const name = el("c-field", { className: "cp-newname", label: "Name", mono: true, maxlength: 40, placeholder: "dev", oninput: () => { if (name.error) name.error = null; } });
-  const image = imagePicker(images, images.some((i) => i.id === from.image) ? from.image : images[0]?.id, () => sum());
+  const image = imagePicker(images, images.some((i) => i.id === from.image) ? from.image : images[0]?.id, () => fit());
   const cores = amount("Cores", "cores", { min: 0.25, max: 64, step: 0.25, value: from.cores }, () => sum());
   const memory = amount("Memory", "GB", { min: 0.5, max: 512, step: 0.5, value: from.memory }, () => sum());
   const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: from.disk }, () => sum());
@@ -331,7 +331,7 @@ export function newComputer(like = null) {
   const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
   let making = false;
   function fit() {
-    const r = room?.[where.value];
+    const r = room?.[image.value]?.[where.value];
     warn.hidden = where.value !== "any";
     half.hidden = where.value !== "mine";
     if (r) {

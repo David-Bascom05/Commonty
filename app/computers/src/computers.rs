@@ -142,8 +142,9 @@ pub fn list_shown(all: &Value, username: &str) -> Value {
     json!({ "computers": computers_only(all, username), "room": room(all), "images": offered(all) })
 }
 
-/// The largest computer each choice allows now, as the page shows it: cores,
-/// GB and the box
+/// The largest computer each choice allows now with each system offered, as
+/// the page shows it: cores, GB and the box. A controller from before `rooms`
+/// says NixOS's alone, which then stands for all.
 pub fn room(list: &Value) -> Value {
     let one = |r: &Value| {
         if r.is_null() {
@@ -152,7 +153,14 @@ pub fn room(list: &Value) -> Value {
         json!({ "cores": r["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
             "memory": ((r["memory"].as_u64().unwrap_or(0) >> 20) as f64 / 1024.0 * 10.0).floor() / 10.0, "box": r["box"] })
     };
-    json!({ "any": one(&list["room"]["any"]), "mine": one(&list["room"]["mine"]) })
+    let of = |os: &Value| match list.get("rooms") {
+        Some(rooms) => rooms[os.as_str().unwrap_or("")].clone(),
+        None => list["room"].clone(),
+    };
+    offered(list).as_array().into_iter().flatten().map(|i| {
+        let r = of(&i["base"]);
+        (i["id"].as_str().unwrap_or("").to_string(), json!({ "any": one(&r["any"]), "mine": one(&r["mine"]) }))
+    }).collect::<serde_json::Map<_, _>>().into()
 }
 
 /// What of the member's allowance on other people's boxes is free, and what
@@ -1430,7 +1438,12 @@ mod tests {
         ], "room": { "any": { "cpuMillis": 28000, "memory": (120u64 << 30) + (300 << 20), "box": "home2" }, "mine": null } });
         let l = computers_only(&list, "dana");
         assert_eq!(l.iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["dev", "old"]);
-        assert_eq!(room(&list), json!({ "any": { "cores": 28.0, "memory": 120.2, "box": "home2" }, "mine": null }));
+        let nixos = json!({ "any": { "cores": 28.0, "memory": 120.2, "box": "home2" }, "mine": null });
+        assert_eq!(room(&list), json!({ "nixos": nixos }), "a controller from before `rooms`");
+        let mut list = list;
+        list["images"] = json!(["nixos", "ubuntu"]);
+        list["rooms"] = json!({ "nixos": list["room"], "ubuntu": { "any": { "cpuMillis": 4000, "memory": 8u64 << 30, "box": "home1" }, "mine": null } });
+        assert_eq!(room(&list), json!({ "nixos": nixos, "ubuntu": { "any": { "cores": 4.0, "memory": 8.0, "box": "home1" }, "mine": null } }));
     }
 
     #[test]
