@@ -22,6 +22,31 @@ fn owners_alone(action: &commonty_git::app::Action) -> bool {
     )
 }
 
+// Which repository of a space is which of its things, as last looked at in
+// this sitting: a page asks for the one it shows and not for all of them
+#[derive(Default)]
+struct Found(std::collections::BTreeMap<(String, String), Namespace>);
+impl commonty_app_device::sitting::OfSitting for Found {
+    const APP: &'static str = "git";
+}
+
+const GONE: &str = "no such repository";
+
+// the repository an action is about, of those a shared one answers; any
+// other is refused, its rung not thought about
+fn named(action: &commonty_git::app::Action) -> Option<&String> {
+    use commonty_git::app::Action;
+    match action {
+        Action::Repo { repo } | Action::Refresh { repo: Some(repo) } | Action::Branches { repo } | Action::Tags { repo } | Action::Tree { repo, .. }
+        | Action::Blob { repo, .. } | Action::Bytes { repo, .. } | Action::Commits { repo, .. } | Action::Commit { repo, .. } | Action::Readme { repo, .. } | Action::Archive { repo, .. }
+        | Action::Describe { repo, .. } | Action::Visibility { repo, .. } | Action::Last { repo, .. } | Action::Paths { repo, .. }
+        | Action::Create { repo, .. } | Action::Rename { repo, .. } | Action::Delete { repo } | Action::NewBranch { repo, .. }
+        | Action::DeleteBranch { repo, .. } | Action::About { repo, .. } | Action::Releases { repo } | Action::Packages { repo }
+        | Action::Runs { repo } | Action::Caches { repo } | Action::Actions { repo } => Some(repo),
+        _ => None,
+    }
+}
+
 /// What shared.rs adds to the device
 pub trait SharedGitExt {
     fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>;
@@ -63,19 +88,27 @@ impl SharedGitExt for Device {
         let username = users.state()?.username(&owner).ok_or("the shared owner has no name")?;
         let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
         self.with_shared(namespace, need != Rung::Read, |content| {
+            // this device's own copy may still have it by a name it lost
+            if let Some(repo) = named(&action).filter(|_| !matches!(action, Action::Create { .. })) {
+                let record = format!("git/{}/meta/", repo.to_ascii_lowercase());
+                if !content.entries().iter().any(|e| e.name.starts_with(&record)) { return Err(GONE.into()); }
+            }
             let local = commonty_git::app::Local::new(&dir, &username).within({
                 let sitting = self.this_sitting();
                 move || sitting.as_ref()?.stands()
             }).with_pieces(crate::local::pieces(self)).with_shapes(crate::local::shapes(self));
             let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?;
+            // counted before it is answered: nothing counts a shared one behind
+            if let Action::About { repo, reference } = &action {
+                local.run(&mut storage, Action::Repo { repo: repo.clone() })?;
+                local.count_about(repo, reference.as_deref())?;
+            }
             local.run(&mut storage, action)
         })
     }
     fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String> {
         use commonty_git::app::Action;
-        // shared repositories are looked at fresh each time already
         let action = match action {
-            Action::Refresh { repo: Some(repo) } => Action::Repo { repo },
             Action::Refresh { repo: None } => Action::Repos,
             a => a,
         };
@@ -83,16 +116,43 @@ impl SharedGitExt for Device {
             self.with_client(|_| Ok(()))?;
             return crate::local::local(self, &self.dir.join("git"), "").public(path, query);
         }
+        let name = named(&action).map(|n| n.to_ascii_lowercase());
+        let sitting = self.this_sitting().ok_or("locked")?;
+        let place = |n: &str| (record.to_string(), n.to_string());
+        // these move names about: looked at anew, and after them
+        let moves = matches!(&action, Action::Create { .. } | Action::Rename { .. } | Action::Delete { .. });
+        if moves {
+            sitting.memory(|Found(f)| f.retain(|(r, _), _| r != record));
+        } else if let Some(known) = name.as_deref().and_then(|n| sitting.memory(|Found(f)| f.get(&place(n)).cloned()).flatten()) {
+            match self.shared_git(known, action.clone()) {
+                // renamed or deleted by another member: looked for below
+                Err(e) if e == GONE => { sitting.memory(|Found(f)| f.retain(|(r, _), _| r != record)); }
+                answer => return answer,
+            }
+        }
         let mut found = Vec::new();
         let mut roots = Vec::new();
         for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Git)? {
-            let cards = self.shared_git(namespace.clone(), Action::Repos)?;
+            // as the space has it now: what this device last saw may have
+            // another name since
+            let cards = self.shared_git(namespace.clone(), Action::Refresh { repo: None })?;
             for card in cards.as_array().ok_or("invalid shared repository list")? {
                 let owner = card["owner"].as_str().ok_or("repository owner missing")?.to_owned();
                 let name = card["name"].as_str().ok_or("repository name missing")?.to_owned();
                 roots.push((self.dir.join("git-shared").join(record).join(&namespace.thing), owner, name));
                 found.push((namespace.clone(), card.clone()));
             }
+        }
+        if !moves {
+            sitting.memory(|Found(f)| {
+                f.retain(|(r, _), _| r != record);
+                let mut twice = std::collections::BTreeSet::new();
+                for (namespace, card) in &found {
+                    let key = place(&card["name"].as_str().unwrap_or_default().to_ascii_lowercase());
+                    if f.insert(key.clone(), namespace.clone()).is_some() { twice.insert(key); }
+                }
+                f.retain(|k, _| !twice.contains(k));
+            });
         }
         if matches!(&action, Action::Repos) {
             let mut cards: Vec<_> = found.into_iter().map(|(_, card)| card).collect();
@@ -102,14 +162,7 @@ impl SharedGitExt for Device {
         if matches!(&action, Action::Search { .. } | Action::SearchCode { .. }) {
             return commonty_git::shared::search(&roots, action);
         }
-        let name = match &action {
-            Action::Repo { repo } | Action::Branches { repo } | Action::Tags { repo } | Action::Tree { repo, .. }
-            | Action::Blob { repo, .. } | Action::Bytes { repo, .. } | Action::Commits { repo, .. } | Action::Commit { repo, .. } | Action::Readme { repo, .. } | Action::Archive { repo, .. }
-            | Action::Describe { repo, .. } | Action::Visibility { repo, .. } | Action::Last { repo, .. } | Action::Paths { repo, .. }
-            | Action::Create { repo, .. } | Action::Rename { repo, .. } | Action::Delete { repo } | Action::NewBranch { repo, .. }
-            | Action::DeleteBranch { repo, .. } => repo,
-            _ => return Err("not a shared repository action".into()),
-        };
+        let name = named(&action).ok_or("not a shared repository action")?;
         let matching: Vec<_> = found.iter().filter(|(_, card)| card["name"].as_str() == Some(name)).collect();
         let namespace = if matches!(&action, Action::Create { .. }) {
             if !matching.is_empty() { return Err("a repository with that name is already here".into()); }

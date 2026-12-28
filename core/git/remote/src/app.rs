@@ -2333,7 +2333,13 @@ impl Local {
     }
 
     fn catch_up(&self, c: &mut dyn Storage, repo: &str, public: bool) -> Result<(), String> {
-        let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, repo)?, crate::order::get(&c.owner()));
+        let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, repo)?, c.order());
+        // what a device wrote under a name it no longer has
+        if let Some((_, m)) = repo::locate(c, repo).0 {
+            if let Err(e) = repo::take_in_talk(c, &m) {
+                eprintln!("git: {repo}: what was written under an old name is not taken in: {e}");
+            }
+        }
         // a box that was away when it was pushed catches up now
         if public {
             if let Err(e) = crate::talk::ensure_rid(c, repo, &fresh) {
@@ -2362,7 +2368,7 @@ impl Local {
     // Once, from a view just synced with every box answering: every
     // repository's record ordered (repo::migrate)
     pub fn order_all(&self, c: &mut dyn Storage) -> Result<(), String> {
-        let Some(order) = crate::order::get(&c.owner()) else { return Ok(()) };
+        let Some(order) = c.order() else { return Ok(()) };
         if Settings::read(&self.dir)?.migrated || !repo::reached_all(c) {
             return Ok(());
         }

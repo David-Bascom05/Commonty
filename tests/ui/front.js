@@ -9,7 +9,7 @@ const id = "a".repeat(40);
 const who = { name: "ann", time: 1 };
 const commit = { id, summary: "Water dry beds", message: "Water dry beds", author: who, committer: who };
 
-async function page(answers = {}, href = to.repo("ann", "garden")) {
+async function page(answers = {}, href = to.repo("ann", "garden"), more = {}) {
   const asked = [];
   const ANSWERS = {
     repo: { owner: "ann", name: "garden", public: false, defaultBranch: "main", commits: 1, branches: 1 }, branches: [{ name: "main", commit }], tags: [],
@@ -23,7 +23,7 @@ async function page(answers = {}, href = to.repo("ann", "garden")) {
       return typeof a === "function" ? a(...args) : structuredClone(a ?? null);
     },
   });
-  const host = { web: false, readOnly: false, me: () => "ann", data, go: () => {}, back: () => {}, redirect: () => {}, toast: (t) => asked.push(["toast", t]), fail: (e) => asked.push(["fail", e]) };
+  const host = { web: false, readOnly: false, me: () => "ann", data, go: () => {}, back: () => {}, redirect: () => {}, toast: (t) => asked.push(["toast", t]), fail: (e) => asked.push(["fail", e]), ...more };
   box.replaceChildren(render(href, host));
   await settle(80);
   return { asked: (name) => asked.filter((a) => a[0] === name) };
@@ -35,6 +35,44 @@ const live = (conclusion) => ({ commit: id, workflow: ".commonty/workflows/test.
 const checks = () => box.querySelector("a[aria-label^='Checks']")?.ariaLabel.replace("Checks: ", "");
 
 const TESTS = {
+  async "a new repository can be an organisation's, and is private there"() {
+    const made = [];
+    const owner = (name, org) => ({ name, org, create: async (...a) => { made.push([name, ...a]); } });
+    await page({}, to.newRepo(), { owners: () => [owner("ann", false), owner("acme", true)] });
+    const choices = () => [...box.querySelectorAll(".choices input")].length;
+    must(choices() === 2, `${choices()} choices for one's own`);
+    const pick = box.querySelector(".owner-name c-select");
+    pick.dispatchEvent(new CustomEvent("change", { detail: "acme" }));
+    must(choices() === 1 && box.querySelector(".choices").textContent.includes("Those with access to Git in acme."), "public offered for acme");
+    box.querySelector("#repo-name").value = "tools";
+    box.querySelector("form").requestSubmit();
+    await settle();
+    must(JSON.stringify(made) === JSON.stringify([["acme", "tools", "", false]]), JSON.stringify(made));
+  },
+  async "an organisation's repository offers what is answered for it"() {
+    const { asked } = await page({}, to.repo("ann", "garden"), { org: true });
+    const tabs = [...box.querySelectorAll("c-repohead .tabs a")].map((a) => a.textContent).join();
+    must(tabs === "Code,Commits,Branches,Tags,Releases,Packages,Actions,Activity,Settings", tabs);
+    must(!box.querySelector(".watch-box, .gbtn.star"), "a star or a bell");
+    must(!asked("issues").length && !asked("watch").length && !asked("stars").length, "asked for what no one answers");
+    await page({}, to.settings("ann", "garden"), { org: true });
+    const side = [...box.querySelectorAll(".settings-side a")].map((a) => a.textContent).join();
+    must(side === "General,Danger zone", side);
+  },
+  async "one owner alone is said, not asked"() {
+    await page({}, to.newRepo());
+    must(!box.querySelector(".owner-name c-select") && box.querySelector(".owner-box").textContent.includes("ann"), "asked");
+  },
+  async "an organisation's repositories stand beside one's own, and one that does not answer says so"() {
+    const card = (o, r, updated) => ({ owner: o, name: r, public: false, defaultBranch: "main", commits: 1, branches: 1, topics: [], updated });
+    await page({ mine: [card("ann", "garden", 5)], repos: [card("ann", "garden", 5)], recent: { hits: [] } }, to.home(), {
+      others: () => [{ name: "acme", list: async () => [card("acme", "tools", 9)] }, { name: "guild", list: async () => { throw new Error("no answer"); } }],
+    });
+    const said = box.querySelector(".git-home .main-col").textContent;
+    const names = [...box.querySelectorAll(".git-home .repo-row .rname")].map((r) => r.textContent).join();
+    must(/tools.*garden/.test(names) && said.includes("acme"), names || said);
+    must(box.querySelector(".org-missing")?.textContent.includes("guild"), said);
+  },
   async "a job that failed and passed when run again says Passed"() {
     await page({ runs: [run("build", "success", 20), run("build", "failure", 10), run("lint", "success", 12)] });
     must(checks() === "Passed", `says ${checks()}`);

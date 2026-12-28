@@ -907,6 +907,7 @@ crate::repo: pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fr
 crate::repo: pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String>
 crate::repo: pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String>
 crate::repo: pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>)
+crate::repo: pub fn take_in_talk(c: &mut dyn Storage, m: &Meta) -> Result<usize, String>
 crate::repo: pub fn wants_newer(e: &str) -> bool
 crate::repo: pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), String>
 crate::repo: pub struct Deleted
@@ -1023,6 +1024,7 @@ crate::secrets: pub const MOST: usize
 crate::secrets: pub fn choice(word: &str) -> Option<OnFailure>
 crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
 crate::secrets: pub fn delete_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str) -> Result<(), String>
+crate::secrets: pub fn differ(a: &[Held], b: &[Held]) -> bool
 crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool, environment: Option<&str>) -> Result<Vec<Given>, String>
 crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String>
 crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Named>, String>
@@ -1048,6 +1050,7 @@ crate::shared: impl<'a, 'b> SharedStorage<'a, 'b> :: pub fn new(content: &'a mut
 crate::shared: pub fn search(roots: &[(std::path::PathBuf, String, String)], action: crate::app::Action) -> Result<serde_json::Value, String>
 crate::shared: pub struct SharedStorage<'a, 'b>
 crate::signed: pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R>
+crate::signed: pub fn differ<R: Record>(c: &mut dyn crate::storage::Storage, repo: &str, to: &str, public: bool) -> bool
 crate::signed: pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String>
 crate::signed: pub fn for_move<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, to: &str, key: &dyn KeySigner) -> Result<Moved, String>
 crate::signed: pub fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, R>
@@ -1087,6 +1090,7 @@ crate::storage: pub trait Storage :: fn get_in_order(&self, name: &str, each: &m
 crate::storage: pub trait Storage :: fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>>
 crate::storage: pub trait Storage :: fn list(&self) -> Vec<Listed>
 crate::storage: pub trait Storage :: fn on_boxes(&self, _prefix: &str) -> bool
+crate::storage: pub trait Storage :: fn order(&self) -> Option<Arc<dyn crate::order::Order>>
 crate::storage: pub trait Storage :: fn owner(&self) -> Key
 crate::storage: pub trait Storage :: fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>
 crate::storage: pub trait Storage :: fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>

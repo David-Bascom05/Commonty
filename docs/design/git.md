@@ -342,10 +342,14 @@ almost nothing:
   twice; a counter that lies can refuse or delay, never give one twice.
 - Comments and other changes are written like any storage write.
 - They are signed for the repository's id, so its owner's go with it as they
-  are under a new name, and into its encrypted storage when it goes private.
-  Those written before it was public stay encrypted while it is, and are
-  shown again when it is private. What other members wrote on a public
-  repository is in their own space, under the name it had.
+  are under a new name (a rename that stopped half way is known by that id,
+  and renaming again finishes it), and into its encrypted storage when it
+  goes private. Those written before it was public stay encrypted while it
+  is, and are shown again when it is private. One that another of the
+  owner's devices wrote while this went on, or offline under the old name,
+  is set aside when that place is cleared and taken in at the next look:
+  what was written in private stays private. What other members wrote on a
+  public repository is in their own space, under the name it had.
 
 ### Who may post
 
@@ -1317,8 +1321,12 @@ Not yet:
 - Organisations' and shared repositories: the box's check of a push against
   the access ladder is built (`core/git/box/src/access.rs`, with Git's own
   rules in `commonty_git_core::rules`: branch protection and per-folder
-  write rules go there and only narrow a rung), not yet called, as no
-  repository is owned by an organisation yet.
+  write rules go there and only narrow a rung); no public repository is
+  owned by an organisation yet. Private ones are: whoever has Write on Git
+  in an organisation picks it as Owner on the New page, its repositories
+  are listed beside one's own, and each page works in the space its address
+  names, whichever is picked in the header. Their issues, pull requests and
+  branch rules, and moving a repository into an organisation: next.
 - Git LFS file locking (`git lfs lock`): not served.
 - The merge queue has no screen: it is set and watched with `commonty`
   (Programs).

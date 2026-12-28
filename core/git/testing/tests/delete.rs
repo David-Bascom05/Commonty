@@ -496,6 +496,70 @@ fn a_second_delete_while_the_first_still_waits_removes_both() {
     assert!(c.list().iter().any(|l| l.path == "git/.deleted/garden/gone-33554432"), "every box confirmed");
 }
 
+// A rename stopped at any of its writes, then asked for again, there or on the
+// other device: one repository, whole under its new name
+#[test]
+fn a_rename_that_stopped_is_finished_by_the_next() {
+    use commonty_git::{repo, secrets};
+    let w = World::new();
+    private_garden(&w);
+    let mut c = synced(&w, "laptop");
+    secrets::set(&mut c, "garden", "TOKEN", "abc", &[], &[], 5).unwrap();
+    let head = |c: &mut Client, name: &str| {
+        let (owner, signers) = (Client::owner(c), Client::signers(c));
+        let l = repo::Loaded::load(repo::area(c, name, false).as_mut(), &owner, name, &signers);
+        assert!(l.conflicts("refs/heads/main").len() < 2, "{name} has main twice");
+        l.target("refs/heads/main")
+    };
+    let was = head(&mut c, "garden");
+    assert!(was.is_some());
+    drop(c);
+    let (mut from, mut to) = ("garden", "beans");
+    let mut both = 0;
+    for left in 0.. {
+        let mut s = Stops { c: synced(&w, "laptop"), left, blind: false };
+        let fresh = repo::Fresh::sync(&mut s, 0);
+        let first = repo::rename(&mut s, from, to, &fresh);
+        s.c.sync().unwrap();
+        both += usize::from(first.is_err() && repo::list(&mut s.c).len() == 2);
+        drop(s);
+        let mut c = synced(&w, ["laptop", "desktop"][left % 2]);
+        if first.is_err() {
+            let fresh = repo::Fresh::sync(&mut c, 0);
+            repo::rename(&mut c, from, to, &fresh).unwrap_or_else(|e| panic!("stopped at {left}: {e}"));
+        }
+        assert_eq!(repo::list(&mut c).into_iter().map(|m| m.repo).collect::<Vec<_>>(), [to], "stopped at {left}");
+        assert_eq!(head(&mut c, to), was);
+        assert_eq!(secrets::held(&mut c, to).unwrap().len(), 1);
+        c.sync().unwrap();
+        if first.is_ok() {
+            break;
+        }
+        std::mem::swap(&mut from, &mut to);
+    }
+    assert!(both > 0, "never stopped between the two");
+}
+
+// Two repositories that only look alike stay two
+#[test]
+fn a_rename_to_another_repository_like_it_is_refused() {
+    use commonty_git::repo;
+    let w = World::new();
+    private_garden(&w);
+    // the same commit pushed to another, and two with nothing in them
+    w.git("laptop", "a", &["push", "-q", "commonty://ann/beans", "main"]);
+    let mut c = synced(&w, "laptop");
+    let fresh = repo::Fresh::sync(&mut c, 0);
+    for name in ["one", "two"] {
+        repo::create(&mut c, name, "ann", "", false, &fresh).unwrap();
+    }
+    for (from, to) in [("garden", "beans"), ("one", "two"), ("one", "garden")] {
+        let fresh = repo::Fresh::sync(&mut c, 0);
+        assert!(repo::rename(&mut c, from, to, &fresh).unwrap_err().contains("there already"), "{from} {to}");
+    }
+    assert_eq!(repo::list(&mut c).len(), 4);
+}
+
 // numbers for issues as the users service gives them, one after another; the
 // laptop's key stands in for the names key
 struct Numbers(Arc<dyn DeviceKey>, PathBuf);
@@ -510,15 +574,27 @@ impl commonty_git::talk::Counter for Numbers {
 
 // what the app does on the laptop, its boxes as they are
 fn does(w: &World, action: serde_json::Value) -> Result<serde_json::Value, String> {
-    let mut c = commonty_git_testing::open(&w.p("laptop")).unwrap();
-    let key = c.device_key();
+    does_on(w, "laptop", action)
+}
+
+fn does_on(w: &World, device: &str, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    let local = app(w, device);
+    let mut c = commonty_git_testing::open(&w.p(device)).unwrap();
+    local.run(&mut c, serde_json::from_value(action).unwrap())
+}
+
+fn app(w: &World, device: &str) -> commonty_git::app::Local {
+    let key = commonty_git_testing::open(&w.p("laptop")).unwrap().device_key();
     let names = key.public();
-    let action = serde_json::from_value(action).unwrap();
-    commonty_git::app::Local::new(&w.p("laptop/app-git"), "ann").with_counter(Arc::new(Numbers(key, w.p("numbers"))), Some(names)).run(&mut c, action)
+    commonty_git::app::Local::new(&w.p(device).join("app-git"), "ann").with_counter(Arc::new(Numbers(key, w.p("numbers"))), Some(names))
 }
 
 fn titles(w: &World) -> Vec<String> {
-    let all = does(w, serde_json::json!({ "do": "issues", "repo": "garden", "kind": "issue" })).unwrap();
+    titles_of(w, "garden")
+}
+
+fn titles_of(w: &World, repo: &str) -> Vec<String> {
+    let all = does(w, serde_json::json!({ "do": "issues", "repo": repo, "kind": "issue" })).unwrap();
     let mut t: Vec<String> = all["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect();
     t.sort();
     t
@@ -602,4 +678,111 @@ fn a_comment_no_box_gives_back_does_not_keep_a_repository_public() {
     assert!(private(&w, false).is_err());
     private(&w, true).unwrap();
     assert_eq!(titles(&w), ["Which beans"]);
+}
+
+/// What another device wrote offline under the old name is there under the new
+#[test]
+fn what_is_written_offline_during_a_rename_comes_with_it() {
+    let w = World::new();
+    private_garden(&w);
+    say(&w, "Which beans");
+    drop(synced(&w, "desktop"));
+    // (its record is on the desktop, for reading it offline)
+    does_on(&w, "desktop", serde_json::json!({ "do": "describe", "repo": "garden", "description": "Beds" })).unwrap();
+    w.away("box1");
+    w.away("box2");
+    does_on(&w, "desktop", serde_json::json!({ "do": "newIssue", "repo": "garden", "title": "Which peas", "body": "" })).unwrap();
+    w.back("box1");
+    w.back("box2");
+    does(&w, serde_json::json!({ "do": "rename", "repo": "garden", "to": "orchard" })).unwrap();
+    assert_eq!(titles_of(&w, "orchard"), ["Which beans"]);
+    // public by then: what was written in private is not published
+    does(&w, serde_json::json!({ "do": "visibility", "repo": "orchard", "public": true })).unwrap();
+    drop(synced(&w, "desktop"));
+    let local = app(&w, "laptop");
+    let mut c = synced(&w, "laptop");
+    local.tidy(&mut c, "orchard").unwrap();
+    assert!(!c.list().iter().any(|l| l.path.contains("/left-")), "still aside");
+    drop(c);
+    assert_eq!(titles_of(&w, "orchard"), [""; 0]);
+    does(&w, serde_json::json!({ "do": "visibility", "repo": "orchard", "public": false })).unwrap();
+    assert_eq!(titles_of(&w, "orchard"), ["Which beans", "Which peas"]);
+}
+
+// Storage where something else happens just before the first write at `at`
+struct Before<'a> {
+    c: Client,
+    at: &'a str,
+    then: Option<Box<dyn FnOnce() + 'a>>,
+}
+
+impl Before<'_> {
+    fn write(&mut self, name: &str) {
+        if name.starts_with(self.at) {
+            if let Some(f) = self.then.take() {
+                f();
+            }
+        }
+    }
+}
+
+impl Storage for Before<'_> {
+    fn owner(&self) -> Key { self.c.owner() }
+    fn signers(&self) -> Signers { self.c.signers() }
+    fn device_key(&self) -> Arc<dyn DeviceKey> { self.c.device_key() }
+    fn dir(&self) -> &Path { self.c.dir() }
+    fn boxes(&self) -> &[BoxRec] { Storage::boxes(&self.c) }
+    fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> { self.c.store(place) }
+    fn list(&self) -> Vec<Listed> { self.c.list() }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { Storage::get(&self.c, name) }
+    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
+        self.write(name);
+        Storage::put(&mut self.c, name, data)
+    }
+    fn delete(&mut self, name: &str) -> Result<(), String> { Storage::delete(&mut self.c, name) }
+    fn sync(&mut self) -> Result<(), String> { Storage::sync(&mut self.c) }
+    fn put_reader(&mut self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { Storage::put_reader(&mut self.c, name, r) }
+    fn reader(&self, name: &str) -> Result<Box<dyn std::io::Read + '_>, String> { Storage::reader(&self.c, name) }
+    fn on_boxes(&self, prefix: &str) -> bool { self.c.on_boxes(prefix) }
+}
+
+/// A comment that reaches a box after the others were read and before the
+/// public copy is cleared is kept, going private and with a new name
+#[test]
+fn a_comment_that_comes_while_the_public_copy_is_cleared_is_kept() {
+    let Some(_) = bin_dir() else { return };
+    for to in ["garden", "orchard"] {
+        let w = World::new();
+        garden(&w, &Arc::new(MemoryOrder::default()));
+        say(&w, "Which beans");
+        let had = talk(&w, "box1");
+        say(&w, "Which peas");
+        // the second comes to the boxes only then
+        let late: Vec<(PathBuf, Vec<u8>)> = ["box1", "box2"]
+            .iter()
+            .flat_map(|b| talk(&w, b))
+            .filter(|f| !had.iter().any(|h| h.file_name() == f.file_name()))
+            .map(|f| (f.clone(), std::fs::read(&f).unwrap()))
+            .collect();
+        assert_eq!(late.len(), 2);
+        for (f, _) in &late {
+            std::fs::remove_file(f).unwrap();
+        }
+        let action = if to == "garden" { serde_json::json!({ "do": "visibility", "repo": "garden", "public": false }) } else { serde_json::json!({ "do": "rename", "repo": "garden", "to": to }) };
+        let at = if to == "garden" { "git/garden/meta/" } else { "git/.deleted/garden/order-" };
+        let came = std::cell::Cell::new(false);
+        let local = app(&w, "laptop");
+        let mut c = Before { c: synced(&w, "laptop"), at, then: Some(Box::new(|| {
+            came.set(true);
+            for (f, b) in &late {
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(f, b).unwrap();
+            }
+        })) };
+        local.run(&mut c, serde_json::from_value(action).unwrap()).unwrap();
+        drop(c);
+        assert!(came.get());
+        assert_eq!(titles_of(&w, to), ["Which beans", "Which peas"], "{to}");
+        assert!(talk(&w, "box1").is_empty() && talk(&w, "box2").is_empty());
+    }
 }
