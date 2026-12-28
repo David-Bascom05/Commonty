@@ -8,7 +8,7 @@ import {
 } from './arc.js';
 import { local } from './local.mjs';
 import worker, {
-  CONTEXT, MOST, MOST_SEALED_HEAD, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
+  CONTEXT, MOST, MOST_LISTED, MOST_SEALED_HEAD, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
   makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex, smallOrder, verify, canonical,
 } from './worker.js';
 
@@ -925,6 +925,36 @@ test('a subject cut in the middle of a character stays one the app can read', as
   const o = await messageOf(env, ANN, id);
   const { subject } = JSON.parse(asText((await openSealed(annMail.secret, encodeSealed(o.head, o.pieces))).json));
   assert.equal(subject, `${'x'.repeat(997)}\uFFFD`);
+});
+
+test('a list holds the oldest messages, and a box comes to the newer ones while no device takes any', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await call(env, annPhone, 'fetchers', { account: ANN, boxes: [{ key: annBox.pub, at: now(), removed: false }] });
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  const store = env.HOLD.get(ANN);
+  const [first] = [...store.kept.entries()].filter(([k]) => k.startsWith('m:')).map(([, m]) => m);
+  store.kept.delete(`m:${first.id}`);
+  // ids in no order of time, sizes and generations as long as they get
+  const id = (n) => hex(createHash('sha256').update(String(n)).digest()).slice(0, 32);
+  const all = MOST_LISTED * 2 + 10;
+  for (let n = 0; n < all; n += 1) store.kept.set(`m:${id(n)}`, { ...first, id: id(n), at: first.at + n, gen: Number.MAX_SAFE_INTEGER, size: MOST, from: 'member', acks: [] });
+  const ask = async (who) => (await call(env, who, 'list', { account: ANN }))[1];
+  const ids = (from, to) => Array.from({ length: to - from }, (_, i) => id(from + i));
+  let listed = await ask(annBox);
+  assert.deepEqual(listed.map((m) => m.id), ids(0, MOST_LISTED));
+  assert.ok(JSON.stringify(listed).length < 1024 * 1024, 'what a box takes of a list');
+  // the box keeps them and says so; nobody opens the app
+  const keep = (l) => l.forEach((m) => store.kept.get(`m:${m.id}`).acks.push(annBox.pub));
+  assert.equal((await call(env, annBox, 'ack', { account: ANN, id: listed[0].id }))[0], 200);
+  keep(listed.slice(1));
+  listed = await ask(annBox);
+  assert.deepEqual(listed.map((m) => m.id), ids(MOST_LISTED, 2 * MOST_LISTED));
+  keep(listed);
+  // the last ten, then what it has already, the oldest first
+  assert.deepEqual((await ask(annBox)).map((m) => m.id), [...ids(all - 10, all), ...ids(0, MOST_LISTED - 10)]);
+  // one who has said nothing still gets the oldest
+  assert.deepEqual((await ask(annPhone)).map((m) => m.id), ids(0, MOST_LISTED));
 });
 
 test('no message is kept whose head a box or a device would not take', async () => {

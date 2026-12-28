@@ -64,6 +64,8 @@ export const WAKE_FAILURES = 5;
 // a sealed message of MOST bytes: head, summary, and each piece's tag and length
 const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
 const MOST_SUMMARY_FIELD = 998;
+// the most messages in one answer to `list`
+export const MOST_LISTED = 5000;
 // the most a box and a device take of a message's head (core/mail/box, MOST_HEAD)
 export const MOST_SEALED_HEAD = 72 + 64 * 1024;
 // how far into a message its header block is looked for
@@ -979,7 +981,7 @@ export class Hold {
     });
     if (refused) return refused;
     if (`/mail/${msg.op}` !== path) return text(400, 'signed for another action');
-    if (msg.op === 'list') return json(await this.list());
+    if (msg.op === 'list') return json(await this.list(msg.key));
     if (msg.op === 'get') return this.get(msg);
     if (msg.op === 'ack') return this.ack(msg, account, fetchers);
     if (msg.op === 'fetchers') return this.setFetchers(msg, account.devices);
@@ -1258,12 +1260,14 @@ export class Hold {
     return json({ id });
   }
 
-  async list() {
-    const out = [];
-    for (const m of (await this.storage.list({ prefix: 'm:' })).values()) {
-      if (m.complete) out.push({ id: m.id, gen: m.gen, size: m.size, pieces: m.pieces, at: m.at, from: m.from });
-    }
-    return out;
+  // The oldest MOST_LISTED: a box takes no answer longer than 1 MiB. Those it
+  // has said it keeps come last, or while no device takes them they would hide
+  // all newer ones from it.
+  async list(key) {
+    const all = [...(await this.storage.list({ prefix: 'm:' })).values()].filter((m) => m.complete);
+    const kept = (m) => Number(m.acks.includes(key));
+    all.sort((a, b) => kept(a) - kept(b) || a.at - b.at);
+    return all.slice(0, MOST_LISTED).map((m) => ({ id: m.id, gen: m.gen, size: m.size, pieces: m.pieces, at: m.at, from: m.from }));
   }
 
   // part -1 is the head, 0.. the pieces

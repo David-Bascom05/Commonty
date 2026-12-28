@@ -196,7 +196,8 @@ A member's devices (any device the table lists for `account`):
 
 A member's devices and the boxes it named:
 
-- `list {account}` → `[{id, gen, size, pieces, at, from}]`.
+- `list {account}` → `[{id, gen, size, pieces, at, from}]`, 5,000 at most: the
+  oldest first, those the asking box has acknowledged after all others.
 - `get {account, id, part}`: `-1` the head, `0..` the pieces, as bytes.
 - `ack {account, id}`: a box has it (dropped once two have, one if only one is
   named), or a device took it in (dropped at once).
