@@ -5,7 +5,8 @@
 # not play. How fast it starts is held to counts that do not depend on the
 # machine (requests, bytes and parts before the first picture:
 # video-check.py), with the time printed beside a bare video element; two
-# deliberately slower players must fail those counts.
+# deliberately slower players must fail those counts. A sample plays too when
+# its bytes come before the window has opened their source.
 #   video-test.sh <this folder> <app/web> <chromium> <ffmpeg>
 set -eu
 here=$1 web=$2 chromium=$3 ff=$4
@@ -17,14 +18,14 @@ cp "$here/video-test.html" "$here/video-test.js" served/
 bash "$here/samples.sh" "$ff" served/samples
 # one run of the page: the player (video.js or a copy of it), the samples, the results file
 run() {
-  player=$1 samples=$2 out=$3
+  player=$1 samples=$2 out=$3 more=${4:-}
   rm -f "$out"
   python3 "$here/serve.py" served 8772 "$PWD/$out" &
   server=$!
   for _ in $(seq 100); do curl -sf -o /dev/null http://127.0.0.1:8772/video-test.html && break; sleep 0.1; done
   "$chromium" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --mute-audio --no-first-run \
     --autoplay-policy=no-user-gesture-required --user-data-dir="$HOME/profile-$out" --enable-logging=stderr --v=0 \
-    "http://127.0.0.1:8772/video-test.html?player=$player&s=$samples" > "chromium-$out.log" 2>&1 &
+    "http://127.0.0.1:8772/video-test.html?player=$player&s=$samples$more" > "chromium-$out.log" 2>&1 &
   browser=$!
   for _ in $(seq 1200); do [ -f "$out" ] && break; sleep 0.1; done
   kill $browser 2>/dev/null || true
@@ -38,6 +39,14 @@ run video.js pixel-h264.mp4,iphone-hevc.mov,sound-only.m4a results.json
 cat results.json | python3 -c 'import json,sys; r=json.load(sys.stdin); [x.pop("log", None) for x in r.values()]; print(json.dumps(r))'
 # how it starts: counts, not a clock (video-check.py), with the time printed beside a bare video element
 python3 "$here/video-check.py" results.json served/samples
+
+run video.js pixel-h264.mp4 late.json "&late"
+python3 - late.json <<'PY'
+import json, sys
+x = json.load(open(sys.argv[1]))["pixel-h264.mp4"]
+if x.get("timeout") or x["cannot"] is not None or not x.get("seek"): sys.exit(f"bytes before the source is open: {x}")
+print("plays when its bytes come before its source is open")
+PY
 
 # the limits bite: players made slower on purpose are found slower. One has a round trip more before
 # every range; the other reads the whole file in its first request

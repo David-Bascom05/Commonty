@@ -142,6 +142,9 @@ function player(video, source, url) {
 
   async function pump() {
     if (fetching || stopped || failed || next >= total) return;
+    // read before the window has opened the source, the file would find nowhere
+    // to go and a good video be called unplayable: `sourceopen` comes here too
+    if (source.readyState !== "open") return;
     // held: its opening range only
     if (waiting && next > 0) return;
     if (ready && ahead() > AHEAD && !video.seeking) return;
