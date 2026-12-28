@@ -2223,6 +2223,14 @@ fn a_stray_file_beside_a_batch_put_right_loses_nothing() {
     assert_eq!(removed_unread("a batch, and a stray file", "off the account"), Ok(()));
 }
 
+/// Nor does a removal by one who left, which follows the list and nobody had
+/// read, stand in the way of the next change: a new device joins
+#[test]
+fn a_removal_by_one_who_left_blocks_nobody() {
+    use commonty_records_store::chain::Change;
+    assert_eq!(said_by_one_who_left(|log| Change::Remove { log, count: 0, last: [0; 32] }, false), None);
+}
+
 /// One who left holds a batch back until it has, and then puts another in its
 /// place, or another there and at the next, written from a copy of its folder:
 /// neither counts. The batch held back does, for the one after it names it
@@ -2375,14 +2383,6 @@ fn a_log_set_aside_below_what_had_settled_is_made_again() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-/// Nor does a removal by one who left, which follows the list and nobody had
-/// read, stand in the way of the next change: a new device joins
-#[test]
-fn a_removal_by_one_who_left_blocks_nobody() {
-    use commonty_records_store::chain::Change;
-    assert_eq!(said_by_one_who_left(|log| Change::Remove { log, count: 0, last: [0; 32] }, false), None);
 }
 
 /// A new device first reached only the second box, and its first sync with the

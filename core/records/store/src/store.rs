@@ -301,6 +301,14 @@ impl Store {
         self.chain.access.upto(&self.replica.log) == u64::MAX
     }
 
+    /// Tells the replica which logs were closed for silence, or as their device
+    /// moved to another, while that device is listed still. Not those removed
+    /// by hand
+    pub(crate) fn tell_still_here(&mut self) {
+        let still = self.chain.aside.iter().filter(|log| self.chain.signers.get(*log).is_some_and(|s| (self.accepts)(s) == Standing::Now)).copied().collect();
+        self.replica.still_here(still);
+    }
+
     /// A log set aside goes on being written until the next sync has pulled
     /// what there is and switches to a new one, in one step with no box asked
     pub(crate) fn keep_writing(&mut self) {
@@ -1301,6 +1309,7 @@ impl Syncing<'_> {
     }
 
     pub(crate) fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        self.tell_still_here();
         // the settled checkpoint first: the batches under it may be gone. Only
         // only those [`Store::settled`] believes
         let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());

@@ -300,7 +300,7 @@ fn what_listed_devices_wrote_is_read_by_all_of_them() {
     // or put back (30301924), a closed batch lost to damage (30205592), a fork
     // noted lower than it was (30003087), a log closed below what a folder since
     // put back had sent (50003598) and below what had settled (50102211)
-    for seed in (from..from + n).chain([98, 406, 8500315, 9500978, 20301687, 30003087, 30205592, 30301924, 50003598, 50102211]) {
+    for seed in (from..from + n).chain([98, 406, 8500315, 9500978, 20301687, 30003087, 30205592, 30301924, 50003598, 50102211, 110101543]) {
         history(seed);
     }
 }

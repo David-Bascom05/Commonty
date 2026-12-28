@@ -100,7 +100,7 @@ may write and the settled checkpoint. Not of arrival order, repeats, or restarts
 Two devices on different links of the list, or of which one has not yet taken the
 settled checkpoint, may differ until both have synced.
 Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
-`apply`. **Was false**: 17, 25, 53. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
+`apply`. **Was false**: 17, 25, 53, 64. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
 of a set has no order; the loop in `advance` is where an order could enter, and it
 is only tested, by the simulator).
 
@@ -238,7 +238,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63. **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does.
 
@@ -326,11 +326,12 @@ write that only a device or another box has is made again after it. Another box'
 is written over only once it says nothing more (`deletes.rs`); one that only a removed
 device stays as it is. Where the box lost a link and a new device put its own there, those that
 follow nothing any more are said again after it, by whoever syncs next. A link that no
-device holds either is gone, and with it who wrote under it. **Was false**: 25, 28, 37, 38, 56, 57.
+device holds either is gone, and with it who wrote under it. **Was false**: 25, 28, 37, 38, 56, 57, 64.
 Where a checkpoint had settled under the part of the list the box lost, a device that
 joined meanwhile takes it on the word of one that comes back: a link that names the
 checkpoint and all who could write then. It is taken only if each of them signed for it,
-one of them still writes, and whoever writes now and is not named has nothing under it:
+one of them still writes (a log closed for silence, or
+as its device moved to another, counts while that device is listed), and whoever writes now and is not named has nothing under it:
 neither changes it holds nor changes it says are forgotten. Nor may it state an order
 number past the bound every batch keeps to, nor hold a value under a batch it does not
 count, or a count under another's name (tested). What it says a writer removed since had
@@ -497,6 +498,8 @@ Each was red before its mend.
 | 60 | E1, H2 | While the first box's list lacked a writer, a device wrote on top of what it had seen of that one: neither that nor anything it wrote later ever counted |
 | 61 | F4 | One who had left could set a lost phone's log aside at nothing, in a link nobody had read, and could block every later change with a removal |
 | 62 | F2, G2 | A stray file among a removed writer's batches held the removal up for half a year, and then what had been put right meanwhile was left out |
+| 63 | E1 | A log closed below what had settled of it, where the others stand on that checkpoint too: its device made nothing again that was gone, and asked the person about all that stood |
+| 64 | B1, G2 | A vouched checkpoint was refused where every writer that had agreed to it had moved to a new log since: that device showed older values for good |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
