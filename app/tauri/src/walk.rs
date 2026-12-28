@@ -452,6 +452,8 @@ fn from_device(command: &str, args: &Value) -> bool {
         "emoji" => true,
         "control" => what == "adminBoxesKept",
         "computers" => what == "known",
+        // its chats and settings are records on the device; an answer is not
+        "ai" => matches!(what, "state" | "chats" | "open" | "draft" | "rename" | "pin" | "delete" | "set"),
         _ => false,
     }
 }

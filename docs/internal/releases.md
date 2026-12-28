@@ -65,6 +65,9 @@ below).
 `.github/release/workers.py deploy --rev <commit>` deploys every Worker of
 `fleet/workers.json` whose code or declared settings changed, then checks all
 of them; `verify` checks only, `deploy --dry-run` says what would change.
+An older commit does not replace a newer one: the deploy fails and says which
+one is live. To go back on purpose, give `--repo` a plain copy of the older
+commit (`git archive`) and `--rev` its full id.
 The token is `CLOUDFLARE_API_TOKEN` or `--token-file`. A Worker's first
 deploy, and setting a secret, are by hand: its deploy script
 (`workers/*/deploy.sh`, `core/*/worker/deploy.sh`, `commonty alerts|storage|unlock
@@ -90,6 +93,12 @@ the older controller runs, the new copy can land in the same home as the
 other. It says "reduced redundancy: every instance in one home" the whole
 time. Go forward again as soon as it can be done. A state with a game server
 does not open in 0.46.
+
+**Every controller deploy ends with its pin**: `controller.url` in `flake.nix`,
+and its entry in `flake.lock`, name the commit that is live now, in a pull
+request of their own with `control-way-back` green, before anything else is
+released. Until it is in main, that check proves the way back to the wrong
+controller.
 
 ### The app on David's laptop
 
