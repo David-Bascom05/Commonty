@@ -160,6 +160,14 @@ new name, or goes back to the inbox. Deleting a folder deletes no mail. Sent
 mail stays in Sent; a message in Spam or the Trash is in its folder again when
 it comes back.
 
+**Labels.** Each label has a colour out of seven, or none, and a place: the
+person drags them, and new ones come last by name. Both are in
+`mail/labels.json`, sealed and synced beside the list; a message has a label's
+name alone, so an older app shows the labels grey and by name and leaves the
+file alone. Two devices that change it apart are joined label by label, a
+colour apart from a place; of two colours for one label the later stands. A
+label in no message keeps both for when it is used again.
+
 **Filters.** What a person has done with mail as it comes in: for mail from
 somebody, to one of their addresses, with words in it or with a file, into a
 folder, the archive or the Trash, a label, marked read, never in Spam. A filter

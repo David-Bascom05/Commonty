@@ -552,6 +552,10 @@ pub enum Mail {
     /// which are what an Undo puts back
     MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool>, #[serde(default)] trashed: Option<bool> },
     Label { ids: Vec<String>, label: String, on: bool },
+    /// a label's colour, one of the window's names for them; none: grey
+    LabelColour { label: String, colour: Option<String> },
+    /// a label put before another in the column, or last
+    LabelPut { label: String, before: Option<String> },
     /// the members this person has written with, the latest first: from their
     /// own mail alone, so it names nobody they do not know
     People,
@@ -824,8 +828,10 @@ pub struct MailList {
     pub unread: usize,
     /// the member's addresses: username, earlier names, aliases
     pub addresses: Vec<String>,
-    /// every label in use
+    /// every label in use, in the person's order
     pub labels: Vec<String>,
+    /// the colours they have
+    pub colours: BTreeMap<String, String>,
     /// the person's own folders, by name
     pub folders: Vec<MailFolder>,
     /// mail on the boxes that does not open here, a line each for who helps

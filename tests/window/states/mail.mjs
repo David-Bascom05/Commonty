@@ -56,13 +56,15 @@ const APP = `(() => {
   answers.mail = ((was) => (a) => {
     if (a.do === "list") {
       const l = was({ ...a, filter: { ...a.filter, archived: a.filter.archived || Boolean(a.filter.folder) } });
-      return { ...l, folders: folders.map((name) => ({ name, unread: name === "Work" ? 1234 : 0 })), entries: l.entries.filter((e) => (a.filter.folder || a.filter.archived ? (a.filter.folder ?? undefined) === filed(e) : true)) };
+      return { ...l, ...(window.__labels ? { labels: window.__labels, colours: { ...window.__colours } } : {}), folders: folders.map((name) => ({ name, unread: name === "Work" ? 1234 : 0 })), entries: l.entries.filter((e) => (a.filter.folder || a.filter.archived ? (a.filter.folder ?? undefined) === filed(e) : true)) };
     }
     if (a.do === "move") return { was: a.moves.flatMap((m) => all.filter((e) => m.ids.includes(e.id) && !e.sent).map((e) => {
       const from = filed(e) ?? (e.labels.includes(" archived") ? " archived" : "");
       e.labels = [...e.labels.filter((l) => l !== " archived" && !folders.includes(l)), ...(m.to ? [" archived"] : []), ...(folders.includes(m.to) ? [m.to] : [])];
       return { ids: [e.id], to: from };
     })) };
+    if (a.do === "labelColour") { window.__mail.push(a); window.__colours = { ...window.__colours, [a.label]: a.colour ?? undefined }; return { ok: true }; }
+    if (a.do === "labelPut") { window.__mail.push(a); const o = window.__labels.filter((l) => l !== a.label); o.splice(a.before ? o.indexOf(a.before) : o.length, 0, a.label); window.__labels = o; return { ok: true }; }
     if (a.do === "folderMake") { const folder = a.within ? a.within + "/" + a.name : a.name; folders = [...folders, folder].sort(); return { folder }; }
     if (a.do === "folderRemove") {
       const gone = folders.filter((f) => f === a.folder || f.startsWith(a.folder + "/")), out = all.filter((e) => gone.includes(filed(e))).map((e) => ({ ids: [e.id], to: filed(e) }));
@@ -236,6 +238,53 @@ await look({
           await press("Escape");
           await see(`!${over} && ${shows("A subject that", "2")}`, "Esc does not close the PDF and leave the message");
         }
+      }
+      // the labels: a colour given to one is on its rows and in its message, and they stand as they are put
+      {
+        const again = () => p.run(`window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
+        const inMenu = async (name) => { await see(`[...document.querySelectorAll(".c-menu button")].some((b) => b.textContent.trim() === "${name}")`, `no ${name} in the menu`); await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`); await see(`!document.querySelector(".c-menu")`, `${name} leaves the menu open`); };
+        const RED = "rgb(192, 57, 43)", asked = (a) => `JSON.stringify(window.__mail.findLast((x) => x.do.startsWith("label"))) === ${JSON.stringify(JSON.stringify(a))}`;
+        await p.run(`window.__labels = ["house", "tax", "trips"]; window.__colours = { tax: "a colour of later" }`);
+        await mail();
+        const lines = `[...document.querySelectorAll(".label-lines .folder-line")].map((l) => l.dataset.key).join()`;
+        if (width > 720) {
+          await see(`${lines} === "house,tax,trips"`, "the labels are not in the column");
+          const more = (l) => p.run(`document.querySelector('.label-lines [data-key="${l}"] c-iconbutton button').click()`);
+          await more("house");
+          await inMenu("Red");
+          await see(`getComputedStyle(document.querySelector('.label-lines [data-key="house"] .icon')).color === "${RED}"`, "the column does not show a label's colour");
+          await more("trips");
+          await inMenu("Move up");
+          await see(`${lines} === "house,trips,tax" && ${asked({ do: "labelPut", label: "trips", before: "tax" })}`, "Move up does not move a label");
+          // dragged to the end, and what the app then says is no other order
+          await p.run(`(() => { const row = document.querySelector(".label-lines"), a = row.querySelector('[data-key="house"]'), r = a.getBoundingClientRect(), b = [...row.querySelectorAll(".folder-line")].at(-1).getBoundingClientRect(); const ev = (t, on, x, y) => on.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 7, pointerType: "mouse", button: 0, clientX: x, clientY: y })); ev("pointerdown", a.querySelector(".folder"), r.left + 40, r.top + 10); ev("pointermove", row, r.left + 40, r.top + 30); ev("pointermove", row, r.left + 40, b.bottom + 2); ev("pointerup", row, r.left + 40, b.bottom + 2); })()`);
+          await see(`${lines} === "trips,tax,house" && ${asked({ do: "labelPut", label: "house", before: null })}`, "a label is not dragged to the end");
+          await p.run(`document.querySelector('.label-lines [data-key="tax"] .folder').focus(); document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }))`);
+          await see(`${lines} === "tax,trips,house" && document.activeElement.textContent === "tax"`, "Alt with an arrow does not move a label");
+          await again();
+          await pause();
+          if (!await p.run(`${lines} === "tax,trips,house"`)) found.push("the labels are in another order once they are read again");
+        } else {
+          const over = () => p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`);
+          await over();
+          await inMenu("house");
+          await see(`document.querySelector(".list-head h1").textContent === "house"`, "a label does not open on a phone");
+          await over();
+          await see(`document.querySelector(".c-menu")`, "the menu over a label's list does not open");
+          // (another menu opens in its place)
+          await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "Colour and place")?.click()`);
+          await inMenu("Red");
+          await mail();
+        }
+        await see(`document.querySelector('.msg[data-id="2"] .label-dot') && getComputedStyle(document.querySelector('.msg[data-id="2"] .label-dot')).backgroundColor === "${RED}" && document.querySelectorAll(".msg .label-dot").length === 1`, "a message's row does not show its label's colour");
+        if (process.argv[4]) writeFileSync(`${process.argv[4]}/labels-${width}.png`, await p.shot());
+        await row("2");
+        await see(`[...document.querySelectorAll(".tags .chip")].map((c) => Boolean(c.querySelector(".label-dot"))).join() === "false,true"`, "an open message does not show its label's colour");
+        await p.run(`window.__labels = []; window.__colours = {}`);
+        await mail();
+        await see(`!document.querySelector(".label-lines")`, "labels that are gone stay in the column");
+        if (width > 720 && await p.run(`[...document.querySelectorAll(".folders .folder")].some((f) => f.offsetHeight < 34)`)) found.push("the folders are squeezed in a low window");
+        await p.run("window.__labels = null");
       }
       // the person's folders: moved there by the menu, back by Undo, dragged there, and deleted
       const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);

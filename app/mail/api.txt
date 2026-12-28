@@ -15,6 +15,10 @@ crate::folders: impl Folders
 crate::folders: impl Mergeable for Folders
 crate::folders: impl OfSitting for Last
 crate::folders: pub const FOLDERS: &str
+crate::labels: impl Labels
+crate::labels: impl Mergeable for Labels
+crate::labels: impl<T: Clone + Default + Ord> Set<T>
+crate::labels: pub const LABELS: &str
 crate::lists: impl Mergeable for List
 crate::lists: impl Mergeable for Training
 crate::lists: impl OfSitting for Copied

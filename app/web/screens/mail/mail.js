@@ -16,6 +16,7 @@ import { pieces } from "../../shared/preview/pieces.js";
 import { kindOf, preview } from "../../shared/preview/preview.js";
 import { filterPopup, senderOf } from "./filters.js";
 import { folders, ownName } from "./folders.js";
+import { labels } from "./labels.js";
 import { namesIn, suggest } from "./people.js";
 import { invoke, $, status, isOpen, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
@@ -29,7 +30,7 @@ function park() {
 
 // what the mail screen remembers while the app runs
 // (`filed`: one of the person's own folders, and `folders` all of them)
-const view = { folder: "inbox", show: "all", to: null, label: null, filed: null, pane: null, labels: new Set(), folders: [] };
+const view = { folder: "inbox", show: "all", to: null, label: null, filed: null, pane: null, labels: new Set(), colours: {}, folders: [] };
 let screen = null;
 // the attachment shown over the mail, from the press on View: one at a time
 let pdf = null;
@@ -153,7 +154,7 @@ export const mail = {
     const list = el("section", { className: "list", ariaLabel: "Messages" },
       el("div", { className: "list-head" }, screen.title, screen.unfind, show),
       el("div", { className: "phone-tabs" }, screen.tabs,
-        withMenu(el("c-iconbutton", { icon: "filter", label: "Labels, addresses and filters" }), picks, { label: "Labels, addresses and filters", align: "end" })),
+        screen.choices = withMenu(el("c-iconbutton", { icon: "filter", label: "Labels, addresses and filters" }), picks, { label: "Labels, addresses and filters", align: "end" })),
       screen.pickBar = el("div", { className: "pick-bar", role: "toolbar", ariaLabel: "Selected messages", hidden: true }),
       screen.protection, screen.closed, screen.items);
     screen.reader = el("article", { className: "reader" });
@@ -213,7 +214,7 @@ function picks() {
     ...(view.folder === "drafts" ? [] : [{ heading: "Show" },
       ...SHOWS.map(([value, label]) => ({ label, checked: view.show === value, onpick: () => { view.show = value; screen.show.value = value; load(); } }))]),
     ...own.listed(),
-    ...(view.labels.size ? [{ heading: "Labels" }, ...[...view.labels].sort().map((l) => ({ label: l, checked: view.label === l, onpick: () => pick({ label: l }) }))] : []),
+    ...tagged.picks(screen.choices),
     { heading: "Mail" }, { label: "Archive", icon: "box", onpick: () => pick({ folder: "archive" }) },
     { label: "Trash", icon: "trash", onpick: () => pick({ folder: "trash" }) },
     { heading: "Addresses" },
@@ -230,6 +231,14 @@ function pick(change) {
 
 // where a message stands: "" the inbox, the Archive, or a folder's whole name
 const placeOf = (e) => (!archived(e) ? "" : view.folders.find((f) => e.labels.includes(f.name))?.name ?? ARCHIVED);
+const tagged = labels({
+  view,
+  at: () => view.label,
+  show: (label) => pick({ label }),
+  opens: (...a) => own.opens(...a),
+  drawn: () => { if (!screen) return; drawFolders(); drawList(); if (screen.message) drawReader(); },
+  load: () => { if (screen) load(); },
+});
 const own = folders({
   all: () => view.folders,
   at: () => view.filed,
@@ -273,6 +282,8 @@ function find(text, typing = false) {
 
 function drawFolders() {
   const f = screen.folders;
+  // one is being dragged: drawn once it is let go
+  if (f.querySelector(".arranging")) return;
   f.classList.toggle("closed", view.pane === false);
   f.classList.toggle("open", view.pane === true);
   const item = (label, name, on, onclick, n, cls = "") => el("button", { type: "button", className: `folder ${cls}${on ? " on" : ""}`, onclick },
@@ -288,8 +299,7 @@ function drawFolders() {
     drop(" spam", item("Spam", "spam", plain && view.folder === "spam", () => pick({ folder: "spam" }))),
     drop(TRASHED, item("Trash", "trash", plain && view.folder === "trash", () => pick({ folder: "trash" }))),
     ...own.column(item),
-    ...(view.labels.size ? [el("div", { className: "rule" }), el("span", { className: "head", text: "Labels" }),
-      ...[...view.labels].sort().map((l) => item(l, "label", view.label === l, () => pick({ label: l }), 0, "small"))] : []),
+    ...tagged.column(item),
     el("div", { className: "rule" }),
     el("span", { className: "head", text: "Addresses" }),
     ...(screen.addresses ?? []).map((a) => item(full(a), "at", view.to === a, () => pick({ to: a }), 0, "small addr")),
@@ -389,7 +399,7 @@ async function read() {
   screen.picked = new Set(pickedOnes().map((e) => e.id));
   screen.unread = l.unread;
   screen.addresses = l.addresses;
-  if (l.labels) view.labels = new Set(l.labels);
+  tagged.listed(l);
   if (l.folders) view.folders = l.folders;
   // the one shown was renamed or deleted on another device
   if (view.filed && l.folders && !l.folders.some((f) => f.name === view.filed)) { pick({}); return; }
@@ -541,6 +551,7 @@ function drawList(from = 0) {
       } },
       el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
         idsOf(e).length > 1 ? el("span", { className: "many", text: String(idsOf(e).length), title: `${idsOf(e).length} messages` }) : null,
+        tagged.dots(e),
         el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, when(e.received))),
       el("span", { className: "below" }, el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }),
         el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))),
@@ -942,7 +953,7 @@ function drawMessage() {
     if (o.state === "waiting" || cameBack(o)) parts.push(el("c-notice", { tone: o.state === "waiting" ? "wait" : "warn", text: said }));
   }
   const tags = e.labels.filter((l) => !OWN.includes(l) && l !== placeOf(e));
-  parts.push(el("div", { className: "tags", hidden: !tags.length }, ...tags.map((t) => el("span", { className: "chip" }, el("span", { className: "name", text: t, title: t }),
+  parts.push(el("div", { className: "tags", hidden: !tags.length }, ...tags.map((t) => el("span", { className: "chip" }, tagged.dot(t), el("span", { className: "name", text: t, title: t }),
     el("button", { type: "button", ariaLabel: `Remove label ${t}`, onclick: () => setLabel(t, false) }, icon("x")))))); // a chip's own remove, as in c-chips
   if (m.attachments.length) parts.push(filesOf(m));
   // HTML only in the mail frame, as the app cleaned it; else the text
@@ -1097,7 +1108,7 @@ function drawPicked() {
 // the labels there are, ticked where all the selected have them, and a new one
 function labelsFor() {
   const all = (l) => pickedOnes().every((e) => e.labels.includes(l));
-  const there = [...view.labels].sort().map((l) => ({ label: l, many: true, checked: all(l), onpick: () => labelPicked(l, !all(l)) }));
+  const there = [...view.labels].map((l) => ({ label: l, icon: "label", tint: tagged.tint(l), many: true, checked: all(l), onpick: () => labelPicked(l, !all(l)) }));
   return [...there, ...(there.length ? ["-"] : []), { label: "New label", icon: "plus", onpick: askNewLabel }];
 }
 function askNewLabel() {
@@ -1245,7 +1256,7 @@ function labelPicks() {
   const picks = el("span", { className: "label-picks" });
   const draw = () => {
     const typed = screen.labelField.value.trim().toLowerCase(), has = screen.message.entry.labels;
-    picks.replaceChildren(...[...view.labels].filter((l) => !has.includes(l) && l.toLowerCase().includes(typed)).sort().slice(0, PICKS)
+    picks.replaceChildren(...[...view.labels].filter((l) => !has.includes(l) && l.toLowerCase().includes(typed)).slice(0, PICKS)
       .map((l) => el("c-button", { label: l, title: l, icon: "label", size: "tiny", variant: "secondary", onclick: () => { screen.labelField.value = ""; setLabel(l, true); } })));
   };
   screen.labelField.oninput = draw;

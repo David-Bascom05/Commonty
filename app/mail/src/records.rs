@@ -43,6 +43,36 @@ pub(crate) fn record<T: Mergeable + Send + Sync + 'static>(d: &Device, name: &st
     Ok(read)
 }
 
+/// The record for a screen, which waits on no box for it: one that is not on
+/// this device yet is as it was last known, and comes behind it (`settled`)
+pub(crate) fn here<T: Mergeable + Default + Send + Sync + 'static>(d: &Device, name: &str) -> Arc<T> {
+    let on_device = d.with_client(|c| Ok(heads(c, name).is_empty() || (c.heads_of(name).len() < 2 && c.is_here(name))));
+    if on_device == Ok(true) {
+        match record(d, name) {
+            Ok(r) => return r.unwrap_or_default(),
+            Err(e) => eprintln!("mail: {name} cannot be read: {e}"),
+        }
+    }
+    let known = d.this_sitting().and_then(|s| s.memory(|r: &mut Records| r.0.get(name).map(|k| k.1.clone()))).flatten();
+    known.and_then(|k| k.downcast().ok()).unwrap_or_default()
+}
+
+/// The record fetched, and whether it is other than a screen was shown
+pub(crate) fn settled<T: Mergeable + Default + PartialEq + Send + Sync + 'static>(d: &Device, name: &str) -> bool {
+    let was = here::<T>(d, name);
+    match record::<T>(d, name) {
+        Ok(now) => now.unwrap_or_default() != was,
+        Err(e) => {
+            eprintln!("mail: {name} is looked at later: {e}");
+            false
+        }
+    }
+}
+
+pub(crate) fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs())
+}
+
 /// The record changed: `change` makes the new one from it, None to leave it.
 /// In this device's storage when it returns
 pub(crate) fn update<T: Mergeable>(d: &Device, name: &str, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<(), String> {

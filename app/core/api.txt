@@ -198,6 +198,8 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: FolderRename { folder: String, name: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Forward { id: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Label { ids: Vec<String>, label: String, on: bool }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: LabelColour { label: String, colour: Option<String> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: LabelPut { label: String, before: Option<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: List { filter: MailFilter }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Look { id: String, index: usize, from: usize }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: MakeAlias { name: String }
@@ -331,6 +333,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailFo
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailFolder :: pub unread: usize
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub addresses: Vec<String>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub colours: BTreeMap<String, String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub entries: Vec<MailEntry>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub folders: Vec<MailFolder>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList :: pub labels: Vec<String>

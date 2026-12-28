@@ -17,6 +17,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Manager;
 
+static LABEL_RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
 static LOADED: AtomicBool = AtomicBool::new(false);
 
@@ -880,7 +881,11 @@ fn mail(action: Value) -> Result<Value, String> {
                 "older" => (entries().into_iter().take(1).collect(), None),
                 _ => (list, None),
             };
-            Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "addresses": ["david", "shopping.k7d2", "bank.p4x9"], "folders": [{ "name": "House", "unread": 0 }, { "name": "House/Orders", "unread": 2 }] }))
+            Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "colours": if LABEL_RED.load(std::sync::atomic::Ordering::Relaxed) { json!({ "boxes": "red" }) } else { json!({}) }, "addresses": ["david", "shopping.k7d2", "bank.p4x9"], "folders": [{ "name": "House", "unread": 0 }, { "name": "House/Orders", "unread": 2 }] }))
+        }
+        "labelColour" => {
+            LABEL_RED.store(a["colour"] == "red", std::sync::atomic::Ordering::Relaxed);
+            Ok(json!({ "ok": true }))
         }
         "move" => {
             let mut was = vec![];
@@ -1790,6 +1795,8 @@ fn desktop() -> Vec<Step> {
         s("MailKeys", "window.__key('?')", ".mail-keys dd"),
         // two labelled at once: the first, opened, has the label
         s("MailLabelTwo", "window.__done = false; window.__key('Escape'); setTimeout(() => { [...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click()); setTimeout(() => { __w.click('.pick-bar button[aria-label=Label]'); setTimeout(() => { __w.click('.c-menu button', 'boxes'); setTimeout(() => { __w.click('.pick-bar button[aria-label=\"Clear selection\"]'); __w.click('.mail .msg', 'Photos from the weekend'); window.__done = true; }, 500) }, 400) }, 400) }, 400)", "=window.__done && document.querySelector('.reader h2')?.textContent.includes('Photos') && [...document.querySelectorAll('.reader .tags > *')].some((t) => t.textContent.trim() === 'boxes')"),
+        // its colour, on its messages too (the menu in one step: it closes when the window is left)
+        s("MailLabelColour", "(async () => { __w.click('.label-lines c-iconbutton button'); for (let i = 0; i < 40 && !document.querySelector('.c-menu'); i++) await new Promise((r) => setTimeout(r, 50)); __w.click('.c-menu button', 'Red'); })()", "=getComputedStyle(document.querySelector('.label-lines .icon')).color === 'rgb(192, 57, 43)' && document.querySelectorAll('.mail .msg .label-dot').length > 0"),
         // two picked, archived as one, and back by Undo
         s("MailPicked", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click())", "=document.querySelector('.pick-bar')?.checkVisibility() && document.querySelectorAll('.msg.picked').length === 2"),
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),

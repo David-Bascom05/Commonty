@@ -28,7 +28,8 @@ use commonty_app_core::spam;
 use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
-use crate::{old, opened};
+use crate::labels::{self, Labels, LABELS};
+use crate::{old, opened, records};
 use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
 use crate::words;
@@ -223,6 +224,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
     let mut search = asked.as_ref().map(|a| Search::of(d, a)).unwrap_or_default();
     let mut read = std::collections::BTreeMap::new();
     let folders = crate::folders::here(d).names();
+    let looks = records::here::<Labels>(d, LABELS);
     let list = d.with_client(|c| {
         let filter = Filter {
             unread: f.unread,
@@ -248,6 +250,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             found = words::in_short(read.iter().filter(|(id, _)| !words.words.contains_key(*id)));
             deleted = page.deleted.into_iter().filter(|id| words.words.contains_key(id)).collect();
         }
+        let labels = looks.ordered(lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect());
         let list = MailList {
             protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
@@ -256,7 +259,8 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             }).collect(),
             unread: lists::unread(c, &all),
             addresses: Vec::new(),
-            labels: lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect(),
+            colours: looks.colours(&labels),
+            labels,
             folders: crate::folders::shown(&folders, &all),
             not_opened: d.this_sitting().and_then(|s| s.memory(|n: &mut NotOpened| n.0.clone())).unwrap_or_default(),
             next: page.next,
@@ -845,7 +849,8 @@ impl MailExt for Device {
                     eprintln!("mail: the folders are looked at later: {e}");
                     false
                 });
-                let changed = filed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
+                let looks = records::settled::<Labels>(self, LABELS);
+                let changed = filed || looks || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
                 json!({ "changed": changed })
             }
             Mail::Open { id, quietly } => {
@@ -933,6 +938,14 @@ impl MailExt for Device {
                     }
                     any.then_some(()).ok_or_else(|| "no such message".into())
                 })?;
+                json!({ "ok": true })
+            }
+            Mail::LabelColour { label, colour } => {
+                labels::colour(self, label, colour.as_deref())?;
+                json!({ "ok": true })
+            }
+            Mail::LabelPut { label, before } => {
+                labels::put(self, label, before.as_deref())?;
                 json!({ "ok": true })
             }
             Mail::Send { to, cc, bcc, subject, body, confirm, files, draft } | Mail::CheckSend { to, cc, bcc, subject, body, confirm, files, draft } => {

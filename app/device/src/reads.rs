@@ -26,6 +26,8 @@ pub const MAIL_WORDS: &str = "mail/words.json";
 pub const MAIL_FOLDERS: &str = "mail/folders.json";
 /// and what is done with mail as it comes in
 pub const MAIL_RULES: &str = "mail/rules.json";
+/// and the colour and place of each label
+pub const MAIL_LABELS: &str = "mail/labels.json";
 
 /// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
 /// once read: what screens draw from. Never library files.
@@ -36,6 +38,7 @@ pub const KEPT: &[&str] = &[
     MAIL_WORDS,
     MAIL_FOLDERS,
     MAIL_RULES,
+    MAIL_LABELS,
     "photos/state",
     "photos/settings",
     "photos/colours",

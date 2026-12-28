@@ -48,6 +48,8 @@ mod several;
 mod unread;
 // the first words in the list
 mod words;
+// the colours and places of labels
+mod labelled;
 // the person's own folders
 mod filed;
 // what is done with mail as it comes in
