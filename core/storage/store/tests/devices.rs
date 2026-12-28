@@ -2241,3 +2241,47 @@ fn records_signed_again_go_on_past_a_box_that_takes_none() {
         assert!(bs.iter().all(|b| record(b)));
     }
 }
+
+// What a device that left had signed (storage.md): the line another writes is
+// read by every device, one that joined since too, and goes on once the one
+// that wrote it leaves; until an app is through, it is told of the device
+#[test]
+fn what_a_device_that_left_had_signed_is_written_down() {
+    let dir = TempDir::new().unwrap();
+    let bs = retaining_boxes(3);
+    let mut a = laptop(&dir, &bs);
+    let mut phone = join(&dir, &mut a, &bs, "phone");
+    let gone = phone.device_key().public();
+    phone.put("notes/one", b"one").unwrap();
+    phone.put("notes/two", b"two").unwrap();
+    phone.sync().unwrap();
+    a.sync().unwrap();
+    let hash = |b: &[u8]| *blake3::hash(b).as_bytes();
+    let (files, whole) = a.left_files(&|p| p == "notes/one");
+    assert!(whole && files == [hash(b"one")].into());
+    assert!(a.keep_left(gone, &files).is_err(), "it has not left");
+    assert!(a.left_waiting("notes").unwrap().is_empty());
+    a.revoke("phone").unwrap();
+    assert_eq!(a.left_waiting("notes").unwrap().iter().map(|w| w.device).collect::<Vec<_>>(), [gone]);
+    assert!(!a.left_counts(&gone, &hash(b"one")));
+    assert_eq!((a.keep_left(gone, &files).unwrap(), a.left_lines()), (1, 1));
+    assert_eq!((a.keep_left(gone, &files).unwrap(), a.left_lines()), (0, 1), "nothing is said twice");
+    // found later: one more line
+    a.keep_left(gone, &[hash(b"two")].into()).unwrap();
+    a.left_done(&gone, "notes").unwrap();
+    assert!(a.left_waiting("notes").unwrap().is_empty());
+    assert_eq!(a.left_waiting("letters").unwrap().len(), 1, "each app for itself");
+    a.sync().unwrap();
+    let mut tablet = join(&dir, &mut a, &bs, "tablet");
+    tablet.sync().unwrap();
+    let both = |c: &Client| (c.left_counts(&gone, &hash(b"one")), c.left_counts(&gone, &hash(b"two")));
+    assert_eq!(both(&tablet), (true, true));
+    assert!(tablet.signers_and_left().counts(&gone, || hash(b"one")));
+    assert!(!tablet.left_counts(&gone, &hash(b"three")) && !tablet.signers().accepts(&gone));
+    // the one that wrote it leaves: its word is said again, or is no word
+    let first = a.device_key().public();
+    tablet.revoke("laptop").unwrap();
+    assert_eq!(both(&tablet), (false, false), "lines by listed devices only");
+    tablet.keep_left(first, &Default::default()).unwrap();
+    assert_eq!(both(&tablet), (true, true));
+}

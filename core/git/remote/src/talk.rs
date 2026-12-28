@@ -309,7 +309,7 @@ pub fn load(
     names_key: Option<&Key>,
 ) -> Vec<Rec> {
     let mut recs = Vec::new();
-    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
+    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() } };
     for (_, b) in batches(area) {
         if let Ok(o) = open(&b, rid, owner, &own) {
             if o.author == *owner {
