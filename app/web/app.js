@@ -616,6 +616,8 @@ header.addEventListener("home", () => {
 // popup closes, a screen deeper in goes back as its own way out does. Whether
 // it was for the page; if not, the phone does what it does
 function phoneBack() {
+  // a menu first, as Esc closes it
+  if (document.querySelector(".c-layer")) { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); return true; }
   const popups = document.querySelectorAll(".c-veil .c-popup-x");
   if (popups.length) { popups[popups.length - 1].click(); return true; }
   return Boolean(current?.screen.back?.());

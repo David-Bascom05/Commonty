@@ -834,7 +834,7 @@ function drawMessage() {
   if (!e.canReply && !e.sent && m.noReply) notes.push(m.noReply);
   if (notes.length) parts.push(el("span", { className: "quiet", text: notes.join(". ") }));
   parts.push(...turns.filter((t) => !before(t)).map((t) => turn(m, t)));
-  parts.push(el("div", { className: "phone-acts" },
+  const acts = el("div", { className: "phone-acts" },
     e.canReply ? el("c-button", { label: "Reply", onclick: () => reply() }) : null,
     e.sent || e.spam ? null : el("c-button", { label: archived(e) ? "Move to inbox" : "Archive", variant: "secondary", onclick: () => putAway(e) }),
     withMenu(el("c-iconbutton", { variant: "edge", size: "large", label: "More" }), () => [
@@ -843,8 +843,8 @@ function drawMessage() {
       { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
       { label: "Label", icon: "label", onpick: () => askLabel(true) },
       ...(e.sent ? [] : [{ label: e.spam ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(e) }]),
-    ], { label: "More", align: "end" })));
-  r.replaceChildren(el("div", { className: "reader-in" }, ...parts));
+    ], { label: "More", align: "end" }));
+  r.replaceChildren(el("div", { className: "reader-in" }, ...parts), acts);
   if (m.html !== null) {
     // filled where it waits, and only then moved: what it shows loads once, as
     // it comes in. Moved first it loads twice, and Chromium can leave it blank
@@ -1636,7 +1636,7 @@ function writer(p, over, under = null) {
       else toast("Draft discarded", "", now.undo);
       await done();
     }, { icon: "trash", className: "sign" });
-    const closing = btn("Close", close, { icon: "x" });
+    const closing = btn("Close", close, { icon: "x", className: "closing" });
 
     // the same draft on a screen of its own
     const whole = async () => {

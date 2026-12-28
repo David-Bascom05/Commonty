@@ -58,7 +58,12 @@ class Header extends Kit {
   }
   // one step in, or not: the bar is not made again, so what is typed in it stands
   get sub() { return Boolean(this._sub); }
-  set sub(v) { this._sub = v; this.classList.toggle("sub", Boolean(v)); }
+  set sub(v) {
+    this._sub = v;
+    this.classList.toggle("sub", Boolean(v));
+    // on a phone the search field stands where the way back is
+    if (v) this.classList.remove("searching");
+  }
   // the space switcher: the current space as a pill, and a menu of every
   // one, grouped (a group with none in it has no heading)
   switcher(fire) {
