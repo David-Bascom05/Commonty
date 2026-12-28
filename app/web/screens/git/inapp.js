@@ -51,6 +51,12 @@ const host = {
   changed,
 };
 
+// an issue made from outside Git's own pages (Monty): where it is
+export async function issue(repo, title, body) {
+  const r = await own.newIssue(me(), repo, title, body);
+  return to.issue(me(), repo, r.number);
+}
+
 let at = "/";
 const walked = trail();
 

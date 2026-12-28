@@ -587,13 +587,57 @@ followed then.
   take no grammar. Pages are written by name in brackets, guides as
   `[guide:apps/photos/albums]`; both are taken out of the words, only ones
   that exist lead anywhere, and guides become the panel's buttons. The page
-  that is open is told only as what "this page" means: told by itself, it was
-  taken for the answer to plain questions.
+  that is open is told only with a message that has a word such as "this" or
+  "here" in it (`prompt.rs`, `HERE`): told always, it was taken for the answer
+  to plain questions.
 - **Measured** with Qwen3.5 4B standing in for a provider, on the half of the
-  cases never looked at while the instructions were written: 113 of 128 pages
-  right; 7 of 80 plain questions wrong, six of them by opening the page that
-  was open. No provider's own model has been measured: that waits for a
-  member's own key.
+  cases not used while the instructions were written. The model draws by
+  chance, so the pages were run three times: 110, 113 and 120 of 128 right.
+  4 of 80 plain questions were answered wrong. With the open page told always
+  it was 113, 111 and 110, and 7 of 80, six of them by opening that page; that
+  fault was seen on this half, so it is no longer an unseen one. No
+  provider's own model has been measured: that waits for a member's own key.
+
+### He does things
+
+A provider's or ChatGPT's model may offer to do one of a short list
+(`core/monty/src/does.rs`): a search in Files, Mail, Pages or Git, a new page,
+a new issue, a new event. It writes one line, `DO {...}`, since ChatGPT's way
+takes no tools; the code checks every name, field and length, and anything
+else in it makes the line nothing. The window tells which of them it can do
+now: the app is on, no organisation space for a page or an event, no phone
+that only reads for an issue.
+
+- **Shown first.** A card says all of it: the title, the whole text, the day
+  as a date. The repository of an issue and the calendar of an event are
+  picked on the card, on this device, and no name of either goes to the
+  company. Nothing is done before the press on the card; typed words never
+  are one.
+- **Done by the window** (`app/web/monty/does.js`), with what the card said,
+  through the calls the apps' own pages use. Then one line says what was made,
+  with Open. There is no Undo yet: the page, row or issue is deleted where it
+  is.
+- **An event** is a row of a Pages database that is shown as a calendar, and
+  where there is none yet, of a new one called Calendar. A date there has no hour, so the time
+  stands before the name. The model is not told today's date, so it says "friday"
+  or "+3", and the window works out the day. A date is written with its month as
+  a word: as numbers, day and month were swapped.
+- **Measured** with Qwen3.5 4B standing in for a provider: of 20 things to do
+  or not to do that the instructions were mended on, 3 and 4 went wrong in two
+  runs; of 20 the instructions were not mended on, 4 and 6. Most often no card
+  came; three cards had a wrong day or time, which stand on the card; once he
+  said he had made an event and had not. No provider's own model has been
+  measured.
+- **Nothing is said to be done that was not** (`core/monty/src/truth.rs`), on
+  every route. The window tells the session which press did what. A sentence
+  of a model in which Monty says he added, sent or deleted something is held
+  back while it is written, and what was really done in this conversation, or
+  that nothing was, stands in its place. Sentences are read by their words,
+  in seven languages, so an unusual one can still get past, and a true one of
+  another kind can be taken out. A text he was asked to write may say "I have
+  sent it".
+- What is asked for goes to the company as any message does. What is found,
+  and whether it was done, does not, except that the member said yes or no.
 
 ### The guides in the panel
 
