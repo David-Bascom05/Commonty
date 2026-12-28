@@ -40,6 +40,10 @@ impl Control {
     }
 
     fn post(&self, req: &ClientRequest) -> Result<Envelope, String> {
+        self.asked(req).map_err(|e| e.said)
+    }
+
+    fn asked(&self, req: &ClientRequest) -> Result<Envelope, Unsent> {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(20)))
             .http_status_as_error(false)
@@ -53,7 +57,7 @@ impl Control {
         let status = r.status().as_u16();
         let body = r.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| e.to_string())?;
         if status != 200 {
-            return Err(refusal(&String::from_utf8_lossy(&body)));
+            return Err(Unsent { said: refusal(&String::from_utf8_lossy(&body)), refused: (400..500).contains(&status) });
         }
         let reply: Envelope = serde_json::from_slice(&body).map_err(|_| "the control service answered oddly")?;
         reply.verify(&self.key, &self.fleet, &req.subject, now())?;
@@ -95,13 +99,41 @@ impl Control {
     /// The same, the payload made once the challenge is known (an owner's
     /// proof is bound to it)
     pub fn call_with(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String> {
+        self.call_told(signer, subject, op, payload).map_err(|e| e.said)
+    }
+
+    fn call_told(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: &dyn Fn(&str) -> Result<String, String>) -> Result<String, Unsent> {
+        // nothing was asked for before the last step
+        let before = |said| Unsent { said, refused: true };
+        let req = self.prepared(signer, subject, op, payload).map_err(before)?;
+        Ok(self.asked(&req)?.payload)
+    }
+
+    fn prepared(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: &dyn Fn(&str) -> Result<String, String>) -> Result<ClientRequest, String> {
         let mut seed = [0u8; 32];
         getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
         let ask = self.signed(signer, subject, hex::encode(seed), "challenge", "null".into())?;
         let challenge: Challenge = serde_json::from_str(&self.post(&ask)?.payload).map_err(|e| e.to_string())?;
         let body = payload(&challenge.nonce)?;
-        let req = self.signed(signer, subject, challenge.nonce, op, body)?;
-        Ok(self.post(&req)?.payload)
+        self.signed(signer, subject, challenge.nonce, op, body)
+    }
+}
+
+/// Why something asked of the control service did not go through
+pub struct Unsent {
+    pub said: String,
+    /// it was not done, for certain: refused, or never asked. False when the
+    /// answer was lost, or the service failed on the way
+    pub refused: bool,
+}
+impl From<String> for Unsent {
+    fn from(said: String) -> Unsent {
+        Unsent { said, refused: false }
+    }
+}
+impl From<&str> for Unsent {
+    fn from(said: &str) -> Unsent {
+        said.to_string().into()
     }
 }
 
@@ -185,12 +217,17 @@ impl Device {
     /// a proof from this device that the account owning it still stands
     /// (core/control/worker/src/owner.rs), bound to this one request
     pub fn owner_call(&self, control: &Control, a: &Added, op: &str, body: String) -> Result<String, String> {
+        self.owner_call_told(control, a, op, body).map_err(|e| e.said)
+    }
+
+    /// The same, and whether a failure is a clear no
+    pub fn owner_call_told(&self, control: &Control, a: &Added, op: &str, body: String) -> Result<String, Unsent> {
         let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
         let (k, owner) = seed_signer(&seed);
         let sign = |m: &[u8]| Signer::sign(&k, m).to_bytes();
         let account = hex::encode(self.account_key()?);
         let (me, device) = self.device_signer()?;
-        control.call_with(&sign, &owner, op, &|nonce| {
+        control.call_told(&sign, &owner, op, &|nonce| {
             let bytes = commonty_control_worker::owner::proof_bytes(&control.fleet, &a.box_key, &owner, &account, nonce);
             serde_json::to_string(&commonty_control_worker::owner::Proven {
                 proof: commonty_control_worker::owner::Proof {
@@ -713,4 +750,71 @@ pub static PENDING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn name_of(st: &commonty_accounts_worker::service::State, account: &[u8; 32]) -> Option<String> {
     st.names.accounts.iter().find(|m| &m.key == account).map(|m| String::from_utf8_lossy(m.name.bytes()).into_owned())
+}
+
+#[cfg(test)]
+mod told_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    // a control service that hands out a challenge and answers what is asked
+    // next with `answer`: a whole HTTP reply, or nothing at all
+    fn service(challenge: bool, answer: &'static str) -> Control {
+        let key = SigningKey::from_bytes(&[5; 32]);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let control = Control {
+            endpoint: format!("http://{}", listener.local_addr().unwrap()),
+            fleet: "66".repeat(32),
+            key: hex::encode(key.verifying_key().to_bytes()),
+            epoch: 1,
+        };
+        let fleet = control.fleet.clone();
+        std::thread::spawn(move || {
+            for first in [challenge, false] {
+                let Ok((mut s, _)) = listener.accept() else { return };
+                let (mut got, mut buf) = (Vec::new(), [0; 4096]);
+                let req: ClientRequest = loop {
+                    let n = s.read(&mut buf).unwrap();
+                    got.extend_from_slice(&buf[..n]);
+                    let body = got.windows(4).position(|w| w == b"\r\n\r\n").map(|at| &got[at + 4..]);
+                    if let Some(req) = body.and_then(|b| serde_json::from_slice(b).ok()) {
+                        break req;
+                    }
+                };
+                if !first {
+                    s.write_all(answer.as_bytes()).unwrap();
+                    return;
+                }
+                let payload = serde_json::json!({ "subject": req.subject, "nonce": "ab", "expires": now() + 60 }).to_string();
+                let reply = Envelope {
+                    fleet: fleet.clone(), audience: req.subject, sender: 0, epoch: 1, sequence: 1, expires: now() + 60,
+                    operation: "client-v2".into(), payload, signature: String::new(),
+                };
+                let reply = serde_json::to_string(&reply.sign(&key).unwrap()).unwrap();
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+            }
+        });
+        control
+    }
+
+    fn told(challenge: bool, answer: &'static str) -> (String, bool) {
+        let me = SigningKey::from_bytes(&[7; 32]);
+        let subject = hex::encode(me.verifying_key().to_bytes());
+        let sign = |m: &[u8]| Signer::sign(&me, m).to_bytes();
+        let e = service(challenge, answer).call_told(&sign, &subject, "job-send", &|_| Ok("{}".into())).err().unwrap();
+        (e.said, e.refused)
+    }
+
+    #[test]
+    fn a_refusal_is_told_from_a_lost_answer() {
+        let taken = "HTTP/1.1 409 Conflict\r\nContent-Length: 9\r\nConnection: close\r\n\r\njob-taken";
+        assert_eq!(told(true, taken), ("job-taken".into(), true));
+        // the service fell over: it may have done it
+        assert!(!told(true, "HTTP/1.1 500 Oops\r\nContent-Length: 4\r\nConnection: close\r\n\r\noops").1);
+        // no answer, or one not signed by it
+        assert!(!told(true, "").1);
+        assert!(!told(true, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").1);
+        // it never came to asking
+        assert!(told(false, "").1);
+    }
 }
