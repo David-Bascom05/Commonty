@@ -11,7 +11,8 @@ description: Have new photos and videos added by themselves.
 The camera's folder is chosen at first. Turn on the others you want under it, such as screenshots.
 
 - **Only on Wi-Fi** is on at first. **Only while charging** is off.
-- Photos go up while Commonty is unlocked, also when it is not on the screen. Once it is locked they wait, and go on from there at the next unlock.
+- Photos go up while Commonty is unlocked, also when it is not on the screen.
+- New photos also go up while Commonty is locked, usually within an hour or two. Android picks the moment. They show in Photos after the next unlock.
 - Nothing on the phone is changed or deleted. A photo you delete on the phone stays in Photos.
 
 ## On a computer
