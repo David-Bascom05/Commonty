@@ -667,12 +667,12 @@ async function openDisplay() {
     body.append(shownBy("Order", s.order, ORDERS, (v) => { s.order = v; again(); }));
   }
   if (s.layout === "list" || place.kind === "mine") body.append(el("div", { className: "pj-shown", role: "group", ariaLabel: "Shown in the list" }, ...SHOWN.filter(([k]) => k !== "project" || place.kind !== "project").map(([k, label]) =>
-    el("button", { type: "button", ariaPressed: String(!s.hide.includes(k)), text: label, onclick: (e) => { // small and many, each on or off: not the kit's buttons
+    el("button", { type: "button", ariaPressed: String(!s.hide.includes(k)), onclick: (e) => { // small and many, each on or off: not the kit's buttons
       const off = s.hide.includes(k);
       s.hide = off ? s.hide.filter((x) => x !== k) : [...s.hide, k];
-      e.target.ariaPressed = String(off);
+      e.currentTarget.ariaPressed = String(off);
       draw();
-    } }))));
+    } }, icon(PROPERTY_ICON[label], 14), label))));
   if (place.team && place.kind === "list" && place.scope !== "deleted" && place.scope !== "triage") body.append(el("div", { className: "foot" }, ...viewButtons(s, () => shown?.close(false))));
   const shown = popover(displayButton, { label: "Display", className: "pj-display-panel", align: "end", body });
 }

@@ -3,6 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { confirmPopup } from "../../kit/popup.js";
 import { writingIn } from "./written.js";
 
 // a small action in a row or a bar
@@ -99,10 +100,10 @@ export function choice(label, value, options, on, { disabled = false, cls = "" }
   return b;
 }
 
-// a list row whose action does `run`: the kit's row takes it as a property,
-// where el() would only listen for an event of that name
-export function actRow(props, run) {
-  const r = el("c-row", props);
-  r.onaction = run;
-  return r;
+// One thing of a list in Settings on one line: its mark, its name, more of it,
+// and what can be done to it as a symbol. `sure`: asked first, with that button
+export function item({ mark, title, meta = "", act = null, label = "", run = null, sure = null }) {
+  const does = sure ? () => confirmPopup({ title: `${label}?`, text: sure[0], yes: sure[1], onyes: run }) : run;
+  return el("div", { className: "pj-set-row pj-item" }, el("span", { className: "name" }, typeof mark === "string" ? icon(mark, 16) : mark, el("span", { className: "title", text: title, title }), meta ? el("span", { className: "meta", text: meta, title: meta }) : null),
+    act ? el("c-iconbutton", { icon: act, label, size: "small", onclick: does }) : null);
 }

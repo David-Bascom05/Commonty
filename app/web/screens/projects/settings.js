@@ -7,8 +7,9 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, fail } from "../../app.js";
 import * as device from "../../here.js";
 import { extraSections } from "./settings-extras.js";
-import { actRow, addLine, choice, drawIdle, field, seg } from "./parts.js";
-import { markOfStatus, shortDate } from "./symbols.js";
+import { popup } from "../../kit/popup.js";
+import { addLine, choice, drawIdle, field, item, seg } from "./parts.js";
+import { dot, markOfStatus, shortDate } from "./symbols.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -68,15 +69,20 @@ function body() {
   const said = `First cycle starts: ${m.cycleStart ? shortDate(m.cycleStart) : "none"}`;
   const start = el("button", { type: "button", className: "pj-sym pj-chooser", ariaHasPopup: "dialog", ariaLabel: said, title: said, disabled: !manage, dataset: { choice: "First cycle starts" }, // as every symbol of Projects (symbols.js)
     onclick: () => ask1Day(m.cycleStart, (d) => d && set(m.id, "cycleStart", d), "First cycle starts") }, icon("calendar", 16), el("span", { className: "w", text: m.cycleStart ? shortDate(m.cycleStart) : "Pick a day" }));
-  const newLabel = field("New label", { readonly: !manage,
-    onkeydown: async (e) => {
-      const name = newLabel.value.trim();
-      if (e.key !== "Enter" || !name) return;
-      m.labels.push({ id: "new", name, color: "" });
+  const newLabel = () => {
+    const name = field("Name", { autofocus: true });
+    const add = async () => {
+      const n = name.value.trim();
+      if (!n) { name.focus(); return; }
+      p.close();
+      m.labels.push({ id: "new", name: n, color: "var(--ink-off)" });
       draw();
-      try { await ask({ do: "addLabel", team: m.id, name }); } catch (err) { fail(err); }
+      try { await ask({ do: "addLabel", team: m.id, name: n }); } catch (err) { fail(err); }
       load();
-    } });
+    };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    const p = popup({ title: "New label", className: "small", body: el("div", { className: "pj-form" }, name), foot: el("c-button", { label: "Add", onclick: add }) });
+  };
   // two columns over the page's width; a section stays in its own whatever is added
   const part = (...all) => el("div", { className: "pj-set-part" }, ...all.filter(Boolean));
   out.push(part(
@@ -99,13 +105,13 @@ function body() {
     section("Statuses", ...m.statuses.map((s) => row(s.name,
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) }), markOfStatus(m, s)))),
-    section("Labels", ...m.labels.map((l) => actRow({ icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?` },
-      () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel)), part(
-    section("Templates", ...(m.issueTemplates ?? []).map((t) => actRow({ icon: "issue", title: t.name, meta: t.title, action: "Change" }, () => template(m, t))),
+    section("Labels", ...m.labels.map((l) => item({ mark: dot(l.color), title: l.name, act: manage ? "trash" : null, label: `Remove ${l.name}`, sure: ["It is taken from every issue.", "Remove"],
+      run: () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); } })), manage ? addLine("New label", newLabel) : null)), part(
+    section("Templates", ...(m.issueTemplates ?? []).map((t) => item({ mark: "issue", title: t.name, meta: t.title, act: "pen", label: `Change ${t.name}`, run: () => template(m, t) })),
       addLine("New template", () => template(m))),
     others ? section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))) : null,
     ...extraSections(m, manage, section, row, draw, load, ask1Day),
-    section("Deleted", actRow({ icon: "clock", title: "Deleted issues", action: "Open" }, () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } })))));
+    section("Deleted", item({ mark: "clock", title: "Deleted issues", act: "down", label: "Open deleted issues", run: () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } }) }))));
   return out;
 }
 
