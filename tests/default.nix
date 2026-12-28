@@ -1239,6 +1239,40 @@ in
     )
   );
   ci-engine = pkgs.callPackage ../core/ci/engine.nix { };
+  # the CI image in use stays listed until the next one is built
+  ci-images-listed =
+    let
+      # no store: an image is a file named after the revision it is built from
+      nix = pkgs.writeShellScriptBin "nix" ''
+        [ -z "''${FAILS:-}" ] || exit 1
+        while [ $# -gt 1 ]; do [ "$1" = --out-link ] && link=$2; shift; done
+        out=$IMAGES/$(basename "''${1%%.tar.gz*}")
+        mkdir -p "$out"
+        [ -s "$out/disk.qcow2" ] || head -c 65536 /dev/urandom > "$out/disk.qcow2"
+        ln -sfn "$out" "$link"
+        echo "$out"
+      '';
+      store = pkgs.writeShellScriptBin "nix-store" ''[ "$1" = --delete ] && rm -r "$2"'';
+      script =
+        protocol: revision:
+        pkgs.lib.removePrefix "-" (import (pkgs.path + "/nixos") {
+          system = pkgs.stdenv.hostPlatform.system;
+          configuration = {
+            imports = [ ../os/services/ci ];
+            nixpkgs.overlays = [ (final: _: { writeShellApplication = a: pkgs.writeShellApplication (a // {
+              runtimeInputs = [ nix store ] ++ builtins.filter (p: p.pname or "" != "nix") a.runtimeInputs;
+            }); }) ];
+            commonty.ci = {
+              enable = true;
+              package = pkgs.writeShellScriptBin "commonty-ci-executor" "echo ${toString protocol}";
+              images = { build = [ "nixos" ]; inherit revision; guestProtocol = protocol; };
+            };
+          };
+        }).config.systemd.services.commonty-ci-images.serviceConfig.ExecStart;
+    in
+    pkgs.runCommand "ci-images-listed" { nativeBuildInputs = [ pkgs.jq ]; } ''
+      bash ${./ci/images-listed.sh} ${script 4 "one"} ${script 5 "two"} > $out || { cat $out; exit 1; }
+    '';
   # the runner images' definitions evaluate (building them is each image's own job)
   ci-images =
     let
