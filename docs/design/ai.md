@@ -900,7 +900,10 @@ JSON"):
   OpenAI behind the window. It is kept, sealed and used for nothing else,
   until OpenAI confirms that, and tried again after each unlock and sync;
   until then the page says so. Once confirmed, its salt goes from storage
-  with every version of it. A refresh that OpenAI refuses signs out too.
+  with every version of it. A refresh signs out
+  too when OpenAI says `invalid_grant`; any other refusal is said and tried
+  again. A token that came and could not be kept here is ended at OpenAI, and
+  the page says so, and whether OpenAI confirmed it.
 - A device removed from the account has its sign-in ended the same way by
   the account's other devices. It may have a newer token than the one that
   was synced, so the person is told to disconnect Commonty in ChatGPT's

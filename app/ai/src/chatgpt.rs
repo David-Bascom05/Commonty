@@ -335,16 +335,24 @@ fn remember(s: &Sitting, t: &Tokens) -> Option<Arc<Zeroizing<String>>> {
     Some(access)
 }
 
+/// A token this device could not keep is not left behind at OpenAI: it is ended, and that is said
+fn not_kept(why: &str, client: &str, refresh: &str) -> String {
+    format!("This device could not keep the ChatGPT sign-in ({why}). {}", api::given_back(&Brief, &reach(), client, refresh))
+}
+
 fn keep(s: &Sitting, t: Tokens, client: String) -> Result<(), String> {
     let d = s.device();
     let secret = t.refresh.clone().ok_or("no way to stay signed in")?;
-    let sealed = keys::seal(d, &Key { id: new_id(), provider: ID.into(), name: NAME.into(), secret, base: None, removed: None, added: now() })?;
-    change(d, |k| {
-        k.end();
-        k.client = Some(client.clone());
-        k.key = Some(sealed.clone());
-        k.email = t.email.clone();
-    })?;
+    let key = Key { id: new_id(), provider: ID.into(), name: NAME.into(), secret: secret.clone(), base: None, removed: None, added: now() };
+    let saved = keys::seal(d, &key).and_then(|sealed| {
+        change(d, |k| {
+            k.end();
+            k.client = Some(client.clone());
+            k.key = Some(sealed.clone());
+            k.email = t.email.clone();
+        })
+    });
+    saved.map_err(|e| not_kept(&e, &client, &secret))?;
     remember(s, &t).ok_or("locked")?;
     d.behind(APP, |s| end_over(s.device()));
     Ok(())
@@ -423,26 +431,51 @@ fn access(d: &Device, spent: Option<&str>) -> Result<Arc<Zeroizing<String>>, Str
             return Err(AGAIN.into());
         }
     };
-    if let Some(new) = &t.refresh {
-        let new = keys::seal_with(&sealing, &Key { secret: new.clone(), ..sealed })?;
-        kept.key = Some(new.clone());
-        match d.saves(APP).save_now(&name, &serde_json::to_vec(&kept).map_err(|e| e.to_string())?, on) {
-            Ok(_) => {}
-            // changed meanwhile. Signed out, it stays so, and the new one is what is left to end
-            Err(NotSaved::Changed) => {
-                let k = change(d, |k| {
-                    for had in k.key.iter_mut().chain(k.ending.iter_mut().map(|e| &mut e.key)).filter(|had| had.id == new.id) {
-                        *had = new.clone();
-                    }
-                })?;
-                if k.key.is_none_or(|k| k.id != new.id) {
-                    return Err(AGAIN.into());
-                }
+    if let Some(fresh) = &t.refresh {
+        let saved = keys::seal_with(&sealing, &Key { secret: fresh.clone(), ..sealed }).and_then(|new| {
+            kept.key = Some(new.clone());
+            replaced(d, &name, &kept, &new, on)
+        });
+        match saved {
+            Ok(Place::InUse) => {}
+            Ok(Place::Ending) => return Err(AGAIN.into()),
+            Ok(Place::None) => {
+                api::given_back(&Brief, &reach(), &client, fresh);
+                return Err(AGAIN.into());
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(not_kept(&e, &client, fresh)),
         }
     }
     remember(&s, &t).ok_or_else(|| "locked".into())
+}
+
+/// Where a new token took the spent one's place
+enum Place {
+    InUse,
+    /// signed out meanwhile: it is what is left to end
+    Ending,
+    None,
+}
+
+/// `kept`, with `new` in it, saved over the version `on`; changed meanwhile, only the token in it is
+fn replaced(d: &Device, name: &str, kept: &Kept, new: &Key, on: Option<Stamp>) -> Result<Place, String> {
+    match d.saves(APP).save_now(name, &serde_json::to_vec(kept).map_err(|e| e.to_string())?, on) {
+        Ok(_) => return Ok(Place::InUse),
+        Err(NotSaved::Changed) => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let k = change(d, |k| {
+        for had in k.key.iter_mut().chain(k.ending.iter_mut().map(|e| &mut e.key)).filter(|had| had.id == new.id) {
+            *had = new.clone();
+        }
+    })?;
+    Ok(if k.key.is_some_and(|k| k.id == new.id) {
+        Place::InUse
+    } else if k.ending.iter().any(|e| e.key.id == new.id) {
+        Place::Ending
+    } else {
+        Place::None
+    })
 }
 
 /// `f` with a token; one no longer taken is replaced, once

@@ -28,6 +28,12 @@ struct There {
     /// the only access and refresh tokens taken now
     good: (String, String),
     refresh_status: u16,
+    /// why a refresh is refused
+    refresh_error: &'static str,
+    /// done once, as a token is on its way to the app
+    meanwhile: Option<Box<dyn FnOnce() + Send>>,
+    /// what a code's tokens leave out
+    without: &'static str,
     answer_status: u16,
     /// what a code is answered with instead of tokens
     code_status: u16,
@@ -67,7 +73,7 @@ fn answer(path: &str, auth: &str, body: &str, base: &str) -> (u16, String) {
         "/token" => {
             let refresh = f["grant_type"] == "refresh_token";
             if refresh && (t.refresh_status != 200 || f["refresh_token"] != t.good.1) {
-                return (if t.refresh_status == 200 { 400 } else { t.refresh_status }, r#"{"error":"invalid_grant"}"#.into());
+                return (if t.refresh_status == 200 { 400 } else { t.refresh_status }, json!({ "error": t.refresh_error }).to_string());
             }
             if !refresh && t.code_status != 0 {
                 return (t.code_status, json!({ "error": "invalid_request", "error_description": format!("redirect_uri does not match for {} and {}", f["code"], f["code_verifier"]) }).to_string());
@@ -79,7 +85,12 @@ fn answer(path: &str, auth: &str, body: &str, base: &str) -> (u16, String) {
             t.given += 1;
             t.good = (format!("access-made-up-{}", t.given), format!("refresh-made-up-{}", t.given));
             let id = format!("x.{}.y", b64(json!({ "nonce": t.came["nonce"], "aud": f["client_id"], "email": "ann@example.org" }).to_string().as_bytes()));
-            (200, json!({ "access_token": t.good.0, "refresh_token": t.good.1, "expires_in": 3600, "id_token": id, "scope": t.came["scope"] }).to_string())
+            let mut all = json!({ "access_token": t.good.0, "refresh_token": t.good.1, "expires_in": 3600, "id_token": id, "scope": t.came["scope"] });
+            all.as_object_mut().unwrap().remove(t.without);
+            if let Some(f) = t.meanwhile.take() {
+                f();
+            }
+            (200, all.to_string())
         }
         "/config" => (200, json!({ "revocation_endpoint": format!("{base}/revoke") }).to_string()),
         "/revoke" => (t.revoke_status, String::new()),
@@ -141,7 +152,7 @@ fn until(what: &str, mut f: impl FnMut() -> bool) {
 fn here() -> (MutexGuard<'static, ()>, tempfile::TempDir, Device) {
     let one = common::alone();
     openai();
-    *there() = There { refresh_status: 200, answer_status: 200, revoke_status: 200, ..Default::default() };
+    *there() = There { refresh_status: 200, refresh_error: "invalid_grant", answer_status: 200, revoke_status: 200, ..Default::default() };
     let tmp = tempfile::tempdir().unwrap();
     let d = alone(tmp.path());
     d.unlock(Some(PIN)).unwrap();
@@ -335,6 +346,16 @@ fn a_used_up_plan_and_a_refused_refresh_are_said_in_a_line() {
     there().refresh_status = 503;
     assert!(handle(&d, &json!({ "do": "models", "key": "chatgpt" })).is_err());
     assert_eq!(state(&d)["signedIn"], true);
+    // nor is a refusal that does not say the sign-in is over: said, and the next try works
+    there().refresh_error = "invalid_request";
+    for status in [400, 401] {
+        there().refresh_status = status;
+        assert_eq!(handle(&d, &json!({ "do": "models", "key": "chatgpt" })).unwrap_err(), "OpenAI refused the sign-in");
+        assert_eq!((&state(&d)["signedIn"], &state(&d)["unknown"]["line"]), (&json!(true), &json!("OpenAI refused the sign-in")));
+    }
+    there().refresh_status = 200;
+    ok(&d, json!({ "do": "models", "key": "chatgpt" }));
+    (there().good.0, there().refresh_error) = ("another".into(), "invalid_grant");
     there().refresh_status = 401;
     assert_eq!(handle(&d, &json!({ "do": "models", "key": "chatgpt" })).unwrap_err(), "Sign in with ChatGPT again");
     assert_eq!(state(&d)["signedIn"], false);
@@ -368,6 +389,60 @@ fn an_unknown_answer_gives_a_line_and_details_without_a_token() {
     d.lock(Why::Asked);
     d.unlock(Some(PIN)).unwrap();
     assert_eq!(state(&d)["unknown"], Value::Null);
+}
+
+/// What this device keeps of it cannot be read any more: nothing can be saved to it
+fn unreadable(d: &Device) -> impl FnOnce() + Send + 'static {
+    let d = d.clone();
+    move || {
+        let me = d.with_client(|c| Ok(c.devices().into_iter().find(|x| x.3).unwrap().0)).unwrap();
+        let name = format!("ai/chatgpt/{me:016x}");
+        let on = d.saves("ai").read(&name).unwrap().map(|t| t.stamp);
+        d.saves("ai").save_now(&name, b"no json", on).unwrap();
+    }
+}
+
+fn revoked() -> Vec<String> {
+    there().asked.iter().filter(|(p, _)| p == "/revoke").map(|(_, f)| f["token"].clone()).collect()
+}
+
+#[test]
+fn a_token_that_cannot_be_kept_is_ended_at_openai_and_said() {
+    let (_one, _tmp, d) = here();
+    let came = |d: &Device| {
+        let q = pressed(d);
+        visit(port(&q), "127.0.0.1", &format!("state={}&code=c1&client_id=app_1", q["state"]));
+        until("it is said", || state(d)["said"].is_string());
+        state(d)["said"].as_str().unwrap().to_string()
+    };
+    // it came, and is not one that can be used
+    there().without = "id_token";
+    assert_eq!(came(&d), "OpenAI did not say who signed in. The sign-in was ended at OpenAI too");
+    assert_eq!(revoked(), ["refresh-made-up-1"]);
+    there().without = "";
+    signed_in(&d);
+    // a new one for one that is spent
+    there().good.0 = "another".into();
+    there().meanwhile = Some(Box::new(unreadable(&d)));
+    let why = handle(&d, &json!({ "do": "models", "key": "chatgpt" })).unwrap_err();
+    assert!(why.starts_with("This device could not keep the ChatGPT sign-in") && why.ends_with(". The sign-in was ended at OpenAI too"), "{why}");
+    assert_eq!(revoked(), ["refresh-made-up-1", "refresh-made-up-3"]);
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn a_sign_in_that_cannot_be_kept_is_ended_at_openai_and_said() {
+    let (_one, _tmp, d) = here();
+    // OpenAI does not confirm it: what is left for the person to do is said
+    there().revoke_status = 500;
+    let q = pressed(&d);
+    there().meanwhile = Some(Box::new(unreadable(&d)));
+    visit(port(&q), "127.0.0.1", &format!("state={}&code=c1&client_id=app_1", q["state"]));
+    until("it is said", || state(&d)["said"].is_string());
+    let said = state(&d)["said"].as_str().unwrap().to_string();
+    assert!(said.starts_with("This device could not keep the ChatGPT sign-in") && said.ends_with(". OpenAI has not confirmed that it ended. Disconnect Commonty in ChatGPT's settings"), "{said}");
+    assert_eq!((revoked(), &state(&d)["signedIn"], &state(&d)["confirm"]), (vec!["refresh-made-up-1".to_string()], &json!(false), &json!(false)));
+    d.lock(Why::Asked);
 }
 
 #[test]
