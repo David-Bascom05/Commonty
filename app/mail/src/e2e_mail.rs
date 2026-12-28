@@ -54,6 +54,7 @@ mod filed;
 mod ruled;
 // old mail out of files
 mod brought;
+mod from_server;
 // how long it all takes with a large mailbox, asked for by hand
 mod quick;
 // what was opened, read again with no box

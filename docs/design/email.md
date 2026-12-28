@@ -173,10 +173,10 @@ Mail that is here already is left alone unless the person asks; then a message
 whose text is not on the device is counted and not fetched. An older app leaves
 the file alone and does nothing by it.
 
-**Old mail.** Brought in from an mbox file, or the zip Google Takeout makes
-with one in it, chosen in Mail's settings on a computer. It is read on the
-device, piece by piece behind the window, and sent nowhere but, sealed, to the
-person's own boxes.
+**Old mail.** Brought in from another mailbox by IMAP, or on a computer from an
+mbox file or the zip Google Takeout makes with one in it, all in Mail's
+settings. It is read on the device, piece by piece behind the window, and sent
+nowhere but, sealed, to the person's own boxes.
 
 - Takeout writes Gmail's labels in each message (`X-Gmail-Labels`): Inbox, Sent
   and Unread stay what they were, the person's labels become their folders, and
@@ -188,6 +188,18 @@ person's own boxes.
   one stopped half way goes on. What the person did with a message stands.
 - Nobody vouches for it: it is unverified whatever its headers say, and never a
   member's. Filters and the spam filter are not asked, and no phone is told.
+- Another mailbox is asked by this device itself (`app/mail/src/server.rs`),
+  over TLS on port 993 and with a certificate the public roots vouch for, or
+  not at all. The person gives its address and an app password, and the server
+  where the address does not say it. The password is in memory while it runs and
+  kept nowhere, so one that was stopped asks for it again.
+- There everything is only read (EXAMINE, BODY.PEEK): what is unread stays so.
+  Its folders are known by what the server says they are, else by name. Gmail
+  has each message once, in "All Mail", with its labels.
+- What a message is (when it came, from whom, its subject and date) is asked
+  before its bytes: one that is here already, or lies in Spam or the Trash, is
+  not read. Of several alike in one second, all are read unless as many are
+  here. A lost connection is made again four times, the last after a minute.
 - With less than 1 GB free it waits until the boxes have some of it.
 
 ## A large mailbox

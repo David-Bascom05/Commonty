@@ -95,7 +95,7 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 
 // the date in a message's first line: `Apr 30 16:24:43 2018`, with the zone
 // before or after the year or not at all (then UTC)
-fn came(line: &str) -> Option<u64> {
+pub(crate) fn came(line: &str) -> Option<u64> {
     let words: Vec<&str> = line.split_ascii_whitespace().skip(1).collect();
     let at = (0..words.len()).rev().find(|i| MONTHS.contains(&words[*i]))?;
     let month = MONTHS.iter().position(|m| *m == words[at])? as u8 + 1;
@@ -137,6 +137,12 @@ impl<R: BufRead> Iterator for Mbox<R> {
 pub fn written(raw: &[u8]) -> Option<u64> {
     let at = mail_parser::MessageParser::default().parse_headers(raw)?.date()?.to_timestamp();
     u64::try_from(at).ok()
+}
+
+/// A message out of another place than a file, without the lines a program
+/// puts into it: the same bytes as out of a file
+pub fn own_lines(raw: &mut Vec<u8>) {
+    marks(raw);
 }
 
 // The lines the program that wrote the file put into the message, taken out
@@ -217,10 +223,10 @@ pub struct Place {
 // folders of mail programs. One in a language that is not here comes along as
 // a label: nothing is left out by a guess
 const INBOX: &[&str] = &["inbox", "posteingang", "boîte de réception", "recibidos"];
-const SENT: &[&str] = &["sent", "sent mail", "sent items", "gesendet", "messages envoyés", "enviados"];
+const SENT: &[&str] = &["sent", "sent mail", "sent items", "sent messages", "gesendet", "gesendete elemente", "gesendete objekte", "messages envoyés", "enviados"];
 const UNREAD: &[&str] = &["unread", "ungelesen", "non lus", "no leídos"];
 const STARRED: &[&str] = &["starred", "markiert", "suivis", "destacados"];
-const LEFT_OUT: &[&str] = &["spam", "junk", "trash", "drafts", "papierkorb", "entwürfe", "corbeille", "brouillons", "papelera", "borradores"];
+const LEFT_OUT: &[&str] = &["spam", "junk", "junk email", "junk e-mail", "bulk mail", "trash", "deleted items", "deleted messages", "drafts", "papierkorb", "gelöschte elemente", "gelöschte objekte", "spamverdacht", "entwürfe", "corbeille", "brouillons", "papelera", "borradores"];
 const SAY_NOTHING: &[&str] = &[
     "opened", "archived", "important", "muted", "snoozed", "archive", "archives", "all mail", "geöffnet", "archiviert", "wichtig", "ouvert", "messages archivés", "importants", "abierto",
     "archivados", "importantes",

@@ -74,6 +74,12 @@ crate::rules: pub const RULES: &str
 crate::send: impl Person
 crate::send: impl Post<'_>
 crate::send: impl commonty_app_device::sitting::OfSitting for Trying
+crate::server: impl From<End> for Broke
+crate::server: impl From<String> for Broke
+crate::server: impl Read for Heard
+crate::server: impl Work<'_, '_>
+crate::server: impl Write for Heard
+crate::server: impl<T: Read + Write> Line for T
 crate::texts: impl OfSitting for Last
 crate::texts: impl OfSitting for Opened
 crate::texts: impl Search

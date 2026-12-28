@@ -1,9 +1,11 @@
 //! Old mail brought in from files the person picks: an mbox file, or the zip
-//! Google Takeout makes with one in it (docs/design/email.md, Old mail). Read
-//! here behind the window, message by message; nothing is asked of anyone. A
+//! Google Takeout makes with one in it (docs/design/email.md, Old mail); or
+//! straight from another mailbox (server.rs). Read here behind the window,
+//! message by message; of a file nothing is asked of anyone. A
 //! message's id is made from its bytes, so that the same one is taken once,
 //! and an import that was cut off goes on when the file is picked again.
 use crate::{folders, lists};
+use crate::server::{self, Mailbox, Stopped};
 use crate::mail::{last_list, message_file};
 use crate::words;
 use commonty_app_core::mbox::{self, Mbox, Old};
@@ -39,9 +41,13 @@ const SPARE: u64 = 1 << 30;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct State {
     pub running: bool,
+    /// the mailbox it comes from; none: files
+    pub from: Option<String>,
+    /// it has not let this in yet
+    pub connecting: bool,
     /// the disk is nearly full: it goes on when there is room
     pub no_room: bool,
-    /// hundredths of the files read
+    /// hundredths of it read
     pub percent: u64,
     /// in the list now
     pub new: usize,
@@ -82,23 +88,32 @@ pub(crate) fn stop(d: &Device) {
 
 /// Begins with the files picked; what becomes of it is in `state`
 pub(crate) fn start(d: &Device, files: Vec<PathBuf>) -> Result<State, String> {
-    let s = d.this_sitting().ok_or("locked")?;
     if files.is_empty() {
         return Ok(state(d));
     }
+    begin(d, State::default(), move |s, new| from_files(s, new, &files))
+}
+
+/// Begins with another mailbox
+pub(crate) fn start_from(d: &Device, at: Mailbox) -> Result<State, String> {
+    begin(d, State { from: Some(at.address.clone()), connecting: true, ..State::default() }, move |_, new| server::bring(new, &at))
+}
+
+fn begin(d: &Device, now: State, work: impl FnOnce(&Sitting, &mut New) -> Result<(), End> + Send + 'static) -> Result<State, String> {
+    let s = d.this_sitting().ok_or("locked")?;
     s.memory(|b: &mut Bringing| {
         if b.now.running {
             return Err("Old email is being brought in already".to_string());
         }
-        *b = Bringing { now: State { running: true, ..State::default() }, stop: false };
+        *b = Bringing { now: State { running: true, ..now }, stop: false };
         Ok(())
     })
     .ok_or("locked")??;
     let begun = d.behind("mail", move |s| {
-        let done = bring(s, &files);
+        let done = bring(s, work);
         // (locked meanwhile: nothing is left to tell it to)
         let _ = tell(s, |now| {
-            (now.running, now.no_room) = (false, false);
+            (now.running, now.no_room, now.connecting) = (false, false, false);
             match done {
                 Ok(()) => now.percent = 100,
                 Err(e) => now.error = Some(e),
@@ -133,12 +148,9 @@ fn folder(name: &str) -> String {
     name.get(..name.len().saturating_sub(5)).filter(|_| name.to_lowercase().ends_with(".mbox")).unwrap_or(name).to_string()
 }
 
-fn bring(s: &Sitting, files: &[PathBuf]) -> Result<(), String> {
+fn bring(s: &Sitting, work: impl FnOnce(&Sitting, &mut New) -> Result<(), End>) -> Result<(), String> {
     let mut new = New::begin(s)?;
-    let sizes = files.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).map_err(|e| format!("{} cannot be read: {e}", file_name(f)))).collect::<Result<Vec<_>, _>>()?;
-    let whole = sizes.iter().sum::<u64>().max(1);
-    let read = Arc::new(AtomicU64::new(0));
-    let done = files.iter().try_for_each(|f| one_file(&mut new, f, &read, whole));
+    let done = work(s, &mut new);
     // what was saved is listed, however it ended
     let listed = new.list();
     match done {
@@ -151,7 +163,14 @@ fn bring(s: &Sitting, files: &[PathBuf]) -> Result<(), String> {
     }
 }
 
-enum End {
+fn from_files(_: &Sitting, new: &mut New, files: &[PathBuf]) -> Result<(), End> {
+    let sizes = files.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).map_err(|e| format!("{} cannot be read: {e}", file_name(f)))).collect::<Result<Vec<_>, _>>()?;
+    let whole = sizes.iter().sum::<u64>().max(1);
+    let read = Arc::new(AtomicU64::new(0));
+    files.iter().try_for_each(|f| one_file(new, f, &read, whole))
+}
+
+pub(crate) enum End {
     Stopped,
     Failed(String),
 }
@@ -213,7 +232,7 @@ fn messages(new: &mut New, from: impl BufRead, file: &str, folder: &str, percent
 }
 
 // What was read and is not in the list yet
-struct New<'a> {
+pub(crate) struct New<'a> {
     s: &'a Sitting,
     known: HashSet<String>,
     // to be saved: the messages' files
@@ -223,7 +242,7 @@ struct New<'a> {
     entries: Vec<Entry>,
     texts: BTreeMap<String, String>,
     text: usize,
-    count: State,
+    pub(crate) count: State,
 }
 
 impl<'a> New<'a> {
@@ -237,7 +256,29 @@ impl<'a> New<'a> {
         Ok(New { s, known, files: vec![], size: 0, entries: vec![], texts: BTreeMap::new(), text: 0, count: State::default() })
     }
 
-    fn take(&mut self, old: Old, folder: Option<&str>, percent: &dyn Fn() -> u64) -> Result<(), End> {
+    /// What is in the list now
+    pub(crate) fn there(&self) -> Result<Vec<Entry>, String> {
+        let d = self.s.device();
+        Ok(lists::here(d, &last_list(d, &d.account_key()?))?.0.all().into_iter().cloned().collect())
+    }
+
+    /// Whether the person asked it to stop, or the app was locked
+    pub(crate) fn stopped(&self) -> Stopped {
+        let s = self.s.clone();
+        Arc::new(move || s.memory(|b: &mut Bringing| b.stop).unwrap_or(true))
+    }
+
+    /// The mailbox let this in
+    pub(crate) fn entered(&self) -> Result<(), String> {
+        tell(self.s, |now| now.connecting = false)
+    }
+
+    /// Every message that is here or was taken
+    pub(crate) fn taken(&self) -> usize {
+        self.known.len()
+    }
+
+    pub(crate) fn take(&mut self, old: Old, folder: Option<&str>, percent: &dyn Fn() -> u64) -> Result<(), End> {
         let place = mbox::place(&old.marks, folder);
         match old.raw {
             _ if place.left_out => self.count.left_out += 1,
@@ -267,7 +308,7 @@ impl<'a> New<'a> {
     }
 
     // the screen told, and what the person asks for heard
-    fn look(&self, percent: u64) -> Result<(), End> {
+    pub(crate) fn look(&self, percent: u64) -> Result<(), End> {
         let c = &self.count;
         let stop = self.s.memory(|b: &mut Bringing| {
             (b.now.percent, b.now.had, b.now.left_out, b.now.not_read) = (percent, c.had, c.left_out, c.not_read);

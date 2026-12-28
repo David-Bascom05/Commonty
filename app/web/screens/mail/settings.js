@@ -1,9 +1,10 @@
 // Mail's own settings page (docs/design/email.md), opened from Mail's menu: what
-// is done with mail as it comes in, old mail out of files, what the messages opened on this device
+// is done with mail as it comes in, old mail out of files or another mailbox, what the messages opened on this device
 // take, and letting them go.
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { popup } from "../../kit/popup.js";
 import { invoke, fail, size, toast } from "../../app.js";
 import { appSettings, section } from "../appsettings.js";
 import { filterRows } from "./filters.js";
@@ -31,26 +32,63 @@ const opened = async () => {
 
 const count = (n) => n.toLocaleString("en-US");
 
-// old mail out of files, on a computer (a phone's picker holds a file whole in
-// memory): begun here, and going on behind the window
+// where the other mailbox is, and its password: let go once it has let this in
+function mailboxPopup(begun) {
+  const typed = () => { password.error = null; };
+  const address = el("c-field", { label: "Email address there", type: "email", autocomplete: "email", maxlength: 254, required: true, oninput: typed });
+  const password = el("c-field", { label: "App password", line: "Made in that account's settings, mostly under Security", type: "password", maxlength: 500, required: true, oninput: typed });
+  const server = el("c-field", { label: "IMAP server (optional)", placeholder: "Found from the address", maxlength: 253, oninput: typed });
+  let open = true;
+  const go = el("c-button", { label: "Bring in", onclick: () => form.requestSubmit() });
+  const form = el("form", { className: "mailbox-form", onsubmit: async (e) => {
+    e.preventDefault();
+    if (go.busy || !address.value.trim() || !password.value) return;
+    go.busy = true;
+    try {
+      let s = await ask({ do: "bringFrom", address: address.value, password: password.value, server: server.value.trim() || null });
+      while (open && s.connecting) {
+        await new Promise((r) => setTimeout(r, 300));
+        s = await ask({ do: "oldState" });
+      }
+      if (!open) return;
+      if (s.error && !s.new) { password.error = s.error; return; }
+      p.close();
+      begun(s);
+    } catch (why) { password.error = why; } finally { go.busy = false; }
+  } },
+  address, password, server,
+  // Enter in a field begins
+  el("c-button", { type: "submit", label: "Bring in", hidden: true }));
+  const p = popup({ title: "Another mailbox", body: form, foot: [el("c-button", { variant: "quiet", label: "Cancel", onclick: () => { if (go.busy) ask({ do: "stopOld" }).catch(fail); p.close(); } }), go], onclose: () => { open = false; password.value = ""; } });
+  address.focus();
+}
+
+// old mail, out of another mailbox, and on a computer out of files (a phone's
+// picker holds a file whole in memory): begun here, and going on behind the
+// window
 async function oldMail() {
-  const row = el("c-row", { icon: "folder", title: "Old email" });
+  const box = el("c-row", { icon: "mail", title: "Another mailbox" });
+  const files = /Android/.test(navigator.userAgent) ? null : el("c-row", { icon: "folder", title: "Files" });
   const states = async (ask) => { try { draw(await ask); } catch (e) { fail(e); } };
-  const begin = () => states(ask({ do: "bringOld" })), stop = () => states(ask({ do: "stopOld" }).then(() => ask({ do: "oldState" })));
+  const stop = () => states(ask({ do: "stopOld" }).then(() => ask({ do: "oldState" })));
   let timer = 0;
   const draw = (s) => {
     const came = [s.new && `${count(s.new)} added`, s.had && `${count(s.had)} here already`, s.leftOut && `${count(s.leftOut)} from Spam, Trash and Drafts left out`, s.notRead && `${count(s.notRead)} not readable`].filter(Boolean).join(", ");
-    row.action = s.running ? "Stop" : "Choose files";
-    row.onaction = s.running ? stop : begin;
-    row.meta = s.running ? `${s.noRoom ? "Waiting for room on this device" : `${s.percent}% read`}${came ? `, ${came}` : ""}`
+    const how = s.running ? `${s.noRoom ? "Waiting for room on this device" : s.connecting ? "Connecting" : `${s.percent}% read`}${came ? `, ${came}` : ""}`
       : s.error ? `${s.error}${came ? `. ${came}` : ""}`
       : came ? `${s.stopped ? "Stopped" : "Done"}: ${came}`
-      : "From Google Takeout, or any .mbox file";
+      : s.from ? "Done: no email there" : "";
+    for (const [row, mine, label, begin, says] of [[box, Boolean(s.from), "Connect", () => mailboxPopup(draw), "Gmail, or any other with IMAP"], [files, !s.from, "Choose files", () => states(ask({ do: "bringOld" })), "From Google Takeout, or any .mbox file"]]) {
+      if (!row) continue;
+      row.action = s.running ? (mine ? "Stop" : null) : label;
+      row.onaction = s.running ? stop : begin;
+      row.meta = (mine && how && (s.from ? `${s.from}: ${how}` : how)) || says;
+    }
     clearTimeout(timer);
-    if (s.running) timer = setTimeout(async () => { if (row.isConnected) await states(ask({ do: "oldState" })); }, 1000);
+    if (s.running) timer = setTimeout(async () => { if (box.isConnected) await states(ask({ do: "oldState" })); }, 1000);
   };
   draw(await ask({ do: "oldState" }));
-  return row;
+  return [box, files].filter(Boolean);
 }
 
 // drawn again by themselves once one is changed
@@ -61,6 +99,6 @@ async function filters() {
   return part;
 }
 
-export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [await filters(), /Android/.test(navigator.userAgent) ? null : section("Bring in email", await oldMail()), section("On this device", await opened())] });
+export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [await filters(), section("Bring in old email", ...await oldMail()), section("On this device", await opened())] });
 
 export const screens = { mailSettings };
