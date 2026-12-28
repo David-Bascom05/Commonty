@@ -2765,7 +2765,7 @@ fn pages_written_after_half_a_page_are_kept() {
     let mut write = |a: &mut Db| {
         let done = a.edit(&T, |e| {
             let id = e.new_record();
-            e.put(id, A, &format!("note {taken} {}", "n".repeat(1500)));
+            e.put(id, A, format!("note {taken} {}", "n".repeat(1500)));
         });
         taken += usize::from(done.is_ok());
     };
@@ -2801,4 +2801,41 @@ fn pages_written_after_half_a_page_are_kept() {
         panic!("of {taken} notes: {shown:?}; recovered {first}, after a sync {}, {how:?}", back.list(&T, 900).len());
     }
     assert_eq!(shown, Ok(taken));
+}
+
+/// The read copy could not be added to once, as on a full disk, and could the
+/// next time: what was written in between is shown when it is opened again
+#[test]
+fn a_note_the_read_copy_missed_is_shown() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let home = d.path().join("a");
+    let mut a = open(&home, 11);
+    add(&mut a, "one");
+    let (view, kept) = (home.join("view"), d.path().join("kept"));
+    fs::rename(&view, &kept).unwrap();
+    // nothing can be added to a folder
+    fs::create_dir(&view).unwrap();
+    add(&mut a, "two");
+    fs::remove_dir(&view).unwrap();
+    fs::rename(&kept, &view).unwrap();
+    add(&mut a, "three");
+    assert_eq!(a.list(&T, 10).len(), 3, "before it is closed");
+    drop(a);
+    let mut a = open(&home, 11);
+    let mut shown = vec![("opened again", a.list(&T, 10).len())];
+    a.refresh().unwrap();
+    shown.push(("looked again", a.list(&T, 10).len()));
+    sync(&mut a, &boxes, days(1));
+    shown.push(("synced", a.list(&T, 10).len()));
+    add(&mut a, "four");
+    drop(a);
+    let mut a = open(&home, 11);
+    sync(&mut a, &boxes, days(1));
+    shown.push(("one more note, opened again, synced: of 4", a.list(&T, 10).len()));
+    let mut b = open(&d.path().join("b"), 12);
+    sync(&mut b, &boxes, days(1));
+    shown.push(("another device: of 4", b.list(&T, 10).len()));
+    assert_eq!(shown.iter().map(|s| s.1).collect::<Vec<_>>(), [3, 3, 3, 4, 4], "{shown:?}");
 }
