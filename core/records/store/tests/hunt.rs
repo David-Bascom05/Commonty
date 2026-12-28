@@ -2686,3 +2686,92 @@ fn who_may_write_could_not_be_written_down_once() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The disk filled up in the middle of an entry of the journal, and the app is
+/// opened again while it is full: what was taken can be read, and with room
+/// again all goes on. (Nor does a read copy that cannot be written matter)
+#[test]
+fn a_full_disk_leaves_what_was_taken_to_read() {
+    let mut wrong = Vec::new();
+    for (torn, no_copy) in [(false, false), (false, true), (true, false), (true, true)] {
+        let d = tempfile::TempDir::new().unwrap();
+        let home = d.path().join("a");
+        let mut a = open(&home, 11);
+        add(&mut a, "a note");
+        let log = a.store().unwrap().log();
+        drop(a);
+        let journal = home.join(format!("journal-{}", commonty_storage::stripe::hex(&log)));
+        let (next, view) = (journal.with_extension("next"), home.join("view"));
+        if torn {
+            // as a write leaves it that found no more room: a length, and less
+            let mut bytes = fs::read(&journal).unwrap();
+            let entry = bytes.clone();
+            bytes.extend_from_slice(&entry[..entry.len() / 2]);
+            fs::write(&journal, bytes).unwrap();
+        }
+        // nothing can be put in their place while a folder is there
+        let _ = fs::remove_file(&view);
+        let mut full = vec![&next];
+        if no_copy {
+            full.push(&view);
+        }
+        for at in &full {
+            fs::create_dir(at).unwrap();
+            fs::write(at.join("in the way"), b"").unwrap();
+        }
+        let shows = || Db::open(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default()).map(|a| a.list(&T, 10).len()).map_err(|e| e.to_string());
+        let on_full = shows();
+        for at in &full {
+            fs::remove_dir_all(at).unwrap();
+        }
+        let after = shows();
+        if (&on_full, &after) != (&Ok(1), &Ok(1)) {
+            wrong.push(format!("half an entry {torn}, no read copy {no_copy}: of 1 note {on_full:?} on the full disk, {after:?} with room again"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The disk filled up in the middle of a page, and has room again while the app
+/// is still open: the pages written after that half are there when it is
+/// opened again
+#[test]
+fn pages_written_after_half_a_page_are_kept() {
+    use std::io::Write as _;
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let home = d.path().join("a");
+    let mut a = open(&home, 11);
+    for i in 0..60 {
+        add(&mut a, &format!("note {i} {}", "n".repeat(1500)));
+    }
+    sync(&mut a, &boxes, days(1));
+    // opens the file of the pages, and as a write leaves it that found no more
+    // room: a length, a name, and less than that
+    let _ = a.store().unwrap().replica.page(&[1; 32]);
+    let mut file = fs::OpenOptions::new().append(true).create(true).open(home.join("pages")).unwrap();
+    file.write_all(&[&12_000u32.to_le_bytes()[..], &[1; 32], &[2; 1700]].concat()).unwrap();
+    let half = file.metadata().unwrap().len();
+    drop(file);
+    for i in 0..60 {
+        add(&mut a, &format!("later {i} {}", "n".repeat(1500)));
+    }
+    sync(&mut a, &boxes, days(1));
+    a.checkpoint(&boxes).unwrap();
+    sync(&mut a, &boxes, days(1));
+    assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
+    assert!(fs::metadata(home.join("pages")).unwrap().len() > half, "no page came after it");
+    drop(a);
+    let again = Db::open(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default());
+    // the read copy shows them at once; the store itself is what counts
+    let shown = again.and_then(|a| a.store().map(|_| a.list(&T, 200).len())).map_err(|e| e.to_string());
+    if shown.is_err() {
+        let (back, how) = Db::recover(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+        let first = back.list(&T, 200).len();
+        let mut back = back;
+        sync(&mut back, &boxes, days(1));
+        panic!("of 120 notes: {shown:?}; recovered {first}, after a sync {}, {how:?}", back.list(&T, 200).len());
+    }
+    assert_eq!(shown, Ok(120));
+}

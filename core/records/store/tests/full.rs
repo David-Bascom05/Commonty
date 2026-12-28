@@ -2,6 +2,8 @@
 //! its own (as root: `mount -t tmpfs -o size=3m tmpfs DIR`); without it
 //! nothing is tried. What was taken is there, the store opens and shows it
 //! whatever room there is, and once there is room again all goes on.
+//! `FULL_FROM` and `FULL_SEEDS` choose the histories, `FULL_KNOWN=1` makes room
+//! where it does not open.
 use commonty_records_store::app::{Counter, Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -106,7 +108,13 @@ fn history(seed: u64, small: &Path) -> Result<(), String> {
             14 => drop(a.as_mut().unwrap().checkpoint(&boxes)),
             15 | 16 => {
                 drop(a.take());
-                a = Some(open(&home, 11).map_err(|e| format!("step {step}: does not open: {e}; {did:?}"))?);
+                let mut again = open(&home, 11);
+                // found already (hunt.rs, a_full_disk_leaves_what_was_taken_to_read)
+                if again.as_ref().is_err_and(|e| e.contains("No space left")) && std::env::var_os("FULL_KNOWN").is_some() {
+                    let _ = std::fs::remove_file(small.join("ballast"));
+                    again = open(&home, 11);
+                }
+                a = Some(again.map_err(|e| format!("step {step}: does not open: {e}; {did:?}"))?);
             }
             17 | 18 => fill(small, [0, 4096, 8192, 20_000, 60_000][rng.below(5) as usize]),
             _ => {
@@ -146,7 +154,7 @@ fn history(seed: u64, small: &Path) -> Result<(), String> {
         }
     }
     if !a.unsent().is_empty() {
-        return Err(format!("in the end: a is asked about {}; {did:?}", a.unsent().len()));
+        return Err(format!("in the end: a is asked about {:?}; {did:?}", a.unsent().iter().map(|u| u.field.clone()).collect::<Vec<_>>()));
     }
     Ok(())
 }
