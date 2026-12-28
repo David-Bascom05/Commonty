@@ -59,7 +59,7 @@
 .monty-note > textarea { width: 100%; height: 100%; margin: 0; resize: none; overflow: hidden; background: var(--paper); color: var(--ink); outline-color: var(--amber); }
 
 /* API keys: what a key reaches is read whole where the page has the room */
-@media (min-width: 1500px) { c-settings .roomy .key-list c-row:not(:has(.rename)) > .body { flex-basis: 640px; } }
+@media (min-width: 1500px) { .key-list:is(c-settings .roomy *) c-row:not(:has(.rename)) > .body { flex-basis: 640px; } }
 
 /* Apps: a switch a row; turning one off asks under it */
 .app-ask { display: flex; flex-direction: column; gap: 10px; padding: 4px 20px 18px 58px; font-size: 14px; }
