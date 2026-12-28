@@ -407,3 +407,24 @@ fn a_list_says_what_an_open_issue_blocks() {
     ask(&mut w, json!({ "do": "set", "ids": [a], "field": "status", "value": "done" }));
     assert_eq!(blocked(&mut w), (json!(false), json!(false)), "what is done blocks nothing");
 }
+
+#[test]
+fn a_teams_issues_in_parts() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let ids: Vec<String> = ["backlog", "todo", "doing", "done"]
+        .iter()
+        .map(|st| {
+            let i = ask(&mut w, json!({ "do": "create", "team": t, "title": st, "status": st }));
+            i["id"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let mut part = |scope: &str| -> Vec<String> {
+        let l = ask(&mut w, json!({ "do": "list", "team": t, "scope": scope }));
+        ids.iter().filter(|i| l["rows"].get(i.as_str()).is_some()).cloned().collect()
+    };
+    assert_eq!(part(""), ids);
+    assert_eq!(part("backlog"), ids[..1]);
+    assert_eq!(part("planned"), ids[1..3], "to do and under way");
+    assert_eq!(part("active"), ids[..3], "all that is open");
+}

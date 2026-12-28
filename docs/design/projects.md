@@ -72,6 +72,11 @@ His answers to the design's questions, the same day:
   device holds, within one frame on a laptop. Nothing waits on the network.
 - Keyboard-first: every action has a key, and the command menu reaches all
   of them.
+- The same keys act wherever issues are: a list, a board, a calendar, the Gantt
+  chart, the inbox and an issue's own page. Caps Lock changes none of them. Esc
+  goes one step back: the menu, the popup, the picked issues, the page. Ctrl+K
+  opens Find also over a menu and from a text, and closes it again; it never
+  takes away a popup being filled in.
 - A change on one device shows on a teammate's board within a second on one
   network and two across homes (feed.md, What it must show).
 - Works offline for weeks, creating issues included, and merges without
@@ -141,6 +146,45 @@ Jira           proprietary  Java             the incumbent    project roles mapp
 - Huly and Plane edit their documents with Yjs on a server that holds the
   plain text; Linear does similar for issue descriptions. That confirms the
   editing model (a text CRDT per description), not the trust model.
+
+## What Linear gives a small group, and what is here
+
+Projects' screens and actions gone through on 2026-12-26, beside what Linear is
+known to offer (its public documentation read through a search's summaries,
+not its app). "Missing" is in the order people meet it, and is the order it is
+built in; a line goes when it is.
+
+```
+                    here                                  missing
+List and board      grouped, lanes, order, shown symbols, groups staying folded after a lock
+                    parts (All, Active, Backlog), drag,
+                    groups that fold
+An issue            title, text, symbols, comments with   -
+                    answers and reactions, activity,
+                    its key copied, a copy made
+Sub-issues          under their parent, progress, typed   -
+                    one after another, pasted one a line,
+                    an issue made one
+Quick filters       by symbols, typed, find in the list   -
+Saved views         own or the team's, favourites         renaming one; saying that one is
+                                                          changed, to save it or put it back
+Cycles              made by themselves, carried over,     what a cycle's page says of how the
+                    dates, progress in the list of them   cycle goes
+Triage              accept, decline, duplicate, snooze    by digit keys
+Labels, statuses    named, limits                         a label's colour and name, a team's
+                                                          own statuses
+Relations           blocks, blocked by, related,          -
+                    duplicates, follows, sub-issue of
+Templates           issues, recurring issues              projects from one
+Projects            page as a document, symbols, "/",     grouping the list of them
+                    links, milestones, members, health
+Project updates     health and text, notified             changing or deleting one, answering
+Keyboard            every action, Find                    -
+```
+
+Four need a new stored form, and wait for David: which groups are folded; a
+project update changed, deleted or answered; projects from a template; issues archived by a rule of
+the team's own.
 
 ## How it fits together
 
@@ -347,6 +391,17 @@ links         Git links, page links, attachments (Integrations)
 - New issue is a title, a text and one row of these symbols. What was typed
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.
+- A team's issues are shown all, those planned or under way (Active) or those
+  in the backlog, a press apart in the list's bar; a part never shown before is
+  shown as the one it was pressed on. The layouts are symbols beside it.
+- A right click on an issue, and the last symbol of its page, hold what else can
+  be done to it: a copy of it opens New issue filled in as it is, its text too,
+  with a closed one's status left to choose.
+- Sub-issues are typed under their parent: Enter makes one and begins the next,
+  pasted lines make one each, and a symbol beside it opens New issue for one
+  that needs more than a title.
+- A list's group folds to its head by a press on it, or `T` at one of its
+  issues, and is as it was left until the app is locked.
 - Projects: the list of a team's projects with progress, lead and target;
   a project page read from the top like a document: its icon and name, a
   summary of a line or two, its properties as symbols, its resources (web
@@ -359,7 +414,21 @@ links         Git links, page links, attachments (Integrations)
   changed, a cycle whether it has ended, is under way or is to come, a
   project on the roadmap its icon and health. New project and New initiative
   ask as New issue does. A rate or a cost is asked for in a popup, so the
-  money page holds only what is known.
+  money page holds only what is known. One of a few (how a list is grouped, a
+  setting, what reaches you, the issue time is logged on) is a symbol that
+  opens the kit's list beside it (`choice` in `parts.js`), never the browser's;
+  so does the filter. A recurring issue, a field and a holiday are added in a
+  popup. Every line of Find has a symbol, and a related issue its
+  status.
+- In a text a web link has a symbol and stands without its `https://`, and an
+  issue's key stands with its status and title and opens it. That is only how it
+  looks: the Markdown is kept as written, the line being written in shows just
+  that, and nothing is asked of the web. What can be done to a resource is
+  behind one symbol. A project's head also says how it goes, as its last
+  update does; a press there begins the next one.
+- In Settings a label, a template, a field and a recurring issue take one line
+  each: its mark, its name, and a symbol for what can be done to it. What is
+  taken from every issue is asked about first.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone
@@ -373,8 +442,8 @@ links         Git links, page links, attachments (Integrations)
   index and never move the row the keyboard is at. An issue's number typed
   whole comes first. What was opened last is forgotten at a lock.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
-  `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
-  copy branch name, `J`/`K` or the arrows move (left and right between a board's columns, and
+  `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+.` copy
+  its key (of several, a list of them), `Ctrl+B` copy branch name, `J`/`K` or the arrows move (left and right between a board's columns, and
   from project to project where projects are listed), `X` select, `Shift+X` select range,
   `Shift` and an arrow select on, `Ctrl+A` select all,
   `Enter` open, `Esc` back (to the issue's row, the list where it was), `G` then `I` inbox, `G` then `M` my issues,

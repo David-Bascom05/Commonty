@@ -6,7 +6,7 @@
 // app's sign-in asks for, wherever the window is (this file is loaded with the app)
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el } from "../../kit/dom.js";
 import "../../kit/codebox.js";
 import "../../kit/pin.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
@@ -88,11 +88,14 @@ window.addEventListener("commonty-passwords-code", (e) => {
   popup({ title: "Bitwarden verification code", body: el("c-codebox", { value: e.detail.code }) });
 });
 
+const PAGES = { main: "Passwords settings", apps: "Bitwarden apps", import: "Import and export", emergency: "Emergency access" };
+
 export const passwordsSettings = {
   frame: "app",
   service: "Passwords",
+  sub: true,
   render(p = {}) {
-    const body = el("div", { className: "pw-set" });
+    const body = el("c-sections", { className: "pw-set" });
     let page = ["apps", "import"].includes(p.page) ? p.page : "main";
     let last = null;
     let emergency = null;
@@ -100,14 +103,22 @@ export const passwordsSettings = {
       try { draw(await ask(action)); if (done) toast(done); }
       catch (e) { fail(e); }
     };
-    const head = (title, back, to) => el("div", { className: "pw-set-head" },
-      el("button", { type: "button", className: "pw-back", ariaLabel: back, onclick: to }, icon("back", 20)), el("h1", { text: title }));
+    // a page opened from the first one goes back to it, the first one to Passwords
+    const root = el("c-settings", { dataset: { app: "passwords" }, body, onback: () => {
+      if (page === "main") { go("passwords"); return; }
+      page = "main";
+      if (last) draw(last); else read();
+    } });
+    const head = () => {
+      const label = PAGES[page];
+      Object.assign(root, { label, back: page === "main" ? "Passwords" : PAGES.main, sections: [{ key: page, label }], active: page });
+    };
     const main = (s) => {
       // an old link, or a device where Passwords was never opened: nothing to set here yet
       if (!s.on) {
         const start = el("c-row", { icon: "padlock", title: "Not set up on this device", action: "Set up" });
         start.onaction = () => go("passwords");
-        return [head("Passwords settings", "Passwords", () => go("passwords")), sets("Passwords", rows(start))];
+        return [sets("Passwords", rows(start))];
       }
       const list = [];
       const stay = el("select", { ariaLabel: "Stay open after unlock" }, ...STAY.map(([m, words]) => el("option", { value: String(m), text: words, selected: s.minutes === m })));
@@ -149,7 +160,7 @@ export const passwordsSettings = {
       const em = el("c-row", { icon: "person", title: "Emergency access", action: "Open" });
       em.onaction = async () => { try { emergency = await ask({ do: "emergency" }); page = "emergency"; draw(last); } catch (e) { fail(e); } };
       list.push(em);
-      const parts = [head("Passwords settings", "Passwords", () => go("passwords")), sets("General", rows(...list))];
+      const parts = [sets("General", rows(...list))];
       const here = [];
       if (s.open) {
         const close = el("c-row", { icon: "lock", title: "Close now", action: "Close" });
@@ -176,8 +187,7 @@ export const passwordsSettings = {
     };
     // Bitwarden apps: the address, sign-ins waiting, the apps signed in, the stores that trust this device
     const apps = (s) => {
-      const back = head("Bitwarden apps", "Passwords settings", () => { page = "main"; draw(last); });
-      const parts = [back, section("Server address for this device", el("c-codebox", { value: s.address }),
+      const parts = [section("Server address for this device", el("c-codebox", { value: s.address }),
         el("p", { className: "meta", text: "In the Bitwarden app: Self-hosted → paste → Log in with SSO." }))];
       if (s.waiting.length) {
         parts.push(section("Asking to sign in", rows(...s.waiting.map(([id, app]) => {
@@ -215,11 +225,10 @@ export const passwordsSettings = {
       return btoa(out);
     };
     const importPage = (s) => {
-      const back = head("Import and export", "Passwords settings", () => { page = "main"; draw(last); });
       if (!s.open) {
         const unlock = el("c-row", { icon: "lock", title: "Passwords is closed", action: "Unlock" });
         unlock.onaction = () => go("passwords");
-        return [back, section("Import and export", rows(unlock))];
+        return [section("Import and export", rows(unlock))];
       }
       const file = el("input", { type: "file", id: "import-file", accept: ".csv,.json,.zip,.1pux,.kdbx,.txt" });
       const pass = el("c-field", { id: "import-password", label: "Password of the file (KeePass or a protected export)", type: "password" });
@@ -282,7 +291,7 @@ export const passwordsSettings = {
       };
       const save = () => saved({ do: "export", password: exportPass.value || null });
       const saveZip = () => saved({ do: "exportZip" });
-      return [back,
+      return [
         section("Import", el("div", { className: "rows-form" }, file, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result),
           el("p", { className: "meta", text: "Nothing is written until you say so. Items already here are skipped. Files up to 50 MB." })),
         section("Export", el("div", { className: "rows-form" }, exportPass, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save }), el("c-button", { label: "Export with attachments (zip)", variant: "secondary", onclick: saveZip })),
@@ -290,10 +299,9 @@ export const passwordsSettings = {
     };
     // Emergency access: who may get in and after how long, the requests to refuse
     const emergencyPage = () => {
-      const back = head("Emergency access", "Passwords settings", () => { page = "main"; draw(last); });
-      if (!emergency.available) return [back, section("Emergency access", el("div", { className: "empty", text: "Needs the boxes and Commonty's account service, which this device does not reach yet" }))];
+      if (!emergency.available) return [section("Emergency access", el("div", { className: "empty", text: "Needs the boxes and Commonty's account service, which this device does not reach yet" }))];
       const again = async (done) => { try { emergency = await ask({ do: "emergency" }); draw(last); if (done) toast(done); } catch (e) { fail(e); } };
-      const parts = [back];
+      const parts = [];
       if (emergency.requests.length) {
         parts.push(section("Asking to get in", rows(...emergency.requests.map((q) => {
           const r = el("c-row", { icon: "warn", title: `${q.grantee} asked for access`, meta: new Date(q.at).toLocaleString(), action: "Refuse", danger: true });
@@ -320,15 +328,18 @@ export const passwordsSettings = {
       last = s;
       if (page === "apps" && !s.setUp && s.supported) page = "main";
       if (page === "emergency" && !emergency) page = "main";
+      head();
       body.replaceChildren(...(page === "apps" ? apps(s) : page === "import" ? importPage(s) : page === "emergency" ? emergencyPage() : main(s)));
     };
     // its name and the way back are there from the start, whatever comes of it
-    const start = (...more) => body.replaceChildren(head("Passwords settings", "Passwords", () => go("passwords")), ...more);
+    const start = (...more) => { head(); body.replaceChildren(...more); };
     const read = () => {
       start();
       ask({ do: "status" }).then(draw).catch((e) => start(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })));
     };
     read();
-    return body;
+    return root;
   },
+  // a phone's arrow is the header's
+  back() { document.querySelector("c-settings[data-app=passwords]")?.leave(); return true; },
 };

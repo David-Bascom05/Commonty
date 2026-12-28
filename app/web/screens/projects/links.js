@@ -45,6 +45,24 @@ function opener(l) {
   return null;
 }
 
+// what can be done to a link, behind one symbol
+function tools(l, title, project) {
+  const gone = async () => {
+    for (const m of [issueLinks, projectLinks]) for (const v of m.values()) v.links = v.links.filter((x) => x.id !== l.id);
+    ctx.draw();
+    try { await ctx.ask(l.kind === "web" ? { do: "resource", project, id: l.id, deleted: true } : { do: "unlink", id: l.id }); } catch (e) { ctx.fail(e); }
+    ctx.refresh();
+  };
+  const items = [...(l.kind === "web" ? [{ label: "Change", icon: "pen", onpick: () => webPage(project, l) }] : []), { label: "Remove", icon: "trash", danger: true, onpick: gone }];
+  // (inside a chip, which the kit has not; the menu is read when it is asked for)
+  const b = el("button", { type: "button", className: "x", ariaLabel: `More for ${title}`, title: "More", ariaHasPopup: "menu", ariaExpanded: "false", onclick: () => import("../../kit/menu.js").then(({ menu }) => {
+    if (!b.isConnected) return;
+    b.ariaExpanded = "true";
+    menu(b, items, { label: title, onclose: () => { b.ariaExpanded = "false"; } });
+  }, ctx.fail) }, icon("more", 14));
+  return b;
+}
+
 function chip(l, canEdit, project) {
   const title = l.number && l.open ? `${l.repo ? `${l.repo}#${l.number}` : `#${l.number}`} ${l.title}` : l.title || host(l.url);
   const open = opener(l);
@@ -57,13 +75,7 @@ function chip(l, canEdit, project) {
     l.kind === "pull" && canEdit
       ? act(l.closes ? "closes" : "links", async () => { l.closes = !l.closes; ctx.draw(); try { await ctx.ask({ do: "setCloses", id: l.id, closes: l.closes }); } catch (e) { ctx.fail(e); } ctx.refresh(); }, { variant: "quiet", cls: "closes", title: "Whether merging closes the issue" })
       : (l.kind === "pull" && l.closes ? el("span", { className: "closes", text: "closes" }) : null),
-    canEdit && l.kind === "web" && l.id !== "new" ? el("button", { type: "button", className: "x pen", ariaLabel: `Change ${title}`, onclick: () => webPage(project, l) }, icon("pen", 12)) : null, // as the x beside it
-    canEdit ? el("button", { type: "button", className: "x", ariaLabel: `Remove ${title}`, onclick: async () => {
-      for (const m of [issueLinks, projectLinks]) for (const v of m.values()) v.links = v.links.filter((x) => x.id !== l.id);
-      ctx.draw();
-      try { await ctx.ask(l.kind === "web" ? { do: "resource", project, id: l.id, deleted: true } : { do: "unlink", id: l.id }); } catch (e) { ctx.fail(e); }
-      ctx.refresh();
-    } }, icon("x", 10)) : null);
+    canEdit && (l.kind !== "web" || l.id !== "new") ? tools(l, title, project) : null);
 }
 
 // the link among the others at once, saved behind

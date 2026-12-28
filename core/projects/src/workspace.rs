@@ -491,6 +491,7 @@ impl Workspace {
                     "created" => i.creator == self.me && !kind.is_some_and(|k| k.closed()),
                     "subscribed" => self.personal.subscribed(&i.id) && !kind.is_some_and(|k| k.closed()),
                     "backlog" => kind == Some(StatusKind::Backlog),
+                    "planned" => matches!(kind, Some(StatusKind::Unstarted | StatusKind::Started)),
                     "active" => kind.is_some_and(|k| k != StatusKind::Triage && !k.closed()),
                     "cycle" => current.is_some() && cycle_fn(i) == current,
                     s if s.starts_with("project:") => i.project.as_deref() == Some(&s[8..]),
