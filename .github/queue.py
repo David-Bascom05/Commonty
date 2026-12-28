@@ -493,7 +493,9 @@ class Queue:
                 self.final[sha] = ("fail", f"{wf} passed without its gate {gate}: {run_url(r)}")
                 return self.final[sha]
             c = max(mine, key=lambda c: c["id"])
-            if c["status"] != "completed" or c["conclusion"] != "success":
+            # the gate job runs only when something is wrong: skipped in a run
+            # that passed (any other ended above), nothing was
+            if c["status"] != "completed" or c["conclusion"] not in ("success", "skipped"):
                 self.final[sha] = ("fail", f"{gate} {c['conclusion']}: {run_url(r)}")
                 return self.final[sha]
         self.final[sha] = ("pass", ", ".join(run_url(latest[wf]) for wf in GATES))
