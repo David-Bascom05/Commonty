@@ -60,7 +60,9 @@ Walls hit so far:
 Decided by David in conversation, 2026-12-26: a run has no link to the app. Once
 it is started it runs on the box, and the app is just how you see it. Built so
 far: the warrant and its rules (`core/ci/core/src/warrant.rs`,
-`core/ci/workflow/src/warrant.rs`), which nothing uses yet. Where another section says that a device
+`core/ci/workflow/src/warrant.rs`), and the pack and the orders with all a box
+checks before it takes one (`core/ci/client/src/pack.rs`). Nothing uses them
+yet. Where another section says that a device
 sends the next job, collects a result or runs a schedule, this one replaces it
 once it is built.
 
@@ -191,11 +193,12 @@ tested, not proved.
 | A box changes its warrant, or has one of no shape | `a_changed_warrant_starts_nothing`, `a_warrant_of_no_shape_starts_nothing` (there now) |
 | The app is needed after all | `a_run_ends_with_every_device_off` (VM: jobs in order, a matrix, artifacts, a retry) |
 | A pack or order from a removed device, or another account | `only_the_owners_devices_are_heard` (the warrant: there now) |
-| An old pack, or an order sent twice | `an_older_pack_or_order_is_refused` |
+| Another's files, commit or keys round a real warrant | `a_pack_that_is_not_its_warrants_is_refused` (there now) |
+| An old pack, or an order sent twice | `an_older_pack_or_order_is_refused` (there now) |
 | A job's output changes the next job's rights | `an_output_never_widens_a_warrant` |
 | A box writes more than it may | `a_record_past_its_warrant_counts_for_nobody` (there now) |
 | Another's box makes a release | `anothers_box_writes_results_only` |
-| Private code leaves the owner's boxes | `kept_home` (Lean, there now); `a_private_pack_is_sealed_to_own_boxes` |
+| Private code leaves the owner's boxes | `kept_home` (Lean, there now); `a_private_pack_is_sealed_to_own_boxes` (there now) |
 | Power cut at any moment | `a_run_goes_on_after_a_cut`, at every write of the run's state |
 | Two boxes run the same | `only_the_newest_attempt_counts` |
 | A push waits for a box | `a_push_never_waits_for_a_run` |
