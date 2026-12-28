@@ -229,6 +229,10 @@ pub struct Parts {
     pub(crate) s3: Mutex<Option<crate::buckets::Address>>,
     // one change to what is published at a time (buckets.rs)
     pub(crate) publishing: Mutex<()>,
+    // links.rs: the one that sends, one step of it, and one order at a time
+    pub(crate) linking: Mutex<()>,
+    pub(crate) linking_packs: Mutex<()>,
+    pub(crate) ordering_links: Mutex<()>,
     pub(crate) git_address: Mutex<Option<Served>>,
     pub(crate) keys: Mutex<Option<std::sync::Arc<commonty_accounts_limited::store::Store>>>,
     pub pending: Mutex<Pending>,
@@ -662,6 +666,9 @@ impl Device {
             users: Mutex::new(None),
             s3: Mutex::new(None),
             publishing: Mutex::new(()),
+            linking: Mutex::new(()),
+            linking_packs: Mutex::new(()),
+            ordering_links: Mutex::new(()),
             git_address: Mutex::new(None),
             keys: Mutex::new(None),
             pending: Mutex::new(Pending::None),

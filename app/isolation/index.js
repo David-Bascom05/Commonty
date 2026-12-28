@@ -43,6 +43,7 @@ const allowed = new Set([
   "ai",
   "crash",
   "buckets",
+  "links",
   "git_keys",
   "git_save",
   "projects",

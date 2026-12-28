@@ -49,6 +49,8 @@
   "fcm": { "projectId": "commonty-9e1c6", "appId": "1:864955129467:android:a598c7fa96ebcb0a3e0cde", "apiKey": "AIzaSyBRq6xW8PUL9r58E2xu6ljvQrWl4wtJx8A", "senderId": "864955129467" },
   "usersUrl": "https://users.commonty.org",
   "gitUrl": "https://git.commonty.org",
+  "links": false,
+  "linksUrl": "https://links.commonty.org",
   "controlUrl": "https://controller.commonty.org",
   "controlKey": "8864742a8da5019f53c61a30573fb9c058a92247654b0a0d81ee9e06c69bb4e8",
   "controlEpoch": 1,

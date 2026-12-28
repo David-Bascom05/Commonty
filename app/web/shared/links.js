@@ -1,0 +1,114 @@
+// Links for people without Commonty (docs/design/links.md), the same in every
+// app, which hands over what the window has: `linkPopup` makes a link to
+// something, or takes the one there is, copies it and shows its options. The
+// screen of all links is Files' (links.js)
+"use strict";
+
+import { el } from "../kit/dom.js";
+import { popup, confirmPopup } from "../kit/popup.js";
+import { toast } from "../kit/toast.js";
+
+let invoke, fail, size, when;
+export function linksWith(window) { ({ invoke, fail, size, when } = window); }
+
+export const ask = (action) => invoke("links", { action });
+
+// 79 random bits, in 31 letters and digits that are not mistaken for each other
+export function madePassword() {
+  const letters = "abcdefghjkmnpqrstuvwxyz23456789", out = [];
+  // a byte past the last whole round of the letters is left out, so that all are as likely
+  while (out.length < 16) for (const b of crypto.getRandomValues(new Uint8Array(32))) if (b < 248 && out.length < 16) out.push(letters[b % 31]);
+  return out.join("").match(/.{4}/g).join("-");
+}
+
+export async function copyLink(link) {
+  try { await navigator.clipboard.writeText(link.address); toast("Link copied"); return true; } catch { return false; }
+}
+
+// whether a link made now would open, and whether there are any
+export const offered = () => ask({ do: "on" }).catch(() => ({ on: false, any: false }));
+
+const files = (n) => (n === 1 ? "1 file" : `${n} files`);
+
+// how it stands, in words
+export function stateOf(l) {
+  if (l.state === "ending") return "Ending: it stops as soon as this device is online";
+  if (l.state === "gone") return "What it showed is deleted";
+  if (l.opens && !l.holds) return `Changing: until then it opens as it did${l.failed ? `. Waiting: ${l.failed}` : ""}`;
+  if (l.state === "ready") return "Ready";
+  const so = l.of ? `Sending ${size(l.sent)} of ${size(l.of)}` : "Sending";
+  return l.failed ? `${so}. Waiting: ${l.failed}` : so;
+}
+
+export const about = (l) => [files(l.files), size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · ");
+
+export function endLink(l, ended) {
+  return confirmPopup({ title: `End the link to ${l.title}?`, yes: "End link", safe: true,
+    text: "Nobody can open it from then on. What someone already downloaded stays with them.",
+    onyes: async () => { try { const now = await ask({ do: "end", id: l.id }); ended?.(now); toast("Link ended"); } catch (e) { fail(e); throw e; } } });
+}
+
+// the day's end, where the person is
+const dayEnd = (day) => { const [y, m, d] = day.split("-").map(Number); return Math.floor(new Date(y, m - 1, d, 23, 59, 59).getTime() / 1000); };
+const dayOf = (s) => { const d = new Date(s * 1000); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-"); };
+
+export function options(link, changed) {
+  let l = link;
+  const said = el("p", { className: "lk-said", role: "status", text: stateOf(l) });
+  const address = el("c-copyfield", { label: "Anyone with this link can open it", value: l.address, mono: true });
+  address.addEventListener("copy", async () => { if (!await copyLink(l)) toast("The link could not be copied", { tone: "error" }); });
+
+  const switched = (label, on, field) => {
+    const t = el("c-toggle", { label, checked: on });
+    field.hidden = !on;
+    t.addEventListener("change", (e) => { field.hidden = !e.detail; });
+    return { t, row: el("div", { className: "lk-option" }, el("div", { className: "lk-switch" }, el("span", { text: label }), t), field) };
+  };
+  const day = el("c-field", { label: "Last day", type: "date", value: dayOf(l.until || Date.now() / 1000 + 30 * 86400), min: dayOf(Date.now() / 1000) });
+  const ends = switched("End date", l.until > 0, day);
+  const word = el("c-field", { label: "Password", mono: true, value: l.password ?? madePassword(), line: "Send it another way than the link. A short one can be guessed." });
+  const locks = switched("Password", Boolean(l.password), word);
+
+  const save = el("c-button", { label: "Save", onclick: async () => {
+    const password = locks.t.checked ? word.value.normalize("NFC") : null;
+    if (password === "") { word.error = "Type a password, or turn it off"; return; }
+    const until = ends.t.checked ? (day.value ? dayEnd(day.value) : NaN) : 0;
+    if (Number.isNaN(until)) { day.error = "Choose a day"; return; }
+    save.disabled = true;
+    try {
+      let now = await ask({ do: "set", id: l.id, until, password });
+      changed?.(now);
+      // saved is what holds on the boxes, not what was only written down
+      for (;;) {
+        l = now.links.find((x) => x.id === l.id) ?? l;
+        if (l.holds !== false) break;
+        said.textContent = stateOf(l);
+        await new Promise((r) => { setTimeout(r, 500); });
+        if (!p.el.isConnected) return;
+        now = await ask({ do: "list" });
+      }
+      toast("Saved");
+      p.close();
+    } catch (e) { fail(e); save.disabled = false; }
+  } });
+  const end = el("c-button", { label: "End link", variant: "danger", onclick: () => { p.close(); endLink(l, changed); } });
+  const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, ends.row, locks.row), foot: [end, save] });
+  const again = setInterval(async () => {
+    if (!p.el.isConnected) { clearInterval(again); return; }
+    try {
+      l = (await ask({ do: "list" })).links.find((x) => x.id === l.id) ?? l;
+      said.textContent = stateOf(l);
+    } catch { /* locked: the screen goes */ }
+  }, 2000);
+  return p;
+}
+
+// a link to these things of `app`, copied, with its options
+export async function linkPopup(app, from) {
+  try {
+    const r = await ask({ do: "make", app, from });
+    const l = r.links.find((x) => x.id === r.made);
+    options(l);
+    await copyLink(l);
+  } catch (e) { fail(e); }
+}

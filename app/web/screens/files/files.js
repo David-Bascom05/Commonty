@@ -14,6 +14,7 @@ import { catalog } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as store from "./store.js";
 import { base, parent, join, within } from "./store.js";
+import { linkPopup, linksWith, offered } from "../../shared/links.js";
 
 export { file } from "./view.js";
 export { filesSettings } from "./settings.js";
@@ -23,6 +24,8 @@ const parts = () => Promise.all([import("../../kit/menu.js"), import("../../kit/
 
 // how the person last had it, for this opening of the app
 const look = { grid: false, by: "name", down: false, details: false, set: false };
+// whether links are to be had here (docs/design/links.md)
+let linking = { on: false, any: false };
 const appName = (app) => catalog.find((a) => a.key === app)?.name ?? "Commonty";
 const left = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
 // why the uploads wait for room
@@ -179,8 +182,10 @@ export const files = {
       naming = { name, id: name, fresh: true };
       draw();
     };
+    const copyLink = (l) => { linksWith({ invoke, fail, size, when }); return linkPopup("files", l.map((t) => (t.folder ? `${t.name}/` : t.name))); };
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
+      linking.on && mine && !l.some((t) => t.app) ? { label: "Copy link", icon: "link", onpick: () => copyLink(l) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-",
         ...(arranges() ? [l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
           { label: "Move", icon: "folder", onpick: move }, "-"] : []),
@@ -294,7 +299,7 @@ export const files = {
         ...parts.flatMap((x, i) => [el("span", { className: "sep", text: "/" }), i === parts.length - 1 ? el("h1", { text: x, title: x }) : up(x, parts.slice(0, i + 1).join("/"))])];
       const acts = l.length ? [
         el("span", { className: "many", text: `${l.length} selected` }),
-        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : []),
+        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [...(linking.on ? [act("Copy link", "link", () => copyLink(pickedThings()))] : []), ...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : []),
         act("Clear", "x", () => { picked.clear(); mark(); }),
       ] : [];
       top.replaceChildren(el("nav", { className: "path", ariaLabel: "Folder" }, ...path), el("span", { className: "grow" }), ...acts,
@@ -418,7 +423,8 @@ export const files = {
       Object.assign(bar, { top: mine && (view === "mine") ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
         items: [{ key: "mine", label: "My files", icon: "home" }, { key: "recent", label: "Recent", icon: "clock" },
           ...spaces.map((s) => ({ key: `space:${s.id}`, label: s.title, dot: s.colour, group: "Shared" })),
-          { key: "buckets", label: "Buckets", icon: "box", gap: true },
+          ...(linking.on || linking.any ? [{ key: "links", label: "Links", icon: "link", gap: true }] : []),
+          { key: "buckets", label: "Buckets", icon: "box", gap: !linking.on && !linking.any },
           ...(appsOn() && !key ? [{ key: "apps", label: "Apps' folders", icon: "all" }] : []),
           ...(key ? [] : [{ key: "trash", label: "Trash", icon: "trash" }])] });
     };
@@ -597,12 +603,18 @@ export const files = {
 
     bar.addEventListener("change", (e) => {
       const k = e.detail;
-      if (k === "buckets") go("buckets");
+      if (k === "buckets" || k === "links") go(k);
       else if (k.startsWith("space:")) pickSpace(k.slice(6)).then(() => go("files"));
       else if (key) pickSpace(null).then(() => go("files", { view: k }));
       else go("files", { view: k });
     });
     parts().catch(fail);
+    linksWith({ invoke, fail, size, when });
+    offered().then((now) => {
+      const other = now.on !== linking.on || now.any !== linking.any;
+      linking = now;
+      if (other && page.isConnected) { drawTop(); drawBar(); }
+    });
     draw();
     store.read();
     if (!key) store.look();
