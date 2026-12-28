@@ -1758,10 +1758,11 @@ fn a_new_device_joins_where_one_link_is_lost() {
 }
 
 /// Something on the box went bad, so a new device has not read all. It takes a
-/// lost phone out of the store, pressed or by itself once the phone is off the
-/// account: what that phone wrote, and another device shows, stays. `late` are
+/// lost phone out of the store, pressed, by itself once the phone is off the
+/// account, or because it was silent for long: what that phone wrote, and another device shows, stays. `late` are
 /// written after the checkpoint
-fn removed_unread(bad: &str, by_itself: bool) -> Result<(), String> {
+fn removed_unread(bad: &str, how: &str) -> Result<(), String> {
+    let by_itself = how == "off the account";
     let d = tempfile::TempDir::new().unwrap();
     let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
@@ -1819,28 +1820,76 @@ fn removed_unread(bad: &str, by_itself: bool) -> Result<(), String> {
     for _ in 0..2 {
         said.push(new.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string()));
     }
-    if !by_itself {
+    if how == "silent" {
+        for day in [90, 170, 190] {
+            // on the last day the new device is the first to come by
+            add(&mut a, "a is not silent");
+            sync(&mut a, &boxes, days(day.min(170)));
+            said.push(new.syncer().unwrap().sync_at(&boxes, days(day)).map_err(|e| e.to_string()));
+        }
+    }
+    if how == "pressed" {
         said.push(new.store().unwrap().remove(&boxes, lost).map_err(|e| e.to_string()));
     }
+    let after = if how == "silent" { 190 } else { 9 };
     for _ in 0..3 {
-        sync(&mut a, &boxes, days(9));
-        let _ = new.syncer().unwrap().sync_at(&boxes, days(9));
+        sync(&mut a, &boxes, days(after));
+        let _ = new.syncer().unwrap().sync_at(&boxes, days(after));
     }
-    let (shown, cut) = (a.list(&T, 5000).len(), a.store().unwrap().chain().access.cut(&lost).map(|c| c.0));
+    let count = |db: &Db| db.list(&T, 5000).into_iter().filter_map(|id| db.text(&T, id, A)).filter(|t| t != "a is not silent").count();
+    let (shown, cut) = (count(&a), a.store().unwrap().chain().access.cut(&lost).map(|c| c.0));
+    assert!(cut.is_some(), "{how}: the phone's log is still open");
     match shown {
         1503 => Ok(()),
-        _ => Err(format!("{bad}, by itself {by_itself}: {shown} of 1503 left on the other device, the phone's log ends at {cut:?}, the new device was told {said:?}")),
+        _ => Err(format!("{bad}, {how}: {shown} of 1503 left on the other device, the phone's log ends at {cut:?}, the new device was told {said:?}")),
     }
 }
 
 #[test]
 fn a_writer_removed_by_a_device_that_has_not_read_all() {
-    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, false).err()).collect();
+    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, "pressed").err()).collect();
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
 #[test]
 fn a_writer_off_the_account_cut_by_a_device_that_has_not_read_all() {
-    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, true).err()).collect();
+    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, "off the account").err()).collect();
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn a_silent_writer_cut_by_a_device_that_has_not_read_all() {
+    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, "silent").err()).collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// A device is taken off the list by hand while its account still takes part.
+/// What it had written and not sent goes from its own screen too: that is put
+/// to the person, as it is where the account itself was taken off
+#[test]
+fn a_device_taken_off_the_list_is_told_what_no_longer_counts() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+    add(&mut a, "from a");
+    add(&mut b, "from b");
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    let log = b.store().unwrap().log();
+    // one that b wrote before it could know
+    add(&mut b, "not sent yet");
+    a.store().unwrap().remove(&boxes, log).unwrap();
+    for day in 2..5 {
+        sync(&mut b, &boxes, days(day));
+        sync(&mut a, &boxes, days(day));
+    }
+    let texts = |db: &Db| {
+        let mut t: Vec<_> = db.list(&T, 50).into_iter().filter_map(|id| db.text(&T, id, A)).collect();
+        t.sort();
+        t
+    };
+    assert!(!b.unsent().is_empty() || texts(&b).contains(&"not sent yet".to_string()), "it shows {:?}, and nothing is put to the person", texts(&b));
 }
