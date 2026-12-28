@@ -612,7 +612,13 @@ impl Api {
                 if let Err(h) = o.rush.compare(Instant::now(), &page.host) {
                     return crate::rush::say(h);
                 }
-                return Ok(crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default()));
+                let (user, password) = (action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default());
+                let v = crate::fit::known(o.vault.items.values(), &page, user, password);
+                // a website's login typed into its app: said, so that the person is asked
+                return Ok(match crate::fit::joined(o.vault.items.values(), &page, user, password).filter(|_| v["state"] != "same") {
+                    Some(r) => json!({ "state": "elsewhere", "name": r["name"] }),
+                    None => v,
+                });
             }
             Some("keep") => {
                 let page = place(action)?;
@@ -632,7 +638,13 @@ impl Api {
                         if crate::fit::known(o.vault.items.values(), &page, user, password)["state"] == "same" {
                             return Err("this login is saved already".into());
                         }
-                        changed(o.vault.create(store.as_ref(), crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password)))?
+                        match crate::fit::joined(o.vault.items.values(), &page, user, password) {
+                            Some(r) => {
+                                let id = r["id"].as_str().ok_or("which login")?.to_string();
+                                changed(o.vault.update(store.as_ref(), &id, r, None))?
+                            }
+                            None => changed(o.vault.create(store.as_ref(), crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password)))?,
+                        }
                     }
                 };
                 o.kept.push(now);

@@ -257,6 +257,7 @@ crate::fit: pub fn find<'a>(items: impl Iterator<Item = &'a Value>, page: Option
 crate::fit: pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value
 crate::fit: pub fn has_code(r: &Value, page: &Site, sure: bool) -> Result<(), String>
 crate::fit: pub fn item(r: &Value, page: &Site) -> Option<Fit>
+crate::fit: pub fn joined<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Option<Value>
 crate::fit: pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value
 crate::fit: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Value>
 crate::fit: pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String>
@@ -269,6 +270,7 @@ crate::form: #[derive(Debug, PartialEq, Eq)] pub struct Form :: pub user: Option
 crate::form: impl Field
 crate::form: impl Form
 crate::form: impl Form :: pub fn read(seen: &Value) -> Option<Form>
+crate::form: impl Form :: pub fn typed(seen: &Value) -> Option<Form>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Bool(bool)

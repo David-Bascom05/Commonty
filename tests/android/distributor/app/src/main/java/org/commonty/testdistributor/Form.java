@@ -22,7 +22,10 @@ public class Form extends Activity {
         password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         Button in = new Button(this);
         in.setText("Sign in");
-        in.setOnClickListener(v -> Log.i("TestForm", "signed in: " + user.getText() + " " + password.getText()));
+        in.setOnClickListener(v -> {
+            Log.i("TestForm", "signed in: " + user.getText() + " " + password.getText());
+            finish();
+        });
         LinearLayout all = new LinearLayout(this);
         all.setOrientation(LinearLayout.VERTICAL);
         all.setPadding(60, 300, 60, 60);

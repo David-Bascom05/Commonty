@@ -404,6 +404,7 @@ object Phone {
     @JvmStatic
     fun setUnlocked(context: Context, now: String): String {
         unlocked = now == "true"
+        if (!unlocked) Fill.forget()
         MainActivity.activity()?.let { a -> a.runOnUiThread { secure(a) } }
         val service = Intent(context, UnlockedService::class.java)
         if (now == "true") askNotifications(context)

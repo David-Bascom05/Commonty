@@ -103,17 +103,7 @@ impl Form {
     /// page's site is taken; and `fields`, in the order of the screen. None
     /// where a login has no place, or the field they are in is not one of its
     pub fn read(seen: &Value) -> Option<Form> {
-        let fields: Vec<Field> = seen["fields"].as_array()?.iter().take(400).map(Field::read).collect();
-        let at = fields.iter().position(|f| f.focused)?;
-        let site = match seen["browser"] == true {
-            // the browser's own fields, the address bar above all, are no site's
-            true => Site::origin(&format!("{}://{}", fields[at].scheme.as_deref().unwrap_or("http"), fields[at].host.as_deref()?))?,
-            // an app says of a page inside it what it likes: it is the app that asks
-            false => Site::app(seen["app"].as_str()?)?,
-        };
-        // a field of another site's frame is never filled along
-        let mine = |f: &Field| f.host == fields[at].host && f.scheme == fields[at].scheme;
-        let what: Vec<What> = fields.iter().map(|f| if mine(f) { f.what() } else { What::Other }).collect();
+        let (site, what, at) = Self::seen(seen)?;
         let every = |w: What| what.iter().enumerate().filter(move |(_, x)| **x == w).map(|(i, _)| i);
         let mut old: Vec<usize> = every(What::Password).collect();
         // two alike and nothing said: a new one, asked for twice. More: the one before, first
@@ -130,6 +120,46 @@ impl Form {
         };
         let into = |i: Option<usize>| i == Some(at);
         (into(password) || into(user)).then_some(Form { site, user, password })
+    }
+
+    // whose it is, what each field is for, and the one the person is in
+    fn seen(seen: &Value) -> Option<(Site, Vec<What>, usize)> {
+        let fields: Vec<Field> = seen["fields"].as_array()?.iter().take(400).map(Field::read).collect();
+        let at = fields.iter().position(|f| f.focused)?;
+        let site = match seen["browser"] == true {
+            // the browser's own fields, the address bar above all, are no site's
+            true => Site::origin(&format!("{}://{}", fields[at].scheme.as_deref().unwrap_or("http"), fields[at].host.as_deref()?))?,
+            // an app says of a page inside it what it likes: it is the app that asks
+            false => Site::app(seen["app"].as_str()?)?,
+        };
+        // a field of another site's frame is never filled along
+        let mine = |f: &Field| f.host == fields[at].host && f.scheme == fields[at].scheme;
+        let what = fields.iter().map(|f| if mine(f) { f.what() } else { What::Other }).collect();
+        Some((site, what, at))
+    }
+
+    /// Where a login typed by hand is read, to be kept: like [`Form::read`], and
+    /// a form that asks for a new password too, whose first new one it is
+    pub fn typed(seen: &Value) -> Option<Form> {
+        let (site, what, at) = Self::seen(seen)?;
+        let secret = |i: &usize| matches!(what[*i], What::Password | What::New);
+        // the passwords of one form stand together: old, new, and new again
+        let mut blocks: Vec<Vec<usize>> = vec![];
+        for i in (0..what.len()).filter(secret) {
+            match blocks.last_mut() {
+                Some(b) if what[b[b.len() - 1] + 1..i].iter().all(|w| *w == What::Other) => b.push(i),
+                _ => blocks.push(vec![i]),
+            }
+        }
+        let block = blocks.into_iter().find(|b| b[b.len() - 1] >= at)?;
+        let user = (0..block[0]).rev().take_while(|i| !secret(i)).find(|i| matches!(what[*i], What::User | What::Text));
+        if user != Some(at) && !block.contains(&at) {
+            return None;
+        }
+        // three and nothing said: the one before stands first
+        let first = if block.len() > 2 { block[1] } else { block[0] };
+        let password = block.iter().copied().find(|i| what[*i] == What::New).unwrap_or(first);
+        Some(Form { site, user, password: Some(password) })
     }
 }
 
@@ -222,6 +252,29 @@ mod tests {
         let mut bare = f("text", "username", "u");
         bare.as_object_mut().unwrap().remove("scheme");
         assert!(!page(at(vec![bare], 0)).unwrap().site.https);
+    }
+
+    #[test]
+    fn what_is_typed_is_kept_from_the_right_field() {
+        let typed = |v: Vec<Value>, i: usize| places(Form::typed(&json!({ "app": "com.android.chrome", "browser": true, "fields": at(v, i) })));
+        let sign_in = || vec![f("text", "", "q search"), f("email", "", "e"), f("password", "", "pw")];
+        assert_eq!((typed(sign_in(), 1), typed(sign_in(), 2), typed(sign_in(), 0)), (Some((Some(1), Some(2))), Some((Some(1), Some(2))), None));
+        // joining, with the password asked for once and twice
+        assert_eq!(typed(vec![f("email", "", "email"), f("password", "new-password", "p"), f("password", "new-password", "again")], 0), Some((Some(0), Some(1))));
+        assert_eq!(typed(vec![f("password", "", "a"), f("password", "", "b")], 1), Some((None, Some(0))));
+        // changing: the new one, whether a field says so or not
+        for words in [["current", "new", "repeat"], ["a", "b", "c"]] {
+            assert_eq!(typed(words.iter().map(|w| f("password", "", w)).collect(), 0), Some((None, Some(1))), "{words:?}");
+        }
+        // a name alone, a card's code and a one-time code are no login to keep
+        assert_eq!(typed(vec![f("email", "", "e")], 0), None);
+        assert_eq!(typed(vec![f("text", "cc-number", "n"), f("password", "", "cvc")], 1), None);
+        // two forms: the one the person is in; and never a field of another site
+        let two = || vec![f("text", "username", "a"), f("password", "current-password", "b"), f("text", "username", "c"), f("password", "new-password", "d")];
+        assert_eq!((typed(two(), 0), typed(two(), 2)), (Some((Some(0), Some(1))), Some((Some(2), Some(3)))));
+        let mut v = vec![f("text", "username", "u"), f("password", "", "p")];
+        v[1]["host"] = "evil.example".into();
+        assert_eq!(typed(v, 0), None);
     }
 
     #[test]

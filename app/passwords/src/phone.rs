@@ -23,16 +23,26 @@ fn open(serve: Serve) -> bool {
 /// where one goes. `{"closed": true}` while Passwords is closed, which says
 /// nothing of what is in it; `{}` where a login has no place
 pub fn offer(seen: &Value, serve: Serve) -> Result<Value, String> {
-    let Some(form) = Form::read(seen) else { return Ok(json!({})) };
-    let places = json!({ "user": form.user, "password": form.password });
-    if !open(serve) {
-        return Ok(json!({ "closed": true, "places": places }));
+    let (read, typed) = (Form::read(seen), Form::typed(seen));
+    if read.is_none() && typed.is_none() {
+        return Ok(json!({}));
     }
+    let spots = |f: &Form| json!({ "user": f.user, "password": f.password });
+    if !open(serve) {
+        return Ok(read.map_or(json!({}), |f| json!({ "closed": true, "places": spots(&f) })));
+    }
+    // what may be kept once it is typed; a user name alone waits for the next screen
+    let save = typed.as_ref().or(read.as_ref()).map(|f| {
+        let (kind, who) = asked(&f.site);
+        json!({ "site": { kind: who }, "places": spots(f) })
+    });
+    let Some(form) = read else { return Ok(save.map_or(json!({}), |s| json!({ "save": s }))) };
+    let places = spots(&form);
     let (kind, who) = asked(&form.site);
     let v = serve(&json!({ "do": "fits", kind: who }))?;
     // too many sites in a minute: nobody has pressed anything, so nobody is asked
     let logins = v["logins"].as_array().ok_or("many forms were looked at just now")?;
-    Ok(json!({ "site": { kind: who }, "places": places, "logins": logins }))
+    Ok(json!({ "site": { kind: who }, "places": places, "logins": logins, "save": save }))
 }
 
 /// One login's user name and password, after the person chose it. `sure`:
@@ -72,6 +82,39 @@ pub fn give(site: &Value, id: &str, sure: bool, shown: &str, serve: Serve, confi
     Err("asked too often".into())
 }
 
+/// A login the person typed and said yes to keeping, when the system asked.
+/// `as_`: what they chose since, a login's id to change or "yes"; without it
+/// a new one is kept at once, and what would touch a login already there comes
+/// back as a question. `name`: what a new one is called
+pub fn keep(site: &Value, user: &str, password: &str, name: &str, as_: Option<&str>, serve: Serve) -> Result<Value, String> {
+    if !open(serve) {
+        return Err("Not saved: Commonty is locked".into());
+    }
+    let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+    let mut ask = json!({ "do": "known", "user": user, "password": password, "name": name });
+    match (site["app"].as_str(), site["origin"].as_str()) {
+        (Some(a), None) => ask["app"] = a.into(),
+        (None, Some(o)) => ask["origin"] = o.into(),
+        _ => return Err("not a site".into()),
+    }
+    if as_.is_none() {
+        let v = serve(&ask)?;
+        match v["state"].as_str() {
+            Some("new") => {}
+            // there already, or one that asks for its PIN and is never compared: which of the two is not known here
+            Some("same") => return Ok(json!({ "same": true })),
+            Some("changed" | "elsewhere") => return Ok(v),
+            _ => return Err("Not saved: many sites were looked at just now. Try again in a minute".into()),
+        }
+    }
+    ask["do"] = "keep".into();
+    if let Some(id) = as_.filter(|a| *a != "yes") {
+        ask["id"] = id.into();
+    }
+    serve(&ask)?;
+    Ok(json!({ "saved": true }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +148,40 @@ mod tests {
         }
         // no form a login goes into: nothing is asked at all
         assert_eq!(offer(&json!({ "app": "a.b", "fields": [{ "input": 1, "id": "message", "focused": true }] }), &mut |_| panic!("asked")).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn what_was_typed_is_kept_or_asked_about() {
+        let site = json!({ "app": "org.example.App" });
+        for (state, as_, want, kept) in [
+            (json!({ "state": "new" }), None, json!({ "saved": true }), true),
+            (json!({ "state": "same" }), None, json!({ "same": true }), false),
+            (json!({ "state": "changed", "logins": [] }), None, json!({ "state": "changed", "logins": [] }), false),
+            (json!({ "state": "elsewhere", "name": "Web" }), None, json!({ "state": "elsewhere", "name": "Web" }), false),
+            (Value::Null, Some("yes"), json!({ "saved": true }), true),
+            (Value::Null, Some("a"), json!({ "saved": true }), true),
+        ] {
+            let mut did = None;
+            let got = keep(&site, "ana", "made-up", "Ex\nample", as_, &mut |a| Ok(match a["do"].as_str() {
+                Some("status") => json!({ "open": true }),
+                Some("known") => state.clone(),
+                _ => {
+                    did = Some(a.clone());
+                    Value::Null
+                }
+            }));
+            assert_eq!((got.unwrap(), did.is_some()), (want, kept));
+            if let Some(d) = did {
+                assert_eq!((&d["app"], &d["name"], d["id"].as_str()), (&json!("org.example.App"), &json!("Example"), as_.filter(|a| *a != "yes")));
+            }
+        }
+        // locked since: nothing is asked of the vault
+        assert!(keep(&site, "ana", "made-up", "", None, &mut |a| match a["do"].as_str() { Some("status") => Ok(json!({ "open": false })), _ => panic!("asked while closed") }).is_err());
+        // a form to join with has nothing to fill, and is kept from
+        let mut v = form("a.b", false, "");
+        v["fields"][1]["auto"] = "new-password".into();
+        let v = offer(&v, &mut |a| Ok(match a["do"].as_str() { Some("status") => json!({ "open": true }), _ => json!({ "logins": [] }) })).unwrap();
+        assert_eq!((&v["save"], v["logins"].is_null()), (&json!({ "site": { "app": "a.b" }, "places": { "user": 0, "password": 1 } }), true));
     }
 
     #[test]

@@ -158,6 +158,22 @@ touch_at Button 'Sign in'
 signed() { $adb logcat -d -s TestForm | grep -qF "signed in: ana@mail.example made-up-1"; }
 most=20 until_ok "both filled in the other app" signed || { $adb logcat -d -s TestForm >&2; exit 1; }
 say "after: a login filled in another app"
+# another one typed there by hand: the system asks, and after a yes it is in
+# the real vault, and offered the next time
+sign_in_there
+$adb shell input text bea@mail.example
+touch_at EditText '' 2
+$adb shell input text made-up-2
+$adb shell input keyevent KEYCODE_BACK
+touch_at Button 'Sign in'
+yes_there() { windows | grep -qF 'resource-id="android:id/autofill_save_yes"'; }
+most=30 until_ok "the system asks to keep it" yes_there || { windows >&2; log >&2; exit 1; }
+at=$(windows | grep -F 'resource-id="android:id/autofill_save_yes"' | head -1 | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | awk '{ print int(($1 + $3) / 2), int(($2 + $4) / 2) }')
+# shellcheck disable=SC2086
+$adb shell input tap $at
+kept() { sign_in_there; sleep 1; offered bea@mail.example; }
+most=60 until_ok "the typed login offered" kept || { windows >&2; log >&2; exit 1; }
+say "after: a login typed in another app, kept"
 # the phone locked: the app with it, and only that is said
 unlock_phone
 sign_in_there

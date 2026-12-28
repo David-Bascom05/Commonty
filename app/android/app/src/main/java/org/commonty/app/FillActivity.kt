@@ -21,13 +21,16 @@ class FillActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         // made anew by the system: the press it was for is over
         if (savedInstanceState != null) return finish()
+        if (intent.hasExtra(SAVE)) return save(intent.getIntExtra(SAVE, 0))
         val seen = intent.getStringExtra(SEEN)
         if (seen != null) return opened(Fill.Seen(JSONObject(seen), ids()))
         val near = intent.getStringExtra(NEAR).orEmpty()
         val shown = intent.getStringExtra(SHOWN).orEmpty()
+        val open = intent.getBooleanExtra(OPEN, false)
         val words = when {
+            near.isNotEmpty() && open -> getString(R.string.fill_other_open, intent.getStringExtra(NAME), near, shown)
             near.isNotEmpty() -> getString(R.string.fill_other, intent.getStringExtra(NAME), near, shown)
-            intent.getBooleanExtra(OPEN, false) -> getString(R.string.fill_open, shown)
+            open -> getString(R.string.fill_open, shown)
             else -> return give(false)
         }
         AlertDialog.Builder(this).setMessage(words)
@@ -64,6 +67,43 @@ class FillActivity : FragmentActivity() {
         }.start()
     }
 
+    // A login typed, and one like it is there already: which it is, the person says
+    private fun save(n: Int) {
+        val (typed, question) = Fill.askedAbout(n) ?: return finish()
+        val choices = ArrayList<Pair<String, String>>()
+        if (question.getString("state") == "elsewhere") {
+            choices.add(getString(R.string.fill_use_here, question.optString("name")) to "yes")
+        } else {
+            val logins = question.getJSONArray("logins")
+            for (i in 0 until logins.length()) {
+                val l = logins.getJSONObject(i)
+                val name = listOf(l.optString("name"), l.optString("user")).filter { it.isNotEmpty() }.joinToString(" · ")
+                choices.add(getString(R.string.fill_change, name) to l.getString("id"))
+            }
+            choices.add(getString(R.string.fill_new) to "yes")
+        }
+        AlertDialog.Builder(this).setTitle(R.string.fill_save)
+            .setItems(choices.map { it.first }.toTypedArray()) { _, i ->
+                Thread {
+                    val v = Fill.keep(typed, choices[i].second)
+                    val words = when {
+                        v.optBoolean("saved") -> getString(R.string.fill_saved)
+                        v.optBoolean("closed") -> getString(R.string.fill_not_saved_locked)
+                        else -> v.optString("error")
+                    }
+                    runOnUiThread {
+                        Toast.makeText(this, words, Toast.LENGTH_LONG).show()
+                        finish()
+                    }
+                }.start()
+            }
+            .setNegativeButton(R.string.fill_no) { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .show()
+            // a press meant for what was under it is no yes
+            .window?.decorView?.filterTouchesWhenObscured = true
+    }
+
     private fun give(sure: Boolean) {
         now = this
         Thread {
@@ -92,6 +132,7 @@ class FillActivity : FragmentActivity() {
     }
 
     companion object {
+        const val SAVE = "save"
         const val SEEN = "seen"
         const val IDS = "ids"
         const val SITE = "site"

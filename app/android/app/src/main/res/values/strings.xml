@@ -4,8 +4,17 @@
     <string name="fill_unlock">Unlock Commonty</string>
     <string name="fill_saved_for">Saved for %1$s</string>
     <string name="fill_other">“%1$s” is saved for %2$s. Fill it on %3$s?</string>
+    <string name="fill_other_open">“%1$s” is saved for %2$s, and %3$s is not encrypted: others on the way can read what you send. Fill it on %3$s?</string>
     <string name="fill_open">%1$s is not encrypted: others on the way can read what you send. Fill it in?</string>
     <string name="fill_yes">Fill</string>
     <string name="fill_no">Cancel</string>
     <string name="fill_none">No login saved for this</string>
+    <string name="fill_save">Save in Commonty</string>
+    <string name="fill_change">New password for %1$s</string>
+    <string name="fill_new">A new login</string>
+    <string name="fill_use_here">Use “%1$s” here too</string>
+    <string name="fill_saved">Saved in Commonty</string>
+    <string name="fill_same">Commonty has a login for this user name here. If the password is new, change it in Commonty</string>
+    <string name="fill_not_saved">Not saved: the password could not be read</string>
+    <string name="fill_not_saved_locked">Not saved: Commonty is locked</string>
 </resources>

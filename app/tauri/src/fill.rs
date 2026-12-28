@@ -22,6 +22,10 @@ fn answer(app: &AppHandle, ask: &Value) -> Result<Value, String> {
     match ask["do"].as_str() {
         Some("offer") => phone::offer(&ask["seen"], &mut serve),
         Some("give") => phone::give(&ask["site"], ask["id"].as_str().ok_or("which login")?, ask["sure"] == true, ask["shown"].as_str().unwrap_or_default(), &mut serve, &mut android::confirm_fill),
+        Some("keep") => {
+            let s = |k: &str| ask[k].as_str().unwrap_or_default();
+            phone::keep(&ask["site"], s("user"), s("password"), s("name"), ask["as"].as_str(), &mut serve)
+        }
         // Passwords has an unlock of its own: the app shows it when it comes forward
         Some("open") => {
             let closed = serve(&json!({ "do": "status" }))?["open"] != true;

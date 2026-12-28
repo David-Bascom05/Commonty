@@ -16,6 +16,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
@@ -23,6 +24,7 @@ import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
+import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
 import android.view.View
 import android.view.autofill.AutofillId
@@ -139,7 +141,7 @@ object Fill {
     ).intentSender
 
     // What stands under the field, null for nothing
-    fun response(context: Context, seen: Seen): FillResponse? {
+    fun response(context: Context, seen: Seen, before: Bundle? = null): FillResponse? {
         val offer = ask(JSONObject().put("do", "offer").put("seen", seen.json))
         val app = seen.json.getString("app")
         if (offer.optBoolean("closed")) {
@@ -155,12 +157,13 @@ object Fill {
                 .setAuthentication(into.toTypedArray(), press(context, open), row(context, context.getString(R.string.fill_unlock), ""))
                 .build()
         }
-        val logins = offer.optJSONArray("logins") ?: return null
-        if (logins.length() == 0) return null
+        val out = FillResponse.Builder()
+        val saves = offer.optJSONObject("save")?.let { save(out, it, app, seen.ids, before) } ?: false
+        val logins = offer.optJSONArray("logins") ?: JSONArray()
+        if (logins.length() == 0) return if (saves) out.build() else null
         val into = into(offer.getJSONObject("places"), seen.ids)
         val site = offer.getJSONObject("site")
         val shown = if (site.has("app")) label(context, app) else site.getString("origin").substringAfter("://")
-        val out = FillResponse.Builder()
         for (i in 0 until minOf(logins.length(), MOST)) {
             val l = logins.getJSONObject(i)
             // saved for another host of the site, or a site anybody on the way reads: said, and asked after the press
@@ -183,6 +186,90 @@ object Fill {
         }
         return out.build()
     }
+
+    // What the system asks to keep once it is typed. Which field is which is
+    // held by the system till then, never what is in one. A user name alone is
+    // held for the screen after it, which Android does from 10 on
+    private fun save(out: FillResponse.Builder, save: JSONObject, app: String, ids: List<AutofillId>, before: Bundle?): Boolean {
+        val site = save.getJSONObject("site").toString()
+        val places = save.getJSONObject("places")
+        val password = if (places.isNull("password")) null else ids[places.getInt("password")]
+        val user = if (!places.isNull("user")) {
+            ids[places.getInt("user")]
+        } else {
+            before?.takeIf { it.getString(SITE) == site }?.let { user(it) }
+        }
+        if (password == null && (user == null || Build.VERSION.SDK_INT < 29)) return false
+        val info = SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_PASSWORD, arrayOf(password ?: user!!))
+        if (password == null) {
+            info.setFlags(SaveInfo.FLAG_DELAY_SAVE)
+        } else {
+            if (user != null) info.setOptionalIds(arrayOf(user))
+            // an app that changes its screen and says nothing of it; a browser says when a form is sent
+            if (JSONObject(site).has("app")) info.setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
+        }
+        out.setSaveInfo(info.build()).setClientState(
+            Bundle().apply {
+                putString(SITE, site)
+                putString(APP, app)
+                putParcelable(USER, user)
+                putParcelable(PASSWORD, password)
+            },
+        )
+        return true
+    }
+
+    private fun user(held: Bundle): AutofillId? = field(held, USER)
+
+    private fun field(held: Bundle, key: String): AutofillId? = if (Build.VERSION.SDK_INT >= 33) {
+        held.getParcelable(key, AutofillId::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        held.getParcelable(key)
+    }
+
+    // A login typed and said yes to, on its way to the vault: in this process
+    // alone, never in an Intent, which the system keeps
+    class Typed(val site: JSONObject, val user: String, val password: String, val name: String)
+
+    fun typed(context: Context, request: SaveRequest): Typed? {
+        val held = request.clientState ?: return null
+        val site = JSONObject(held.getString(SITE) ?: return null)
+        val password = field(held, PASSWORD) ?: return null
+        // the last word on each field, over all the screens of one sign-in
+        val said = HashMap<AutofillId, String>()
+        fun walk(n: ViewNode) {
+            val id = n.autofillId
+            val v = n.autofillValue
+            if (id != null && v != null && v.isText) said[id] = v.textValue.toString()
+            for (i in 0 until n.childCount) walk(n.getChildAt(i))
+        }
+        for (c in request.fillContexts) for (i in 0 until c.structure.windowNodeCount) walk(c.structure.getWindowNodeAt(i).rootViewNode)
+        val word = said[password]?.takeIf { it.isNotEmpty() } ?: return null
+        val name = if (site.has("app")) label(context, held.getString(APP).orEmpty()) else ""
+        return Typed(site, user(held)?.let { said[it] }.orEmpty(), word, name)
+    }
+
+    // `choice`: a login's id, or "yes"; without one what is unclear comes back as a question
+    fun keep(t: Typed, choice: String?): JSONObject = ask(
+        JSONObject().put("do", "keep").put("site", t.site).put("user", t.user).put("password", t.password).put("name", t.name).putOpt("as", choice),
+    )
+
+    // the one login a question is open about (FillActivity), with its answer from Rust
+    private var waiting: Triple<Int, Typed, JSONObject>? = null
+
+    fun askAbout(context: Context, t: Typed, question: JSONObject): android.content.IntentSender {
+        val n = asks.incrementAndGet()
+        synchronized(this) { waiting = Triple(n, t, question) }
+        return press(context, Intent(context, FillActivity::class.java).putExtra(FillActivity.SAVE, n))
+    }
+
+    fun askedAbout(n: Int): Pair<Typed, JSONObject>? = synchronized(this) {
+        waiting?.takeIf { it.first == n }?.let { waiting = null; it.second to it.third }
+    }
+
+    // locked: nothing typed is held any longer
+    fun forget() = synchronized(this) { waiting = null }
 
     private fun into(places: JSONObject, ids: List<AutofillId>) =
         listOf("user", "password").filter { !places.isNull(it) }.map { ids[places.getInt(it)] }
@@ -213,6 +300,11 @@ object Fill {
 
     private const val MOST = 8
 
+    private const val SITE = "site"
+    private const val APP = "app"
+    private const val USER = "user"
+    private const val PASSWORD = "password"
+
     // more than any form has; the whole travels with each press
     private const val FIELDS = 200
 }
@@ -225,7 +317,7 @@ class FillService : AutofillService() {
         // Rust may wait for the vault: never on the thread the system calls on
         Thread {
             val out = try {
-                Fill.response(this, Fill.read(this, structure))
+                Fill.response(this, Fill.read(this, structure), request.clientState)
             } catch (e: Exception) {
                 // what was on the screen is in no log
                 android.util.Log.w("Commonty", "fill: ${e.javaClass.simpleName}")
@@ -235,6 +327,29 @@ class FillService : AutofillService() {
         }.start()
     }
 
-    // nothing is offered to be saved yet, so the system never asks
-    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) = callback.onSuccess()
+    // The person said yes to the system's "Save to Commonty?"
+    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
+        Thread {
+            var words = getString(R.string.fill_not_saved)
+            var next: android.content.IntentSender? = null
+            try {
+                val t = Fill.typed(this, request)
+                if (t != null) {
+                    val v = Fill.keep(t, null)
+                    when {
+                        v.optBoolean("saved") -> words = getString(R.string.fill_saved)
+                        v.optBoolean("same") -> words = getString(R.string.fill_same)
+                        v.has("state") -> next = Fill.askAbout(this, t, v)
+                        v.optBoolean("closed") -> words = getString(R.string.fill_not_saved_locked)
+                        v.has("error") -> words = v.getString("error")
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("Commonty", "keep: ${e.javaClass.simpleName}")
+            }
+            if (next != null) return@Thread callback.onSuccess(next)
+            android.os.Handler(mainLooper).post { android.widget.Toast.makeText(this, words, android.widget.Toast.LENGTH_LONG).show() }
+            callback.onSuccess()
+        }.start()
+    }
 }
