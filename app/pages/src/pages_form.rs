@@ -12,6 +12,9 @@ const MOST: usize = 50;
 /// The one a new row is made of when none is chosen
 const FIRST: &str = "2";
 
+/// The rows made of a template (row, template), and the edits with what those give them
+type Made = (Vec<(String, String)>, Option<Vec<Value>>);
+
 impl Pages {
     fn form_node(&self, page: &str) -> Option<(String, PageNode, String)> {
         let (section, n, parent) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page && n.form.contains_key(FORM))?;
@@ -84,7 +87,7 @@ impl Pages {
 
     /// The edits with what a template gives its rows, right behind the row's own: what is
     /// asked for besides holds. And the rows whose pages are to be made of one
-    pub(super) fn form_edits(&mut self, db: &str, edits: &[Value]) -> Result<(Vec<(String, String)>, Option<Vec<Value>>), String> {
+    pub(super) fn form_edits(&mut self, db: &str, edits: &[Value]) -> Result<Made, String> {
         if !edits.iter().any(|e| e["do"] == "add_row" && e["form"].is_string()) { return Ok((vec![], None)); }
         let schema = self.page_doc(db)?.schema();
         let (mut made, mut out) = (vec![], vec![]);
