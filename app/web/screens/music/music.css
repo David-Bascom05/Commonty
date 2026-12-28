@@ -43,7 +43,7 @@
 .mu-art.round { border-radius: 50%; }
 .mu-art.four { grid-template: 1fr 1fr / 1fr 1fr; }
 .mu-art.four > .mu-art { grid-area: auto; width: 100%; height: 100%; min-width: 0; min-height: 0; aspect-ratio: auto; margin: 0; border-radius: 0; box-shadow: none; }
-.mu-art.four > .mu-art b { padding: 6px; font-size: 13px; }
+.mu-art.four > .mu-art b { padding: 6px; font-size: var(--t-sm); }
 .mu-art.round b { align-self: center; justify-self: center; padding: 0; }
 
 .mu-main { flex: 1; min-width: 0; border-radius: 10px; overflow-y: auto; background: var(--mu-panel); padding-bottom: 24px; }
@@ -69,7 +69,7 @@
 .mu-shelf { padding: 16px 20px 0; }
 .mu-shelfhead { display: flex; align-items: center; padding: 0 12px; }
 .mu-shelfhead h2 { flex: 1; min-width: 0; }
-.mu-shelfhead h2, .mu-h2 { font-size: 22px; font-weight: 800; letter-spacing: -.01em; }
+.mu-shelfhead h2, .mu-h2, .mu-part { font-size: 22px; font-weight: 800; letter-spacing: -.01em; }
 .mu-link { border: 0; background: none; color: var(--mu-muted); font: 700 13px var(--sans); cursor: pointer; }
 .mu-link:hover { text-decoration: underline; color: var(--mu-ink); }
 /* a whole number of cards shares the width, so a row ends where the page does; they grow with the window */
@@ -196,7 +196,7 @@
 .mu-table .mu-qmove { margin: -8px -8px -8px 0; vertical-align: middle; }
 .mu-table .mu-more + .mu-qmove { margin-left: 8px; }
 @media (hover: hover) { .mu-table tr:not(:hover):not(:focus-within):not(.held) .mu-qmove { opacity: 0; } }
-.mu-part { margin: 0; padding: 24px 32px 8px; font-size: 22px; font-weight: 800; }
+.mu-part { margin: 0; padding: 24px 32px 8px; }
 .mu-when { padding: 16px 32px 0; }
 .mu-qrow.held, .mu-qrow.held .mu-qmove { cursor: grabbing; }
 @media (hover: hover) { .mu-qrow:not(:hover):not(:focus-within):not(.held) > c-iconbutton { opacity: 0; } }

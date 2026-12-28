@@ -1293,7 +1293,7 @@ function artistView() {
   let times = {}, asked = "";
   const body = listing((l) => { const a = l.artists.find((x) => x.id === id);
     if (!a) return null;
-    if (l.listened && asked !== (asked = a.tracks.join())) ask({ do: "timesPlayed", tracks: a.tracks }).then((t) => { times = t; if (view === mine && page?.isConnected) drawMain(); }, () => {});
+    if (l.listened && asked !== (asked = a.tracks.join())) ask({ do: "timesPlayed", tracks: a.tracks }).then((t) => { times = t; if (view === mine && page?.isConnected) drawMain(); }, () => {}); // only what stands first: without it every song is there all the same
     const own = new Set(a.tracks), all = songs(), n = (t) => times[t] ?? 0;
     const top = a.tracks.filter((t) => n(t) && all.has(t)).sort((x, y) => n(y) - n(x)).slice(0, 5);
     const from = { name: `Most played of ${a.name}`, to: { kind: "artist", id, top: true } };
