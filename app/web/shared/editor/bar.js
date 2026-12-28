@@ -83,7 +83,7 @@ export function markBar({ chosen, put, kinds, has }) {
   document.addEventListener("pointermove", (e) => { if (pressed && !e.buttons) { pressed = false; later(); } }, true);
   window.addEventListener("scroll", (e) => { if (!e.target.closest?.(".c-layer")) later(); }, true);
   // a resize closes what floats: the words are still chosen, so it comes to where they are now
-  window.addEventListener("resize", later);
+  window.addEventListener("resize", () => { if (shown || chosen()) later(); });
   return {
     shut,
     // the link's field at once, from the keyboard
