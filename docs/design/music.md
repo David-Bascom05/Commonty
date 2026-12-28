@@ -1436,8 +1436,9 @@ pull request), **in main**.
    - Stands on: those three, which the app has already; no new library.
    - State: Linux and Windows built (`app/music/src/music_keys.rs`): the
      song's title, artist and album, play, pause, next, previous, and on
-     Linux a jump. The player says when something changes (`on_change`), so
-     it holds locked too, within the queue. Without the cover: Linux takes it
+     Linux a jump. The player says when something changes (`on_change`), on
+     the thread that holds the sound output, so it holds locked too, within
+     the queue. Without the cover: Linux takes it
      only as a file in the open. Not yet tried on a real desktop or on
      Windows. The Mac is not begun.
 

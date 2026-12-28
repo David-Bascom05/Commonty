@@ -48,7 +48,7 @@ pub(crate) fn offer(player: &Arc<Player>) {
     let p = Arc::downgrade(player);
     let mut there = None;
     let mut tried = false;
-    let told = player.on_change(move || {
+    player.on_change(move || {
         if !std::mem::replace(&mut tried, true) {
             match system::Controls::new(p.clone()) {
                 Ok(c) => there = Some(c),
@@ -60,7 +60,6 @@ pub(crate) fn offer(player: &Arc<Player>) {
         drop(p);
         if let Err(e) = c.show(now) { eprintln!("music: the system's media controls: {e}"); }
     });
-    if let Err(e) = told { eprintln!("music: the system's media controls: {e}"); }
 }
 
 #[cfg(target_os = "linux")]

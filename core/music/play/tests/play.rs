@@ -748,7 +748,9 @@ fn whoever_looks_on_is_told_of_another_song_a_pause_and_a_jump_and_not_of_time_g
     let (p, clock) = player(R, 1);
     let told = Arc::new(AtomicUsize::new(0));
     let t = told.clone();
-    p.on_change(move || { t.fetch_add(1, Ordering::SeqCst); }).unwrap();
+    p.on_change(move || { t.fetch_add(1, Ordering::SeqCst); });
+    let c = clock.clone();
+    let output = std::thread::spawn(move || c.attend());
     let mut n = 0;
     let mut more = |what: &str| { eventually(what, || told.load(Ordering::SeqCst) > n); std::thread::sleep(std::time::Duration::from_millis(30)); n = told.load(Ordering::SeqCst); n };
     more("at first");
@@ -769,5 +771,28 @@ fn whoever_looks_on_is_told_of_another_song_a_pause_and_a_jump_and_not_of_time_g
     assert_eq!(p.status().at, 1);
     let weak = Arc::downgrade(&told);
     drop((p, told));
-    eventually("the thread is gone with the player", || weak.strong_count() == 0);
+    output.join().unwrap();
+    assert_eq!(weak.strong_count(), 0, "gone with the player");
+}
+
+// whoever looks on holds the player for a moment: the last to let go of it
+#[test]
+fn a_player_let_go_of_by_whoever_looks_on_ends_its_output() {
+    use std::sync::{mpsc, Arc, Mutex};
+    let (p, clock) = player(R, 1);
+    let p = Arc::new(p);
+    let (held, (there, came), (go, on)) = (Arc::new(Mutex::new(Some(p.clone()))), mpsc::channel(), mpsc::channel::<()>());
+    let h = held.clone();
+    p.on_change(move || {
+        let last = h.lock().unwrap().take();
+        there.send(()).unwrap();
+        on.recv().unwrap();
+        drop(last);
+    });
+    let output = std::thread::spawn(move || clock.attend());
+    came.recv().unwrap();
+    drop(p);
+    go.send(()).unwrap();
+    eventually("the output's thread ends", || output.is_finished());
+    output.join().unwrap();
 }

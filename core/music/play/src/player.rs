@@ -833,20 +833,60 @@ struct Shared {
     onlooker: Arc<Onlooker>,
 }
 
-/// Who is told when something else plays: a thread of its own, so that the
-/// output's never waits for it.
+/// Who is told when something else plays: on the output's own thread, which
+/// has nothing else to do while the system asks for samples elsewhere
+/// (`Feed::attend`).
 #[derive(Default)]
 struct Onlooker {
-    /// something changed; the player is gone
-    news: Mutex<(bool, bool)>,
+    said: Mutex<Said>,
     came: Condvar,
 }
 
+#[derive(Default)]
+struct Said {
+    /// something changed since it was last told
+    news: bool,
+    /// the player is gone
+    over: bool,
+    who: Option<Box<dyn FnMut() + Send>>,
+}
+
 impl Onlooker {
-    fn say(&self, over: bool) {
-        let mut n = self.news.lock().unwrap_or_else(|e| e.into_inner());
-        *n = (true, n.1 || over);
+    fn said(&self) -> MutexGuard<'_, Said> {
+        self.said.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn news(&self) {
+        self.said().news = true;
         self.came.notify_one();
+    }
+    fn over(&self) {
+        let who = {
+            let mut s = self.said();
+            s.over = true;
+            s.who.take()
+        };
+        self.came.notify_all();
+        drop(who);
+    }
+    fn attend(&self) {
+        let mut s = self.said();
+        while !s.over {
+            let Some(mut who) = s.news.then(|| s.who.take()).flatten() else {
+                s = self.came.wait(s).unwrap_or_else(|e| e.into_inner());
+                continue;
+            };
+            s.news = false;
+            drop(s);
+            // may be the last to let go of the player: then it is over
+            who();
+            s = self.said();
+            if s.over {
+                // what it held goes outside the lock
+                drop(s);
+                return;
+            }
+            s.who = Some(who);
+        }
     }
 }
 
@@ -886,7 +926,7 @@ impl Drop for Guard<'_> {
         });
         self.0 = None;
         if news {
-            self.1.say(false);
+            self.1.news();
         }
         drop(dead);
     }
@@ -901,6 +941,12 @@ impl Feed {
     /// is not decoded yet is silence. For a device's callback.
     pub fn fill(&self, out: &mut [f32]) {
         self.0.lock().fill(out, false);
+    }
+
+    /// Keep the output's thread here until the player is gone: it tells
+    /// whoever looks on (`Player::on_change`).
+    pub fn attend(&self) {
+        self.0.onlooker.attend();
     }
 
     /// Fill `out`, waiting for the decoder: for virtual clocks only.
@@ -963,31 +1009,17 @@ impl Player {
     }
 
     /// `f` once now, and each time another song plays, or play stops, goes on
-    /// or jumps: on a thread of its own, until the player is gone. One only.
-    pub fn on_change(&self, mut f: impl FnMut() + Send + 'static) -> Result<(), Error> {
+    /// or jumps: on the output's thread, until the player is gone. One only.
+    pub fn on_change(&self, f: impl FnMut() + Send + 'static) {
         {
             let mut g = self.inner();
             if g.told.is_some() {
-                return Ok(());
+                return;
             }
             g.told = Some(g.look());
         }
-        let on = self.shared.onlooker.clone();
-        std::thread::Builder::new()
-            .name("music-look".into())
-            .spawn(move || loop {
-                f();
-                let mut n = on.news.lock().unwrap_or_else(|e| e.into_inner());
-                while !n.0 {
-                    n = on.came.wait(n).unwrap_or_else(|e| e.into_inner());
-                }
-                n.0 = false;
-                if n.1 {
-                    return;
-                }
-            })
-            .map(|_| ())
-            .map_err(Error::Io)
+        self.shared.onlooker.said().who = Some(Box::new(f));
+        self.shared.onlooker.news();
     }
 
     /// The tags of the song that plays, held with the queue, locked or not.
@@ -1446,7 +1478,7 @@ impl Drop for Player {
     fn drop(&mut self) {
         // quitting: the queue's keys go before the output stops
         self.inner().clear();
+        self.shared.onlooker.over();
         *self.output.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.shared.onlooker.say(true);
     }
 }

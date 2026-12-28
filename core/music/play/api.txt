@@ -115,6 +115,7 @@ crate::output: impl CpalOutput
 crate::output: impl CpalOutput :: pub fn open_default() -> Result<CpalOutput, Error>
 crate::output: impl Drop for CpalOutput
 crate::output: impl NullClock
+crate::output: impl NullClock :: pub fn attend(&self)
 crate::output: impl NullClock :: pub fn frames_in(&self, ms: u64) -> usize
 crate::output: impl NullClock :: pub fn run_ms(&self, ms: u64)
 crate::output: impl NullClock :: pub fn take(&self, frames: usize) -> Vec<f32>
@@ -161,6 +162,7 @@ crate::player: impl Drop for Guard<'_>
 crate::player: impl Drop for Player
 crate::player: impl Drop for Stream
 crate::player: impl Feed
+crate::player: impl Feed :: pub fn attend(&self)
 crate::player: impl Feed :: pub fn fill(&self, out: &mut[f32])
 crate::player: impl Feed :: pub fn fill_waiting(&self, out: &mut[f32])
 crate::player: impl Inner
@@ -176,7 +178,7 @@ crate::player: impl Player :: pub fn lock_out(&self)
 crate::player: impl Player :: pub fn move_to(&self, from: usize, to: usize, r: &TrackRef) -> Result<(), Refused>
 crate::player: impl Player :: pub fn new(mut output: Box<dyn Output>, seed: u64) -> Result<Player, Error>
 crate::player: impl Player :: pub fn next(&self) -> Result<(), Refused>
-crate::player: impl Player :: pub fn on_change(&self, mut f: impl FnMut() + Send + 'static) -> Result<(), Error>
+crate::player: impl Player :: pub fn on_change(&self, f: impl FnMut() + Send + 'static)
 crate::player: impl Player :: pub fn pause(&self)
 crate::player: impl Player :: pub fn play(&self) -> Result<(), Refused>
 crate::player: impl Player :: pub fn play_item(&self, i: usize) -> Result<(), Refused>
