@@ -200,9 +200,8 @@ wrong, unless encryption forces it. What comes next, in this order:
    side column is a page too, behind the first button of every list; the
    header's arrow and the phone's own back go one page back.
 
-Two need a new stored form that an older app skips, one PR each, each with a
-test of that: issues archived by a rule of the team's own; which groups are
-folded.
+One needs a new stored form that an older app skips, with a test of that:
+which groups are folded.
 
 Open, not planned: chores that take turns, and a plain list for a household.
 
@@ -681,18 +680,20 @@ clock is either computed when read or done by any device, idempotently.
   the team's next cycle, computed, not written; the issue keeps the cycle it
   was planned in, so Reports can count carry-over. Moving it on by hand is
   an ordinary write.
-- Archiving: an issue closed more than three months ago is moved to the
+- Archiving: an issue closed longer ago than the team keeps them out (one to
+  twelve months, three unless it says, in its settings) is moved to the
   archive document of the quarter it closed in by the first device with
   Write that notices. The copy is keyed by the issue's id, so two devices
   moving it at once make one archived issue; it leaves `issues` only once
-  the archive holds it.
+  the archive holds it. A team that then keeps them longer gets back those
+  it would still have out, and one opened again is in the lists at once.
 - Recurring issues (a template with a rule, "every first Monday"): the
   device that notices a due occurrence creates it with an id made from the
   template and the date, so two devices create the same issue once.
 - Due date reminders: each device sets its own local alarm for the issues
   its person is assigned or subscribed to; nothing is sent.
 - Auto-close of stale triage and auto-archive of done projects: the same
-  as archiving, a setting of the team.
+  as archiving, a setting of the team; not built.
 
 ## Notifications
 

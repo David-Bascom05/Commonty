@@ -496,7 +496,7 @@ impl Workspace {
         json!({
             "id": team.id, "space": self.teams[t].space, "me": me, "name": s.name, "prefix": s.prefix,
             "estimates": s.estimates, "scale": s.estimates.values().iter().map(|v| json!({ "value": v, "word": s.estimates.word(*v) })).collect::<Vec<_>>(),
-            "cycleWeeks": s.cycle_weeks, "cycleStart": s.cycle_start, "guestIssues": s.guest_issues, "private": s.private,
+            "cycleWeeks": s.cycle_weeks, "archiveMonths": s.archive_months, "cycleStart": s.cycle_start, "guestIssues": s.guest_issues, "private": s.private,
             "statuses": team.statuses(), "labels": team.labels(), "projects": team.projects(), "milestones": team.milestones(),
             "cycles": team.cycles(), "views": self.views(t), "templates": team.templates(), "issueTemplates": team.issue_templates(),
             "projectTemplates": team.project_templates().iter().map(|x| json!({ "id": x.id, "name": x.name, "icon": x.icon, "issues": x.issues.len(), "milestones": x.milestones.len(), "target": x.target })).collect::<Vec<_>>(), "roles": team.roles(), "branch": s.branch,
@@ -1687,6 +1687,7 @@ impl Workspace {
             "name" => (Key::new(Entity::Team, "", "name"), json!(bounded(v.as_str().unwrap_or("").trim().to_string(), MAX_NAME, "A name")?)),
             "estimates" => (Key::new(Entity::Team, "", "estimates"), json!(serde_json::from_value::<Estimates>(v).map_err(|_| "not an estimate scale")?)),
             "cycleWeeks" => (Key::new(Entity::Team, "", "cycleWeeks"), json!(v.as_u64().unwrap_or(0).min(8))),
+            "archiveMonths" => (Key::new(Entity::Team, "", "archiveMonths"), json!(v.as_u64().filter(|n| (1..=120).contains(n)).ok_or("from 1 month to 120")?)),
             "cycleStart" => (Key::new(Entity::Team, "", "cycleStart"), json!(Date::parse(v.as_str().unwrap_or("")).ok_or("not a date")?)),
             "guestIssues" | "private" => (Key::new(Entity::Team, "", &field), json!(v.as_bool().unwrap_or(false))),
             "wip" => (Key::new(Entity::Status, &s(a, "status"), "wip"), v.as_u64().map(|n| json!(n.min(10_000))).unwrap_or(Value::Null)),

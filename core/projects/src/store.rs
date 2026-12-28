@@ -982,7 +982,7 @@ impl Team {
         let s = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(|s| s.to_string());
         // the project a guest makes it in: a guest writes no other field that says so
         i.project = created.value.get("project").and_then(s);
-        let mut status_at = 0;
+        let (mut status_at, mut archived_at) = (0, 0);
         for (f, r) in self.fields(Entity::Issue, id) {
             i.updated = i.updated.max(r.at);
             let v = &r.value;
@@ -1003,7 +1003,10 @@ impl Team {
                 "order" => i.order = v.as_str().filter(|k| crate::order::valid(k)).unwrap_or("").into(),
                 "accepted" => i.accepted = v.as_bool().unwrap_or(false),
                 "snoozed" => i.snoozed = v.as_str().and_then(crate::date::Date::parse),
-                "archived" => i.archived = s(v),
+                "archived" => {
+                    i.archived = s(v);
+                    archived_at = r.at;
+                }
                 "deleted" => i.deleted = v.as_bool().unwrap_or(false),
                 "declineReason" => i.decline_reason = s(v),
                 "number" => i.number = self.number_of(v, &r.device),
@@ -1048,6 +1051,10 @@ impl Team {
         }
         if self.status_kind(&i.status).is_some_and(|k| k.closed()) {
             i.closed = Some(status_at.max(i.created));
+        }
+        // the mark says it was closed then: one opened since is out again
+        if i.closed.is_none() || archived_at < status_at {
+            i.archived = None;
         }
         Some(i)
     }

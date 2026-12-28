@@ -79,6 +79,8 @@ function body() {
     onchange: (e) => set(m.id, "name", e.target.value) });
   const scale = choice("Estimates", m.estimates, SCALES, (v) => set(m.id, "estimates", v), { disabled: !manage });
   const weeks = choice("Cycle length", m.cycleWeeks, [[0, "Off", "minus"], [1, "One week", "cycle"], [2, "Two weeks", "cycle"], [3, "Three weeks", "cycle"], [4, "Four weeks", "cycle"]], (v) => set(m.id, "cycleWeeks", v), { disabled: !manage });
+  const months = [1, 3, 6, 9, 12], kept = m.archiveMonths;
+  const archive = choice("Archive closed issues after", kept, (months.includes(kept) ? months : [...months, kept].sort((a, b) => a - b)).map((n) => [n, n === 1 ? "1 month" : `${n} months`, "box"]), (v) => set(m.id, "archiveMonths", v), { disabled: !manage });
   const said = `First cycle starts: ${m.cycleStart ? shortDate(m.cycleStart) : "none"}`;
   const start = el("button", { type: "button", className: "pj-sym pj-chooser", ariaHasPopup: "dialog", ariaLabel: said, title: said, disabled: !manage, dataset: { choice: "First cycle starts" }, // as every symbol of Projects (symbols.js)
     onclick: () => ask1Day(m.cycleStart, (d) => d && set(m.id, "cycleStart", d), "First cycle starts") }, icon("calendar", 16), el("span", { className: "w", text: m.cycleStart ? shortDate(m.cycleStart) : "Pick a day" }));
@@ -146,6 +148,7 @@ function body() {
     m.space && m.people.some((p) => p.account !== p.name) ? section("People", ...m.people.map((p) => row(p.name, el("span", { className: "pj-quiet", text: p.account === m.me ? "You" : p.kind === "guest" ? "Guest" : "" }), face(p.name))),
       row("Who is in the space", el("c-button", { label: "Add or remove", variant: "secondary", size: "small", onclick: () => toApp("settings", { tab: "orgs", org: m.space }) }))) : whoSees(m),
     section("Cycles", row("Length", weeks), row("First cycle starts", start)),
+    section("Archive", row("Closed issues after", archive)),
     git ? section("Git", ...(follows.get(m.id) ? [
       ["pushed", "A branch pushed or a draft opened starts the issue"],
       ["review", "Review asked for moves it to In review"],

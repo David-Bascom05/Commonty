@@ -127,15 +127,23 @@ pub fn shown_cycle(team: &Team, cycles: &[Cycle], issue: &Issue, today: Date) ->
 }
 
 /// Issues closed longer ago than the team keeps them out: marked archived
-/// with the quarter they closed in. The mark is the same from any device
+/// with the quarter they closed in. The mark is the same from any device.
+/// Once the team keeps them longer, those it would still have out come back:
+/// only a mark older than the setting is taken off, so two devices whose days
+/// differ do not go on answering each other
 pub fn to_archive(team: &Team, today: Date) -> Vec<(Key, Value)> {
     let months = team.settings().archive_months as i32;
+    let set = team.reg(&Key::new(Entity::Team, "", "archiveMonths")).map(|r| r.at);
     team.issues()
         .into_iter()
-        .filter(|i| i.archived.is_none())
         .filter_map(|i| {
             let closed = Date::from_unix(i.closed?);
-            (closed.add_months(months) < today).then(|| (Key::new(Entity::Issue, &i.id, "archived"), json!(closed.quarter())))
+            let key = Key::new(Entity::Issue, &i.id, "archived");
+            let over = closed.add_months(months) < today;
+            match i.archived {
+                None => over.then(|| (key, json!(closed.quarter()))),
+                Some(_) => (!over && team.reg(&key).map(|r| r.at) < set).then_some((key, Value::Null)),
+            }
         })
         .collect()
 }

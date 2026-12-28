@@ -92,7 +92,7 @@ fn world() -> World {
     let access = access();
     let mut w = device("desk", &access);
     let team = id(ask(&mut w, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })));
-    for (field, value) in [("estimates", json!("points")), ("cycleStart", json!("2025-12-01")), ("cycleWeeks", json!(2))] {
+    for (field, value) in [("estimates", json!("points")), ("cycleStart", json!("2025-12-01")), ("cycleWeeks", json!(2)), ("archiveMonths", json!(6))] {
         ask(&mut w, json!({ "do": "setTeam", "team": team, "field": field, "value": value }));
     }
     let project = id(ask(&mut w, json!({ "do": "newProject", "team": team, "name": "Move" })));
