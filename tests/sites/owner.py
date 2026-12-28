@@ -48,6 +48,14 @@ with subtest("the owner's site is up beside it, and each name leads to its own")
         # a connection the tunnel holds may bring another name's request next
         m.succeed(f"curl -s -m 5 -D - -o /dev/null {GIT}/api/v1/health | grep -qi '^connection: close'")
 
+with subtest("the next push replaces the page, on both boxes"):
+    push("a better page")
+    build(2)
+    for m in boxes.values():
+        served(m, "a better page")
+        m.wait_until_succeeds(f"git ls-remote {GIT}/ann/blog.git refs/heads/main | grep -q {pushed()}", timeout=120)
+        assert cloned(m) == pushed()
+
 with subtest("a box whose Git is stopped passes a clone on to the other"):
     a2.succeed("systemctl stop commonty-git")
     a2.fail("curl -s -m 5 http://127.0.0.1:7490/api/v1/health")
@@ -55,4 +63,13 @@ with subtest("a box whose Git is stopped passes a clone on to the other"):
     # list, once a minute here
     a2.wait_until_succeeds(f"git ls-remote {GIT}/ann/blog.git refs/heads/main | grep -q {pushed()}", timeout=180)
     assert cloned(a2) == pushed()
-    served(a2, "a page more")
+    served(a2, "a better page")
+    a2.succeed("systemctl start commonty-git")
+
+with subtest("taken down: its name leads nowhere, and Git is as it was"):
+    laptop.succeed(f"{env} commonty-cli site remove blog")
+    for m in boxes.values():
+        m.wait_until_succeeds(f"curl -s -o /dev/null -m 5 -w '%{{http_code}}' -H 'Host: {HOST}' http://127.0.0.1:7495/ | grep -q 404", timeout=60)
+        assert not kept(m), kept(m)
+        m.wait_until_succeeds(f"curl -sf -m 5 {GIT}/api/v1/repos/ann/blog", timeout=60)
+        assert cloned(m) == pushed()
