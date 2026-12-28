@@ -528,12 +528,10 @@ pub fn parse(bytes: &[u8], author: Author) -> Result<Definition, String> {
             }
         }
         // the fleet's own, each a whole recipe
-        Some(Os::Debian | Os::Fedora) => {
-            if d.nixos.is_some() || d.nixpkgs.is_some() || d.snapshot.is_some() || d.seal.is_some() {
-                return Err("nixos, nixpkgs, snapshot and seal are other bases'".into());
-            }
+        Some(Os::Debian | Os::Fedora) if d.nixos.is_some() || d.nixpkgs.is_some() || d.snapshot.is_some() || d.seal.is_some() => {
+            return Err("nixos, nixpkgs, snapshot and seal are other bases'".into());
         }
-        None => {}
+        Some(Os::Debian | Os::Fedora) | None => {}
     }
     if let Some(n) = &d.nixos {
         if !path_ok(n) || n.ends_with('/') {
