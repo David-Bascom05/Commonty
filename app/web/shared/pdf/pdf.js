@@ -46,6 +46,7 @@ import { pdfRetype } from "./retype.js";
 
 const AT_ONCE = 3;         // pictures asked for at a time, as many as the app draws together
 const READ_AT_ONCE = 6;    // and with those of the page being read, which waits for no other
+const PAST = 40;         // screens a second from which no page is seen long enough to be worth its picture
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
 const MOST = 16e6;       // pixels of one page's picture, at most
@@ -297,7 +298,19 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   let frame = 0;
   let moved = false;   // whether the pages were scrolled since they were laid out
-  pages.addEventListener("scroll", () => { moved = pages.scrollTop > 0 || moved; frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
+  // flown past: no picture is asked for until the pages slow down. A single jump is no flight
+  let flying = false, quick = false, slows = 0, last = { t: 0, top: 0 };
+  function pace() {
+    const t = performance.now(), { scrollTop: top, clientHeight: tall } = pages, took = t - last.t;
+    const fast = took < 100 && Math.abs(top - last.top) > PAST * tall * took / 1000;
+    flying = fast && quick;
+    quick = fast;
+    last = { t, top };
+    clearTimeout(slows);
+    if (flying) slows = setTimeout(() => { flying = quick = false; draw(); }, 40);
+    else draw();
+  }
+  pages.addEventListener("scroll", () => { pace(); moved = pages.scrollTop > 0 || moved; frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
   // to a page, or to a place on it, in points from its top left
   function turnTo(i, box = null) {
     whole();
@@ -468,7 +481,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const seen = early ? Promise.race([early.there, new Promise((done) => setTimeout(done, 1000))]) : Promise.resolve();
   const picture = (i, sc) => tile(tileUrl(draft ?? session, i, sc));
   function draw() {
-    if (closed || !waits.size || !sizes.length) return;
+    if (closed || flying || !waits.size || !sizes.length) return;
     const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
     if (drawing.size >= (i === here ? READ_AT_ONCE : AT_ONCE)) return;
     const make = waits.get(i);
