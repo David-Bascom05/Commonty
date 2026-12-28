@@ -44,6 +44,8 @@ pub struct Now {
     pub charging: bool,
     /// Another one when anything in the gallery changed; empty where the phone has none
     pub mark: String,
+    /// It lists no file before it is whole (Android 10 on)
+    pub whole: bool,
 }
 
 pub trait Phone {
@@ -193,11 +195,12 @@ impl PhotosPhoneExt for Device {
         let once = || {
             // off, nothing of the gallery is read
             if !read::<Settings>(self, SETTINGS)?.on { return Ok(true); }
-            let (listed, _) = gallery(self, &sitting, phone, &phone.now()?)?;
+            let is = phone.now()?;
+            let (listed, _) = gallery(self, &sitting, phone, &is)?;
             // read after it: the folders just seen are in both
             let (set, mut sent) = (read(self, SETTINGS)?, read::<Watched>(self, SENT)?);
             let app = Backup { device: self, sitting: &sitting, phone, set };
-            if app.may() { sent.pass(now, &InGallery { listed: &listed, app: &app }, &app); }
+            if app.may() { sent.pass(now, &InGallery { listed: &listed, app: &app, whole: is.whole }, &app); }
             // set otherwise while it ran: once more, as it is set now
             Ok::<_, String>(!sitting.now() || read::<Settings>(self, SETTINGS)? == app.set)
         };
@@ -231,11 +234,20 @@ impl Take for Backup<'_> {
     fn keep(&self, known: &Watched) {
         if let Err(e) = change(self.device, SENT, |w: &mut Watched| w.learn(known)) { eprintln!("photos: what was backed up is not noted yet: {e}"); }
     }
-    fn progress(&self, now: &Progress) { self.sitting.memory(|r: &mut Running| r.0 = now.clone()); }
+    fn progress(&self, now: &Progress) {
+        // how many and why, never which
+        if !now.on && now.total > 0 {
+            let why = now.failed.first().and_then(|e| e.rsplit(": ").next()).unwrap_or_default();
+            eprintln!("photos: backup from this phone: {} of {} looked at, {} not taken {why}", now.done, now.total, now.failed.len());
+        }
+        self.sitting.memory(|r: &mut Running| r.0 = now.clone());
+    }
 }
 
-struct InGallery<'a> { listed: &'a [Listed], app: &'a Backup<'a> }
+struct InGallery<'a> { listed: &'a [Listed], app: &'a Backup<'a>, whole: bool }
 impl From for InGallery<'_> {
+    // a photo just taken goes up at once, not at the next look
+    fn settled(&self) -> i64 { if self.whole { 0 } else { commonty_shared_take::watched::SETTLED } }
     fn files(&self, folder: &Path) -> Option<Vec<New>> {
         if self.app.set.off.contains(folder) { return None; }
         Some(self.listed.iter().filter(|l| l.folder == folder).map(|l| {
@@ -259,7 +271,7 @@ impl Phone for ThisPhone {
     fn now(&self) -> Result<Now, String> {
         let v = commonty_app_device::android::gallery_now()?;
         Ok(Now { allowed: v["allowed"].as_str().unwrap_or("none").into(), unmetered: v["unmetered"] == true, charging: v["charging"] == true,
-            mark: v["mark"].as_str().unwrap_or_default().into() })
+            mark: v["mark"].as_str().unwrap_or_default().into(), whole: v["whole"] == true })
     }
     fn list(&self) -> Result<Vec<Listed>, String> { listed(&commonty_app_device::android::gallery()?) }
     fn open(&self, uri: &str) -> Picking {

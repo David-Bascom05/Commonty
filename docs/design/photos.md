@@ -99,7 +99,10 @@ Version one backs up from Android and from computers. iPhone comes later.
 
 - Android: the app watches the phone's photos and uploads new ones in the
   background, with the background service the app already has, while it is
-  unlocked: after each unlock and every five minutes. On Wi-Fi only is on by
+  unlocked: after each unlock, every five minutes, and at once when the
+  Backup page sees something new. A photo just taken needs no minute to
+  settle on Android 10 and later, which lists none before it is whole. On
+  Wi-Fi only is on by
   default, while charging only is off (both settings): while a locked app
   sends nothing, both at once would seldom let a photo up. Which folders are
   backed up is chosen per folder; the camera is on by default. A file is

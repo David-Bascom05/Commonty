@@ -38,6 +38,7 @@ crate::watched: pub struct New :: pub file: Picked
 crate::watched: pub struct New :: pub path: PathBuf
 crate::watched: pub trait From
 crate::watched: pub trait From :: fn files(&self, folder: &Path) -> Option<Vec<New>>
+crate::watched: pub trait From :: fn settled(&self) -> i64
 crate::watched: pub trait Take
 crate::watched: pub trait Take :: fn going(&self) -> bool
 crate::watched: pub trait Take :: fn keep(&self, known: &Watched)

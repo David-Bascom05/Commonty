@@ -191,6 +191,7 @@ crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now 
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub charging: bool
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub mark: String
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub unmetered: bool
+crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub whole: bool
 crate::photos_phone: impl Backup<'_>
 crate::photos_phone: impl Default for Settings
 crate::photos_phone: impl From for InGallery<'_>

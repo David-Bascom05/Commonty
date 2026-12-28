@@ -44,6 +44,11 @@ pub struct New {
 pub trait From {
     /// In the order they are taken in; none when the folder is not there now
     fn files(&self, folder: &Path) -> Option<Vec<New>>;
+    /// How long, in seconds, a file must have stayed as it is: none where the
+    /// source lists no file before it is whole
+    fn settled(&self) -> i64 {
+        SETTLED
+    }
 }
 
 /// This computer's own folders
@@ -130,7 +135,7 @@ impl Watched {
             let Some(files) = from.files(folder) else { continue };
             for new in files {
                 let (Some(size), modified) = (new.file.size, new.file.modified) else { continue };
-                if app.wants(&new.path) && now.saturating_sub(modified) >= SETTLED && !self.has(&new.path, size, modified) {
+                if app.wants(&new.path) && now.saturating_sub(modified) >= from.settled() && !self.has(&new.path, size, modified) {
                     out.push((new, size));
                 }
             }
