@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 pub const MOST_FILES: usize = 20_000;
 /// No record names a larger file, whatever the way in carries (way.rs).
 pub const MOST_FILE: u64 = 25 << 20;
+/// A server's archive: with the packages it needs, never sent to a visitor.
+pub const MOST_SERVER: u64 = 256 << 20;
 /// Deployments kept to go back to, the live one among them.
 pub const RECENT: usize = 10;
 pub const MOST_PREVIEWS: usize = 200;
@@ -37,6 +39,34 @@ pub struct Deployment {
     /// The same files compressed ahead, where that saves enough to matter.
     #[serde(default)]
     pub gzip: BTreeMap<String, File>,
+    /// What answers the paths that are no file; None for files alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Server>,
+}
+
+/// How a site's server is started: the member's word, never the build's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    /// The folder of the archive it is started in, "" for the top one.
+    pub folder: String,
+    /// A line for the shell of its own VM. It listens on `PORT`.
+    pub command: String,
+}
+
+impl Start {
+    pub fn ok(&self) -> bool {
+        (self.folder.is_empty() || name_ok(&self.folder)) && !self.command.trim().is_empty() && self.command.len() <= 1_024 && !self.command.chars().any(char::is_control)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Server {
+    /// A tar.gz of what it runs from. It is in no list a visitor's path is
+    /// looked up in, and only the server's own VM opens it.
+    pub archive: File,
+    pub start: Start,
 }
 
 /// Every deployment named here can be fetched by anyone, so a preview only
@@ -118,8 +148,12 @@ pub fn site_ok(label: &str) -> bool {
 }
 
 fn file_ok(f: &File) -> bool {
+    up_to(f, MOST_FILE)
+}
+
+fn up_to(f: &File, most: u64) -> bool {
     let whole = f.chunks.iter().try_fold(0u64, |n, c| n.checked_add(c.len));
-    f.size <= MOST_FILE && f.chunks.len() as u64 <= f.size / SMALL_CHUNK + 1 && whole == Some(f.size) && id_ok(&f.etag) && f.chunks.iter().all(|c| id_ok(&c.hash) && c.len > 0)
+    f.size <= most && f.chunks.len() as u64 <= f.size / SMALL_CHUNK + 1 && whole == Some(f.size) && id_ok(&f.etag) && f.chunks.iter().all(|c| id_ok(&c.hash) && c.len > 0)
 }
 
 impl Record for Deployment {
@@ -135,6 +169,7 @@ impl Record for Deployment {
             && self.files.len() <= MOST_FILES
             && self.files.iter().all(|(n, f)| name_ok(n) && file_ok(f))
             && self.gzip.iter().all(|(n, f)| self.files.contains_key(n) && file_ok(f))
+            && self.server.as_ref().is_none_or(|s| s.start.ok() && s.archive.size > 0 && up_to(&s.archive, MOST_SERVER))
     }
 }
 

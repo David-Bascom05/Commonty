@@ -4,11 +4,15 @@
 //! no secret and only leaves files behind: what is published is decided on
 //! the member's device ([`crate::pack`]).
 
-use crate::detect::Plan;
+use crate::detect::{Plan, Server};
 use crate::rules::name_ok;
 
 /// The artifact the job leaves the built files in.
 pub const ARTIFACT: &str = "commonty-site";
+/// The one it leaves what runs in, as one archive nobody but the server's own
+/// VM opens.
+pub const SERVER_ARTIFACT: &str = "commonty-site-server";
+pub const SERVER_FILE: &str = "server.tar.gz";
 pub const MINUTES: u32 = 20;
 
 /// A string in the workflow. JSON's are YAML's too, and nothing in one can
@@ -30,7 +34,9 @@ fn exactly(branch: &str) -> String {
 
 /// `production` is the branch whose pushes go live.
 pub fn workflow(plan: &Plan, production: &str) -> Result<String, String> {
-    if plan.output != "." && !name_ok(&plan.output) {
+    // a server may have no file that is served without it
+    let files = !(plan.output.is_empty() && plan.server.is_some());
+    if files && plan.output != "." && !name_ok(&plan.output) {
         return Err(format!("{}: the folder with the built files is one inside the repository", plan.output));
     }
     if !plan.folder.is_empty() && !name_ok(&plan.folder) {
@@ -57,6 +63,14 @@ pub fn workflow(plan: &Plan, production: &str) -> Result<String, String> {
             steps += &format!("      - name: {name}\n        run: {}\n{within}", text(c)?);
         }
     }
+    if let Some(server) = &plan.server {
+        steps += &keep(server, &plan.folder, &within)?;
+    }
+    if files {
+        // a server's build may have none this time
+        let none = if plan.server.is_some() { "ignore" } else { "error" };
+        steps += &format!("      - uses: actions/upload-artifact@v4\n        with:\n          name: {ARTIFACT}\n          path: {}\n          include-hidden-files: true\n          if-no-files-found: {none}\n", text(&output)?);
+    }
     Ok(format!(
         "# Builds the site at each push. Pushes to the branch below go live; a pull
 # request gets a preview.
@@ -72,16 +86,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: {MINUTES}
     steps:
-{steps}      - uses: actions/upload-artifact@v4
-        with:
-          name: {ARTIFACT}
-          path: {output}
-          include-hidden-files: true
-          if-no-files-found: error
-",
+{steps}",
         branch = text(&exactly(production))?,
-        output = text(&output)?,
     ))
+}
+
+/// The steps that leave what runs, as one archive.
+fn keep(server: &Server, folder: &str, within: &str) -> Result<String, String> {
+    let mut steps = String::new();
+    if let Some(c) = &server.gather {
+        steps += &format!("      - name: Gather\n        run: {}\n{within}", text(c)?);
+    }
+    let from = match server.alone.as_deref() {
+        None => "./".to_string(),
+        Some(a) if name_ok(a) && !folder.is_empty() => format!("./{folder}/{a}"),
+        Some(a) if name_ok(a) => format!("./{a}"),
+        Some(a) => return Err(format!("{a}: the server's folder is one inside the repository")),
+    };
+    // the name in the shell's own quotes, whatever is in it
+    let from = format!("'{}'", from.replace('\'', "'\\''"));
+    let pack = format!("mkdir -p .commonty\ntar --create --gzip --file .commonty/{SERVER_FILE} --exclude=./.git --exclude=./.commonty --directory {from} .");
+    steps += &format!("      - name: Keep the server\n        run: {}\n", text(&pack)?);
+    steps += &format!("      - uses: actions/upload-artifact@v4\n        with:\n          name: {SERVER_ARTIFACT}\n          path: .commonty/{SERVER_FILE}\n          include-hidden-files: true\n          if-no-files-found: error\n");
+    Ok(steps)
 }
 
 const AGAIN: &str = "  # Built again without a push, kept by the Site tab";

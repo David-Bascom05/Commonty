@@ -7,6 +7,7 @@
 //! seen half done. A box that cannot ask anyone goes on serving what it has.
 
 use crate::limits::{Counts, WINDOW};
+use crate::pass::{not_running, Passed};
 use crate::record::{Deployment, Live, Record, Signed};
 use crate::rules::name_of;
 use commonty_buckets::http::answering;
@@ -58,6 +59,7 @@ pub struct Sites {
     visits: Mutex<HashMap<String, BTreeMap<u64, u64>>>,
     /// Suspended sites, and files by a chunk's hash.
     down: RwLock<(BTreeSet<String>, BTreeSet<String>)>,
+    counts: Mutex<Counts>,
 }
 
 fn read<T>(l: &RwLock<T>) -> RwLockReadGuard<'_, T> {
@@ -85,7 +87,7 @@ fn set(a: &mut Answer, name: &str, value: String) {
 /// How long the edge is told to keep a file whose `cache-control` is `cache`,
 /// in seconds. None: that says it well enough itself. One without an age
 /// leaves it to the edge, and a stale answer is as good as a longer age.
-fn at_the_edge(cache: &str) -> Option<u64> {
+pub(crate) fn at_the_edge(cache: &str) -> Option<u64> {
     let has = |what: &str| cache.split(',').any(|p| p.split('=').next().is_some_and(|n| n.trim().to_ascii_lowercase().starts_with(what)));
     let of = |name: &str| cache.split(',').find_map(|p| p.trim().split_once('=').filter(|(n, _)| n.trim().eq_ignore_ascii_case(name))?.1.trim().trim_matches('"').parse().ok());
     let age: Option<u64> = of("s-maxage").or_else(|| of("max-age"));
@@ -93,7 +95,7 @@ fn at_the_edge(cache: &str) -> Option<u64> {
     (!well).then(|| age.unwrap_or(0).min(EDGE))
 }
 
-fn says(status: u16, what: &str) -> Answer {
+pub fn says(status: u16, what: &str) -> Answer {
     let mut a = plain(status);
     set(&mut a, "content-type", "text/plain; charset=utf-8".into());
     set(&mut a, "cache-control", "no-store".into());
@@ -106,6 +108,8 @@ enum Found {
     /// changes.
     File(String, u16, bool),
     Moved(String),
+    /// For the site's server to answer.
+    Server,
     Nothing,
 }
 
@@ -138,13 +142,25 @@ fn find(d: &Deployment, path: &str) -> Found {
     if let Some(f) = d.rules.fallback.as_ref().filter(|f| routed && has(f)) {
         return Found::File(f.clone(), 200, false);
     }
+    if d.server.is_some() {
+        return Found::Server;
+    }
     if has("404.html") { Found::File("404.html".into(), 404, false) } else { Found::Nothing }
+}
+
+struct Shown {
+    label: String,
+    /// The deployment's.
+    id: String,
+    deployment: Arc<Deployment>,
+    preview: bool,
 }
 
 /// Its chunks' keys as `label/id/key`, so that who reads them knows whose
 /// and which deployment's bytes they are in.
 fn kept_in(mut d: Deployment, at: &str) -> Deployment {
-    for c in d.files.values_mut().chain(d.gzip.values_mut()).flat_map(|f| &mut f.chunks) {
+    let server = d.server.as_mut().map(|s| &mut s.archive);
+    for c in d.files.values_mut().chain(d.gzip.values_mut()).chain(server).flat_map(|f| &mut f.chunks) {
         c.key = format!("{at}/{}", c.key);
     }
     d
@@ -164,7 +180,7 @@ fn takes_gzip(req: &Request) -> bool {
 
 impl Sites {
     pub fn new(domain: &str) -> Sites {
-        Sites { domain: domain.to_ascii_lowercase(), sites: RwLock::default(), names: RwLock::default(), down: RwLock::default(), visits: Mutex::default() }
+        Sites { domain: domain.to_ascii_lowercase(), sites: RwLock::default(), names: RwLock::default(), down: RwLock::default(), visits: Mutex::default(), counts: Mutex::default() }
     }
 
     /// `label` is `owner`'s, and what this box serves there carries a
@@ -289,8 +305,8 @@ impl Sites {
         ids.filter_map(|id| site.held.get(id).cloned()).collect()
     }
 
-    /// The deployment a host name shows, and whether it is a preview.
-    fn shown(&self, host: &str) -> Option<(String, Arc<Deployment>, bool)> {
+    /// The deployment a host name shows.
+    fn shown(&self, host: &str) -> Option<Shown> {
         let host = host.to_ascii_lowercase();
         let host = host.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(host.as_str(), |(h, _)| h);
         let host = host.strip_suffix('.').unwrap_or(host);
@@ -305,8 +321,8 @@ impl Sites {
             Some(n) => live.previews.get(&n)?,
             None => live.production.as_ref()?,
         };
-        let shown = site.held.get(id)?.clone();
-        Some((label, shown, preview.is_some()))
+        let deployment = site.held.get(id)?.clone();
+        Some(Shown { label, id: id.clone(), deployment, preview: preview.is_some() })
     }
 
     /// The kept deployment that still has the script or style a page opened
@@ -320,20 +336,50 @@ impl Sites {
         kept.into_iter().find(|d| d.rules.never_changes(&name) && d.files.contains_key(&name)).cloned()
     }
 
+    /// The answer, as a box without servers gives it.
     pub fn serve(&self, req: &Request) -> Answer {
-        if !matches!(req.method, "GET" | "HEAD") {
+        self.answer(req).unwrap_or_else(|_| not_running())
+    }
+
+    /// The server a request is for, if no file or redirect answers it.
+    pub fn passes(&self, req: &Request) -> Option<Passed> {
+        self.answer(req).err()
+    }
+
+    /// Counts a request, and `bytes` of what answers it; None once the visitor
+    /// or the site has had its share of the moment.
+    pub fn take(&self, label: &str, req: &Request, bytes: u64, time: u64) -> Option<IpAddr> {
+        let who = visitor(req);
+        self.counts.lock().unwrap_or_else(PoisonError::into_inner).take(label, who, bytes, time).then_some(who)
+    }
+
+    /// Counts what a server went on to send `who`.
+    pub fn sent(&self, label: &str, who: IpAddr, bytes: u64) {
+        self.counts.lock().unwrap_or_else(PoisonError::into_inner).sent(label, who, bytes);
+    }
+
+    /// Counts a page someone opened.
+    pub fn opened(&self, label: &str, preview: bool, req: &Request, status: u16, time: u64) {
+        if !preview && opened(req, status) {
+            self.visited(label, time / 86400);
+        }
+    }
+
+    fn answer(&self, req: &Request) -> Result<Answer, Passed> {
+        let reads = matches!(req.method, "GET" | "HEAD");
+        // unknown, not yet here and gone all answer alike
+        let Some(Shown { label, id, deployment: mut d, preview }) = self.shown(req.host) else { return Ok(says(404, "There is no site here")) };
+        if !reads && d.server.is_none() {
             let mut a = says(405, "This site only has files to read");
             set(&mut a, "allow", "GET, HEAD".into());
-            return a;
+            return Ok(a);
         }
-        // unknown, not yet here and gone all answer alike
-        let Some((label, mut d, preview)) = self.shown(req.host) else { return says(404, "There is no site here") };
-        if !preview && !matches!(find(&d, req.path), Found::File(_, 200, _)) {
+        if reads && !preview && !matches!(find(&d, req.path), Found::File(_, 200, _)) {
             d = self.earlier(&label, req.path).unwrap_or(d);
         }
         let down = read(&self.down);
         if down.0.contains(&label) {
-            return says(451, "This site is suspended");
+            return Ok(says(451, "This site is suspended"));
         }
         let host = req.host.split(':').next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
         let to = read(&self.names).get(&host).map(|(_, to)| to.clone());
@@ -345,20 +391,21 @@ impl Sites {
         };
         // the other name of the two: every page of it is at the first
         if let Some(Some(first)) = &to {
-            return moved(308, format!("https://{first}{}", req.path));
+            return Ok(moved(308, format!("https://{first}{}", req.path)));
         }
-        let mut answer = if let Some((status, to)) = d.rules.redirect(req.path) {
+        let mut answer = if let Some((status, to)) = d.rules.redirect(req.path).filter(|_| reads) {
             moved(status, to)
         } else {
-            match find(&d, req.path) {
+            match if reads { find(&d, req.path) } else { Found::Server } {
+                Found::Server => return Err(Passed { label, deployment: id, preview, headers: d.rules.headers(req.path).collect() }),
                 Found::Moved(to) => moved(308, to),
                 Found::Nothing => says(404, "Nothing here"),
                 Found::File(name, status, ever) => {
-                    let Some(plain_one) = d.files.get(&name) else { return says(404, "Nothing here") };
+                    let Some(plain_one) = d.files.get(&name) else { return Ok(says(404, "Nothing here")) };
                     let small = d.gzip.get(&name);
                     let gone = |f: &File| f.chunks.iter().any(|c| down.1.contains(&c.hash));
                     if gone(plain_one) || small.is_some_and(gone) {
-                        return says(451, "Taken down");
+                        return Ok(says(451, "Taken down"));
                     }
                     let sent = small.filter(|_| takes_gzip(req));
                     let f = sent.unwrap_or(plain_one);
@@ -400,45 +447,46 @@ impl Sites {
         if preview {
             set(&mut answer, "x-robots-tag", "noindex".into());
         }
-        answer
+        Ok(answer)
     }
 }
 
 /// Whether a page came of someone opening it: browsers say so. Programs, a
 /// device's own looks at a site among them, do not.
-fn opened(req: &Request, a: &Answer) -> bool {
+fn opened(req: &Request, status: u16) -> bool {
     let says = |name, what| req.header(name).is_some_and(|v| v.trim().eq_ignore_ascii_case(what));
-    req.method == "GET" && matches!(a.status, 200 | 304) && says("sec-fetch-mode", "navigate") && says("sec-fetch-dest", "document") && req.header("sec-purpose").is_none()
+    req.method == "GET" && matches!(status, 200 | 304) && says("sec-fetch-mode", "navigate") && says("sec-fetch-dest", "document") && req.header("sec-purpose").is_none()
 }
 
 /// Whose request it is, as the tunnel says, which reaches this program only
 /// through a door on this machine.
-fn visitor(req: &Request) -> IpAddr {
+pub(crate) fn visitor(req: &Request) -> IpAddr {
     let said = req.header("cf-connecting-ip").and_then(|v| v.trim().parse().ok());
     said.filter(|_| req.address.is_loopback()).unwrap_or(req.address)
 }
 
+pub fn too_much() -> Answer {
+    let mut a = says(429, "Too much at once: try again in a few seconds");
+    set(&mut a, "retry-after", WINDOW.to_string());
+    a
+}
+
 /// Serve with `into_make_service_with_connect_info::<SocketAddr>()`.
 pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>) -> axum::Router {
-    let counts = Mutex::new(Counts::default());
     let limited = move |req: &Request, time| {
         let answer = sites.serve(req);
-        let Some((label, _, preview)) = sites.shown(req.host) else { return answer };
+        let Some(Shown { label, preview, .. }) = sites.shown(req.host) else { return answer };
         // what the box reads for it: a chunk is read and checked whole, also
         // for the one byte of it someone asks for
         let bytes = match &answer.body {
             Body::Chunks(c) if req.method == "GET" => c.iter().map(|(c, ..)| c.len).sum(),
             _ => 0,
         };
-        if counts.lock().unwrap_or_else(PoisonError::into_inner).take(&label, visitor(req), bytes, time) {
-            if !preview && opened(req, &answer) {
-                sites.visited(&label, time / 86400);
-            }
-            return answer;
+        if sites.take(&label, req, bytes, time).is_none() {
+            return too_much();
         }
-        let mut a = says(429, "Too much at once: try again in a few seconds");
-        set(&mut a, "retry-after", WINDOW.to_string());
-        a
+        sites.opened(&label, preview, req, answer.status, time);
+        answer
     };
     answering(limited, chunks)
 }

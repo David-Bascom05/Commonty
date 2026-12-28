@@ -3,7 +3,7 @@
 //! one by one from the job's archive, so nothing is written to the device's
 //! disk and no link is followed.
 
-use crate::record::MOST_FILES;
+use crate::record::{MOST_FILES, MOST_SERVER};
 use crate::rules::{name_ok, Rules, HEADERS, REDIRECTS};
 use crate::way::Way;
 use commonty_buckets::public::{Chunk, File};
@@ -39,6 +39,8 @@ pub struct Pack {
     /// Names left out: hidden files, which a site made of a whole repository
     /// would otherwise publish (`.env`, `.git`).
     pub left_out: Vec<String>,
+    /// The archive of what runs, if the build left one.
+    pub server: Option<File>,
 }
 
 fn hidden(name: &str) -> bool {
@@ -107,7 +109,31 @@ const MIB: u64 = 1 << 20;
 impl Pack {
     /// For visitors who come by `way`, which says what it carries.
     pub fn new(way: Way) -> Pack {
-        Pack { way, files: BTreeMap::new(), gzip: BTreeMap::new(), bytes: 0, media: 0, rules: Rules::default(), left_out: Vec::new() }
+        Pack { way, files: BTreeMap::new(), gzip: BTreeMap::new(), bytes: 0, media: 0, rules: Rules::default(), left_out: Vec::new(), server: None }
+    }
+
+    /// Takes the archive of what runs, as it is: nothing on this device looks
+    /// into what a build nobody checked packed.
+    pub fn add_server(&mut self, from: &mut dyn Read, now: u64, store: &mut Store) -> Result<(), String> {
+        if self.server.is_some() {
+            return Err("the build left two servers".into());
+        }
+        let (mut chunks, mut whole, mut size) = (Vec::new(), Sha256::new(), 0u64);
+        loop {
+            let mut part = Vec::new();
+            from.take(CHUNK as u64).read_to_end(&mut part).map_err(|e| format!("the server: {e}"))?;
+            if part.is_empty() {
+                break;
+            }
+            size += part.len() as u64;
+            if size > MOST_SERVER {
+                return Err(format!("the server and its packages are over {} MiB, the most one can be", MOST_SERVER / MIB));
+            }
+            whole.update(&part);
+            chunks.push(Chunk { hash: hex::encode(Sha256::digest(&part)), len: part.len() as u64, key: store(&part)? });
+        }
+        self.server = Some(File { size, etag: hex::encode(whole.finalize()), modified: now, kind: "application/gzip".into(), chunks });
+        Ok(())
     }
 
     /// Takes one file. An error ends the deployment: what is live stays.

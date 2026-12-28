@@ -1,6 +1,7 @@
 //! What a repository is built with, found from its top folder or one in it.
 //! Only files are read, nothing of the repository's is run.
 
+use crate::record::Start;
 use crate::rules::Rules;
 use serde_json::Value;
 
@@ -18,12 +19,26 @@ pub struct Plan {
     /// says when that is out of date.
     pub cache: Option<(&'static str, &'static str)>,
     pub rules: Rules,
+    /// What answers the paths that are no file; None for files alone.
+    pub server: Option<Server>,
+}
+
+/// The part of a build that runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    /// Run after the build, to put what it made where the two below say.
+    pub gather: Option<String>,
+    /// The folder that is all it needs, in the one it is built in. None: the
+    /// whole repository as the build left it, for one that reads its packages
+    /// when it runs.
+    pub alone: Option<String>,
+    pub start: Start,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Not {
-    /// It makes pages when they are asked for, and sites with a server are
-    /// not built yet. What to change for a static one.
+    /// It makes pages when they are asked for ([`served`]). What to change for
+    /// a static one.
     NeedsServer(&'static str, &'static str),
     /// Nothing known: the member says what to run.
     Unknown,
@@ -75,6 +90,18 @@ fn sets(text: &str, key: &str, value: &str) -> bool {
     bare.contains(&format!("{key}:{value}"))
 }
 
+fn package(has: &dyn Fn(&str) -> bool, read: &dyn Fn(&str) -> Option<String>) -> Option<Value> {
+    has("package.json").then(|| read("package.json")).flatten().and_then(|t| serde_json::from_str(&t).ok())
+}
+
+fn uses(package: &Value, name: &str) -> bool {
+    ["dependencies", "devDependencies"].iter().any(|d| package[*d].get(name).is_some())
+}
+
+fn config(stem: &str, has: &dyn Fn(&str) -> bool, read: &dyn Fn(&str) -> Option<String>) -> String {
+    CONFIGS.iter().map(|e| format!("{stem}.{e}")).filter(|n| has(n)).find_map(|n| read(&n)).unwrap_or_default()
+}
+
 /// (runs a script or program, installs, cache)
 fn manager(package: &Value, has: &dyn Fn(&str) -> bool) -> (&'static str, &'static str, Option<(&'static str, &'static str)>) {
     let named = package["packageManager"].as_str().unwrap_or("");
@@ -106,16 +133,14 @@ pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<P
         output: output.into(),
         cache: None,
         rules: Rules::default(),
+        server: None,
     };
-    let package: Option<Value> = has("package.json").then(|| read("package.json")).flatten().and_then(|t| serde_json::from_str(&t).ok());
-    if let Some(package) = package {
-        let uses = |p: &str| ["dependencies", "devDependencies"].iter().any(|d| package[*d].get(p).is_some());
+    if let Some(package) = package(&has, &read) {
+        let uses = |p: &str| uses(&package, p);
         let found = FRAMEWORKS.iter().find(|f| uses(f.package));
         let script = package["scripts"]["build"].as_str().is_some();
         if let Some(f) = found {
-            let config = |stem: &str| {
-                CONFIGS.iter().map(|e| format!("{stem}.{e}")).filter(|n| has(n)).find_map(|n| read(&n)).unwrap_or_default()
-            };
+            let config = |stem: &str| config(stem, &has, &read);
             match f.package {
                 "next" if !sets(&config("next.config"), "output", "export") => {
                     return Err(Not::NeedsServer(f.name, "set output: \"export\" in next.config"));
@@ -148,6 +173,7 @@ pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<P
                     fallback: found.filter(|f| f.app).map(|_| "index.html".into()),
                     ..Rules::default()
                 },
+                server: None,
             });
         }
     }
@@ -165,4 +191,65 @@ pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<P
     } else {
         Err(Not::Unknown)
     }
+}
+
+/// Where a build's files are put when they are in more than one place.
+const GATHERED: &str = ".commonty/site";
+
+/// Next.js leaves a server that runs alone, but its files beside it. They go in
+/// with it too: under a `basePath` only the server knows their addresses.
+const NEXT: &str = "mkdir -p .commonty/site/_next .next/standalone/.next
+cp -r .next/static .commonty/site/_next/
+cp -r .next/static .next/standalone/.next/
+if [ -d public ]; then cp -r public/. .commonty/site/; cp -r public .next/standalone/; fi";
+
+/// How a repository that makes pages when they are asked for is built and
+/// run, for one [`detect`] says needs a server, or that has a `start` script
+/// and no framework. None when nothing says how to start it.
+///
+/// The server listens on `PORT`, on every address, and is told of the visitor's
+/// own address and host in the usual `x-forwarded-` headers.
+pub fn served(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Option<Plan> {
+    let has = |n: &str| files.contains(&n);
+    let package = package(&has, &read)?;
+    let uses = |p: &str| uses(&package, p);
+    let script = |s: &str| package["scripts"][s].as_str().is_some();
+    let (run, install, cache) = manager(&package, &has);
+    let build = |command: &str| if script("build") { format!("{run} run build") } else { format!("npx {command}") };
+    let plan = |name: Option<&'static str>, build: Option<String>, output: &str, alone: Option<&str>, start: &str| Plan {
+        framework: name,
+        install: Some(install.into()),
+        build,
+        folder: String::new(),
+        output: output.into(),
+        cache,
+        rules: Rules { hashed: FRAMEWORKS.iter().find(|f| Some(f.name) == name).map(|f| f.hashed.to_string()).filter(|h| !h.is_empty()).into_iter().collect(), ..Rules::default() },
+        server: Some(Server { gather: None, alone: alone.map(Into::into), start: Start { folder: String::new(), command: start.into() } }),
+    };
+    if uses("next") {
+        // what `output: "standalone"` sets, without a change to the repository
+        let built = format!("NEXT_PRIVATE_STANDALONE=true {}", build("next build"));
+        let mut p = plan(Some("Next.js"), Some(built), GATHERED, Some(".next/standalone"), "HOSTNAME=0.0.0.0 node server.js");
+        if let Some(s) = &mut p.server {
+            s.gather = Some(NEXT.into());
+        }
+        return Some(p);
+    }
+    if uses("nuxt") {
+        return Some(plan(Some("Nuxt"), Some("npx nuxt build".into()), ".output/public", Some(".output"), "node server/index.mjs"));
+    }
+    if uses("astro") {
+        let config = config("astro.config", &has, &read);
+        // its other mode is a part of someone's own server
+        let ready = uses("@astrojs/node") && sets(&config, "mode", "standalone");
+        return ready.then(|| plan(Some("Astro"), Some(build("astro build")), "dist/client", None, "HOST=0.0.0.0 node dist/server/entry.mjs"));
+    }
+    if uses("@sveltejs/kit") {
+        let start = "PROTOCOL_HEADER=x-forwarded-proto HOST_HEADER=x-forwarded-host node build";
+        return uses("@sveltejs/adapter-node").then(|| plan(Some("SvelteKit"), Some(build("vite build")), "build/client", None, start));
+    }
+    if FRAMEWORKS.iter().any(|f| uses(f.package)) || !script("start") {
+        return None;
+    }
+    Some(plan(None, script("build").then(|| build("")), "", None, "npm start"))
 }

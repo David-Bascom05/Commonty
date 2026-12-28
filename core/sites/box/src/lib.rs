@@ -3,7 +3,9 @@
 //! holds it ([`given`]); the box's program serves them from there ([`shown`])
 //! and tells the front door which boxes hold which site.
 
+pub mod awake;
 pub mod checks;
+pub mod forward;
 pub mod given;
 pub mod shown;
 

@@ -12026,6 +12026,20 @@ rec {
             packageId = "hex";
           }
           {
+            name = "http-body-util";
+            packageId = "http-body-util";
+          }
+          {
+            name = "hyper";
+            packageId = "hyper";
+            features = [ "client" "http1" ];
+          }
+          {
+            name = "hyper-util";
+            packageId = "hyper-util";
+            features = [ "tokio" ];
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -12041,7 +12055,7 @@ rec {
           {
             name = "tokio";
             packageId = "tokio";
-            features = [ "io-util" "macros" "net" "rt-multi-thread" "time" ];
+            features = [ "io-util" "macros" "net" "rt-multi-thread" "sync" "time" ];
           }
         ];
         devDependencies = [

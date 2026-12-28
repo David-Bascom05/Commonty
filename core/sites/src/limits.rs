@@ -64,6 +64,14 @@ impl Counts {
         };
         one && add(&mut self.sites, site.into(), bytes, site_most)
     }
+
+    /// Adds what was sent of an answer whose size nobody knew when it began.
+    pub fn sent(&mut self, site: &str, visitor: IpAddr, bytes: u64) {
+        let who = self.visitors.get_mut(&(site.to_string(), home(visitor)));
+        for used in [who, self.sites.get_mut(site)].into_iter().flatten() {
+            used.1 = used.1.saturating_add(bytes);
+        }
+    }
 }
 
 #[cfg(test)]

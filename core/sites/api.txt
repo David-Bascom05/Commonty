@@ -6,6 +6,7 @@ crate: pub mod detect
 crate: pub mod host
 crate: pub mod limits
 crate: pub mod pack
+crate: pub mod pass
 crate: pub mod preview
 crate: pub mod record
 crate: pub mod rules
@@ -21,6 +22,8 @@ crate::build: impl Every
 crate::build: impl Every :: pub fn cron(self, label: &str) -> Option<String>
 crate::build: pub const ARTIFACT: &str
 crate::build: pub const MINUTES: u32
+crate::build: pub const SERVER_ARTIFACT: &str
+crate::build: pub const SERVER_FILE: &str
 crate::build: pub fn with_schedule(text: &str, cron: Option<&str>) -> Option<String>
 crate::build: pub fn workflow(plan: &Plan, production: &str) -> Result<String, String>
 crate::bundle: impl Bundle
@@ -62,8 +65,14 @@ crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub fra
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub install: Option<String>
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub output: String
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub rules: Rules
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub server: Option<Server>
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server :: pub alone: Option<String>
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server :: pub gather: Option<String>
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Server :: pub start: Start
 crate::detect: pub const LOCKS: [&str; 5]
 crate::detect: pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<Plan, Not>
+crate::detect: pub fn served(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Option<Plan>
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told :: Missing(String)
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told :: No
@@ -75,6 +84,7 @@ crate::host: pub trait Host :: fn show(&self, site: &str, live: &Signed) -> Resu
 crate::host: pub type Fetch<'a> = dyn FnMut(&str) -> Result<(Signed, PathBuf), String> + 'a
 crate::limits: #[derive(Default)] pub struct Counts
 crate::limits: impl Counts
+crate::limits: impl Counts :: pub fn sent(&mut self, site: &str, visitor: IpAddr, bytes: u64)
 crate::limits: impl Counts :: pub fn take(&mut self, site: &str, visitor: IpAddr, bytes: u64, time: u64) -> bool
 crate::limits: pub const SITE_BYTES: u64
 crate::limits: pub const SITE_REQUESTS: u32
@@ -88,13 +98,23 @@ crate::pack: #[derive(Debug)] pub struct Pack :: pub gzip: BTreeMap<String, File
 crate::pack: #[derive(Debug)] pub struct Pack :: pub left_out: Vec<String>
 crate::pack: #[derive(Debug)] pub struct Pack :: pub media: u64
 crate::pack: #[derive(Debug)] pub struct Pack :: pub rules: Rules
+crate::pack: #[derive(Debug)] pub struct Pack :: pub server: Option<File>
 crate::pack: impl Pack
 crate::pack: impl Pack :: pub fn add(&mut self, name: &str, from: &mut dyn Read, now: u64, store: &mut Store) -> Result<(), String>
+crate::pack: impl Pack :: pub fn add_server(&mut self, from: &mut dyn Read, now: u64, store: &mut Store) -> Result<(), String>
 crate::pack: impl Pack :: pub fn new(way: Way) -> Pack
 crate::pack: pub const CHUNK: usize
 crate::pack: pub const MOST_BYTES: u64
 crate::pack: pub fn kind(name: &str) -> &'static str
 crate::pack: pub type Store<'a> = dyn FnMut(&[u8]) -> Result<String, String> + 'a
+crate::pass: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Passed
+crate::pass: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Passed :: pub deployment: String
+crate::pass: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Passed :: pub headers: Vec<(String, String)>
+crate::pass: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Passed :: pub label: String
+crate::pass: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Passed :: pub preview: bool
+crate::pass: pub fn answered(p: &Passed, headers: &[(String, String)]) -> Vec<(String, String)>
+crate::pass: pub fn asked(req: &Request) -> Vec<(String, String)>
+crate::pass: pub fn not_running() -> Answer
 crate::preview: pub const UNUSED: Duration
 crate::preview: pub fn open(d: Deployment, chunks: Arc<dyn Chunks>, secret: &[u8; 32], unused: Duration, stands: impl Fn() -> bool + Send + 'static) -> Result<String>
 crate::record: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choice
@@ -122,7 +142,14 @@ crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub gzip: BTreeMap<String, File>
 crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub pull: Option<u32>
 crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub rules: Rules
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub server: Option<Server>
 crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Deployment :: pub site: String
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Server
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Server :: pub archive: File
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Server :: pub start: Start
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub command: String
+crate::record: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Start :: pub folder: String
 crate::record: impl Live
 crate::record: impl Live :: pub fn names(&self, id: &str) -> bool
 crate::record: impl Live :: pub fn of(site: &str, number: u64, choice: &Choice, builds: &[Build]) -> Live
@@ -133,9 +160,12 @@ crate::record: impl Signed :: pub fn from_file(file: &[u8]) -> Option<Signed>
 crate::record: impl Signed :: pub fn id(&self) -> String
 crate::record: impl Signed :: pub fn open<R: Record>(&self, site: &str, by: &[u8; 32]) -> Option<R>
 crate::record: impl Signed :: pub fn to_file(&self) -> Vec<u8>
+crate::record: impl Start
+crate::record: impl Start :: pub fn ok(&self) -> bool
 crate::record: pub const MOST_FILE: u64
 crate::record: pub const MOST_FILES: usize
 crate::record: pub const MOST_PREVIEWS: usize
+crate::record: pub const MOST_SERVER: u64
 crate::record: pub const RECENT: usize
 crate::record: pub fn site_ok(label: &str) -> bool
 crate::record: pub trait Record: Serialize + DeserializeOwned
@@ -184,14 +214,20 @@ crate::serve: impl Sites :: pub fn live(&self) -> Vec<String>
 crate::serve: impl Sites :: pub fn may_show(&self, label: &str) -> Vec<Arc<Deployment>>
 crate::serve: impl Sites :: pub fn name(&self, names: BTreeMap<String, (String, Option<String>)>)
 crate::serve: impl Sites :: pub fn new(domain: &str) -> Sites
+crate::serve: impl Sites :: pub fn opened(&self, label: &str, preview: bool, req: &Request, status: u16, time: u64)
+crate::serve: impl Sites :: pub fn passes(&self, req: &Request) -> Option<Passed>
+crate::serve: impl Sites :: pub fn sent(&self, label: &str, who: IpAddr, bytes: u64)
 crate::serve: impl Sites :: pub fn serve(&self, req: &Request) -> Answer
 crate::serve: impl Sites :: pub fn suspend(&self, sites: BTreeSet<String>, files: BTreeSet<String>)
 crate::serve: impl Sites :: pub fn switch(&self, label: &str, signed: &Signed, fetch: &mut dyn FnMut(&str) -> Option<Signed>) -> Taken
+crate::serve: impl Sites :: pub fn take(&self, label: &str, req: &Request, bytes: u64, time: u64) -> Option<IpAddr>
 crate::serve: impl Sites :: pub fn visits(&self) -> HashMap<String, BTreeMap<u64, u64>>
 crate::serve: impl Sites :: pub fn withdraw(&self, label: &str, number: u64)
 crate::serve: pub const EDGE: u64
 crate::serve: pub const VISIT_DAYS: u64
 crate::serve: pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>) -> axum::Router
+crate::serve: pub fn says(status: u16, what: &str) -> Answer
+crate::serve: pub fn too_much() -> Answer
 crate::serve: pub struct Sites
 crate::way: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Way
 crate::way: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Way :: pub file: u64

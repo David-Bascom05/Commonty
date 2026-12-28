@@ -78,6 +78,71 @@ Rules that follow:
   a site is set up. What a job on any other box leaves for the site is refused,
   and the end of its log says why.
 
+## A site with a server
+
+Off, and not whole: a server is found, built, packed and signed, and no box
+starts one yet. Setting up such a site is still refused with what would make it
+static.
+
+- **Found** (`served`, `detect.rs`), never by running anything: Next.js, Nuxt,
+  Astro and SvelteKit with their Node adapters, and any other repository whose
+  `package.json` has a `start` script and none of the frameworks that make only
+  files. Next.js is built in its standalone form by a variable, so the
+  repository needs no change. A Dockerfile, which wins (compute.md), is not
+  read yet.
+- **Built** by the same workflow, which leaves two artifacts: the files, as for
+  any site, and `commonty-site-server`, one `server.tar.gz` of all the server
+  needs. For Next.js and Nuxt that is the folder they make for it; for the rest
+  the repository as the build left it, packages and all. At most 256 MB packed.
+- **Packed** as it is. The device does not open the archive: only the server's
+  own VM ever does. A build that leaves a server for a site set up as files, or
+  none for one set up with a server, is not deployed, and says so.
+- **Signed** in the deployment beside the files, with how it is started. The
+  command is the member's, from the site's own record, never the build's.
+- **Answered:** redirects first, then a file, then the server, which also gets
+  every request that is not a GET or HEAD. Until a box runs one the answer is
+  503 and is kept nowhere.
+- The server listens on `PORT`, and learns the visitor's address, host and
+  protocol from the usual `x-forwarded-` headers. The box writes those itself
+  and drops what the visitor says of them.
+- **Passed on** (`core/sites/box/src/forward.rs`; the box's program does not use
+  it yet): one connection a request, the answer sent on as it comes. A preview
+  and what is live never share a server. A server answers 128 requests at once
+  on a box, all sites' together 1,024; it has 60 seconds to begin, and is sent
+  100 MB at most. What it sends counts in the visitor's and the site's share as
+  files do. WebSockets are not passed on.
+- **Held back of its answers** (`pass.rs`): a cookie's `Domain`, so that it is
+  for this address alone, and `clear-site-data`, both of which reach the sites
+  beside it; `alt-svc`; and its word to the edge, which keeps nothing of a
+  server's but what says it is `public` and sets no cookie, and that for 20
+  seconds.
+
+All five were asked through the box's own code too. An Astro site refuses its
+own forms unless its config names its address (`security.allowedDomains`),
+since only then does it believe the forwarded headers; setting one up has to
+say so. The others need nothing.
+
+- **Awake only when asked** (`core/sites/box/src/awake.rs`; the box's program does
+  not use it yet): the first request starts a deployment's server and waits for
+  it, one start however many ask. After 10 minutes with no request and none open
+  it is stopped. At most 16 on a box and 4 of one site's, its previews with them:
+  where all are taken the one unused longest makes room, a site's own first, and
+  with none unused the visitor waits. One that fails to start, or broke, is not
+  started again for 10 seconds. A deployment that is shown no more has a minute
+  to finish its answers.
+
+**Open, for David:** how the box reaches a server in its VM. Cloud Hypervisor
+has no virtio-serial, and vsock as the VM's own Unix socket changes "a VM has no
+vsock device" (compute.md, VM engines). Nothing here depends on which.
+
+Tried on small apps of all five kinds: the workflow's own steps, the archive
+unpacked elsewhere, the server started from it alone. First answers came within
+half a second, and every script a page named was among the files.
+
+A box that does not know servers takes no deployment that has one, and an older
+app does not read such a site's record: neither may be set up before both are
+out.
+
 ## Previews only for members
 
 **Open** beside a deployment on the Site tab shows it in the member's own
@@ -545,6 +610,10 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | A repository's commands or names change the build job's rights | strings only, `${{ }}` refused, no secret in the job | `a_command_or_branch_cannot_become_another_part_of_the_workflow`; `core/ci/workflow/tests/site.rs` |
 | A build leaves links, odd paths, or the repository's `.env` | files taken from the archive one by one, plain names, hidden ones left out | `only_plain_files_a_site_may_have_are_published` |
 | Someone else's record, an old one, or another site's | signed for one site and one kind of record, numbers only go up | `an_older_record_a_strangers_or_another_sites_is_never_served` |
+| A build says how its server is started, or a visitor is sent the server's archive | the command is in the member's own record; the archive is in no list a path is looked up in | `a_file_is_answered_first_and_a_server_not_running_is_said_to`, `sites_in_storage` |
+| A server sets a cookie for the sites beside it, clears theirs, or has a page made for one visitor kept at the edge | taken out of its answers | `a_server_cannot_reach_the_sites_beside_it_or_stay_at_the_edge` (`core/sites/box/tests/servers.rs`) |
+| A visitor tells the server they are someone else, or at another address | the box writes who asks | `a_file_is_the_boxs_and_the_rest_the_servers_who_is_told_who_asks_by_the_box` (`servers.rs`) |
+| A server that hangs, or never ends its answers, takes the box from the other sites | a time to begin, and so many at once for each site | `a_server_that_hangs_breaks_or_is_sent_too_much_is_answered_for`, `an_answer_is_sent_as_it_comes_and_a_full_site_leaves_the_others_theirs` (`servers.rs`) |
 | A switch seen half done | the deployment is held before the record is taken | `a_switch_is_whole_and_a_rollback_needs_nothing_sent_again` |
 | A member takes another's address, or breaks another's site | a label is served only for the account its username is, from that account's space | `a_member_neither_takes_nor_breaks_anothers_site` (`core/sites/box/tests/homes.rs`) |
 | A box answers for a site it was not given, or no longer | only with a placement it agreed to that still names it | `my_hardware_only_is_never_passed_on_and_a_box_answers_only_for_what_it_took` |
@@ -681,7 +750,7 @@ laptop and not in a job; and the Site tab in the app's walk, with a domain the
 walk sets. Not tried: a member's own box, the tunnel, and a site's build in
 CI's VM.
 
-Not yet: the tunnel itself (its code is tested against a stand-in for Cloudflare,
+Not yet: running a site's server, the tunnel itself (its code is tested against a stand-in for Cloudflare,
 refusals included, and no controller is set to make it), the users Worker's order for withdrawals, reports and automatic
 scanning. Members' own domains are built and tested against a made-up DNS and
 Cloudflare, and no controller is set to take any. Each deployment keeps all

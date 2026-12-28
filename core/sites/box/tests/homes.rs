@@ -181,7 +181,7 @@ fn make(dir: &Path, by: u8, label: &str, page: &str) -> Made {
     // as the member's device keeps it: 16 bytes that make it its own object
     let bytes = [vec![0; 16], std::fs::read(&bundle).unwrap()].concat();
     std::fs::write(&bundle, bytes).unwrap();
-    let d = Deployment { site: label.into(), commit: String::new(), branch: String::new(), pull: None, built: 1, rules: Rules::default(), files: pack.files, gzip: pack.gzip };
+    let d = Deployment { site: label.into(), commit: String::new(), branch: String::new(), pull: None, built: 1, rules: Rules::default(), files: pack.files, gzip: pack.gzip, server: None };
     Made { signed: d.sign(&key(by)), bundle }
 }
 
