@@ -29,6 +29,8 @@ struct Server {
     console: Vec<String>,
     mods: Vec<Value>,
     players: Vec<String>,
+    // its planned stops, where its box knows of such (`gamesPlan`)
+    plan: Option<Value>,
 }
 
 #[derive(Default)]
@@ -48,6 +50,7 @@ struct World {
 
 fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
     Server {
+        plan: None,
         game: game.into(),
         settings: json!({ "SERVER_NAME": "Midgard", "WORLD": "Midgard" }),
         vm: true,
@@ -115,6 +118,17 @@ fn put(w: &mut World, path: &str, bytes: Vec<u8>) -> String {
     v
 }
 
+// what is next of a plan, as the box says it: here the first of each kind,
+// at a time that never comes
+fn planned(plan: &Value) -> Value {
+    let next = match (&plan["down"][0], &plan["restarts"][0]) {
+        (d, _) if d.is_object() => json!({ "kind": "down", "at": d["from"], "until": d["until"], "why": d["why"] }),
+        (_, r) if r.is_object() => json!({ "kind": "restart", "at": 4_102_444_800u64 }),
+        _ => Value::Null,
+    };
+    json!({ "next": next, "off": null, "failed": null })
+}
+
 pub struct Stand;
 
 // the box says nothing when a game is to stop (`gamesSilent`)
@@ -174,6 +188,9 @@ pub fn set(value: &Value) {
     if let Some(on) = value["gamesManager"].as_bool() { MANAGER.store(on, Ordering::SeqCst); }
     if let Some(off) = value["gamesOff"].as_bool() {
         if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
+    }
+    if value["gamesPlan"] == true {
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.plan = Some(json!({ "restarts": [], "down": [], "warn": [30, 10, 1], "zone": [] })); }
     }
     // Midgard's game gives up (`gamesFailed`)
     if value["gamesFailed"] == true {
@@ -307,6 +324,11 @@ impl Source for Stand {
                     Ok(shown(s))
                 }
                 Some("settings") => Ok(shown(s)),
+                Some("plan") if s.plan.is_some() => Ok(json!(s.plan)),
+                Some("plan-set") if s.plan.is_some() => {
+                    s.plan = Some(v["plan"].clone());
+                    Ok(json!(s.plan))
+                }
                 Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": if node == "county.david" { 3_200_000_000u64 } else { 14 }, "files": 1 }] })),
                 Some("backup-get") => Ok(json!({ "save": v["save"], "offset": 0, "total": 14, "end": true, "bytes_b64": "UEsFBndhbGsgd29ybGQ=" })),
                 Some("rebuild") if s.old => {
@@ -328,7 +350,7 @@ impl Source for Stand {
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
-            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game, "renew": s.old && node != "county.david" }),
+            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game, "renew": s.old && node != "county.david", "planned": s.plan.as_ref().map(planned) }),
             // a game that does not say who is on
             "players" if node == "quiet.david" => json!({ "players": null }),
             "players" => json!({ "players": s.players }),

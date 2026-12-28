@@ -167,6 +167,9 @@ pub struct Heard {
     /// the worlds kept in storage (games_worlds.rs)
     #[serde(default)]
     pub worlds: Value,
+    /// its planned stops, for those who may set them
+    #[serde(default)]
+    pub plan: Value,
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -189,12 +192,13 @@ impl Heard {
         if page && self.error.is_none() {
             if self.settings.is_null() { self.settings = old.settings; }
             if self.backups.is_null() { self.backups = old.backups; }
+            if self.plan.is_null() && self.status["planned"].is_object() { self.plan = old.plan; }
             return self;
         }
         // but for who was on
         let players = if self.error.is_some() { Value::Null } else { old.players };
         let worlds = if self.worlds.is_null() { old.worlds } else { self.worlds.clone() };
-        Heard { players, mods: old.mods, settings: old.settings, backups: old.backups, worlds, ..self }
+        Heard { players, mods: old.mods, settings: old.settings, backups: old.backups, plan: old.plan, worlds, ..self }
     }
 }
 
@@ -469,6 +473,9 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
     let asleep = st["asleep"] == true;
     let status: Option<Status> = serde_json::from_value(st["status"].clone()).ok();
     let want = st["want_running"] != false;
+    if asleep && st["planned"]["off"].is_object() {
+        return out("down", "down for now", "off", None);
+    }
     let w = if asleep && joining {
         Word::Starting
     } else if asleep {
@@ -814,6 +821,10 @@ impl Games {
         }
         if may(k.place, Action::Settings) {
             h.settings = self.ask(src, &k, box_ask(&k.node, json!({ "do": "settings" })), LOOK_WAIT).unwrap_or(Value::Null);
+            // a box of before the schedule says nothing of one
+            if h.status["planned"].is_object() {
+                h.plan = self.ask(src, &k, box_ask(&k.node, json!({ "do": "plan" })), LOOK_WAIT).unwrap_or(Value::Null);
+            }
         }
         if may(k.place, Action::Worlds) {
             h.backups = self.ask(src, &k, box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).unwrap_or(Value::Null);
@@ -954,6 +965,7 @@ fn can(p: Place, c: Option<&Value>, h: &Heard, g: Option<&Game>) -> Value {
     let asleep = h.status["asleep"] == true;
     json!({
         "startStop": may(p, Action::StartStop), "start": may(p, Action::StartStop) && (c.is_some() || !off || asleep), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
+        "schedule": may(p, Action::Settings) && (h.status["planned"].is_object() || h.plan.is_object()),
         "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
         "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
         "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
@@ -1035,6 +1047,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "box": c.map(|c| c["box"].clone()),
         "heard": h.at,
         // its box did not answer: who plays, the mods and the worlds are not known
+        "planned": h.status["planned"],
+        "plan": h.plan,
         "unheard": h.error.is_some(),
         "why": h.error,
         "can": can(p, c, h, g),
@@ -1152,6 +1166,15 @@ impl Games {
                 self.change(&*src, id, resize_ask(id, a)?, a["anyway"] == true)
             }
             "configure" => self.configure(&*src, id, a),
+            "schedule" => {
+                let k = self.known(&*src, id)?;
+                let plan = self.ask(&*src, &k, box_ask(&k.node, json!({ "do": "plan-set", "plan": a["plan"] })), LOOK_WAIT)?;
+                self.at(&*src, |st| {
+                    st.heard.entry(id.into()).or_default().plan = plan.clone();
+                    st.look_again(id);
+                })?;
+                Ok(json!({ "plan": plan }))
+            }
             "console" => {
                 let k = self.known(&*src, id)?;
                 self.ask(&*src, &k, node_ask(&k.node, json!({ "do": "console", "after": a["after"].as_u64().unwrap_or(0) })), LOOK_WAIT)
@@ -2474,6 +2497,28 @@ mod tests {
         assert_eq!(g.mod_install(&*src, id, "extra").unwrap_err(), "set the server's modpack in Settings first");
         form("zip", "latest");
         assert!(g.mod_install(&*src, id, "extra").unwrap_err().contains("drop a mod's file here"));
+    }
+
+    // the schedule shows where the box knows of one, to those who may set it,
+    // and stays while the box says nothing; players hear what is planned
+    #[test]
+    fn a_schedule_only_where_the_box_carries_it_out() {
+        let k = |place| Known { id: "a.sam".into(), name: "a".into(), game: "minecraft".into(), owner: Some("sam".into()), node: "a.sam".into(), carrier: None, place, thing: "game:x:a".into(), entry: None };
+        let see = |place, h: &Heard| page(&k(place), h, false, &Value::Null, &BTreeMap::new(), &[]);
+        let up = json!({ "vm": true, "status": { "status": "running" }, "want_running": true });
+        let old = Heard { status: up.clone(), ..Heard::default() };
+        assert_eq!(see(Place::Manager, &old)["can"]["schedule"], false);
+        let mut status = up;
+        status["planned"] = json!({ "next": { "kind": "restart", "at": 5 }, "off": null });
+        let new = Heard { status, plan: json!({ "restarts": [] }), ..Heard::default() };
+        assert_eq!(see(Place::Manager, &new)["can"]["schedule"], true);
+        assert_eq!((&see(Place::Player, &new)["can"]["schedule"], &see(Place::Player, &new)["planned"]["next"]["at"]), (&json!(false), &json!(5)));
+        let silent = Heard { error: Some("its box did not answer".into()), ..Heard::default() }.after(new, true);
+        assert_eq!(see(Place::Manager, &silent)["can"]["schedule"], true);
+        // off for its downtime: said so, and not joined
+        let down = Heard { status: json!({ "vm": false, "asleep": true, "want_running": true, "planned": { "off": { "until": 9 } } }), ..Heard::default() };
+        assert_eq!(state(None, Some(&down), false)["state"], "down");
+        assert_eq!(guests_state(Some(&down.status))["state"], "down");
     }
 
     // the players' code holds the loader and the mods that are on, at their

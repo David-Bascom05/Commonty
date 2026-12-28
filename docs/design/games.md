@@ -485,6 +485,27 @@ Decided 2026-12-08 (David).
 - What is stored (worlds, mods, logs) is encrypted in storage like
   everything else.
 
+## Schedule
+
+Decided 2026-12-26 (David): owners schedule downtime and restarts, players are
+warned, and Commonty's own planned downtime is warned of the same way.
+
+- The owner or a manager sets it on the server's Schedule tab: restarts (every
+  day or on chosen weekdays, at a time), downtime (from, until, a short
+  reason) and when players are told (30, 10 and 1 minutes before).
+- The server's box keeps the schedule and carries it out, so it needs no device
+  of the owner's to be on, and works for servers whose runner is older. A box
+  has no table of the world's time zones: the app writes the next five years'
+  changes of the owner's clock into the schedule (`plan.js`, `clock`).
+- Everyone who may join reads what is next by the server's name in Commonty. In
+  the game they are told where it takes a message from its console or RCON.
+- Before each stop the world is saved and backed up; if it can't be, the server
+  is left running and the Schedule tab says why.
+- Off for downtime, a server is asleep to its box: it keeps its room, no player
+  wakes it, and it starts again when the downtime ends. Its owner can start it
+  before, and then it stays up. One that was off already is not started.
+- The tab shows only where the box says it knows of schedules.
+
 ## Decided 2026-12-19
 
 David decided the questions this page left open:
@@ -841,5 +862,5 @@ Not yet:
   (about 200 accounts).
 - A custom server from an egg or a
   Dockerfile, mod files by link, the players'
-  modpack for Modrinth's games, scheduled restarts, logs kept in
+  modpack for Modrinth's games, logs kept in
   storage, and everything else.
