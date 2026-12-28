@@ -7138,6 +7138,11 @@ rec {
             packageId = "hex";
           }
           {
+            name = "jni";
+            packageId = "jni 0.21.1";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
             name = "serde_json";
             packageId = "serde_json";
           }
