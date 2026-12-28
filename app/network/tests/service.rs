@@ -6,6 +6,7 @@ use commonty_app_network::door::{self, Ask};
 use commonty_app_network::given::{self, ABox, Given};
 use commonty_app_network::service::{self, KeyAt};
 use commonty_app_network::limits;
+use commonty_app_network::own::{beside, Own};
 use commonty_network::kept::{self, Keeper};
 use commonty_network::locked::service::{Ended, Mine};
 use commonty_network::net_records::{self, Records};
@@ -39,12 +40,16 @@ fn started(what: &str, dir: &Path) -> Command {
 fn the_other_process() {
     let Ok(what) = std::env::var(AS) else { return };
     let dir = PathBuf::from(std::env::var("COMMONTY_TEST_DIR").unwrap());
-    let own = given::folder(&dir.join("app")).unwrap();
+    let own = beside(&dir.join("app")).unwrap();
     if what == "limits" {
         return within(&dir, &own);
     }
     let key = if what == "sealed" { KeyAt::Sealed } else { KeyAt::Given };
-    println!("\nended {:?}", service::main(&own, &dir.join("run/service.sock"), key));
+    let start = if what == "android" { service::without_the_kernel } else { service::main };
+    let ended = start(&own, &dir.join("run/service.sock"), key);
+    // for whoever reads why a test failed
+    eprintln!("the service ended: {ended:?}");
+    println!("\nended {ended:?}");
 }
 
 // what a program so limited can still do beside a full account
@@ -83,13 +88,102 @@ fn it_reaches_no_file_of_the_apps_and_starts_no_program() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     std::fs::create_dir_all(app.join("keys")).unwrap();
-    std::fs::create_dir_all(given::folder(&app).unwrap()).unwrap();
+    Own::make(&app).unwrap();
     for f in ["keys/device-key.tpm", "network-records.json", "account"] {
         std::fs::write(app.join(f), b"secret").unwrap();
     }
     let out = started("limits", dir.path()).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("\nheld"), "{out:?}");
     assert_eq!(std::fs::read(app.join("account")).unwrap(), b"secret");
+}
+
+// What the kernel saw of a folder and the folders in it: any open, read, look
+// or change
+struct Watched(std::fs::File);
+
+impl Watched {
+    fn over(folders: &[&Path]) -> Watched {
+        use std::os::fd::FromRawFd;
+        use std::os::unix::ffi::OsStrExt;
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        assert!(fd >= 0);
+        for f in folders {
+            let p = std::ffi::CString::new(f.as_os_str().as_bytes()).unwrap();
+            assert!(unsafe { libc::inotify_add_watch(fd, p.as_ptr(), libc::IN_ALL_EVENTS) } >= 0);
+        }
+        Watched(unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+
+    fn touched(&mut self) -> bool {
+        self.0.read(&mut [0; 4096]).is_ok_and(|n| n > 0)
+    }
+}
+
+// Where the kernel does not hold it, its own code does: on Android the app's
+// files are the same app's, and may be opened
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn its_own_code_opens_nothing_of_the_apps_where_the_kernel_would_let_it() {
+    let mut w = tokio::task::spawn_blocking(World::new).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    std::fs::create_dir_all(app.join("keys")).unwrap();
+    for f in ["keys/device-key.tpm", "network-records.json", "network.json", "given.json"] {
+        std::fs::write(app.join(f), b"secret").unwrap();
+    }
+    let hers = a_box(&w, &with_key(&w)).await;
+    let own = give(&w, dir.path(), vec![ABox { name: "attic".into(), at: hers.at.clone() }]);
+    let mut seen = Watched::over(&[&app, &app.join("keys")]);
+    std::fs::read(app.join("network.json")).unwrap();
+    assert!(seen.touched() && !seen.touched(), "it is seen");
+
+    let sock = dir.path().join("run/service.sock");
+    let s = Service::start(dir.path(), "android");
+    until("on her network", || door::ask(&sock, &Ask::State).is_ok_and(|v| !v.unwrap()["status"]["networks"].as_array().unwrap().is_empty())).await;
+    let f = door::forward(&sock, "db.alice.internal", 5432, None).unwrap().unwrap();
+    door::ask(&sock, &Ask::Unforward { local: f.local }).unwrap().unwrap();
+    w.alice.keep_only(&["laptop"]);
+    hers.keeper.take(&[kept::chain_record(&w.alice.chain)], now());
+    assert_eq!(tokio::task::block_in_place(|| s.ended()), "Ok(Removed)");
+    assert!(!seen.touched(), "from its start to its end");
+
+    // led there by a link, by another name for the app's file, or by its start
+    let secret = app.join("keys/device-key.tpm");
+    type Lead = fn(&Path, &Path) -> std::io::Result<()>;
+    let ways: [(&str, Lead); 2] = [("a link", |a, b| std::os::unix::fs::symlink(a, b)), ("another name", |a, b| std::fs::hard_link(a, b))];
+    for (what, lead) in ways {
+        for name in ["given.json", "network-records.json", "network.json", "network-key.alone", "tmp/half"] {
+            let at = own.path().join(name);
+            let was = std::fs::read(&at).ok();
+            let _ = std::fs::remove_file(&at);
+            lead(&secret, &at).unwrap();
+            while seen.touched() {}
+            let said = tokio::task::block_in_place(|| Service::start(dir.path(), "android").ended());
+            assert!(said.contains("leads out"), "{what} as {name}: {said}");
+            assert!(!seen.touched(), "{what} as {name}");
+            std::fs::remove_file(&at).unwrap();
+            if let Some(b) = was {
+                std::fs::write(&at, b).unwrap();
+            }
+        }
+    }
+    for other in [app.clone(), own.path().join("..").join("app"), dir.path().join("app.network/../app.network")] {
+        assert!(Own::open(&other).is_err(), "{other:?}");
+    }
+    for name in ["../app/network.json", "a/b", "..", ".", "", "/etc/passwd"] {
+        assert!(own.file(name).is_err(), "{name}");
+    }
+}
+
+// and no part of the service opens a file but by its folder's door
+#[test]
+fn the_services_code_has_no_other_way_to_a_file() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for f in ["service.rs", "door.rs", "given.rs"] {
+        let text = std::fs::read_to_string(src.join(f)).unwrap();
+        for way in ["fs::", "File", "OpenOptions", "libc::open", "PathBuf::from", "read_dir", "Command", "env::"] {
+            assert!(!text.contains(way), "{f} has {way}");
+        }
+    }
 }
 
 struct ABoxOfHers {
@@ -152,12 +246,11 @@ impl Service {
     }
 }
 
-fn give(w: &World, dir: &Path, boxes: Vec<ABox>) -> PathBuf {
-    let own = given::folder(&dir.join("app")).unwrap();
-    std::fs::create_dir_all(&own).unwrap();
+fn give(w: &World, dir: &Path, boxes: Vec<ABox>) -> Own {
+    let own = Own::make(&dir.join("app")).unwrap();
     let app = w.keeper();
     app.take(&with_key(w), now());
-    Keeper::new(w.signers.clone(), Some(given::records(&own))).take(&app.for_networks(&public(&key(NET)), now()), now());
+    Keeper::new(w.signers.clone(), Some(given::records(&own).unwrap())).take(&app.for_networks(&public(&key(NET)), now()), now());
     let mine = Mine { account: w.alice.id(), device: public(&key(TABLET)) };
     Given { mine, signers: w.signers.clone(), boxes, relays: vec![], pinned: vec![] }.write(&own).unwrap();
     own
@@ -259,7 +352,7 @@ async fn the_network_and_a_forward_stay_without_the_app_and_end_when_the_device_
     let said = tokio::task::block_in_place(|| Service::start(dir.path(), "given").ended());
     assert_eq!(said, format!("{:?}", Ok::<_, String>(Ended::Removed)));
     // what is damaged starts nothing
-    std::fs::write(given::records(&own), b"{").unwrap();
+    std::fs::write(given::records(&own).unwrap(), b"{").unwrap();
     let said = tokio::task::block_in_place(|| Service::start(dir.path(), "given").ended());
     assert!(said.starts_with("Err(") && said.contains("records"), "{said}");
 }
@@ -274,7 +367,7 @@ fn asked_to_end_it_ends_and_a_sealed_key_is_deleted_first() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
     let own = give(&w, dir.path(), vec![]);
-    let alone = commonty_app_keystore::alone(&own).unwrap();
+    let alone = commonty_app_keystore::alone(own.path()).unwrap();
     alone.put(given::KEY, &key(NET).to_bytes()).unwrap();
     let sock = dir.path().join("run/service.sock");
     let up = || (0..100).any(|_| {
@@ -301,7 +394,7 @@ fn what_the_app_gives_is_read_whole_or_not_at_all() {
     let own = give(&w, dir.path(), vec![ABox { name: "attic".into(), at: at.clone() }]);
     let g = Given::read(&own).unwrap();
     assert_eq!((g.boxes[0].at.clone(), g.mine.account, g.signers.controller), (at, w.alice.id(), w.signers.controller));
-    let f = own.join("given.json");
+    let f = own.path().join("given.json");
     let whole = std::fs::read_to_string(&f).unwrap();
     for bad in [whole.replace("192.0.2.4", "x"), whole[..whole.len() - 1].to_string(), String::new()] {
         std::fs::write(&f, bad).unwrap();

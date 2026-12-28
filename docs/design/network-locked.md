@@ -233,8 +233,14 @@ or not, so nothing changes hands at a lock.
   runs no service, and the network ends at a lock as before. (A systemd unit's
   limits would not do: many systems do not let a person's own unit have them.)
   On Android it is the VPN service in a process of its own. That process is the
-  same app's to Android, so there it is our code that leaves the app's folder
-  alone, not the system. It holds no other key, and has no call that takes one.
+  same app's to Android, so there the system would let it open the app's files.
+  Its own code refuses (`app/network/src/own.rs`, on Linux too): it comes to
+  every file by a plain name in its own folder, and does not start when that
+  folder is not its own or holds a link, or another name for a file elsewhere.
+  That is a promise of our code, weaker than the kernel's: a fault that let a
+  stranger run code in the service would reach the app's files there. The
+  device's key stays sealed by the keystore until the person proves it is them.
+  It holds no other key, and has no call that takes one.
 - **Without the hardware for the key** the app hands it over once, on the
   service's standard input as it starts it. It is in no file and no request.
 - **The app talks to it over a local socket** that takes the same user only
@@ -246,7 +252,12 @@ or not, so nothing changes hands at a lock.
   starts no program: the unlocked app does, and the service opens the interface
   as soon as it is there. So between a restart and the first unlock the forwards
   work and the interface does not. Android: a foreground service with the system's own notice, and
-  "always-on" if the person sets that in Android. Windows and Mac: the
+  "always-on" if the person sets that in Android. **Android has one VPN at a
+  time** (decided by David, 2026-12-28): with the switch on, a person's own
+  networks have it, and organisations' networks work inside Commonty only. The
+  Network page says so on an organisation's network on a phone: "On this phone
+  it works inside Commonty only, while your private network stays on." With the
+  switch off an organisation's network may have the VPN as before. Windows and Mac: the
   service of the network driver, built with it.
 - **Removals while locked.** The service asks every box of the owner for the
   account's chain over `commonty/net-records/1`: at its start, when a
@@ -369,7 +380,7 @@ chain, so it does not wait.
 | the key on an organisation's network while locked | the rule gives it no node there | a peer refuses its packets, with the laptop's software changed to send them |
 | an organisation's connection left open at a lock | the device key and its transport end | the far end sees it end |
 | the sealed key copied to another machine | the TPM | `a_key_kept_alone_opens_on_this_tpm_and_while_secure_boot_is_as_it_was` |
-| the service reads the app's data, or holds another key | its own folder, the kernel's limits (Linux) | `it_reaches_no_file_of_the_apps_and_starts_no_program` |
+| the service reads the app's data, or holds another key | its own folder, the kernel's limits (Linux) | `it_reaches_no_file_of_the_apps_and_starts_no_program`; by its own code alone, as on Android: `its_own_code_opens_nothing_of_the_apps_where_the_kernel_would_let_it`, `the_services_code_has_no_other_way_to_a_file` |
 | another user of the computer talks to the service | the kernel's word on the peer | the socket is `commonty_agent::ipc`'s, tested there |
 | the records read by a network key tell of others' things | only its own networks' | `a_box_tells_a_network_key_of_its_networks_and_of_its_removal` |
 | a box says nothing of a removal | the other boxes and the users log's signed head; a hostile box alone cannot restore a key elsewhere | two boxes, one silent |
@@ -382,9 +393,7 @@ whatever we do here.
 
 1. A box release: the record, the records' protocol, the relay's check, the
    two refusals in `link.rs`. Harmless alone.
-2. The app, Linux and Android first. Open for Android: it has one VPN for all
-   apps together, so the service and the unlocked app cannot both join through
-   the system. Which of the two has it is David's to say. It says with its first record that it
+2. The app, Linux and Android first. It says with its first record that it
    knows it, and changes over by itself (The change-over).
 3. Windows and Mac, with their network driver.
 

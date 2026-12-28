@@ -5,29 +5,22 @@
 use commonty_network::kept::Signers;
 use commonty_network::locked::service::Mine;
 use commonty_network::records::Key;
+use crate::own::Own;
 use commonty_storage::kept;
 use commonty_transport::{NodeAddr, NodeKey, RelaySpec};
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// the network key's name in the key store
 pub const KEY: &str = "network-key";
 
-pub fn records(folder: &Path) -> PathBuf {
-    folder.join("network-records.json")
+pub fn records(own: &Own) -> io::Result<PathBuf> {
+    own.file("network-records.json")
 }
 
-fn file(folder: &Path) -> PathBuf {
-    folder.join("given.json")
-}
-
-/// Beside the app's folder, never in it: what is kept from the service is
-/// that whole folder
-pub fn folder(app: &Path) -> Option<PathBuf> {
-    let mut name = app.file_name()?.to_os_string();
-    name.push(".network");
-    Some(app.with_file_name(name))
+fn file(own: &Own) -> io::Result<PathBuf> {
+    own.file("given.json")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +58,8 @@ fn key(s: &str) -> Option<Key> {
 }
 
 impl Given {
-    pub fn write(&self, folder: &Path) -> io::Result<()> {
+    /// Whether anything changed
+    pub fn write(&self, own: &Own) -> io::Result<bool> {
         let w = Written {
             account: hex::encode(self.mine.account),
             device: hex::encode(self.mine.device),
@@ -78,15 +72,16 @@ impl Given {
             pinned: self.pinned.iter().map(|r| r.to_string()).collect(),
         };
         let bytes = serde_json::to_vec(&w)?;
-        if kept::read(&file(folder))?.as_ref() == Some(&bytes) {
-            return Ok(());
+        let at = file(own)?;
+        if kept::read(&at)?.as_ref() == Some(&bytes) {
+            return Ok(false);
         }
-        kept::write(&file(folder), &bytes)
+        kept::write(&at, &bytes).map(|()| true)
     }
 
     /// All of it or nothing: a part left out would be a box not asked
-    pub fn read(folder: &Path) -> io::Result<Given> {
-        let b = kept::read(&file(folder))?.ok_or(io::ErrorKind::NotFound)?;
+    pub fn read(own: &Own) -> io::Result<Given> {
+        let b = kept::read(&file(own)?)?.ok_or(io::ErrorKind::NotFound)?;
         let w: Written = serde_json::from_slice(&b)?;
         w.whole().ok_or_else(|| io::ErrorKind::InvalidData.into())
     }

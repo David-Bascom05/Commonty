@@ -4,6 +4,7 @@
 //! device is removed or its key is no longer the one
 use crate::door::{self, Inside};
 use crate::given::{self, Given};
+use crate::own::Own;
 use crate::{limits, Joins};
 use commonty_agent::ipc::Listener;
 use commonty_app_keystore::Alone;
@@ -33,7 +34,18 @@ pub fn main(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String> {
     let door = Listener::bind(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     let beside = socket.parent().ok_or("no folder")?;
     limits::only(&[folder, beside]).map_err(|e| format!("this system cannot keep it from the app's data: {e}"))?;
-    let alone = commonty_app_keystore::alone(folder);
+    begin(folder, door, key)
+}
+
+/// The same with nothing but its own code to keep it in its folder: Android,
+/// where the system has no such limits for a part of an app
+pub fn without_the_kernel(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String> {
+    begin(folder, Listener::bind(socket).map_err(|e| format!("{}: {e}", socket.display()))?, key)
+}
+
+fn begin(folder: &Path, door: Listener, key: KeyAt) -> Result<Ended, String> {
+    let own = Own::open(folder).map_err(|e| e.to_string())?;
+    let alone = commonty_app_keystore::alone(own.path());
     let (key, sealed) = match key {
         KeyAt::Sealed => {
             let s = alone.ok_or("no hardware here keeps the key")?;
@@ -52,7 +64,7 @@ pub fn main(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String> {
     };
     let secret: Zeroizing<[u8; 32]> = Zeroizing::new(key.as_slice().try_into().map_err(|_| "not a network key")?);
     drop(key);
-    let ended = carried(folder, door, &secret, sealed.as_deref().map(|s| s as &dyn Alone).is_some())?;
+    let ended = carried(&own, door, &secret, sealed.as_deref().map(|s| s as &dyn Alone).is_some())?;
     // the key goes with its reason to be; one only not known yet stays
     if matches!(ended, Ended::Removed | Ended::Over) {
         if let Some(s) = sealed {
@@ -62,11 +74,11 @@ pub fn main(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String> {
     Ok(ended)
 }
 
-fn carried(folder: &Path, door: Listener, secret: &[u8; 32], sealed: bool) -> Result<Ended, String> {
+fn carried(own: &Own, door: Listener, secret: &[u8; 32], sealed: bool) -> Result<Ended, String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let given = Given::read(folder).map_err(|e| format!("what the app gave: {e}"))?;
+    let given = Given::read(own).map_err(|e| format!("what the app gave: {e}"))?;
     // damaged records start nothing: an older chain may name a removed device
-    let keeper = Arc::new(Keeper::open_whole(given.signers.clone(), given::records(folder), now).map_err(|e| format!("the records: {e}"))?);
+    let keeper = Arc::new(Keeper::open_whole(given.signers.clone(), given::records(own).map_err(|e| e.to_string())?, now).map_err(|e| format!("the records: {e}"))?);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("network").enable_all().build().map_err(|e| e.to_string())?;
     let (boxes, trust) = (Roster::new(), NetTrust::new());
     for b in &given.boxes {
@@ -88,15 +100,15 @@ fn carried(folder: &Path, door: Listener, secret: &[u8; 32], sealed: bool) -> Re
     router.set_hints(given.boxes.iter().map(|b| (b.at.key, b.at.clone())).collect());
     rt.spawn(router.clone().serve());
     let joins = Arc::new(Joins::made_by_others());
-    joins.open(folder);
+    joins.open(own.path());
     rt.spawn(joins.keep(router.clone()));
     let (tell, mut told) = tokio::sync::mpsc::channel::<Ended>(1);
-    let own = folder.to_path_buf();
+    let own = own.clone();
     let gone = Mutex::new(());
     let end = move |forget: bool| {
         let _one = gone.lock().unwrap_or_else(|e| e.into_inner());
         if forget && sealed {
-            commonty_app_keystore::alone(&own).ok_or("the key's hardware does not answer")?.forget(given::KEY).map_err(|e| e.to_string())?;
+            commonty_app_keystore::alone(own.path()).ok_or("the key's hardware does not answer")?.forget(given::KEY).map_err(|e| e.to_string())?;
         }
         // not known to be over: a key that stays is started from again
         let _ = tell.try_send(Ended::Unknown);

@@ -16,6 +16,8 @@ pub mod given;
 #[cfg(target_os = "linux")]
 pub mod limits;
 #[cfg(target_os = "linux")]
+pub mod own;
+#[cfg(target_os = "linux")]
 pub mod service;
 
 use commonty_network::addr::NetId;
