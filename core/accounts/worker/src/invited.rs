@@ -226,25 +226,25 @@ impl Book {
 
     // the stored invitations under `keys`, or a reply that asks for them. On
     // Cloudflare each was read for this answer and is not kept after it
-    fn invitations(&mut self, keys: &[String]) -> Result<Vec<Option<Invitation>>, Reply> {
+    fn invitations(&mut self, keys: &[String]) -> Result<Vec<Option<Invitation>>, Box<Reply>> {
         Ok(self.values(keys)?.into_iter().map(|v| serde_json::from_str(&v?).ok()).collect())
     }
 
     // which of `records` somebody said yes to and is not in yet, or a reply
     // that asks for it
-    pub(crate) fn said_yes(&mut self, records: &[Key]) -> Result<Vec<bool>, Reply> {
+    pub(crate) fn said_yes(&mut self, records: &[Key]) -> Result<Vec<bool>, Box<Reply>> {
         let keys: Vec<String> = records.iter().map(yes_key).collect();
         Ok(self.values(&keys)?.into_iter().map(|v| v.is_some_and(|v| !v.is_empty())).collect())
     }
 
-    fn values(&mut self, keys: &[String]) -> Result<Vec<Option<String>>, Reply> {
+    fn values(&mut self, keys: &[String]) -> Result<Vec<Option<String>>, Box<Reply>> {
         let lean = self.lean();
         if lean {
             let need: Vec<String> = keys.iter().filter(|k| !self.cold.contains_key(*k)).cloned().collect();
             if !need.is_empty() {
                 let mut r = Reply::json(Value::Null);
                 r.need = need;
-                return Err(r);
+                return Err(Box::new(r));
             }
         }
         Ok(keys
@@ -254,7 +254,7 @@ impl Book {
     }
 
     // the keys under `prefix`, or a reply that asks for them
-    fn under(&mut self, prefix: &str) -> Result<Vec<String>, Reply> {
+    fn under(&mut self, prefix: &str) -> Result<Vec<String>, Box<Reply>> {
         if !self.lean() {
             return Ok(self.cold.range(prefix.to_string()..).take_while(|(k, _)| k.starts_with(prefix)).map(|(k, _)| k.clone()).collect());
         }
@@ -263,7 +263,7 @@ impl Book {
             _ => {
                 let mut r = Reply::json(Value::Null);
                 r.list = Some(prefix.to_string());
-                Err(r)
+                Err(Box::new(r))
             }
         }
     }
@@ -283,13 +283,13 @@ impl Book {
     #[allow(clippy::too_many_arguments)]
     /// Whether everybody `op`, made by `account`, takes into an organisation said yes to it: what
     /// goes with the change made, or a reply that asks for what is stored
-    pub(crate) fn agreed(&mut self, record: &Key, kind: Kind, before: &Access, after: &Access, account: &Key, op: &Op, now: u64) -> Result<Writes, Result<Reply, Failure>> {
+    pub(crate) fn agreed(&mut self, record: &Key, kind: Kind, before: &Access, after: &Access, account: &Key, op: &Op, now: u64) -> Result<Writes, Box<Result<Reply, Failure>>> {
         let mut w = Writes::default();
         let new = if kind == Kind::Personal { vec![] } else { taken_in(before, after, op) };
         let keys: Vec<String> = new.iter().map(|k| stored_key(k, record)).collect();
-        for (k, i) in new.iter().zip(self.invitations(&keys).map_err(Ok)?) {
+        for (k, i) in new.iter().zip(self.invitations(&keys).map_err(|ask| Box::new(Ok(*ask)))?) {
             if !i.is_some_and(|i| i.yes.is_some() && !i.over(now) && same(&i.op, op)) {
-                return Err(Err(no("NotAccepted")));
+                return Err(Box::new(Err(no("NotAccepted"))));
             }
             w.uninvite(record, k);
         }
@@ -351,11 +351,11 @@ impl Book {
             }
             let marks = match self.under(&format!("{MARK}{}:", hex::encode(record))) {
                 Ok(m) => m,
-                Err(ask) => return Ok(ask),
+                Err(ask) => return Ok(*ask),
             };
             let was = match self.invitations(std::slice::from_ref(&slot)) {
                 Ok(mut v) => v.pop().flatten(),
-                Err(ask) => return Ok(ask),
+                Err(ask) => return Ok(*ask),
             };
             // asked again for the same by the same way, one still good stands,
             // its yes too
@@ -377,7 +377,7 @@ impl Book {
         }
         let was = match self.invitations(std::slice::from_ref(&slot)) {
             Ok(mut v) => v.pop().flatten(),
-            Err(ask) => return Ok(ask),
+            Err(ask) => return Ok(*ask),
         };
         let mut i = was.filter(|i| i.at == r.since && i.op == r.op && !i.over(now)).ok_or_else(|| no("NoInvitation"))?;
         match r.say {
@@ -426,7 +426,7 @@ impl Book {
         };
         let keys = match self.under(&prefix) {
             Ok(k) => k,
-            Err(ask) => return Ok(ask),
+            Err(ask) => return Ok(*ask),
         };
         let mut out = Reply::json(Value::Null);
         let mut of: Vec<(Key, Key)> = Vec::new();
@@ -442,7 +442,7 @@ impl Book {
         let slots: Vec<String> = of.iter().map(|(rec, person)| stored_key(person, rec)).collect();
         let found = match self.invitations(&slots) {
             Ok(f) => f,
-            Err(ask) => return Ok(ask),
+            Err(ask) => return Ok(*ask),
         };
         let mut list = Vec::new();
         let mut yes = false;

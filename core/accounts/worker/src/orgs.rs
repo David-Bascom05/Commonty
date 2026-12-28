@@ -884,7 +884,7 @@ impl Book {
         let mut w = match (self.chains.get(&id).map(|h| h.access.clone()), op_from(&s.change.op)?) {
             (Some(before), Parsed::Op(op)) => match self.agreed(&id, cr.kind, &before, &held.access, &account, &op, now) {
                 Ok(w) => w,
-                Err(asks) => return asks,
+                Err(asks) => return *asks,
             },
             _ => Writes::default(),
         };
@@ -1045,7 +1045,7 @@ impl Book {
             Ok(y) => y,
             Err(ask) => {
                 self.listed = Some((prefix, keys));
-                return Ok(ask);
+                return Ok(*ask);
             }
         };
         let list: Vec<Value> = ids
