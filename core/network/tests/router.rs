@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 fn e(name: &str, owner: &str, k: u8, role: Role, hosted: bool) -> Entry {
-    Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), role, hosted }
+    Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), device: None, role, hosted }
 }
 
 fn member(with_laptop: bool) -> Network {
@@ -134,7 +134,7 @@ async fn strangers_and_guests() {
 
     // a stranger that puts itself on the network is refused by the others
     let mut forged = member(true);
-    let mut entries: Vec<Entry> = forged.nodes.iter().map(|x| Entry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, role: x.role, hosted: x.hosted }).collect();
+    let mut entries: Vec<Entry> = forged.nodes.iter().map(|x| Entry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, device: x.device, role: x.role, hosted: x.hosted }).collect();
     entries.push(e("intruder", "alice", 9, Role::Full, false));
     forged = Network::new(forged.id, forged.kind, &forged.label, entries);
     stranger.set(vec![forged.clone()]);

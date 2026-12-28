@@ -15,7 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
 fn network() -> Network {
-    let node = |name: &str, k: u8| Entry { name: name.into(), owner: "alice".into(), carrier: NodeKey([k; 32]), role: Role::Full, hosted: k == 1 };
+    let node = |name: &str, k: u8| Entry { name: name.into(), owner: "alice".into(), carrier: NodeKey([k; 32]), device: None, role: Role::Full, hosted: k == 1 };
     Network::new(NetId::of("member", &[10; 32]), Kind::Member, "alice", vec![node("dev", 1), node("laptop", 2)])
 }
 

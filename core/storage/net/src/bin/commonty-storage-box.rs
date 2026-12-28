@@ -643,6 +643,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 ];
                 if keeper.is_some() {
                     c.alpns.push(commonty_network::ALPN.to_vec());
+                    c.alpns.push(commonty_network::net_records::ALPN.to_vec());
                 }
                 if cfg.convert_socket.is_some() {
                     c.alpns.push(commonty_storage_net::convert::ALPN.to_vec());
@@ -810,6 +811,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                     _ => None,
                 };
                 let mut extra: Vec<(&'static [u8], commonty_storage_net::link::Other)> = Vec::new();
+                if let Some(k) = &keeper {
+                    let r = commonty_network::net_records::Records::new(k.clone());
+                    extra.push((commonty_network::net_records::ALPN, Arc::new(move |conn| Box::pin(r.clone().answer(conn)))));
+                }
                 #[cfg(target_os = "linux")]
                 if let (Some(sock), Some(owner), Some(r), Some(k)) = (&cfg.home_devices, &cfg.home_owner, &router, &keeper) {
                     let h = commonty_storage_net::home::Home::new(sock.clone(), owner.clone(), r.clone(), k.clone());

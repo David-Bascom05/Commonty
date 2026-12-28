@@ -148,12 +148,16 @@ async fn serve_all_budget(
     while let Some(conn) = transport.accept().await {
         // a key let in only because a private network carries it takes that
         // protocol, and the asks that check the asker against the
-        // networks' records themselves (compute_now.rs, game.rs, home.rs): never
+        // networks' records themselves (compute_now.rs, game.rs, home.rs), of a
+        // device by its own key: a network key, which is there while Commonty is
+        // locked, gets the packets and the records of its networks alone. Never
         // storage, the feed or converting. A member's computers and the
         // servers they play on may be on a box holding nothing of theirs
         let by_network = conn.alpn() == crate::compute_now::ALPN || conn.alpn() == crate::game::ALPN;
         #[cfg(target_os = "linux")]
         let by_network = by_network || conn.alpn() == crate::home::ALPN;
+        let by_network = by_network && network.as_ref().is_some_and(|r| r.device(&conn.key()));
+        let by_network = by_network || conn.alpn() == commonty_network::net_records::ALPN;
         if !by_network && commonty_network::only_network(conn.peer(), conn.alpn()) {
             conn.close("only the private networks for this key");
             continue;

@@ -164,7 +164,7 @@ impl List {
     pub(crate) fn entries<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = Entry> + 'a {
         let carrier = self.on();
         self.devices.iter().filter_map(move |d| {
-            Some(Entry { name: node_name(&d.name), owner: owner.to_string(), carrier: carrier?, role: Role::Home, hosted: true })
+            Some(Entry { name: node_name(&d.name), owner: owner.to_string(), carrier: carrier?, device: None, role: Role::Home, hosted: true })
         })
     }
 }

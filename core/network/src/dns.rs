@@ -159,7 +159,7 @@ mod tests {
     }
 
     fn e(name: &str, owner: &str, k: u8, role: Role) -> Entry {
-        Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), role, hosted: false }
+        Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), device: None, role, hosted: false }
     }
 
     #[test]

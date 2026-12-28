@@ -17,6 +17,8 @@ pub mod home;
 pub mod homelan;
 pub mod kept;
 pub mod marks;
+pub mod net_records;
+pub mod netkey;
 pub mod packet;
 pub mod records;
 pub mod router;

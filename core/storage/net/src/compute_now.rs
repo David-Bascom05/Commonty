@@ -3,7 +3,8 @@
 // ALPN, opens a stream and writes `{"node":"name.owner"}`; the box answers
 // with the compute service's word (commonty-compute-box now.rs) as one line
 // of JSON. Only the owner's own devices are answered: the asker's proven key
-// must carry a device of the member whose network the computer is on, by the
+// must be the own key of a device of the member whose network the computer is
+// on (never its network key, which carries packets alone), by the
 // private networks' signed records this box already holds, and the computer
 // must be on this box. Nothing is changed by an ask.
 use commonty_network::rules::{Kind, Network};
@@ -28,7 +29,7 @@ const PER_CONN: usize = 2;
 pub fn may_ask(nets: &[Network], me: &NodeKey, peer: &NodeKey, node: &str) -> bool {
     nets.iter().filter(|n| n.kind == Kind::Member).any(|n| {
         n.nodes.iter().any(|c| c.hosted && c.carrier == *me && c.key() == node)
-            && n.nodes.iter().any(|d| !d.hosted && d.carrier == *peer && d.carrier != *me)
+            && n.nodes.iter().any(|d| d.device == Some(*peer) && peer != me)
     })
 }
 
@@ -111,7 +112,7 @@ mod tests {
     use commonty_network::rules::{Node, Role};
 
     fn node(name: &str, owner: &str, carrier: u8, hosted: bool) -> Node {
-        Node { name: name.into(), owner: owner.into(), carrier: NodeKey([carrier; 32]), role: Role::Full, hosted, v6: "fd00::1".parse().unwrap(), v4: None }
+        Node { name: name.into(), owner: owner.into(), carrier: NodeKey([carrier; 32]), device: (!hosted).then_some(NodeKey([carrier; 32])), role: Role::Full, hosted, v6: "fd00::1".parse().unwrap(), v4: None }
     }
 
     #[test]
@@ -130,7 +131,7 @@ mod tests {
             label: "alice".into(),
             nodes: vec![node("mc", "alice", 1, true), node("friend", "carol", 4, false)],
         };
-        let nets = [alice, bob, game];
+        let mut nets = [alice, bob, game];
         assert!(may_ask(&nets, &me, &NodeKey([2; 32]), "dev.alice"));
         assert!(!may_ask(&nets, &me, &NodeKey([3; 32]), "dev.alice"), "another member's device");
         assert!(!may_ask(&nets, &me, &NodeKey([4; 32]), "mc.alice"), "a player on a game server's network");
@@ -138,5 +139,9 @@ mod tests {
         assert!(!may_ask(&nets, &me, &NodeKey([2; 32]), "laptop.alice"), "a device, not a computer");
         assert!(!may_ask(&nets, &me, &me, "dev.alice"), "the box itself");
         assert!(!may_ask(&nets, &me, &NodeKey([2; 32]), "nothing.alice"));
+        // the laptop's packets go by its network key: it asks as before, by
+        // its own, and that key asks nothing
+        nets[0].nodes[1].carrier = NodeKey([5; 32]);
+        assert!(may_ask(&nets, &me, &NodeKey([2; 32]), "dev.alice") && !may_ask(&nets, &me, &NodeKey([5; 32]), "dev.alice"));
     }
 }

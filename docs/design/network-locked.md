@@ -1,6 +1,7 @@
 # The private network while Commonty is locked
 
-A design, not built. It is built once a second reader has agreed to it.
+A second reader agreed to it on 2026-12-28. Built, not released: the boxes'
+side (Releases, 1). The app's side is not built, so nothing changes yet.
 What it adds to: [compute.md](compute.md), Networking.
 
 David expects the network to stay up when Commonty is closed or locked, as
@@ -110,13 +111,18 @@ connected through the network goes on.
 | the owner's other devices and players' servers | its own node's packets |
 | the Workers: storage, users, control | refused: they check device keys |
 
-Two of these are changes, not what the code does already:
+Three of these are changes, not what the code did already:
 
 - `link.rs` lets a key known only by the networks ask what a computer is
   doing (`compute_now`) and talk to a game server's runner (`game`), and
   `compute_now` asks only whether the key carries one of the owner's nodes. A
   network key would pass there. Both must ask for a **device key of the
   chain**, and refuse a network key by name.
+- After the change-over a device's packets come from its network key, but it
+  still asks those two things by its own. So a node carries both keys
+  (`rules::Node`): `carrier`, for packets, and `device`, for everything else.
+  A box that holds nothing of the member lets the device key dial by the
+  second, and refuses its packets.
 - The records come over the feed, which refuses a network key. They get a
   protocol of their own, `commonty/net-records/1`: the box sends the owner's
   account chain and the records of the networks that key is on, then each
@@ -333,25 +339,26 @@ chain, so it does not wait.
 
 | Threat | What stops it | Test |
 |---|---|---|
-| the network key used on storage, the feed, converting, copies, a game's runner, what a computer is doing | refused by protocol and by key | every protocol a box offers is tried with it |
+| the network key used on storage, the feed, converting, copies, a game's runner, what a computer is doing | refused by protocol and by key | `a_network_key_gets_the_networks_and_nothing_else_a_box_offers` |
 | the network key used at the storage, users and control Workers, or Git | they know device keys | a signed request to each, refused |
 | a removed device's key, while its sign-in still waits its day | its device is not in the chain | refused when it dials, and an open connection with a running transfer ends |
 | the laptop off while it is removed, then back | the others hold the newer chain | the same, with the laptop stopped first |
 | a device's clock runs a year ahead, then is set right | numbers count from what a box accepted | its record is refused, and the next one after the clock is right taken at once |
 | a box names a number the device never signed, or one far ahead | only this device's own record counts, a day ahead at most | the next number does not move |
 | the locked service does not hear of a removal, or forgets it | it asks every box, checks the chain itself, keeps the newest on disk | one box silent and one showing the old chain; the service restarted; the kept chain damaged: the removed laptop is refused each time |
-| an old record said again, after the switch was turned off or the key replaced | the mark on disk | refused, also after a restart, and after the newer one has ended |
+| an old record said again, after the switch was turned off or the key replaced | the mark on disk | `an_old_network_key_never_comes_back`: refused, also after a restart, and after the newer one has ended |
 | a laptop kept locked for good, never reported | the record's end | off every node after 30 days, open connections too |
 | a record that would last for ever | number and end checked against the clock | one from the future, and one with a longer life, refused |
 | an older box or device during the change-over | the app carries with the device key | a network of old and new nodes: all reach each other before, during and after, and again when one box goes back |
 | a record signed by another device, another account, or without the network key's own word | both signatures | each refused, nothing changed |
+| a locked device's record shown to a relay by another key, after its removal, or after a newer one | the chain, the record's own word, the highest number seen | `a_relay_carries_a_network_key_while_its_device_is_listed_and_no_newer_is_known` |
 | a network key claimed that is a device's, a box's or another device's | refused | each |
 | the key on an organisation's network while locked | the rule gives it no node there | a peer refuses its packets, with the laptop's software changed to send them |
 | an organisation's connection left open at a lock | the device key and its transport end | the far end sees it end |
 | the sealed key copied to another machine | the TPM | another TPM (swtpm) does not open it |
 | the service reads the app's data, or holds another key | its own folder, the unit's limits | started beside a full account, it cannot open one file of the app's |
 | another user of the computer talks to the service | the kernel's word on the peer | refused |
-| the records read by a network key tell of others' things | only its own networks' | compared with what its device may read |
+| the records read by a network key tell of others' things | only its own networks' | `a_box_tells_a_network_key_of_its_networks_and_of_its_removal` |
 | a box says nothing of a removal | the other boxes and the users log's signed head; a hostile box alone cannot restore a key elsewhere | two boxes, one silent |
 
 Not covered: a hostile box that carries the owner's own computers can go on

@@ -191,10 +191,17 @@ impl Router {
     }
 
     /// What the records make of a key, for the transport's trust: a peer
-    /// only while it carries a node one of ours may reach.
+    /// only while it carries a node one of ours may reach, or is the own key of
+    /// a device whose network key does (packets come from that one alone).
     pub fn knows(&self, key: &NodeKey) -> Option<Peer> {
         let v = self.view();
-        rules::peers(&v.nets, &self.me, key).then(|| Peer { kind: Kind::Device, name: key.hex()[..16].to_string(), owner: NET_ONLY.to_string() })
+        (rules::peers(&v.nets, &self.me, key) || rules::device_peers(&v.nets, &self.me, key)).then(|| Peer { kind: Kind::Device, name: key.hex()[..16].to_string(), owner: NET_ONLY.to_string() })
+    }
+
+    /// Whether a key is the own key of a device that may reach a node here,
+    /// never a network key: who may ask what is not a packet
+    pub fn device(&self, key: &NodeKey) -> bool {
+        rules::device_peers(&self.view().nets, &self.me, key)
     }
 
     /// The port of a node this key carries, replacing any it had.
@@ -574,7 +581,7 @@ mod tests {
             routers.push(r);
         }
         let net = Network::new(NetId::of("member", &[10;32]), Kind::Member, "alice", (1..=2).map(|k| Entry {
-            name: format!("node{k}"), owner: "alice".into(), carrier: NodeKey([k;32]), role: Role::Full, hosted: false,
+            name: format!("node{k}"), owner: "alice".into(), carrier: NodeKey([k;32]), device: None, role: Role::Full, hosted: false,
         }).collect());
         for r in &routers { r.set(vec![net.clone()]); }
         let conn = routers[0].transport.dial(&NodeAddr::new(routers[1].key()), ALPN).await.unwrap();

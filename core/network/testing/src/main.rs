@@ -445,9 +445,9 @@ async fn run_box(a: &[String]) {
 // a node that puts itself on alice's network, as no record says
 fn claim(mut nets: Vec<Network>, me: NodeKey) -> Vec<Network> {
     let alice = commonty_network::addr::NetId::of("member", &public(&people()[0].account()));
-    let me_entry = NetEntry { name: "intruder".into(), owner: "alice".into(), carrier: me, role: Role::Full, hosted: false };
+    let me_entry = NetEntry { name: "intruder".into(), owner: "alice".into(), carrier: me, device: None, role: Role::Full, hosted: false };
     for n in nets.iter_mut().filter(|n| n.id == alice) {
-        let mut entries: Vec<NetEntry> = n.nodes.iter().map(|x| NetEntry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, role: x.role, hosted: x.hosted }).collect();
+        let mut entries: Vec<NetEntry> = n.nodes.iter().map(|x| NetEntry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, device: x.device, role: x.role, hosted: x.hosted }).collect();
         entries.push(me_entry.clone());
         *n = Network::new(n.id, n.kind, &n.label, entries);
     }
