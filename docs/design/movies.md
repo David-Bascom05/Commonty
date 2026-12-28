@@ -332,6 +332,11 @@ Always per person (M5), never shared, even in a shared library:
   Its videos convert on the viewer's device for now (no box is handed a
   shared namespace's file).
 
+A film of one's own can also be shown to people without Commonty, by a link
+([links.md](links.md), Movies): the film as it was added and its subtitles,
+nothing of TMDB's and nothing of what was watched. Not a season, a film of a
+shared library or a converted copy yet (`app/movies/src/movies_links.rs`).
+
 ## Import
 
 The Import screen (M4):
