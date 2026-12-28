@@ -280,12 +280,15 @@ crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Brain
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Ears
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Projector
+crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Small
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Voice
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Whisper
 crate::models: pub fn built_in() -> Vec<Wanted>
+crate::models: pub fn can_hear(store: &Store) -> bool
 crate::models: pub fn ears_ready(store: &Store) -> Option<(PathBuf, PathBuf)>
 crate::models: pub fn files(role: Role) -> Vec<Wanted>
 crate::models: pub fn get(store: &Store, role: Role, source: &dyn Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>
+crate::models: pub fn here(store: &Store, role: Role) -> bool
 crate::models: pub fn missing(store: &Store) -> Vec<Role>
 crate::models: pub fn needs_whisper(languages: &[String]) -> bool
 crate::models: pub fn ready(store: &Store, role: Role) -> Option<PathBuf>
@@ -303,6 +306,7 @@ crate::pauses: impl Pauses :: pub fn has_all(&self, piece: Piece) -> bool
 crate::pauses: impl Pauses :: pub fn hear(&mut self, all: &[f32])
 crate::pauses: impl Pauses :: pub fn paused(&self) -> bool
 crate::pauses: impl Pauses :: pub fn rested(&self) -> Option<Piece>
+crate::pauses: impl Pauses :: pub fn short(&mut self)
 crate::pauses: impl Pauses :: pub fn speaking(&self, len: usize) -> Option<Piece>
 crate::pauses: pub struct Pauses
 crate::pauses: pub type Piece = (usize, usize)

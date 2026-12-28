@@ -57,7 +57,8 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
     match asked("do").as_str() {
         "state" => Ok(json!({ "account": s.account, "device": s.device, "vocabulary": s.vocabulary, "counts": { "history": s.history.len(), "library": s.texts.len() } })),
         "models" => Ok(json!({ "models": [
-            model("ears", "Qwen3-ASR 0.6B", 1_019_142_080, s.model, true, "speech, in 30 languages and 22 Chinese dialects"),
+            model("small", "Whisper small", 190_970_585, s.model, true, "speech, to begin with"),
+            model("ears", "Qwen3-ASR 0.6B", 1_019_142_080, false, false, "better speech, in 30 languages and 22 Chinese dialects: fewer mistakes, and the text is there sooner"),
             model("brain", "Qwen3.5 2B", 1_280_835_840, true, false, "tidies what you said"),
         ] })),
         "download" => {

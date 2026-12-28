@@ -608,8 +608,7 @@ function play(t, v, resume, convert = false, burn = null) {
   // subtitles: off, each text track kept with the video, each picture track
   // burned in by a converter; the choice is the person's, on every device.
   // Drawn by the page over the picture, never by the window's own tracks
-  const madeName = (lang) => `${langName(lang) || lang} (made here)`;
-  const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: v.made?.includes(n) ? madeName(lang) : langName(lang) || `Subtitles ${n + 1}`, lang, n })),
+  const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n })),
     ...(lib?.converts ? (v.burn || []).map((b) => ({ label: `${langName(b.lang) || "Subtitles"} (picture)`, lang: b.lang, burn: b.n })) : [])];
   let lastLook = 0;
   let chosen = burn !== null ? Math.max(0, choices.findIndex((c) => c.burn === burn)) : 0;
@@ -672,24 +671,6 @@ function play(t, v, resume, convert = false, burn = null) {
         if (lib) lib.subtitles = { ...(lib.subtitles || {}), size: k };
         ask({ do: "prefs", language: lib?.subtitles?.language || "", size: k }).catch(() => {});
       } })));
-    // made on this computer from the film's sound, for a video with none (or when asked anyway)
-    const hasSubs = (v.subs || []).length > 0 || choices.length > 1;
-    const makeRow = btn({ className: "item", role: "menuitem", text: hasSubs ? "Make subtitles anyway" : "Make subtitles", onclick: async () => {
-      closeMenu();
-      toast("Making subtitles from the sound. This can take a while.");
-      try {
-        const r = await ask({ do: "makeSubtitles", video: v.id, anyway: hasSubs });
-        // beside the film's own, or in place of the ones made before
-        if (r.n >= (v.subs || []).length) {
-          v.subs = [...(v.subs || []), r.lang];
-          v.made = [...(v.made || []), r.n];
-          choices.splice(1 + r.n, 0, { label: madeName(r.lang), lang: r.lang, n: r.n });
-        }
-        subsBtn.hidden = false;
-        showSubs(1 + r.n, true);
-        toast("Subtitles are ready");
-      } catch (e) { fail(e); }
-    } });
     // what the file holds and this cannot read, said and never left out
     const unread = (v.unread || []).map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
     const lookRow = el("div", { className: "sizes bg", role: "group", ariaLabel: "Subtitle background" }, el("span", { text: "Background" }),
@@ -699,8 +680,7 @@ function play(t, v, resume, convert = false, burn = null) {
         for (const b of e.currentTarget.parentElement.querySelectorAll("button")) b.ariaPressed = String(b === e.currentTarget);
       } })));
     menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...(choices.length > 1 ? choices.map(item) : []), ...unread,
-      ...(choices.length > 1 || unread.length ? [] : [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: `No captions in this ${t.kind === "show" ? "episode" : "film"}` })]),
-      makeRow, ...(choices.length > 1 ? [sizeRow, lookRow] : []));
+      ...(choices.length > 1 ? [sizeRow, lookRow] : unread.length ? [] : [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: `No captions in this ${t.kind === "show" ? "episode" : "film"}` })]));
     controls.append(menu);
     subsBtn.ariaExpanded = "true";
     awake();

@@ -200,7 +200,6 @@ MAY = {
     "core/monty/src/memory.rs": {ASKED: "delete_all"},
     "core/movies/convert/src/bin/commonty-movies-convert.rs": {OWN: "main"},
     "core/movies/store/src/lib.rs": {
-        ASKED: "add_subtitle",
         "its days in Trash, on a library read just now": "purge",
         "marked long enough by the mark's clock and this device's, no date ahead of now, every record read": "free",
     },

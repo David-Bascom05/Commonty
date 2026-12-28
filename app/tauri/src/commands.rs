@@ -1091,12 +1091,6 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     let what = action["do"].as_str().unwrap_or_default().to_string();
     let answer = match action["do"].as_str() {
         // the opening bytes of what Play would start, off the window's call
-        // subtitles for a film: its sound from Movies, the words from Dictation, kept with it by
-        // Movies: the window puts the two together, as one app never uses another
-        Some("makeSubtitles") => device.movie_make_subtitles(&app, &action, &|pcm, still| {
-            let t = commonty_app_dictation::DictationExt::dictation_transcribe(&*device, pcm, still)?;
-            Ok((commonty_voice::recording::language_code(&t), t.vtt))
-        }),
         Some("warm") => { device.unlocked_here()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
         // posters and details from TMDB, behind the screen
         Some("lookup") => { device.unlocked_here()?; later(|d, a| d.movies_lookup(a), action); Ok(serde_json::json!({ "ok": true })) }

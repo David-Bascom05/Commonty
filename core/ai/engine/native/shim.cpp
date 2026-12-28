@@ -59,6 +59,9 @@ int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, 
         int want = (int) (seconds * 50.0) + 100;
         if (want < 500) want = 500;
         p.audio_ctx = want < ctx_max ? want : 0;
+        // unsure of a sentence, whisper.cpp says it again up to five times, a little wilder each time; the caller has a
+        // better second try, the whole window
+        p.temperature_inc = 0.0f;
     }
     // what a person can say in this time, in tokens, with room: a model that runs on is stopped there, not in
     // half a minute

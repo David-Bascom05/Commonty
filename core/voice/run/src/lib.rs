@@ -52,34 +52,67 @@ pub struct Engines {
     /// Starts loading in the background (the engine's process): what a recording's start does, so that the
     /// models are in by the time the person has finished speaking
     pub warm: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The small speech model hears here: it begins anew with each piece it is given (`live`)
+    pub small: bool,
 }
 
-/// Speech to text: Qwen3-ASR for the languages it has (all but what the person pinned that it lacks), and Whisper for those,
-/// loaded the first time one is wanted and only if it was downloaded.
+/// Speech to text: Qwen3-ASR, if it is here, for the languages it has (all but what the person pinned that it lacks), and Whisper
+/// for those, loaded the first time one is wanted and only if it was downloaded. Without Qwen3-ASR the small Whisper hears all.
 pub struct Ears {
-    qwen: Ggml,
+    first: Ggml,
+    small: bool,
+    // the language the small model heard in this recording: naming it takes as long as writing the words down, so it is done once
+    language: Mutex<Option<String>>,
     dir: std::path::PathBuf,
     whisper: Mutex<Option<Arc<Ggml>>>,
 }
 
+/// From this much sound on (two seconds) the language heard is taken for the recording's.
+const TELLS: usize = 2 * 16_000;
+
 impl Ears {
-    /// Loads Qwen3-ASR (and its audio part) from the store, each file checked first: with a graphics card when the build has
-    /// one and it works, on the processor if not.
+    /// Loads Qwen3-ASR (and its audio part) from the store, or the small Whisper if it is not here, each file checked first: with a
+    /// graphics card when the build has one and it works, on the processor if not.
     pub fn open(dir: &Path) -> Result<Ears, String> {
         let store = Store::new(dir).map_err(|e| e.to_string())?;
-        let (model, projector) = models::ears_ready(&store).ok_or("Dictation's speech model is not downloaded yet")?;
-        let qwen = Ggml::new();
-        qwen.load(&spec(&models::wanted(Role::Ears).file.sha256, 0), &model, Some(&projector)).map_err(|e| e.to_string())?;
-        Ok(Ears { qwen, dir: dir.to_path_buf(), whisper: Mutex::new(None) })
+        let first = Ggml::new();
+        let large = models::here(&store, Role::Ears).then(|| models::ears_ready(&store)).flatten();
+        if let Some((model, projector)) = &large {
+            first.load(&spec(&models::wanted(Role::Ears).file.sha256, 0), model, Some(projector)).map_err(|e| e.to_string())?;
+        } else {
+            let model = models::ready(&store, Role::Small).ok_or("Dictation's speech model is not downloaded yet")?;
+            first.load(&spec(&models::wanted(Role::Small).file.sha256, 0), &model, None).map_err(|e| e.to_string())?;
+        }
+        Ok(Ears { first, small: large.is_none(), language: Mutex::new(None), dir: dir.to_path_buf(), whisper: Mutex::new(None) })
+    }
+
+    // no one language set: the first stretch long enough to tell says it, and the rest of the recording is heard in it
+    fn small(&self, pcm: &[f32], languages: &[String], context: &[String], out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, BackendError> {
+        let known = self.language.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut job = Job::Transcribe { pcm: pcm.to_vec(), languages: known.map_or_else(|| languages.to_vec(), |l| vec![l]), context: context.to_vec() };
+        let done = self.first.run(&job, &mut |e| {
+            if let Event::Segment { lang: Some(l), text, .. } = &e {
+                if pcm.len() >= TELLS && !text.is_empty() {
+                    self.language.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| l.clone());
+                }
+            }
+            out(e)
+        });
+        if let Job::Transcribe { pcm, .. } = &mut job {
+            pcm.iter_mut().for_each(|s| *s = 0.0);
+        }
+        done
     }
 
     fn whisper(&self) -> Result<Arc<Ggml>, BackendError> {
         let mut w = self.whisper.lock().unwrap_or_else(|e| e.into_inner());
         if w.is_none() {
             let store = Store::new(&self.dir).map_err(|e| BackendError::Engine(e.to_string()))?;
-            let path = models::ready(&store, Role::Whisper).ok_or_else(|| BackendError::Engine("The language you chose needs Whisper: download it in Dictation's settings. It is not downloaded yet".into()))?;
+            // the large one if it was downloaded, or the small one, which has the same languages
+            let found = [Role::Whisper, Role::Small].into_iter().find_map(|r| models::ready(&store, r).map(|p| (r, p)));
+            let (role, path) = found.ok_or_else(|| BackendError::Engine("The language you chose needs Whisper: download it in Dictation's settings. It is not downloaded yet".into()))?;
             let g = Ggml::new();
-            g.load(&spec(&models::wanted(Role::Whisper).file.sha256, 0), &path, None)?;
+            g.load(&spec(&models::wanted(role).file.sha256, 0), &path, None)?;
             *w = Some(Arc::new(g));
         }
         Ok(w.as_ref().expect("just set").clone())
@@ -88,26 +121,28 @@ impl Ears {
 
 impl Backend for Ears {
     fn describe(&self) -> Described {
-        self.qwen.describe()
+        self.first.describe()
     }
     fn load(&self, _: &LoadSpec, _: &Path, _: Option<&Path>) -> Result<(), BackendError> {
         Ok(())
     }
     fn unload(&self) {
-        self.qwen.unload();
+        self.first.unload();
         *self.whisper.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, BackendError> {
         match job {
-            Job::Transcribe { languages, .. } if models::needs_whisper(languages) => self.whisper()?.run(job, out),
-            _ => self.qwen.run(job, out),
+            Job::Transcribe { languages, .. } if !self.small && models::needs_whisper(languages) => self.whisper()?.run(job, out),
+            Job::Transcribe { pcm, languages, context } if self.small && languages.len() != 1 => self.small(pcm, languages, context, out),
+            _ => self.first.run(job, out),
         }
     }
     fn hurry(&self) {
-        self.qwen.hurry();
+        self.first.hurry();
     }
     fn clear(&self, slot: u32) -> Result<(), BackendError> {
-        self.qwen.clear(slot)
+        *self.language.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.first.clear(slot)
     }
 }
 
@@ -207,7 +242,7 @@ impl Engines {
             None
         };
         let vad = models::ready(&store, Role::Voice).and_then(|p| Vad::open(&p, 2).ok()).map(Mutex::new);
-        Ok(Engines { ears: Arc::new(ears), brain: brain.map(|b| Arc::new(b) as Arc<dyn Backend>), vad, warm: None })
+        Ok(Engines { small: ears.small, ears: Arc::new(ears), brain: brain.map(|b| Arc::new(b) as Arc<dyn Backend>), vad, warm: None })
     }
 
     /// The same models in a process of their own (`worker`): `command` starts it (the app itself,
@@ -216,14 +251,14 @@ impl Engines {
     pub fn supervised(dir: &Path, load_brain: bool, command: Arc<dyn Fn() -> Command + Send + Sync>) -> Result<Engines, String> {
         commonty_ai_engine::cpu_supported()?;
         let store = Store::new(dir).map_err(|e| e.to_string())?;
-        if models::files(Role::Ears).iter().any(|w| store.path(&w.file).is_none()) {
+        if !models::can_hear(&store) {
             return Err("Dictation's speech model is not downloaded yet".into());
         }
         let brain_here = load_brain && store.path(&models::wanted(Role::Brain).file).is_some();
         let worker = Arc::new(worker::Worker::new(command, worker::Init { dir: dir.to_string_lossy().into_owned(), brain: brain_here }));
         let vad = models::ready(&store, Role::Voice).and_then(|p| Vad::open(&p, 2).ok()).map(Mutex::new);
         let warm = worker.clone();
-        Ok(Engines { ears: worker.clone(), brain: brain_here.then_some(worker as Arc<dyn Backend>), vad, warm: Some(Arc::new(move || warm.warm())) })
+        Ok(Engines { ears: worker.clone(), brain: brain_here.then_some(worker as Arc<dyn Backend>), vad, warm: Some(Arc::new(move || warm.warm())), small: !models::here(&store, Role::Ears) })
     }
 }
 
@@ -499,6 +534,11 @@ impl Recorder {
         }
     }
 
+    /// A speech model has come: the next recording opens the engine again, with the best one there is.
+    pub fn models_changed(&self) {
+        *self.engines.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     // the engine keeps nothing of a recording that is over
     fn forget(&self) {
         let engines = self.engines.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -537,7 +577,7 @@ impl Recorder {
         match kind {
             // the text at once; the clean-up model, if it has something to do, runs behind it (`Recorder::tidy`)
             Kind::Dictation => dictate::dictate_now(
-                &hearing.unwrap_or_default().finish(engines.ears.as_ref(), pcm),
+                &hearing.unwrap_or_default().finish(engines.ears.as_ref(), engines.small, pcm),
                 engines.brain.as_deref(),
                 pcm,
                 ctx.app,

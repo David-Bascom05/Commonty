@@ -48,10 +48,6 @@ pub struct Mine<'a>(pub &'a dyn Blobs);
 fn title_name(id: &str) -> String { format!("movies/t/{id}") }
 fn video_name(id: &str) -> String { format!("movies/v/{id}") }
 fn subtitle_name(video: &str, n: usize) -> String { format!("movies/s/{video}/{n}") }
-// how the last part of a made subtitle's name ends (app/core names.rs has its shape)
-const MADE: &str = "-made";
-/// Whether the subtitle of that name was made from the film's sound, and did not come with it
-pub fn made_subtitle(name: &str) -> bool { name.ends_with(MADE) }
 
 // a stored original by range, past its kept header
 struct StoredFile<'a> { b: &'a dyn Blobs, name: String, size: u64 }
@@ -571,38 +567,6 @@ impl Movies {
         if text.len() > commonty_movies_core::subtitles::MOST_FILE { return Err("a subtitle too large".into()); }
         let _ = self.disk.put(name, &text);
         Ok((lang.clone(), String::from_utf8_lossy(&text).into_owned()))
-    }
-
-    /// A subtitle made later (Dictation's automatic ones) kept with its video as one
-    /// of its sidecars: its own object, before the entry that names it. Never more than
-    /// 32 to a video, never one larger than a subtitle file may be, and a language already
-    /// made is replaced, so making them again does not pile them up. One that came with the
-    /// film, or that a person added, is never replaced: the made one goes beside it.
-    pub fn add_subtitle(&mut self, b: &dyn Blobs, video: &str, lang: &str, vtt: &str) -> Result<usize, String> {
-        Self::writable(b)?;
-        let lang_ok = !lang.is_empty() && lang.len() <= 16 && lang.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
-        if !lang_ok || vtt.len() > commonty_movies_core::subtitles::MOST_FILE { return Err("not a subtitle".into()); }
-        let mut v = self.local.lib.videos.get(video).cloned().ok_or("no such video")?;
-        let n = match v.subtitles.iter().position(|(l, name)| l == lang && made_subtitle(name)) {
-            Some(n) => n,
-            None if v.subtitles.len() < 32 => v.subtitles.len(),
-            None => return Err("this video has the most subtitles it can hold".into()),
-        };
-        // named by what is in it: devices keep the subtitles they read under their names, so a name never gets other words
-        let hash = blake3::keyed_hash(&self.fp_key, format!("movies subtitle {lang} {vtt}").as_bytes());
-        let name = format!("movies/s/{video}/{}{MADE}", hex_of(&hash.as_bytes()[..12]));
-        b.put(&name, vtt.as_bytes())?;
-        let entry = (lang.to_string(), name);
-        let before = if n < v.subtitles.len() { Some(std::mem::replace(&mut v.subtitles[n], entry.clone())) } else { v.subtitles.push(entry.clone()); None };
-        Self::put_json(b, &video_name(video), &v)?;
-        self.local.lib.videos.insert(video.to_string(), v);
-        // the one it takes the place of goes once nothing names it
-        if let Some((_, old)) = before.filter(|(_, old)| *old != entry.1) {
-            let _ = b.delete(&old);
-            self.disk.remove(&old);
-        }
-        self.save()?;
-        Ok(n)
     }
 
     /// What TMDB said of a title, kept in the library (by whoever looked it

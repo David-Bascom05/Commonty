@@ -10,7 +10,10 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// speech to text: Qwen3-ASR (30 languages, with its punctuation)
+    /// speech to text, the first model a computer takes: Whisper small, 0.2 GB, so that nobody waits for a gigabyte before the
+    /// first word. It hears until `Ears` is here
+    Small,
+    /// speech to text, better and sooner done: Qwen3-ASR (30 languages, with its punctuation), 1 GB, the person's choice
     Ears,
     /// the audio part of Qwen3-ASR (llama.cpp reads it beside the model): fetched and kept with `Ears`
     Projector,
@@ -36,6 +39,17 @@ fn file(quant: &str, url: &str, sha256: &str, size: u64) -> ModelFile {
 /// What a device downloads for Dictation, smallest useful set first.
 pub fn built_in() -> Vec<Wanted> {
     vec![
+        Wanted {
+            role: Role::Small,
+            name: "Whisper small",
+            licence: "MIT",
+            file: file(
+                "Q5_1",
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
+                "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+                190_085_487,
+            ),
+        },
         Wanted {
             role: Role::Ears,
             name: "Qwen3-ASR 0.6B",
@@ -98,9 +112,11 @@ pub fn wanted(role: Role) -> Wanted {
     built_in().into_iter().find(|w| w.role == role).expect("every role has a model")
 }
 
-/// The files a role needs, in the order they are fetched: the speech model is two (its audio part beside it).
+/// The files a role needs, in the order they are fetched: Qwen3-ASR is two (its audio part beside it), and the small model
+/// brings what finds the speech, for Whisper makes words up where nobody speaks.
 pub fn files(role: Role) -> Vec<Wanted> {
     match role {
+        Role::Small => vec![wanted(Role::Small), wanted(Role::Voice)],
         Role::Ears => vec![wanted(Role::Ears), wanted(Role::Projector)],
         other => vec![wanted(other)],
     }
@@ -110,6 +126,16 @@ pub fn files(role: Role) -> Vec<Wanted> {
 /// (Detection, or no pinning, is Qwen3-ASR's: it names the language itself.)
 pub fn needs_whisper(languages: &[String]) -> bool {
     languages.len() == 1 && !commonty_ai_runtime::asr_lang::supports(&languages[0])
+}
+
+/// Whether the files of `role` are all here (their sizes; `ready` hashes them).
+pub fn here(store: &Store, role: Role) -> bool {
+    files(role).iter().all(|w| store.path(&w.file).is_some())
+}
+
+/// Whether this device can hear: with the small speech model or the large one.
+pub fn can_hear(store: &Store) -> bool {
+    here(store, Role::Ears) || store.path(&wanted(Role::Small).file).is_some()
 }
 
 /// The speech model and its audio part, checked, if the store holds both.
@@ -156,14 +182,22 @@ mod tests {
             assert!(!w.licence.is_empty());
         }
         let roles: Vec<Role> = built_in().iter().map(|w| w.role).collect();
-        assert_eq!(roles, [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+        assert_eq!(roles, [Role::Small, Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+    }
+
+    #[test]
+    fn the_first_model_is_a_fifth_of_a_gigabyte_with_what_finds_the_speech() {
+        let f = files(Role::Small);
+        assert_eq!(f.iter().map(|w| w.role).collect::<Vec<_>>(), [Role::Small, Role::Voice]);
+        assert!(f.iter().map(|w| w.file.size).sum::<u64>() < 200_000_000);
     }
 
     #[test]
     fn a_missing_model_is_not_ready_and_a_wrong_download_is_refused() {
         let dir = tmp("a");
         let store = Store::new(&dir).unwrap();
-        assert_eq!(missing(&store), [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+        assert_eq!(missing(&store), [Role::Small, Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+        assert!(!can_hear(&store));
         assert!(ready(&store, Role::Voice).is_none());
         // a source that sends other bytes than the pinned file: refused, nothing kept
         let lie = FromFn(|_: &str| Ok(vec![7u8; 885_098]));

@@ -6,7 +6,7 @@ day; being built (Built and not yet, at the end). The engines were benchmarked o
 
 Speak instead of typing: a hotkey on a computer, a voice key on an Android
 phone, text in whatever app has the focus. The same recognition transcribes
-recordings in Files and makes subtitles for Movies. Everything is heard and
+recordings in Files. Everything is heard and
 written on the member's own devices.
 
 ## David's decisions (2026-12-20)
@@ -122,6 +122,10 @@ ours (Dependencies).
 Recommended (for David's approval, Dependencies 1): one runtime, ggml,
 through llama.cpp, with whisper.cpp built against the same ggml.
 
+- The first speech model: Whisper small (MIT, 0.19 GB, with Silero VAD),
+  so that nobody waits for a gigabyte before the first word. The larger
+  one, below, is the person's choice, with its size beside it; once it is
+  here it hears instead.
 - Speech: Qwen3-ASR-0.6B (Apache-2.0, 30 languages and 22 Chinese
   dialects, language detection, English and Chinese mixed in one
   sentence) on every device; Qwen3-ASR-1.7B where a GPU has room for it.
@@ -624,6 +628,8 @@ there only where Dictation is on and its speech model is on this computer.
 
 ## Subtitles for Movies
 
+Not in the app yet: they come on their own, for they write a new kind of name into the Movies library.
+
 - A video in Movies with no subtitle track and no sidecar (movies.md,
   Subtitles) gets, on request from the player's subtitle menu ("Make
   subtitles") or automatically when the
@@ -889,9 +895,9 @@ What a person does, on a Linux computer with an X11 session, from the app's firs
 field (checked here against the real models, on four CPU cores, no GPU):
 
 1. Commonty Settings, Apps: Dictation is on; its screen opens on Record.
-2. Record shows the speech model's card: Whisper large-v3-turbo, 574 MB, from
-   `huggingface.co/ggerganov/whisper.cpp` at a pinned commit, checked against its SHA-256 as it arrives (7 s here).
-   Two optional ones follow: voice detection (0.9 MB, `huggingface.co/ggml-org/whisper-vad`) and the clean-up model
+2. Record shows the first speech model's card: Whisper small with Silero voice detection, 191 MB, from
+   `huggingface.co/ggerganov/whisper.cpp` at a pinned commit, checked against its SHA-256 as it arrives.
+   Two optional ones follow: the better speech model (Qwen3-ASR 0.6B, 1.0 GB, `huggingface.co/ggml-org`) and the clean-up model
    (Qwen3.5 2B, 1.3 GB, `huggingface.co/unsloth/Qwen3.5-2B-GGUF`). Without the clean-up model the text is typed as heard.
 3. The person holds Ctrl+Alt+Space in any app (the default; Settings changes it), speaks, and lets go: the text is typed
    into that app. A press shorter than a third of a second starts it and the next press ends it. Eleven seconds of
@@ -1019,6 +1025,10 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
   | someone else talking, 10 dB under the speech | 0.7 s | 1.3 s | 0.8 s | 32 |
 
   Someone else talking is what does harm: some of their words get in.
+- **The small model** (Whisper small, the same 13 recordings and script with `COMMONTY_SPEED_MODEL=small`, one round, 4 virtual CPUs, no GPU):
+  1.7 s after 5 s of speech (longest 2.4), 1.7 s after 15 s (1.9), 1.7 s after 30 s (3.5), with 27 word errors in 431, against 14 for
+  Qwen3-ASR. It begins anew each time, so it is asked where the person stops, in pieces of 5 to 11 s (`Pauses::short`), and names the language once,
+  while they still speak: a dictation is in one language with it. Before that, the text came 2.8 to 25 s after the last word.
 - **The budget.** The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
   6 s for four threads on an idle machine; and on any, 20 s for one thread, stretched on a busy machine by timing a fixed piece of arithmetic beside
   it), so that this cannot come back unseen.
@@ -1120,7 +1130,7 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   `typing` (what may be typed, once for every platform).
 - The app (`app/dictation`, `app/web/screens/dictation`): Record, Meetings, Notes, the model download, its settings (its own page, from the person
   menu), the hotkey on X11 sessions, Transcribe in the Files viewer, automatic transcription
-  after an unlock, and Make subtitles in the Movies player. Its screens are
+  after an unlock. Its screens are
   walked in the real window (`app/tauri/src/walk_dictation.rs`, section
   `dictation`).
 - Wayland: the hotkey from the GlobalShortcuts portal and typing through the

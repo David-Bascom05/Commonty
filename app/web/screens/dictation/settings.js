@@ -1,6 +1,6 @@
 // Dictation's own settings page (docs/design/dictation.md, The app), opened from
 // the person menu, with a way back to Dictation: what is the account's (clean-up,
-// how long dictations are kept, subtitles for Movies, the apps' modes, the
+// how long dictations are kept, the apps' modes, the
 // vocabulary) and what is this device's (the shortcuts, the language, helping the
 // member's other devices). The account's choices are kept in its own storage, the
 // same on every device.
@@ -76,9 +76,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
       el("c-row", { icon: "mic", title: "Clean up Chinese too", meta: "Off: Chinese is typed as heard, with no wait. The clean-up model is not good at Chinese yet",
         end: toggle("Clean up Chinese too", !!a.clean_up_chinese, (on) => saveAccount({ clean_up_chinese: on })) }),
       el("c-row", { icon: "clock", title: "Keep what you dictate",
-        end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) }),
-      el("c-row", { icon: "film", title: "Subtitles for Movies", meta: "Made on your devices, only for videos without any",
-        end: toggle("Subtitles for Movies", a.subtitles_for_movies, (on) => saveAccount({ subtitles_for_movies: on })) })),
+        end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) })),
     block("This device", keyNote, el("div", { className: "card rows" },
       el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
         end: field("Shortcut", { value: d.hotkey, maxlength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) }),

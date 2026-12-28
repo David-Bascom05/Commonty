@@ -155,7 +155,7 @@ fn the_recording_is_kept_when_the_engine_cannot_answer_and_tried_again_on_reques
     let count = fresh("kept");
     // the first two processes hang (one request, two tries); the third answers
     let w = Arc::new(worker(&count, 2, "hang"));
-    let engines = Engines { ears: w.clone(), brain: None, vad: None, warm: None };
+    let engines = Engines { ears: w.clone(), brain: None, vad: None, warm: None, small: false };
     let r = Recorder::with_engines(Arc::new(Script(vec![0.5; 16_000])), engines);
     let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
     let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: Some("Firefox"), id: "r1", title: "t", now: 1, notes: &[] };
@@ -169,7 +169,7 @@ fn the_recording_is_kept_when_the_engine_cannot_answer_and_tried_again_on_reques
     assert!(!r.has_kept(), "and gone once it is recognised");
     // a recording kept is thrown away by a cancel and by the next one
     let w2 = Arc::new(worker(&fresh("kept2"), 99, "hang"));
-    let r2 = Recorder::with_engines(Arc::new(Script(vec![0.5; 8000])), Engines { ears: w2, brain: None, vad: None, warm: None });
+    let r2 = Recorder::with_engines(Arc::new(Script(vec![0.5; 8000])), Engines { ears: w2, brain: None, vad: None, warm: None, small: false });
     r2.start(Kind::Dictation, None).unwrap();
     assert!(r2.stop(Path::new("/nonexistent"), &ctx).is_err());
     assert!(r2.has_kept());
@@ -185,14 +185,14 @@ fn the_recording_is_kept_when_the_engine_cannot_answer_and_tried_again_on_reques
 fn the_recording_is_kept_too_when_the_engine_does_not_start_or_cannot_load_its_model() {
     let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
     let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r1", title: "t", now: 1, notes: &[] };
-    let given = |w: Worker| Engines { ears: Arc::new(w), brain: None, vad: None, warm: None };
+    let given = |w: Worker| Engines { ears: Arc::new(w), brain: None, vad: None, warm: None, small: false };
     let gone: Arc<dyn Fn() -> Command + Send + Sync> = Arc::new(|| Command::new("/nonexistent/engine"));
     // the engine itself, where its model is not
     let ends: Arc<dyn Fn() -> Command + Send + Sync> = Arc::new(|| Command::new(env!("CARGO_BIN_EXE_commonty-voice-worker")));
     let init = || Init { dir: "/nonexistent/models".into(), brain: false };
     for (what, engines) in [("no program", given(Worker::new(gone, init()))), ("no model", given(Worker::new(ends, init()))), ("the model says no", given(worker(&fresh("no"), 2, "fail")))] {
         for kind in [Kind::Dictation, Kind::Meeting] {
-            let engines = Engines { ears: engines.ears.clone(), brain: None, vad: None, warm: None };
+            let engines = Engines { ears: engines.ears.clone(), brain: None, vad: None, warm: None, small: false };
             let r = Recorder::with_engines(Arc::new(Script(vec![0.5; 16_000])), engines);
             r.start(kind, None).unwrap();
             assert!(r.stop(Path::new("/nonexistent"), &ctx).is_err(), "{what}");

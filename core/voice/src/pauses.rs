@@ -18,11 +18,19 @@ const SOON: usize = RATE as usize * 12;
 const PAUSE: usize = FRAME * 25;
 const LONGEST: usize = RATE as usize * 20;
 const LOOK: usize = RATE as usize * 5;
+/// The same for an engine that begins anew with each answer: the shorter a piece, the less there is to do again (`Pauses::short`).
+const SHORT_SOON: usize = RATE as usize * 5;
+const SHORT_PAUSE: usize = FRAME * 15;
+const SHORT_LONGEST: usize = RATE as usize * 11;
 
 /// Samples from `.0` to `.1` of the recording.
 pub type Piece = (usize, usize);
 
 pub struct Pauses {
+    /// from what length a piece ends at a pause, how long that pause is, and the longest a piece gets
+    soon: usize,
+    pause: usize,
+    longest: usize,
     /// how many frames were as loud as this, in decibels above the softest there is
     heard: [u32; 128],
     frames: usize,
@@ -40,7 +48,7 @@ pub struct Pauses {
 
 impl Default for Pauses {
     fn default() -> Self {
-        Pauses { heard: [0; 128], frames: 0, at: 0, start: 0, loud: None, rest: None, piece: Vec::new(), ended: Vec::new() }
+        Pauses { soon: SOON, pause: PAUSE, longest: LONGEST, heard: [0; 128], frames: 0, at: 0, start: 0, loud: None, rest: None, piece: Vec::new(), ended: Vec::new() }
     }
 }
 
@@ -57,6 +65,11 @@ impl Pauses {
             above += self.heard[d] as usize;
             above * 10 > self.frames
         }).unwrap_or(0)
+    }
+
+    /// From now on the pieces are short ones.
+    pub fn short(&mut self) {
+        (self.soon, self.pause, self.longest) = (SHORT_SOON, SHORT_PAUSE, SHORT_LONGEST);
     }
 
     /// Looks at what was said since the last time; `all` is the recording from its beginning.
@@ -83,9 +96,9 @@ impl Pauses {
                 self.rest = Some(self.at);
             }
             let long = self.at - self.start;
-            if long >= SOON && self.at - loud >= PAUSE {
+            if long >= self.soon && self.at - loud >= self.pause {
                 self.end(loud + AFTER);
-            } else if long >= LONGEST {
+            } else if long >= self.longest {
                 // the quietest 200 ms of the last seconds
                 let first = self.piece.len() - LOOK / FRAME;
                 let sum = |i: usize| self.piece[i..i + 10].iter().map(|l| *l as u32).sum::<u32>();

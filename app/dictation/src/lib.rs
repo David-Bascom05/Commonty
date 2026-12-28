@@ -154,6 +154,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn role_name(r: Role) -> &'static str {
     match r {
+        Role::Small => "small",
         Role::Ears => "ears",
         Role::Projector => "projector",
         Role::Whisper => "whisper",
@@ -163,7 +164,7 @@ fn role_name(r: Role) -> &'static str {
 }
 
 fn role_of(s: &str) -> Option<Role> {
-    [Role::Ears, Role::Whisper, Role::Brain, Role::Voice].into_iter().find(|r| role_name(*r) == s)
+    [Role::Small, Role::Ears, Role::Whisper, Role::Brain, Role::Voice].into_iter().find(|r| role_name(*r) == s)
 }
 
 fn new_id(device: &str) -> String {
@@ -263,7 +264,7 @@ fn sitting(device: &Device) -> Result<Sitting, String> {
 /// Nothing is recorded that nothing here could recognise: said before the person speaks, not after
 fn can_hear(device: &Device) -> Result<(), String> {
     let store = Store::new(&models_dir(device)).map_err(|e| e.to_string())?;
-    if models::files(Role::Ears).iter().all(|w| store.path(&w.file).is_some()) {
+    if models::can_hear(&store) {
         return Ok(());
     }
     Err("Dictation needs its speech model first: download it on the Record page".into())
@@ -301,8 +302,14 @@ fn model_state(device: &Device) -> Result<Value, String> {
     let own = Own::new(device);
     let id = device_id(device)?;
     let languages = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") }.current().1.languages;
-    let wants_whisper = models::needs_whisper(&languages);
-    let models: Vec<Value> = [Role::Ears, Role::Whisper, Role::Voice, Role::Brain].into_iter().filter(|r| *r != Role::Whisper || wants_whisper).map(|role| {
+    let large = models::here(&store, Role::Ears);
+    let shown = |r: &Role| match r {
+        // the first one, until the better one is here
+        Role::Small => !large,
+        Role::Whisper => large && models::needs_whisper(&languages),
+        _ => true,
+    };
+    let models: Vec<Value> = [Role::Small, Role::Ears, Role::Whisper, Role::Voice, Role::Brain].into_iter().filter(shown).map(|role| {
         // a role is one or more files (the speech model and its audio part): shown as one, sizes and bytes together
         let files = models::files(role);
         let first = &files[0];
@@ -313,9 +320,9 @@ fn model_state(device: &Device) -> Result<Value, String> {
         json!({
             "role": role_name(role), "name": first.name, "licence": first.licence, "size": size,
             "ready": ready,
-            // the speech model is the one thing dictation cannot do without (Whisper, where the language needs it); the others make it better
-            "required": role == Role::Ears || role == Role::Whisper,
-            "note": match role { Role::Whisper => "for the language you chose, which Qwen3-ASR does not have", Role::Ears => "speech, in 30 languages and 22 Chinese dialects", Role::Voice => "finds where the speech is", _ => "tidies what you said" },
+            // a speech model is the one thing dictation cannot do without: the small one is asked for, the others make it better
+            "required": role == Role::Small,
+            "note": match role { Role::Small => "speech, to begin with", Role::Whisper => "for the language you chose, which Qwen3-ASR does not have", Role::Ears => "better speech, in 30 languages and 22 Chinese dialects: fewer mistakes, and the text is there sooner", Role::Voice => "finds where the speech is", _ => "tidies what you said" },
             "from": first.file.url.split('/').nth(2).unwrap_or(""),
             "got": active,
             "kept": kept,
@@ -385,7 +392,13 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
                 notice(sitting.device(), format!("The model could not be downloaded: {e}. What came is kept: press Download to carry on from there."));
             }
         }
-        let _ = sitting.memory(|l: &mut Live| l.download = None);
+        // what hears from now on is the best that is here
+        let _ = sitting.memory(|l: &mut Live| {
+            l.download = None;
+            if let Some(r) = &l.recorder {
+                r.models_changed();
+            }
+        });
     });
     Ok(json!({ "started": true }))
 }

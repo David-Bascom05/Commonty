@@ -207,7 +207,7 @@ impl host::Platform for Nowhere {
 fn given_to_type(d: &Device, meanwhile: impl Fn() + Send + Sync + 'static) -> Result<String, String> {
     use commonty_voice::dictator::Host;
     let id = device_id(d).unwrap();
-    let engines = commonty_voice_run::Engines { ears: Arc::new(Hears(meanwhile)), brain: None, vad: None, warm: None };
+    let engines = commonty_voice_run::Engines { ears: Arc::new(Hears(meanwhile)), brain: None, vad: None, warm: None, small: false };
     let rec = Arc::new(Recorder::with_engines(Arc::new(Second), engines));
     sitting(d).unwrap().memory(|l: &mut Live| l.recorder = Some(rec.clone())).unwrap();
     let run = rec.start(Kind::Dictation, None).unwrap();
@@ -267,7 +267,7 @@ fn hearing(dir: &std::path::Path, seconds: usize, ears: Arc<dyn commonty_ai_runt
 
 fn hears(d: &Device, seconds: usize, ears: Arc<dyn commonty_ai_runtime::backend::Backend>) -> Arc<std::sync::atomic::AtomicBool> {
     let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let rec = Recorder::with_engines(Arc::new(Gives(seconds, open.clone())), commonty_voice_run::Engines { ears, brain: None, vad: None, warm: None });
+    let rec = Recorder::with_engines(Arc::new(Gives(seconds, open.clone())), commonty_voice_run::Engines { ears, brain: None, vad: None, warm: None, small: false });
     sitting(d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
     open
 }

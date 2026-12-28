@@ -2001,10 +2001,10 @@ fn desktop() -> Vec<Step> {
         // Dictation (dictation.md, The app): the model it needs, a recording from the
         // page and one the shortcut started, what was said found again, a text
         // opened and changed, and Dictation in Settings with its way back
-        s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=document.querySelectorAll('.dic-model').length === 1 && document.querySelector('.dic-model .dic-name').textContent.startsWith('Qwen3-ASR 0.6B · 1.0 GB') && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
+        s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=[...document.querySelectorAll('.dic-model .dic-name')].map((n) => n.textContent.split(' · ').slice(0, 2).join(' ')).join() === 'Whisper small 191 MB,Qwen3-ASR 0.6B 1.0 GB' && document.querySelector('.dic-model:last-child .dic-name').textContent.endsWith('optional') && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
         // no speech model here: said before anything is recorded
         s("DictationNoModel", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.body.textContent.includes('Dictation needs its speech model first') && document.querySelectorAll('.dic-row').length === 2"),
-        s("DictationModel", "__w.click('.dic-model c-button button', 'Download')", "=!document.querySelector('.dic-models').children.length"),
+        s("DictationModel", "__w.click('.dic-model c-button button', 'Download')", "=!document.querySelector('.dic-models .dic-hint') && document.querySelectorAll('.dic-model').length === 1 && document.querySelector('.dic-model .dic-name').textContent.startsWith('Qwen3-ASR 0.6B')"),
         s("DictationRecord", "document.querySelector('.dic-rec').click()", "=document.querySelector('.dic-rec.live').getAttribute('aria-label') === 'Stop' && document.querySelector('.dic-modes').hidden && document.querySelector('.dic-heard').textContent === 'good morning' && !document.querySelector('.dic-float').hidden"),
         s("DictationSaid", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.querySelectorAll('.dic-row').length === 3 && document.querySelector('.dic-say').textContent === 'Good morning.' && document.querySelector('.dic-float').hidden"),
         // by the shortcut, with the page open: what was said is on it without a click
@@ -2034,7 +2034,7 @@ fn desktop() -> Vec<Step> {
         s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
         s("MoviesSeek", "(() => { window.__movies.seek = -1; document.querySelector('.mv-player video').currentTime = 2; })()", "=(window.__note = `seek ${Math.round(window.__movies.seek)} ms`) && window.__movies.seek >= 0 && window.__movies.seek < 100"),
         // a video without subtitles says so in the Subtitles menu
-        s("MoviesNoCaptions", "document.querySelector('.mv-player [aria-label=Subtitles]').click()", "=(window.__note = document.querySelector('.mv-player .mv-menu')?.textContent) === 'No captions in this episodeMake subtitles'"),
+        s("MoviesNoCaptions", "document.querySelector('.mv-player [aria-label=Subtitles]').click()", "=(window.__note = document.querySelector('.mv-player .mv-menu')?.textContent) === 'No captions in this episode'"),
         s("MoviesClose", "document.querySelector('.mv-player .mv-p-top button').click()", "=!document.querySelector('.mv-player') && document.querySelector('.mv-title')"),
         // closed while a seek's bytes are still on their way: the window's
         // player is let go at once (2026-12-12: closed players kept their

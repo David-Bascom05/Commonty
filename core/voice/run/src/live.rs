@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 const LOOK_EVERY: Duration = Duration::from_millis(20);
 /// While the person goes on without a pause, the engine is asked again when this much more was said.
 const EVERY: usize = 16_000;
+/// How much the small model is given to tell the language by.
+const EARLY: usize = 16_000 * 2;
 /// From this length on it is worth looking for the end of a sentence in what is spoken now.
 const LONG: usize = 16_000 * 4;
 /// A computer that takes longer than this for one pass does not hear while it is spoken: the engine is kept for the end.
@@ -22,6 +24,8 @@ const LONG: usize = 16_000 * 4;
 const PASS_MOST: Duration = Duration::from_millis(1100);
 /// One that goes on from where it was does only what is new, and what it did is not done again: it may lag behind a little.
 const PASS_MOST_ON: Duration = Duration::from_millis(4000);
+/// The small model names the language once, and now and then hears a piece twice: what comes after is quick again.
+const PASS_MOST_SMALL: Duration = Duration::from_millis(8000);
 
 #[derive(Default)]
 struct State {
@@ -135,6 +139,9 @@ impl Hearing {
                     return;
                 }
                 let Some(engine) = engine else { continue };
+                if engine.small {
+                    s.pauses.short();
+                }
                 let (piece, pcm, paused) = {
                     let b = buf.lock().unwrap_or_else(|e| e.into_inner());
                     let all = b.samples();
@@ -142,7 +149,9 @@ impl Hearing {
                     let whole = s.pauses.ended().iter().copied().find(|p| s.of(*p).is_none());
                     let now = s.pauses.speaking(all.len()).filter(|p| {
                         let new = p.1 - if last.0 == p.0 { last.1.min(p.1) } else { p.0 };
-                        if s.pauses.paused() { *p != last } else { new >= EVERY }
+                        // the small model has all of a piece to do again each time: asked only where the person stops, and once early
+                        // on, for it to know the language by the time they do
+                        if engine.small && last == (0, 0) { new >= EARLY } else if s.pauses.paused() { *p != last } else { !engine.small && new >= EVERY }
                     });
                     // a long piece is asked for up to the last pause, where a sentence may have ended
                     let rested = s.pauses.rested().filter(|r| r.1 - r.0 > LONG && (r.0 != last.0 || r.1 > last.1));
@@ -154,7 +163,11 @@ impl Hearing {
                 last = piece;
                 let begun = Instant::now();
                 let got = ask(engine.ears.as_ref(), pcm, piece.0, &languages, &context);
-                let most = if engine.warm.is_some() && !models::needs_whisper(&languages) { PASS_MOST_ON } else { PASS_MOST };
+                let most = if engine.small {
+                    PASS_MOST_SMALL
+                } else if engine.warm.is_some() && !models::needs_whisper(&languages) {
+                    PASS_MOST_ON
+                } else { PASS_MOST };
                 // the first pass of an engine in its own process may have waited for it to load
                 let loading = engine.warm.is_some() && lock(&shared).heard.is_empty();
                 let mut s = lock(&shared);
@@ -191,7 +204,7 @@ impl Hearing {
 
     /// The recording has ended and `pcm` is all of it: an engine for its last pass, which is asked only for what was not
     /// heard yet.
-    pub fn finish<'a>(mut self, ears: &'a dyn Backend, pcm: &[f32]) -> Rest<'a> {
+    pub fn finish<'a>(mut self, ears: &'a dyn Backend, small: bool, pcm: &[f32]) -> Rest<'a> {
         let pieces = {
             let mut s = lock(&self.state);
             s.pauses.hear(pcm);
@@ -208,7 +221,7 @@ impl Hearing {
             let _ = t.join();
         }
         let heard = std::mem::take(&mut lock(&self.state).heard);
-        Rest { ears, pieces, heard, hint: self.hint }
+        Rest { ears, small, pieces, heard, hint: self.hint }
     }
 }
 
@@ -224,6 +237,7 @@ fn end(s: &mut State, ears: Option<&dyn Backend>, wanted: &[Piece]) {
 /// The engine for the end of a dictation: what was heard of it while it was spoken, and the engine itself for the rest.
 pub(crate) struct Rest<'a> {
     ears: &'a dyn Backend,
+    small: bool,
     pieces: Vec<Piece>,
     heard: Vec<(Piece, Vec<Event>)>,
     hint: (Vec<String>, Vec<String>),
@@ -241,8 +255,8 @@ impl Backend for Rest<'_> {
     }
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error> {
         let Job::Transcribe { pcm, languages, context } = job else { return self.ears.run(job, out) };
-        // Whisper is slow and takes thirty seconds at once whatever it is given: all of it, once
-        if models::needs_whisper(languages) {
+        // the large Whisper is slow and takes thirty seconds at once whatever it is given: all of it, once
+        if !self.small && models::needs_whisper(languages) {
             return self.ears.run(job, out);
         }
         // the person changed them meanwhile: what was heard without the change is heard again
