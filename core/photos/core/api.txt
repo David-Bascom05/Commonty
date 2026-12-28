@@ -279,3 +279,4 @@ crate::takeout: pub fn parse(json: &[u8]) -> Option<Sidecar>
 crate::whereabouts: impl Tiff
 crate::whereabouts: pub fn blank(b: &mut[u8])
 crate::whereabouts: pub fn index(b: &mut[u8])
+crate::whereabouts: pub fn says_where(b: &[u8]) -> bool
