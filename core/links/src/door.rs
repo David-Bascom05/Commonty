@@ -445,6 +445,9 @@ impl Door {
         if taken != members.taken && self.keep_taken(&taken).is_ok() {
             members.taken = taken;
         }
+        // not from one sent and not ordered: it may be an old one
+        let here: HashSet<String> = members.all.iter().filter(|(_, m)| m.current.is_some()).map(|(a, _)| hex::encode(a)).collect();
+        self.opens.back(&|account| here.contains(account));
         self.opens.keep(&|link| ids.contains_key(&id_of(link)));
         members.ids = ids;
         let named: HashSet<&str> = members
@@ -525,12 +528,15 @@ impl Door {
         if members.all.len() >= MOST_ACCOUNTS {
             let dir = &self.dir;
             members.all.retain(|account, m| {
-                if !m.holds {
+                let mut links = [&m.current, &m.next].into_iter().flatten().flat_map(|h| h.index.links.keys());
+                // before what names them goes: a door that stops in between knows
+                let stays = m.holds || self.opens.leave(account, &mut links).is_err();
+                if !stays {
                     for kind in ["next", "index"] {
                         let _ = std::fs::remove_file(dir.join(format!("{}.{kind}", hex::encode(account))));
                     }
                 }
-                m.holds
+                stays
             });
             dropped = true;
         }
