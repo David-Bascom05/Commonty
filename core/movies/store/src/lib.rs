@@ -606,6 +606,11 @@ impl Movies {
         Ok(id)
     }
 
+    /// Something of this device's own, kept sealed beside the library (the
+    /// files an import still has to add); `None` where nothing is kept.
+    pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String> { self.disk.kept(&format!("local/{name}")) }
+    pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.keep(&format!("local/{name}"), bytes) }
+
     /// What sending a file needs of the library: taken from it at once, so the
     /// library is free while the file is read and goes up.
     pub fn adder(&self) -> Adder {

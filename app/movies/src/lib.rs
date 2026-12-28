@@ -38,6 +38,10 @@ impl Service for Movies {
     fn held(&self, device: &Device) -> u64 {
         movies::recent_held(device)
     }
+    // behind the unlock, which waits for no upload
+    fn after_unlock(&self, device: &Device) {
+        device.behind("movies", |s| movies::MoviesExt::movies_resume(s.device()));
+    }
     fn boxes_changed(&self) {
         movies_convert::boxes_changed();
     }

@@ -64,6 +64,7 @@ crate: impl Movies :: pub fn keep_art(&self, name: &str, bytes: Vec<u8>) -> Arc<
 crate: impl Movies :: pub fn keep_head(&self, r: &Opening, bytes: Vec<u8>) -> Arc<Vec<u8>>
 crate: impl Movies :: pub fn library(&self) -> &Library
 crate: impl Movies :: pub fn list(&mut self, mine: &Mine, title: &str, on: bool, now: i64) -> Result<(), String>
+crate: impl Movies :: pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate: impl Movies :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str) -> Result<Movies, String>
 crate: impl Movies :: pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str, recent: u64) -> Result<Movies, String>
 crate: impl Movies :: pub fn place_here(&mut self, video: &str, p: Place, store: bool) -> Result<String, String>
@@ -72,6 +73,7 @@ crate: impl Movies :: pub fn prefs_here(&mut self, p: Prefs) -> Result<(), Strin
 crate: impl Movies :: pub fn probe_unread(&self, b: &dyn Blobs, most: usize) -> Vec<(String, commonty_movies_core::probe::Probe)>
 crate: impl Movies :: pub fn purge(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String>
 crate: impl Movies :: pub fn put_art(&self, b: &dyn Blobs, what: &str, jpeg: &[u8]) -> Result<String, String>
+crate: impl Movies :: pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate: impl Movies :: pub fn rate(&mut self, mine: &Mine, title: &str, stars: Option<u8>, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn recent_bytes(&self) -> u64
 crate: impl Movies :: pub fn record_of(&self, title: &str) -> Result<(progress::Personal, Record), String>
