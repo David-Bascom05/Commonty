@@ -201,6 +201,7 @@ MAY = {
         OWN: "drop_cache",
         "marked long enough by both clocks, no date ahead of now, storage read again first": "free_due",
     },
+    "core/nas/src/serve.rs": {OWN: "save", SPENT: "allow"},
     "core/network/src/boxside.rs": {OWN: "attach_socket"},
     "core/pages/engine/src/lib.rs": {ASKED: "delete_block delete_page delete_row give_back put_back_row remove_schema"},
     "core/passwords/src/api.rs": {

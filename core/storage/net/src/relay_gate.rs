@@ -31,6 +31,10 @@
 // guest taken off is refused and swept out at the next pass. A pass lives a
 // day at most (MOST_PASS): the inviter's device signs it again while the
 // guest still reaches the thing.
+// A NAS (docs/design/nas.md, The NAS's key) shows its owner's chain and a word
+// on its key by one of the owner's devices (commonty_nas::pass): served while
+// the owner is a member, that device is in the newest chain held, and the word
+// has not run out.
 // The relay cannot hold a guest to its host box (iroh's relay forwards to
 // any key, with no hook per packet): the host box's own check of the guest
 // key, end to end, is what keeps a guest to what it was invited to.
@@ -54,6 +58,8 @@ enum Who {
     // a guest: its inviter's account, the device that signed, the invite's
     // link key and thing, and until when
     Guest { inviter: Key, device: Key, link: Key, thing: Arc<str>, until: u64 },
+    // a NAS: its owner's account, the device that signed for it, until when
+    Nas { owner: Key, device: Key, until: u64 },
 }
 
 // the longest a pass may run: a day, signed again while the grant holds
@@ -261,6 +267,11 @@ impl RelayGate {
                 !s.unreadable.contains(o)
                     && s.chains.get(o).is_some_and(|a| names(a, key) && self.member_now(a))
             }
+            Who::Nas { owner, device, until } => {
+                !s.unreadable.contains(owner)
+                    && now() < *until
+                    && s.chains.get(owner).is_some_and(|a| names(a, &NodeKey(*device)) && self.member_now(a))
+            }
             // the signing device in the inviter's newest chain, the pass
             // not run out, its invite on this key alone, its thing granted
             Who::Guest { inviter, device, link, thing, until } => {
@@ -433,6 +444,34 @@ impl RelayGate {
         ok
     }
 
+    // a NAS let in (and counted live) by its pass, under the newest chain
+    // known for its owner
+    pub fn admit_nas(&self, key: &NodeKey, token: &str) -> bool {
+        let Some(pass) = commonty_nas::pass::Pass::parse(token) else {
+            return false;
+        };
+        let (Some(shown), Some(device)) = (pass.checked(&key.0), pass.word.by()) else {
+            return false;
+        };
+        if !self.member(&shown) {
+            return false;
+        }
+        let owner = shown.owner;
+        if self.take_in(&owner, Some(shown)) {
+            self.sweep();
+        }
+        let who = Who::Nas { owner, device, until: pass.word.until };
+        let mut s = self.state();
+        let ok = self.allowed(&s, key, &who);
+        if ok {
+            // the word shown last is what holds it: one that ran out was
+            // replaced by the next
+            let l = s.live.entry(*key).or_insert((who.clone(), 0));
+            *l = (who, l.1 + 1);
+        }
+        ok
+    }
+
     // The users log and every live account's chains read again, then a
     // sweep: after each refresh of the boxes list, and every few minutes
     pub fn recheck(&self) -> usize {
@@ -446,6 +485,7 @@ impl RelayGate {
             .filter_map(|(w, _)| match w {
                 Who::Device(o) => Some(*o),
                 Who::Guest { inviter, .. } => Some(*inviter),
+                Who::Nas { owner, .. } => Some(*owner),
                 Who::Box => None,
             })
             .collect();
@@ -476,6 +516,8 @@ impl Admit for RelayGate {
             tokio::task::block_in_place(|| {
                 if token.starts_with(GUEST_PREFIX) {
                     self.admit_guest(key, &token)
+                } else if token.starts_with(commonty_nas::pass::PREFIX) {
+                    self.admit_nas(key, &token)
                 } else {
                     self.admit_device(key, &token)
                 }

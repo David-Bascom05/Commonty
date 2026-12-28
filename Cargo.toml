@@ -39,6 +39,7 @@ members = [
 
     "core/monty/w8",
 
+    "core/nas",
     "core/network",
     "core/network/testing",
     "core/monty/w9",

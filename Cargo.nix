@@ -873,6 +873,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-nas" = rec {
+      packageId = "commonty-nas";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-nas";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-network" = rec {
       packageId = "commonty-network";
       build = internal.buildRustCrateWithFeatures {
@@ -10639,6 +10649,88 @@ rec {
         ];
 
       };
+      "commonty-nas" = rec {
+        crateName = "commonty-nas";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-nas";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/nas; };
+        libName = "commonty_nas";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            target = { target, features }: (target."unix" or false);
+            features = [ "fs" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "io-util" "net" "sync" "time" "signal" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "macros" "io-util" "net" "sync" "time" ];
+          }
+        ];
+
+      };
       "commonty-network" = rec {
         crateName = "commonty-network";
         version = "0.1.0";
@@ -11815,6 +11907,10 @@ rec {
           {
             name = "commonty-feed";
             packageId = "commonty-feed";
+          }
+          {
+            name = "commonty-nas";
+            packageId = "commonty-nas";
           }
           {
             name = "commonty-network";

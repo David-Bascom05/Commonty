@@ -12,7 +12,8 @@ the second for a NAS it knows by its hardware address.
 **Add a NAS**: found by the scan ([compute.md](compute.md), Devices at home) or
 added by hand; then **Install the app** or **Through my box**. After that, both
 look the same: the NAS, its folders (each to read, or to change too), the room
-it gives, and its state. Its folders open with Files' own list and viewer.
+it gives, and its state. Its folders are listed and a file is saved to the
+device; Files' own viewer comes after.
 
 ## What both share
 
@@ -47,16 +48,20 @@ it gives, and its state. Its folders open with Files' own list and viewer.
 
 ## A. The app on the NAS
 
-- **What runs**: `commonty-storage-box` in one container, for x86_64 and 64-bit
-  ARM, with only storage, the network and the folders turned on. No computers,
-  sites, games, builds, front door or relay. It holds no key that opens
-  anything of a member.
+- **What runs**: `commonty-nas` (`core/nas`), one program linked with all it
+  needs and nothing else in the image, for x86_64 and 64-bit ARM. It opens
+  folders; storing for the network comes after, from the storage box's own
+  code. No computers, sites, games, builds, front door or relay. It holds no
+  key that opens anything of a member.
 - **How it is confined**: not privileged, no host network, no port opened, no
-  Docker socket, a read-only image, no capabilities, a user of its own. It is
-  given one folder for its pieces and the chosen folders, read-only unless
-  changing was allowed: the NAS holds that, not only our program. It dials out.
+  Docker socket, a read-only image, no capabilities, 512 MB of memory, and the
+  user of the NAS the person names, never root. It is given a volume for its
+  state and the chosen folders, read-only: the NAS holds that, not only our
+  program. It dials out.
 - **Joining**, the key and what no TPM means: The NAS's key, below.
-- **Updates.** The image is a small launcher. It fetches a version from our
+- **Updates.** For now a new image, loaded by hand; what it keeps stays in the
+  volume. Before a NAS stores for the network the image becomes a small
+  launcher. It fetches a version from our
   release address, checks the release key's signature and that it is not older
   than the newest it ran, and starts it. One that does not answer within five
   minutes is left for the version before. The launcher itself changes only
@@ -77,7 +82,7 @@ a short text for each NAS on how. It is in no registry; that comes later.
 ## The NAS's key
 
 A NAS has one key of its own (Ed25519), made inside the container at its first
-start and kept in a file in its folder. There is no TPM to keep it in. It is
+start and kept in a file in its volume (`/data/nas.json`). There is no TPM to keep it in. It is
 none of the account's keys, is not made from one, and is never in the
 account's chain of devices.
 
@@ -145,17 +150,17 @@ backup: it knows only the older chain until one of the owner's devices calls.
 ## B. Through a box
 
 - **Files.** The NAS is found by step 3's scan and held by its hardware address,
-  as there. A program of its own on the box (`commonty-nas`) mounts the shares
+  as there. A program of its own on the box (`commonty-share`) mounts the shares
   and answers `commonty/nas/1`.
 - **SMB 3.1.1 only**, signed and encrypted, by Linux's own client; no new
   library. Not NFS: most NASes let anyone in by address alone.
 - **The login** is one made for Commonty on the NAS, with rights to the chosen
   folders and nothing else; the app says how, per software. The device seals it
-  to that box; the box keeps it under its TPM and gives it to `commonty-nas`
+  to that box; the box keeps it under its TPM and gives it to `commonty-share`
   alone. The person's own login is refused where it can be told (an
   administrator, or one that sees other shares), and never asked for.
 - **One folder as a disk.** The storage service reaches it only by asking
-  `commonty-nas`, each ask with a deadline, never by the mount itself. A mount
+  `commonty-share`, each ask with a deadline, never by the mount itself. A mount
   that hangs hangs that program, which is stopped and started; the box and its
   own disks go on. It counts as a place of that box: no second piece of a
   stripe that the box holds.
@@ -170,18 +175,30 @@ backup: it knows only the older chain until one of the owner's devices calls.
 
 ## Threats and their tests
 
+Built, for opening folders:
+
+| Threat | Test |
+|---|---|
+| a stranger, a removed device or another member asks | `core/nas/tests/nas.rs` |
+| a link, or a name with `..`, leads out of a folder | `core/nas/tests/nas.rs` |
+| the joining text is used twice, late, or by another account | `core/nas/tests/nas.rs` |
+| a relay carries a NAS whose device was removed, or a stranger with its pass | `core/storage/net/tests/nas.rs` |
+| the text given to the NAS lets it do more, by a name or a path | `core/nas/src/compose.rs` |
+| the image does not run as confined, or forgets its key when the NAS is off | `core/storage/net/tests/nas_image.rs`, in real Docker (`nas-image`) |
+
+To come, each with what it belongs to:
+
 | Threat | Test |
 |---|---|
 | all NASes gone at once | placement in the simulator: every stripe still whole |
 | a NAS counts as the only copy, or a retained one | placement and protection tests |
 | it hangs, fills, or dies in a write | A: the container stopped and its volume filled; B: a Samba server frozen mid-write, while the box's own disks answer in time |
 | set back by a snapshot; a taken-away folder opened | the volume restored to an earlier state |
-| a link out of a folder; another member asks | the protocol's own tests |
 | an unsigned, older or broken version | the launcher against a stand-in release address |
 | the login opens more than its folder | B, against Samba |
 | a claim of room it does not have | spot checks against a NAS that lies |
 
-Tests run on Docker with a plain Linux, TrueNAS and OpenMediaVault in a VM
+Tests run on Docker with a plain Linux; later also TrueNAS and OpenMediaVault in a VM
 where their licence allows. Synology, QNAP and Unraid are not tried on the real
 thing, and the page that offers them says so until someone has.
 
@@ -201,7 +218,7 @@ That is opening folders. Storing for the network after it:
 5. Box release: placement's rule for a NAS, its spot checks and room.
 6. App release: the room it gives.
 
-B then a box release (`commonty-nas`) and an app release.
+B then a box release (`commonty-share`) and an app release.
 
 ## Decided (David, 2026-12-26)
 

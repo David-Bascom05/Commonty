@@ -41,6 +41,7 @@ LAYERS = {
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
     "core/network": CORE,
+    "core/nas": CORE,
     "core/control": CORE,
     "core/compute": CORE,
     "core/updates": CORE,
