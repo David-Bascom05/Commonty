@@ -341,6 +341,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing 
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub namespace: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub size: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub time: u64
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub unsent: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Usage
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Usage :: pub limit: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Usage :: pub used: u64

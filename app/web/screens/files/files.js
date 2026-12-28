@@ -82,7 +82,7 @@ export const files = {
     // made, renamed and moved only where the device stores it
     const arranges = () => mine && Boolean(store.list()?.arranges);
     // two in Trash may have one name
-    const idOf = (t) => (view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
+    const idOf = (t) => (view === "trash" ? t.version : t.twin ? `${t.name}//` : t.namespace ? `${t.namespace}/${t.name}` : t.name); // two shared items may hold one name
     const picked = new Set(p.sel ? [p.sel] : []);
     let from = p.sel ?? null; // where a shift-click reaches from
     let naming = null; // { name, fresh }: a name typed in its row
@@ -267,20 +267,20 @@ export const files = {
       return el("div", attrs(t, "fs-row"),
         el("span", { className: "face" }, face(t, false)),
         nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: base(t.name), title: base(t.name) }), where, t.app && !folder ? el("span", { className: "of", text: appName(t.app) }) : null, markOf(t)),
-        t.up ? said(t.up) : el("span", { className: "when", text: t.time ? when(t.time, false) : "" }),
+        t.up ? said(t.up) : el("span", { className: "when", text: t.unsent ? "Not sent yet" : t.time ? when(t.time, false) : "" }),
         el("span", { className: "sz", text: t.folder ? "" : size(t.size) }), end);
     };
     const card = (t) => el("div", attrs(t, `fs-card${t.folder ? " dir" : ""}`),
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
         nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), markOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
-      t.up ? said(t.up) : null);
+      t.up ? said(t.up) : t.unsent ? el("span", { className: "when", text: "Not sent yet" }) : null);
 
     // a row is made once and kept while what it says is the same: a list read
     // again, or an upload's next step, makes only what is new
     const made = new Map(); // by id: { says, e }
     let now = new Map(); // by id: what is there
-    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], naming?.id === idOf(t), ...[keptBy(t)].map((k) => k && here.whole(k))]);
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.unsent, t.up && [t.up.id, t.up.state, t.up.why], naming?.id === idOf(t), ...[keptBy(t)].map((k) => k && here.whole(k))]);
     const kept = (make) => (old) => {
       const t = now.get(idOf(old)) ?? old, says = saysOf(t);
       let m = made.get(idOf(t));

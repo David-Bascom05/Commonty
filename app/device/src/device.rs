@@ -1052,6 +1052,7 @@ impl Device {
         }
         if crate::shared::ORGANISATIONS {
             if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+            self.space_sent();
         }
         // the services' own passes (hooks.rs): Photos' weekly freeing, its
         // watched folders, and the dates and pictures an earlier version left out
@@ -1525,6 +1526,7 @@ impl Device {
         #[cfg(target_os = "android")]
         crate::notify::forget();
         crate::hooks::revoked(self);
+        self.space_lists_forget();
         self.here_forget();
     }
 
@@ -1678,6 +1680,7 @@ impl Device {
         self.contest_after_sync();
         if crate::shared::ORGANISATIONS {
             if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+            self.space_sent();
         }
         true
     }
@@ -2324,7 +2327,7 @@ impl Device {
 
     pub fn things(&self) -> Result<Vec<Thing>, String> {
         if let Some(record) = self.settings().space {
-            return self.shared_things(&record);
+            return self.space_things(&record);
         }
         self.personal_things()
     }
@@ -2332,7 +2335,7 @@ impl Device {
     pub fn personal_things(&self) -> Result<Vec<Thing>, String> {
         Ok(persons_files(&*self.read_copy()?)
             .into_iter()
-            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time })
+            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time, unsent: false })
             .collect())
     }
 
@@ -2375,7 +2378,7 @@ impl Device {
 
     pub fn view(&self, name: &str) -> Result<View, String> {
         if self.settings().space.is_some() {
-            return self.shared_view(name, None);
+            return self.space_view(name, None);
         }
         let c = self.read_copy()?;
         let at = persons_file(&c, name)?;

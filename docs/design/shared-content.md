@@ -247,6 +247,33 @@ identity. The device must join or restart MLS through current membership
 checks before writing; a restarted group uses a new generation at the log's
 end. The existing root-only recovery waiting/contestation rules still apply.
 
+## With no connection
+
+Files shows a space at once from what this device has
+(`app/device/src/shared/waiting.rs`): its list as last read here, and over it
+what was saved here and is not sent yet, marked "Not sent yet". Such a file
+opens from its sealed queue. The list is read again behind the window, and the
+screen is told only of a change. A folder whose boxes do not answer keeps the
+files it was last known to have; the users service decides which folders there
+are. The list of the person's spaces is kept the same way, and used only while
+the users service cannot be reached, so a space opens after a restart too.
+
+What waits is known by its item's id. A file queued with a name alone stands
+beside one of the same name, never in its place. When it is sent it becomes a
+file of its own if it is another's (`apply_file_edit`).
+
+Not yet: opening a sent file with no connection, and renaming, moving and
+deleting in a space, with or without one. Nothing is deleted there until
+spaces have a Trash.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Someone with the disk reads a space's file names | the list is sealed to the device key, as the queue is | `a_save_with_no_connection_shows_at_once_and_after_a_restart` |
+| It is shown while locked | read only in an unlocked sitting | the same |
+| A file that waits hides another member's of the same name | matched by the item's id | `what_waits_is_over_its_own_item_only` |
+| A member who was taken out still sees the list | the users service's own word takes it from the disk; no answer does not | `the_list_of_a_space_goes_with_the_membership` |
+| A device taken out of the account keeps the lists | they go where it learns it left | `no_list_stays_once_the_device_left_the_account` |
+
 ## Completion checks
 
 Organisations are on (2026-12-07). Each check and where it is exercised

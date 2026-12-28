@@ -11,6 +11,8 @@ use commonty_storage_net::{remote::{parse_spec, RemoteStore}, shared::SharedStor
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+mod waiting;
+
 // Session metadata is durable when it changes, not on every read/open.
 fn atomic_write(root:&std::path::Path,name:&str,bytes:&[u8],faults:Option<&commonty_storage::boxes::Faults>)->std::io::Result<()> {
     if faults.is_none() && std::fs::metadata(root.join(name)).is_ok_and(|meta|meta.len()==bytes.len() as u64)
@@ -302,7 +304,7 @@ impl Device {
         for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Files)? {
             let id = namespace.thing.clone();
             files.extend(self.with_shared(namespace, false, |content| Ok(content.entries().into_iter().map(|entry| {
-                commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time }
+                commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time, unsent: false }
             }).collect::<Vec<_>>()))?);
         }
         Ok(files)

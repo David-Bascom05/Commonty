@@ -33,7 +33,7 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     match space {
         None => device.things(),
         Some(space) if space.is_empty() => device.personal_things(),
-        Some(space) => device.shared_things(&space),
+        Some(space) => device.space_things(&space),
     }
 })}
 
@@ -60,7 +60,7 @@ pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Res
 pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
     if commonty_app_pages::attach::is_page_file(&name) { return Ok(commonty_app_core::commands::view(&name, &device.page_file(&name)?)); }
-    if device.settings().space.is_some() { return device.shared_view(&name, namespace.as_deref()); }
+    if device.settings().space.is_some() { return device.space_view(&name, namespace.as_deref()); }
     if namespace.is_some() { return Err("choose the shared space before opening its file".into()); }
     device.view(&name)
 })}

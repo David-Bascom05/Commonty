@@ -60,6 +60,11 @@ MAY = {
         "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
+    "app/device/src/shared/waiting.rs": {
+        # what is shown of a space's list, sealed; the files are on the boxes
+        "the users service, asked now, says the account is in no such space": "space_read_behind",
+        "the account removed this device: made again from the boxes": "space_lists_forget",
+    },
     "app/device/src/signin.rs": {CARRIES: "delete"},
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
