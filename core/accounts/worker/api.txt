@@ -524,6 +524,7 @@ crate::mailside: pub const NAMES_CONTEXT: &str
 crate::mailside: pub const NOTICE_CONTEXT: &str
 crate::mailside: pub const REPUBLISH_SECS: u64
 crate::mailside: pub const RETRY_SECS: u64
+crate::mailside: pub const TABLE_RETRY_SECS: u64
 crate::mailside: pub fn mail_key_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, gen: u64, key: &Key) -> Vec<u8>
 crate::mailside: pub struct MailSide
 crate::mailside: pub struct MailSide :: pub link_origin: String
