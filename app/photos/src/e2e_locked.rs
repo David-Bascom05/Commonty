@@ -45,7 +45,7 @@ impl Phone {
     fn locked(&self, steps: usize) {
         let left = Cell::new(steps);
         let folder = self.t._w.tmp.path().join("box");
-        let reach = |to: &To| -> Vec<(u64, Box<dyn DropBox>)> { to.boxes.iter().map(|(p, _)| (*p, Box::new(AtDisk(DirStore::open(&folder).unwrap())) as Box<dyn DropBox>)).collect() };
+        let reach = |to: &To| -> Vec<(u64, Box<dyn DropBox>)> { assert!(to.shows.starts_with("adder."), "nothing to show a relay"); to.boxes.iter().map(|(p, _)| (*p, Box::new(AtDisk(DirStore::open(&folder).unwrap())) as Box<dyn DropBox>)).collect() };
         let going = || { let n = left.get(); left.set(n.saturating_sub(1)); n > 0 };
         run(&self.d().dir, &Key, &self.gallery, &reach, self.now.get(), &going).unwrap();
     }

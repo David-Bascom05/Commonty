@@ -1000,8 +1000,11 @@ directly or over the transport (`core/storage/net/src/drops.rs`), never through
 the Cloudflare relay.
 Photos puts the two together in `app/photos/src/photos_locked.rs`. What a
 locked phone needs lies in `photos/locked/` under a key of the phone's own: the
-add key, its grant, the boxes' addresses, the backup's settings, what was sent,
-and a record of each file on its way. An unlock makes a new grant once the last
+add key, its grant, the boxes' addresses, our relays and the account's chain
+to show them, the backup's settings, what was sent, and a record of each file on
+its way. A run opens a transport of its own with the add key
+(`app/device/src/adding.rs`), makes connections with those boxes alone, and
+closes it at its end. An unlock makes a new grant once the last
 is a day old, and looks at each file sent while locked: filed in, it counts as
 backed up, also if its photo was deleted since; half sent, or at no box whole
 for a week, it is given up on the list first and then sent by the unlocked

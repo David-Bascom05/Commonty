@@ -11,6 +11,7 @@ use crate::photos_backup::ONE;
 use crate::photos_phone::{camera, change, read, waits, Listed, Phone, Settings, SENT, SETTINGS};
 #[allow(unused_imports)]
 use crate::prelude::*;
+use commonty_app_device::adding::{Relays, Way};
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_shared_take::watched::{Watched, SETTLED};
@@ -19,8 +20,10 @@ use commonty_storage::dropped::About;
 use commonty_storage::keys::{Key, KeySigner};
 use commonty_storage::kept;
 use commonty_storage::sending::{DropBox, Sent, Upload};
+use commonty_storage_net::relay_gate::adder_token;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -31,11 +34,13 @@ pub trait Keys {
 }
 
 /// The boxes to send to: whose space, with which add key, and each box's
-/// place and address
+/// place and address; and our relays, with what lets the add key in there
 pub struct To<'a> {
     pub owner: Key,
     pub adder: &'a SigningKey,
     pub boxes: &'a [(u64, String)],
+    pub relays: &'a Relays,
+    pub shows: &'a str,
 }
 pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a;
 
@@ -70,6 +75,9 @@ struct May {
     made: u64,
     inbox: Key,
     boxes: Vec<(u64, String)>,
+    // ways to a box from away: our relays, and what they are shown
+    relays: Relays,
+    shows: String,
 }
 
 // a file sent, or on its way
@@ -117,6 +125,16 @@ impl Place<'_> {
 }
 fn place<'a>(dir: &Path, keys: &'a dyn Keys) -> Place<'a> { Place { dir: dir.join("photos").join("locked"), keys } }
 
+/// A run over the network, on a transport of its own that is closed at its end
+pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, now: u64, going: &dyn Fn() -> bool) -> Result<(), String> {
+    let way = OnceCell::new();
+    let reach = |to: &To| match Way::open(to.adder, to.boxes, to.relays, to.shows) {
+        Ok(w) => way.get_or_init(|| w).boxes(&to.owner, to.boxes),
+        Err(e) => { eprintln!("photos: no way to the boxes: {e}"); vec![] }
+    };
+    run(dir, keys, phone, &reach, now, going)
+}
+
 /// One run of a locked phone, as far as `going` lets it: first what was begun,
 /// then what is new in the chosen folders. `dir` is the app's own folder.
 pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<(), String> {
@@ -128,7 +146,7 @@ pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u
     let ready = |set: &Settings| going() && phone.now().is_ok_and(|n| n.allowed != "none" && waits(set, &n).is_none());
     if !k.set.on || !ready(&k.set) { return Ok(()); }
     let adder = SigningKey::from_bytes(&k.adder);
-    let boxes = reach(&To { owner: may.owner, adder: &adder, boxes: &may.boxes });
+    let boxes = reach(&To { owner: may.owner, adder: &adder, boxes: &may.boxes, relays: &may.relays, shows: &may.shows });
     if boxes.is_empty() { return Ok(()); }
     let boxes: Vec<(u64, &dyn DropBox)> = boxes.iter().map(|(p, b)| (*p, b.as_ref())).collect();
     let listed = phone.list()?;
@@ -317,9 +335,17 @@ fn tidy(at: &Place, k: &Kept) {
 }
 
 fn grant(d: &Device, at: &Place, k: &mut Kept, adder: &Key, now: u64) -> Result<(), String> {
-    let (granting, gen, boxes) = d.with_client(|c| {
+    // where the relays are may be learned later than the grant was made
+    let relays = d.net.relays();
+    if relays != Relays::default() {
+        if let Some(m) = k.may.as_mut().filter(|m| m.relays != relays) {
+            m.relays = relays.clone();
+            at.keep(k)?;
+        }
+    }
+    let (granting, gen, boxes, chain) = d.with_client(|c| {
         let boxes: BTreeMap<u64, String> = c.cat.boxes.iter().map(|b| (b.place, b.path.clone())).collect();
-        Ok((c.granting(), c.ring().current().0, boxes))
+        Ok((c.granting(), c.ring().current().0, boxes, c.account().encode()))
     })?;
     // a box taken off the account, or reached another way since
     let same = |m: &May| m.boxes.iter().all(|(p, at)| boxes.get(p) == Some(at));
@@ -331,6 +357,6 @@ fn grant(d: &Device, at: &Place, k: &mut Kept, adder: &Key, now: u64) -> Result<
     let took = granting.put(&g);
     let to: Vec<(u64, String)> = g.places.iter().filter(|p| took.contains(p)).filter_map(|p| Some((*p, boxes.get(p)?.clone()))).collect();
     if to.is_empty() { return Err("no box took the grant".into()); }
-    k.may = Some(May { owner: g.grant.owner, gen: g.grant.gen, ends: g.grant.ends, made: now, inbox: g.inbox, boxes: to });
+    k.may = Some(May { owner: g.grant.owner, gen: g.grant.gen, ends: g.grant.ends, made: now, inbox: g.inbox, boxes: to, relays, shows: adder_token(&chain, &g.signed) });
     at.keep(k)
 }
