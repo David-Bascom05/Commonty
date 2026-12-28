@@ -220,6 +220,7 @@ crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack ::
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub language: String
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub number: u64
 crate::subtitles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct TextTrack :: pub unread: Option<String>
+crate::subtitles: impl TextTrack
 crate::subtitles: pub const MOST_FILE: usize
 crate::subtitles: pub const UNREACHED: &str
 crate::subtitles: pub fn is_image(codec: &str) -> bool

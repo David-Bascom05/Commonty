@@ -154,10 +154,19 @@ pub struct TextTrack {
     pub cues: Vec<Cue>,
     // how its blocks' text is stored
     enc: Enc,
-    // how much its compressed cues came to so far
+    // how much its cues came to so far
     unpacked: u64,
     /// Why its text cannot be read (compression this cannot undo), when it cannot
     pub unread: Option<String>,
+}
+
+impl TextTrack {
+    // no film's words: nothing of it is kept, or read further
+    fn too_much(&mut self) {
+        self.cues = Vec::new();
+        self.enc = Enc::Unreadable(TOO_MUCH.into());
+        self.unpacked = 0;
+    }
 }
 
 /// How a track's blocks are stored: as they are, deflated, with their first
@@ -284,9 +293,11 @@ const TRACKS: u32 = 0x1654_AE6B;
 const INFO: u32 = 0x1549_A966;
 /// The most of a block's text read: a cue is a few lines.
 const MOST_BLOCK: u64 = 64 << 10;
-/// The most text a compressed track unpacks to: the longest films hold a few
-/// hundred kilobytes, and a small file can be made to unpack to gigabytes
+/// The most text a track comes to, and all of a film's together: the longest
+/// films hold a few hundred kilobytes, and a small file can say it holds gigabytes
 const MOST_UNPACKED: u64 = 16 << 20;
+const MOST_TEXT: u64 = 64 << 20;
+const TOO_MUCH: &str = "more text than a film has";
 
 // one cue inflated; an error says whether it was too large for a cue
 fn inflate(data: &[u8]) -> Result<Vec<u8>, bool> {
@@ -525,7 +536,9 @@ fn text_tracks(b: &[u8]) -> Vec<TextTrack> {
 fn block(f: &dyn At, at: u64, len: u64, dur: Option<u64>, cluster: u64, scale: u64, tracks: &mut [TextTrack]) {
     let Some(h) = f.read_at(at, 12) else { return };
     let Some((Some(track), a)) = ebml_size(&h, 0) else { return };
+    let others: u64 = tracks.iter().map(|t| t.unpacked).sum();
     let Some(t) = tracks.iter_mut().find(|t| t.number == track) else { return };
+    let most = MOST_UNPACKED.min((MOST_TEXT + t.unpacked).saturating_sub(others));
     if t.cues.len() >= MOST_CUES || len > MOST_BLOCK || h.len() < a + 3 { return; }
     let rel = i16::from_be_bytes([h[a], h[a + 1]]);
     let flags = h[a + 2];
@@ -536,15 +549,17 @@ fn block(f: &dyn At, at: u64, len: u64, dur: Option<u64>, cluster: u64, scale: u
     let data = match &t.enc {
         Enc::Plain => data,
         Enc::Zlib => match inflate(&data) {
-            Ok(d) if t.unpacked + d.len() as u64 <= MOST_UNPACKED => { t.unpacked += d.len() as u64; d }
+            Ok(d) => d,
             Err(false) => return,
-            // no film's words: nothing of it is kept or unpacked further
-            _ => { t.cues = Vec::new(); t.enc = Enc::Unreadable("more text than a film has".into()); return; }
+            Err(true) => { t.too_much(); return; }
         },
+        Enc::Strip(head) if t.unpacked + (head.len() + data.len()) as u64 > most => { t.too_much(); return; }
         Enc::Strip(head) => [head.as_slice(), &data].concat(),
         // said by the track (`unread`), never shown as noise
         Enc::Unreadable(_) => return,
     };
+    if t.unpacked + data.len() as u64 > most { t.too_much(); return; }
+    t.unpacked += data.len() as u64;
     let ms = |ticks: u64| ticks.saturating_mul(scale) / 1_000_000;
     let start = ms(cluster.saturating_add_signed(i64::from(rel)));
     let end = start.saturating_add(dur.map(ms).unwrap_or(4000));
@@ -583,6 +598,7 @@ pub fn mp4_text(f: &dyn At) -> Vec<TextTrack> {
     let Some(m) = moov(f) else { return Vec::new() };
     let film = child(&m, b"mvhd").and_then(|h| be32(h, if h.first() == Some(&1) { 20 } else { 12 })).unwrap_or(0);
     let mut out = Vec::new();
+    let mut left = MOST_TEXT;
     for (number, (_, trak)) in (1u64..).zip(boxes(&m).into_iter().filter(|(k, _)| k == b"trak").take(64)) {
         let Some(mdia) = child(trak, b"mdia") else { continue };
         if !matches!(child(mdia, b"hdlr").and_then(|h| h.get(8..12)), Some(b"text" | b"sbtl" | b"subt")) { continue; }
@@ -598,9 +614,9 @@ pub fn mp4_text(f: &dyn At) -> Vec<TextTrack> {
         if &kind == b"tx3g" {
             let ticks = be32(head, if long { 20 } else { 12 }).unwrap_or(0);
             if ticks > 0 {
-                match mp4_cues(f, stbl, ticks, starts(trak, ticks, film)) {
-                    Some(c) => t.cues = c,
-                    None => t.unread = Some(UNREACHED.into()),
+                match mp4_cues(f, stbl, ticks, starts(trak, ticks, film), &mut left) {
+                    Ok(c) => t.cues = c,
+                    Err(why) => t.unread = Some(why.into()),
                 }
             }
             // a film written in pieces keeps its samples' places with each piece
@@ -628,8 +644,10 @@ fn starts(trak: &[u8], ticks: u32, film: u32) -> i64 {
     0
 }
 
-// None when a sample cannot be read: half a film's words are not passed off as all
-fn mp4_cues(f: &dyn At, stbl: &[u8], ticks: u32, start: i64) -> Option<Vec<Cue>> {
+// Why not, when a sample cannot be read (half a film's words are not passed off
+// as all) or they come to more than a film's. `left`: what all tracks may yet take
+fn mp4_cues(f: &dyn At, stbl: &[u8], ticks: u32, start: i64, left: &mut u64) -> Result<Vec<Cue>, &'static str> {
+    let mut mine = MOST_UNPACKED.min(*left);
     let n32 = |b: &[u8], at: usize| be32(b, at).unwrap_or(0);
     let stsz = child(stbl, b"stsz");
     // one size for all, or each its own
@@ -650,12 +668,14 @@ fn mp4_cues(f: &dyn At, stbl: &[u8], ticks: u32, start: i64) -> Option<Vec<Cue>>
         while per.get(run + 1).is_some_and(|r| n32(r, 0) as usize <= c + 1) { run += 1; }
         let mut at = *at;
         for _ in 0..per.get(run).map_or(0, |r| n32(r, 4)) {
-            if i >= count || cues.len() >= MOST_CUES { return Some(cues); }
+            if i >= count || cues.len() >= MOST_CUES { return Ok(cues); }
             let size = if same > 0 { u64::from(same) } else { sizes.get(i).map_or(0, |s| u64::from(n32(s, 0))) };
             let end = time.saturating_add(u64::from(lasts.next().unwrap_or(0)));
             // a sample with no words is the pause between two
             if size > 2 && size <= MOST_BLOCK {
-                let sample = f.read_at(at, size as usize).filter(|b| b.len() as u64 == size)?;
+                mine = mine.checked_sub(size).ok_or(TOO_MUCH)?;
+                *left = left.saturating_sub(size);
+                let sample = f.read_at(at, size as usize).filter(|b| b.len() as u64 == size).ok_or(UNREACHED)?;
                 if let Some(text) = Some(sample.as_slice()).and_then(|b| b.get(2..2 + usize::from(u16::from_be_bytes([b[0], b[1]])))).map(decode_text) {
                     if !text.trim().is_empty() { cues.push(Cue { start_ms: ms(time), end_ms: ms(end), text }); }
                 }
@@ -665,5 +685,5 @@ fn mp4_cues(f: &dyn At, stbl: &[u8], ticks: u32, start: i64) -> Option<Vec<Cue>>
             i += 1;
         }
     }
-    Some(cues)
+    Ok(cues)
 }
