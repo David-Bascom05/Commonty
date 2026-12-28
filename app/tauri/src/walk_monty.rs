@@ -45,6 +45,16 @@ impl Generate for Made {
             }
             return Ok(Generation { text: text.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 });
         }
+        // what he would do: shown on a card, and done after a press
+        let does = match r.prompt.lines().last() {
+            Some("make a page with a packing list") => r#"DO {"do":"pages.new","title":"Packing list","text":"- [ ] Towels\n- [ ] Sun cream"}"#,
+            Some("dentist on friday at half past three") => r#"DO {"do":"pages.new-event","title":"Dentist","day":"friday","time":"15:30"}"#,
+            _ => "",
+        };
+        if away && !does.is_empty() && r.prompt.contains("\nDOING\n") {
+            said(does);
+            return Ok(Generation { text: does.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 });
+        }
         if away {
             *self.0.lock().unwrap() = Some("Your plan is used up for now".into());
             return Err(GenerateError::Unavailable);

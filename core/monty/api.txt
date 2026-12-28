@@ -9,6 +9,7 @@ crate: pub mod corrections
 crate: pub mod debug
 crate: pub mod decide
 crate: pub mod decision
+crate: pub mod does
 crate: pub mod extras
 crate: pub mod face
 crate: pub mod grammar
@@ -247,6 +248,7 @@ crate::decision: pub struct ParseCtx<'a> :: pub registry: &'a Registry
 crate::decision: pub struct ParseCtx<'a> :: pub routine_paused: bool
 crate::decision: pub struct ParseCtx<'a> :: pub say_max: usize
 crate::decision: pub type Args = Vec<(String, Value)>
+crate::does: pub fn offered(can: &[String]) -> Vec<Action>
 crate::extras: impl Default for Extras
 crate::extras: impl Extras
 crate::extras: impl Extras :: pub fn aside_hint(&self, today: u32, roll: u64) -> Option<&'static str>
@@ -577,7 +579,7 @@ crate::routines: pub struct Run :: pub idx: usize
 crate::routines: pub struct Run :: pub script: Script
 crate::routines: pub struct Run :: pub status: Status
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event
-crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Ask { ask_id: u64, text: String, offers_always: bool }
+crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Ask { ask_id: u64, text: String, offers_always: bool, action: String, args: Args }
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Buttons(Vec<(u64, String)>)
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Done
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Execute { action: String, args: Args }
@@ -638,6 +640,7 @@ crate::short: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Code
 crate::short: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Free
 crate::short: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Names
 crate::short: #[derive(Debug, Default, PartialEq)] pub struct Free
+crate::short: #[derive(Debug, Default, PartialEq)] pub struct Free :: pub does: Option<(String, Args)>
 crate::short: #[derive(Debug, Default, PartialEq)] pub struct Free :: pub guides: Vec<String>
 crate::short: #[derive(Debug, Default, PartialEq)] pub struct Free :: pub places: Vec<String>
 crate::short: #[derive(Debug, Default, PartialEq)] pub struct Free :: pub words: String
@@ -651,7 +654,7 @@ crate::short: pub const MORE: &[Example]
 crate::short: pub enum Written
 crate::short: pub enum Written :: Places(Vec<Decision>)
 crate::short: pub enum Written :: Words(String)
-crate::short: pub fn free(text: &str, codes: &CodeTable, guides: &[Guide], whole: bool) -> Free
+crate::short: pub fn free(text: &str, reg: &Registry, codes: &CodeTable, guides: &[Guide], whole: bool) -> Free
 crate::short: pub fn named(words: &str, codes: &CodeTable, whole: bool) -> Option<String>
 crate::short: pub fn parse(text: &str, codes: &CodeTable, choices: &[ChoicePoint], t: &Thresholds) -> Written
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps

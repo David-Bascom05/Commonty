@@ -8,7 +8,7 @@ use crate::backend::Generate;
 use crate::chat::{AnswerTo, Chat, MessageId};
 use crate::corrections::{Correction, Corrections};
 use crate::decide::{self, Input, Outcome, Settings};
-use crate::decision::{Args, Decision};
+use crate::decision::{Args, Decision, Value};
 use crate::extras::{Extras, Reference};
 use crate::memory::Memory;
 use crate::prompt::RoutineLine;
@@ -25,7 +25,8 @@ pub enum Event {
     Text(String),
     Go { place: String, item: Option<String> },
     Point { control: String, text: String },
-    Ask { ask_id: u64, text: String, offers_always: bool },
+    /// with what the card draws: the window does what it showed, and nothing else
+    Ask { ask_id: u64, text: String, offers_always: bool, action: String, args: Args },
     /// buttons the member may press; nothing behind them has run
     Buttons(Vec<(u64, String)>),
     /// guides that say more, by their ids
@@ -204,6 +205,11 @@ impl Session {
                     self.chat.answer(to, &text);
                     ev.push(Event::Text(text));
                 }
+                // what it would do is a card of its own, places a button each
+                let (does, places): (Vec<_>, Vec<_>) = places.into_iter().partition(|d| matches!(d, Decision::Do { .. }));
+                for d in does {
+                    ev.extend(self.dispatch(d, to, e));
+                }
                 if !places.is_empty() {
                     ev.push(Event::Buttons(places.into_iter().map(|d| (self.button(d.clone()), Self::label(&d, e.registry))).collect()));
                 }
@@ -269,8 +275,9 @@ impl Session {
             }
             Gate::Run => vec![Event::Execute { action: action.into(), args }],
             Gate::Ask { why } => {
-                let c = self.asks.open(a, args, why);
-                vec![Event::Ask { ask_id: c.ask_id, text: c.text, offers_always: c.offers_always }]
+                let c = self.asks.open(a, args.clone(), why);
+                self.chat.answer(to, &c.text);
+                vec![Event::Ask { ask_id: c.ask_id, text: c.text, offers_always: c.offers_always, action: action.into(), args }]
             }
         }
     }
@@ -312,7 +319,10 @@ impl Session {
     pub fn approve(&mut self, ask_id: u64, choice: Choice, e: &Env) -> Vec<Event> {
         let to = AnswerTo::button(self.chat.button_pressed(e.now));
         match self.asks.answer(ask_id, choice) {
-            Some((action, args, _)) => vec![Event::Execute { action, args }],
+            Some((action, args, _)) => {
+                self.chat.answer(to, "They said yes.");
+                vec![Event::Execute { action, args }]
+            }
             None => {
                 self.chat.answer(to, "Okay, not doing that.");
                 vec![Event::Text("Okay, not doing that.".into())]
@@ -351,6 +361,17 @@ impl Session {
     }
 }
 
+/// Arguments as the window reads them: an item by its id
+fn plain(args: &Args) -> serde_json::Map<String, serde_json::Value> {
+    let one = |v: &Value| match v {
+        Value::Str(s) => s.as_str().into(),
+        Value::Int(n) => (*n).into(),
+        Value::Bool(b) => (*b).into(),
+        Value::Item(i) => i.id.as_str().into(),
+    };
+    args.iter().map(|(k, v)| (k.clone(), one(v))).collect()
+}
+
 /// No model runtime is wired into this build yet: every decision says so and
 /// the panel offers the lists that need no model (monty.md, Where the decision
 /// model runs). The runtime's job replaces this when it lands.
@@ -383,7 +404,7 @@ impl Event {
             Event::Text(s) => json!({"t":"text","text":s}),
             Event::Go { place, item } => json!({"t":"go","place":place,"item":item}),
             Event::Point { control, text } => json!({"t":"point","control":control,"text":text}),
-            Event::Ask { ask_id, text, offers_always } => json!({"t":"ask","id":ask_id,"text":text,"always":offers_always}),
+            Event::Ask { ask_id, text, offers_always, action, args } => json!({"t":"ask","id":ask_id,"text":text,"always":offers_always,"action":action,"args":plain(args)}),
             Event::Buttons(b) => json!({"t":"buttons","buttons":b.iter().map(|(i,l)| json!({"id":i,"label":l})).collect::<Vec<_>>()}),
             Event::Guides(g) => json!({"t":"guides","guides":g.iter().map(|(i,t)| json!({"id":i,"title":t})).collect::<Vec<_>>()}),
             Event::Execute { action, .. } => json!({"t":"execute","action":action}),

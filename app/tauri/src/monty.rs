@@ -298,10 +298,10 @@ struct FaceReq {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Req {
-    /// `can`: the places the window can open
+    /// `can`: the places the window can open; `does`: what of does.rs it can do
     /// `page`: the name of the app that is open, which is all a company is
     /// told of it; `guides`: those of Docs
-    Send { text: String, #[serde(default)] state: Box<AppState>, #[serde(default)] page: String, #[serde(default)] guides: Vec<Guide>, #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String> },
+    Send { text: String, #[serde(default)] state: Box<AppState>, #[serde(default)] page: String, #[serde(default)] guides: Vec<Guide>, #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String>, #[serde(default)] does: Vec<String> },
     /// who answers now
     Who,
     /// the panel was opened
@@ -399,7 +399,13 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
     // (a message alone is asked of a model)
     let settings = if let Req::Send { .. } = req { settings_of(backend) } else { Settings::on_a_box() };
     let registry = match &req {
-        Req::Send { off, can, .. } => openable(live_registry(off), can),
+        Req::Send { off, can, does, .. } => {
+            let mut r = openable(live_registry(off), can);
+            if settings.away {
+                r.actions = commonty_monty::does::offered(does);
+            }
+            r
+        }
         _ => live_registry(&[]),
     };
     let mut guard = talk.inner.lock().map_err(|_| "monty is busy".to_string())?;

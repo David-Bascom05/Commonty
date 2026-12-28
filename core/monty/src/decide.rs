@@ -89,7 +89,7 @@ impl Default for Settings {
 pub enum Outcome {
     /// run it (after the rules, for an action)
     Decided { decision: Decision, tainted: bool },
-    /// words of a model held to no form, with the places and guides it named
+    /// words of a model held to no form, with the places and guides it named, and what it would do
     Answered { text: String, places: Vec<Decision>, guides: Vec<String>, tainted: bool },
     /// two buttons or three; nothing runs until one is pressed
     Buttons { options: Vec<Decision>, tainted: bool },
@@ -260,7 +260,7 @@ fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &A
         raw.push_str(piece);
         if form == short::Form::Free {
             // names are not told as words
-            let sofar = short::free(&raw, &codes, i.guides, false).words;
+            let sofar = short::free(&raw, i.registry, &codes, i.guides, false).words;
             let new = sofar.get(shown..).unwrap_or("").to_string();
             shown = shown.max(sofar.len());
             return said(&new);
@@ -279,7 +279,7 @@ fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &A
     }
     if form == short::Form::Free {
         let whole = done.is_ok();
-        let f = short::free(&raw, &codes, i.guides, true);
+        let f = short::free(&raw, i.registry, &codes, i.guides, true);
         if whole && hint.is_some() && !f.words.is_empty() {
             extras.aside_used(i.today);
         }
@@ -288,6 +288,10 @@ fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &A
             Err(GenerateError::Unavailable) => Outcome::NoRoute,
             Err(GenerateError::Stopped) => Outcome::Stopped { said: f.words },
             Err(GenerateError::Failed(_)) => Outcome::Unclear,
+            Ok(_) if f.does.is_some() => {
+                places.extend(f.does.map(|(action, args)| Decision::Do { action, args, alt: None }));
+                Outcome::Answered { text: f.words, places, guides: f.guides, tainted }
+            }
             Ok(_) if f.words.is_empty() && f.guides.is_empty() => match places.len() {
                 0 => Outcome::Unclear,
                 1 => Outcome::Decided { decision: places.remove(0), tainted },
