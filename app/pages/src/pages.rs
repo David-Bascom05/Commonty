@@ -4066,7 +4066,9 @@ pub(crate) mod tests {
         // what it refuses
         assert!(p.handle(&json!({ "do": "import_plan", "paths": ["a.zip"] })).is_err());
         let up = p.handle(&json!({ "do": "import_plan", "paths": ["../../etc/x.md"] })).unwrap();
-        assert_eq!(up["steps"].as_array().unwrap().iter().map(|s| s["title"].as_str().unwrap()).collect::<Vec<_>>(), ["etc", "x"], "dots in a path are dropped, not followed");
+        assert_eq!(up["steps"].as_array().unwrap().iter().map(|s| s["title"].as_str().unwrap()).collect::<Vec<_>>(), ["x"], "dots in a path are dropped, not followed");
+        let o = p.handle(&json!({ "do": "open" })).unwrap();
+        assert_eq!(o["tree"].as_array().unwrap().iter().find(|n| n["id"] == up["top"]).unwrap()["title"], "etc", "and the folder is a page as any other");
     }
 
     #[test]
