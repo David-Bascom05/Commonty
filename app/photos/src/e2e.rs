@@ -702,6 +702,56 @@ fn photos_import_goes_on_once_the_disk_has_room() {
     assert_eq!(laptop.photos(&serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 1);
 }
 
+// An import a lock stops half way, gone on with after the unlock, ends with
+// the albums it has when nothing stops it
+#[cfg(all(test, unix))]
+#[test]
+fn photos_an_import_stopped_half_way_keeps_its_albums() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    laptop.photos(&serde_json::json!({ "do": "session" })).unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let mut found: Vec<commonty_photos_import::plan::Found> = (0..9).map(|i| {
+        let path = src.path().join(format!("{i}.png"));
+        std::fs::write(&path, format!("photo {i}")).unwrap();
+        commonty_photos_import::plan::Found { name: format!("{i}.png"), path, from: "Imported from Google Takeout".into(), modified: 1_600_000_000 + i,
+            albums: if i < 4 { vec!["Trip".into(), "Best".into()] } else { vec!["Trip".into()] }, ..Default::default() }
+    }).collect();
+    // the ninth, first of the second batch, is read only once the device locked
+    let held = src.path().join("8.png");
+    std::fs::remove_file(&held).unwrap();
+    assert!(Command::new("mkfifo").arg(&held).status().unwrap().success());
+    found[8].path = held.clone();
+    std::thread::scope(|s| {
+        s.spawn(|| laptop.photos_import_run(found));
+        let open = std::fs::OpenOptions::new().write(true).open(&held).unwrap();
+        laptop.lock(Why::Asked);
+        drop(open);
+    });
+    std::fs::remove_file(&held).unwrap();
+    laptop.unlock(pin().as_ref().map(|s| s.as_str())).unwrap();
+    laptop.photos_resume();
+    let st = || laptop.photos_import_state();
+    while st()["running"] == true || st()["waiting"] != 0 { std::thread::sleep(std::time::Duration::from_millis(20)); }
+    let albums = laptop.photos(&serde_json::json!({ "do": "albums" })).unwrap();
+    let count = |name: &str| albums.as_array().unwrap().iter().find(|a| a["name"] == name).map(|a| a["count"].clone());
+    assert_eq!((count("Trip"), count("Best")), (Some(8.into()), Some(4.into())), "{albums}");
+    assert_eq!(st()["stage"], "Done");
+}
+
 // A delete or a hide told as failed is not made, then or later, whichever
 // write of it found no room.
 // Otherwise: photos gone for good after being told they were not deleted

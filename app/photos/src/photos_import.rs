@@ -60,7 +60,7 @@ pub struct Pending {
 const PENDING: &str = "import-pending";
 // how often the list is written while an import runs: a crash redoes at
 // most this much, and what is already in is known again (`already_in`)
-const PENDING_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+const PENDING_EVERY: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 20 });
 // files brought in together: their grid tiles and the library's record
 // written once for all of them
 const BATCH: usize = 8;
@@ -287,6 +287,16 @@ impl PhotosImportExt for Device {
         let mut at = 0;
         let mut boxes_away = false;
         let mut full = false;
+        // the albums first, then the list without what came in: a stop between
+        // the two joins them again. False, and the list stays, when an album
+        // could not be written
+        let join = |albums: &mut BTreeMap<String, Vec<[u8; 32]>>| {
+            albums.retain(|name, ids| match self.photos_album_named_add(name, ids) {
+                Ok(()) => false,
+                Err(e) => { if s.now() { set(&|p| p.failed.push(format!("album {name}: {e}"))); } true }
+            });
+            albums.is_empty()
+        };
         while at < list.len() {
             // locked: it goes on after the next unlock
             if !s.now() || self.photos_unlocked().is_err() { return; }
@@ -348,18 +358,18 @@ impl PhotosImportExt for Device {
             if full { set(&|p| p.failed.push("This device's disk is full: the import goes on once there is room.".into())); }
             if boxes_away || full { break; }
             if written.elapsed() > PENDING_EVERY {
-                self.pending_write(&list.iter().filter(|p| p.size != u64::MAX).cloned().collect::<Vec<_>>());
+                if join(&mut albums) { self.pending_write(&list.iter().filter(|p| p.size != u64::MAX).cloned().collect::<Vec<_>>()); }
                 written = std::time::Instant::now();
             }
         }
         // what came in leaves the list; what is left waits
-        list.retain(|p| p.size != u64::MAX);
-        self.pending_write(&list);
-        let waiting = list.len();
         set(&|p| p.stage = "Albums".into());
-        for (name, ids) in albums {
-            if let Err(e) = self.photos_album_named_add(&name, &ids) { set(&|p| p.failed.push(format!("album {name}: {e}"))); }
+        let joined = join(&mut albums);
+        if joined {
+            list.retain(|p| p.size != u64::MAX);
+            self.pending_write(&list);
         }
+        let waiting = if joined { list.len() } else { self.photos_pending() };
         set(&|p| {
             p.running = false;
             p.waiting = waiting;
