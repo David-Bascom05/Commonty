@@ -47,7 +47,8 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
 Pictures, from the walk with scripted words and two small made-up files (so
 the size shown is not the real one, about 1.2 GB): [before a talk](translate/main.png),
 [talking](translate/talking.png), [listen only](translate/listen-only.png),
-[download](translate/download.png).
+[download](translate/download.png). Typed
+text, in a browser with made-up words: [typed](translate/typed.png).
 
 ## On the phone
 
