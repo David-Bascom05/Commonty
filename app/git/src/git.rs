@@ -362,9 +362,13 @@ impl GitExt for Device {
     }
     fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String> {
         let chooses = matches!(action, Action::Watch { level: Some(_), .. } | Action::Stars { tell: Some(_), .. });
+        if chooses {
+            crate::tell::choosing(self);
+        }
         let answer = self.git_of(space, action);
-        if chooses && answer.is_ok() {
-            crate::tell::chosen(self);
+        if chooses {
+            crate::tell::choosing(self);
+            crate::tell::news(self, true);
         }
         answer
     }

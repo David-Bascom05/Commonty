@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 /// Each kind's switch (`git:pulls`), as the settings page lists them (git.js)
 const KINDS: [&str; 7] = ["mentions", "issues", "pulls", "releases", "pushes", "runs", "stars"];
 /// What was said, or was there before anything was: by this device only
-const TOLD: &str = "told";
+const TOLD: &str = "git/~told";
 const MOST: usize = 200;
 /// Others' repositories tell of nothing by themselves: looked at after a
 /// sync, this far apart
@@ -24,8 +24,10 @@ const OLD: u64 = 24 * 3600;
 struct Telling {
     on: bool,
     again: bool,
-    // a choice was just made here: what it brings into the bell is not said
-    chosen: bool,
+    // the choices made here so far, and those a whole look came after: what
+    // one brings into the bell is not said
+    chosen: u64,
+    settled: u64,
     last: Option<Instant>,
 }
 impl OfSitting for Telling {
@@ -67,17 +69,17 @@ pub fn news(device: &Device, now: bool) {
     }
 }
 
-/// The person chose what they hear of, here
-pub fn chosen(device: &Device) {
+/// The person changes what they hear of, here: told before and after it, as a
+/// look may be under way
+pub fn choosing(device: &Device) {
     if let Some(s) = device.this_sitting() {
-        s.memory(|t: &mut Telling| t.chosen = true);
+        s.memory(|t: &mut Telling| t.chosen += 1);
     }
-    news(device, true);
 }
 
 fn look(sitting: &Sitting) {
     let device = sitting.device();
-    let chosen = sitting.memory(|t: &mut Telling| std::mem::take(&mut t.chosen)).unwrap_or(false);
+    let Some(chosen) = sitting.memory(|t: &mut Telling| t.chosen) else { return };
     let mut items = Vec::new();
     let mut spaces = vec![None];
     match spaces_of(device) {
@@ -103,7 +105,8 @@ fn look(sitting: &Sitting) {
             return eprintln!("git: news waits until what was told is kept: {e}");
         }
     }
-    if !notes.is_empty() && !chosen {
+    let quiet = sitting.memory(|t: &mut Telling| t.chosen != std::mem::replace(&mut t.settled, chosen));
+    if !notes.is_empty() && quiet == Some(false) {
         device.say(notes);
     }
 }

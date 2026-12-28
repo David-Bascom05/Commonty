@@ -130,5 +130,5 @@ crate::shared: pub trait SharedGitExt :: fn shared_git(&self, namespace: Namespa
 crate::shared: pub trait SharedGitExt :: fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>
 crate::shared: pub trait SharedGitExt :: fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
 crate::tell: impl OfSitting for Telling
-crate::tell: pub fn chosen(device: &Device)
+crate::tell: pub fn choosing(device: &Device)
 crate::tell: pub fn news(device: &Device, now: bool)
