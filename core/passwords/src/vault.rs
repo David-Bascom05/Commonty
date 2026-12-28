@@ -514,10 +514,16 @@ impl Vault {
         Ok(())
     }
 
-    pub(crate) fn folder_ok(&self, r: &Value) -> Result<(), VaultError> {
+    // a folder there is; one that is gone, as another device deleted it, is no
+    // folder: the entry is saved all the same, and in none
+    pub(crate) fn settle_folder(&self, r: &mut Value) -> Result<(), VaultError> {
         match r.get("folderId") {
             None | Some(Value::Null) => Ok(()),
             Some(Value::String(f)) if self.folders.contains_key(f) || self.away.contains_key(&format!("folders/{f}.json")) => Ok(()),
+            Some(Value::String(f)) if valid_id(f) => {
+                r["folderId"] = Value::Null;
+                Ok(())
+            }
             _ => Err(VaultError::Bad("no such folder".into())),
         }
     }
@@ -525,7 +531,7 @@ impl Vault {
     /// A new item from an opened record; `id` given by an import keeps it
     pub fn create(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError> {
         Self::check_record(&record)?;
-        self.folder_ok(&record)?;
+        self.settle_folder(&mut record)?;
         let id = crate::keys::uuid();
         record["id"] = id.into();
         let now = iso(now_ms());
@@ -542,7 +548,7 @@ impl Vault {
         }
         let old = self.items.get(id).ok_or_else(|| self.no_item(id))?.clone();
         Self::check_record(&record)?;
-        self.folder_ok(&record)?;
+        self.settle_folder(&mut record)?;
         if let Some(known) = last_known {
             let known = parse_iso(known).ok_or_else(|| VaultError::Bad("a bad date".into()))?;
             let current = old.get("revisionDate").and_then(Value::as_str).and_then(parse_iso).unwrap_or(0);
@@ -563,7 +569,7 @@ impl Vault {
         let mut r = self.items.get(id).ok_or_else(|| self.no_item(id))?.clone();
         r["folderId"] = folder.map(Value::from).unwrap_or(Value::Null);
         r["favorite"] = favorite.into();
-        self.folder_ok(&r)?;
+        self.settle_folder(&mut r)?;
         self.save_item(store, r)
     }
 

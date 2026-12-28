@@ -843,6 +843,50 @@ fn a_browser_keeps_a_login_and_never_loses_a_password() {
     assert!(ask("keep", json!({ "user": "last" })).unwrap_err().contains("wait"));
 }
 
+// A folder deleted on one device while another changed an entry in it: the
+// entry still names it, and every later save of it goes through, in no folder
+#[test]
+fn an_entry_whose_folder_is_gone_can_still_be_saved() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, answer) = sign_in(&d, approve);
+    let (token, user) = (answer["access_token"].as_str().unwrap().to_string(), user_key(&d, &answer));
+    let gone = "77777777-7777-4777-8777-777777777777";
+    let id = api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Shop", "login": { "username": "ana", "password": "one", "uris": [{ "uri": "https://shop.example", "match": null }] } } })).unwrap()["id"].as_str().unwrap().to_string();
+    let entry = || api.screen(&json!({ "do": "items" })).unwrap()["items"][0].clone();
+    let orphan = || {
+        let name = format!("items/{id}.json");
+        let mut r: Value = serde_json::from_slice(&d.host.store.get(&name).unwrap()).unwrap();
+        r["folderId"] = gone.into();
+        d.host.store.put(&name, &serde_json::to_vec(&r).unwrap()).unwrap();
+        api.synced();
+        assert_eq!(entry()["folderId"], gone);
+    };
+    // the screen
+    orphan();
+    let mut r = entry();
+    r["notes"] = "changed".into();
+    api.screen(&json!({ "do": "save", "item": r, "revisionDate": r["revisionDate"] })).unwrap();
+    assert_eq!((&entry()["folderId"], &entry()["notes"]), (&Value::Null, &json!("changed")));
+    // the browser
+    orphan();
+    api.screen(&json!({ "do": "keep", "origin": "https://shop.example", "user": "ana", "password": "two", "id": id })).unwrap();
+    assert_eq!((&entry()["folderId"], &entry()["login"]["password"]), (&Value::Null, &json!("two")));
+    // a Bitwarden app: the whole entry, and only its star
+    orphan();
+    let mut sent = cipher::seal(&json!({ "type": 1, "name": "Shop 3", "login": { "password": "three" } }), &user).unwrap();
+    sent["folderId"] = gone.into();
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{id}"), &token, &sent).0, 200);
+    assert_eq!((&entry()["folderId"], &entry()["name"]), (&Value::Null, &json!("Shop 3")));
+    orphan();
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{id}/partial"), &token, &json!({ "folderId": gone, "favorite": true })).0, 200);
+    assert_eq!((&entry()["folderId"], &entry()["favorite"]), (&Value::Null, &json!(true)));
+    // what is no folder at all is still refused
+    let mut r = entry();
+    r["folderId"] = json!(7);
+    assert!(api.screen(&json!({ "do": "save", "item": r })).is_err());
+}
+
 // A password changed on the screen: the one before stays with the entry, on
 // top of its older ones, whatever the page sends of them; no other change does that
 #[test]
