@@ -787,8 +787,20 @@ impl Store {
                 self.replica.receive(log, n, sealed);
             }
         }
+        // another self of this folder wrote on in the old log, which ends where
+        // that one did ([`Syncing::close`]): made again on top of it
+        let other = self.replica.branch(&old.log, |n, sealed| old.wrote(&old.log, n, sealed));
+        if let Some(end) = other {
+            let mut access = own(&self.chain, self.replica.log);
+            access.end_at(old.log, end.count, end.last);
+            self.replica.replace_access(access);
+        }
         let counted = counted || old.along(from, &self.replica).known;
-        self.remake(old, from, counted, false)?;
+        let remade = self.remake(old, from, counted, false);
+        if other.is_some() {
+            self.replica.replace_access(own(&self.chain, self.replica.log));
+        }
+        remade?;
         // what was only taken in, too: the new log is about to be named
         self.replica.keep().map_err(Error::Refused)
     }

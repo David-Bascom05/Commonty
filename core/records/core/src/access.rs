@@ -49,6 +49,14 @@ impl Access {
             self.version += 1;
         }
     }
+    /// Reads `log` as if it ended there, though no list says so yet: for one that
+    /// makes its changes again before it says that. The version stays
+    pub fn end_at(&mut self, log: LogId, count: u64, last: Hash) {
+        if let Some(open @ None) = self.logs.get_mut(&log) {
+            *open = Some((count, last));
+        }
+    }
+
     /// Takes the word of a listed device that the checkpoint `id` settled under
     /// a list since lost, when `writers` could write
     pub fn vouch(&mut self, id: Hash, writers: Vec<LogId>) {
