@@ -5,7 +5,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
-import { drawQr } from "../signin/signin.js";
+import { drawQr } from "../../kit/qr.js";
 import "../../kit/sidenav.js";
 import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";

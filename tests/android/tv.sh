@@ -18,8 +18,9 @@ $adb shell run-as "$pkg" touch files/test-run
 $adb shell am start -W -n "$pkg/.MainActivity" >&2
 # read whole first: under pipefail a `grep -q` that stops early fails the pipe
 screen_says() { local d; d=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null); grep -qF -- "$1" <<<"$d"; }
-# with no screen lock the device can make no key, and says so
-most=120 until_ok "the first screen" screen_says "Set a screen lock on this phone first" || {
+# a TV's own page, not the phone's sign-in: a test run knows no service, so
+# no code comes, and it says what it waits for
+most=120 until_ok "the first screen" screen_says "Waiting for a connection" || {
   $adb logcat -d -v brief '*:W' | tail -80 >&2
   $adb exec-out uiautomator dump /dev/tty >&2 || true
   exit 1

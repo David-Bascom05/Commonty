@@ -2,6 +2,7 @@
 //! device, given the person's films by a sync, and removed. The TV is played
 //! here by what its letter opens; what a box serves it is
 //! core/storage/net/tests/tv.rs's.
+use crate::movies_on_tv::TvMovies;
 use crate::no_wait::film;
 use crate::prelude::*;
 use commonty_accounts_worker::local::serve;
@@ -252,6 +253,12 @@ impl Room {
             tv.shelf().is_some_and(|s| !List::decode(&s.list).unwrap().titles.is_empty())
         });
     }
+    // the list as the TV has it now
+    fn shelf(&self) -> Vec<u8> {
+        let tv = self.tv();
+        tv.step().unwrap();
+        tv.shelf().unwrap().list.to_vec()
+    }
     fn kept(&self) -> Vec<Vec<u8>> {
         fn all(d: &std::path::Path, out: &mut Vec<Vec<u8>>) {
             for f in std::fs::read_dir(d).into_iter().flatten().flatten() {
@@ -376,4 +383,68 @@ fn a_tv_takes_no_letter_for_another_account_than_the_one_compared() {
         tv.step().unwrap();
         assert_eq!(tv.shows().state, state);
     }
+}
+
+#[test]
+fn a_tv_s_page_gets_what_the_list_holds_and_nothing_once_it_is_removed() {
+    let r = Room::new();
+    let page = TvMovies::new(r.tv());
+    let ask = |do_: &str| page.answer(&json!({ "do": do_ }));
+    // two seconds on while it shows a code, a minute once it has its films
+    assert_eq!(ask("step").unwrap()["ms"], 2000);
+    assert_eq!(ask("shows").unwrap()["state"], "code");
+    assert!(ask("films").is_err() && page.picture(&"a".repeat(64)).is_err() && page.bytes("x", 0, 1).is_err());
+    drop(page);
+
+    // the same TV, let in while its app was closed
+    r.lets_in(&r.tv());
+    let page = TvMovies::new(r.tv());
+    let ask = |do_: &str| page.answer(&json!({ "do": do_ }));
+    assert_eq!(ask("step").unwrap()["ms"], 60000);
+    let shown = ask("shows").unwrap();
+    assert_eq!((shown["state"].as_str(), shown["number"].is_u64()), (Some("in"), true), "{shown}");
+    let films = ask("films").unwrap();
+    let file = &films["titles"][0]["files"][0];
+    assert_eq!((films["titles"][0]["name"].as_str(), file["container"].as_str()), (Some("Quiet Test"), Some("mp4")), "{films}");
+
+    // a film in parts, as the player asks for them
+    let id = file["id"].as_str().unwrap();
+    let whole = std::fs::read(r.l.w.tmp.path().join("Quiet Test (2024).mp4")).unwrap();
+    let first = page.bytes(id, 0, 1000).unwrap();
+    assert!(first.bytes == whole[..1000] && (first.start, first.total) == (0, whole.len() as u64));
+    let last = page.bytes(id, whole.len() as u64 - 7, u64::MAX).unwrap();
+    assert!(last.bytes == whole[whole.len() - 7..]);
+    assert!(page.bytes(id, whole.len() as u64, 1).is_err() && page.bytes("another", 0, 1).is_err());
+
+    // the item with a film's keys is no picture and no subtitle, and is not named to the page
+    let list = List::decode(&r.shelf()).unwrap();
+    let keys = &list.titles[0].files[0].keys;
+    assert!(!films.to_string().contains(keys.as_str()));
+    assert_eq!(page.picture(keys).unwrap_err(), "no such picture");
+    assert_eq!(page.answer(&json!({ "do": "subtitles", "item": keys })).unwrap_err(), "no such subtitles");
+
+    // cleared while the film plays: not one byte more, though it was open
+    page.tv().clear().unwrap();
+    assert!(page.bytes(id, 0, 1000).is_err() && ask("films").is_err());
+    ask("step").unwrap();
+    assert_eq!(ask("shows").unwrap()["state"], "code");
+}
+
+#[test]
+fn what_a_tv_keeps_of_a_title_goes_when_the_title_does() {
+    let r = Room::new();
+    let page = TvMovies::new(r.tv());
+    r.lets_in(page.tv());
+    let title = List::decode(&r.shelf()).unwrap().titles.remove(0);
+    let item = &title.files[0].keys;
+    page.tv().item(item, true).unwrap();
+    let kept = r.dir().join("items").join(item);
+    page.answer(&json!({ "do": "step" })).unwrap();
+    assert!(kept.exists(), "the list still names what it did");
+    r.l.laptop.movies(&json!({ "do": "trash", "id": title.id })).unwrap();
+    r.l.until("the title gone", || {
+        page.answer(&json!({ "do": "step" })).unwrap();
+        page.answer(&json!({ "do": "films" })).unwrap()["titles"] == json!([])
+    });
+    assert!(!kept.exists());
 }

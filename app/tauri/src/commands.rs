@@ -1272,6 +1272,13 @@ mod sitting_tests {
 #[cfg(target_os = "android")]
 const PHONE_MOST: usize = 500 << 20;
 
+/// What a TV's page asks. A TV answers it before it comes here (tv.rs): any
+/// other device has nothing for it
+#[tauri::command(async)]
+pub fn tv(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    Err(format!("this is not a TV: {}", action["do"].as_str().unwrap_or_default()))
+})}
+
 /// Files' screen (docs/design/files.md): its lists, and a change to the
 /// person's own files. A change that waited for a sync past a lock is refused
 /// by the lock itself

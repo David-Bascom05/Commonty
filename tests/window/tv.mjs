@@ -1,0 +1,236 @@
+// The app on a TV in a real window (docs/design/tv.md): let in, gone through
+// and played by a remote's keys alone, at a TV's own size. What has the focus
+// is always marked and on the glass, nothing asks for a pointer or typing, and
+// once the TV is removed nothing of the person's is left on it.
+//   node tv.mjs <app/web> <chromium> <film.mp4, 400 s long> [folder for pictures]
+// The TV's own page with made-up answers; nothing is asked of any network.
+import { createServer } from "node:http";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+import { browser, page } from "./corner.mjs";
+
+const [web, chromium, film, pictures] = process.argv.slice(2);
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
+const bytes = await readFile(film);
+const failed = [], ranges = [], places = [];
+let held = 0;
+const hold = (ok, what) => { if (ok) held++; else { failed.push(what); console.error(`NOT SO: ${what}`); } };
+
+// the page's files, a poster for each picture, and the film by ranges
+const poster = (n) => `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="hsl(${n * 47 % 360} 45% 35%)"/></svg>`;
+const server = createServer(async (req, res) => {
+  const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "");
+  if (path.startsWith("photo/p/")) {
+    const n = path.slice(8);
+    if (n === "none") { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "content-type": "image/svg+xml" }); res.end(poster(n.length * 7 + n.charCodeAt(n.length - 1))); return;
+  }
+  if (path.startsWith("photo/v/")) {
+    const [, a, b] = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "") ?? [0, 0, bytes.length];
+    const part = bytes.subarray(Number(a), Number(b) + 1);
+    ranges.push(path.slice(8)); places.push(Number(a));
+    if (path.endsWith("broken")) { res.writeHead(416); res.end(); return; }
+    res.writeHead(206, { "content-range": `bytes ${a}-${Number(a) + part.length - 1}/${bytes.length}`, "content-type": "video/mp4" }); res.end(part); return;
+  }
+  try {
+    const file = await readFile(join(web, path));
+    res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": "default-src 'self'; img-src 'self' data:; media-src blob:; object-src 'none'" }); res.end(file);
+  } catch { res.writeHead(404); res.end(); }
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const url = `http://127.0.0.1:${server.address().port}/tv.html`;
+
+// the app behind the page: what it shows is window.__shows, set from here
+const APP = `(() => {
+  const file = (id, more) => ({ id, name: "", overview: "", season: null, episode: null, still: null, ms: 400000, container: "mp4", subtitles: [], place: null, ...more });
+  const films = Array.from({ length: 17 }, (_, i) => ({ id: "f" + i, kind: "film", name: "Film " + String.fromCharCode(65 + i), year: 1990 + i, added: 100 + i, overview: "What film " + i + " is about, in a sentence or two that says who does what and why it matters to them in the end.", poster: i === 3 ? "none" : "poster" + i, backdrop: "back" + i, files: [file("v" + i)] }));
+  films[0].files[0].subtitles = [["eng", "sub-en"], ["ger", "sub-de"]];
+  films[1].files[0].container = "mkv";
+  films[2].files[0].id = "broken";
+  films[4].files[0].place = { at: 65, of: 400, when: 5, done: false, started: true };
+  const show = { id: "s1", kind: "show", name: "A Series With a Rather Long Name That Goes Past One Line of the Screen", year: 2020, added: 1, overview: "Its story.", poster: "s", backdrop: "sb",
+    files: [1, 2].flatMap((s) => [1, 2, 3, 4, 5, 6].map((e) => file("e" + s + e, { season: s, episode: e, name: "The One With the Number " + e, still: "still" + e, place: s === 1 && e < 3 ? { at: 399, of: 400, when: 9, done: true, started: false } : null }))) };
+  window.__titles = [...films, show];
+  window.__asked = [];
+  const code = { state: "code", code: "ABCD-EFGH-JKLM-NPQR", qr: Array.from({ length: 29 }, (_, y) => Array.from({ length: 29 }, (_, x) => ((x * y + x) % 3 ? "1" : "0")).join("")), name: "", check: "", said: "", number: null };
+  window.__say = (s) => { window.__shows = { ...code, ...s }; };
+  window.__say({});
+  window.__wrong = [];
+  window.addEventListener("error", (e) => window.__wrong.push(String(e.message)));
+  window.addEventListener("unhandledrejection", (e) => window.__wrong.push(String(e.reason)));
+  document.addEventListener("securitypolicyviolation", (e) => window.__wrong.push("policy: " + e.blockedURI));
+  window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: async (name, { action }) => {
+    window.__asked.push(name + " " + action.do);
+    if (action.do === "shows") return window.__shows;
+    if (action.do === "films") return { titles: window.__titles };
+    if (action.do === "subtitles") return { vtt: "WEBVTT\\n\\n00:00.000 --> 06:40.000\\nHallo, " + action.item + "\\n" };
+    if (action.do === "step") return { ms: 2000 };
+    return { ok: true };
+  } } };
+})();`;
+
+// what is wrong with the page as it stands: the focus marked and whole on the
+// glass, no field to type in, no words cut by the edge a TV may not show
+const WRONG = `(() => {
+  const out = [], now = document.activeElement, all = [...document.querySelectorAll("button")].filter((b) => b.getClientRects().length && !b.closest("[inert]"));
+  if (document.querySelector("input, textarea, select")) out.push("something to type in");
+  if (all.length) {
+    if (!now || now === document.body) out.push("nothing has the focus");
+    else {
+      const r = now.getBoundingClientRect(), s = getComputedStyle(now);
+      if (r.left < 40 || r.right > innerWidth - 40 || r.top < 20 || r.bottom > innerHeight - 10) out.push("the focus is off the glass: " + [r.left, r.top, r.right, r.bottom].map(Math.round));
+      if (s.outlineStyle === "none" || parseFloat(s.outlineWidth) < 3) out.push("the focus is not marked");
+      const at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+      if (!now.contains(at)) out.push("the focus is under something");
+    }
+  }
+  if (document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight) out.push("the page is larger than the glass");
+  for (const e of document.querySelectorAll("h1, h2, p, code")) {
+    if (!e.checkVisibility({ visibilityProperty: true }) || e.closest(".tv-lines, .tv-row, .tv-title")) continue;
+    const g = document.createRange(); g.selectNodeContents(e);
+    for (const r of g.getClientRects()) if (r.width && !e.matches(".tv-text, h1") && (r.left < 40 || r.right > innerWidth - 40 || r.top < 20 || r.bottom > innerHeight - 20)) { out.push("off the glass: " + e.textContent.slice(0, 40)); break; }
+  }
+  return [...out, ...window.__wrong];
+})()`;
+
+const KEYS = { up: ["ArrowUp", 38], down: ["ArrowDown", 40], left: ["ArrowLeft", 37], right: ["ArrowRight", 39], ok: ["Enter", 13, "\r"] };
+const b = await browser(chromium);
+if (pictures) await mkdir(pictures, { recursive: true });
+for (const [width, height] of [[960, 540], [1280, 720]]) {
+  const p = await page(b, { width, height, script: APP });
+  const at = `${width}x${height}`;
+  const press = async (...keys) => { for (const k of keys) await p.key(...KEYS[k]); };
+  const back = () => p.run("window.__back()");
+  const good = async (name) => {
+    const wrong = await p.run(WRONG);
+    hold(!wrong.length, `${at}, ${name}: ${wrong.join("; ")}`);
+    if (pictures) { await new Promise((r) => setTimeout(r, 350)); await writeFile(join(pictures, `${at}-${name}.png`), await p.shot()); }
+  };
+  const has = (what, sel, text) => p.until(`[...document.querySelectorAll(${JSON.stringify(sel)})].some((e) => e.checkVisibility({ visibilityProperty: true }) && e.textContent.includes(${JSON.stringify(text)}))`, `${at}, ${what}: ${text}`);
+  const focus = () => p.run("document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent");
+  const time = () => p.run("document.querySelector('.tv-video').currentTime");
+
+  // ---- let in
+  await p.open(url);
+  await has("the code", "code", "ABCD-EFGH-JKLM-NPQR");
+  await good("code");
+  hold((await back()) === false, `${at}: Back on the first screen is the TV's`);
+  await p.run("window.__say({ code: '', qr: [] })");
+  await has("no network", "h1", "Waiting for a connection");
+  await good("offline");
+  await p.run("window.__say({ state: 'check', name: 'ann', check: '041 296' })");
+  await has("the digits", "code", "041 296");
+  await good("digits");
+  await p.run("window.__say({ said: 'This TV was not let in. Try again with this new code.' })");
+  await has("told no", "p", "was not let in");
+  await good("told-no");
+  await p.run("window.__say({ state: 'in', name: 'ann' })");
+  await has("on their way", "h1", "Getting your films");
+  await good("on-their-way");
+
+  // ---- the films, by the arrows
+  await p.run("window.__say({ state: 'in', name: 'ann', number: 3 })");
+  await has("the films", "h2", "Continue watching");
+  hold((await focus()) === "Film E", `${at}: the film part-way seen is first, not ${await focus()}`);
+  await good("films");
+  await press("up", "left");
+  hold((await focus()) === "Film E", `${at}: at the edge the focus stays`);
+  const met = [];
+  for (let i = 0; i < 12; i++) { await press("down"); met.push(await focus()); await good(`down-${i}`); }
+  hold(met.at(-1).startsWith("A Series"), `${at}: down goes through every line to the last: ${met}`);
+  for (let i = 0; i < 12; i++) await press("up");
+  hold((await focus()) === "Film E", `${at}: and back up`);
+  await press("down");
+  for (let i = 0; i < 9; i++) await press("right");
+  hold((await focus()) === "Film K", `${at}: right to the end of a line, not past it (${await focus()})`);
+  await good("end-of-line");
+  // a newer list: the focus stays on its film
+  await p.run("window.__titles = window.__titles.filter((t) => t.id !== 'f9'), window.__say({ state: 'in', name: 'ann', number: 4 })");
+  await p.until("!document.querySelector('[aria-label=\"Film J\"]')", `${at}: a newer list is drawn`);
+  hold((await focus()) === "Film K", `${at}: the focus outlives a newer list (${await focus()})`);
+
+  // ---- a series: the next episode, and the seasons
+  for (let i = 0; i < 12; i++) await press("down");
+  await press("ok");
+  await has("the next episode", ".tv-acts button", "Play S1 E3");
+  await good("series");
+  await press("down", "right", "right", "right", "right", "right");
+  hold((await focus()).startsWith("E6"), `${at}: along a season (${await focus()})`);
+  await good("episode");
+  await press("down");
+  await good("season-2");
+  hold((await p.run("document.activeElement.closest('.tv-line').textContent")).startsWith("Season 2"), `${at}: down to the next season`);
+  hold((await back()) === true && (await focus()).startsWith("A Series"), `${at}: Back goes to the films, on the same title`);
+
+  // ---- a film: played, paused, moved in, with subtitles
+  await p.run("document.querySelector('[data-key=\"Films/f0\"]').focus()");
+  await press("ok");
+  await has("Play", ".tv-acts button", "Play");
+  await good("film");
+  await press("ok");
+  await p.until("document.querySelector('.tv-video')?.currentTime > 0.3", `${at}: the film plays`);
+  await good("playing");
+  await press("ok");
+  await p.until("document.querySelector('.tv-video').paused", `${at}: OK pauses`);
+  const stood = await time();
+  await press("right", "right", "right");
+  await p.until(`Math.abs(document.querySelector('.tv-video').currentTime - ${stood + 30}) < 1`, `${at}: three presses go 30 s on`);
+  await press("left");
+  await p.until(`Math.abs(document.querySelector('.tv-video').currentTime - ${stood + 20}) < 1`, `${at}: one goes 10 s back`);
+  await p.until("document.querySelector('.tv-video').readyState >= 2", `${at}: a picture there`);
+  await press("down");
+  await good("subtitles-menu");
+  hold((await focus()) === "Off", `${at}: the subtitles' menu starts at what is chosen`);
+  await press("down", "down", "ok");
+  await has("subtitles", ".tv-cue", "Hallo, sub-de");
+  await good("subtitles");
+  await press("down");
+  hold((await back()) === true && (await p.run("Boolean(document.querySelector('.tv-player') && !document.querySelector('.tv-menu'))")), `${at}: Back closes the menu, not the film`);
+  await press("ok");
+  await p.until("document.querySelector('.tv-player.idle')", `${at}: the bar goes while it plays`);
+  await good("bar-gone");
+  for (let i = 0; i < 6; i++) await press("right");
+  await p.until("document.querySelector('.tv-video').currentTime > 75", `${at}: past a minute`);
+  await back();
+  await has("where it was stopped", ".tv-acts button", "Resume at 1:");
+  await good("resume");
+  hold((await focus()).startsWith("Resume"), `${at}: after the film the focus is on Resume`);
+  await press("ok");
+  await p.until("document.querySelector('.tv-video')?.currentTime > 70", `${at}: it resumes there`);
+  await has("the same subtitles", ".tv-cue", "Hallo, sub-de");
+  // to its end: seen, so nothing to resume
+  await p.run("document.querySelector('.tv-video').currentTime = 398");
+  await p.until("!document.querySelector('.tv-player')", `${at}: a film that ended closes`);
+  await has("seen", ".tv-acts button", "Play");
+  hold(!(await p.run("document.querySelector('.tv-acts').textContent")).includes("Resume"), `${at}: a film seen to its end does not resume`);
+  await back();
+
+  // ---- a film this TV cannot play says so, and Back is there
+  for (const id of ["f1", "f2"]) {
+    await p.run(`document.querySelector('[data-key="Films/${id}"]').focus()`);
+    await press("ok", "ok");
+    await has("cannot play", ".tv-controls p", "cast it to this TV");
+    await good(`cannot-play-${id}`);
+    await press("ok");
+    await p.until("!document.querySelector('.tv-player')", `${at}: its Back closes it`);
+    await back();
+  }
+
+  // ---- removed while a film plays: nothing of the person's is left
+  await p.run("document.querySelector('[data-key=\"Films/f0\"]').focus()");
+  await press("ok", "ok");
+  await p.until("document.querySelector('.tv-video')?.currentTime > 0.1", `${at}: plays before it is removed`);
+  await p.run("window.__say({ said: 'This TV was removed, and what it kept is gone.' })");
+  await has("removed", "p", "This TV was removed");
+  hold(!/Film|Series|ann/.test(await p.run("document.body.innerText")) && !(await p.run("Boolean(document.querySelector('video, img'))")), `${at}: nothing is left of the films`);
+  await good("removed");
+  const asked = await p.run("[...new Set(window.__asked)].sort().join()");
+  hold(asked === "tv films,tv shows,tv step,tv stop,tv subtitles", `${at}: the page asks one command: ${asked}`);
+  await p.close();
+}
+hold(!ranges.includes("v1"), "a film that cannot play is not asked for");
+hold(places.some((a) => a > 0), "the film was read in parts");
+await b.close();
+server.close();
+if (failed.length) { console.error(`${failed.length} not so`); process.exit(1); }
+console.log(`tv: ${held} things held`);

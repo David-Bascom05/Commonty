@@ -65,6 +65,9 @@ SCREENS = {
     "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
+    # a TV's own page, which no walk shows: tests/default.nix, tv-window
+    "app/web/screens/tv": [],
+    "app/web/tv.html": [],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
     "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],

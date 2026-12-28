@@ -14,6 +14,7 @@ pub mod movies;
 pub mod movies_cast;
 pub mod movies_cast_film;
 pub mod movies_convert;
+pub mod movies_on_tv;
 mod movies_tv;
 
 use commonty_app_device::device::Device;

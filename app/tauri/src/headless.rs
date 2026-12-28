@@ -24,7 +24,7 @@ pub fn wanted(args: &[String]) -> Option<&'static str> {
     if args.iter().any(|a| a.starts_with("--live-check")) {
         return Some("--live-check");
     }
-    ["--walk", "--frame-test", "--agent-test", "--door-test"].into_iter().find(|t| args.iter().any(|a| a == t))
+    ["--walk", "--frame-test", "--agent-test", "--door-test", "--tv-test"].into_iter().find(|t| args.iter().any(|a| a == t))
 }
 
 /// `--live-check`'s folders: the account's own, kept between runs, named by
@@ -228,6 +228,7 @@ mod tests {
         assert_eq!(wanted(&a(&["app", "--frame-test"])), Some("--frame-test"));
         assert_eq!(wanted(&a(&["app", "--agent-test"])), Some("--agent-test"));
         assert_eq!(wanted(&a(&["app", "--door-test"])), Some("--door-test"));
+        assert_eq!(wanted(&a(&["app", "--tv-test"])), Some("--tv-test"));
         assert_eq!(wanted(&a(&["app", "--smoke"])), None);
         assert_eq!(wanted(&a(&["app", "--live-check=check"])), Some("--live-check"));
         assert_eq!(wanted(&a(&["app"])), None);
@@ -283,7 +284,7 @@ mod tests {
     fn without_xvfb_only_the_door_test_on_a_hosted_runner() {
         let hosted = || Some(OsString::from("github-hosted"));
         assert!(on_hosted_runner("--door-test", hosted()));
-        for test in ["--walk", "--frame-test", "--agent-test", "--live-check"] {
+        for test in ["--walk", "--frame-test", "--agent-test", "--tv-test", "--live-check"] {
             assert!(!on_hosted_runner(test, hosted()), "{test}");
         }
         assert!(!on_hosted_runner("--door-test", None));

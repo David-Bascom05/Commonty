@@ -5,6 +5,7 @@ crate: pub mod movies
 crate: pub mod movies_cast
 crate: pub mod movies_cast_film
 crate: pub mod movies_convert
+crate: pub mod movies_on_tv
 crate: pub mod prelude
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn close_libraries(device: &Device)
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn keys_kept(device: &Device) -> bool
@@ -140,6 +141,12 @@ crate::movies_convert: pub trait MoviesConvertExt :: fn movies_converts_behind(&
 crate::movies_convert: pub trait MoviesConvertExt :: fn my_box_places(&self) -> Option<Vec<u64>>
 crate::movies_convert: pub type Shared = Arc<(Mutex<Pieces>, Condvar)>
 crate::movies_convert: pub use commonty_movies_convert::still::
+crate::movies_on_tv: impl TvMovies
+crate::movies_on_tv: impl TvMovies :: pub fn answer(&self, action: &Value) -> Result<Value, String>
+crate::movies_on_tv: impl TvMovies :: pub fn bytes(&self, file: &str, start: u64, len: u64) -> Result<Played, String>
+crate::movies_on_tv: impl TvMovies :: pub fn new(tv: OnTv) -> TvMovies
+crate::movies_on_tv: impl TvMovies :: pub fn picture(&self, item: &str) -> Result<Vec<u8>, String>
+crate::movies_on_tv: pub struct TvMovies
 crate::movies_tv: impl Blobs for Read
 crate::prelude: pub use crate::movies::MoviesExt
 crate::prelude: pub use crate::movies_cast::MoviesCastExt

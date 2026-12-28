@@ -160,6 +160,24 @@ mailbox forgets it. Whatever of this does not read, or is refused by the
 exchange, ends in a new code: a TV keeps nothing that letting it in again does
 not bring back.
 
+Its page is `app/web/tv.html`, apart from the phone's and the computer's. On a
+TV, as the system says it is one (`leanback`), the app opens that page and
+nothing else (`app/tauri/src/tv.rs`): the page has one command, for what is
+shown, the titles and a subtitle's text, and one address, for a picture or a
+part of a film that the list holds now (`app/movies/src/movies_on_tv.rs`). It
+is never told the name of the item with a film's keys. A TV that is cleared
+answers neither, in the middle of a film too.
+
+All of it goes by a remote: the arrows, OK and Back. What has the focus is
+always marked, whole and away from the edge that a TV may cut off. The titles
+stand in lines of seven, so that down goes through a large library quickly. In
+a film OK pauses, left and right go ten seconds back and on and further while
+held, down opens the subtitles, Back ends it.
+
+A TV plays the films its engine can play as they are stored (MP4 in H.264 and
+what else that TV has). It is let into no converting, so for any other film it
+says so, and the person casts that one from a phone or computer (casting.md).
+
 A box says that a TV was removed only when the pass the users Worker names is
 one that lets nothing in, and in no other case: not when the Worker is silent,
 nor when the box lacks the newest pass. On that word, and while no other box
@@ -189,7 +207,10 @@ those added later with it.
 Tests: `core/storage/net/tests/tv.rs`, `core/storage/net/tests/tv_give.rs`,
 `core/accounts/limited/tests/tv.rs`,
 `core/storage/store/tests/adding_tv.rs`, `core/storage/store/tests/shelf.rs`,
-`core/movies/store/tests/tv.rs`, `app/movies/src/e2e_tv.rs`. The app starts on
+`core/movies/store/tests/tv.rs`, `app/movies/src/e2e_tv.rs`,
+`tests/window/tv.mjs` (its page in a real browser, by a remote's keys),
+`commonty-app --tv-test` (`app/tauri/src/tvtest.rs`: in the real window, a TV
+refuses every other command of the app). The app starts on
 an Android TV emulator in `android-tv-vm` (`tests/android/tv.sh`), a run started by hand (ci.md).
 
 ## Built
@@ -200,8 +221,12 @@ an Android TV emulator in `android-tv-vm` (`tests/android/tv.sh`), a run started
   sync, with the pass.
 - What a TV reads by, from its letter to a film's bytes; its code, its letter
   and what it keeps.
+- The TV's screens: the code and the digits, the films and series, a title, the
+  player with subtitles; and its place among a TV's apps.
 
-Not yet: the TV's own screens, so no TV shows a code yet; choosing single
+Not yet, each needed before it is offered to people: a run on a real TV, and
+the app updating itself there. And later: films a TV cannot play as they are
+stored; where a film was stopped on the TV, known elsewhere (the TV itself
+forgets it once the app is closed); choosing single
 titles for a TV (it gets all); telling a TV of a box added later; a film stored
-before files had chunk keys of their own, which waits; taking in the note; the
-PIN; reaching a box through a relay.
+before files had chunk keys of their own, which waits; the PIN; reaching a box through a relay.

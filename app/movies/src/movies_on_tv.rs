@@ -1,0 +1,157 @@
+//! Movies on a TV (docs/design/tv.md, On the TV): what its page draws and
+//! plays, all of it from the list the TV was given. The page gets no key and
+//! no name of one: it asks for a picture, a subtitle or a part of a film that
+//! the list holds now, and for nothing else.
+use commonty_app_device::on_tv::{OnTv, Shelf};
+use commonty_app_device::played::Played;
+use commonty_movies_store::tv::{stored_at, File, List, OnTv as Title};
+use commonty_storage_net::film::Film;
+use commonty_storage_net::tv_watch::Watching;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+/// The most of a film handed to the page at once
+const MOST: u64 = 4 << 20;
+
+struct Playing {
+    file: String,
+    // it was let in by this letter: a film does not outlive a removal
+    by: Arc<Watching>,
+    film: Arc<Film>,
+}
+
+/// A list as it came, and as it reads: read again only once it is another
+type Read = (Arc<Vec<u8>>, Arc<List>);
+
+pub struct TvMovies {
+    tv: OnTv,
+    // the list opened, and the bytes it was opened from
+    list: Mutex<Option<Read>>,
+    playing: Mutex<Option<Playing>>,
+}
+
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn pictures(l: &List) -> impl Iterator<Item = &String> {
+    l.titles.iter().flat_map(|t| t.poster.iter().chain(&t.backdrop).chain(t.files.iter().filter_map(|f| f.still.as_ref())))
+}
+
+impl TvMovies {
+    pub fn new(tv: OnTv) -> TvMovies {
+        TvMovies { tv, list: Mutex::default(), playing: Mutex::default() }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tv(&self) -> &OnTv {
+        &self.tv
+    }
+
+    /// One step on (`OnTv::step`), and how long until the next. It asks over
+    /// the network
+    fn step(&self) -> Duration {
+        let before = self.tv.shelf().map(|s| s.number);
+        // said in the log by `step`; the next one tries again
+        let _ = self.tv.step();
+        let now = self.tv.shelf();
+        if now.is_none() {
+            *held(&self.list) = None;
+            *held(&self.playing) = None;
+        }
+        // the pictures of titles that went, once a newer list was read
+        if now.as_ref().is_some_and(|s| Some(s.number) != before) {
+            if let Ok(l) = self.list() {
+                self.tv.keep_only(&pictures(&l).cloned().collect::<BTreeSet<_>>());
+            }
+        }
+        self.tv.pause()
+    }
+
+    fn list(&self) -> Result<Arc<List>, String> {
+        let Shelf { list, .. } = self.tv.shelf().ok_or("this TV has no films yet")?;
+        let mut kept = held(&self.list);
+        if let Some((_, l)) = kept.as_ref().filter(|(of, _)| Arc::ptr_eq(of, &list)) {
+            return Ok(l.clone());
+        }
+        let l = Arc::new(List::decode(&list)?);
+        *kept = Some((list, l.clone()));
+        Ok(l)
+    }
+
+    /// The page's one question. All but "shows" and "films" may wait for the
+    /// network: never on the window's thread
+    pub fn answer(&self, action: &Value) -> Result<Value, String> {
+        match action["do"].as_str().unwrap_or_default() {
+            // from memory: the page asks often
+            "shows" => {
+                let mut v = serde_json::to_value(self.tv.shows()).map_err(|e| e.to_string())?;
+                v["number"] = json!(self.tv.shelf().map(|s| s.number));
+                Ok(v)
+            }
+            // the page asks again after `ms`; one that is under way goes on
+            "step" => Ok(json!({ "ms": self.step().as_millis() as u64 })),
+            "films" => Ok(json!({ "titles": self.list()?.titles.iter().map(title).collect::<Vec<_>>() })),
+            "subtitles" => {
+                let (l, want) = (self.list()?, action["item"].as_str().unwrap_or_default());
+                if !l.titles.iter().flat_map(|t| &t.files).any(|f| f.subtitles.iter().any(|(_, i)| i == want)) {
+                    return Err("no such subtitles".into());
+                }
+                Ok(json!({ "vtt": String::from_utf8_lossy(&self.tv.item(want, false)?) }))
+            }
+            "stop" => {
+                *held(&self.playing) = None;
+                Ok(json!({ "ok": true }))
+            }
+            _ => Err("a TV has no such thing".into()),
+        }
+    }
+
+    /// A picture the list names
+    pub fn picture(&self, item: &str) -> Result<Vec<u8>, String> {
+        if !pictures(&*self.list()?).any(|p| p == item) {
+            return Err("no such picture".into());
+        }
+        self.tv.item(item, true)
+    }
+
+    /// A part of a film the list names
+    pub fn bytes(&self, file: &str, start: u64, len: u64) -> Result<Played, String> {
+        let l = self.list()?;
+        let f = l.titles.iter().flat_map(|t| &t.files).find(|f| f.id == file).ok_or("no such film")?;
+        if start >= f.size {
+            return Err("past the film's end".into());
+        }
+        let film = self.film(f)?;
+        let bytes = film.range(stored_at(start), len.min(MOST).min(f.size - start))?;
+        if bytes.is_empty() {
+            return Err("nothing there".into());
+        }
+        // removed while it was read
+        self.tv.shelf().ok_or("this TV was removed")?;
+        Ok(Played { bytes, start, total: f.size })
+    }
+
+    fn film(&self, f: &File) -> Result<Arc<Film>, String> {
+        let by = self.tv.watching().ok_or("this TV is not let in")?;
+        let same = |p: &&Playing| p.file == f.id && Arc::ptr_eq(&p.by, &by);
+        if let Some(p) = held(&self.playing).as_ref().filter(same) {
+            return Ok(p.film.clone());
+        }
+        // asked for without holding up a film that plays; of two at once the
+        // later is kept, and either reads the same
+        let film = Arc::new(by.film(&self.tv.item(&f.keys, false)?)?);
+        *held(&self.playing) = Some(Playing { file: f.id.clone(), by, film: film.clone() });
+        Ok(film)
+    }
+}
+
+// no item of keys: the page has no use for its name
+fn title(t: &Title) -> Value {
+    json!({ "id": t.id, "kind": t.kind, "name": t.name, "year": t.year, "added": t.added, "overview": t.overview, "poster": t.poster, "backdrop": t.backdrop,
+        "files": t.files.iter().map(|f| json!({ "id": f.id, "name": f.name, "overview": f.overview, "season": f.season, "episode": f.episode, "still": f.still,
+            "ms": f.duration_ms, "container": f.container, "subtitles": f.subtitles,
+            "place": f.place.as_ref().map(|p| json!({ "at": p.at, "of": p.of, "when": p.when, "done": p.done, "started": p.started() })) })).collect::<Vec<_>>() })
+}
