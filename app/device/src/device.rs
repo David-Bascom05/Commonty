@@ -71,9 +71,22 @@ pub const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10)
 
 // what the uploader last saw, for the status (which never waits)
 
+/// Where setting this device up again is (account.rs, sign_in_again)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Again {
+    #[default]
+    No,
+    Tried,
+    /// unlocked as before since: it does not go on
+    GivenUp,
+    /// its storage is open, or takes the old one's place
+    TakesOver,
+}
+
 pub struct Inner {
     pub lock: Lock,
     pub client: Option<Client>,
+    pub(crate) again: Again,
     settings: Settings,
     // when the client last synced, and the network it was on then; 0 for a
     // sync that is due
@@ -329,6 +342,8 @@ pub struct Parts {
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
     pub again: std::sync::atomic::AtomicBool,
+    /// held by each call of such a sign-in: one at a time
+    pub(crate) setting_up: Mutex<()>,
     /// how long signing in waits for an answer, in milliseconds
     pub(crate) sign_in_wait: std::sync::atomic::AtomicU64,
     /// the last unlock found the device's key gone
@@ -644,6 +659,7 @@ impl Device {
             inner: Mutex::new(Inner {
                 lock: Lock::new(settings.idle_minutes),
                 client: None,
+                again: Again::No,
                 settings,
                 synced: 0,
                 heard: 0,
@@ -710,6 +726,7 @@ impl Device {
             telling: Default::default(),
             privnet: Default::default(),
             again: Default::default(),
+            setting_up: Default::default(),
             sign_in_wait: std::sync::atomic::AtomicU64::new(crate::account::SIGN_IN_WAIT.as_millis() as u64),
             key_gone: Default::default(),
             #[cfg(test)]
@@ -895,8 +912,6 @@ impl Device {
             return Err("this device is not set up".into());
         }
         let pin = pin.filter(|p| !p.is_empty());
-        // unlocking as before gives up setting the device up again
-        self.again.store(false, std::sync::atomic::Ordering::SeqCst);
         let began = std::time::Instant::now();
         self.tick();
         // a lock that comes during the slow work below wins over this unlock
@@ -935,9 +950,20 @@ impl Device {
         self.keep_device_public(&client.device_key().public());
         let checked = began.elapsed().as_millis();
         let mut inner = self.inner();
+        if inner.again == Again::TakesOver {
+            return Err("This device is being set up again. Try once more in a moment".into());
+        }
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
             return Err("locked again while unlocking".into());
+        }
+        // unlocking as before gives up setting the device up again
+        if inner.again == Again::Tried {
+            inner.again = Again::GivenUp;
+            // else the call that runs now ends it
+            if self.setting_up.try_lock().is_ok() {
+                self.again_ended(&mut inner);
+            }
         }
         let mut client = client;
         // a sync never holds the client long for uploads: the uploader
