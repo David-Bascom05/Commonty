@@ -281,14 +281,15 @@ def plan(files, names, deps, walked=None):
 
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
-# these. Measured on GitHub's machines, 2026-12-26 (Movies with its player's
-# own window); ai's in a cloud session
+# these. Measured on GitHub's machines, 2026-12-26, run 52003770257 (Movies
+# with its player's own window); ai's in a cloud session
 SHARDS = 5
-SECONDS = {"mail": 65, "photos": 330, "movies": 325, "files": 220, "git": 290, "settings": 230, "games": 165,
-           "computers": 145, "org": 100, "passwords": 375, "pages": 520, "projects": 370, "music": 375,
+SECONDS = {"mail": 35, "photos": 228, "movies": 231, "files": 154, "git": 103, "settings": 81, "games": 87,
+           "computers": 66, "org": 10, "passwords": 143, "pages": 138, "projects": 181, "music": 107,
            "ai": 90}
-# the agent, locked-app and mail-frame tests, on the first machine
-AGENT = 130
+# the tests beside the walk, on the first machine: the window that comes back
+# and the locked app (42), Developer settings (173), hostile mail (86)
+AGENT = 301
 # organisations' steps start from Settings (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}
 
