@@ -28,6 +28,7 @@ crate: pub use photo::
 crate: pub use redact::
 crate: pub use retype::
 crate: pub use rewrite::may_delete
+crate: pub use running::
 crate: pub use totals::
 crate::anew: #[derive(Default)] pub struct Used(Dict)
 crate::anew: impl Used
@@ -264,6 +265,17 @@ crate::rewrite: pub struct Plan :: pub tight: bool
 crate::rewrite: pub struct Plan :: pub trailer: Dict
 crate::rewrite: pub struct Rewrite<'a>
 crate::rewrite: pub struct Rewrite<'a> :: pub over: HashMap<u32, Object>
+crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs
+crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Numbers
+crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Watermark
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Numbers { text: String, top: bool, side: u8, size: f64, from: usize, first: u32}
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Watermark { text: String }
+crate::running: impl Running
+crate::running: impl Runs
+crate::running: pub const MOST_RUNNING: usize
+crate::running: pub fn run(doc: &Document, which: Runs, what: Option<&Running>, cancel: &Cancel) -> Result<Document, Refused>
+crate::running: pub fn running(doc: &Document, pages: &[Page], which: Runs) -> bool
 crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How
 crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Average
 crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Least

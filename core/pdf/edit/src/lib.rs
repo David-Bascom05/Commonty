@@ -27,6 +27,7 @@ mod redact;
 mod retype;
 mod rewrap;
 mod rewrite;
+mod running;
 mod totals;
 mod write;
 
@@ -42,6 +43,7 @@ pub use photo::{pictured, Photo, MOST_FILE};
 pub use redact::{redact, Redacted};
 pub use retype::{retype, typed, Typed};
 pub use rewrite::may_delete;
+pub use running::{run, running, Running, Runs, MOST_RUNNING};
 pub use totals::{How, Total};
 
 use std::fmt;

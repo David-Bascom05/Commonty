@@ -110,6 +110,7 @@
 .pdfv .pdfv-field[aria-pressed="true"], .pdfv .pdfv-field:focus-visible { outline: 2px solid var(--amber); }
 .pdfv .pdfv-field .pdfv-end { position: absolute; right: 0; bottom: 0; width: 10px; height: 10px; background: var(--navy); cursor: nwse-resize; }
 .pdfv-ask { display: grid; gap: 12px; }
+.pdfv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 .pdfv-sums { display: grid; gap: 2px; max-height: 40vh; overflow: auto; }
 .pdfv .pdfv-cover { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pdfv .pdfv-cover:focus-visible { outline: 2px solid var(--navy); }

@@ -40,6 +40,7 @@ import { pdfCrop } from "./crop.js";
 import { pdfMake } from "./make.js";
 import { lockCopy } from "./password.js";
 import { lightCopy } from "./lighter.js";
+import { pageNumbers, pageWatermark } from "./running.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 
@@ -111,6 +112,8 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   let secret = false;    // whether the PDF has a password
   const saved = ({ name: as, signed, sizes: went }) => why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${as}”, beside the original.${went ? ` ${went}.` : ""}${signed ? " The copy no longer matches the signature." : ""}` }));
   const wholes = !arrange ? [] : [
+    { label: "Page numbers", icon: "list", open: () => openRuns("numbers") },
+    { label: "Watermark", icon: "text", open: () => openRuns("watermark") },
     { label: "Save a smaller copy", icon: "download", open: () => lightCopy({ ask, onSaved: saved }) },
     { label: "Save with a password", icon: "padlock", open: () => lockCopy({ ask, onSaved: saved }) },
     { label: "Save without the password", icon: "key", secret: true, open: () => ask({ do: "unlocked" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) }];
@@ -803,6 +806,25 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   function openCrop() {
     begin(() => { reading("crop", crop); crop.open(); state.forEach((_, i) => crop.load(pages.children[i], i, sizes[i])); });
+  }
+  // the numbers or the watermark over all pages
+  async function openRuns(kind) {
+    why.replaceChildren();
+    try {
+      await ask({ do: "arrange" });
+      if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. A line on its pages would break the signature." })); return; }
+      const had = (await ask({ do: "runs" }))[kind];
+      if (closed) return;
+      (kind === "numbers" ? pageNumbers : pageWatermark)({ ask, count: sizes.length, had, onSaved: ({ session: id, pages: now, beside }, says) => {
+        if (closed) return;
+        const at = spot(0);
+        session = id;
+        sizes = now;
+        lay();
+        putBack(at);
+        why.replaceChildren(el("c-notice", { tone: "ok", text: `${says}${beside ? " Another device changed this file too. Both versions are kept in Files." : ""}` }));
+      } });
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
   }
   function openMake() {
     begin(async () => {

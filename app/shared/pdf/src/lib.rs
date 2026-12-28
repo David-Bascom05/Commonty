@@ -16,7 +16,7 @@
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
-use commonty_pdf_edit::{crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -493,6 +493,9 @@ impl Viewer {
             })?;
             return Viewer::of(new, cancel);
         }
+        if let Some(which) = runs(&action["run"]) {
+            return self.run(which, &action["run"], cancel);
+        }
         if action["marks"].is_null() {
             if !guests.is_empty() {
                 return self.mixed(&action["pages"], guests, cancel);
@@ -502,6 +505,29 @@ impl Viewer {
         let changes = marked(&action["marks"], &self.photos()).ok_or(Refused::OtherFile)?;
         let make = std::panic::AssertUnwindSafe(|| mark(&self.doc, &changes, cancel));
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
+    }
+
+    /// This PDF with numbers or a watermark over its pages, or without: `{ "kind", "text", .. }`, no `"text"` takes them off
+    fn run(&self, which: Runs, to: &Value, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let whole = |k: &str| to[k].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or(Refused::TooMuch);
+        let what = match (to["text"].as_str(), which) {
+            (None, _) => None,
+            (Some(text), Runs::Watermark) => Some(Running::Watermark { text: text.into() }),
+            (Some(text), Runs::Numbers) => Some(Running::Numbers {
+                text: text.into(),
+                top: to["top"] == true,
+                side: whole("side")?.min(9) as u8,
+                size: to["size"].as_f64().ok_or(Refused::TooMuch)?,
+                from: whole("from")? as usize,
+                first: whole("first")?,
+            }),
+        };
+        let make = std::panic::AssertUnwindSafe(|| run(&self.doc, which, what.as_ref(), cancel));
+        let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::Cannot(_) => Failure::Fixed("This PDF is signed. A line on its pages would break the signature."),
+            e => e.into(),
+        })?;
+        Viewer::of(new, cancel)
     }
 
     /// The lines and paragraphs of page `n` that can be changed: `[{ "box", "text", "lines" }]`
@@ -821,7 +847,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -893,6 +919,12 @@ impl Sessions {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 v.totals(action).map_err(|e| e.to_string())
             }
+            // which of the two its pages have already
+            Some("runs") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let has = |which| running(&v.doc, &v.pages, which);
+                Ok(json!({ "numbers": has(Runs::Numbers), "watermark": has(Runs::Watermark) }))
+            }
             Some("typed") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let n = action["page"].as_u64().ok_or("no page")? as usize;
@@ -922,6 +954,14 @@ impl Sessions {
             }
             _ => Err("unknown action".into()),
         }
+    }
+}
+
+fn runs(to: &Value) -> Option<Runs> {
+    match to["kind"].as_str()? {
+        "numbers" => Some(Runs::Numbers),
+        "watermark" => Some(Runs::Watermark),
+        _ => None,
     }
 }
 

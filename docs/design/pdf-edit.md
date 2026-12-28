@@ -48,6 +48,19 @@ Edit text read. The person is told so after the save, and that Redact takes thin
 down to 18 points a side. Show whole pages puts every cropped page back to its `/MediaBox`; it is offered where one shows less (`cut` in
 its size), and a page seen whole again is seen so only after the save.
 
+## Numbers and a watermark (`running.rs`)
+
+`app/web/shared/pdf/running.js`, under More. A line at the top or the bottom of each page with its number (also of how many, with six
+digits, or after words of the person's), or large pale words across every page. They are drawn after the page's own content, as artifacts,
+which no reader reads aloud. The mark in the artifact and a font by our name say they are ours, so they are changed and taken off again,
+also after the page's text was changed. Taken off, the file is written anew without them.
+
+- The page's own content is put in a state of its own once, so that one it leaves turned or scaled does not move the line. A
+  page that closes a state it never opened is refused, with its number.
+- They stand upright as the page is shown, however it is turned. After pages were moved or taken out they are put on anew.
+- Numbers of another program are part of the page to us: Edit text or Redact takes them off.
+- A signed PDF is refused.
+
 ## Pages of another PDF (`join.rs`)
 
 Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window
@@ -246,6 +259,52 @@ values, titles, bookmarks, tags, scripts, attached files and earlier versions do
 | The window sends nonsense | places that are no number, off the page, or more than 10,000 are refused |
 | The window is made to write another file | a save goes to the file the session was read from, or nowhere |
 | Another device's change is lost | saved on the version that was read: a newer one is kept beside it |
+
+## Beside Acrobat and Stirling PDF
+
+What a person can do with a PDF in each. Acrobat is the paid desktop program, Stirling PDF its own server with all its
+parts. From their help pages as a search showed them in December 2026, not from trying them: "?" is what those did not say.
+**Same**: a person gets the same done. **Different**: done another way, or less of it. **Missing**: not here yet.
+
+| | Acrobat | Stirling PDF | Commonty |
+|---|---|---|---|
+| Read, search, zoom, contents list, links | yes | yes | same |
+| Pages turned, moved, taken out | yes | yes | same |
+| PDFs joined | yes | yes | same |
+| Pages taken into a PDF of their own | yes | yes | same |
+| Split into many files, by pages, size or bookmarks | yes | yes | missing: picked pages, one file at a time |
+| Crop | yes | yes, white edges by itself | different: by hand |
+| Page numbers, also with leading zeros and words | yes | yes | same (`running.rs`) |
+| Watermark | words or a picture | words or a picture | different: words |
+| Bookmarks made, renamed, moved | yes | yes | missing |
+| Two versions compared | yes | yes | missing |
+| Text of the page changed | yes | yes | different: a line or a paragraph; not slanted, not in a drawing |
+| Pictures put on | yes | yes | same, JPEG and PNG |
+| Pictures of the page moved or taken out | yes | ? | missing |
+| Highlights, notes, drawing, shapes, stamps, answers | yes | yes | same |
+| Forms filled in | yes | yes | same, with sums; no other scripts are run |
+| Form fields made | yes | ? | different: no "one of several" buttons |
+| Form made part of the page | yes | yes | missing |
+| Signed by drawing | yes | yes | same |
+| Signed with a certificate | yes | yes | waits for the owner |
+| Blacked out for good | yes | yes | same: the words, pictures and earlier versions under a box are gone, and it says what is still said elsewhere |
+| Every place of a word blacked out at once | yes | yes | missing |
+| Hidden things taken out (title, author, attachments, scripts) | yes | yes | missing on its own; redaction does it |
+| Title and author changed | yes | yes | missing |
+| Password put on, taken off | yes | yes | same |
+| What may be done with it limited (no printing) | yes | yes | not planned: other programs need not obey it |
+| Made smaller | yes | yes | same |
+| Print | yes | ? | same, not on Android |
+| Several pages on a sheet, booklet | in Print | yes | missing |
+| Attachments seen, put in, taken out | yes | yes | missing |
+| Pages as pictures, pictures as a PDF | yes | yes | missing |
+| Blank pages found and taken out | ? | yes | missing |
+| Words of a scan recognised | yes | yes | waits for the owner |
+| To and from Word, Excel | yes | yes | not here: belongs to the documents app |
+| Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
+
+What is missing is built in this order, most used first: bookmarks, comparing, every place of a word, splitting into many,
+title and hidden things, then the others.
 
 ## What it does not do
 

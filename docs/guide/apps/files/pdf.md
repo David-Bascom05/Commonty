@@ -72,6 +72,14 @@ A total adds itself up while you type. Some forms work a box out in a way Common
 
 **Delete** also takes off a field the PDF already had. A field you saved cannot be moved: delete it and add it again.
 
+## Number the pages, or put a watermark on them
+
+1. Open the PDF in Files, then choose **More** and **Page numbers** or **Watermark**.
+2. For numbers, choose what they say and where they stand. They can begin on a later page, and with another number than 1.
+3. Choose **Save**.
+
+They are part of the PDF, so other programs show and print them. To change them, do the same again. To remove them, choose **Take off** there. After you move or delete pages, save the numbers once more so that they count right.
+
 ## Change the text of a PDF
 
 1. Open the PDF in Files and choose **Edit text**.
