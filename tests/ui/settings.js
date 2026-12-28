@@ -249,6 +249,7 @@ const TESTS = {
     await choose("custom");
     const kinds = () => [...box.querySelectorAll(".which c-check")];
     must(kinds().length === 5 && kinds().every((c) => !c.checked), "not five switches, all off");
+    must(kinds().every((c) => c.querySelector("input").getBoundingClientRect().width < 24), "a box to tick as wide as a field");
     for (const label of ["Releases", "Issues"]) { kinds().find((c) => c.textContent === label).querySelector("input").click(); await settle(60); }
     must(level === "custom-issues-releases", `kept ${level}`);
     await choose("all");

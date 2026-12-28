@@ -360,6 +360,7 @@ c-repohead .forked a { color: var(--link); }
 .git .setting .with input { width: 100%; min-width: 0; }
 .git .setting .with c-button { flex: none; }
 .git .setting input { width: 320px; max-width: 100%; }
+.git .setting c-check input { width: 18px; }
 .git .rule-page { display: flex; flex-direction: column; gap: 12px; }
 .git .rule-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .git .rule-bar .saved { color: var(--green); font-size: var(--t-sm); }
