@@ -214,7 +214,8 @@ impl Pages {
             Some("history_view") => self.history_view(action, false),
             Some("history_restore") => self.history_view(action, true),
             Some("history_put_back") => self.written_back(action),
-            Some("import_folder") => self.import_folder(action),
+            Some("import_plan") => self.import_plan(action),
+            Some("import_page") => self.import_page(action),
             Some("import_enex") => self.import_enex(action),
             Some("duplicate") => self.duplicate(action),
             Some("comment_add" | "comment_reply" | "comment_resolve") => self.comment(action),
@@ -484,10 +485,14 @@ impl Pages {
     }
 
     fn add_page(&mut self, a: &Value) -> Result<Value, String> {
-        let section = a["section"].as_str().unwrap_or(PRIVATE).to_string();
-        let parent = a["parent"].as_str().map(str::to_string);
         let mut id = [0u8; 16];
         getrandom::getrandom(&mut id).map_err(err)?;
+        self.add_page_as(id, a)
+    }
+
+    fn add_page_as(&mut self, id: DocId, a: &Value) -> Result<Value, String> {
+        let section = a["section"].as_str().unwrap_or(PRIVATE).to_string();
+        let parent = a["parent"].as_str().map(str::to_string);
         let page = hex(&id);
         let parent_node = match &parent {
             Some(p) => {
@@ -634,61 +639,6 @@ impl Pages {
         Ok(())
     }
 
-    /// A folder of Markdown files (Obsidian, Logseq, an unzipped Notion
-    /// export) made into pages: a folder is a page that holds its files'
-    /// pages, a file a page named by its heading or its file name
-    fn import_folder(&mut self, a: &Value) -> Result<Value, String> {
-        let files = a["files"].as_array().ok_or("no files")?;
-        if files.len() > MAX_IMPORT_FILES { return Err("that folder has too many files".into()); }
-        let mut total = 0usize;
-        let mut docs: Vec<(Vec<String>, String)> = vec![];
-        for f in files {
-            let path = f["path"].as_str().ok_or("a file has a path")?;
-            let text = f["text"].as_str().ok_or("a file has text")?;
-            total += text.len();
-            if total > MAX_IMPORT_BYTES { return Err("that folder is too large".into()); }
-            let lower = path.to_lowercase();
-            if !(lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".html") || lower.ends_with(".htm")) { continue; }
-            let parts: Vec<String> = path.split(['/', '\\']).filter(|p| !p.is_empty() && *p != "." && *p != "..").map(str::to_string).collect();
-            if parts.is_empty() || parts.iter().any(|p| p.starts_with('.')) { continue; }
-            docs.push((parts, text.to_string()));
-        }
-        if docs.is_empty() { return Err("no Markdown files in that folder".into()); }
-        // a folder's own name is dropped when every file is under it (a picked folder)
-        let root = docs[0].0[0].clone();
-        if docs.iter().all(|(p, _)| p.len() > 1 && p[0] == root) { for (p, _) in docs.iter_mut() { p.remove(0); } }
-        docs.sort();
-        let section = a["section"].as_str().unwrap_or(PRIVATE).to_string();
-        let mut folders: HashMap<Vec<String>, String> = HashMap::new();
-        let mut first = None;
-        for (parts, text) in &docs {
-            let mut parent: Option<String> = a["parent"].as_str().map(str::to_string);
-            for i in 0..parts.len() - 1 {
-                // folders are told apart by their cleaned names, so "Projects <id>" and "Projects" are one
-                let key: Vec<String> = parts[..=i].iter().map(|x| clean_name(x)).collect();
-                let id = match folders.get(&key) {
-                    Some(id) => id.clone(),
-                    None => {
-                        let id = self.add_page(&json!({ "section": section, "parent": parent }))?["id"].as_str().ok_or("no page")?.to_string();
-                        self.set_title_of(&id, &clean_name(&parts[i]))?;
-                        folders.insert(key, id.clone());
-                        id
-                    }
-                };
-                parent = Some(id);
-            }
-            let name = parts.last().unwrap();
-            let stem = clean_name(name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s));
-            let is_html = { let l = name.to_lowercase(); l.ends_with(".html") || l.ends_with(".htm") };
-            let (title, blocks) = if is_html { crate::pages_md::import_html(text) } else { crate::pages_md::import_markdown(text)? };
-            let id = self.add_page(&json!({ "section": section, "parent": parent }))?["id"].as_str().ok_or("no page")?.to_string();
-            self.set_title_of(&id, if title.is_empty() { &stem } else { &title })?;
-            self.fill(&id, &blocks)?;
-            first.get_or_insert(id);
-        }
-        Ok(json!({ "id": first, "pages": docs.len() }))
-    }
-
     /// An Evernote export: a page of its own holding a page for each note
     fn import_enex(&mut self, a: &Value) -> Result<Value, String> {
         let xml = a["xml"].as_str().ok_or("no export")?;
@@ -726,6 +676,7 @@ impl Pages {
             };
             d.splice(&bid, 0, 0, b["text"].as_str().unwrap_or_default()).map_err(err)?;
             if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
+            for k in ["name", "size"] { if !b[k].is_null() { d.set_block_prop(&bid, k, &b[k]).map_err(err)?; } }
         }
         self.touched.push(id);
         Ok(())
@@ -733,28 +684,18 @@ impl Pages {
 
     /// A Markdown text made into a new page
     fn import(&mut self, a: &Value) -> Result<Value, String> {
-        let (title, blocks) = crate::pages_md::import_markdown(a["markdown"].as_str().ok_or("no text")?)?;
-        let made = self.add_page(&json!({ "section": a["section"], "parent": a["parent"] }))?;
-        let page = made["id"].as_str().ok_or("no page")?.to_string();
-        let id = unhex(&page).ok_or("not a page")?;
-        let (section, node) = self.find(&page).ok_or("no such page")?;
-        let sb = self.sidebar(&section)?;
-        sb.set_page(&node.id, "title", &title).map_err(err)?;
-        let sid = sb.id();
-        self.touched.push(sid);
-        let d = self.page_doc(&page)?;
-        let first = d.blocks().first().map(|b| b.id.clone());
-        for (i, b) in blocks.iter().enumerate() {
-            let kind = b["type"].as_str().filter(|k| KINDS.contains(k)).unwrap_or("text");
-            let text = b["text"].as_str().unwrap_or_default();
-            let bid = match (i, &first) {
-                (0, Some(f)) => { d.set_block_type(f, kind).map_err(err)?; f.clone() }
-                _ => d.add_block(None, usize::MAX, kind).map_err(err)?,
-            };
-            d.splice(&bid, 0, 0, text).map_err(err)?;
-            if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
-        }
-        self.touched.push(id);
+        let text = a["markdown"].as_str().ok_or("no text")?;
+        let (title, blocks) = crate::pages_md::import_markdown(text)?;
+        // its pictures are kept for the page before it is there: the window asks again with both
+        let mut id = [0u8; 16];
+        match a["page"].as_str() { Some(p) => id = unhex(p).ok_or("not a page")?, None => getrandom::getrandom(&mut id).map_err(err)? }
+        let page = hex(&id);
+        let found = crate::pages_md::found(text, "");
+        if !found.is_empty() && !a["files"].is_object() { return Ok(json!({ "id": page, "wants": found })); }
+        if self.every_page().iter().any(|(p, _)| *p == page) { return Err("that page is there already".into()); }
+        self.add_page_as(id, &json!({ "section": a["section"], "parent": a["parent"] }))?;
+        self.set_title_of(&page, &title)?;
+        self.fill(&page, &crate::pages_md::placed(blocks, &found, &a["files"]))?;
         Ok(json!({ "id": page }))
     }
 
@@ -1182,7 +1123,6 @@ fn file_stem(title: &str) -> String {
     if stem.trim().is_empty() { "Untitled".to_string() } else { stem.trim().to_string() }
 }
 
-pub const MAX_IMPORT_FILES: usize = 2_000;
 pub const MAX_IMPORT_BYTES: usize = 20_000_000;
 
 /// A file or folder name as a page title: Notion's trailing 32-digit id gone
@@ -1239,6 +1179,8 @@ mod own;
 mod words;
 #[path = "pages_written.rs"]
 mod written;
+#[path = "pages_import.rs"]
+mod import;
 #[path = "pages_rows.rs"]
 mod rows;
 #[path = "pages_table.rs"]
@@ -1719,11 +1661,11 @@ pub(crate) mod tests {
         let long: String = (0..44_000).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; format!("{}\n", format!("{x:016x}").repeat(7)) }).collect();
         let one_line = long.replace('\n', "");
         for action in [json!({ "do": "import", "markdown": format!("# Log\n```\n{long}```\n") }),
-            json!({ "do": "import_folder", "files": [{ "path": "a.html", "text": format!("<title>{one_line}</title><body>x</body>") }] }),
+            json!({ "do": "folder", "text": format!("<title>{one_line}</title><body>x</body>") }),
             json!({ "do": "import_enex", "xml": format!("<note><title>{one_line}</title><content>x</content></note>") })] {
             let (mut ma, mb, _) = two();
             let mut a = Pages::new(ma.device());
-            a.handle(&action).unwrap();
+            if action["do"] == "folder" { assert!(import::tests::bring(&mut a, &[("a.html", action["text"].as_str().unwrap())]).1.is_empty()); } else { a.handle(&action).unwrap(); }
             a.after_edit(&mut ma, 0).unwrap();
             a.push(&mut ma).unwrap();
             let mut b = Pages::new(mb.device());
@@ -3083,8 +3025,8 @@ pub(crate) mod tests {
         for (large, no_room, removed) in [(false, false, false), (false, true, false), (false, true, true), (true, false, true), (true, true, false)] {
             let (mut ma, mut mb, files, mut a, page, block, _) = written(false);
             if large {
-                let notes: Vec<Value> = (0..60).map(|i| json!({ "path": format!("Note {i}.md"), "text": format!("{i} words {}\n\n", "x".repeat(900)).repeat(30) })).collect();
-                a.handle(&json!({ "do": "import_folder", "section": "private", "files": notes })).unwrap();
+                let notes: Vec<(String, String)> = (0..60).map(|i| (format!("Note {i}.md"), format!("{i} words {}\n\n", "x".repeat(900)).repeat(30))).collect();
+                import::tests::bring(&mut a, &notes.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect::<Vec<_>>());
                 a.push(&mut ma).unwrap();
             }
             let mut b = Pages::new(mb.device());
@@ -3469,8 +3411,8 @@ pub(crate) mod tests {
     fn a_lock_in_the_middle_of_an_import_loses_none_of_it() {
         let (mut ma, mb, _) = two();
         let mut a = Pages::new(ma.device());
-        let files: Vec<Value> = (0..30).map(|i| json!({ "path": format!("Vault/Folder {}/Note {i}.md", i % 3), "text": format!("# Note {i}\n\nbody {i}") })).collect();
-        a.handle(&json!({ "do": "import_folder", "section": "private", "files": files })).unwrap();
+        let files: Vec<(String, String)> = (0..30).map(|i| (format!("Vault/Folder {}/Note {i}.md", i % 3), format!("# Note {i}\n\nbody {i}"))).collect();
+        assert!(import::tests::bring(&mut a, &files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect::<Vec<_>>()).1.is_empty());
         a.after_edit(&mut ma, 0).unwrap();
         a.save(&mut ma, true).unwrap();
         drop(a);
@@ -3480,7 +3422,7 @@ pub(crate) mod tests {
         back.push(&mut ma).unwrap();
         let mut other = Pages::new(mb.device());
         other.pull(&mb).unwrap();
-        assert_eq!(other.all_nodes().len(), 33, "30 notes in 3 folders: {:?}", other.problems());
+        assert_eq!(other.all_nodes().len(), 34, "30 notes in 3 folders of one: {:?}", other.problems());
         let titles: Vec<String> = other.all_nodes().into_iter().map(|(_, n, _)| n.title).collect();
         assert!((0..30).all(|i| titles.contains(&format!("Note {i}"))));
         assert!(other.problems().is_empty(), "{:?}", other.problems());
@@ -3659,7 +3601,7 @@ pub(crate) mod tests {
         assert_eq!(r["title"], "Reno: plan/1");
         assert_eq!(r["blocks"][0]["text"], "hello");
         assert_eq!(r["blocks"].as_array().unwrap().len(), 1);
-        assert!(p.handle(&json!({ "do": "import", "section": "private", "markdown": "x".repeat(30_000) })).is_err());
+        assert!(p.handle(&json!({ "do": "import", "section": "private", "markdown": "x".repeat(30_000) })).is_ok(), "a long line is one like any other");
     }
 
     #[test]
@@ -4097,32 +4039,36 @@ pub(crate) mod tests {
     fn a_folder_of_markdown_becomes_pages() {
         let mut p = pages();
         let id = "0123456789abcdef0123456789abcdef";
-        let r = p.handle(&json!({ "do": "import_folder", "section": "private", "files": [
-            { "path": "Vault/Home.md", "text": "# Home\n\nwelcome" },
-            { "path": format!("Vault/Projects {id}/Reno {id}.md"), "text": "- [ ] tiles\n- [x] paint" },
-            { "path": "Vault/Projects/notes.markdown", "text": "# Notes\n\nnotes" },
-            { "path": "Vault/Apple/Trip.html", "text": "<body><div>from Notes</div></body>" },
-            { "path": "Vault/.obsidian/app.json", "text": "{}" },
-            { "path": "Vault/Pictures/cat.png", "text": "binary" },
-            { "path": "Vault/.hidden/secret.md", "text": "no" },
-        ] })).unwrap();
-        assert_eq!(r["pages"], 4);
+        let (plan, said) = import::tests::bring(&mut p, &[
+            ("Vault/Home.md", "# Home\n\nwelcome"),
+            (&format!("Vault/Projects {id}/Reno {id}.md"), "- [ ] tiles\n- [x] paint"),
+            ("Vault/Projects/notes.markdown", "# Notes\n\nnotes"),
+            ("Vault/Apple/Trip.html", "<body><div>from Notes</div></body>"),
+            ("Vault/.obsidian/app.json", "{}"),
+            ("Vault/Pictures/cat.png", "binary"),
+            ("Vault/.hidden/secret.md", "no"),
+        ]);
+        assert_eq!((plan["steps"].as_array().unwrap().iter().filter(|s| s["path"].is_string()).count(), said.len()), (4, 0));
         let o = p.handle(&json!({ "do": "open" })).unwrap();
         let tree = o["tree"].as_array().unwrap();
         let titled = |t: &str| tree.iter().find(|n| n["title"] == t).unwrap_or_else(|| panic!("no page {t}: {tree:?}"));
-        assert!(titled("Home")["parent"].is_null());
+        assert!(titled("Vault")["parent"].is_null());
+        assert_eq!(titled("Home")["parent"], titled("Vault")["id"], "all of it is in one page, named as the folder");
         let projects = titled("Projects");
-        assert!(projects["parent"].is_null());
+        assert_eq!(projects["parent"], titled("Vault")["id"]);
         assert_eq!(titled("Reno")["parent"], projects["id"], "the id Notion adds is gone");
         assert_eq!(titled("Notes")["parent"], projects["id"]);
         assert!(tree.iter().any(|n| n["title"] == "Trip"), "an HTML note is a page named by its file");
-        assert_eq!(tree.len(), 6, "the folder's own name, hidden folders and other files make no pages");
+        assert_eq!(tree.len(), 7, "hidden folders and other files make no pages");
+        assert_eq!(plan["out"], json!([{ "path": "Vault/.obsidian/app.json", "hidden": true }, { "path": "Vault/Pictures/cat.png" }, { "path": "Vault/.hidden/secret.md", "hidden": true }]), "and each of them is said");
         let reno = p.handle(&json!({ "do": "read", "page": titled("Reno")["id"] })).unwrap();
         assert_eq!((reno["blocks"][0]["type"].as_str(), reno["blocks"][1]["checked"].as_bool()), (Some("todo"), Some(true)));
         // what it refuses
-        assert!(p.handle(&json!({ "do": "import_folder", "files": [{ "path": "a.txt", "text": "x" }] })).is_err());
-        assert!(p.handle(&json!({ "do": "import_folder", "files": (0..=MAX_IMPORT_FILES).map(|i| json!({ "path": format!("{i}.md"), "text": "x" })).collect::<Vec<_>>() })).is_err());
-        assert!(p.handle(&json!({ "do": "import_folder", "files": [{ "path": "../../etc/x.md", "text": "# hi" }] })).is_ok(), "dots in a path are dropped, not followed");
+        assert!(p.handle(&json!({ "do": "import_plan", "paths": ["a.zip"] })).is_err());
+        let up = p.handle(&json!({ "do": "import_plan", "paths": ["../../etc/x.md"] })).unwrap();
+        assert_eq!(up["steps"].as_array().unwrap().iter().map(|s| s["title"].as_str().unwrap()).collect::<Vec<_>>(), ["x"], "dots in a path are dropped, not followed");
+        let o = p.handle(&json!({ "do": "open" })).unwrap();
+        assert_eq!(o["tree"].as_array().unwrap().iter().find(|n| n["id"] == up["top"]).unwrap()["title"], "etc", "and the folder is a page as any other");
     }
 
     #[test]

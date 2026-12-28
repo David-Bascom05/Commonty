@@ -1033,6 +1033,20 @@ the document model in JavaScript).
   sub-page, a CSV per database, attachments beside), self-contained HTML,
   and PDF through the system's print (the desktop webview's print, Android's
   print service): no PDF library.
+- A folder comes in one file at a time (`pages_import.rs`, `import.js`), so that
+  one that cannot stops nothing after it. The app plans it from the paths alone:
+  one page for the folder, those above before those in them; a folder with a file
+  of its name beside it is that file's page. A page's id is worked out from the
+  folder's page and the file's place, so the same folder again makes none twice,
+  finds it where it was renamed or moved, and leaves what has words in it.
+  - A text first says which pictures and files it has, beside it or in base64 in
+    the text. The window keeps each for the page, then asks for the page with them,
+    whole. One that did not come is said by its words there and in the list.
+  - A CSV file is a table: its first column the names, a column a number or a
+    checkbox where all its cells are. A text in the folder of a table whose title
+    is a row's name is that row's page.
+  - A bar at the side counts, can stop it, and says at the end what did not come in
+    under its reason. There is no most of files; what is too large says so.
 - Import runs on the device; every importer parses untrusted files, has
   size limits and is fuzzed. A large import writes one snapshot per page,
   not an update per block.
