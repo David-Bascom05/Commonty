@@ -2290,3 +2290,88 @@ fn one_who_left_puts_no_other_batch_where_one_is_waited_for() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A log is set aside below what had settled of it, and its device is still in
+/// use: it comes by again. All it had written, counted and taken away stands as
+/// before, what it wrote since too, for nobody changed those cells; and the
+/// person is asked nothing about what stands
+#[test]
+fn a_log_set_aside_below_what_had_settled_is_made_again() {
+    use commonty_records_store::chain::{Change, Link};
+    let mut wrong = Vec::new();
+    for (since, others) in [(false, false), (true, false), (false, true), (true, true)] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+        let ids: Vec<[u8; 16]> = (0..20).map(|i| add(&mut b, &format!("note {i}"))).collect();
+        let by_a = add(&mut a, "written by a");
+        for _ in 0..2 {
+            sync(&mut b, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        b.edit(&T, |e| {
+            e.count(ids[0], PLAYS, 5);
+            e.count(by_a, PLAYS, 2);
+            e.put(by_a, A, "changed by b");
+            e.delete(ids[1]);
+        })
+        .unwrap();
+        a.edit(&T, |e| e.count(ids[0], PLAYS, 3)).unwrap();
+        for _ in 0..2 {
+            sync(&mut b, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        a.checkpoint(&boxes).unwrap();
+        for _ in 0..3 {
+            sync(&mut b, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        if since {
+            b.edit(&T, |e| {
+                e.count(ids[0], PLAYS, 4);
+                e.put(ids[2], A, "changed since");
+            })
+            .unwrap();
+            sync(&mut b, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        let shows = |db: &Db| (db.list(&T, 50).len(), db.total(&T, ids[0], PLAYS), db.total(&T, by_a, PLAYS), db.text(&T, by_a, A), db.text(&T, ids[1], A), db.text(&T, ids[2], A));
+        let mut well = shows(&a);
+        assert_eq!(shows(&b), well);
+        let log = b.store().unwrap().log();
+        let (name, plain) = {
+            let store = a.store().unwrap();
+            assert!(store.replica.settled().is_some_and(|c| c.frontier.get(&log).is_some_and(|h| h.count > 0)), "nothing settled");
+            let (number, prev) = (store.chain().length, store.chain().head);
+            (keys(11).link_name(number), Link { number, prev, change: Change::SetAside { log, count: 0, last: [0; 32] } }.encode())
+        };
+        place.put(&name, &keys(11).seal_as(&name, &plain).unwrap()).unwrap();
+        sync(&mut a, &boxes, days(2));
+        if others {
+            a.edit(&T, |e| e.put(ids[3], A, "a's own word")).unwrap();
+            a.edit(&T, |e| e.count(ids[0], PLAYS, 1)).unwrap();
+            well.1 += 1;
+        }
+        for _ in 0..4 {
+            sync(&mut a, &boxes, days(3));
+            sync(&mut b, &boxes, days(3));
+        }
+        let mut new = open(&d.path().join("new"), 14);
+        sync(&mut new, &boxes, days(3));
+        sync(&mut a, &boxes, days(3));
+        for (who, db) in [("a", &a), ("b", &b), ("new", &new)] {
+            if shows(db) != well {
+                wrong.push(format!("since {since}, others {others}: {who} shows {:?} for {well:?}", shows(db)));
+            }
+        }
+        let asked: Vec<Option<u8>> = b.unsent().iter().filter(|u| u.field == "plays").map(|u| u.value.as_ref().map(|v| v[0])).collect();
+        if !b.unsent().is_empty() {
+            wrong.push(format!("since {since}, others {others}: b's person is asked about {} changes, counts of {asked:?} among them", b.unsent().len()));
+        }
+        if others && a.text(&T, ids[3], A).as_deref() != Some("a's own word") {
+            wrong.push(format!("since {since}: a's own word gone: {:?}", a.text(&T, ids[3], A)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
