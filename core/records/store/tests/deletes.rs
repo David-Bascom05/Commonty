@@ -1,6 +1,6 @@
 //! What deletes for good (.github/tests/test_deletes.py): nothing goes while it
 //! may be the only copy.
-use commonty_records_store::app::{Db, Indexes, Latest, Table, Text};
+use commonty_records_store::app::{Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::{Standing, Withheld};
 use commonty_storage::boxes::{MemStore, PieceStore};
@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 
 const T: Table = Table::new("notes", 1);
 const A: Text = Text::new("a");
-const SEEN: Latest = Latest::new("seen");
 
 /// A box that notes what it is asked to drop. While it lies, a page comes to
 /// it as if another had just been put there, and what is there is no page
@@ -476,7 +475,7 @@ fn written_after_an_older_folder_was_recovered_is_not_passed_over() {
     let before: Vec<_> = fs::read_dir(&home).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_file()).map(|p| (p.clone(), fs::read(p).unwrap())).collect();
     let mut a = open(&home, 11);
     for n in 0..5 {
-        a.edit(&T, |e| e.put(id, SEEN, format!("before {n}").as_str())).unwrap();
+        a.edit(&T, |e| e.put(id, A, format!("before {n}").as_str())).unwrap();
         sync(&mut a, &boxes, days(1));
     }
     drop(a);
@@ -491,13 +490,13 @@ fn written_after_an_older_folder_was_recovered_is_not_passed_over() {
     }
     let (mut a, _) = Db::recover(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
     let new = add(&mut a, "after");
-    a.edit(&T, |e| e.put(id, SEEN, "after")).unwrap();
+    a.edit(&T, |e| e.put(id, A, "after")).unwrap();
     sync(&mut a, &boxes, days(1));
     for _ in 0..2 {
         sync(&mut b, &boxes, days(1));
         sync(&mut a, &boxes, days(1));
     }
     assert_eq!(b.text(&T, new, A).as_deref(), Some("after"));
-    let shown = b.text(&T, id, SEEN);
+    let shown = b.text(&T, id, A);
     assert!(shown.as_deref() == Some("after") || !a.unsent().is_empty(), "{shown:?}");
 }
