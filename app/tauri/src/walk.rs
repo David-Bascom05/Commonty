@@ -1467,6 +1467,7 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
 
 // One step: what to do in the page, the screenshot's name, and what must be
 // on the page after
+#[derive(Clone, Copy)]
 struct Step {
     name: &'static str,
     act: &'static str,
@@ -3811,8 +3812,8 @@ fn phone() -> Vec<Step> {
         s("PhoneGit", "__w.home('Git')", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-home .member-row') && !document.querySelector('c-header').classList.contains('sub')"),
-        // Music's search on a phone: the field opens, its list as wide as the window under it
-        s("PhoneMusicSearch", "import('./app.js').then((m) => m.go('music', { view: { kind: 'home' } })); setTimeout(() => { document.querySelector('c-header .search-open').click(); const f = document.querySelector('c-header').searchField; f.value = 'mango'; f.dispatchEvent(new Event('input', { bubbles: true })); }, 500)", "=document.querySelector('.mu-sug .what b')?.textContent === 'Mango Season' && Math.round(document.querySelector('.mu-sugs').getBoundingClientRect().width) === innerWidth && document.querySelector('.mu-sugs').getBoundingClientRect().top >= 40"),
+        // Music's search on a phone, once its page is there: the field opens, its list as wide as the window under it
+        s("PhoneMusicSearch", "import('./app.js').then((m) => m.go('music', { view: { kind: 'home' } })); const there = setInterval(() => { if (!document.querySelector('.mu-home .mu-card')) return; clearInterval(there); document.querySelector('c-header .search-open').click(); const f = document.querySelector('c-header').searchField; f.value = 'mango'; f.dispatchEvent(new Event('input', { bubbles: true })); }, 50)", "=document.querySelector('.mu-sug .what b')?.textContent === 'Mango Season' && Math.round(document.querySelector('.mu-sugs').getBoundingClientRect().width) === innerWidth && document.querySelector('.mu-sugs').getBoundingClientRect().top >= 40"),
         s("PhoneMusicSearched", "document.querySelector('.mu-sug').click()", "=document.querySelector('.mu-hero h1')?.textContent === 'Mango Season' && !document.querySelector('.mu-sugs') && !document.querySelector('c-header').classList.contains('searching')"),
         // the player over the page, from the bar: its cover large, the order, the queue over it
         s("PhoneMusicPlay", "document.querySelector('.mu-table .mu-pc').click(); document.querySelector('.mu-up').click()", "=document.querySelector('.mu-bar.open') && document.querySelector('.mu-hub .mu-hubcover').getBoundingClientRect().width >= 200 && document.querySelector('.mu-hub').scrollWidth <= innerWidth && document.querySelector('.mu-hubfrom').textContent.startsWith('Playing from ') && document.querySelector('.mu-right').getBoundingClientRect().right <= innerWidth && document.querySelector('.mu-right').getBoundingClientRect().bottom <= innerHeight && document.activeElement.closest('.mu-down')?.getBoundingClientRect().height >= 44 && [...document.querySelectorAll('.mu-ctls button')].every((b) => b.getBoundingClientRect().height >= 44)"),
@@ -3879,8 +3880,18 @@ fn android() -> Vec<Step> {
         s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
     ];
     // from the invite to Home the screens and their steps are the computer's
-    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail"));
-    steps.extend(phone());
+    // but where a phone shows the guides its own way: the list or a guide, by presses
+    let own = [
+        s("DocsWidth", "", "=(() => { const w = (q) => document.querySelector(q).getBoundingClientRect().width; window.__note = `list ${Math.round(w('.doc-side'))} of ${innerWidth}, text ${Math.round(w('.doc-page'))}`; return Math.abs(w('.doc-side') - innerWidth) < 2 && w('.doc-page') === 0; })()"),
+        s("DocsFolders", "__w.click('.doc-list .leaf .name', 'Apps'); __w.click('.leaf[data-path=\"Apps/Files\"] .name'); __w.click('.doc-list .leaf .name', 'Start here')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Start here\"]').ariaExpanded === 'false'"),
+        // the keyboard's own Enter opens the guide found, in the list's place
+        s("DocsSearchKeys", "{ const i = document.querySelector('.doc-side input'); __w.type('.doc-side input', 'recovery key'); window.__first = document.querySelector('.doc-found').dataset.page; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }", "=document.querySelector('.doc-found.on')?.dataset.page === window.__first && document.querySelector('.docs-page.reading .doc-page h1')?.getBoundingClientRect().width > 0"),
+        // back through every guide opened, however many a phone's steps opened
+        s("DocsBack", "{ const back = setInterval(() => { const b = document.querySelector('.doc-side c-button button'); if (b) b.click(); else clearInterval(back); }, 100); }", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
+    ];
+    let theirs = desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail");
+    steps.extend(theirs.map(|st| own.iter().find(|o| o.name == st.name).copied().unwrap_or(st)));
+    steps.extend(phone().into_iter().map(|st| if st.name == "PhoneHome" { Step { still: "the guides before it end on Home", ..st } } else { st }));
     steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
     // the other direction, from that screen: the phone reads a new device's code
     steps.push(s("ScanCode", "__w.click('.flow c-button button', 'Scan its code')", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"));
@@ -4064,12 +4075,12 @@ fn in_sections(steps: Vec<Step>, table: &[(&str, &str)], orgs: &[(&str, &str, &s
     let mut section = "shell";
     steps
         .into_iter()
-        .filter_map(|st| {
+        .filter(|st| {
             if let Some((_, s)) = table.iter().find(|(n, _)| *n == st.name) {
                 section = s;
             }
             let here = if orgs.iter().any(|(n, _, _)| *n == st.name) { "org" } else { section };
-            chosen.as_ref().is_none_or(|c| c.contains(&here)).then_some(st)
+            chosen.as_ref().is_none_or(|c| c.contains(&here))
         })
         .collect()
 }
