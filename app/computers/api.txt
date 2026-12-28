@@ -127,7 +127,7 @@ crate::keys: pub fn read(path: &str, bytes: &[u8]) -> Option<Kept>
 crate::keys: pub fn written(k: &Kept) -> Zeroizing<Vec<u8>>
 crate::keys: pub trait Door
 crate::keys: pub trait Door :: fn gone(&self) -> Result<BTreeSet<u64>, String>
-crate::keys: pub trait Door :: fn login(&self, id: &str, key: &SigningKey, script: &str) -> Result<(), No>
+crate::keys: pub trait Door :: fn login(&self, id: &str, keys: &[SigningKey], script: &str) -> Result<(), No>
 crate::keys: pub trait Door :: fn now(&self) -> u64
 crate::keys: pub trait Door :: fn own(&self) -> Result<SigningKey, String>
 crate::keys: pub trait Door :: fn sent(&self) -> bool

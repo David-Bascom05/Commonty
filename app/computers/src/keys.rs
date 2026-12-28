@@ -52,8 +52,9 @@ pub trait Door {
     /// this device's own key, which computers from before let in
     fn own(&self) -> Result<SigningKey, String>;
     fn now(&self) -> u64;
-    /// `script` run on the computer by its owner, let in by `key` alone
-    fn login(&self, id: &str, key: &SigningKey, script: &str) -> Result<(), No>;
+    /// `script` run on the computer by its owner, let in by one of `keys`
+    /// alone, at most `OFFERED`
+    fn login(&self, id: &str, keys: &[SigningKey], script: &str) -> Result<(), No>;
 }
 
 /// What a look came to
@@ -123,6 +124,19 @@ pub fn offered(all: &[Kept], id: &str, own: Option<&SigningKey>) -> Vec<SigningK
     out
 }
 
+// every key the computer `id` may let in, the newest first
+fn every(all: &[Kept], id: &str, own: Option<&SigningKey>) -> Vec<SigningKey> {
+    let mut its: Vec<&Kept> = all.iter().filter(|k| k.of == id).collect();
+    its.sort_by_key(|k| (std::cmp::Reverse(k.at), print(&k.key)));
+    let mut out: Vec<SigningKey> = vec![];
+    for k in its.into_iter().map(|k| &k.key).chain(own) {
+        if !out.contains(k) {
+            out.push(k.clone());
+        }
+    }
+    out
+}
+
 /// One look at the computer `id`, which runs: its key stored if this device's
 /// opens it and none is, and changed if a device that could read it left the
 /// account. Cut anywhere, a stored key still opens it
@@ -131,7 +145,7 @@ pub fn look(w: &dyn Door, id: &str) -> Result<Look, String> {
     let gone = w.gone()?;
     let own = w.own()?;
     if !all.iter().any(|k| k.of == id) {
-        match w.login(id, &own, "true") {
+        match w.login(id, std::slice::from_ref(&own), "true") {
             Ok(()) => {}
             Err(No::NotLetIn) => return Ok(Look::Closed),
             Err(No::Else(e)) => return Err(e),
@@ -158,13 +172,16 @@ pub fn look(w: &dyn Door, id: &str) -> Result<Look, String> {
             k.key
         }
     };
-    match w.login(id, &new, "true") {
+    let with_new = std::slice::from_ref(&new);
+    match w.login(id, with_new, "true") {
         Ok(()) => {}
         Err(No::Else(e)) => return Err(e),
         Err(No::NotLetIn) => {
             let mut put = false;
-            for k in offered(&all, id, Some(&own)).iter().filter(|k| **k != new) {
-                match w.login(id, k, &adding(&new)) {
+            // each it ever had: an old backup may bring back any
+            let had: Vec<SigningKey> = every(&all, id, Some(&own)).into_iter().filter(|k| *k != new).collect();
+            for some in had.chunks(OFFERED) {
+                match w.login(id, some, &adding(&new)) {
                     Ok(()) => {
                         put = true;
                         break;
@@ -176,7 +193,7 @@ pub fn look(w: &dyn Door, id: &str) -> Result<Look, String> {
             if !put {
                 return Ok(Look::Closed);
             }
-            w.login(id, &new, "true").map_err(|e| match e {
+            w.login(id, with_new, "true").map_err(|e| match e {
                 No::NotLetIn => "it does not let in the new key it was given; the old one stays".to_string(),
                 No::Else(e) => e,
             })?;
@@ -186,7 +203,7 @@ pub fn look(w: &dyn Door, id: &str) -> Result<Look, String> {
     if !w.sent() {
         return Ok(Look::Later);
     }
-    w.login(id, &new, &taking_out(&new, &stale)).map_err(|e| match e {
+    w.login(id, with_new, &taking_out(&new, &stale)).map_err(|e| match e {
         No::NotLetIn => "it no longer lets in the new key".to_string(),
         No::Else(e) => e,
     })?;
@@ -210,7 +227,7 @@ echo "{}" >>"$t"; put; fi"#, blob(new), line(new))
 
 fn taking_out(new: &SigningKey, old: &[SigningKey]) -> String {
     let old: String = old.iter().map(|k| format!(" -e \"{}\"", blob(k))).collect();
-    format!(r#"{BEGIN}grep -vF{old} "$f" >"$t" || true
+    format!(r#"{BEGIN}grep -vF{old} "$f" >"$t" || [ $? -eq 1 ]
 if ! grep -qF "{}" "$t"; then echo "the new key is not there: the old one stays" >&2; exit 1; fi
 if ! cmp -s "$t" "$f"; then put; fi"#, blob(new))
 }
@@ -484,15 +501,14 @@ mod tests {
         fn now(&self) -> u64 {
             100 + self.stored.borrow().len() as u64
         }
-        fn login(&self, id: &str, k: &SigningKey, script: &str) -> Result<(), No> {
+        fn login(&self, id: &str, keys: &[SigningKey], script: &str) -> Result<(), No> {
+            assert!(!keys.is_empty() && keys.len() <= OFFERED, "a server hangs up after six");
             assert_eq!(id, "a");
             self.step().map_err(No::Else)?;
             if !self.on.get() {
                 return Err(No::Else("no answer".into()));
             }
-            if !self.has(k) {
-                return Err(No::NotLetIn);
-            }
+            let Some(k) = keys.iter().find(|k| self.has(k)) else { return Err(No::NotLetIn) };
             self.asked.borrow_mut().push(hex::encode(k.verifying_key().to_bytes()));
             sh(self.home.path(), script)
         }
@@ -590,8 +606,8 @@ mod tests {
             fn gone(&self) -> Result<BTreeSet<u64>, String> { self.0.gone() }
             fn own(&self) -> Result<SigningKey, String> { self.0.own() }
             fn now(&self) -> u64 { self.0.now() }
-            fn login(&self, id: &str, k: &SigningKey, s: &str) -> Result<(), No> {
-                if *k == key(1) { self.0.login(id, k, s) } else { Err(No::NotLetIn) }
+            fn login(&self, id: &str, k: &[SigningKey], s: &str) -> Result<(), No> {
+                if k[0] == key(1) { self.0.login(id, k, s) } else { Err(No::NotLetIn) }
             }
         }
         let w = Deaf(World::new(&[&key(1)]));
@@ -635,6 +651,37 @@ mod tests {
         // stored for this one only now, after 7 left
         assert_eq!(look(&w, "a"), Ok(Look::Fine));
         assert!(!w.has(&key(1)) && w.opens());
+    }
+
+    // after many removals an old backup may hold any of the keys there were
+    #[test]
+    fn whichever_stored_key_an_old_backup_has_opens_it() {
+        for had in 1..=12 {
+            let w = World::new(&[&key(had)]);
+            *w.stored.borrow_mut() = (1..=12).map(|n| kept(n, n.into(), &(0..u64::from(n)).collect::<Vec<_>>())).collect();
+            *w.gone.borrow_mut() = (0..12).collect();
+            assert_eq!(look(&w, "a"), Ok(Look::Fine), "{had}");
+            assert!(w.has(&key(12)) && (had == 12 || !w.has(&key(had))), "{had}");
+        }
+    }
+
+    // a file grep cannot read is not one without the old key
+    #[test]
+    fn what_cannot_be_read_is_left_as_it_is() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join(".ssh")).unwrap();
+        std::fs::create_dir(d.path().join("bin")).unwrap();
+        let f = d.path().join(".ssh/authorized_keys");
+        let text = format!("{}\n{}\n{OWNERS}\n", line(&key(1)), line(&key(2)));
+        std::fs::write(&f, &text).unwrap();
+        // says part of it, the new key too, then fails
+        let real = program("grep").unwrap();
+        let fake = d.path().join("bin/grep");
+        std::fs::write(&fake, format!("#!/bin/sh\ncase \"$1\" in -vF) echo '{}'; exit 2;; esac\nexec '{}' \"$@\"\n", line(&key(2)), real.display())).unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let script = format!("PATH='{}':$PATH; {}", d.path().join("bin").display(), taking_out(&key(2), &[key(1)]));
+        assert!(sh(d.path(), &script).is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), text, "the owner's own line is still there");
     }
 
     #[test]
