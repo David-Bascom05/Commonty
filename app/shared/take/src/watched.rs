@@ -2,12 +2,13 @@
 //! yet. The app says which files it wants, takes each new one and keeps what
 //! is known between two passes (`Watched`, sealed on the device: it names a
 //! person's files). It goes one way: a file deleted from a folder changes
-//! nothing in the app. A file is known by path, size, time and bytes, and one
+//! nothing in the app. A file is
+//! known by path, size and time, and by its bytes wherever it is moved to; one
 //! still being written (changed in the last minute) waits.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -290,6 +291,23 @@ mod tests {
         let mut again = app.kept.borrow()[0].clone();
         let rest = took(&mut again, now() + 100);
         assert_eq!((rest.len(), rest[0].as_str()), (25, "03.flac"));
+    }
+
+    #[test]
+    fn a_file_or_folder_renamed_or_moved_is_not_taken_again() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("trip")).unwrap();
+        for f in ["a.flac", "trip/b.flac", "trip/c.flac"] { std::fs::write(d.path().join(f), f).unwrap(); }
+        let mut w = Watched::default();
+        w.add(vec![d.path().into()]);
+        assert_eq!(took(&mut w, now() + 100).len(), 3);
+        std::fs::rename(d.path().join("a.flac"), d.path().join("song.flac")).unwrap();
+        std::fs::rename(d.path().join("trip"), d.path().join("Norway")).unwrap();
+        assert!(took(&mut w, now() + 200).is_empty(), "the same songs under other names");
+        // another song under a name there was
+        std::fs::write(d.path().join("a.flac"), "another").unwrap();
+        assert_eq!(took(&mut w, now() + 300), ["a.flac"]);
+        assert!(took(&mut w, now() + 400).is_empty());
     }
 
     #[test]
