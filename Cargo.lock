@@ -2412,6 +2412,7 @@ dependencies = [
 name = "commonty-games-mods"
 version = "0.1.0"
 dependencies = [
+ "commonty-games-core",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2428,6 +2429,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "zip",
 ]

@@ -109,6 +109,7 @@ MAY = {
         SPENT: "ack_one batch drop_stale_notices mailbox_put password_finish",
         CARRIES: "forget_account with_writes",
         "closed, not restored, and the log's time is past its last day": "expire_due",
+        "a word of a device not heard from for 37 days, by this service's clock; said again when it next reads": "kinds_known",
     },
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
@@ -144,7 +145,7 @@ MAY = {
     "core/feed/src/local.rs": {OWN: "listen"},
     "core/games/box/src/lib.rs": {OWN: "copy_pieces take_out"},
     "core/games/runner/src/confined.rs": {CARRIES: "remove", OWN: "create write"},
-    "core/games/runner/src/game.rs": {OWN: "start"},
+    "core/games/runner/src/game.rs": {OWN: "start", ASKED: "try_anew"},
     "core/games/runner/src/main.rs": {OWN: "main"},
     "core/games/runner/src/serve.rs": {SPENT: "take"},
     "core/games/runner/src/world.rs": {
@@ -178,7 +179,7 @@ MAY = {
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "move_to_with named_in pack_reached transfer_lfs",
-        ASKED: "delete rename",
+        ASKED: "delete rename_with",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
