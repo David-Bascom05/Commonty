@@ -4,6 +4,15 @@ box.start()
 box.wait_for_unit("multi-user.target")
 box.succeed("test -c /dev/kvm")
 box.wait_for_unit("commonty-ci-transport.service")
+
+
+def firewalls():
+    """The rules of the sites program's account and of CI's, both in force"""
+    return [box.succeed(f"nft -s list table inet {t}") for t in ("commonty-sites", "commonty-ci")]
+
+
+before = firewalls()
+assert f"meta skuid != {box.succeed('id -u commonty-sites').strip()} accept" in before[0], before[0]
 box.copy_from_host(nix["example"], "/tmp/site")
 git = "git -C /tmp/site -c user.name=fixture -c user.email=fixture@example.invalid"
 box.succeed(
@@ -22,3 +31,5 @@ files = sorted(m.removeprefix("./") for m in made if m.endswith(".html"))
 # what the build made, and nothing else of the repository
 assert files == ["commonty-site/about.html", "commonty-site/index.html"], made
 assert "A site with a build" in box.succeed("tar -xOf /tmp/built.tar --wildcards '*commonty-site/index.html'")
+# the job left the box's own rules as they were
+assert firewalls() == before
