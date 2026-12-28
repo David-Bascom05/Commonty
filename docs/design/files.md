@@ -254,6 +254,13 @@ name. A second one of the same person and minute ends in `, 2`.
 
 ## Shared spaces
 
+`SPACE_WRITES` (`app/device/src/shared.rs`) is off until large spaces keep
+their lists in parts: nothing is put into a space, or taken back out of it, from
+the window, the drive or the terminal, and the window does not offer it.
+Reading a space, and Who has it, are as they are. Off, each way in is refused
+and keeps nothing for later (`with_space_writes_off_nothing_goes_into_a_space`).
+The rest of this part is how it is once it is on.
+
 "Share with" gives a space a copy of a file or folder as it is now; uploads
 and drops go into the space that is open. Only where the person may
 write. Each file goes through the uploads' queue, is sealed on this device

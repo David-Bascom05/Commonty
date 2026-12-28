@@ -63,6 +63,7 @@ fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
         None,
         None,
     );
+    commonty_app_device::testing::space_writing(&ann, true);
     let secret = new_secret().unwrap();
     users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
     ann.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();

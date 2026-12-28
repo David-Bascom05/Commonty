@@ -114,6 +114,7 @@ impl Device {
     /// Files this person gave to a space are gone from it, for everyone. Kept
     /// here until the space has it, so what cuts the network off loses nothing
     pub fn take_back(&self, files: &[Given], record: &str) -> Result<Value, String> {
+        self.may_write_space()?;
         commonty_accounts::users::hex32(record)?;
         if files.is_empty() {
             return Err("Only who added it can take it back".into());
