@@ -357,16 +357,19 @@ async function doSaveEntry(page, r) {
     const { _shared, _was, _gone, ...plain } = sent;
     saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
   } catch (e) { fail(e); return false; }
-  picked = saved.id;
-  if (editing === r && snap(r) !== snap(sent)) {
+  picked = saved.beside ?? saved.id;
+  if (editing === r && !saved.beside && snap(r) !== snap(sent)) {
     // typed while it saved: the editor goes on from what was saved; the draft it had is the saved one's, a new one follows
     dropDraft(editName);
     r.id = saved.id;
     delete r._was; delete r._gone;
     r.revisionDate = saved.revisionDate ?? r.revisionDate;
-    editBase = snap({ ...sent, id: r.id, revisionDate: r.revisionDate });
+    // the version it is now, which the next save is made on
+    if (saved.version) r.version = saved.version;
+    editBase = snap({ ...sent, id: r.id, revisionDate: r.revisionDate, ...(saved.version && { version: r.version }) });
   } else if (editing === r) endEdit("item");
-  toast("Saved");
+  if (saved.beside) toast("Saved. Another device changed this entry too: choose what to keep of each", { ms: 15000 });
+  else toast("Saved");
   try { await load(page); } catch (e) { fail(e); }
   return true;
 }
