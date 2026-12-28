@@ -12,6 +12,8 @@ pub(super) const REFUSES: u8 = 1;
 const SILENT: u8 = 2;
 // cut at the question for a member's mail key, and at no other
 const NO_KEYS: u8 = 3;
+// the mail service has too many waiting for bob, and none for another
+const BOB_FULL: u8 = 4;
 
 // a service behind a line that can be cut
 fn line(to: &str) -> (String, Arc<AtomicU8>) {
@@ -23,7 +25,7 @@ fn line(to: &str) -> (String, Arc<AtomicU8>) {
         let mut held = Vec::new();
         for from in listener.incoming().flatten() {
             match is.load(Ordering::SeqCst) {
-                ANSWERS | NO_KEYS => {}
+                ANSWERS | NO_KEYS | BOB_FULL => {}
                 SILENT => {
                     held.push(from);
                     continue;
@@ -37,6 +39,13 @@ fn line(to: &str) -> (String, Arc<AtomicU8>) {
                 while let Ok(n @ 1..) = std::io::Read::read(&mut asks, &mut some) {
                     if now.load(Ordering::SeqCst) == NO_KEYS && some[..n].windows(13).any(|w| w == b"/v1/mail-key/") {
                         let _ = asks.shutdown(std::net::Shutdown::Both);
+                        break;
+                    }
+                    let has = |what: &[u8]| some[..n].windows(what.len()).any(|w| w == what);
+                    if now.load(Ordering::SeqCst) == BOB_FULL && has(b"POST /mail/deliver") && has(b"bob") {
+                        let _ = asks.write_all(b"HTTP/1.1 429 Too Many Requests\r\ncontent-length: 4\r\nconnection: close\r\n\r\nfull");
+                        let _ = asks.shutdown(std::net::Shutdown::Write);
+                        while let Ok(1..) = std::io::Read::read(&mut asks, &mut some) {}
                         break;
                     }
                     if on.write_all(&some[..n]).is_err() {
@@ -204,6 +213,25 @@ fn a_mail_waits_when_only_the_key_is_not_answered() {
     away.lines[0].store(ANSWERS, Ordering::SeqCst);
     assert_eq!(tries(ann), json!({ "sent": 1, "waiting": 0, "problems": [] }));
     assert_eq!(bodies(bob).len(), 1);
+}
+
+// the mail service takes no more for bob until his device took some: his copy
+// waits and nobody is told to send it again, the others' go
+#[test]
+fn a_mail_waits_for_a_member_who_has_too_many_waiting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let (bob, cem) = (&w.member("bob"), &w.member("cem"));
+    pump(&w.svc, &w.mail, now());
+    away.lines[1].store(BOB_FULL, Ordering::SeqCst);
+    let t = text("bob, cem", "", "", "at ten");
+    assert_eq!(go(ann, &t, keep(ann, &t)).unwrap(), json!({ "ok": true, "waits": true }));
+    assert_eq!((bodies(cem).len(), bodies(bob).len()), (1, 0));
+    assert_eq!(tries(ann), json!({ "sent": 0, "waiting": 1, "problems": [] }));
+    away.lines[1].store(ANSWERS, Ordering::SeqCst);
+    assert_eq!(tries(ann), json!({ "sent": 1, "waiting": 0, "problems": [] }));
+    assert_eq!((bodies(cem).len(), bodies(bob).len()), (1, 1));
 }
 
 fn tries(d: &Device) -> Value {
