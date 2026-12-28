@@ -121,7 +121,9 @@ pub fn arranging(device: &Device, on: bool) {
 /// A text another device typed under `name` meanwhile, as a sync brings it: an
 /// app's `saves` shows it among `others`. Unlocked only
 pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8]) {
-    device.with_client_mut(|c| c.put_on(name, text, None).map(drop).map_err(|e| e.to_string())).unwrap();
+    // not `with_client_mut`: that is a person's change, which gives storage first
+    // what waits here
+    device.with_client_mut_bg(|c| c.put_on(name, text, None).map(drop).map_err(|e| e.to_string())).unwrap();
 }
 
 /// The device of `dir` as a new start of the app finds it
