@@ -86,6 +86,7 @@ crate::answers: impl Kept :: pub fn put(&mut self, key: String, body: String, no
 crate::answers: pub const FRESH_SECS: u64
 crate::answers: pub const MOST_KEPT: usize
 crate::answers: pub fn keepable(method: &str, path: &str, query: Option<&str>) -> bool
+crate::answers: pub fn no_allowance_key(method: &str, path: &str, seed_bound: bool) -> Option<(u16, &'static str)>
 crate::answers: pub fn nothing_here(path: &str) -> bool
 crate::blobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Blob
 crate::blobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Blob :: pub bytes: u64
