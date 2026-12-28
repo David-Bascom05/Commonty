@@ -381,6 +381,10 @@ pub struct Thing {
     /// saved in a shared space on this device, and not sent yet
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unsent: bool,
+    /// what it is shown as, where that is not its name: a second version
+    /// that an earlier version of the app named by a number
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// One thing, decrypted for the window to show and nothing else

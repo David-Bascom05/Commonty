@@ -1009,6 +1009,54 @@ impl Speaker for Reader {
     fn sign(&self, bytes: &[u8]) -> [u8; 64] { commonty_storage::keys::KeySigner::sign(&self.0, bytes) }
 }
 
+// Another name does not make a file another's: what one put into a space, and
+// may take back, is told by who wrote it
+#[test]
+fn a_renamed_file_stays_its_authors() {
+    use commonty_accounts_keys::content::Content;
+    use commonty_accounts_worker::content::Namespace;
+    let w = world();
+    let (dw, rw) = (key(2), key(12));
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "photos".into(), thing: hex::encode([9;32]) };
+    let b = Boxes::new(&w);
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &key(2), &mut owner.ring, namespace.clone()).unwrap();
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &namespace);
+    {
+        let mut c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &stores).unwrap();
+        for n in ["a", "b", "c", "d"] { c.put(n, n.as_bytes(), 1).unwrap(); }
+        c.commit().unwrap();
+    }
+    let p = Content::prepare(&member.users, member.t.as_ref(), ravi, &key(12), &mut member.ring, namespace.clone()).unwrap();
+    let member_stores = b.stores(&w, p.reader(), ravi, key(12), &namespace);
+    {
+        let mut c = Content::open_prepared(&member.users, ravi, &rw, &mut member.ring, p, &member_stores).unwrap();
+        c.rename("a", "a1").unwrap();
+        c.commit().unwrap();
+        c.rename("a1", "a2").unwrap();
+        c.rename("b", "b1").unwrap();
+        c.rename("c", "c1").unwrap();
+        c.commit().unwrap();
+        // under its own name again, and one that is written anew
+        c.rename("b1", "b").unwrap();
+        c.put("c1", b"the member's", 2).unwrap();
+        // the name that is free is another file's
+        c.put("a", b"the member's too", 2).unwrap();
+        c.put("new", b"new", 2).unwrap();
+        c.rename("new", "new1").unwrap();
+        c.commit().unwrap();
+    }
+    let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, namespace, &stores).unwrap();
+    let by = |n: &str| c.author(n).unwrap().unwrap();
+    for n in ["a2", "b", "d"] { assert_eq!(by(n), w.david, "{n}"); }
+    for n in ["c1", "a", "new1"] { assert_eq!(by(n), ravi, "{n}"); }
+    assert_eq!((c.get("a2").unwrap(), c.get("b").unwrap(), c.get("c1").unwrap()), (b"a".to_vec(), b"b".to_vec(), b"the member's".to_vec()));
+}
+
 #[test]
 fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
     use commonty_accounts_keys::content::{reader_public, Content};
@@ -1574,6 +1622,23 @@ fn durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotent
         let mut wrong = serde_json::from_slice::<commonty_accounts_keys::content::FileEdit>(&serde_json::to_vec(&edit).unwrap()).unwrap();
         wrong.namespace.thing = hex::encode([44;32]);
         assert!(c.apply_file_edit(&wrong).is_err());
+        // the app says whose version it is and when. One kept under its number
+        // by an earlier version of the app is not stored again
+        c.set_second("ann's version, 26 Dec 16.20");
+        assert_eq!(c.apply_file_edit(&edit).unwrap(), conflict);
+        c.remove(&conflict).unwrap();
+        assert_eq!(c.apply_file_edit(&edit).unwrap(), "notes (ann's version, 26 Dec 16.20).txt");
+        assert_eq!(c.apply_file_edit(&edit).unwrap(), "notes (ann's version, 26 Dec 16.20).txt", "the same one again is there");
+        // another in the same minute: nobody's bytes give way
+        let mut next = c.file_edit("notes.txt", b"a second offline edit", 2).unwrap();
+        next.base = None;
+        assert_eq!(c.apply_file_edit(&next).unwrap(), "notes (ann's version, 26 Dec 16.20, 2).txt");
+        c.commit().unwrap();
+        assert_eq!(c.get("notes.txt").unwrap(), b"concurrent remote edit");
+        assert_eq!(c.get("notes (ann's version, 26 Dec 16.20).txt").unwrap(), b"offline edit");
+        assert_eq!(c.get("notes (ann's version, 26 Dec 16.20, 2).txt").unwrap(), b"a second offline edit");
+        let named = |n| commonty_accounts_keys::content::with_note(n, "x");
+        assert_eq!([named("a.b/plan"), named("a/.env"), named("a/b.tar.gz")], ["a.b/plan (x)", "a/.env (x)", "a/b.tar (x).gz"]);
     }
 }
 
@@ -2074,7 +2139,8 @@ fn streaming_shared_edit_resumes_without_exposing_partial_files_and_preserves_co
     }
     let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns,&boxes).unwrap();
     c.put("streamed",b"concurrent change",9).unwrap();c.commit().unwrap();
-    let target=c.finish_streaming_edit(&progress).unwrap();assert!(target.starts_with("streamed.conflict-"));c.commit().unwrap();
+    c.set_second("ann's version, 26 Dec 16.20");
+    let target=c.finish_streaming_edit(&progress).unwrap();assert_eq!(target,"streamed (ann's version, 26 Dec 16.20)");c.commit().unwrap();
     assert_eq!(c.finish_streaming_edit(&progress).unwrap(),target,"lost response retry must be idempotent");
     let file=c.range_file(&target).unwrap();assert_eq!(file.read_range(5*1024*1024,17).unwrap(),vec![5;17]);
     assert_eq!(c.range_file("streamed").unwrap().read_range(0,17).unwrap(),b"concurrent change");

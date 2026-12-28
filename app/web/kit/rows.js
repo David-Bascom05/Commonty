@@ -8,6 +8,7 @@ const BLOCK = 50; // rows laid out or left out together
 const TURN = 8; // the most milliseconds the other rows take of the page at once
 const NEAR = 800; // pixels past the view's edges that are made ahead
 const drawn = new WeakMap(); // host -> stops the drawing before
+const seen = new WeakMap(); // host -> stops showing its parts as they come into view
 
 const el = (className) => Object.assign(document.createElement("div"), { className });
 // once the page has drawn a frame: a part filled before it was ever left out
@@ -23,11 +24,37 @@ function scrollerOf(e) {
   return e ?? document.documentElement;
 }
 
+// The browser lays out a part that was left out only the frame after it came
+// into view: dragging the scroll bar, each frame is elsewhere, and the list
+// stayed empty until the hand held still. The parts in view are shown by the
+// scroll itself, before its frame is painted
+function showInView(host, scroller) {
+  let on = [];
+  const look = () => {
+    if (!host.isConnected) { scroller.removeEventListener("scroll", look); return; }
+    const view = scroller.getBoundingClientRect(), parts = host.children;
+    let from = 0, to = parts.length - 1;
+    while (from < to) {
+      const half = (from + to) >> 1;
+      if (parts[half].getBoundingClientRect().bottom <= view.top) from = half + 1; else to = half;
+    }
+    const now = [];
+    for (let i = from; i < parts.length && (i === from || parts[i].getBoundingClientRect().top < view.bottom); i++) now.push(parts[i]);
+    for (const b of on) if (!now.includes(b)) b.style.contentVisibility = "";
+    // (the first part is always visible, and stays so)
+    on = now.filter((b) => b.matches(".rows-block") && (on.includes(b) || !b.style.contentVisibility));
+    for (const b of on) b.style.contentVisibility = "visible";
+  };
+  scroller.addEventListener("scroll", look, { passive: true });
+  seen.set(host, () => { scroller.removeEventListener("scroll", look); seen.delete(host); });
+}
+
 /** `items` as rows of `host`, each made by `make(item)`. Drawn over an earlier
  *  list, the rows in view stay where they are and the one with the focus keeps
  *  it, known by their data-id. */
 export function rows(host, items, make) {
   drawn.get(host)?.();
+  seen.get(host)?.();
   // a list that is not shown (a phone shows the open message in its place) has
   // no heights and no view: drawn once it is
   if (items.length > 2 * BLOCK && !host.getClientRects().length) {
@@ -147,6 +174,7 @@ export function rows(host, items, make) {
   };
   drawn.set(host, stop);
   scroller.addEventListener("scroll", near, { passive: true });
+  showInView(host, scroller); // after `near`: a part is filled, then shown
   for (const at of near0) {
     const b = Math.floor(at / BLOCK);
     const ahead = left.filter((x) => Math.abs(blocks.indexOf(x) - b) <= 1);

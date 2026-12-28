@@ -51,6 +51,7 @@ MAY = {
     "app/device/src/crash.rs": {ASKED: "java_switch", SPENT: "adopt_java"},
     "app/device/src/emoji.rs": {ASKED: "emoji"},
     "app/device/src/files.rs": {ASKED: "files"},
+    "app/device/src/given.rs": {"the space has the change, or says for good that this person may not": "back_one"},
     "app/device/src/here.rs": {"the account removed this device: its own list of what to bring": "here_forget"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
@@ -60,6 +61,8 @@ MAY = {
         "a copy of it was set aside": "set_aside_damaged",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
+    "app/device/src/shared/names.rs": {"a rename kept here: the space has it, or refused it": "name_done"},
+    "app/device/src/shared/placed.rs": {"the kept file it was about was sent, or let go by the person": "beside_done"},
     "app/device/src/shared/waiting.rs": {
         # what is shown of a space's list, sealed; the files are on the boxes
         "the users service, asked now, says the account is in no such space": "space_read_behind",

@@ -14,7 +14,7 @@ pub fn text(name: &str) -> Option<&'static str> {
 
 type File = (String, u64, u64);
 /// The person's files, the folders with none in them, and Trash
-struct Kept { files: Vec<File>, folders: Vec<String>, trash: Vec<File> }
+struct Kept { files: Vec<File>, folders: Vec<String>, trash: Vec<File>, stars: Vec<String> }
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 fn first() -> Kept {
@@ -25,7 +25,7 @@ fn first() -> Kept {
         ("Budget 2027.csv", 64_000, 1), ("Lake house plan.md", 900, 0), ("Lease.pdf", 880_000, 22), ("backup.py", 700, 9), ("bread.jpg", 2_900_000, 4),
         ("dock at dawn.jpg", 4_600_000, 2), ("lake.jpg", 3_800_000, 2), ("lullaby.m4a", 5_100_000, 80), ("model.blend", 148_000_000, 120), ("swim race.mp4", 412_000_000, 5),
     ].iter().map(|(n, s, d)| (n.to_string(), *s, t - d * day - 600)).collect();
-    Kept { files, folders: vec!["Letters/".into()], trash: vec![("old list.txt".into(), 1_200, t - 2 * day)] }
+    Kept { files, folders: vec!["Letters/".into()], trash: vec![("old list.txt".into(), 1_200, t - 2 * day)], stars: vec!["Recipes/".into()] }
 }
 
 fn has(folder: &str, name: &str) -> bool { if folder.ends_with('/') { name.starts_with(folder) } else { name == folder } }
@@ -35,29 +35,39 @@ pub fn files(action: &Value) -> Result<Value, String> {
     let texts = |k: &str| action[k].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect::<Vec<_>>();
     let act = text("do");
     if crate::walk::empty() { return Ok(if act == "trash" { json!([]) } else { json!({ "things": [], "folders": [], "arranges": true, "apps": [] }) }); }
-    // a shared space's files, as the device answers them (files.rs): no change there
+    // a shared space's files, as the device answers them (files.rs)
     if let Some(things) = crate::walk::of_a_space() {
         return match act.as_str() {
-            "list" => Ok(json!({ "things": things, "folders": [] })),
+            "list" => Ok(json!({ "things": things, "folders": [], "renames": true, "bins": true })),
+            "trash" => Ok(json!([{ "name": "Design/old plan.txt", "size": 24, "time": now() - 86_400, "unsent": false, "thing": "d1".repeat(32),
+                "bin": format!(".commonty/trash/{}/Design/old plan.txt", now() - 86_400), "version": "old" }])),
             "uploads" => Ok(uploads(&act)),
+            "who" => Ok(json!({ "people": [{ "name": "david", "change": true }, { "name": "sam", "change": false }], "all": true, "others": 0,
+                "mine": [{ "thing": "d1".repeat(32), "name": "Design/overview.txt", "size": 24, "time": now() }] })),
             _ => Err("Only in your own files".into()),
         };
     }
-    if matches!(act.as_str(), "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop") { return Ok(uploads(&act)); }
+    if act == "readers" { return Ok(json!({ "to": [{ "name": "Lake house plan.md", "readers": ["sam", "ann", "ravi"], "change": ["sam", "ann"] }] })); }
+    if act == "share" { return Ok(uploads("uploads")); }
+    if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop" | "place") {
+        let mut u = uploads(&act);
+        u["waits"] = waits(action);
+        return Ok(u);
+    }
     // a change while a sync has the storage: answered once that lets go
     if act != "list" && act != "trash" { crate::walk::held_by_a_sync(); }
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let k = kept.get_or_insert_with(first);
-    let said = |f: &[File]| f.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t, "version": n })).collect::<Vec<_>>();
+    let said = |f: &[File]| f.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t })).collect::<Vec<_>>();
     match act.as_str() {
         "list" => {
             let apps: Vec<Value> = if !crate::walk::files_apps() { Vec::new() } else {
-                [("photos/state", 900_000u64), ("movies/state", 84_000), ("git/tips", 12_000)].iter()
+                [("photos/state", 900_000u64), ("movies/state", 84_000), ("music/state", 9_000), ("git/tips", 12_000)].iter()
                     .map(|(n, s)| json!({ "app": n.split('/').next(), "name": n, "size": s, "time": now() - 86400 })).collect()
             };
-            Ok(json!({ "things": said(&k.files), "folders": k.folders, "arranges": true, "apps": apps }))
+            Ok(json!({ "things": said(&k.files), "folders": k.folders, "stars": k.stars, "token": "walk", "arranges": true, "apps": apps }))
         }
-        "trash" => Ok(json!(said(&k.trash))),
+        "trash" => Ok(json!(k.trash.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t, "version": n })).collect::<Vec<_>>())),
         "newFolder" => { k.folders.push(text("name") + "/"); Ok(json!({ "name": text("name") + "/" })) }
         "rename" | "move" | "moveBack" => {
             let pairs: Vec<(String, Option<String>)> = match act.as_str() {
@@ -79,6 +89,24 @@ pub fn files(action: &Value) -> Result<Value, String> {
             }
             Ok(json!({ "names": [], "undo": { "do": "moveBack", "names": back } }))
         }
+        "star" => {
+            let names = texts("names");
+            k.stars.retain(|s| !names.contains(s));
+            if action["on"] == true { k.stars.extend(names); }
+            Ok(json!({ "names": [] }))
+        }
+        // beside its own, as the device names it
+        "copy" => {
+            for from in texts("names") {
+                let (stem, end) = from.rsplit_once('.').map_or((from.as_str(), String::new()), |(s, e)| (s, format!(".{e}")));
+                let Some((_, size, time)) = k.files.iter().find(|f| f.0 == from).cloned() else { return Err("no such file".into()) };
+                k.files.push((format!("{stem} (2){end}"), size, time));
+            }
+            Ok(json!({ "names": [] }))
+        }
+        "versions" => Ok(json!([(900, 0, "laptop"), (700, 1, "phone"), (420, 9, "phone")].iter()
+            .map(|(s, d, on)| json!({ "version": format!("1.{s}"), "size": s, "time": now() - d * 86400 - 600, "device": on })).collect::<Vec<_>>())),
+        "restore" => Ok(json!({ "names": [] })),
         "delete" => {
             let names = texts("names");
             let (gone, left): (Vec<File>, Vec<File>) = std::mem::take(&mut k.files).into_iter().partition(|f| names.iter().any(|n| has(n, &f.0)));
@@ -102,10 +130,26 @@ pub fn files(action: &Value) -> Result<Value, String> {
 
 /// Three on their way once something is dropped: one half in, one that waits
 /// and one whose name is taken; none once stopped
+// two saves of a shared space whose files somebody else deleted and renamed:
+// there once the walk's step asks (`retry`), until each is told where to go
+fn waits(action: &Value) -> Value {
+    static LEFT: Mutex<Vec<(&str, &str, Option<&str>)>> = Mutex::new(Vec::new());
+    let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
+    match action["do"].as_str() {
+        Some("retry") => *left = vec![("s1", "Trip/plan.txt", None), ("s2", "Trip/list.txt", Some("Trip/packing.txt"))],
+        Some("place") => left.retain(|w| action["id"] != w.0),
+        _ => {}
+    }
+    left.iter().map(|(id, name, now)| json!({ "id": id, "space": "b2".repeat(32), "name": name, "now": now })).collect()
+}
+
 fn uploads(act: &str) -> Value {
     static ON: Mutex<(bool, bool)> = Mutex::new((false, false));
+    static DOWN: Mutex<bool> = Mutex::new(false);
     let mut on = ON.lock().unwrap_or_else(|e| e.into_inner());
     match act {
+        "download" => *DOWN.lock().unwrap_or_else(|e| e.into_inner()) = true,
+        "downloadStop" => *DOWN.lock().unwrap_or_else(|e| e.into_inner()) = false,
         "dropped" => *on = (true, false),
         "stop" => *on = (false, false),
         "pause" => on.1 = !on.1,
@@ -113,5 +157,7 @@ fn uploads(act: &str) -> Value {
     }
     let up = |id: u32, name: &str, size: u64, sent: u64, state: &str| json!({ "id": id, "name": name, "size": size, "sent": sent, "state": state });
     let items = if on.0 { vec![up(1, "birthday.mp4", 2_400_000_000, 1_200_000_000, "sending"), up(2, "bread.jpg", 2_900_000, 0, "exists"), up(3, "harbour.jpg", 4_900_000, 0, "waiting")] } else { vec![] };
-    json!({ "active": on.0, "paused": on.1, "count": items.len(), "done": 0, "sent": if on.0 { 1_200_000_000u64 } else { 0 }, "total": 2_407_800_000u64, "left": if on.0 { json!(95) } else { Value::Null }, "asks": u8::from(on.0), "items": items })
+    let down = *DOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let down = json!({ "active": down, "count": 2, "done": 1, "sent": 60, "total": 100, "missing": 0, "failed": [] });
+    json!({ "down": down, "active": on.0, "paused": on.1, "count": items.len(), "done": 0, "sent": if on.0 { 1_200_000_000u64 } else { 0 }, "total": 2_407_800_000u64, "left": if on.0 { json!(95) } else { Value::Null }, "asks": u8::from(on.0), "items": items })
 }

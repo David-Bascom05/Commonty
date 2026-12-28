@@ -36,6 +36,10 @@ fn ids(d: &Device) -> Vec<String> {
 
 // `files` of them, and all of each on this device
 fn whole(d: &Device, id: &str, files: u64) -> bool {
+    // each sync looks at it all again: who syncs before every look asks for
+    // the end of that one, not for a moment between two
+    let end = Instant::now() + Duration::from_secs(10);
+    while here(d, "list", "")["busy"] == true && Instant::now() < end { std::thread::sleep(Duration::from_millis(5)); }
     let l = here(d, "list", "");
     let t = l["things"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned().unwrap_or_default();
     l["busy"] == false && t["files"] == files && t["have"] == t["bytes"] && t["bytes"].as_u64() > Some(0)

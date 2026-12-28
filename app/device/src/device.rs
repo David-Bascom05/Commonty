@@ -260,6 +260,8 @@ pub struct Parts {
     pub(crate) uploads_cut: Arc<Mutex<Option<crate::uploads::Cut>>>,
     // whether Files may write what earlier versions never stored (files.rs, ARRANGES)
     pub(crate) arranges: std::sync::atomic::AtomicBool,
+    // whether files may go into a shared space (shared.rs, SPACE_WRITES)
+    pub(crate) space_writes: std::sync::atomic::AtomicBool,
     // run inside each step of `take_file`, with the client held
     #[cfg(test)]
     pub(crate) in_step: Mutex<Option<InStep>>,
@@ -675,6 +677,7 @@ impl Device {
             unkept: Default::default(),
             uploads_cut: Default::default(),
             arranges: std::sync::atomic::AtomicBool::new(crate::files::ARRANGES),
+            space_writes: std::sync::atomic::AtomicBool::new(crate::shared::SPACE_WRITES),
             #[cfg(test)]
             in_step: Mutex::new(None),
             ending: Default::default(),
@@ -2335,7 +2338,7 @@ impl Device {
     pub fn personal_things(&self) -> Result<Vec<Thing>, String> {
         Ok(persons_files(&*self.read_copy()?)
             .into_iter()
-            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time, unsent: false })
+            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time, unsent: false, label: None })
             .collect())
     }
 
