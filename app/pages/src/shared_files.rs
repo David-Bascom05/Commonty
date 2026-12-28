@@ -63,10 +63,11 @@ pub(crate) fn takes(d: &Device, page: &str) -> Option<Result<(PathBuf, Key), Str
     })?
 }
 
-pub(crate) type States = Vec<(String, Option<bool>)>;
+/// A file a shared page names: whether this device has it (None: not in shared content yet),
+/// and whether it is this device's to send there still
+pub(crate) type States = Vec<(String, Option<bool>, bool)>;
 
-/// The files a shared page names, each with whether this device has it (None: not in
-/// shared content yet); None: a page of one's own
+/// The files a shared page names; None: a page of one's own
 pub(crate) fn states(d: &Device, page: &str) -> Option<Result<States, String>> {
     let s = d.this_sitting()?;
     if let Err(e) = load(d, &s) { return Some(Err(e)); }
@@ -76,9 +77,21 @@ pub(crate) fn states(d: &Device, page: &str) -> Option<Result<States, String>> {
         let k = kept(&x.open.dir);
         Some(x.open.pages.files_of(page).map(|l| l.into_iter().map(|f| {
             let is = if k.at(&f).is_some() { Some(true) } else { x.has_file(&f).then_some(false) };
-            (f, is)
+            let waits = !x.has_file(&f) && (is == Some(true) || x.wanted.contains(&f));
+            (f, is, waits)
         }).collect()))
     })?
+}
+
+/// The photos and files of somebody's own that this shared page names: no copy of them went
+/// along, so nobody else sees them. Only said, never copied later by itself: anybody who
+/// writes here may write a name of the person's Files
+pub(crate) fn loose(d: &Device, page: &str) -> Vec<Value> {
+    d.this_sitting().and_then(|s| s.memory(|p: &mut Places| {
+        let at = p.holding(page)?.clone();
+        let x = p.all.get(&at).filter(|x| x.has.may && (x.has.whose != Whose::Mine || x.has.people > 0))?;
+        Some(x.open.pages.loose(page).ok()?.into_iter().filter(|l| l["page"] == *page).collect())
+    })).flatten().unwrap_or_default()
 }
 
 /// A file of a shared page, whole, or an error where it holds more than `most`; None: it

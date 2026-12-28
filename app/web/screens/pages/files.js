@@ -14,6 +14,20 @@ export const lookOf = (name) => Object.keys(LOOKS).find((k) => LOOKS[k].test(nam
 // what a card says of a file that cannot be opened here now
 export const said = (f) => (f?.state === "coming" ? "Not on this device yet" : "");
 
+const list = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
+// What the others on a shared page do not see (`r`: what "files" says): one line each for what
+// is still to be sent and for what no copy went along of
+export function unseen(r) {
+  const waits = (r?.files ?? []).filter((f) => f.waits), lost = waits.filter((f) => f.state === "coming").map((f) => ownName(f.name));
+  const photos = (r?.loose ?? []).filter((l) => l.photo).length, own = (r?.loose ?? []).filter((l) => l.file).map((l) => ownName(l.file));
+  const gone = [...(photos ? [photos === 1 ? "1 photo" : `${photos} photos`] : []), ...own, ...lost], soon = waits.filter((f) => f.state !== "coming").map((f) => ownName(f.name));
+  const one = gone.length === 1 && photos < 2;
+  return [
+    ...(gone.length ? [`The others do not see ${list(gone)}: ${one ? "it" : "they"} could not be copied into this page. Remove ${one ? "it" : "them"} and add ${one ? "it" : "them"} again.`] : []),
+    ...(soon.length ? [`The others do not see ${list(soon)} yet: ${soon.length === 1 ? "it is" : "they are"} still to be sent.`] : []),
+  ];
+}
+
 // the edits that put `files` behind the block `after`: an empty line becomes the first of them.
 // `column`: the one they stand in
 export function putEdits(after, empty, files, id = () => `new-${crypto.randomUUID()}`, column = null) {
@@ -131,8 +145,15 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
     },
     // a file that is not to be had now is said on its card
     async look(page, body) {
-      if (!body.querySelector("[data-own]")) return;
+      if (!body.querySelector("[data-own], [data-photo], .filecard, .photocard")) { body.parentElement?.querySelector(":scope > .punseen")?.remove(); return; }
       const r = await ask({ do: "files", page }).catch(() => null); // the cards stay as they are: opening one says what is wrong
+      if (!body.isConnected) return;
+      const says = unseen(r), was = body.parentElement.querySelector(":scope > .punseen"), text = says.join("\n");
+      if (!says.length) was?.remove();
+      else if (was) { if (was.textContent !== text) was.textContent = text; }
+      else body.before(el("p", { className: "punseen", role: "status", text }));
+      // (gone once it was sent)
+      if (says.length) { clearTimeout(this.t); this.t = setTimeout(() => { if (body.isConnected) this.look(page, body); }, 5000); }
       for (const f of r?.files ?? []) {
         const why = said(f);
         if (!why) continue;

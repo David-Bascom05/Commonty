@@ -195,17 +195,20 @@ fn files(d: &Device, page: &str) -> Result<Value, String> {
     d.pages(&json!({ "do": "behind" }))?;
     let of = match shared::states(d, page) {
         Some(there) => there?,
-        None => s.memory(|o: &mut Docs| o.0.as_mut().ok_or("locked".to_string())?.pages.files_of(page)).ok_or("locked")??.into_iter().map(|name| (name, None)).collect(),
+        None => s.memory(|o: &mut Docs| o.0.as_mut().ok_or("locked".to_string())?.pages.files_of(page)).ok_or("locked")??.into_iter().map(|name| (name, None, false)).collect(),
     };
-    let of: Vec<(String, Option<bool>)> = of.into_iter().map(|(name, there)| { let kept = there.or(kept_at(&dir_of(d), &name).map(|_| true)); (name, kept) }).collect();
+    let of: shared::States = of.into_iter().map(|(name, there, waits)| { let kept = there.or(kept_at(&dir_of(d), &name).map(|_| true)); (name, kept, waits) }).collect();
     // taken after the folder was looked in: what has left it is in this one
     let c = d.read_copy()?;
-    let out: Vec<Value> = of.into_iter().map(|(name, kept)| {
+    let out: Vec<Value> = of.into_iter().map(|(name, kept, waits)| {
         let state = if kept == Some(true) || c.is_here(&name) { "here" }
             else if kept.is_some() || c.resolve(&name).is_ok() { "boxes" } else { "coming" };
-        json!({ "name": name, "state": state })
+        let mut one = json!({ "name": name, "state": state });
+        // the others do not have it yet
+        if waits { one["waits"] = json!(true); }
+        one
     }).collect();
-    Ok(json!({ "files": out }))
+    Ok(json!({ "files": out, "loose": shared::loose(d, page) }))
 }
 
 /// The name a file is saved under

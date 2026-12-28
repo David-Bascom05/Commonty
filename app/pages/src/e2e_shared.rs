@@ -286,6 +286,43 @@ fn a_page_of_ones_own_is_shared_with_a_person_and_taken_back() { two(|Two { ann,
 }) }
 
 #[test]
+fn a_page_shared_on_two_devices_at_once_ends_as_one() { two(|Two { ann, ravi, ravis, .. }| {
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let both = || { for _ in 0..3 { shared::all(ann).unwrap(); ravi.shared_maintenance().unwrap(); shared::all(ravi).unwrap(); } };
+    let page = id(ann.pages(&json!({ "do": "add_page" })).unwrap());
+    write(ann, &page, "Flour").unwrap();
+    // the page is in two shared contents before anybody is asked in: one is chosen
+    shared::again(ann, &page).unwrap();
+    shared::again(ann, &page).unwrap();
+    let once = |d: &Device| assert_eq!(tree(d).iter().filter(|n| n["id"] == *page).count(), 1);
+    once(ann);
+    let has = ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "read", "pin": PIN })).unwrap();
+    assert_eq!(has["people"].as_array().unwrap().len(), 2);
+    both();
+    once(ann);
+    once(ravi);
+    // what he may do changes where he is, and he is not asked in to the other one
+    ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN })).unwrap();
+    both();
+    write(ravi, &page, "from ravi").unwrap();
+    both();
+    assert!(lines(ann, &page).contains(&"from ravi".to_string()));
+
+    // he was asked in to both, on two devices: one page, every word, and out of it he is out of both
+    shared::ask_in_everywhere(ann, &page, &ravis);
+    both();
+    once(ravi);
+    let has = ann.pages(&json!({ "do": "people", "page": page })).unwrap();
+    assert_eq!(has["people"].as_array().unwrap().len(), 2);
+    let there = shared::words_everywhere(ann, &page);
+    assert_eq!(there.len(), 2);
+    for l in there { for w in ["Flour", "from ravi"] { assert!(l.contains(&w.to_string()), "{w}: {l:?}"); } }
+    ann.pages(&json!({ "do": "unshare", "page": page, "person": ravis, "pin": PIN })).unwrap();
+    let _ = shared::all(ravi);
+    assert!(!tree(ravi).iter().any(|n| n["id"] == *page));
+}) }
+
+#[test]
 fn the_files_of_a_shared_page_are_there_for_its_people() { two(|Two { ann, ravi, reach, org, family, ravis }| {
     let id = |v: Value| v["id"].as_str().unwrap().to_string();
     let both = || { for _ in 0..2 { shared::all(ann).unwrap(); ravi.shared_maintenance().unwrap(); shared::all(ravi).unwrap(); } };
@@ -321,6 +358,11 @@ fn the_files_of_a_shared_page_are_there_for_its_people() { two(|Two { ann, ravi,
     from(ravi, &page, "his", "file", "name", "Money/salary.pdf");
     both();
     assert!(loose(ann).is_empty() && loose(ravi).is_empty());
+
+    // the photo and the file that did not go along are said, on the page they stand in
+    let unseen = |page: &str| ann.pages(&json!({ "do": "files", "page": page })).unwrap()["loose"].as_array().unwrap().iter().map(|l| l["photo"].as_str().or(l["file"].as_str()).unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!((unseen(&inside), unseen(&other).len()), (vec!["ab12".to_string()], 0));
+    assert!(unseen(&page).contains(&"Money/taxes.pdf".to_string()));
 
     // he puts one in: hers at once after a sync, his own from the first
     let his = put(ravi, &page, "b.png", b"his").unwrap();
