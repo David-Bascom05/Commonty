@@ -323,6 +323,11 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
 - In a real Firefox 153 (`firefox.mjs`), through the same command and door: the
   menu, the keyboard, a login filled and saved, a one-time code, another site
   refused, a page that covers the menu, and locked.
+- Windows' own start of the command, without a browser (`app/agent/tests/browser_start.rs`):
+  a program named as a browser starts it through the system's shell, itself, and
+  as Firefox does, from a folder with a space in its name. Each is answered; a
+  shell with more to do and a program of another name are not. The registry's
+  part runs under a key of the test's own.
 - The agent's ordinary rule looks past a shell script to the browser that ran
   it. Hence "with no shell between" above.
 
