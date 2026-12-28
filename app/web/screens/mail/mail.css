@@ -119,6 +119,8 @@
 .html-body iframe { flex: 1; width: 100%; min-height: 360px; border: 0; background: #fff; }
 .text-body c-iconbutton { margin: 10px 0; }
 .text-body .quoted { padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); }
+.pick-time { display: flex; gap: 12px; }
+.pick-time c-field { flex: 1; min-width: 0; }
 .new-label { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
 .new-label c-field { width: 100%; }
 /* files held over what is written */

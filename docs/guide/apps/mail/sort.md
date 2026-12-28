@@ -8,6 +8,13 @@ Open a message first.
 - **Spam** moves it to **Spam** and teaches the filter. **Not spam** brings it back.
 - **Label**: click it, type a label and press Enter. Your labels are listed on the left; click one to see its mail.
 
+## Snooze
+
+1. Open an email, or select several, and click **Snooze**.
+2. Choose when it comes back, or **Pick a time**.
+
+It leaves the inbox and waits under **Snoozed**, then comes back to the top of the inbox at that time. To have it sooner, open it under **Snoozed**, click **Snooze** and choose **Back to the inbox now**.
+
 ## Colours and order
 
 1. Click the dots beside a label on the left.

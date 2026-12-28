@@ -17,6 +17,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Manager;
 
+static SNOOZED: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
 static SIGNED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static LABEL_RED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
@@ -871,6 +872,13 @@ fn mail(action: Value) -> Result<Value, String> {
                 .filter(|e| trashed().iter().any(|id| e["id"] == id.as_str()) == (f["trash"] == true))
                 .filter(|e| f["trash"] == true || filed().get(e["id"].as_str().unwrap_or_default()).map(String::as_str) == f["folder"].as_str())
                 .filter(|e| f["trash"] == true || archived().iter().any(|id| e["id"] == id.as_str()) == (f["archived"] == true))
+                .filter_map(|mut e| {
+                    let until = SNOOZED.lock().unwrap().iter().find(|(id, _)| e["id"] == id.as_str()).map(|(_, u)| *u);
+                    if until.is_some() {
+                        e["snoozed"] = json!(until);
+                    }
+                    (until.is_some() == (f["snoozed"] == true)).then_some(e)
+                })
                 .filter(|e| f["unread"] != true || e["read"] == false)
                 .filter(|e| f["membersOnly"] != true || e["member"] == true)
                 .filter(|e| text.is_empty() || e["subject"].as_str().unwrap_or_default().to_lowercase().contains(&text))
@@ -883,6 +891,18 @@ fn mail(action: Value) -> Result<Value, String> {
                 _ => (list, None),
             };
             Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "colours": if LABEL_RED.load(std::sync::atomic::Ordering::Relaxed) { json!({ "boxes": "red" }) } else { json!({}) }, "addresses": ["david", "shopping.k7d2", "bank.p4x9"], "folders": [{ "name": "House", "unread": 0 }, { "name": "House/Orders", "unread": 2 }] }))
+        }
+        "snooze" => {
+            let mut all = SNOOZED.lock().unwrap();
+            let mut was = vec![];
+            for m in action["emails"].as_array().into_iter().flatten() {
+                for id in m["ids"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    was.push(json!({ "ids": [id], "until": all.iter().find(|(i, _)| i == id).map(|(_, u)| *u) }));
+                    all.retain(|(i, _)| i != id);
+                    all.extend(m["until"].as_u64().map(|u| (id.to_string(), u)));
+                }
+            }
+            Ok(json!({ "was": was }))
         }
         "signature" => Ok(json!({ "text": SIGNED.lock().unwrap().clone(), "copies": [] })),
         "signatureSave" => {
@@ -1807,6 +1827,8 @@ fn desktop() -> Vec<Step> {
         s("MailPicked", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click())", "=document.querySelector('.pick-bar')?.checkVisibility() && document.querySelectorAll('.msg.picked').length === 2"),
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
         s("MailArchiveUndo", "__w.click('.c-toast:last-child button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
+        s("MailSnoozed", "window.__n = document.querySelectorAll('.mail .msg').length; document.querySelector('.mail .msg .pick').click(); setTimeout(() => { __w.click('.pick-bar button[aria-label=Snooze]'); setTimeout(() => __w.click('.c-menu button', 'Tomorrow'), 300); }, 300); setTimeout(() => __w.click('.folder', 'Snoozed'), 1200)", "=document.querySelectorAll('.mail .msg').length === 1 && document.querySelector('.mail .msg .time').textContent.startsWith('Tomorrow') && document.querySelector('.mail h1').textContent === 'Snoozed'"),
+        s("MailSnoozeUndo", "__w.click('.c-toast:last-child button', 'Undo'); setTimeout(() => __w.click('.folder', 'Inbox'), 500)", "=document.querySelectorAll('.mail .msg').length === window.__n"),
         // two dragged into a folder, seen there, and moved back by its menu
         s("MailDragged", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click()); setTimeout(() => { const at = (e) => { const r = e.getBoundingClientRect(); return { clientX: r.x + 30, clientY: r.y + 12, button: 0, pointerType: 'mouse', bubbles: true }; }, to = document.querySelector('.folder[data-to=\"House/Orders\"]'), row = document.querySelector('.msg.picked .subj'); row.dispatchEvent(new PointerEvent('pointerdown', at(row))); window.dispatchEvent(new PointerEvent('pointermove', at(to))); window.dispatchEvent(new PointerEvent('pointerup', at(to))); }, 300)", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && !document.querySelector('.mail-drag') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 moved to Orders'))"),
         s("MailFolder", "document.querySelector('.folder[data-to=\"House/Orders\"]').click()", "=document.querySelector('.list-head h1').textContent === 'Orders' && document.querySelectorAll('.mail .msg').length === 2"),

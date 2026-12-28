@@ -18,6 +18,7 @@ import { filterPopup, senderOf } from "./filters.js";
 import { folders, ownName } from "./folders.js";
 import { labels } from "./labels.js";
 import { namesIn, suggest } from "./people.js";
+import { times, until } from "./snooze.js";
 import { invoke, $, status, isOpen, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -58,6 +59,7 @@ function filter(text) {
     archived: view.folder === "archive",
     folder: view.filed,
     trash: view.folder === "trash",
+    snoozed: view.folder === "snoozed",
     to: view.to,
     label: view.label,
     text: text ? dated(text) : null,
@@ -69,10 +71,10 @@ const full = (a) => (a.includes("@") ? a : `${a}@${status.mailDomain}`);
 
 const SHOWS = [["all", "All"], ["unread", "Unread"], ["members", "From members"]];
 
-const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? (view.filed ? ownName(view.filed) : null) ?? { inbox: "Inbox", drafts: "Drafts", sent: "Sent", archive: "Archive", spam: "Spam", trash: "Trash" }[view.folder];
-// the folder's tab on a phone: an address, a label, the Archive and the Trash have none,
+const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? (view.filed ? ownName(view.filed) : null) ?? { inbox: "Inbox", drafts: "Drafts", sent: "Sent", archive: "Archive", spam: "Spam", trash: "Trash", snoozed: "Snoozed" }[view.folder];
+// the folder's tab on a phone: an address, a label, the Archive, the Trash and what is snoozed have none,
 // so that the way back is pressed
-const tab = () => (view.to || view.label || view.filed || ["archive", "trash"].includes(view.folder) ? null : view.folder);
+const tab = () => (view.to || view.label || view.filed || ["archive", "trash", "snoozed"].includes(view.folder) ? null : view.folder);
 
 const mailDo = (action) => invoke("mail", { action });
 // the window no longer has a draft open: Mail opens on its list
@@ -137,6 +139,7 @@ export const mail = {
     screen.archive = cmd("Archive", "box", () => putAway(screen.message.entry), { disabled: true });
     screen.spam = cmd("Spam", "spam", () => asSpam(screen.message.entry), { disabled: true });
     screen.moveTo = withMenu(cmd("Move", "folder", null, { disabled: true }), () => own.targets([screen.message.entry]), { label: "Move to" });
+    screen.snooze = withMenu(cmd("Snooze", "clock", null, { disabled: true }), () => sleeps(screen.message.entry), { label: "Snooze until" });
     screen.trash = cmd("Delete", "trash", () => throwAway(screen.message.entry), { disabled: true });
     screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }), { disabled: true });
     screen.labelField = el("c-field", { className: "label-field", bare: true, placeholder: "Label", label: "Label",
@@ -147,7 +150,7 @@ export const mail = {
     screen.replyAll = cmd("Reply all", "reply-all", () => reply(true), { hidden: true });
     screen.forward = cmd("Forward", "forward", forward, { disabled: true });
     const bar = el("div", { className: "cmdbar", role: "toolbar", ariaLabel: "Mail" },
-      toggle, write, el("span", { className: "rule" }), screen.archive, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label,
+      toggle, write, el("span", { className: "rule" }), screen.archive, screen.snooze, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label,
       el("span", { className: "grow" }), screen.replyTip, screen.replyAll, screen.forward);
 
     screen.folders = el("nav", { className: "folders", ariaLabel: "Mail folders" });
@@ -228,6 +231,7 @@ function picks() {
     ...own.listed(),
     ...tagged.picks(screen.choices),
     { heading: "Mail" }, { label: "Archive", icon: "box", onpick: () => pick({ folder: "archive" }) },
+    { label: "Snoozed", icon: "clock", onpick: () => pick({ folder: "snoozed" }) },
     { label: "Trash", icon: "trash", onpick: () => pick({ folder: "trash" }) },
     { heading: "Addresses" },
     ...(screen.addresses ?? []).map((a) => ({ label: full(a), checked: view.to === a, onpick: () => pick({ to: a }) })),
@@ -265,6 +269,7 @@ const own = folders({
 function dropped(list, to) {
   if (to === TRASHED) throwAway(...list);
   else if (to === " spam") asSpam(...list);
+  else if (to === "" && list.some((e) => e.snoozed)) snooze(list, null);
   else if (list.some((e) => placeOf(e) !== to)) move(list, { to }, `${several(list, "Moved", "moved")} to ${{ "": "the inbox", [ARCHIVED]: "the archive" }[to] ?? ownName(to)}`);
 }
 
@@ -305,6 +310,7 @@ function drawFolders() {
   const drop = (to, row) => { row.dataset.to = to; return row; };
   f.replaceChildren(
     drop("", item("Inbox", "inbox", plain && view.folder === "inbox", () => pick({ folder: "inbox" }), screen.unread)),
+    item("Snoozed", "clock", plain && view.folder === "snoozed", () => pick({ folder: "snoozed" })),
     item("Drafts", "file", plain && view.folder === "drafts", () => pick({ folder: "drafts" }), screen.drafts.length),
     item("Sent", "sent", plain && view.folder === "sent", () => pick({ folder: "sent" })),
     drop(ARCHIVED, item("Archive", "box", plain && view.folder === "archive", () => pick({ folder: "archive" }))),
@@ -410,6 +416,7 @@ async function read() {
   // (what left the list is picked no more)
   screen.picked = new Set(pickedOnes().map((e) => e.id));
   screen.unread = l.unread;
+  wakes(l.wakes);
   screen.addresses = l.addresses;
   tagged.listed(l);
   if (l.folders) view.folders = l.folders;
@@ -537,16 +544,16 @@ function drawList(from = 0) {
     // still looking further back
     if (screen.next) { items.replaceChildren(el("p", { className: "looking", role: "status", text: "Searching…" })); return; }
     const empty = view.folder === "inbox" && !view.to && !view.label && !view.filed && view.show === "all" && !screen.query;
-    items.replaceChildren(el("c-empty", { className: "nothing", icon: { sent: "sent", archive: "box", trash: "trash" }[view.folder] ?? (view.filed ? "folder" : "inbox"), title: empty ? "Inbox is empty" : screen.query ? "No messages found" : "Nothing here",
+    items.replaceChildren(el("c-empty", { className: "nothing", icon: { sent: "sent", archive: "box", trash: "trash", snoozed: "clock" }[view.folder] ?? (view.filed ? "folder" : "inbox"), title: empty ? "Inbox is empty" : screen.query ? "No messages found" : "Nothing here",
       line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
     return;
   }
-  const dayOf = (e) => (isToday(e.received) ? "Today" : "Earlier");
+  const dayOf = (e) => (view.folder === "snoozed" ? "" : isToday(stands(e)) ? "Today" : "Earlier");
   const listed = (start) => {
     const list = [];
     let day = start ? dayOf(screen.entries[start - 1]) : null;
     for (const e of screen.entries.slice(start)) {
-      if (dayOf(e) !== day) { day = dayOf(e); list.push(day); }
+      if (dayOf(e) !== (day ?? "")) { day = dayOf(e); list.push(day); }
       list.push(e);
     }
     return list;
@@ -564,7 +571,7 @@ function drawList(from = 0) {
       el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
         idsOf(e).length > 1 ? el("span", { className: "many", text: String(idsOf(e).length), title: `${idsOf(e).length} messages` }) : null,
         tagged.dots(e),
-        el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, when(e.received))),
+        el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, e.snoozed || e.back ? icon("clock", 14) : null, e.snoozed ? until(e.snoozed) : when(stands(e)))),
       el("span", { className: "below" }, el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }),
         el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))),
       standsOut(e),
@@ -584,6 +591,18 @@ function standsOut(e) {
   if (back.length) return el("span", { className: "versions", text: `Not delivered to ${back.map((m) => m.to).join(", ")}` });
   return all.some((m) => m.state === "waiting") ? el("span", { className: "versions", text: "Waiting to send" }) : null;
 }
+
+// one that was snoozed stands in the inbox where it came back
+const stands = (e) => e.back ?? e.received;
+// the next one comes back: the list is read again then, or when this window
+// is looked at after it (a computer that slept)
+let waking = null, woken = null;
+function wakes(at) {
+  clearTimeout(waking);
+  woken = at;
+  if (at) waking = setTimeout(() => (Date.now() < at * 1000 ? wakes(at) : screen && load()), Math.min(Math.max(at * 1000 - Date.now(), 0) + 500, 3600000));
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && woken && woken * 1000 <= Date.now() && screen) load(); });
 
 // the open message's row marked, and no other
 function markOpen() {
@@ -899,11 +918,12 @@ function drawMessage() {
   const r = screen.reader;
   const m = screen.message;
   park();
-  for (const b of [screen.archive, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label, screen.reply, screen.forward]) b.disabled = !m;
+  for (const b of [screen.archive, screen.snooze, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label, screen.reply, screen.forward]) b.disabled = !m;
   screen.replyAll.hidden = !m?.answerAll;
   // what the person sent is no spam
   if (m && !canSpam(m.entry)) screen.spam.disabled = true;
   if (m && !canArchive(m.entry)) screen.archive.disabled = screen.moveTo.disabled = true;
+  if (m && !canSnooze(m.entry)) screen.snooze.disabled = true;
   screen.labelField.remove();
   delete screen.replyTip.dataset.tip;
   if (!m && screen.coming) {
@@ -957,6 +977,7 @@ function drawMessage() {
       el("span", { className: "time", text: moment(e.received) })),
   ];
   // a display name dressed as another address: the real one, first
+  if (e.snoozed) parts.push(el("c-notice", { tone: "wait", text: `Snoozed until ${until(e.snoozed)}` }));
   if (e.spoofed) parts.push(el("c-notice", { tone: "warn", text: `Really from ${e.fromAddress}` }));
   if (removed) parts.push(el("c-notice", { tone: "warn", text: "Sent from a device that has since been removed" }));
   // what became of it, for each outside whom it did not reach yet
@@ -989,6 +1010,7 @@ function drawMessage() {
       ...(m.answerAll ? [{ label: "Reply all", icon: "reply-all", onpick: () => reply(true) }] : []),
       { label: "Forward", icon: "forward", onpick: forward },
       ...(canArchive(e) ? [{ label: "Move", icon: "folder", onpick: () => own.opens(r.querySelector(".phone-acts"), own.targets([e]), { label: "Move to", align: "end" }) }] : []),
+      ...(canSnooze(e) ? [{ label: "Snooze", icon: "clock", onpick: () => own.opens(r.querySelector(".phone-acts"), sleeps(e), { label: "Snooze until", align: "end" }) }] : []),
       { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
       { label: "Label", icon: "label", onpick: () => askLabel(true) },
       ...(canSpam(e) ? [{ label: e.spam ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(e) }] : []),
@@ -1040,6 +1062,7 @@ const archived = (e) => e.labels.includes(ARCHIVED);
 const trashed = (e) => e.labels.includes(TRASHED);
 // in the Trash there is only the way back
 const canArchive = (e) => !e.sent && !e.spam && !trashed(e);
+const canSnooze = (e) => canArchive(e) && !archived(e);
 const canSpam = (e) => !e.sent && !trashed(e);
 // searched by itself, and in no other search
 const apart = () => ["spam", "trash"].includes(view.folder);
@@ -1049,6 +1072,10 @@ function putAway(...list) {
   const inbox = list.filter((e) => !archived(e));
   return inbox.length ? move(inbox, { archived: true }, several(inbox, "Archived", "archived")) : move(list, { to: "" }, several(list, "Moved to the inbox", "moved to the inbox"));
 }
+// out of the inbox until a time, or back in it now
+const sleeps = (...list) => [...times((until) => snooze(list, until), "Snooze until", "Snooze"),
+  ...(list.some((e) => e.snoozed) ? ["-", { label: "Back to the inbox now", icon: "inbox", onpick: () => snooze(list, null) }] : [])];
+const snooze = (list, to) => move(list, { until: to }, to ? `${several(list, "Snoozed", "snoozed")} until ${until(to)}` : several(list, "Back in the inbox", "back in the inbox"));
 function asSpam(...list) {
   const good = list.filter((e) => !e.spam);
   return good.length ? move(good, { spam: true }, several(good, "Marked as spam", "marked as spam")) : move(list, { spam: false }, several(list, "Back in the inbox", "back in the inbox"));
@@ -1108,6 +1135,7 @@ function drawPicked() {
   bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, String(list.length), el("span", { text: " selected" })), btn("All", pickAll), el("span", { className: "grow" }),
     ...(!list.every(canArchive) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
     ...(!list.every(canArchive) ? [] : [screen.moveMany ??= withMenu(act("folder", "Move"), () => own.targets(pickedOnes()), { label: "Move to" })]),
+    ...(!list.every(canSnooze) ? [] : [screen.snoozeMany ??= withMenu(act("clock", "Snooze"), () => sleeps(...pickedOnes()), { label: "Snooze until" })]),
     act(list.every(trashed) ? "undo" : "trash", list.every(trashed) ? "Put back" : "Delete", () => throwAway(...pickedOnes())),
     // the same one however often the bar is drawn: its menu may be open
     screen.labelMany ??= withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
@@ -1166,6 +1194,10 @@ async function move(list, change, said) {
   // (into a folder, or out of one: the app answers where each was)
   let was = null;
   const send = async (c) => {
+    if (c.until !== undefined) {
+      ({ was } = await mailDo({ do: "snooze", emails: was ?? [{ ids, until: c.until }] }));
+      return {};
+    }
     if (c.to === undefined) return await mailDo({ do: "markAll", ids, ...c });
     ({ was } = await mailDo({ do: "move", moves: was ?? [{ ids, to: c.to }] }));
     return {};
@@ -1194,7 +1226,7 @@ async function move(list, change, said) {
     // where they were taken from, their rows are back before it is saved
     if (screen && view.folder !== "drafts" && screen.shown === of && place() === of) {
       screen.turn = (screen.turn ?? 0) + 1;
-      screen.entries = [...screen.entries.filter((x) => !gone.some((g) => g.id === x.id)), ...gone].sort((a, b) => b.received - a.received);
+      screen.entries = [...screen.entries.filter((x) => !gone.some((g) => g.id === x.id)), ...gone].sort((a, b) => stands(b) - stands(a));
       drawList();
     }
     try { await send({ [what]: !on }); } catch (err) { fail(err); }
@@ -1218,7 +1250,7 @@ function step(by) {
 }
 
 const KEYS = [
-  ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["E", "Archive"], ["V", "Move"], ["#", "Delete"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"], ["Shift + R", "Reply all"], ["F", "Forward"],
+  ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["E", "Archive"], ["B", "Snooze"], ["V", "Move"], ["#", "Delete"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"], ["Shift + R", "Reply all"], ["F", "Forward"],
   ["C", "New email"], ["Ctrl + Enter", "Send"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
 ];
 
@@ -1241,7 +1273,7 @@ function onKey(ev) {
   const act = {
     j: () => step(1), k: () => step(-1), x: () => { if (listShows()) pickRow(screen.open); }, a: () => { if (listShows()) pickAll(); },
     e: on(() => { if (pickedOnes().every(canArchive)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => { if (pickedOnes().every(canSpam)) asSpam(...pickedOnes()); }, screen.spam),
-    "#": on(() => throwAway(...pickedOnes()), screen.trash), Delete: on(() => throwAway(...pickedOnes()), screen.trash), u: on(markPicked, screen.read), v: on(() => { if (screen.moveMany?.isConnected) press(screen.moveMany)(); }, screen.moveTo), l: on(() => press(screen.labelMany)(), screen.label), r: () => press(ev.shiftKey && !screen.replyAll.hidden ? screen.replyAll : screen.reply)(), f: press(screen.forward),
+    "#": on(() => throwAway(...pickedOnes()), screen.trash), Delete: on(() => throwAway(...pickedOnes()), screen.trash), u: on(markPicked, screen.read), b: on(() => { if (screen.snoozeMany?.isConnected) press(screen.snoozeMany)(); }, screen.snooze), v: on(() => { if (screen.moveMany?.isConnected) press(screen.moveMany)(); }, screen.moveTo), l: on(() => press(screen.labelMany)(), screen.label), r: () => press(ev.shiftKey && !screen.replyAll.hidden ? screen.replyAll : screen.reply)(), f: press(screen.forward),
     c: () => go("compose"), "/": () => { const f = $("header").querySelector("input[type=search]"); f.focus(); f.select(); }, z: () => undo?.(),
     Escape: () => { if (screen.picked.size) unpick(); else if (screen.open) closeMessage(); else if (screen.query) find(""); },
     "?": () => popup({ title: "Keys", className: "mail-keys", body: el("dl", {}, ...KEYS.flatMap(([k, w]) => [el("dt", {}, el("kbd", { text: k })), el("dd", { text: w })])) }),

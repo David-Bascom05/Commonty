@@ -28,6 +28,8 @@ pub const MAIL_FOLDERS: &str = "mail/folders.json";
 pub const MAIL_RULES: &str = "mail/rules.json";
 /// and the colour and place of each label
 pub const MAIL_LABELS: &str = "mail/labels.json";
+/// and what is put off until a time
+pub const MAIL_LATER: &str = "mail/later.json";
 /// and the signature
 pub const MAIL_SIGNATURE: &str = "mail/signature.json";
 
@@ -42,6 +44,7 @@ pub const KEPT: &[&str] = &[
     MAIL_RULES,
     MAIL_LABELS,
     MAIL_SIGNATURE,
+    MAIL_LATER,
     "photos/state",
     "photos/settings",
     "photos/colours",
