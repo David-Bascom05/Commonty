@@ -117,9 +117,12 @@ impl PieceStore for Line<'_> {
 /// Who left the account, and which devices have heard of it
 type Left = Arc<Mutex<BTreeSet<(u8, u8)>>>;
 
-fn open(dir: &Path, who: u8, left: &Left) -> Db {
+/// With the keys up to `most`: a change of keys keeps the naming key
+fn open(dir: &Path, who: u8, most: u64, left: &Left) -> Db {
     let mut ring = Ring::default();
-    ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
+    for g in 0..=most {
+        ring.gens.insert(g, GenKeys::from_secret([5; 32], &[6 + g as u8; 32]));
+    }
     let keys = Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[who; 32])), "personal");
     let left = left.clone();
     let signers: Vec<[u8; 32]> = (11..15).map(|n| SigningKey::from_bytes(&[n; 32]).verifying_key().to_bytes()).collect();
@@ -151,6 +154,8 @@ struct Device {
     who: u8,
     /// it left: what it shows and writes from then on is not looked at
     gone: bool,
+    /// the newest keys it holds
+    keys: u64,
     db: Option<Db>,
     /// what it must show, and all it ever wrote
     shows: BTreeSet<String>,
@@ -224,6 +229,9 @@ struct World<'a> {
     /// one leaves the account in this one, and is it so already
     leaves: bool,
     left: Left,
+    /// the keys change in this one, and which are the newest
+    changes: bool,
+    keys: Cell<u64>,
 }
 
 impl World<'_> {
@@ -303,9 +311,15 @@ impl World<'_> {
                 }
             }
             38..=43 => {
+                // one who left gets no new keys
+                if self.changes && !d.gone && rng.below(2) == 0 {
+                    self.keys.set(self.keys.get() + u64::from(rng.below(3) == 0));
+                    d.keys = self.keys.get();
+                    self.tell(deep, format!("{i} has the keys {}", d.keys));
+                }
                 self.tell(deep, format!("{i} opens again"));
                 drop(d.db.take());
-                d.db = Some(open(&d.home, d.who, &self.left));
+                d.db = Some(open(&d.home, d.who, d.keys, &self.left));
                 d.look("opening again");
             }
             44..=47 if self.copies => {
@@ -313,7 +327,7 @@ impl World<'_> {
                 drop(d.db.take());
                 copy_dir(&d.home, &d.home.with_extension("copy"));
                 d.copied = Some((d.shows.clone(), d.page, d.deleted.clone()));
-                d.db = Some(open(&d.home, d.who, &self.left));
+                d.db = Some(open(&d.home, d.who, d.keys, &self.left));
             }
             48..=50 if d.copied.is_some() => {
                 self.tell(deep, format!("{i} is put back from the copy"));
@@ -323,7 +337,7 @@ impl World<'_> {
                 let ever = d.ever.clone();
                 d.shows.retain(|n| !ever.contains(n));
                 d.later = true;
-                d.db = Some(open(&d.home, d.who, &self.left));
+                d.db = Some(open(&d.home, d.who, d.keys, &self.left));
                 d.look("being put back");
                 self.put_back.set(true);
             }
@@ -380,15 +394,16 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     let mut rng = Rng(seed);
     let n = 3 + rng.below(2);
     let left = Left::default();
+    let changes = env("BETWEEN_KEYS", u64::from(seed % 5 == 0)) == 1;
     let devices = (0..n)
         .map(|i| {
             let (home, who) = (d.path().join(i.to_string()), 11 + i as u8);
-            RefCell::new(Device { db: Some(open(&home, who, &left)), home, who, gone: false, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), copied: None })
+            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), copied: None })
         })
         .collect();
     let copies = rng.below(3) == 0;
     let leaves = env("BETWEEN_LEAVE", u64::from(rng.below(3) == 0)) == 1;
-    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), put_back: Cell::new(false), step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left };
+    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), put_back: Cell::new(false), step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, changes, keys: Cell::new(0) };
     let run = std::panic::AssertUnwindSafe(|| {
         for _ in 0..env("BETWEEN_STEPS", 25) {
             world.act(0, rng.below(u64::MAX));
@@ -399,6 +414,14 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
             world.left.lock().unwrap().extend((11..15).filter(|who| *who != gone).map(|who| (who, gone)));
         }
         let stay: Vec<usize> = (0..world.devices.len()).filter(|i| !world.devices[*i].borrow().gone).collect();
+        for i in &stay {
+            let mut d = world.devices[*i].borrow_mut();
+            if d.keys < world.keys.get() {
+                d.keys = world.keys.get();
+                drop(d.db.take());
+                d.db = Some(open(&d.home, d.who, d.keys, &world.left));
+            }
+        }
         let here = || stay.iter().map(|i| (*i, &world.devices[*i]));
         for round in 0..5 {
             for (i, d) in here() {
