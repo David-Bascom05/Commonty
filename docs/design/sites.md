@@ -612,8 +612,9 @@ this order, each step after the one before:
    tunnels too, whose names are in that zone (`box-<20 hex>.commonty.org`).
 5. **David** gives it to the controller and nowhere else:
    `npx wrangler secret put TUNNEL_TOKEN --name commonty-controller`
-   It takes the place of the one there. Once a joined box still answers by its own
-   name, he revokes the old token at Cloudflare.
+   It takes the place of the one there. **He does not revoke the old one**: the
+   Workers, the controller among them, are deployed with it. Without it none could
+   be updated or put back.
 6. `sites` in `fleet/fleet.json`:
    `{ "domain": "commonty.org", "zone": "<the zone's id>", "ownerOnly": true, "boxes": [...], "doors": [] }`,
    and `"sites": {}` in the facts of the owner's boxes that are to hold sites.
