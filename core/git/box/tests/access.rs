@@ -124,6 +124,37 @@ fn a_record_brought_by_a_device_is_checked_and_kept_for_good() {
     assert!(matches!(extend_record(&short, &changes, &[], &space, now()), Record::Stopped(_)));
 }
 
+// A change a newer version made: of a kind of thing this box does not know it
+// is taken like any other, and what comes after it still counts. One the box
+// cannot read at all stops the record, where the Worker placed it: the access
+// from before it is not served, it may be the one that takes somebody out
+#[test]
+fn a_change_of_an_unknown_kind_never_leaves_the_old_access() {
+    let (u, before, space, carol) = world();
+    let (d, rec) = (u.state().unwrap().account_named("david").unwrap(), commonty_accounts::users::hex32(&before[0].change.record).unwrap());
+    let repo = Where::Thing(Service::Git, repo_thing(&space, "site"));
+    let at = json!({"thing": ["kind-9", hexs(&[7; 32])]});
+    u.access_change(&rec, 2, &d, &key(2), &json!({"do": "grant", "who": {"person": hexs(&carol)}, "rung": "read", "at": at})).unwrap();
+    u.access_change(&rec, 3, &d, &key(2), &json!({"do": "ungrant", "who": {"person": hexs(&carol)}, "at": commonty_accounts::worker::orgs::where_json(&repo)})).unwrap();
+    let after = u.access_read(&rec, &d, &key(2)).unwrap().changes;
+    let log = checked(&u);
+    let (a, taken, _) = checked_ok(extend_record(&log, &before, &after, &space, now()));
+    assert_eq!(taken.len(), 2);
+    assert!(!allows(&a, &carol, &repo, Rung::Read), "the removal after it counts");
+
+    // what no version here can read, with and without the Worker's word
+    let mut odd = after[2].clone();
+    odd.change.op = json!({"do": "somethingNew", "who": {"person": hexs(&carol)}}).to_string();
+    let prev: [u8; 32] = commonty_accounts::users::hex32(&before[1].hash).unwrap();
+    let hash = commonty_accounts::worker::orgs::stored_hash(&prev, &odd.change, odd.names_at);
+    odd.hash = hexs(&hash);
+    let (a, taken, _) = checked_ok(extend_record(&log, &before, &[odd.clone()], &space, now()));
+    assert!(allows(&a, &carol, &repo, Rung::Write) && taken.is_empty(), "anybody's own words stop nothing");
+    let word = commonty_accounts::worker::orgs::attest_bytes(&log.fleet, &rec, 2, &hash, &prev);
+    odd.attest = hexs(&Speaker::sign(&names_key(), &word));
+    assert!(matches!(extend_record(&log, &before, &[odd], &space, now()), Record::Stopped(2)));
+}
+
 #[test]
 fn the_workers_word_orders_a_record_and_two_of_its_words_fail_closed() {
     // two Workers with the same names log, each taking another change at
