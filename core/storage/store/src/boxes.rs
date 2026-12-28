@@ -192,6 +192,12 @@ pub trait PieceStore: Send + Sync {
     // too old to read them answers without saying; an error is neither (ask
     // again). A store that checks no chain takes any
     fn takes_checkpoints(&self) -> io::Result<bool>;
+    // whether the store keeps records (records.md, Boxes): each object written
+    // once, and a dropped one kept for 90 days. A box says so
+    // (`FEATURE_RECORDS`); one that does not is never written records
+    fn takes_records(&self) -> io::Result<bool> {
+        Ok(true)
+    }
     // whether it takes shared spaces of any kind, those it has no name for
     // too (accounts.md, The access record): a box says so (`FEATURE_KINDS`),
     // one that does not is from before
@@ -294,6 +300,10 @@ pub(crate) fn read_blob(path:&Path,limit:u64)->io::Result<Vec<u8>> {
 pub const FEATURE_CHECKPOINTS: u64 = 1;
 // it takes shared spaces of a kind it has no name for
 pub const FEATURE_KINDS: u64 = 2;
+// it keeps records by their rules
+pub const FEATURE_RECORDS: u64 = 4;
+// each its own bit: a box that says one must not seem to say another
+const _: () = assert!(FEATURE_CHECKPOINTS + FEATURE_KINDS + FEATURE_RECORDS == 7);
 
 fn check_name(name: &str) -> io::Result<()> {
     let ok = !name.is_empty()
@@ -1726,6 +1736,9 @@ impl PieceStore for Scoped {
     }
     fn takes_checkpoints(&self) -> io::Result<bool> {
         self.inner.takes_checkpoints()
+    }
+    fn takes_records(&self) -> io::Result<bool> {
+        self.inner.takes_records()
     }
     fn takes_later_kinds(&self) -> io::Result<bool> {
         self.inner.takes_later_kinds()
