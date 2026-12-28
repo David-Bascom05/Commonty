@@ -1893,3 +1893,64 @@ fn a_device_taken_off_the_list_is_told_what_no_longer_counts() {
     };
     assert!(!b.unsent().is_empty() || texts(&b).contains(&"not sent yet".to_string()), "it shows {:?}, and nothing is put to the person", texts(&b));
 }
+
+/// A member who has left holds back one of its batches and puts the next on the
+/// box, and sends each such one only with the next two. Nothing it writes
+/// after the others heard that it left counts for them
+#[test]
+fn one_who_left_and_keeps_a_hole_open_writes_no_more() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let of_c = SigningKey::from_bytes(&[13; 32]).verifying_key().to_bytes();
+    let member = |name: &str, who: u8| {
+        let left = left.clone();
+        let accepts = move |s: &[u8; 32]| if *s == of_c && left.load(std::sync::atomic::Ordering::SeqCst) { Standing::Before } else { Standing::Now };
+        Db::open(&d.path().join(name), keys(who), Box::new(accepts), Indexes::default()).unwrap()
+    };
+    let (mut a, mut b) = (member("a", 11), member("b", 12));
+    // its own program goes on as if nothing were
+    let mut c = open(&d.path().join("c"), 13);
+    add(&mut c, "as a member");
+    for _ in 0..2 {
+        sync(&mut c, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    let dir = keys(13).log_dir(&c.store().unwrap().log());
+    // two more batches of c, the first held back: its next sync sends that
+    let two = |c: &mut Db, text: &str| {
+        let before = place.list(&dir).unwrap();
+        // its log is at an end: well done
+        if c.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, text);
+        }).is_err() {
+            return;
+        }
+        sync(c, &boxes, days(1));
+        let first: Vec<String> = place.list(&dir).unwrap().into_iter().filter(|n| !before.contains(n)).collect();
+        let more = c.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, text);
+        });
+        if first.is_empty() || more.is_err() {
+            return;
+        }
+        sync(c, &boxes, days(1));
+        // the older of the new ones: any but its own come from before
+        place.delete(&first[first.len() - 1]).unwrap();
+    };
+    two(&mut c, "on the day it left");
+    left.store(true, std::sync::atomic::Ordering::SeqCst);
+    sync(&mut a, &boxes, days(2));
+    sync(&mut b, &boxes, days(2));
+    for day in 3..8 {
+        two(&mut c, &format!("day {day}, after it left"));
+        sync(&mut a, &boxes, days(day));
+        sync(&mut b, &boxes, days(day));
+    }
+    let shown: Vec<String> = a.list(&T, 50).into_iter().filter_map(|id| a.text(&T, id, A)).filter(|t| t.contains("after it left")).collect();
+    assert!(shown.is_empty(), "written by one who left, and shown to the others: {shown:?}; its log ends at {:?}", a.store().unwrap().chain().access.cut(&c.store().unwrap().log()).map(|x| x.0));
+}
