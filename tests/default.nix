@@ -927,6 +927,10 @@ in
   # triage, numbers from blocks, timer rules, the filter language
   # (docs/design/projects.md, Threats and tests)
   projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
+  # Commonty AI: the runtime and its model store, the engine and its process
+  # with small models, routing, providers, chat and the endpoint's shapes
+  # (docs/design/ai.md)
+  ai = pkgs.callPackage ../core/ai/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (
@@ -1275,6 +1279,10 @@ in
 
   # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
   games-vm = vm "games" "games-vm" { };
+  # mods in a server's VM: files and ids, and nothing out of the game's folder
+  games-mods-vm = vm "games" "games-mods-vm" { };
+  # a server made by box release 0.48 rebuilt on this one: all of it there, cut short too
+  games-rebuild-vm = vm "games" "games-rebuild-vm" { timeout = 1800; };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
