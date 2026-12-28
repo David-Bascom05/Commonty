@@ -54,6 +54,11 @@ impl Service for Git {
         device.ask_runner_owners();
         device.order_git();
     }
+    // a repository gone private is cleared of its public files once its
+    // private copy is on the boxes, which a sync just saw to
+    fn after_sync(&self, device: &Device) {
+        git::go_on(device);
+    }
 }
 
 /// Git, told what the device does (commonty_app_device::hooks)

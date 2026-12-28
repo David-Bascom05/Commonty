@@ -63,8 +63,8 @@ leave the boxes once the encrypted copy is safe.
 - Safe means the encrypted copy is on the boxes: every file under the
   repository's private name in a bundle whose pieces were placed.
 - The device that goes private writes the purge down in its own folder
-  (`git-purges/<repo>`) first. When the users service answered its order
-  with the private record as the current one, and the copy is safe, it
+  (`git-purges/<repo>`) first. When the copy is safe and the users service,
+  asked right then, says the private record is the current one, it
   signs the purge and puts it on every box it reaches at once. Otherwise,
   and for every box that has not taken it, the purge stays written down,
   and the device tries it again on each git request and each look at the
@@ -93,8 +93,12 @@ leave the boxes once the encrypted copy is safe.
   the next try or the box's next retention poll; the repository reads,
   private, throughout.
 - A device with an old view (the app's look at a repository it holds as
-  private) purges only while the users service says its private record is
-  current.
+  private) lists what is left in the clear, then asks, and clears and purges
+  only while the users service says its private record is current, asked
+  again every 2 seconds while it clears, by the clock on the wall too, so
+  a device that slept asks again. No answer, or a repository the
+  service knows no record of yet, clears nothing: another device may be
+  making it public, whose files come before the record that says so.
 - A public repository's files deleted while it stays public (a deleted CI
   run's outputs, a release's assets, a cache, a package) are public
   plaintext too. The device puts a history purge naming exactly those
@@ -275,9 +279,24 @@ Decided 2026-12-05 (David approved the direction).
   a box that does not answer, or a comment it lists that no box gives back,
   stops going private and a new name before anything is changed, and the
   owner may go on without what is missing (in the app, or with the same
-  flag). Going public that fails part
-  way takes back the parts it wrote. Going public deletes from storage
-  only the objects it moved, so an upload whose push has not come yet is
+  flag).
+  The public files go only once the private copy
+  is on the boxes, so every other device reads each file in the one place or
+  the other; until then the change is written down on the device
+  (`git-moves/<repo>`), and goes on after its next sync, also when the app
+  was closed. Going public is
+  written down on the device (`git-moves/<repo>`) before its record is
+  ordered. If it fails, or the app is closed in it, the device's next look
+  finishes it when the boxes have the record; otherwise it orders a new
+  private record and then clears what was sent. Choosing private does the
+  same when the users service has a later record that no box has, every box
+  answering. Once private is ordered, the device waits out the 2 seconds
+  another device may still act on its last answer, reads what that one did,
+  copies back what lacks and saves the rest anew, so a delete that arrives
+  later finds an older version; only then it clears. Going public
+  reads every pack, record and object back from the boxes, whole, before
+  that record is written, sends again what is not there, and only then
+  deletes from storage the objects it moved and no others, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
   deletes them.
 - Devices need git-lfs beside git: Linux packages, `brew install git-lfs`

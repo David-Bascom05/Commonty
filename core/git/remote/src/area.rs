@@ -559,6 +559,16 @@ impl Public {
         Ok(())
     }
 
+    // Whether the object is on the boxes whole: read back, every byte, and
+    // checked against its name
+    pub fn lfs_whole(&self, oid: &str, size: u64) -> Result<(), String> {
+        self.lfs_try(oid, size, |r| {
+            let mut r = Hashing { inner: r, h: Sha256::new(), n: 0 };
+            std::io::copy(&mut r, &mut std::io::sink()).map_err(|e| e.to_string())?;
+            if r.n == size && crate::record::hex(&r.h.finalize()) == oid { Ok(()) } else { Err(format!("{oid}: the boxes hold other bytes")) }
+        })
+    }
+
     // whether a box lists a whole set of the object's parts, as many as its
     // size needs (what it lists, not read: a box checks before it serves)
     pub fn lfs_on_a_box(&self, oid: &str, size: u64) -> bool {

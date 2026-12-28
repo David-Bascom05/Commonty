@@ -182,6 +182,186 @@ fn a_job_goes_out_only_by_what_the_boxes_hold_now() {
     assert_eq!(may(), Ok(false));
 }
 
+/// The laptop's storage; something else happens as this name is read
+struct Between<'a> {
+    c: &'a mut commonty_storage::client::Client,
+    name: String,
+    then: std::cell::RefCell<Option<Box<dyn FnOnce() + 'a>>>,
+}
+
+impl Between<'_> {
+    fn read(&self, name: &str) {
+        if name.contains(&self.name) {
+            if let Some(f) = self.then.borrow_mut().take() {
+                f();
+            }
+        }
+    }
+}
+
+type Listed = commonty_storage::client::Listed;
+impl commonty_git::storage::Storage for Between<'_> {
+    fn owner(&self) -> [u8; 32] { self.c.owner() }
+    fn signers(&self) -> commonty_storage::keys::Signers { self.c.signers() }
+    fn device_key(&self) -> Arc<dyn commonty_storage::keys::DeviceKey> { self.c.device_key() }
+    fn dir(&self) -> &std::path::Path { self.c.dir() }
+    fn boxes(&self) -> &[commonty_storage::catalog::BoxRec] { &self.c.cat.boxes }
+    fn store(&self, place: u64) -> Option<&Arc<dyn commonty_storage::boxes::PieceStore>> { self.c.store(place) }
+    fn list(&self) -> Vec<Listed> { self.c.list() }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        self.read(name);
+        self.c.get(name).map_err(|e| e.to_string())
+    }
+    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { commonty_git::storage::Storage::put(self.c, name, data) }
+    fn delete(&mut self, name: &str) -> Result<(), String> { commonty_git::storage::Storage::delete(self.c, name) }
+    fn sync(&mut self) -> Result<(), String> { commonty_git::storage::Storage::sync(self.c) }
+    fn put_reader(&mut self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { commonty_git::storage::Storage::put_reader(self.c, name, r) }
+    fn reader(&self, name: &str) -> Result<Box<dyn std::io::Read + '_>, String> {
+        self.read(name);
+        commonty_git::storage::Storage::reader(self.c, name)
+    }
+}
+
+// maria's repository "tool" with two large files, pushed on `d`: each
+// file's name (its SHA-256), where its bytes are and their size
+fn with_large_files(d: &Device, top: &std::path::Path) -> std::collections::BTreeMap<String, (std::path::PathBuf, u64)> {
+    use commonty_git::repo::area;
+    ask(d, json!({ "do": "create", "repo": "tool" })).unwrap();
+    let src = top.join("src");
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&src).args(["-c", "user.name=Maria", "-c", "user.email=maria@example.org"]).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    };
+    std::fs::create_dir(&src).unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    let mut large = std::collections::BTreeMap::new();
+    for text in ["one large file", "another large file"] {
+        let oid = commonty_git::area::sha256_hex(text.as_bytes());
+        let at = top.join(&oid);
+        std::fs::write(&at, text).unwrap();
+        let pointer = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {}\n", text.len());
+        std::fs::write(src.join(format!("{}.bin", text.len())), pointer).unwrap();
+        large.insert(oid, (at, text.len() as u64));
+    }
+    git(&["add", "."]);
+    git(&["-c", "filter.lfs.required=false", "commit", "-q", "-m", "one"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    let (pack, _) = commonty_git::gitcli::Git::at(&src.join(".git")).pack(std::slice::from_ref(&commit), &[]).unwrap();
+    let file = top.join("pack");
+    std::fs::write(&file, &pack).unwrap();
+    d.with_client_mut(|c| {
+        for (oid, (at, _)) in &large {
+            area(c, "tool", false).lfs_put(oid, at)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let local = crate::git::local(d, &d.dir.join("git"), "maria");
+    let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
+        d.with_client_mut(|c| {
+            f(c);
+            Ok(())
+        })
+    };
+    let push = serde_json::from_value(json!({
+        "do": "git.push", "repo": "tool", "size": pack.len(), "listed": {},
+        "updates": [{ "src": commit, "dst": "refs/heads/main", "force": false }],
+    }))
+    .unwrap();
+    commonty_git::serve::handle(&with, &local, push, Some(&file), &mut |_| Ok(true)).unwrap();
+    until_whole(d);
+    large
+}
+
+/// Looked at on the phone while the laptop makes it public
+#[test]
+fn large_files_outlive_a_look_while_the_repository_goes_public() {
+    use commonty_git::repo::{area, locate, move_to, Fresh};
+    for looked in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = device(&tmp.path().join("phone"));
+        let large = with_large_files(&d, tmp.path());
+        let local = crate::git::local(&d, &d.dir.join("git"), "maria");
+        let mut laptop = second(&d, &tmp.path().join("laptop"), &slow);
+        let fresh = Fresh::sync(&mut laptop, 0);
+        let mut ran = false;
+        {
+            let look: Box<dyn FnOnce()> = Box::new(|| {
+                ran = true;
+                if looked { d.with_client_mut(|c| local.tidy(c, "tool")).unwrap(); }
+            });
+            let mut c = Between { c: &mut laptop, name: large.keys().last().unwrap().clone(), then: std::cell::RefCell::new(Some(look)) };
+            move_to(&mut c, "tool", true, &fresh).unwrap();
+        }
+        assert!(ran, "nothing was read between the two");
+        laptop.sync().unwrap();
+        until_whole(&d);
+        d.with_client_mut(|c| {
+            assert!(locate(c, "tool").1, "public now");
+            let gone: Vec<_> = large.iter().filter(|(oid, (_, size))| area(c, "tool", true).lfs_get(oid, *size, &tmp.path().join("back")).is_err()).map(|(o, _)| o).collect();
+            assert!(gone.is_empty(), "looked at: {looked}, no box has {gone:?}");
+            Ok(())
+        })
+        .unwrap();
+    }
+}
+
+/// Made private on the phone: the laptop reads a large file at every moment,
+/// and the public files go once the private copy is on the boxes, the app
+/// closed in between or not
+#[test]
+fn a_repository_gone_private_is_read_everywhere_meanwhile() {
+    for closed in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("phone");
+        let (d, slow) = device(&dir);
+        let large = with_large_files(&d, tmp.path());
+        ask(&d, json!({ "do": "visibility", "repo": "tool", "public": true })).unwrap();
+        until_whole(&d);
+        let mut laptop = second(&d, &tmp.path().join("laptop"), &slow);
+        let local = commonty_git::app::Local::new(&tmp.path().join("laptop-git"), "maria");
+        let mut reads = |when: &str| {
+            for (oid, (at, size)) in &large {
+                let back = tmp.path().join("back");
+                commonty_git::lfs::fetch(&mut laptop, "tool", oid, *size, &back).unwrap_or_else(|e| panic!("{when}: {e}"));
+                assert_eq!(std::fs::read(&back).unwrap(), std::fs::read(at).unwrap(), "{when}");
+            }
+            // one that never opened it before gets its files too
+            let new = commonty_git::app::Local::new(&tmp.path().join(format!("new-{when}")), "maria");
+            for l in [&local, &new] {
+                let tree = l.run(&mut laptop, crate::git::action(json!({ "do": "tree", "repo": "tool" })).unwrap()).unwrap();
+                assert_eq!(tree["entries"].as_array().unwrap().len(), 2, "{when}");
+            }
+        };
+        let left = |d: &Device| d.with_client(|c| Ok(c.store(commonty_app_device::testing::PLACE).unwrap().list("git/pub/tool/").unwrap().into_iter().filter(|n| !n.contains("/meta/")).count())).unwrap();
+        reads("public");
+        ask(&d, json!({ "do": "visibility", "repo": "tool", "public": false })).unwrap();
+        assert!(!d.with_client_mut(|c| Ok(commonty_git::repo::locate(c, "tool").1)).unwrap());
+        reads("not sent yet");
+        assert!(left(&d) > 0, "cleared before the private copy left the device");
+        let d = if closed {
+            drop(d);
+            let d = again(&dir);
+            d.unlock(Some(PIN)).unwrap();
+            d.with_client_mut(|c| {
+                c.attach(commonty_app_device::testing::PLACE, "r", "h", "box", slow.clone());
+                Ok(())
+            })
+            .unwrap();
+            d
+        } else {
+            d
+        };
+        until_whole(&d);
+        reads("sent");
+        crate::git::go_on(&d);
+        until_whole(&d);
+        assert_eq!(left(&d), 0, "closed: {closed}");
+        reads("cleared");
+    }
+}
+
 /// A sync that ended a moment ago says nothing of now
 #[test]
 fn only_a_sync_of_its_own_is_a_whole_view() {

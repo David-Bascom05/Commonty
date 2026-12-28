@@ -21,6 +21,9 @@ pub trait Storage {
     fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> { self.get(name).map(each) }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>;
     fn delete(&mut self, name: &str) -> Result<(), String>;
+    // the file saved anew as it is: a delete made where this was not seen
+    // yet then takes away the older one and not this
+    fn keep(&mut self, name: &str) -> Result<(), String> { let b = self.get(name)?; self.put(name, &b) }
     fn delete_repository(&mut self, _repo: &str) -> Option<Result<(), String>> { None }
     fn sync(&mut self) -> Result<(), String>;
     fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>;
@@ -64,6 +67,11 @@ impl Storage for Client {
         Client::get_in_order(self, name, &mut |b| { each(b); Ok(()) }).map_err(|e| e.to_string())
     }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { Client::put(self, name, data).map(|_| ()).map_err(|e| e.to_string()) }
+    fn keep(&mut self, name: &str) -> Result<(), String> {
+        // its pieces are named again, not read
+        let v = self.heads_of(name).first().map(|v| v.id).ok_or("no such file")?;
+        self.restore(name, v).map(|_| ()).map_err(|e| e.to_string())
+    }
     fn delete(&mut self, name: &str) -> Result<(), String> { Client::delete(self, name).map_err(|e| e.to_string()) }
     fn sync(&mut self) -> Result<(), String> { Client::sync(self).map(|_| ()).map_err(|e| e.to_string()) }
     fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String> { Client::put_reader(self, name, reader).map(|_| ()).map_err(|e| e.to_string()) }
