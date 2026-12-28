@@ -1014,6 +1014,13 @@ impl Photos {
         })
     }
 
+    /// Whether this entry's original is the file with this hash (blake3 of its
+    /// every byte), as its kept form records it.
+    pub fn made_from(&self, b: &dyn Blobs, id: &[u8; 32], hash: &[u8; 32]) -> Result<bool, String> {
+        let i = self.lib.get(id).ok_or("no such photo")?;
+        Ok(b.get_range(&original(&i.content), 13, 32)? == hash)
+    }
+
     /// Made uploads, stored, become entries: each written alone, their
     /// tiles into their months' packs. The library is held only for this.
     pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String> {
