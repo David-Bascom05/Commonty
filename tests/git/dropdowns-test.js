@@ -28,6 +28,8 @@ const host = {
 };
 const settle = () => new Promise((r) => { setTimeout(r, 60); });
 const work = document.getElementById("work");
+// until it is so, 4 s at the most: what is still not so is said by the check after it
+const seen = async (is) => { for (let i = 0; i < 200 && !is(); i++) await new Promise((r) => { setTimeout(r, 20); }); };
 async function page(href) {
   work.replaceChildren(render(href, host));
   await import("./kit/late.js"); // after the screen is drawn, as app.js does
@@ -56,10 +58,12 @@ try {
   // the counts on the tabs, come after the repository, take nothing off the
   // heading, and all of it is written once
   const { data } = host;
-  let writings = 0;
-  host.data = new Proxy(answers, { get: (_, k) => (k === "issues" ? async () => { await new Promise((r) => { setTimeout(r, 40); }); return { open: 3, closed: 0, items: [] }; } : data[k]) });
+  let writings = 0, headed;
+  host.data = new Proxy(answers, { get: (_, k) => (k === "issues" ? async () => { await (headed ??= seen(() => work.querySelector("c-repohead .forked"))); return { open: 3, closed: 0, items: [] }; } : data[k]) });
   work.replaceChildren(render(to.tags("david", "fork"), host));
   new MutationObserver((all) => { writings += all.some((m) => m.addedNodes.length) ? 1 : 0; }).observe(work.querySelector("c-repohead"), { childList: true });
+  // as long as the page takes to come, then a while for a writing too many
+  await seen(() => work.querySelectorAll("c-repohead .tabs .count").length === 2);
   await settle();
   await settle();
   is(work.querySelector("c-repohead .forked")?.textContent, "Forked from ann/plans", "where a fork is from");

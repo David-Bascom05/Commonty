@@ -608,19 +608,20 @@ function repoPage(p, host, root, active, fill) {
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
   root.append(head, main);
-  // what is found is written into the heading once, before the next paint: each
-  // writing makes all its tabs again
+  // what is found at one time is written into the heading once: each writing
+  // makes all its tabs again. A timer, for a window that is not shown gets no
+  // frames
   const found = { counts: {} };
   let due = false;
   const heading = () => {
     if (due) return;
     due = true;
-    requestAnimationFrame(() => {
+    setTimeout(() => {
       due = false;
       const { counts, repo } = found;
       head.update({ tabs: head.tabs.map((t) => ({ ...t, count: counts[t.key] })), ...(repo && { about: repo.description ?? "", public: repo.public }) });
       if (repo?.forkOf) head.querySelector(".name").after(el("p", { className: "forked" }, "Forked from ", link(to.repo(...repo.forkOf.split("/")), { text: repo.forkOf })));
-    });
+    }, 0);
   };
   // how many are open, on their tabs, on every page of the repository
   if (!host.web) {
