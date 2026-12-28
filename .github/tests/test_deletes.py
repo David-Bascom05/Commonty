@@ -111,6 +111,7 @@ MAY = {
         SPENT: "ack_one batch drop_stale_notices mailbox_put password_finish",
         CARRIES: "forget_account with_writes",
         "closed, not restored, and the log's time is past its last day": "expire_due",
+        "a word of a device not heard from for 37 days, by this service's clock; said again when it next reads": "kinds_known",
     },
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
