@@ -116,6 +116,8 @@ pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), V
     let mut out: BTreeMap<(Key, String), Vec<(Key, String)>> = BTreeMap::new();
     for (writer, space) in spaces {
         let mut names = space.list("git/talk/").unwrap_or_default();
+        // lines about a device that left lie beside them and are none
+        names.retain(|n| n.rsplit('/').nth(1) == Some("talk"));
         names.sort();
         names.truncate(MOST_NAMES);
         for n in names {
