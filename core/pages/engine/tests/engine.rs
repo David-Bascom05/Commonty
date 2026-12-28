@@ -508,9 +508,9 @@ fn table() -> (Doc, Doc, String) {
 }
 fn meet(a: &mut Doc, b: &mut Doc) {
     for _ in 0..3 {
-        let (ua, ub) = (a.take().unwrap(), b.take().unwrap());
-        if let Some(u) = ua { b.import(&u).unwrap(); b.settle().unwrap(); }
-        if let Some(u) = ub { a.import(&u).unwrap(); a.settle().unwrap(); }
+        let (ua, ub) = (a.missing_since(&b.version()).unwrap(), b.missing_since(&a.version()).unwrap());
+        if !b.holds(&ua).unwrap() { b.import(&ua).unwrap(); b.settle().unwrap(); }
+        if !a.holds(&ub).unwrap() { a.import(&ub).unwrap(); a.settle().unwrap(); }
     }
     assert_eq!((a.rows(), a.order(), a.pages()), (b.rows(), b.order(), b.pages()), "diverged");
 }
