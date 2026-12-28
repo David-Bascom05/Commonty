@@ -53,6 +53,11 @@ pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String> 
 }
 
 pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R> {
+    decode_signed(bytes, owner, repo, signers).map(|(r, _)| r)
+}
+
+// the record, and the key that signed it
+fn decode_signed<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<(R, Key)> {
     if bytes.len() > 1 << 20 {
         return None;
     }
@@ -68,7 +73,7 @@ pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signer
         && VerifyingKey::from_bytes(&signer)
             .and_then(|k| k.verify_strict(&message(R::DIR, &body), &Signature::from_bytes(&sig)))
             .is_ok();
-    ok.then_some(r)
+    ok.then_some((r, signer))
 }
 
 fn hex_bytes(s: &str) -> Option<Vec<u8>> {
@@ -85,22 +90,31 @@ pub fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Si
 
 /// The same, reading at most `most` files (a box, which anyone may fill).
 pub fn newest_of<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, most: usize) -> BTreeMap<String, R> {
-    let mut out: BTreeMap<String, (R, String)> = BTreeMap::new();
+    newest_by(a, owner, repo, signers, most).into_iter().map(|(k, (r, _))| (k, r)).collect()
+}
+
+/// Every one, with the key that signed it
+pub fn newest_signed<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, (R, Key)> {
+    newest_by(a, owner, repo, signers, usize::MAX)
+}
+
+fn newest_by<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, most: usize) -> BTreeMap<String, (R, Key)> {
+    let mut out: BTreeMap<String, (R, String, Key)> = BTreeMap::new();
     for n in a.names(R::DIR).into_iter().take(most) {
         let Ok(b) = a.get(&format!("{}/{n}", R::DIR)) else { continue };
         if hex(&id_of(&b)) != n {
             continue;
         }
-        let Some(r) = decode::<R>(&b, owner, repo, signers) else { continue };
+        let Some((r, signer)) = decode_signed::<R>(&b, owner, repo, signers) else { continue };
         let k = r.name();
         match out.get(&k) {
-            Some((have, id)) if (have.seq(), id.as_str()) >= (r.seq(), n.as_str()) => {}
+            Some((have, id, _)) if (have.seq(), id.as_str()) >= (r.seq(), n.as_str()) => {}
             _ => {
-                out.insert(k, (r, n));
+                out.insert(k, (r, n, signer));
             }
         }
     }
-    out.into_iter().map(|(k, (r, _))| (k, r)).collect()
+    out.into_iter().map(|(k, (r, _, signer))| (k, (r, signer))).collect()
 }
 
 pub fn put<R: Record>(a: &mut dyn Area, r: &R, key: &dyn KeySigner) -> Result<(), String> {

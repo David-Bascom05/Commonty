@@ -196,7 +196,10 @@ fn an_organisations_repositories_are_made_listed_and_opened_beside_ones_own() {
     }
 
     // renamed on one device: the other, which knows it by its old name, finds it
+    ask(ravi, json!({ "do": "watch", "repo": "planner", "level": "custom-releases" })).unwrap();
     ask(ann, json!({ "do": "rename", "repo": "planner", "to": "garden" })).unwrap();
+    // (what he hears of it goes along, though he did not rename it)
+    assert_eq!(ask(ravi, json!({ "do": "watch", "repo": "garden" })).unwrap()["level"], "custom-releases");
     assert!(ask(ravi, json!({ "do": "tree", "repo": "planner" })).is_err());
     assert_eq!(ask(ravi, json!({ "do": "tree", "repo": "garden" })).unwrap()["entries"][0]["name"], "beds.md");
     // and ravi pushes to it by the new name
@@ -309,6 +312,16 @@ fn an_organisations_repository_has_issues_and_pull_requests() {
     assert!(heard(mira).1.contains(&"acme/garden ann merged watching".to_string()));
     ask(mira, json!({ "do": "notificationsRead", "upto": commonty_git::repo::now() + 1 })).unwrap();
     assert_eq!(heard(mira).0, 0);
+    // whoever pushed is told by name, to who asked for it; one's own never
+    ask(mira, json!({ "do": "watch", "repo": "garden", "level": "custom-pushes" })).unwrap();
+    let of = heard(mira).1;
+    assert!(of.contains(&"acme/garden ravi pushed watching".to_string()) && !of.iter().any(|e| e.contains("merged")), "{of:?}");
+    ask(ravi, json!({ "do": "watch", "repo": "garden", "level": "custom-pushes" })).unwrap();
+    assert!(heard(ravi).1.iter().all(|e| !e.contains("ravi pushed")));
+    // one thread, whatever the repository's level
+    ask(mira, json!({ "do": "watch", "repo": "garden", "number": pull, "level": "follow" })).unwrap();
+    assert!(heard(mira).1.contains(&"acme/garden ann merged following".to_string()));
+    ask(mira, json!({ "do": "watch", "repo": "garden", "number": pull, "level": "usual" })).unwrap();
     ask(mira, json!({ "do": "watch", "repo": "garden", "level": "ignore" })).unwrap();
     assert_eq!(heard(mira), (0, vec![]));
 

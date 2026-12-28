@@ -438,6 +438,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("merge", r#","number":1,"method":"merge""#),
         repo("revise", r#","number":1"#),
         repo("watch", ""),
+        repo("watch", r#","number":1,"level":"mute""#),
         repo("rulesets", ""),
         repo("about", ""),
         repo("rulesetSave", r#","set":{"name":"main","tags":false,"enforcement":"active","include":[],"exclude":[],"rules":[],"bypass":[]}"#),

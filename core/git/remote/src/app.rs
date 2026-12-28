@@ -386,12 +386,15 @@ pub enum Action {
     },
     // read up to `upto` (seconds)
     NotificationsRead { upto: u64 },
-    // how a repository is watched: "all", "participating" or "ignore";
-    // asked when `level` is left out
+    // how a repository is watched: "all", "participating", "ignore" or
+    // "custom" with its kinds ("custom-issues-releases"); with `number`, one
+    // thread: "follow", "mute" or "usual". Asked when `level` is left out
     Watch {
         #[serde(default)]
         owner: Option<String>,
         repo: String,
+        #[serde(default)]
+        number: Option<u64>,
         #[serde(default)]
         level: Option<String>,
     },
@@ -725,6 +728,8 @@ pub struct Local {
     // who commits here when that is not the owner: a member, in an
     // organisation's repository
     person: Option<String>,
+    // what the member hears of here, where it is not in this space's files
+    pub theirs: Option<crate::notify::Theirs>,
     // the number of the sitting this is for while it stands (the app's); a command's
     // own process has none, and holds what it holds until it ends
     still: std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>,
@@ -846,6 +851,7 @@ impl Local {
             names_key: None,
             names: None,
             person: None,
+            theirs: None,
             still: std::sync::Arc::new(|| Some(0)),
             pieces: None,
             shapes: None,
@@ -894,6 +900,11 @@ impl Local {
 
     pub fn with_person(mut self, name: &str) -> Local {
         self.person = Some(name.to_string());
+        self
+    }
+
+    pub fn with_theirs(mut self, t: crate::notify::Theirs) -> Local {
+        self.theirs = Some(t);
         self
     }
 
@@ -1750,6 +1761,9 @@ impl Local {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::rename_with(c, &repo, &to, &fresh, lose_missing)?;
                 self.forget(&repo);
+                if let Err(e) = crate::notify::renamed(c, self, &repo, &to) {
+                    eprintln!("git {to}: how it is watched did not come with it: {e}");
+                }
                 crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
                 to_json(self.mirror(c, &to)?.0)
@@ -1760,6 +1774,9 @@ impl Local {
                 // Not inside `delete`: a rename deletes the old name too
                 let rid = repo::locate(c, &repo).0.and_then(|(_, m)| m.rid);
                 let deleted = repo::delete(c, &repo)?;
+                if let Err(e) = crate::notify::forget(c, self, &repo) {
+                    eprintln!("git {repo}: how it was watched is not forgotten: {e}");
+                }
                 if let Some(rid) = rid {
                     if let Err(e) = crate::environments::forget(c, &rid) {
                         eprintln!("git {repo}: its environments are not removed: {e}");
@@ -1955,13 +1972,14 @@ impl Local {
             Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
             Action::Notifications { most } => Ok(crate::notify::list(c, self, most.unwrap_or(100).min(500))),
             Action::NotificationsRead { upto } => crate::notify::read_up_to(self, upto).map(|_| Value::Null),
-            Action::Watch { owner, repo, level } => {
+            Action::Watch { owner, repo, number, level } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
-                if let Some(l) = level {
-                    let w: crate::notify::Watch = serde_json::from_value(json!(l)).map_err(|_| "watch all, participating or ignore".to_string())?;
-                    crate::notify::set_watch(self, &owner, &repo, w)?;
+                // (a member's choice for an organisation's is written by the
+                // app, into their own files)
+                if let Some(l) = level.filter(|_| self.theirs.is_none()) {
+                    crate::notify::choose(c, &crate::notify::key_of(&owner, &repo), number, &l)?;
                 }
-                Ok(json!({ "level": crate::notify::watch_of(self, &owner, &repo) }))
+                Ok(crate::notify::level(c, self, &owner, &repo, number))
             }
             Action::Star { owner, repo, on } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
