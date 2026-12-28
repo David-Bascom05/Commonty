@@ -150,4 +150,5 @@ crate::music_server: impl Library for Handle
 crate::music_server: impl Reach for DeviceReach
 crate::music_servers: impl Ask for Web
 crate::music_servers: impl commonty_app_device::sitting::OfSitting for Lines
+crate::music_sound: impl commonty_app_device::sitting::OfSitting for Turn
 crate::prelude: pub use crate::music::MusicExt

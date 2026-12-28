@@ -20,7 +20,7 @@ use commonty_music_core::rights::Standing;
 use commonty_music_core::tags::{self, Tags};
 use crate::music_family::space_of;
 use crate::music_servers::Ask as _;
-use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat};
+use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat, Sleep};
 use commonty_shared_take::picked::{Picked, ReadSeek};
 use commonty_music_store::mine::{FreeSong, FREE};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, OfflineFile, Quality};
@@ -238,6 +238,7 @@ fn player_from(device: &Device, out: impl FnOnce() -> Result<Box<dyn commonty_mu
         p
     };
     plays_as_known(device);
+    crate::music_sound::apply(device, &p);
     if device.unlocked_here().is_err() { p.lock_out(); }
     look_at_network(device);
     Ok(p)
@@ -509,6 +510,12 @@ fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>
         "from": ready.filter(|_| !s.by_hand).and_then(|s| s.memory(|f: &mut PlayingFrom| f.0.as_ref().filter(|(of, _)| of.is()).map(|(_, v)| v.clone()))).flatten(),
         "locked": s.locked, "shuffle": snap.shuffle, "repeat": format!("{:?}", snap.repeat).to_lowercase(),
         "queue": snap.queue.iter().map(|t| &t.id).collect::<Vec<_>>(), "order": snap.order,
+        "sleep": match s.sleep {
+            Sleep::Off => Value::Null,
+            Sleep::At(_) => json!({ "left": s.sleep_left_ms }),
+            Sleep::Song => json!({ "at": "song" }),
+            Sleep::Album => json!({ "at": "album" }),
+        },
         "error": s.last_error.map(|(_, e)| e),
     })
 }
@@ -1290,6 +1297,13 @@ impl MusicExt for Device {
                         }
                     }
                     Some("seek") => p.seek(action["ms"].as_u64().unwrap_or(0)),
+                    // after some minutes, at the end of the song or of the album, or not
+                    Some("sleep") => match (action["minutes"].as_u64(), action["at"].as_str()) {
+                        (Some(m), _) => p.sleep_in(m.clamp(1, 24 * 60) * 60_000),
+                        (_, Some("song")) => p.set_sleep(Sleep::Song),
+                        (_, Some("album")) => p.set_sleep(Sleep::Album),
+                        _ => p.set_sleep(Sleep::Off),
+                    },
                     Some("shuffle") => p.set_shuffle(action["on"].as_bool().unwrap_or(false)),
                     Some("repeat") => p.set_repeat(match action["mode"].as_str() { Some("all") => Repeat::All, Some("one") => Repeat::One, _ => Repeat::Off }),
                     _ => return Err("no such control".into()),
@@ -1313,6 +1327,10 @@ impl MusicExt for Device {
                 Ok(json!({ "gone": gone }))
             }
             Some("trash") => Ok(trash_json(&l.lib.read().unwrap_or_else(|e| e.into_inner()))),
+            Some("sound") => {
+                let p = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                crate::music_sound::sound(self, action, p)
+            }
             // the library's own settings (the small copies Import makes) and what it holds
             Some("prefs") => {
                 if let Some(on) = action["smallCopies"].as_bool() {

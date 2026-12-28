@@ -134,6 +134,9 @@ static SAVED: Mutex<Vec<usize>> = Mutex::new(vec![]);
 // shuffle and repeat, as the walk leaves them
 static ORDER: LazyLock<Mutex<(bool, String)>> = LazyLock::new(|| Mutex::new((false, "off".into())));
 
+// this device's sound, and the sleep timer
+static SOUND: Mutex<Value> = Mutex::new(Value::Null);
+static SLEEP: Mutex<Value> = Mutex::new(Value::Null);
 // where what plays was started from
 static FROM: Mutex<Value> = Mutex::new(Value::Null);
 // whether what plays is a radio or the mix
@@ -200,6 +203,7 @@ fn status() -> Value {
         Some((queue, at, playing)) => json!({
             "podcast": queue.get(*at).and_then(|id| look(id)),
             "track": queue.get(*at), "at": at, "ms": PLACE.load(Ordering::SeqCst), "length": 232_000, "playing": playing, "locked": false, "radio": RADIO.load(Ordering::SeqCst), "from": *FROM.lock().unwrap_or_else(|e| e.into_inner()),
+            "sleep": *SLEEP.lock().unwrap_or_else(|e| e.into_inner()),
             "shuffle": ORDER.lock().unwrap_or_else(|e| e.into_inner()).0, "repeat": ORDER.lock().unwrap_or_else(|e| e.into_inner()).1, "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
         }),
     }
@@ -320,6 +324,11 @@ pub fn music(action: &Value) -> Result<Value, String> {
                 }
             }
             match action["op"].as_str() {
+                Some("sleep") => *SLEEP.lock().unwrap_or_else(|e| e.into_inner()) = match (action["minutes"].as_u64(), action["at"].as_str()) {
+                    (Some(m), _) => json!({ "left": m * 60_000 }),
+                    (_, Some(at @ ("song" | "album"))) => json!({ "at": at }),
+                    _ => Value::Null,
+                },
                 Some("shuffle") => ORDER.lock().unwrap_or_else(|e| e.into_inner()).0 = action["on"] == true,
                 Some("repeat") => ORDER.lock().unwrap_or_else(|e| e.into_inner()).1 = action["mode"].as_str().unwrap_or("off").into(),
                 _ => {}
@@ -425,6 +434,12 @@ pub fn music(action: &Value) -> Result<Value, String> {
         }
         "queued" => Ok(PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.0.iter().filter_map(|id| Some((id.clone(), look(id)?))).collect::<serde_json::Map<_, _>>()).unwrap_or_default().into()),
         "foldersView" => Ok(json!({ "folders": [{ "at": 0, "name": "Bandcamp" }, { "at": 1, "name": "CDs" }], "last": 1_797_000_000, "lastSent": 12, "running": false, "done": 12, "total": 12, "failed": [] })),
+        "sound" => {
+            let mut s = SOUND.lock().unwrap_or_else(|e| e.into_inner());
+            if s.is_null() { *s = json!({ "fade": 0, "fadeMost": 12, "on": false, "bands": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "hz": [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], "most": 120 }); }
+            for k in ["fade", "on", "bands"] { if !action[k].is_null() { s[k] = action[k].clone(); } }
+            Ok(s.clone())
+        }
         "prefs" => {
             if let Some(on) = action["lookups"].as_bool() { LOOKUPS.store(on, Ordering::SeqCst); }
             Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "folders": true, "songs": SONGS.len(), "trash": 3 }))

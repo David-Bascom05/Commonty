@@ -170,7 +170,7 @@ function bar(castTo = "") {
     const document = { activeElement: null, fullscreenElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, carry = () => {}, clock = (ms) => String(ms), fail = (e) => failed.push(e);
     const noJump = () => {}, names = () => ({}), fromOf = () => null, around = { show() {}, tick() {} }, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
-    const loud = () => null, fullScreen = () => {}, dragging = false;
+    const loud = () => null, fullScreen = () => {}, dragging = false, sleepName = () => "Sleep timer", sleepMenu = () => {};
     ${cut("function sym(")}
     ${cut("function drawBar() {")}
     ${cut("function press(")}
@@ -469,4 +469,22 @@ test("the player leads to a server's album and maker, and to an item of the Arch
   const item = { name: "Old reel", to: { kind: "archiveitem", id: "i1" } };
   assert.deepEqual(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Radio" }, from: item }), { of: item, by: { name: "Radio", to: { kind: "archive", words: "Radio" } } });
   assert.equal(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Old reel" }, from: item }).by, null, "an item without a maker is not named twice");
+});
+
+test("the sleep timer says how long is left, and what ends it", () => {
+  const code = readFileSync(new URL("../../app/web/screens/music/music.js", import.meta.url), "utf8");
+  const from = code.indexOf("const sleepName ="), name = new Function("status", `${code.slice(from, code.indexOf("\n};", from) + 3)}\nreturn sleepName();`);
+  assert.deepEqual([null, { sleep: null }, { sleep: { left: 29.2 * 60000 } }, { sleep: { left: 4000 } }, { sleep: { at: "album" } }].map((s) => name(s)),
+    ["Sleep timer", "Sleep timer", "Sleep timer: 30 minutes left", "Sleep timer: 1 minute left", "Sleep timer: end of the album"]);
+});
+
+test("the equalizer's presets are told from a curve of the person's own", () => {
+  const code = readFileSync(new URL("../../app/web/screens/music/settings.js", import.meta.url), "utf8");
+  const from = code.indexOf("const PRESETS ="), to = code.indexOf("\n", code.indexOf("const presetOf"));
+  const { PRESETS, presetOf } = new Function(`${code.slice(from, to).replace("export ", "")}\nreturn { PRESETS, presetOf };`)();
+  for (const [name, bands] of PRESETS) {
+    assert.equal(presetOf(bands), name);
+    assert.ok(bands.length === 10 && bands.every((b) => Math.abs(b) <= 120));
+  }
+  assert.equal(presetOf([0, 0, 0, 0, 45, 0, 0, 0, 0, 0]), "Your own");
 });

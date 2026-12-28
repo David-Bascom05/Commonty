@@ -23,6 +23,7 @@ mod e2e_family;
 mod music_servers;
 mod music_remote;
 mod music_server;
+mod music_sound;
 mod music_times;
 
 use commonty_app_device::device::Device;

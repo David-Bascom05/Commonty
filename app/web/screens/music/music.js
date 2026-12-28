@@ -1577,6 +1577,18 @@ function letGo(then) {
   addEventListener("pointerup", over, true);
   addEventListener("pointercancel", over, true);
 }
+// when the music stops by itself: after some minutes, or at the end of what plays
+const sleepName = () => {
+  const s = status?.sleep;
+  if (!s) return "Sleep timer";
+  if (s.at) return `Sleep timer: end of the ${s.at}`;
+  const m = Math.max(1, Math.ceil(s.left / 60000));
+  return `Sleep timer: ${m} minute${m === 1 ? "" : "s"} left`;
+};
+function sleepMenu(button) {
+  const at = (label, how) => ({ label, onpick: () => control("sleep", how) });
+  menu(button, [status?.sleep && at("Turn off", { at: "off" }), ...[15, 30, 45, 60, 90].map((m) => at(`${m} minutes`, { minutes: m })), at("End of the song", { at: "song" }), at("End of the album", { at: "album" })]);
+}
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
   if (!bar) return;
@@ -1593,7 +1605,7 @@ function drawBar() {
   for (const under of page.querySelectorAll(".mu-body, .mu-tabs")) under.inert = open;
   const full = Boolean(document.fullscreenElement);
   const { by, of } = on ? names(s, cur) : {}, from = on ? fromOf(s) : null, at = of ?? by; // `at`: where the title leads
-  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, Math.min(2, s?.queue?.length ?? 0), open || panel === "queue" ? s?.order?.map((i) => s.queue[i]) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
+  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, Math.min(2, s?.queue?.length ?? 0), open || panel === "queue" ? s?.order?.map((i) => s.queue[i]) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, sleepName(), castTo, String(s?.error || outputError || "")]);
   if ((shape !== barShape && !pressing) || !bar.firstChild || !bar.contains(barBits?.big)) {
     barShape = shape;
     const big = el("button", { type: "button", className: "mu-ctl big", ariaLabel: "Play", disabled: !on, onclick: () => toggle() });
@@ -1624,6 +1636,7 @@ function drawBar() {
       el("div", { className: "mu-right" },
         sym("Lyrics", "lyrics", "mu-tab", !cur?.lyrics, () => togglePanel("lyrics"), panel === "lyrics"),
         sym("Queue", "queue", "mu-tab", !on || !s?.queue?.length, () => togglePanel("queue"), panel === "queue"),
+        castTo ? null : sym(sleepName(), "clock", "mu-sleep", !on, (e) => sleepMenu(e.currentTarget), Boolean(s?.sleep)),
         sym(castTo ? `Plays on ${castTo}` : "Where it plays", "speaker", "mu-out", false, (e) => speakerMenu(e.currentTarget), castTo ? true : null),
         castTo ? el("span", { className: "mu-castto", text: castTo }) : loud(),
         sym(full ? "Leave full screen" : "Full screen", "full", "mu-full", !on, fullScreen, full)),

@@ -268,7 +268,7 @@ pub(crate) fn item(r: &TrackRef, ready: &dyn Ready, net: &crate::music_remote::N
         _ => (Container::Mp3, Codec::Mp3),
     };
     let read = Read { container, codec, rate: 44_100, channels: 2, depth: None, length_ms: p.seconds.map(|s| s * 1000), bitrate: None, delay: 0, padding: 0,
-        tags: Tags { title: Some(p.title.clone()), artists: vec![p.show.clone()], album: Some(p.show.clone()), ..Default::default() }, pictures: vec![], lyrics: Default::default() };
+        tags: Tags { title: Some(p.title.clone()), artists: vec![p.show.clone()], album: Some(p.record.as_ref().map_or(&p.show, |r| &r.title).clone()), album_artists: p.record.iter().map(|r| r.by.clone()).collect(), ..Default::default() }, pictures: vec![], lyrics: Default::default() };
     let track = Track::from_read(&r.id, "00000000000000000000000000000000", src.size(), &read, 0);
     Some(Item { track_ref: r.clone(), original: Arc::new(Web1(src, net.clone())), small: None, track })
 }

@@ -1377,7 +1377,12 @@ pull request), **in main**.
      equalizer and the crossfade are kept on this device, as its speakers or
      headphones are its own.
    - Stands on: nothing outside Music; no new library.
-   - State: not begun.
+   - State: built (`core/music/play`: `player.rs`, `equalizer.rs`;
+     `app/music/src/music_sound.rs`). The next song counts as the one that
+     plays from the moment it comes in; a fade takes no more than a third of
+     either song. "End of the album" stops where the next song is of another
+     album. After its minutes the music goes quiet over five seconds, then
+     pauses.
 5. **Adding songs from a phone.**
    - Does: "Add music" on a phone picks songs, or a folder with all in it, in
      the system's dialog.
