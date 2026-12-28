@@ -159,7 +159,7 @@ pub async fn run(router: Arc<Router>, mut port: Port, fd: OwnedFd) -> io::Result
     // SAFETY: the descriptor is ours alone, owned by the AsyncFd until it ends
     let fd = Arc::new(unsafe { AsyncFd::register(fd) }.map_err(|e| e.into_parts().1)?);
     let w = fd.clone();
-    let out = tokio::spawn(async move {
+    let mut out = tokio::spawn(async move {
         while let Some(p) = port.rx.recv().await {
             loop {
                 let Ok(mut g) = w.writable().await else { return };
@@ -175,7 +175,12 @@ pub async fn run(router: Arc<Router>, mut port: Port, fd: OwnedFd) -> io::Result
     });
     let mut buf = vec![0u8; 65536];
     let r = loop {
-        let mut g = fd.readable().await?;
+        // the network is gone, or somebody else here has it: the interface is
+        // let go, for whoever carries it next
+        let mut g = tokio::select! {
+            g = fd.readable() => g?,
+            _ = &mut out => return Ok(()),
+        };
         match g.try_io(|f| {
             let n = unsafe { libc::read(f.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len()) };
             if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n as usize) }
