@@ -204,6 +204,11 @@ pub fn put(area: &mut dyn Area, bytes: &[u8]) -> Result<[u8; 32], String> {
     Ok(id)
 }
 
+/// Where a batch of a private repository is in storage
+pub fn private_name(repo: &str, bytes: &[u8]) -> String {
+    format!("git/{}/{DIR}/{}", commonty_git_core::name::repo_key(repo), hex(&id_of(bytes)))
+}
+
 // What asks the counter for a number (the users Worker's /v1/git/number),
 // with the hash of the record it is for: (number, ticket)
 pub trait Counter {
@@ -370,6 +375,37 @@ pub fn load(
     recs
 }
 
+// The records of the repository in `c`, as every place that judges by them
+// reads them, and who may do what there. In a shared space each batch is its
+// writer's: checked against their devices, and judged by what they held when
+// they wrote it.
+pub fn held(
+    c: &mut dyn crate::storage::Storage,
+    repo: &str,
+    public: bool,
+    rid: &[u8; 16],
+    served: &[(Vec<u8>, Signers)],
+    names_key: Option<&Key>,
+) -> (Vec<Rec>, commonty_git_core::collab::Access) {
+    let (owner, signers, people) = (c.owner(), c.signers(), c.people());
+    let mut area = crate::repo::area(c, repo, public);
+    let Some(people) = people else {
+        return (load(area.as_mut(), &owner, rid, &signers, served, names_key), access(&owner, public));
+    };
+    let mut out = Vec::new();
+    for (_, b) in batches(area.as_mut()) {
+        // the space is nobody's own: a batch with no writer named is no one's
+        match open(&b, rid, &[0; 32], &|k| people.signers(k)) {
+            Ok(o) => out.extend(recs_of(&o, rid, &b, names_key).into_iter().map(|mut r| {
+                r.stamp = Some(r.time);
+                r
+            })),
+            Err(e) => eprintln!("git: {repo}: a record passed over: {e}"),
+        }
+    }
+    (out, people.access.clone())
+}
+
 // whether a batch is the owner's own, for this repository
 pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool {
     let own = |k: &Key| if k == owner { signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
@@ -403,7 +439,7 @@ fn fetch_inner(site: &str, username: &str, repo: &str, owner: Option<&Key>) -> R
     let get = |path: &str| -> Result<Vec<u8>, String> {
         let url = format!("{site}/api/v1/repos/{username}/{repo}/{path}");
         crate::may_reach(&url)?;
-        let mut r = ureq::get(&url).call().map_err(|e| e.to_string())?;
+        let mut r = ureq::get(&url).call().map_err(|e| commonty_accounts::away::asking("the site did not answer", &e))?;
         r.body_mut().with_config().limit((collab::MOST_PAYLOAD + 4096) as u64).read_to_vec().map_err(|e| e.to_string())
     };
     let list: serde_json::Value = serde_json::from_slice(&get("talk")?).map_err(|e| e.to_string())?;

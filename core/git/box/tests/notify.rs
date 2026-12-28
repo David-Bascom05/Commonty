@@ -154,10 +154,50 @@ fn members_hear_of_what_concerns_them() {
     assert!(items.contains(&("commented".into(), "carl".into(), 2, "mention".into())), "{items:?}");
 
     // ignored, the repository is quiet; watched again, it speaks
-    let level = |a: &Local, l: Option<&str>| a.run(&mut open("ann"), Action::Watch { owner: None, repo: "Garden".into(), level: l.map(String::from) }).unwrap()["level"].clone();
+    let level = |a: &Local, l: Option<&str>| a.run(&mut open("ann"), Action::Watch { owner: None, repo: "Garden".into(), number: None, level: l.map(String::from) }).unwrap()["level"].clone();
     assert_eq!(level(&ann_app, None), "all");
     assert_eq!(level(&ann_app, Some("ignore")), "ignore");
     assert!(heard(&ann_app, &mut open("ann")).1.is_empty());
     level(&ann_app, Some("all"));
     assert!(!heard(&ann_app, &mut open("ann")).1.is_empty());
+
+    // custom: what she takes part in, and only the kinds switched on. #1 is
+    // hers, #2 is carl's
+    let numbers_of = |a: &Local, who: &str| heard(a, &mut open(who)).1.into_iter().map(|i| i.2).collect::<std::collections::BTreeSet<_>>();
+    level(&ann_app, Some("custom-pulls"));
+    assert_eq!(numbers_of(&ann_app, "ann"), [1].into());
+    level(&ann_app, Some("custom-issues"));
+    assert_eq!(numbers_of(&ann_app, "ann"), [1, 2].into());
+    assert!(ann_app.run(&mut open("ann"), Action::Watch { owner: None, repo: "Garden".into(), number: None, level: Some("custom-stars".into()) }).is_err());
+
+    // one thread: muted it is quiet whatever the repository says, followed it
+    // is heard whatever it says, and as usual again
+    let thread = |a: &Local, who: &str, n: u64, l: Option<&str>| a.run(&mut open(who), Action::Watch { owner: ann_s(), repo: "Garden".into(), number: Some(n), level: l.map(String::from) }).unwrap()["thread"].clone();
+    assert_eq!(thread(&ann_app, "ann", 1, None), "usual");
+    assert_eq!(thread(&ann_app, "ann", 1, Some("mute")), "mute");
+    assert_eq!(numbers_of(&ann_app, "ann"), [2].into());
+    level(&ann_app, Some("ignore"));
+    assert_eq!(thread(&ann_app, "ann", 2, Some("follow")), "follow");
+    assert_eq!(numbers_of(&ann_app, "ann"), [2].into());
+    thread(&ann_app, "ann", 2, Some("usual"));
+    assert_eq!(numbers_of(&ann_app, "ann"), [].into());
+    thread(&ann_app, "ann", 1, Some("usual"));
+
+    // the choice is hers, not this device's: another one of hers, with
+    // nothing of its own yet, goes by it
+    let other = Local::new(&p("ann-other"), "ann").with_site(&url).with_names(log()).with_counter(numbers.clone(), nk);
+    assert_eq!(level(&other, None), "ignore");
+    level(&other, Some("custom-releases"));
+    assert_eq!(level(&ann_app, None), "custom-releases");
+
+    // it goes with the repository to a new name, and not to a later
+    // repository of the old one
+    thread(&ann_app, "ann", 2, Some("mute"));
+    ann_app.run(&mut open("ann"), Action::Rename { repo: "Garden".into(), to: "Orchard".into(), lose_missing: false }).unwrap();
+    let of = |repo: &str, number| other.run(&mut open("ann"), Action::Watch { owner: None, repo: repo.into(), number, level: None }).unwrap();
+    assert_eq!((&of("Orchard", Some(2))["level"], &of("Orchard", Some(2))["thread"]), (&"custom-releases".into(), &"mute".into()));
+    assert_eq!((&of("Garden", Some(2))["level"], &of("Garden", Some(2))["thread"]), (&"all".into(), &"usual".into()));
+    ann_app.run(&mut open("ann"), Action::Delete { repo: "Orchard".into() }).unwrap();
+    assert_eq!(of("Orchard", None)["level"], "all");
+
 }

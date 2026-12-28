@@ -386,12 +386,15 @@ pub enum Action {
     },
     // read up to `upto` (seconds)
     NotificationsRead { upto: u64 },
-    // how a repository is watched: "all", "participating" or "ignore";
-    // asked when `level` is left out
+    // how a repository is watched: "all", "participating", "ignore" or
+    // "custom" with its kinds ("custom-issues-releases"); with `number`, one
+    // thread: "follow", "mute" or "usual". Asked when `level` is left out
     Watch {
         #[serde(default)]
         owner: Option<String>,
         repo: String,
+        #[serde(default)]
+        number: Option<u64>,
         #[serde(default)]
         level: Option<String>,
     },
@@ -724,6 +727,11 @@ pub struct Local {
     // usernames and their keys as the names log has them: whose another
     // member's repository is, and who wrote what
     pub names: Option<std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>>,
+    // who commits here when that is not the owner: a member, in an
+    // organisation's repository
+    person: Option<String>,
+    // what the member hears of here, where it is not in this space's files
+    pub theirs: Option<crate::notify::Theirs>,
     // the number of the sitting this is for while it stands (the app's); a command's
     // own process has none, and holds what it holds until it ends
     still: std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>,
@@ -844,6 +852,8 @@ impl Local {
             counter: None,
             names_key: None,
             names: None,
+            person: None,
+            theirs: None,
             still: std::sync::Arc::new(|| Some(0)),
             pieces: None,
             shapes: None,
@@ -888,6 +898,21 @@ impl Local {
     pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local {
         self.names = Some(names);
         self
+    }
+
+    pub fn with_person(mut self, name: &str) -> Local {
+        self.person = Some(name.to_string());
+        self
+    }
+
+    pub fn with_theirs(mut self, t: crate::notify::Theirs) -> Local {
+        self.theirs = Some(t);
+        self
+    }
+
+    // the username a commit made here carries
+    pub fn writer(&self) -> &str {
+        self.person.as_deref().unwrap_or(&self.username)
     }
 
     pub fn with_site(mut self, url: &str) -> Local {
@@ -1756,6 +1781,9 @@ impl Local {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::rename_with(c, &repo, &to, &fresh, lose_missing)?;
                 self.forget(&repo);
+                if let Err(e) = crate::notify::renamed(c, self, &repo, &to) {
+                    eprintln!("git {to}: how it is watched did not come with it: {e}");
+                }
                 crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
                 to_json(self.mirror(c, &to)?.0)
@@ -1766,6 +1794,9 @@ impl Local {
                 // Not inside `delete`: a rename deletes the old name too
                 let rid = repo::locate(c, &repo).0.and_then(|(_, m)| m.rid);
                 let deleted = repo::delete(c, &repo)?;
+                if let Err(e) = crate::notify::forget(c, self, &repo) {
+                    eprintln!("git {repo}: how it was watched is not forgotten: {e}");
+                }
                 if let Some(rid) = rid {
                     if let Err(e) = crate::environments::forget(c, &rid) {
                         eprintln!("git {repo}: its environments are not removed: {e}");
@@ -1784,7 +1815,9 @@ impl Local {
                 match crate::collabapp::held(c, self, &owner, &repo, false)? {
                     Some(h) => {
                         let names = crate::collabapp::names(c, self, Some(&h));
-                        Ok(crate::collabapp::list(&h, kind.as_deref().unwrap_or("issue"), state.as_deref().unwrap_or("open"), &names))
+                        let mut v = crate::collabapp::list(&h, kind.as_deref().unwrap_or("issue"), state.as_deref().unwrap_or("open"), &names);
+                        v["canOpen"] = json!(crate::collabapp::may_open(&h, &c.me()));
+                        Ok(v)
                     }
                     None => Ok(json!({ "open": 0, "closed": 0, "items": [] })),
                 }
@@ -1805,7 +1838,7 @@ impl Local {
                 let h = crate::collabapp::held(c, self, &owner, &repo, true)?.ok_or("this repository takes no issues yet")?;
                 h.writable()?;
                 let counter = self.counter.clone().ok_or("this app cannot reach the number counter")?;
-                let me = c.owner();
+                let me = c.me();
                 let op = crate::talk::numbered(counter.as_ref(), &h.rid, &me, commonty_git_core::collab::Kind::Issue, title.trim(), &body, None)?;
                 let n = op.number;
                 crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Open(op)])?;
@@ -1822,7 +1855,7 @@ impl Local {
                     return Err("there is nothing to compare: the branches are the same".into());
                 }
                 let counter = self.counter.clone().ok_or("this app cannot reach the number counter")?;
-                let me = c.owner();
+                let me = c.me();
                 let pr = commonty_git_core::collab::Head { base: base.clone().into_bytes(), branch: head.clone().into_bytes(), fork: None, draft };
                 let op = crate::talk::numbered(counter.as_ref(), &h.rid, &me, commonty_git_core::collab::Kind::Pull, title.trim(), &body, Some(pr))?;
                 let n = op.number;
@@ -1836,7 +1869,7 @@ impl Local {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 let h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such issue or pull request")?;
                 let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such issue or pull request")?;
-                if t.locked != 0 && !h.mine {
+                if t.locked != 0 && !h.manages(&c.me()) {
                     return Err("this conversation is locked".into());
                 }
                 crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Comment { thread: number, text: text.into_bytes() }])?;
@@ -1847,7 +1880,7 @@ impl Local {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 let h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such pull request")?;
                 let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
-                if t.locked != 0 && !h.mine {
+                if t.locked != 0 && !h.manages(&c.me()) {
                     return Err("this conversation is locked".into());
                 }
                 let rev = t.revisions.len() as u64;
@@ -1901,7 +1934,7 @@ impl Local {
                 use commonty_git_core::collab::Field;
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 let h = crate::collabapp::held(c, self, &owner, &repo, number == 0)?.ok_or("no such issue or pull request")?;
-                let me = c.owner();
+                let me = c.me();
                 let (f, k, v) = match field.as_str() {
                     "state" => (Field::State, vec![], vec![match value.as_str() { "open" => 0, "done" => 1, "notPlanned" => 2, "duplicate" => 3, _ => return Err("a state is open, done, notPlanned or duplicate".into()) }]),
                     "title" => (Field::Title, vec![], value.into_bytes()),
@@ -1938,7 +1971,7 @@ impl Local {
                 if rev == 0 {
                     return Err("not a pull request with a revision".into());
                 }
-                if t.author == c.owner() {
+                if t.author == c.me() {
                     return Err("you cannot review your own pull request".into());
                 }
                 let v = crate::collabapp::verdict(&verdict)?;
@@ -1959,13 +1992,14 @@ impl Local {
             Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
             Action::Notifications { most } => Ok(crate::notify::list(c, self, most.unwrap_or(100).min(500))),
             Action::NotificationsRead { upto } => crate::notify::read_up_to(self, upto).map(|_| Value::Null),
-            Action::Watch { owner, repo, level } => {
+            Action::Watch { owner, repo, number, level } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
-                if let Some(l) = level {
-                    let w: crate::notify::Watch = serde_json::from_value(json!(l)).map_err(|_| "watch all, participating or ignore".to_string())?;
-                    crate::notify::set_watch(self, &owner, &repo, w)?;
+                // (a member's choice for an organisation's is written by the
+                // app, into their own files)
+                if let Some(l) = level.filter(|_| self.theirs.is_none()) {
+                    crate::notify::choose(c, &crate::notify::key_of(&owner, &repo), number, &l)?;
                 }
-                Ok(json!({ "level": crate::notify::watch_of(self, &owner, &repo) }))
+                Ok(crate::notify::level(c, self, &owner, &repo, number))
             }
             Action::Star { owner, repo, on } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
@@ -2333,7 +2367,13 @@ impl Local {
     }
 
     fn catch_up(&self, c: &mut dyn Storage, repo: &str, public: bool) -> Result<(), String> {
-        let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, repo)?, crate::order::get(&c.owner()));
+        let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, repo)?, c.order());
+        // what a device wrote under a name it no longer has
+        if let Some((_, m)) = repo::locate(c, repo).0 {
+            if let Err(e) = repo::take_in_talk(c, &m) {
+                eprintln!("git: {repo}: what was written under an old name is not taken in: {e}");
+            }
+        }
         // a box that was away when it was pushed catches up now
         if public {
             if let Err(e) = crate::talk::ensure_rid(c, repo, &fresh) {
@@ -2362,7 +2402,7 @@ impl Local {
     // Once, from a view just synced with every box answering: every
     // repository's record ordered (repo::migrate)
     pub fn order_all(&self, c: &mut dyn Storage) -> Result<(), String> {
-        let Some(order) = crate::order::get(&c.owner()) else { return Ok(()) };
+        let Some(order) = c.order() else { return Ok(()) };
         if Settings::read(&self.dir)?.migrated || !repo::reached_all(c) {
             return Ok(());
         }
@@ -2451,7 +2491,7 @@ impl Local {
             .build()
             .into();
         crate::may_reach(&url)?;
-        let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
+        let mut r = agent.get(&url).call().map_err(|e| commonty_accounts::away::asking("the site did not answer", &e))?;
         let body = r.body_mut().with_config().limit(32 << 20).read_to_string().map_err(|e| e.to_string())?;
         let v: Value = serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())?;
         if r.status().as_u16() != 200 {

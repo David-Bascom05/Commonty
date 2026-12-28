@@ -33,8 +33,21 @@ pub trait Storage {
     // copy taken: asked as a mirror begins
     fn renews(&self) -> bool { false }
     fn renew(&mut self) {}
+    // who orders the repository records of this place; none in a shared
+    // space, whose every change is ordered already as its signed content and
+    // where nothing is written in the clear
+    fn order(&self) -> Option<Arc<dyn crate::order::Order>> { crate::order::get(&self.owner()) }
     // whether every file under `prefix` is on the boxes, not only here
     fn on_boxes(&self, _prefix: &str) -> bool { false }
+    // the people of a shared space, whose issues and pull requests are each
+    // its writer's own; none in a person's own storage
+    fn people(&self) -> Option<Arc<crate::shared::People>> { None }
+    // written together with the next change made here, or not at all; false
+    // where each change stands alone
+    fn with_next(&mut self, _name: &str, _data: &[u8]) -> bool { false }
+    // the account that writes here: in a shared space the member, never the
+    // organisation
+    fn me(&self) -> Key { self.people().map_or_else(|| self.owner(), |p| p.me) }
 }
 impl Storage for Client {
     fn owner(&self) -> Key { Client::owner(self) }

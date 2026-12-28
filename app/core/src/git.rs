@@ -346,6 +346,9 @@ pub enum Git {
         #[serde(default)]
         owner: Option<String>,
         repo: String,
+        /// one thread of it
+        #[serde(default)]
+        number: Option<u64>,
         #[serde(default)]
         level: Option<String>,
     },
@@ -664,9 +667,14 @@ impl Git {
             Git::RulesetDelete { repo: r, name } => repo(r).and(if !name.is_empty() && name.len() <= 100 && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a rule set's name".into()) }),
             Git::Notifications { most } => if most.is_none_or(|m| (1..=500).contains(&m)) { Ok(()) } else { Err("at most 500".into()) },
             Git::NotificationsRead { .. } => Ok(()),
-            Git::Watch { owner, repo: r, level } => owner_opt(owner).and(repo(r)).and(match level.as_deref() {
-                None | Some("all" | "participating" | "ignore") => Ok(()),
-                _ => Err("watch all, participating or ignore".into()),
+            Git::Watch { owner, repo: r, number: None, level } => owner_opt(owner).and(repo(r)).and(match level.as_deref() {
+                None | Some("all" | "participating" | "ignore" | "custom") => Ok(()),
+                Some(l) if l.strip_prefix("custom-").is_some_and(|k| k.split('-').all(|k| ["issues", "pulls", "releases", "pushes", "runs"].contains(&k))) => Ok(()),
+                _ => Err("watch all, participating, ignore or custom".into()),
+            }),
+            Git::Watch { owner, repo: r, number: Some(n), level } => owner_opt(owner).and(repo(r)).and(number_ok(*n)).and(match level.as_deref() {
+                None | Some("follow" | "mute" | "usual") => Ok(()),
+                _ => Err("follow or mute a thread, or usual".into()),
             }),
             Git::Star { owner, repo: r, .. } => owner_opt(owner).and(repo(r)),
             Git::Stars { .. } => Ok(()),

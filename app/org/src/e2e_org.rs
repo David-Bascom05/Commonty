@@ -169,6 +169,7 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
     let s = org(&ravi, json!({ "do": "spaces" })).unwrap();
     assert_eq!(s["spaces"][0]["name"], "ravi");
     assert_eq!(s["spaces"][1]["sections"], json!(["git"]));
+    assert_eq!(s["spaces"][1]["makes"], json!(["git"]));
     let r = org(&ravi, json!({ "do": "read", "id": id })).unwrap();
     assert!(r["people"].as_array().unwrap().is_empty() && r["teams"].as_array().unwrap().is_empty());
     assert_eq!(r["mine"][0]["label"], "Git");

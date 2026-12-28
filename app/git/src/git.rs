@@ -187,6 +187,7 @@ pub fn writes(a: &Action) -> bool {
                 | Action::SecretDelete { .. }
                 | Action::OnFailure { choice: Some(_), .. }
                 | Action::Star { on: Some(_), .. }
+                | Action::Watch { level: Some(_), .. }
                 | Action::Stars { show: Some(_), .. }
         )
 }

@@ -7333,6 +7333,14 @@ rec {
             features = [ "testing" ];
           }
           {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -9676,6 +9684,10 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "commonty-accounts-keys";
             packageId = "commonty-accounts-keys";
           }
@@ -9783,10 +9795,6 @@ rec {
           }
         ];
         devDependencies = [
-          {
-            name = "commonty-accounts";
-            packageId = "commonty-accounts";
-          }
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";

@@ -2,7 +2,7 @@ use commonty_accounts::{transport::Local as Transport, Speaker, Users};
 use commonty_accounts_core::{access::{Kind, Service}, log::{Action, Entry}};
 use commonty_accounts_keys::{content::{BoxStore, Content}, KeyRing};
 use commonty_accounts_worker::{content::Namespace, service::Service as Worker, wire::{Act, SSH_NAMESPACE}};
-use commonty_git::{app::Local, gitcli::Git, repo::{self, Fresh, Update}, shared::SharedStorage};
+use commonty_git::{app::Local, gitcli::Git, repo::{self, Fresh, Update}, shared::SharedStorage, storage::Storage};
 use commonty_storage::{boxes::MemStore, keys::FileDeviceKey};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
@@ -84,6 +84,47 @@ fn private_git_packs_and_settings_survive_founder_leaving() {
         assert!(repo::describe(&mut storage, "secret", Some("unauthorized settings".into()), None, None, &fresh).is_err());
         assert!(repo::delete(&mut storage, "secret").is_err());
     }
+    // one who may not rename it changes nothing by trying
+    {
+        let mut content = Content::open(&users, &transport, member, &member_way, &mut member_ring, namespace.clone(), &boxes).unwrap();
+        let mut storage = SharedStorage::new(&mut content, member_device.clone(), mirror.path().to_owned()).unwrap();
+        assert!(repo::rename(&mut storage, "secret", "taken", &fresh).is_err());
+    }
+    // renamed, it is the same item, whole under its new name. Where that
+    // stops before the old name goes, both are whole: renamed again it is
+    // finished, unless one of them was changed since, and one of them deleted
+    // leaves the other
+    for (from, to, stops, gone) in [("secret", "vault", false, "secret"), ("vault", "secret", true, "vault"), ("secret", "vault", true, "vault")] {
+        {
+            let mut content = Content::open(&users, &transport, owner, &owner_way, &mut owner_ring, namespace.clone(), &boxes).unwrap();
+            let mut storage = Stops { on: SharedStorage::new(&mut content, owner_device.clone(), cache.path().to_owned()).unwrap(), stops };
+            let renamed = repo::rename(&mut storage, from, to, &fresh);
+            assert_eq!(renamed.is_err(), stops, "{:?}", renamed.err());
+        }
+        let mut look = |name: &str| {
+            let mut content = Content::open(&users, &transport, member, &member_way, &mut member_ring, namespace.clone(), &boxes).unwrap();
+            // (on a device that has seen neither name)
+            let new = tempfile::tempdir().unwrap();
+            let mut storage = SharedStorage::new(&mut content, member_device.clone(), new.path().to_owned()).unwrap();
+            let (loaded, refs) = Local::new(new.path(), "acme").fill(&mut storage, name).ok()?;
+            loaded.meta.map(|(_, m)| (m.repo, m.description, refs.get("refs/heads/main").cloned()))
+        };
+        let whole = |name: &str| Some((name.to_owned(), "Private".to_owned(), Some(commit.clone())));
+        if stops {
+            assert_eq!((look(from), look(to)), (whole(from), whole(to)));
+            let mut content = Content::open(&users, &transport, owner, &owner_way, &mut owner_ring, namespace.clone(), &boxes).unwrap();
+            let mut storage = SharedStorage::new(&mut content, owner_device.clone(), cache.path().to_owned()).unwrap();
+            if gone == from {
+                assert_eq!(repo::rename(&mut storage, from, to, &fresh).unwrap().repo, to);
+            } else {
+                repo::describe(&mut storage, to, Some("Changed".into()), None, None, &fresh).unwrap();
+                assert!(repo::rename(&mut storage, from, to, &fresh).unwrap_err().contains("there already"));
+                repo::delete(&mut storage, gone).unwrap();
+            }
+        }
+        assert_eq!(users.content_namespaces(&record, Service::Git, &owner, &owner_way).unwrap(), std::slice::from_ref(&namespace));
+        assert_eq!((look(gone), look(if gone == from { to } else { from })), (None, whole(if gone == from { to } else { from })));
+    }
     // The metadata modification was refused at the receipt boundary, even
     // though this test calls the Git library without the app's Manage guard.
     change(json!({"do":"setRole", "key":hex::encode(member), "role":"owner"}));
@@ -140,6 +181,29 @@ fn private_git_packs_and_settings_survive_founder_leaving() {
             assert!(!raw.windows(b"private organisation repository".len()).any(|w| w == b"private organisation repository"));
         }
     }
+}
+
+// A shared repository's storage, a rename on it ending once the new name is
+// there and before the old one goes
+struct Stops<'a, 'b> { on: SharedStorage<'a, 'b>, stops: bool }
+impl Storage for Stops<'_, '_> {
+    fn owner(&self) -> [u8;32] { self.on.owner() }
+    fn signers(&self) -> commonty_storage::keys::Signers { self.on.signers() }
+    fn device_key(&self) -> Arc<dyn commonty_storage::keys::DeviceKey> { self.on.device_key() }
+    fn dir(&self) -> &Path { self.on.dir() }
+    fn boxes(&self) -> &[commonty_storage::catalog::BoxRec] { self.on.boxes() }
+    fn store(&self, place: u64) -> Option<&Arc<dyn commonty_storage::boxes::PieceStore>> { self.on.store(place) }
+    fn list(&self) -> Vec<commonty_storage::client::Listed> { self.on.list() }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.on.get(name) }
+    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { self.on.put(name, data) }
+    fn delete(&mut self, name: &str) -> Result<(), String> { self.on.delete(name) }
+    fn delete_repository(&mut self, repo: &str) -> Option<Result<(), String>> {
+        if self.stops { Some(Err("stopped".into())) } else { self.on.delete_repository(repo) }
+    }
+    fn sync(&mut self) -> Result<(), String> { self.on.sync() }
+    fn put_reader(&mut self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> { self.on.put_reader(name, reader) }
+    fn reader(&self, name: &str) -> Result<Box<dyn std::io::Read + '_>, String> { self.on.reader(name) }
+    fn order(&self) -> Option<Arc<dyn commonty_git::order::Order>> { self.on.order() }
 }
 
 struct SharedBackend {

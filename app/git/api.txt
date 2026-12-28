@@ -65,7 +65,9 @@ crate::git: pub trait GitExt :: fn order_git(&self)
 crate::git: pub trait GitExt :: fn order_ready(&self)
 crate::git: pub use crate::local::
 crate::gitworld: #[derive(Default)] pub struct MemoryOrder(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>, std::sync::atomic::AtomicBool)
+crate::gitworld: impl Beside<'_>
 crate::gitworld: impl Counter
+crate::gitworld: impl Drop for Lent
 crate::gitworld: impl Far
 crate::gitworld: impl Gate
 crate::gitworld: impl Gate :: pub const fn new() -> Gate
@@ -90,6 +92,7 @@ crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value
 crate::gitworld: impl World :: pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
 crate::gitworld: impl commonty_git::order::Order for MemoryOrder
+crate::gitworld: impl commonty_git::storage::Storage for Beside<'_>
 crate::gitworld: impl commonty_git::talk::Counter for Counter
 crate::gitworld: pub static BOX_GATE: Gate
 crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
@@ -120,6 +123,7 @@ crate::prelude: pub use crate::ci::CiExt
 crate::prelude: pub use crate::git::GitExt
 crate::prelude: pub use crate::shared::SharedGitExt
 crate::shared: impl SharedGitExt for Device
+crate::shared: impl commonty_app_device::sitting::OfSitting for Found
 crate::shared: pub trait SharedGitExt
 crate::shared: pub trait SharedGitExt :: fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
 crate::shared: pub trait SharedGitExt :: fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>

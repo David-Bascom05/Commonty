@@ -442,7 +442,7 @@ fn build(c: &mut dyn Storage, local: &Local, repo: &str, number: u64, on: &str, 
     let from = t.head.as_ref().map(|x| text(&x.branch)).unwrap_or_default();
     let title = format!("Merge pull request #{number} from {from}\n\n{}", text(&t.title));
     let git = Git::at(&local.bare(repo));
-    let (merged, conflict) = collabapp::merge_commit(&git, on, head, Method::Merge, &title, &local.username)?;
+    let (merged, conflict) = collabapp::merge_commit(&git, on, head, Method::Merge, &title, local.writer())?;
     let Some(commit) = merged.filter(|_| !conflict) else {
         return eject(c, local, repo, number, "it has conflicts with what is ahead of it: merge the base into it and push", done);
     };

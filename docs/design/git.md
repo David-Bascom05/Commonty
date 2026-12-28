@@ -342,10 +342,14 @@ almost nothing:
   twice; a counter that lies can refuse or delay, never give one twice.
 - Comments and other changes are written like any storage write.
 - They are signed for the repository's id, so its owner's go with it as they
-  are under a new name, and into its encrypted storage when it goes private.
-  Those written before it was public stay encrypted while it is, and are
-  shown again when it is private. What other members wrote on a public
-  repository is in their own space, under the name it had.
+  are under a new name (a rename that stopped half way is known by that id,
+  and renaming again finishes it), and into its encrypted storage when it
+  goes private. Those written before it was public stay encrypted while it
+  is, and are shown again when it is private. One that another of the
+  owner's devices wrote while this went on, or offline under the old name,
+  is set aside when that place is cleared and taken in at the next look:
+  what was written in private stays private. What other members wrote on a
+  public repository is in their own space, under the name it had.
 
 ### Who may post
 
@@ -680,17 +684,27 @@ rulesets are no key's action.
   mentions, ignore, or custom (releases only, and so on).
 - Email optional for each kind, off by default.
 - Made on the device from the signed records it syncs.
-- Built (2026-12-08), in the app: the bell on Git's home with what is
-  unread, the Notifications page (newest first, Mark all as read) and a
-  Watch choice on each repository (all activity, participating and
-  mentions, or ignore; the member's own repositories all by default,
-  others' participating). A member hears of their own repositories, the
+- Built, in the app: the bell on Git's home with what is unread, the
+  Notifications page (newest first, Mark all as read), and a Watch choice on
+  each repository: all activity, participating and mentions, custom (what
+  they take part in, and a switch each for issues, pull requests, releases,
+  pushes and failed runs) or ignore. The member's own repositories are all by
+  default, others' and an organisation's participating. A member hears of the
   threads they opened, commented in, reviewed or were asked to review or
-  assigned to wherever they are, and @mentions of them as a word; never of
-  what they did themselves. Others' repositories are looked in once the
-  member wrote in them or watches them. Read up to a time kept on the device
-  (`notify.json`). Not yet: phone and desktop pop-ups, custom watching
-  (releases only and so on) and email.
+  assigned to, wherever they are, and of @mentions of them as a word; never of
+  what they did themselves. One conversation can be followed or muted on its
+  page, whatever its repository's level.
+- Others' repositories are looked in once the member wrote in them or said
+  something of them. Their releases and pushes are read from the site, only
+  where they are heard. A push is told while it is its branch's newest.
+- The choices are in the member's own private storage, one empty file each
+  (`git/~heard/<owner>/<repo>/watch-<word>`, `.../<number>-follow`), so every
+  device goes by them; of two made apart the later counts. They go with a
+  repository to its new name and are deleted with it. An organisation's are
+  under its record and the repository's id. A choice an older version kept on
+  one device (`notify.json`) counts there until another is made.
+- Read up to a time, and what the member wrote in elsewhere, are kept on the
+  device (`notify.json`). Not yet: phone and desktop pop-ups, and email.
 
 ### How the records are built
 
@@ -1317,8 +1331,25 @@ Not yet:
 - Organisations' and shared repositories: the box's check of a push against
   the access ladder is built (`core/git/box/src/access.rs`, with Git's own
   rules in `commonty_git_core::rules`: branch protection and per-folder
-  write rules go there and only narrow a rung), not yet called, as no
-  repository is owned by an organisation yet.
+  write rules go there and only narrow a rung); no public repository is
+  owned by an organisation yet. Private ones are: whoever has Write on Git
+  in an organisation picks it as Owner on the New page, its repositories
+  are listed beside one's own, and each page works in the space its address
+  names, whichever is picked in the header. Their issues and pull requests
+  are kept in the space as its files are: each batch is signed by its
+  writer's device and judged by the rung the writer held when it was
+  written, so what someone wrote stays after they leave. That time is the
+  writer's own word, and whoever has Write can change any file of the space: its
+  members with Write trust each other. Writing an issue is writing to the
+  space, so it takes Write; those with Read or Comment read them. A merge
+  and its record go out as one change; a change that comes second to
+  another member's is made again on theirs. The bell counts every
+  organisation's repositories with one's own; unless a member says
+  otherwise they hear there of what they take part in, not of everything.
+  A star there is a record in the space, so it takes Write, and the
+  repository joins the member's own list of stars, which stays in their own
+  storage. Branch rules there, and moving a repository into an
+  organisation: next.
 - Git LFS file locking (`git lfs lock`): not served.
 - The merge queue has no screen: it is set and watched with `commonty`
   (Programs).

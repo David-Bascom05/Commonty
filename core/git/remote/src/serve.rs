@@ -516,7 +516,6 @@ fn push(
 fn protected(c: &mut dyn Storage, local: &Local, repo: &str, l: &mut Loaded) {
     let Some(rid) = l.meta.as_ref().and_then(|(_, m)| m.rid) else { return };
     let public = l.meta.as_ref().is_some_and(|(_, m)| m.public);
-    let owner = c.owner();
     let signers = c.signers();
     let served = match (&local.site, public) {
         (Some(site), true) => crate::talk::fetch(site, &local.username, repo).unwrap_or_default(),
@@ -524,11 +523,10 @@ fn protected(c: &mut dyn Storage, local: &Local, repo: &str, l: &mut Loaded) {
     };
     // with the names key: without it no pull request is read, and a merge made
     // before a rule was would be judged as if it named none
-    let recs = crate::talk::load(repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, local.names_key.as_ref());
+    let (recs, acc) = crate::talk::held(c, repo, public, &rid, &served, local.names_key.as_ref());
     if recs.is_empty() {
         return;
     }
-    let acc = crate::talk::access(&owner, public);
     let fold = commonty_git_core::collab::fold(&acc, &recs);
     let rules = crate::protect::rules_of(&acc, &recs, &fold);
     let git = Git::at(&local.bare(repo));

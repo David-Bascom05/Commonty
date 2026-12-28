@@ -1807,6 +1807,8 @@ dependencies = [
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-org",
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
