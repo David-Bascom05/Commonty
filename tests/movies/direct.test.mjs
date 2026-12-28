@@ -198,8 +198,9 @@ const converted = (t) => {
   const sb = Object.assign(new EventTarget(), { updating: false, timestampOffset: 0, abort() {}, remove() { w.held = []; },
     appendBuffer() { if (w.refuses) throw new DOMException("The object is in an invalid state.", "InvalidStateError"); const from = w.from; w.held = [[from, (w.held[0]?.[1] ?? from) + 2]]; } });
   // (Object.assign would read it once, now, with nothing held)
-  Object.defineProperty(sb, "buffered", { get: () => ({ length: w.held.length, start: (i) => w.held[i][0], end: (i) => w.held[i][1] }) });
+  Object.defineProperty(sb, "buffered", { get: () => { if (w.source.readyState === "closed") throw new DOMException("The object is in an invalid state.", "InvalidStateError"); return { length: w.held.length, start: (i) => w.held[i][0], end: (i) => w.held[i][1] }; } });
   const source = Object.assign(new EventTarget(), { readyState: "open", addSourceBuffer: () => sb, endOfStream() { w.ends++; this.readyState = "ended"; } });
+  Object.assign(w, { sb, source });
   w.video = Object.assign(new EventTarget(), { currentTime: 0, readyState: 4, seeking: false });
   const ask = (a) => (a.do === "convert" ? new Promise((ok, no) => w.asks.push({ from: a.from, fail: no, answer: (session) => { w.from = a.from; ok({ session, mime: "video/mp4", offset: a.from }); } })) : Promise.resolve());
   const get = (url) => new Promise((ok) => w.pieces.push({ url, give: (status, text = "") => ok({ ok: status === 200, status, text: async () => text, arrayBuffer: async () => new ArrayBuffer(8) }) }));
@@ -256,6 +257,53 @@ test("a piece refused because the decoder stopped is told as the decoder's, not 
   await w.next(200);
   assert.deepEqual(w.said, ["the window could not play this video", true]);
 });
+
+// Closed before its source opened: the window tells of the opening afterwards all the same
+test("a film closed before its source opened begins no conversion", () => {
+  const page = readFileSync(new URL("../../app/web/screens/movies/movies.js", import.meta.url), "utf8");
+  const at = page.indexOf("function convertedStream("), body = page.slice(at, page.indexOf("\n}\n", at) + 2), asked = [];
+  const source = Object.assign(new EventTarget(), { readyState: "closed" });
+  Object.defineProperty(source, "duration", { set() { asked.push("length"); } });
+  const stop = new Function("ask", "trace", "window", "copying", `${body}; return convertedStream;`)((a) => { asked.push(a.do); return new Promise(() => {}); }, () => {}, { __movies: {} }, () => null)(
+    Object.assign(new EventTarget(), { currentTime: 0 }), source, { id: "v", ms: 5000 }, 0, () => {});
+  stop();
+  source.dispatchEvent(new Event("sourceopen"));
+  assert.deepEqual(asked, []);
+});
+
+// The decoder stopped while a piece went in: the window closes the source, whose
+// buffer then answers nothing, and tells of the error only after the piece's end
+for (const during of ["a piece", "the clearing before a jump", "the wait far enough ahead"]) {
+  test(`a source closed during ${during} is asked nothing more, and the decoder's error is what is said`, async (t) => {
+    const w = converted(t), threw = [];
+    const caught = (e) => threw.push(String(e));
+    process.on("unhandledRejection", caught);
+    t.after(() => process.off("unhandledRejection", caught));
+    await playing(w);
+    const close = () => { w.source.readyState = "closed"; w.sb.updating = false; w.sb.dispatchEvent(new Event("updateend")); };
+    if (during === "a piece") {
+      w.sb.appendBuffer = () => { w.sb.updating = true; setTimeout(close, 5); };
+      await w.next(200);
+    } else if (during === "the clearing before a jump") {
+      w.sb.remove = () => { w.sb.updating = true; setTimeout(close, 5); };
+      w.seek(100);
+      w.asks.shift().answer("two");
+    } else {
+      w.held = [[0, 60]];
+      await w.next(200);
+      close();
+      await new Promise((ok) => setTimeout(ok, 520));
+    }
+    await new Promise((ok) => setTimeout(ok, 30));
+    const pieces = w.pieces.length;
+    w.video.dispatchEvent(new Event("seeking"));
+    assert.deepEqual(threw, []);
+    assert.equal(w.said, undefined);
+    w.video.dispatchEvent(new Event("error"));
+    assert.deepEqual(w.said, ["the window could not play this video", true]);
+    assert.equal(w.pieces.length, pieces);
+  });
+}
 
 // The jump asks for its conversion as it begins. Taken for one asked for ahead,
 // its failure was asked again without a word (2026-12-26)
