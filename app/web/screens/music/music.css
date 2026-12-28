@@ -2,7 +2,7 @@
    Spotify-like" (David, 2026-12-20): ground #0A1626, panels #13263D, muted
    #9AA8B8, amber #E0A21B for play and the current song. Dark always. */
 .mu-page { --mu-ground: #0A1626; --mu-panel: #13263D; --mu-muted: #9AA8B8; --mu-amber: #E0A21B; --mu-line: #2A3D54; --mu-ink: #fff; --mu-dark: #0F1F33; --mu-lift: rgba(255, 255, 255, .08); --mu-pop: #1B3350; --mu-soft: #C9D7E6;
-  position: relative; display: flex; flex-direction: column; height: calc(100vh - var(--header)); min-height: 520px; background: var(--mu-ground); color: var(--mu-ink); }
+  position: relative; display: flex; flex-direction: column; height: calc(100vh - var(--header)); min-height: 360px; background: var(--mu-ground); color: var(--mu-ink); }
 .mu-page small { color: var(--mu-muted); }
 .mu-body { flex: 1; display: flex; gap: 8px; padding: 8px; min-height: 0; }
 .mu-side { flex: 0 0 300px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
