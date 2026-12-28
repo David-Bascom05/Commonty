@@ -120,5 +120,5 @@ class Header extends Kit {
     this.meButton.ariaExpanded = "false";
   }
 }
-prop(Header, "service", "search", "name", "sub", "query", "placeholder", "monty", "me", "spaces", "friends", "appSettings");
+prop(Header, "service", "search", "name", "query", "placeholder", "monty", "me", "spaces", "friends", "appSettings");
 customElements.define("c-header", Header);
