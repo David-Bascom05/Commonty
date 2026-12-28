@@ -177,7 +177,7 @@ impl Out {
             match signed::by_its_signer::<R>(&b, &at.owner, at.repo) {
                 Err(signed::Not::Read) => self.odd(R::DIR, &id, signed::is_signed(&b)),
                 Err(signed::Not::Signed) => {}
-                Ok((r, k)) if at.signers.accepts(&k) => {
+                Ok((r, k)) if at.signers.counts(&k, || id) => {
                     let seq = counts.entry(r.name()).or_default();
                     *seq = r.seq().max(*seq);
                 }
@@ -199,8 +199,8 @@ struct At<'a> {
 
 impl At<'_> {
     // one that does not count, signed by a device the account once had
-    fn left(&self, signer: &Key, valid: &dyn Fn(&Signers) -> bool) -> bool {
-        !self.signers.accepts(signer) && (self.once)(signer) && valid(&Signers { owner: self.owner, root: None, devices: vec![*signer] })
+    fn left(&self, signer: &Key, id: &Id, valid: &dyn Fn(&Signers) -> bool) -> bool {
+        !self.signers.counts(signer, || *id) && (self.once)(signer) && valid(&Signers { owner: self.owner, root: None, devices: vec![*signer], left: Default::default() })
     }
 }
 
@@ -224,7 +224,7 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
         for (id, b) in out.read(a, "meta") {
             match Meta::decode(&b) {
                 None => out.odd("meta", &id, later(&b, b"CGM", &[b"CGM1", b"CGM2", b"CGM3"])),
-                Some(m) if at.left(&m.signer, &|s| m.valid(&at.owner, repo, s)) => metas.push((id, m)),
+                Some(m) if at.left(&m.signer, &id, &|s| m.valid(&at.owner, repo, s)) => metas.push((id, m)),
                 Some(_) => {}
             }
         }
@@ -234,7 +234,7 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
         for (id, b) in out.read(a, "tips") {
             match TipRecord::decode(&b) {
                 None => out.odd("tips", &id, later(&b, b"CGT", &[b"CGT1", b"CGT2"])),
-                Some(t) if at.left(&t.signer, &|s| t.valid(&at.owner, repo, s)) => older.push(t),
+                Some(t) if at.left(&t.signer, &id, &|s| t.valid(&at.owner, repo, s)) => older.push(t),
                 Some(t) if t.valid(&at.owner, repo, &at.signers) => {
                     let seq = counts.entry(t.refname.clone()).or_default();
                     *seq = t.seq.max(*seq);
@@ -247,7 +247,7 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
         for (id, b) in out.read(a, "ci") {
             match RunRecord::decode(&b) {
                 None => out.odd("ci", &id, later(&b, b"CGR", &[b"CGR1"])),
-                Some(r) if at.left(&r.signer, &|s| r.valid(&at.owner, repo, s)) => others.push(r),
+                Some(r) if at.left(&r.signer, &id, &|s| r.valid(&at.owner, repo, s)) => others.push(r),
                 Some(r) if r.valid(&at.owner, repo, &at.signers) => {
                     let seq = runs.entry(r.run.clone()).or_default();
                     *seq = r.seq.max(*seq);
@@ -309,3 +309,68 @@ fn some(mut all: Vec<String>) -> String {
         n => format!("{} and {n} more", all.join(", ")),
     }
 }
+
+/// The records under this name's folder, with the key each says signed it.
+/// Whether it did is asked where one is read, whatever counts
+fn signer_named(dir: &str, device: &Key, bytes: &[u8]) -> bool {
+    let named = match dir {
+        "meta" => Meta::decode(bytes).map(|m| m.signer),
+        "tips" => TipRecord::decode(bytes).map(|t| t.signer),
+        "ci" => RunRecord::decode(bytes).map(|r| r.signer),
+        "checks" => crate::checks::signer_named(bytes),
+        crate::talk::DIR => return commonty_git_core::collab::split_batch(bytes).is_some_and(|(h, _, _)| h.device == device[..4]),
+        crate::secrets::DIR | crate::secrets::OF_ENVIRONMENTS => crate::secrets::signer_named(bytes),
+        crate::environments::DIR => crate::environments::signer_named(bytes),
+        d if [crate::releases::Release::DIR, crate::packages::Package::DIR, crate::caches::Cache::DIR, crate::actions::ActionLock::DIR].contains(&d) => signed::signer_named(bytes),
+        _ => None,
+    };
+    named.as_ref() == Some(device)
+}
+
+/// The hashes of every record of this account's repositories and images that
+/// `device` signed, as storage and the boxes have them: for the line written
+/// when it leaves (storage.md, What a device that left had signed). One that
+/// is listed and cannot be read is an error: the line would miss it
+pub fn signed_by(c: &dyn Storage, device: &Key) -> Result<BTreeSet<Id>, String> {
+    let mut out = BTreeSet::new();
+    for l in c.list() {
+        let ours = match l.path.strip_prefix("git/") {
+            Some(rest) => {
+                let mut parts = rest.splitn(3, '/');
+                let (Some(repo), Some(dir), Some(_)) = (parts.next(), parts.next(), parts.next()) else { continue };
+                if repo == "pub" || !DIRS.contains(&dir) {
+                    continue;
+                }
+                let b = c.get(&l.name)?;
+                signer_named(dir, device, &b).then_some(b)
+            }
+            None if l.path.starts_with(crate::images::ENTRIES) => Some(c.get(&l.name)?).filter(|b| crate::images::signer_named(b).as_ref() == Some(device)),
+            None => None,
+        };
+        out.extend(ours.map(|b| id_of(&b)));
+    }
+    // public: named by their hashes; one box that gives it back is enough
+    let stores: Vec<_> = c.boxes().iter().filter(|b| !c.removed(b.place)).filter_map(|b| c.store(b.place).cloned()).collect();
+    let mut at: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, s) in stores.iter().enumerate() {
+        for n in s.list("git/pub/").map_err(|e| e.to_string())? {
+            if n.split('/').nth(3).is_some_and(|d| DIRS.contains(&d)) {
+                at.entry(n).or_default().push(i);
+            }
+        }
+    }
+    for (n, held) in at {
+        let mut parts = n.split('/').skip(3);
+        let (Some(dir), Some(id)) = (parts.next(), parts.next().and_then(unhex32)) else { continue };
+        let b = held.iter().find_map(|i| stores[*i].get(&n).ok().filter(|b| id_of(b) == id));
+        if signer_named(dir, device, &b.ok_or_else(|| format!("no box gives back {n}"))?) {
+            out.insert(id);
+        }
+    }
+    Ok(out)
+}
+
+const DIRS: [&str; 12] = [
+    "meta", "tips", "ci", "checks", crate::talk::DIR, crate::secrets::DIR, crate::secrets::OF_ENVIRONMENTS, crate::environments::DIR,
+    crate::releases::Release::DIR, crate::packages::Package::DIR, crate::caches::Cache::DIR, crate::actions::ActionLock::DIR,
+];

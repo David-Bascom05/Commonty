@@ -40,7 +40,7 @@ pub trait Storage {
 }
 impl Storage for Client {
     fn owner(&self) -> Key { Client::owner(self) }
-    fn signers(&self) -> Signers { Client::signers(self) }
+    fn signers(&self) -> Signers { Client::signers_and_left(self) }
     fn signers_ever(&self) -> Option<Signers> { Some(self.account().signers_ever()) }
     fn device_key(&self) -> Arc<dyn DeviceKey> { Client::device_key(self) }
     fn dir(&self) -> &Path { Client::dir(self) }

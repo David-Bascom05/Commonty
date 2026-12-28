@@ -102,7 +102,7 @@ struct Counted {
 fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: bool, writes: bool) -> Result<Option<Counted>, String> {
     let Some(mut h) = collabapp::held(c, local, owner, repo, create)? else { return Ok(None) };
     let me = c.owner();
-    let none = Signers { owner: [0; 32], root: None, devices: vec![] };
+    let none = Signers { owner: [0; 32], root: None, devices: vec![], left: Default::default() };
     let mut whole = true;
     let mut add = Vec::new();
     if let (Some(site), true) = (&local.site, h.public) {

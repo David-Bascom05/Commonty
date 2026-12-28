@@ -14,7 +14,7 @@ use crypto_box::SecretKey;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-const DIR: &str = "ci-secrets";
+pub(crate) const DIR: &str = "ci-secrets";
 // an environment's, a folder each; names do not differ by case
 pub(crate) const OF_ENVIRONMENTS: &str = "ci-env-secrets";
 
@@ -97,18 +97,24 @@ fn read(c: &mut dyn Storage, repo: &str, environment: Option<&str>) -> Result<Ve
     let mut a = Private::new(c, &filed);
     let mut out = Vec::new();
     for name in a.names(&dir).into_iter().filter(|n| name_ok(n)).take(MOST) {
-        let Ok(kept) = serde_json::from_slice::<Kept>(&a.get(&format!("{dir}/{name}"))?) else { continue };
+        let bytes = a.get(&format!("{dir}/{name}"))?;
+        let Ok(kept) = serde_json::from_slice::<Kept>(&bytes) else { continue };
         let r = &kept.record;
         let here = match (&r.scope, environment) {
             (Scope::Repository(n), None) => commonty_git_core::name::same_repo(n, &filed),
             (Scope::Environment(n, e), Some(want)) => commonty_git_core::name::same_repo(n, &filed) && e.eq_ignore_ascii_case(want),
             _ => false,
         };
-        if here && r.name == name && r.account == owner && !r.deleted && r.verify() && signers.accepts(&r.signer) {
+        if here && r.name == name && r.account == owner && !r.deleted && r.verify() && signers.counts(&r.signer, || crate::record::id_of(&bytes)) {
             out.push(kept);
         }
     }
     Ok(out)
+}
+
+/// The key that says it signed this secret
+pub(crate) fn signer_named(bytes: &[u8]) -> Option<[u8; 32]> {
+    serde_json::from_slice::<Kept>(bytes).ok().map(|k| k.record.signer)
 }
 
 fn write(c: &mut dyn Storage, repo: &str, kept: &Kept) -> Result<(), String> {

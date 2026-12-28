@@ -1246,7 +1246,7 @@ mod tests {
         let t = now();
         let owner = k(40);
         let dev = k(41);
-        let signers = Signers { owner: owner.verifying_key().to_bytes(), root: None, devices: vec![dev.verifying_key().to_bytes()] };
+        let signers = Signers { owner: owner.verifying_key().to_bytes(), root: None, devices: vec![dev.verifying_key().to_bytes()], left: Default::default() };
         let ask = Ask { service: [7; 32], want: 2, cpu_millis: 500, memory: 1 << 30, mine_only: false };
         let seven = copy_id(&signers.owner, &[7; 32]);
         let mine = engine(1, vec![signers.owner], (4000, 8 << 30));
@@ -1322,7 +1322,7 @@ mod tests {
         // another member naming the same service id is a copy of its own,
         // neither refused for the first member's tokens nor theirs to take
         let other = k(43);
-        let others = Signers { owner: other.verifying_key().to_bytes(), root: None, devices: vec![other.verifying_key().to_bytes()] };
+        let others = Signers { owner: other.verifying_key().to_bytes(), root: None, devices: vec![other.verifying_key().to_bytes()], left: Default::default() };
         let same_id = Placement::signed(&other, others.owner, &ask, 1, vec![pk(2)], t);
         assert_eq!(theirs.take(same_id, vec![], &others), Answer::Tokens(2, None));
         assert_ne!(copy_id(&others.owner, &[7; 32]), seven);
