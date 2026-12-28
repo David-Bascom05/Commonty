@@ -72,6 +72,36 @@ A total adds itself up while you type. Some forms work a box out in a way Common
 
 **Delete** also takes off a field the PDF already had. A field you saved cannot be moved: delete it and add it again.
 
+## Compare two PDFs, or two versions of one
+
+1. Open the newer PDF in Files, then choose **More** and **Compare**.
+2. Choose the PDF to compare it with. Earlier versions of the open PDF are at the top of the list.
+3. The two stand side by side, with a list of the differences. Click one to see it in both, or use the arrows.
+4. Choose **Done** to go back. Comparing changes nothing.
+
+Words that are in only one of the two are listed first. Commonty then looks for other differences page by page, such as a picture or a line, and adds them as **Looks different**.
+
+## Change the title, or save a copy without hidden information
+
+1. Open the PDF in Files, then choose **More** and **Details**.
+2. Change the title, author, subject or keywords, then choose **Save**.
+3. To send the PDF without them, choose **Save a copy without them**. The copy also has no attached files and no scripts, and does not say which program made it. Comments stay, so remove those first if they are not for others.
+
+## Make or change the contents list
+
+1. Open the PDF in Files, go to a page, then choose **More** and **Change the contents list**.
+2. Choose **Add this page** and type a title. The number beside it is the page the line goes to.
+3. To move a line, put it under another or remove it, choose the three dots beside it. The lines under it go with it.
+4. Choose **Save**.
+
+## Number the pages, or put a watermark on them
+
+1. Open the PDF in Files, then choose **More** and **Page numbers** or **Watermark**.
+2. For numbers, choose what they say and where they stand. They can begin on a later page, and with another number than 1.
+3. Choose **Save**.
+
+They are part of the PDF, so other programs show and print them. To change them, do the same again. To remove them, choose **Take off** there. After you move or delete pages, save the numbers once more so that they count right.
+
 ## Change the text of a PDF
 
 1. Open the PDF in Files and choose **Edit text**.
@@ -113,6 +143,8 @@ The PDF you added stays as it is. Its form fields, notes and contents come along
 2. Click the pages you want in a PDF of their own.
 3. Choose **Save as new PDF**. It is saved beside the original, such as “lease (pages 2 to 3).pdf”.
 
+To split it all at once, choose **More** and **Split into several PDFs**. Type how many pages each is to have, or split it by its contents list: each main line becomes a PDF with its name.
+
 The original keeps all its pages. The new PDF has nothing of the others in it, but attached files and the title go along.
 
 ## Redact a PDF
@@ -120,7 +152,7 @@ The original keeps all its pages. The new PDF has nothing of the others in it, b
 Redacting takes words and pictures out of a PDF for good, so that you can hand it on.
 
 1. Open the PDF in Files and choose **Redact**.
-2. Drag over what is to go, or click a word. To take a cover off again, click it and choose **Uncover**.
+2. Drag over what is to go, or click a word. To take a cover off again, click it and choose **Uncover**. To cover a word, a name or a number everywhere, choose **Cover every…** and type it. Words in scans and pictures are not found that way.
 3. Choose **Save**. If a word you covered can still be read elsewhere in the PDF, Commonty names it and its pages. Choose **Back** to cover those too.
 4. Choose **Save** again. You get a new PDF beside the original, such as “lease (redacted).pdf”.
 

@@ -1,6 +1,6 @@
 //! Links and the contents list: where they go, and what a file cannot make them do
 mod support;
-use commonty_pdf::{Cancel, Document, Goal, Heading, Limits, Link};
+use commonty_pdf::{Cancel, Document, Goal, Heading, Limits, Link, ObjId};
 
 fn read(objects: &[(u32, &str)]) -> (Vec<Vec<Link>>, Vec<Heading>, bool) {
     let d = Document::open(support::classic(objects), Limits::default(), &Cancel::new()).unwrap();
@@ -91,9 +91,9 @@ fn the_contents_list_is_read_in_order() {
         (8, "<< /Title <FEFF005A006F00EB> >>"),
     ];
     let (_, out, has) = with("", "/Outlines 5 0 R", &list);
-    let h = |title: &str, depth, goal| Heading { title: title.into(), depth, goal };
+    let h = |title: &str, depth, goal, at| Heading { title: title.into(), depth, goal, at: ObjId::new(at, 0) };
     assert!(has);
-    assert_eq!(out, [h("One", 0, Some(Goal::Page(0, None))), h("Under one", 1, Some(Goal::Page(1, Some(50.0)))), h("Zoë", 0, None)]);
+    assert_eq!(out, [h("One", 0, Some(Goal::Page(0, None)), 6), h("Under one", 1, Some(Goal::Page(1, Some(50.0))), 7), h("Zoë", 0, None, 8)]);
     let (_, out, has) = with("", "", &[]);
     assert!(out.is_empty() && !has);
 }

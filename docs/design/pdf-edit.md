@@ -48,6 +48,53 @@ Edit text read. The person is told so after the save, and that Redact takes thin
 down to 18 points a side. Show whole pages puts every cropped page back to its `/MediaBox`; it is offered where one shows less (`cut` in
 its size), and a page seen whole again is seen so only after the save.
 
+## Numbers and a watermark (`running.rs`)
+
+`app/web/shared/pdf/running.js`, under More. A line at the top or the bottom of each page with its number (also of how many, with six
+digits, or after words of the person's), or large pale words across every page. They are drawn after the page's own content, as artifacts,
+which no reader reads aloud. The mark in the artifact and a font by our name say they are ours, so they are changed and taken off again,
+also after the page's text was changed. Taken off, the file is written anew without them.
+
+- The page's own content is put in a state of its own once, so that one it leaves turned or scaled does not move the line. A
+  page that closes a state it never opened is refused, with its number.
+- They stand upright as the page is shown, however it is turned. After pages were moved or taken out they are put on anew.
+- Numbers of another program are part of the page to us: Edit text or Redact takes them off.
+- A signed PDF is refused.
+
+## The contents list (`contents.rs`)
+
+Other programs call its lines bookmarks. `app/web/shared/pdf/contents.js`, under More: each line with its title and its page, and a
+menu to move it, with the lines under it, up, down, under another or out. The window sends the whole list as it is to be; a line that was
+there is named by its place in the list as it was.
+
+- A line that stays keeps its object: where it goes, its colour, whether it was closed. One given another page is a new one.
+- What a removed or renamed line said leaves the file: it is written anew. A signed file only gets an update, and keeps the old words.
+- A list of over 5,000 lines or 16 deep was not read whole, and is refused rather than cut. The window takes 1,000.
+- The list is read back, and each line must have its title, its depth and its goal.
+
+## Two PDFs compared (`app/shared/pdf/src/compare.rs`)
+
+`app/web/shared/pdf/compare.js`, under More: the open PDF beside another of the person's, or beside an earlier version of itself, with a
+list of the differences. Nothing is written.
+
+- **Words** are matched over the whole of both files, so a page or a paragraph put in marks only itself. Words that stand once
+  in both hold the two together; between them the longest common row is found, and very long stretches that differ much are told as one.
+- What was only put in or taken out is told from where a page, a line or a sentence begins, if it can be.
+- **Looks:** two pages are the same one if most words of the one went to the other. Each such pair is drawn, a dot for a
+  point, and compared but for words that changed or moved. A difference of under a dot, and a few dots alone, are none.
+- Limits: 400,000 words a file, 5,000 differences. A moved paragraph is told as gone in one place and new in another. A
+  word that only looks different, such as one now bold, is told as "Looks different". Scans are compared by their looks alone.
+
+## What it says of itself, and what it carries unseen (`details.rs`)
+
+`app/web/shared/pdf/details.js`, under More. Title, author, subject and keywords are changed in the file's `/Info`. Its other account of itself (XMP)
+would go on saying the old ones, and is taken out; a file that must have it for PDF/A is then no longer one.
+
+The copy without hidden information is written anew, twice, so that nothing that is no longer led to is taken along. Gone are `/Info` and all XMP,
+attached files and the notes they hang on, scripts and actions that start, send or fetch something, small pictures of pages, and
+what other programs keep in it. Comments, links and hidden layers stay. A form keeps its answers, and its sums no longer work themselves out. The copy is
+read back, and nothing is saved if any of it is still there.
+
 ## Pages of another PDF (`join.rs`)
 
 Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window
@@ -246,6 +293,52 @@ values, titles, bookmarks, tags, scripts, attached files and earlier versions do
 | The window sends nonsense | places that are no number, off the page, or more than 10,000 are refused |
 | The window is made to write another file | a save goes to the file the session was read from, or nowhere |
 | Another device's change is lost | saved on the version that was read: a newer one is kept beside it |
+
+## Beside Acrobat and Stirling PDF
+
+What a person can do with a PDF in each. Acrobat is the paid desktop program, Stirling PDF its own server with all its
+parts. From their help pages as a search showed them in December 2026, not from trying them: "?" is what those did not say.
+**Same**: a person gets the same done. **Different**: done another way, or less of it. **Missing**: not here yet.
+
+| | Acrobat | Stirling PDF | Commonty |
+|---|---|---|---|
+| Read, search, zoom, contents list, links | yes | yes | same |
+| Pages turned, moved, taken out | yes | yes | same |
+| PDFs joined | yes | yes | same |
+| Pages taken into a PDF of their own | yes | yes | same |
+| Split into many files, by pages, size or bookmarks | yes | yes | same, not by size |
+| Crop | yes | yes, white edges by itself | different: by hand |
+| Page numbers, also with leading zeros and words | yes | yes | same (`running.rs`) |
+| Watermark | words or a picture | words or a picture | different: words |
+| Bookmarks made, renamed, moved | yes | yes | same (`contents.rs`) |
+| Two versions compared | yes | yes | same, also with earlier versions the file has here (`compare.rs`) |
+| Text of the page changed | yes | yes | different: a line or a paragraph; not slanted, not in a drawing |
+| Pictures put on | yes | yes | same, JPEG and PNG |
+| Pictures of the page moved or taken out | yes | ? | missing |
+| Highlights, notes, drawing, shapes, stamps, answers | yes | yes | same |
+| Forms filled in | yes | yes | same, with sums; no other scripts are run |
+| Form fields made | yes | ? | different: no "one of several" buttons |
+| Form made part of the page | yes | yes | missing |
+| Signed by drawing | yes | yes | same |
+| Signed with a certificate | yes | yes | waits for the owner |
+| Blacked out for good | yes | yes | same: the words, pictures and earlier versions under a box are gone, and it says what is still said elsewhere |
+| Every place of a word blacked out at once | yes | yes | same, in text; not in scans |
+| Hidden things taken out (title, author, attachments, scripts) | yes | yes | same, in a copy (`details.rs`) |
+| Title and author changed | yes | yes | same (`details.rs`) |
+| Password put on, taken off | yes | yes | same |
+| What may be done with it limited (no printing) | yes | yes | not planned: other programs need not obey it |
+| Made smaller | yes | yes | same |
+| Print | yes | ? | same, not on Android |
+| Several pages on a sheet, booklet | in Print | yes | missing |
+| Attachments seen, put in, taken out | yes | yes | missing |
+| Pages as pictures, pictures as a PDF | yes | yes | missing |
+| Blank pages found and taken out | ? | yes | missing |
+| Words of a scan recognised | yes | yes | waits for the owner |
+| To and from Word, Excel | yes | yes | not here: belongs to the documents app |
+| Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
+
+What is missing and needs no library, most used first: the form made part of the page, blank pages found and pages put in twice,
+pages as pictures and pictures as a PDF, attachments, several pages on a sheet, pictures of a page moved.
 
 ## What it does not do
 

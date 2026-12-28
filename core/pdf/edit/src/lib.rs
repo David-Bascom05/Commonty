@@ -13,6 +13,8 @@
 mod anew;
 mod append;
 mod arrange;
+mod contents;
+mod details;
 mod crop;
 mod cut;
 mod forms;
@@ -27,10 +29,13 @@ mod redact;
 mod retype;
 mod rewrap;
 mod rewrite;
+mod running;
 mod totals;
 mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
+pub use contents::{contents, Entry, To, DEEPEST, MOST_LINES, MOST_TITLE};
+pub use details::{bared, details, tell, Details, MOST_SAID};
 pub use crop::{crop, LEAST_PAGE};
 pub use forms::{fields, fill, has_form, has_sums, totals, Field, Kind};
 pub use join::join;
@@ -42,6 +47,7 @@ pub use photo::{pictured, Photo, MOST_FILE};
 pub use redact::{redact, Redacted};
 pub use retype::{retype, typed, Typed};
 pub use rewrite::may_delete;
+pub use running::{run, running, Running, Runs, MOST_RUNNING};
 pub use totals::{How, Total};
 
 use std::fmt;

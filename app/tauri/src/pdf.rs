@@ -51,6 +51,12 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "addable" {
         return addable(device, action);
     }
+    if action["do"] == "bared" {
+        return bared(device, action);
+    }
+    if action["do"] == "past" {
+        return past(device, action);
+    }
     if action["do"] == "add" {
         return add(device, action);
     }
@@ -118,6 +124,13 @@ pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String
 }
 
 // a file's own name without its folders, and always a PDF's: a mail names its attachments as its sender likes
+// what a part of a PDF is called after a line of its contents list, if anything of that can stand in a name
+fn part_name(title: &str) -> Option<String> {
+    let plain: String = title.chars().map(|c| if c.is_control() || "<>:\"|?*/\\".contains(c) { ' ' } else { c }).collect();
+    let short: String = plain.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+    Some(short.trim_matches(['.', ' ']).to_string()).filter(|s| !s.is_empty())
+}
+
 fn copy_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let last: String = last.chars().filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c)).collect();
@@ -194,21 +207,59 @@ fn own_files(device: &Device, action: &Value, endings: &[&str]) -> Result<Value,
     Ok(json!(names))
 }
 
-/// One of them opened for its pages: an id of its own, only to be read, until the window closes it
+/// A copy without what its pages do not show, beside the original
+fn bared(device: &Device, action: &Value) -> Result<Value, String> {
+    let (_, viewer, kept) = own(device, action)?;
+    let cancel = commonty_pdf::Cancel::new();
+    let bytes = viewer.made_bare(&cancel).map_err(|e| e.to_string())?;
+    let name = device.by("pdf").with_client_mut(|c| {
+        let name = beside(c, &kept.name, "no hidden information");
+        c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
+        Ok(name)
+    })?;
+    Ok(json!({ "name": last(&name), "signed": viewer.signed(&cancel) }))
+}
+
+/// The versions of an open PDF from before the one that is open, the newest first: `[{ version, time }]`
+fn past(device: &Device, action: &Value) -> Result<Value, String> {
+    let (_, _, kept) = own(device, action)?;
+    let c = device.read_copy()?;
+    let mut all = c.history(&kept.name).map_err(|e| e.to_string())?;
+    all.retain(|h| !h.deleted && Some(h.version) != kept.base);
+    all.sort_by_key(|h| std::cmp::Reverse(h.time));
+    Ok(all.iter().map(|h| json!({ "version": spelt(h.version), "time": h.time })).collect())
+}
+
+fn spelt(v: VersionId) -> String {
+    format!("{:x}.{:x}", v.device, v.seq)
+}
+
+/// One of them, or an earlier `"version"` of the open one, opened for its pages: an id of its own, only to be read, until
+/// the window closes it. `"read"`: it is only looked at, and may be one that cannot be changed
 fn add(device: &Device, action: &Value) -> Result<Value, String> {
-    let (_, to, _) = own(device, action)?;
-    let name = action["name"].as_str().ok_or("no such file")?;
-    if !addable(device, action)?.as_array().is_some_and(|all| all.iter().any(|n| n == name)) {
-        return Err("no such file".into());
-    }
-    let cannot = |e: String| format!("“{}” cannot be added: {e}", last(name));
-    let id = open(device, device.get_file(name)?).map_err(cannot)?;
+    let (_, to, kept) = own(device, action)?;
+    let (name, bytes) = if let Some(version) = action["version"].as_str() {
+        let c = device.read_copy()?;
+        // of this file's own past, and no other's
+        let which = c.history(&kept.name).map_err(|e| e.to_string())?.into_iter().find(|h| !h.deleted && spelt(h.version) == version).ok_or("no such version")?;
+        let v = c.versions_of(&which.path).into_iter().find(|v| v.id == which.version).ok_or("This version is not kept any more.")?;
+        (kept.name.clone(), c.read_version(&v).map_err(|e| e.to_string())?)
+    } else {
+        let name = action["name"].as_str().ok_or("no such file")?;
+        if !addable(device, action)?.as_array().is_some_and(|all| all.iter().any(|n| n == name)) {
+            return Err("no such file".into());
+        }
+        (name.to_string(), device.get_file(name)?)
+    };
+    let read = action["read"] == true;
+    let cannot = |e: String| format!("“{}” cannot be {}: {e}", last(&name), if read { "compared" } else { "added" });
+    let id = open(device, bytes).map_err(cannot)?;
     if sessions(device, |s| s.locked(id))? {
         sessions(device, |s| s.close(id))?;
         return Err(cannot(Failure::Encrypted.to_string()));
     }
     let viewer = sessions(device, |s| s.get(id))?.ok_or("locked")?;
-    if let Err(e) = viewer.may_arrange(&commonty_pdf::Cancel::new()) {
+    if let Err(e) = if read { Ok(()) } else { viewer.may_arrange(&commonty_pdf::Cancel::new()) } {
         sessions(device, |s| s.close(id))?;
         return Err(cannot(e.to_string()));
     }
@@ -270,7 +321,8 @@ fn redacted(device: &Device, action: &Value) -> Result<Value, String> {
 fn extract(device: &Device, action: &Value) -> Result<Value, String> {
     let (_, viewer, kept) = own(device, action)?;
     let cancel = commonty_pdf::Cancel::new();
-    let (new, what) = viewer.extracted(action, &guests(device, action)?, &cancel).map_err(|e| e.to_string())?;
+    let (new, mut what) = viewer.extracted(action, &guests(device, action)?, &cancel).map_err(|e| e.to_string())?;
+    what = action["called"].as_str().and_then(part_name).unwrap_or(what);
     let name = device.by("pdf").with_client_mut(|c| {
         let name = beside(c, &kept.name, &what);
         c.put_on(&name, new.document().data(), None).map_err(|e| device.write_failed(e))?;
@@ -564,6 +616,52 @@ mod tests {
     }
 
     #[test]
+    fn a_pdf_is_given_a_title_and_a_copy_has_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let id = json!(open_file(&d, N.into()).unwrap());
+        let new = handle(&d, &json!({ "do": "save", "session": id, "details": ["The lease", "Ann Lee", "", ""] })).unwrap()["session"].clone();
+        let of = |id: &Value| handle(&d, &json!({ "do": "details", "session": id })).unwrap()["said"].clone();
+        assert_eq!(of(&new), json!(["The lease", "Ann Lee", "", ""]));
+        let got = handle(&d, &json!({ "do": "bared", "session": new })).unwrap();
+        assert_eq!(got, json!({ "name": "lease (no hidden information).pdf", "signed": false }));
+        let copy = d.get_file("Taxes/lease (no hidden information).pdf").unwrap();
+        assert!(!says(&copy, "The lease") && !says(&copy, "Ann Lee"));
+        assert_eq!(of(&json!(open_file(&d, "Taxes/lease (no hidden information).pdf".into()).unwrap())), json!(["", "", "", ""]));
+        assert!(says(&d.get_file(N).unwrap(), "The lease"));
+        for bad in [json!(["a"]), json!("a"), json!([1, 2, 3, 4])] {
+            assert!(handle(&d, &json!({ "do": "save", "session": new, "details": bad })).is_err());
+        }
+    }
+
+    #[test]
+    fn a_pdf_is_held_against_what_it_was_and_against_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        d.save_file("other.pdf", &crate::walk_pdf::file(2)).unwrap();
+        let ask = |s: &Value, a: Value| { let mut a = a; a["session"] = s.clone(); handle(&d, &a) };
+        let id = json!(open_file(&d, N.into()).unwrap());
+        assert_eq!(ask(&id, json!({ "do": "past" })).unwrap(), json!([]));
+        let id = handle(&d, &without_the_first(&id)).unwrap()["session"].clone();
+        let past = ask(&id, json!({ "do": "past" })).unwrap();
+        assert_eq!(past.as_array().unwrap().len(), 1);
+        let was = ask(&id, json!({ "do": "add", "read": true, "version": past[0]["version"] })).unwrap();
+        let got = ask(&id, json!({ "do": "compare", "with": was["session"] })).unwrap();
+        // the first page went, and the others are the same ones
+        assert_eq!(got["pages"], json!([[1, 0], [2, 1]]), "{got}");
+        assert!(got["changes"].as_array().unwrap().iter().all(|c| c["was"]["page"] == 0 && c["now"]["text"] == ""), "{got}");
+        assert!(ask(&id, json!({ "do": "add", "read": true, "name": "other.pdf" })).is_ok());
+        // no version of another file, and none that is not there
+        let theirs = json!(open_file(&d, "other.pdf".into()).unwrap());
+        for version in [past[0]["version"].clone(), json!("1.1"), json!("x"), json!("")] {
+            assert!(ask(&theirs, json!({ "do": "add", "read": true, "version": version })).is_err(), "{version}");
+        }
+        let mail = json!(open_attached(&d, "lease.pdf".into(), file).unwrap());
+        assert!(ask(&mail, json!({ "do": "past" })).is_err());
+        assert!(ask(&id, json!({ "do": "compare", "with": 999_999 })).is_err());
+    }
+
+    #[test]
     fn pages_of_another_pdf_are_put_in_and_it_stays_as_it_is() {
         let tmp = tempfile::tempdir().unwrap();
         let (d, file) = device(tmp.path());
@@ -636,6 +734,11 @@ mod tests {
         assert_eq!(ask(two.clone()).unwrap()["name"], json!("lease (pages 2 to 3, 2).pdf"));
         assert_eq!(ask(json!([{ "page": 2, "turn": 0 }])).unwrap()["name"], json!("lease (page 3).pdf"));
         assert_eq!(ask(json!([{ "page": 2, "turn": 0 }, { "page": 0, "turn": 0 }])).unwrap()["name"], json!("lease (2 pages).pdf"));
+        // called after a line of the contents list, and nothing of that leads elsewhere
+        let called = |called: &str| handle(&d, &json!({ "do": "extract", "session": id, "pages": [{ "page": 0, "turn": 0 }], "called": called })).unwrap()["name"].clone();
+        assert_eq!(called("1. Rent: how\u{7} much?"), json!("lease (1. Rent how much).pdf"));
+        assert_eq!(called("../../x"), json!("lease (x).pdf"));
+        assert_eq!(called(" /.. "), json!("lease (page 1).pdf"));
         // all, none, one twice, one that is not there
         for bad in [json!([{ "page": 0, "turn": 0 }, { "page": 1, "turn": 0 }, { "page": 2, "turn": 0 }]), json!([]), json!([{ "page": 1, "turn": 0 }, { "page": 1, "turn": 0 }]), json!([{ "page": 9, "turn": 0 }])] {
             assert!(ask(bad).is_err());

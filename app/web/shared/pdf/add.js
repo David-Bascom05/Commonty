@@ -2,6 +2,7 @@
 // its pages, or a picture for a page.
 //
 //   choosePdf(ask, onadd), choosePicture(ask, onadd)  ->  the popup
+//   chooseOther(ask, onadd): a PDF to hold this one against, an earlier version of this one too
 //
 // - ask(action): the viewer's way to the `pdf` command
 // - onadd: for a PDF { name, session, pages, signed }: it is open, under a session of its own;
@@ -20,13 +21,30 @@ export function choosePdf(ask, onadd) {
     late: (got) => { ask({ do: "close", session: got.session }).catch(() => {}); } }); // it goes at a lock anyway
 }
 
+const when = (time) => new Date(time * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export function chooseOther(ask, onadd) {
+  const past = new Map();  // what an earlier version is called here, and which it is
+  return choose({ title: "Compare with", search: "Search your PDFs", none: "No PDF by that name", does: "Compare",
+    names: async () => {
+      const [versions, names] = await Promise.all([ask({ do: "past" }), ask({ do: "addable" })]);
+      for (const { version, time } of versions) {
+        const said = `This PDF on ${when(time)}`;
+        past.set(past.has(said) ? `${said} (${version})` : said, version);
+      }
+      return [...past.keys(), ...names];
+    },
+    add: (name) => ask({ do: "add", read: true, ...(past.has(name) ? { version: past.get(name) } : { name }) }), onadd,
+    late: (got) => { ask({ do: "close", session: got.session }).catch(() => {}); } }); // it goes at a lock anyway
+}
+
 export function choosePicture(ask, onadd) {
   return choose({ title: "Add a picture", search: "Search your pictures", none: "No JPEG or PNG picture by that name", names: () => ask({ do: "pictures" }),
     add: (name) => ask({ do: "picture", name }), onadd, elsewhere: () => ask({ do: "pickPicture" }) });
 }
 
 // `elsewhere`: the system's own dialog, for one that is not in Commonty; nothing: none was picked there
-function choose({ title, search, none, names: ofAll, add: take, onadd, late = () => {}, elsewhere = null }) {
+function choose({ title, search, none, names: ofAll, add: take, onadd, late = () => {}, elsewhere = null, does = "Add" }) {
   let names = null;
   let open = true;
   let busy = false;
@@ -41,7 +59,7 @@ function choose({ title, search, none, names: ofAll, add: take, onadd, late = ()
     const hits = (names ?? []).filter((n) => n.toLowerCase().includes(q));
     rows(list, hits, (n) => {
       const at = n.lastIndexOf("/") + 1;
-      return el("c-row", { icon: "file", title: n.slice(at), meta: n.slice(0, Math.max(0, at - 1)), action: "Add", dataset: { id: n }, onaction: () => add(() => take(n), n) });
+      return el("c-row", { icon: "file", title: n.slice(at), meta: n.slice(0, Math.max(0, at - 1)), action: does, dataset: { id: n }, onaction: () => add(() => take(n), n) });
     });
     if (!hits.length) list.replaceChildren(el("p", { className: "pdfv-said", text: names ? none : "Looking…" }));
   }
