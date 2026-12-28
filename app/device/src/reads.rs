@@ -28,6 +28,8 @@ pub const MAIL_FOLDERS: &str = "mail/folders.json";
 pub const MAIL_RULES: &str = "mail/rules.json";
 /// and the colour and place of each label
 pub const MAIL_LABELS: &str = "mail/labels.json";
+/// and the signature
+pub const MAIL_SIGNATURE: &str = "mail/signature.json";
 
 /// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
 /// once read: what screens draw from. Never library files.
@@ -39,6 +41,7 @@ pub const KEPT: &[&str] = &[
     MAIL_FOLDERS,
     MAIL_RULES,
     MAIL_LABELS,
+    MAIL_SIGNATURE,
     "photos/state",
     "photos/settings",
     "photos/colours",

@@ -50,6 +50,8 @@ mod unread;
 mod words;
 // the colours and places of labels
 mod labelled;
+// the signature
+mod signed;
 // the person's own folders
 mod filed;
 // what is done with mail as it comes in
