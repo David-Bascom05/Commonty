@@ -191,7 +191,7 @@ What waits whole is never dropped for its age.
   once, and a HEIC where the browser has none.
 - **Never where it was taken.** The place is overwritten in the copy, byte for
   byte in its stead (`core/photos/core/src/whereabouts.rs`): EXIF's GPS part and
-  XMP's in a photo, the place in a video's index. The date and the camera stay.
+  XMP's in a photo, as a camera or a drone writes it, the place in a video's index. The date and the camera stay.
   A photo that still says a place after that is not given. Not covered: the
   track an action camera writes along with the film.
 - Hidden and deleted photos are in no link. One that is hidden later leaves it.
@@ -202,7 +202,7 @@ What waits whole is never dropped for its age.
 
 | Threat | Test |
 | --- | --- |
-| A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where` |
+| A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where`, `nor_in_what_a_drone_writes` |
 | The place stays somewhere in the file, or all else is harmed | the tests in `whereabouts.rs` |
 
 ## Music
@@ -418,6 +418,7 @@ Tests are in `core/links/tests` (`door.rs`, `seal.rs`),
 | Readers who are slow on purpose | what a stranger holds open is counted; a device's part of the door is its own | `strangers_who_send_slowly_keep_no_device_out` |
 | What is added overwrites something, climbs out of its folder, or is seen by another visitor | a new file, the last part of a name made safe, and never in the link's list | `what_others_add_through_a_link_comes_to_a_folder_of_its_own`, `a_strangers_name_for_a_file_is_only_ever_a_name` |
 | A device is lost with the only copy of what was added, or of the key to it | the door drops a file, and a link gives out a key, only once the boxes have it | `the_box_keeps_what_was_added_until_it_would_outlive_this_device`, `what_a_lost_device_had_fetched_comes_to_another`, `a_link_takes_files_only_once_its_key_would_outlive_this_device` |
+| The key to what was added goes while a file still waits: another device had begun to fetch it, or more waits than is told of at once | the door says when it has more than it names, and a key goes only on an answer without | `a_links_key_stays_while_a_file_for_it_is_left_with_another_device`, `nobody_fills_a_boxs_disk_through_a_link` |
 | A file that was added is altered or cut, and nobody hears of it | the link's options say how many did not arrive whole | `a_file_that_did_not_come_whole_is_told_of` |
 | Two devices that fetch at once store a file twice | each keeps the other's note of what it took | `two_devices_that_fetch_at_once_take_each_file_once` |
 | Another visitor or a box reads or alters what is added | sealed to the owner, each piece at its place | `what_is_added_opens_for_the_owner_of_that_link_and_nobody_else`, `what_was_added_and_altered_moved_or_cut_does_not_open` |

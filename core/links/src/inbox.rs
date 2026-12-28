@@ -117,6 +117,15 @@ pub struct Waiting {
     pub size: u64,
 }
 
+/// What a device of a member's is told of.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Waits {
+    pub files: Vec<Waiting>,
+    /// More is here than `files` names: another device is fetching it, it is
+    /// just being written, or it is past `TOLD`. A key goes only without.
+    pub more: bool,
+}
+
 pub struct Inbox {
     dir: PathBuf,
     most: u64,
@@ -259,21 +268,31 @@ impl Inbox {
         file.write_all(bytes)?;
         file.sync_all()?;
         if whole {
-            std::fs::rename(&path, self.file(place, None))?;
-            File::open(self.folder(place))?.sync_all()?;
+            let done = self.file(place, None);
+            std::fs::rename(&path, &done)?;
+            if let Err(e) = File::open(self.folder(place)).and_then(|f| f.sync_all()) {
+                // it is not taken, so it keeps the name of one that is not whole
+                let _ = std::fs::rename(&done, &path);
+                return Err(e);
+            }
         }
         Ok(())
     }
 
     /// The whole files that wait for `account`, but those another device of it
     /// is fetching.
-    pub fn waiting(&self, account: &Key, by: &Key, now: u64) -> Vec<Waiting> {
+    pub fn waiting(&self, account: &Key, by: &Key, now: u64) -> Waits {
         let held = self.held();
         let mine = held.all.range((*account, [0; 32], [0; 32])..=(*account, [255; 32], [255; 32]));
-        mine.filter(|(_, one)| one.whole() && !one.busy && !others(one, by, now))
-            .take(TOLD)
-            .map(|((_, link, id), one)| Waiting { link: hex::encode(link), id: hex::encode(id), size: one.of })
-            .collect()
+        let mut told = Waits::default();
+        for ((_, link, id), one) in mine.filter(|(_, one)| one.whole() || one.busy) {
+            if one.busy || others(one, by, now) || told.files.len() == TOLD {
+                told.more = true;
+            } else {
+                told.files.push(Waiting { link: hex::encode(link), id: hex::encode(id), size: one.of });
+            }
+        }
+        told
     }
 
     /// Sealed bytes `from..to` of a whole one, for a device of its owner's.

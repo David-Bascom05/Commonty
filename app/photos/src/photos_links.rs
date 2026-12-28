@@ -6,7 +6,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::links::{From, Made, Want};
 use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
-use commonty_photos_core::{exif, fingerprint, whereabouts};
+use commonty_photos_core::{fingerprint, whereabouts};
 use commonty_photos_store::library::{read_original, Photos, MOST_READ};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -149,8 +149,7 @@ fn whole(d: &Device, id: &Id, edit: Option<i64>) -> Result<Vec<u8>, String> {
         };
     }
     whereabouts::blank(&mut out);
-    let said = exif::read(&out);
-    if said.lat.is_some() || said.lon.is_some() {
+    if whereabouts::says_where(&out) {
         return Err(format!("{}: where it was taken could not be taken out", item.name));
     }
     Ok(out)
