@@ -522,7 +522,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   };
   const toggle = () => setWant(want === "play" ? "pause" : "play");
   const playBtn = btn({ className: "mv-ic", ariaLabel: "Pause", onclick: toggle }, icon("pause"));
-  const bigPlay = btn({ className: "mv-big", ariaLabel: "Play", onclick: () => setWant("play") }, icon("play"));
+  const bigPlay = btn({ className: "mv-btn white mv-big", ariaLabel: "Play", onclick: () => setWant("play") }, icon("play", 20), "Play");
   // one seek at a time: one asked for while another is under way waits for
   // it, and only the last of those is made (a drag of the bar asks for
   // dozens; seeks on the heels of seeks could hang the window's player,
@@ -597,6 +597,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   const pictureOut = () => Promise.race([told, new Promise((ok) => setTimeout(ok, 250))]);
   video.addEventListener("seeked", () => {
     trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
+    if (!video.seeking) clearTimeout(landing);
     if (nextSeek === null) return;
     // the next one only once this one's picture is out: a jump begun in the
     // moment the last had landed hung the window's player for good (AV1, the
@@ -696,8 +697,14 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   // subtitles: off, each text track kept with the video, each picture track
   // burned in by a converter; the choice is the person's, on every device.
   // Drawn by the page over the picture, never by the window's own tracks
-  const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n })),
+  const kept = (subs) => (subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n }));
+  const choices = [{ label: "Off" }, ...kept(v.subs),
     ...(lib?.converts ? (v.burn || []).map((b) => ({ label: `${langName(b.lang) || "Subtitles"} (picture)`, lang: b.lang, burn: b.n })) : [])];
+  // words to show at once (not a picture burned in): kept with the video, or just read
+  const spoken = (c) => c.n !== undefined || c.vtt !== undefined;
+  // what the menu says cannot be read; while the file is asked for its own,
+  // added before they could be read, nothing is said of them but that
+  let unreadable = v.unread || [], reading = Boolean(v.wordless);
   let lastLook = 0;
   let chosen = burn !== null ? Math.max(0, choices.findIndex((c) => c.burn === burn)) : 0;
   const subsLine = el("div", { className: "mv-subs", ariaLive: "off" });
@@ -716,15 +723,15 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
     if (!c) return;
     const again = (b) => { const at = video.currentTime || from; stopPlaying(false); play(t, { ...v, place: { started: at > 0, at } }, at > 0, b !== null, b); };
     if (c.burn !== undefined && c.burn !== burn) { if (remember) keepSubs(c.lang); again(c.burn); return; }
-    if (c.burn === undefined && burn !== null) { if (remember) keepSubs(c.lang ?? ""); again(null); return; }
+    if (c.burn === undefined && burn !== null) { if (remember) keepSubs(i ? c.lang ?? "" : "off"); again(null); return; }
     chosen = i;
     subsBtn.ariaPressed = String(i > 0);
     cues = [];
     showCues();
-    if (remember) keepSubs(c.lang ?? "");
-    if (c.n === undefined) return;
+    if (remember) keepSubs(i ? c.lang ?? "" : "off");
+    if (!spoken(c)) return;
     let r;
-    try { r = await ask({ do: "subtitle", video: v.id, n: c.n }); } catch { if (chosen === i && video.isConnected) say("These subtitles could not be loaded just now. Choose them again in a moment.", 6000); return; }
+    try { r = c.vtt !== undefined ? c : await ask({ do: "subtitle", video: v.id, n: c.n }); } catch { if (chosen === i && video.isConnected) say("These subtitles could not be loaded just now. Choose them again in a moment.", 6000); return; }
     if (chosen !== i || !video.isConnected) return;
     cues = parseVtt(r.vtt);
     if (!cues.length) say("This subtitle track has no lines to show.", 6000);
@@ -748,6 +755,27 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   const keepLook = (k) => { try { localStorage.setItem("movies.subsbg", k); } catch { /* not kept */ } };
   const lookNow = () => { try { return localStorage.getItem("movies.subsbg") || "box"; } catch { return "box"; } };
   let menu = null;
+  // captions come on by themselves, unless the person turned them off
+  const inLanguage = () => {
+    if (burn !== null || chosen > 0) return;
+    const i = captionsFor(choices.map((c) => (spoken(c) ? c.lang ?? "" : null)), lib?.subtitles?.language, navigator.language);
+    if (i > 0) showSubs(i, false);
+  };
+  const readWords = () => ask({ do: "words", video: v.id }).then((r) => {
+    unreadable = r.unread;
+    if (r.kept) Object.assign(v, { subs: r.subs, unread: r.unread, wordless: false });
+    // the one chosen stays chosen; the pictures come last
+    const was = choices[chosen], pictures = choices.filter((c) => c.burn !== undefined);
+    const now = [...kept(r.subs), ...r.read.map((w) => ({ label: langName(w.lang) || "Subtitles", lang: w.lang, vtt: w.vtt }))];
+    choices.splice(1, Infinity, ...now, ...pictures);
+    chosen = Math.max(0, choices.findIndex((c) => c === was || (was.n !== undefined && c.n === was.n)));
+    lastLook = 0;
+  }, () => {}).then(() => { // not reached now: said as it was, and read at another time
+    reading = false;
+    if (playing?.video !== video) return;
+    inLanguage();
+    if (menu?.dataset.for === "subtitles") { closeMenu(); subsBtn.click(); }
+  });
   const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; awake(); };
   subsBtn.addEventListener("click", () => {
     if (menu) { closeMenu(); return; }
@@ -760,7 +788,8 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
         ask({ do: "prefs", language: lib?.subtitles?.language || "", size: k }).catch(() => {});
       } })));
     // what the file holds and this cannot read, said and never left out
-    const unread = (v.unread || []).map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
+    const pictures = lib?.converts ? [] : (v.burn || []).map((b) => ({ lang: b.lang, why: "pictures, which a computer that converts films has to draw in" }));
+    const unread = [...(reading ? [] : unreadable), ...pictures].map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
     const lookRow = el("div", { className: "sizes bg", role: "group", ariaLabel: "Subtitle background" }, el("span", { text: "Background" }),
       ...looks.map(([k, label]) => btn({ text: label, ariaLabel: label, ariaPressed: String(overlay.dataset.subsbg === k), onclick: (e) => {
         overlay.dataset.subsbg = k;
@@ -768,7 +797,9 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
         for (const b of e.currentTarget.parentElement.querySelectorAll("button")) b.ariaPressed = String(b === e.currentTarget);
       } })));
     menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...(choices.length > 1 ? choices.map(item) : []), ...unread,
-      ...(choices.length > 1 ? [sizeRow, lookRow] : unread.length ? [] : [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: `No captions in this ${t.kind === "show" ? "episode" : "film"}` })]));
+      ...(reading ? [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: "Reading the film's subtitles…" })] : []),
+      ...(choices.length > 1 ? [sizeRow, lookRow] : unread.length || reading ? [] : [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: `No captions in this ${t.kind === "show" ? "episode" : "film"}` })]));
+    menu.dataset.for = "subtitles";
     controls.append(menu);
     subsBtn.ariaExpanded = "true";
     awake();
@@ -816,16 +847,27 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   const smallBtn = btn({ className: "mv-ic", ariaLabel: "Picture in picture", hidden: !small, onclick: toSmall }, icon("pip"));
   const onFull = () => fullBtn.replaceChildren(icon(document.fullscreenElement === overlay ? "exit-full" : "full"));
   document.addEventListener("fullscreenchange", onFull);
+  // an episode's next one, once the library has said which
+  let after = null;
+  const goOn = () => { if (after) { stopPlaying(false); play(t, after, true); } };
+  const nextBtn = btn({ className: "mv-ic", ariaLabel: "Next episode", hidden: true, onclick: goOn }, icon("next"));
+  const nextWide = btn({ className: "mv-btn outline", hidden: true, onclick: goOn }, icon("next", 18), "Next episode");
+  if (t.kind === "show") ask({ do: "title", id: t.id }).then((r) => {
+    const at = r.videos.findIndex((x) => x.id === v.id);
+    after = (at >= 0 && r.videos[at + 1]) || null;
+    nextBtn.hidden = nextWide.hidden = !after;
+  }, () => {});
   const controls = el("div", { className: "mv-controls" }, track,
     el("div", { className: "mv-c-row" }, playBtn,
       btn({ className: "mv-ic", ariaLabel: "Back 10 seconds", onclick: () => skip(-10) }, icon("skip-back")),
       btn({ className: "mv-ic", ariaLabel: "On 10 seconds", onclick: () => skip(10) }, icon("skip-fwd")),
+      nextBtn,
       el("span", { className: "mv-sound" }, muteBtn, volume),
       time, el("span", { className: "grow" }),
       subsBtn, speedBtn, castBtn, smallBtn,
       fullBtn));
-  // what plays, over the bar: its name, what is known of it and what it is about, while
-  // it is paused
+  // what plays, over the bar: its name, what is known of it, what it is about and what
+  // to do, while it is paused
   const isShow = t.kind === "show";
   const facts = [t.year, isShow ? epLabel(v) : null, v.ms ? minutes(v.ms / 1000) : v.runtime ? `${v.runtime} m` : null, v.quality].filter(Boolean);
   const about = (isShow ? v.overview : t.overview) || "";
@@ -833,13 +875,16 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
     el("h2", { text: t.name }),
     isShow && v.name ? el("p", { className: "ep", text: v.name }) : null,
     facts.length ? el("p", { className: "facts" }, ...facts.map((f) => el("span", { text: String(f) }))) : null,
-    about ? el("p", { className: "about", text: about }) : null);
+    about ? el("p", { className: "about", text: about }) : null,
+    el("div", { className: "acts" }, bigPlay,
+      btn({ className: "mv-btn outline", onclick: () => { if (cast) { cast.at = 0; order("seek", 0); } else seekTo(0); setWant("play"); } }, icon("undo", 18), "Start over"),
+      nextWide));
   controls.prepend(title);
   const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name, tabIndex: -1 },
     video, subsLine,
     el("div", { className: "mv-p-top" },
       btn({ className: "mv-ic close", ariaLabel: "Close", onclick: () => stopPlaying() }, icon("x"))),
-    el("div", { className: "mv-center" }, bigPlay), note, controls);
+    note, controls);
   overlay.dataset.subs = lib?.subtitles?.size || "medium";
   overlay.dataset.subsbg = lookNow();
   // the picture waiting is shown by a spinner, but not at once: a jump that lands in a moment shows none
@@ -873,7 +918,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   overlay.addEventListener("pointermove", awake);
   overlay.addEventListener("pointerdown", awake);
   // a click on the picture plays or pauses it; a double click is the whole screen
-  const onPicture = (e) => e.target === video || e.target === overlay || e.target.classList?.contains("mv-center") || e.target === subsLine || subsLine.contains(e.target);
+  const onPicture = (e) => e.target === video || e.target === overlay || e.target === subsLine || subsLine.contains(e.target);
   // a finger: a tap shows or hides the controls, two on a side jump ten seconds to it
   let touch = false, tapped = -Infinity;
   overlay.addEventListener("pointerdown", (e) => { touch = e.pointerType === "touch"; }, true);
@@ -889,9 +934,8 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   overlay.addEventListener("click", (e) => { if (onPicture(e)) { if (menu) closeMenu(); else if (touch) tap(e); else toggle(); } });
   overlay.addEventListener("dblclick", (e) => { if (onPicture(e) && !touch) full(); });
 
-  // the person's language, when this video has it
-  const language = lib?.subtitles?.language;
-  if (burn === null && language) { const i = choices.findIndex((c) => lang3(c.lang) === lang3(language) && c.n !== undefined); if (i > 0) showSubs(i, false); }
+  inLanguage();
+  if (reading) readWords();
   subsBtn.ariaPressed = String(chosen > 0);
   const of = () => (Number.isFinite(video.duration) ? Math.round(video.duration) : null);
   let lastLocal = 0, lastStored = performance.now(), stilled = Boolean(t.poster || t.still);
@@ -924,7 +968,11 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
     // (drawn anew only when it changes: this runs with every tick of the clock)
     if (playBtn.ariaLabel !== (paused ? "Play" : "Pause")) playBtn.replaceChildren(icon(paused ? "play" : "pause"));
     playBtn.ariaLabel = paused ? "Play" : "Pause";
-    overlay.classList.toggle("paused", paused);
+    if (paused !== overlay.classList.contains("paused")) {
+      overlay.classList.toggle("paused", paused);
+      // the captions stand over the words, however many lines these take
+      if (paused) overlay.style.setProperty("--words", `${controls.offsetHeight - parseFloat(getComputedStyle(controls).paddingTop)}px`);
+    }
     if (paused) { overlay.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = 0; } else if (!overlay.classList.contains("idle") && !idleTimer) awake();
     if (cues.length) showCues();
     paintSpin();
@@ -962,7 +1010,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
   seek.addEventListener("pointermove", (e) => {
     clearTimeout(leaveTimer);
     clearTimeout(hoverTimer);
-    const r = seek.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
+    const r = track.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
     if (!len || !r.width) return;
     const t = Math.max(0, Math.min(len - 1, ((e.clientX - r.left) / r.width) * len));
     hover.textContent = clock(t);
@@ -990,7 +1038,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false) {
     else if (e.key === "End" && len && !cast) seekTo(Math.max(0, len - 1));
     else if ((e.key === "," || e.key === ".") && video.paused && !cast) seekTo(Math.max(0, video.currentTime + (e.key === "." ? 1 : -1) / 24));
     else if (e.key === ">" || e.key === "<") { const i = speeds.indexOf(video.playbackRate); const at = i < 0 ? speeds.indexOf(1) : i; setSpeed(speeds[Math.max(0, Math.min(speeds.length - 1, at + (e.key === ">" ? 1 : -1)))]); }
-    else if (e.key === "c" && choices.length > 1) { if (chosen > 0) { lastLook = chosen; showSubs(0, true); } else showSubs(lastLook || choices.findIndex((c) => c.n !== undefined), true); }
+    else if (e.key === "c" && choices.length > 1) { if (chosen > 0) { lastLook = chosen; showSubs(0, true); } else showSubs(lastLook || choices.findIndex(spoken), true); }
     else if (e.key === "i") toSmall();
     else if (e.key === "f") full();
     else if (e.key === "m") muteBtn.click();
@@ -1047,6 +1095,17 @@ const THREE = { en: "eng", fr: "fre", fra: "fre", de: "ger", deu: "ger", es: "sp
   no: "nor", nb: "nor", da: "dan", fi: "fin", pl: "pol", ru: "rus", zh: "chi", zho: "chi", ja: "jpn", ko: "kor", ar: "ara", hi: "hin",
   tr: "tur", el: "gre", ell: "gre", he: "heb" };
 const lang3 = (c) => { const l = (c || "").toLowerCase(); return THREE[l] ?? l; };
+// Which captions a film begins with: in the language chosen last, else the
+// app's own, else the first it has; none once the person chose Off. `langs`:
+// each choice's language, null where it is none to show at once (Off, pictures)
+function captionsFor(langs, chosen, own) {
+  if (chosen === "off") return 0;
+  for (const want of [chosen, (own || "").split("-")[0]]) {
+    const i = want ? langs.findIndex((l) => l !== null && lang3(l) === lang3(want)) : -1;
+    if (i > 0) return i;
+  }
+  return Math.max(0, langs.findIndex((l) => l !== null));
+}
 // "fre" or "fr": the language's own name, as the system names it
 // Matroska names languages by their bibliographic codes ("ger"), which the
 // system's names know by their terminology codes ("deu")
@@ -1277,6 +1336,8 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
       if (stopped || g !== gen) return;
       try { if (times && sb.timestampOffset !== times.offset) sb.timestampOffset = times.offset; sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); refused(e); return; }
       await idle();
+      // (closed meanwhile: the buffer is no longer its source's, and answers nothing)
+      if (stopped) return;
       if (k < 3) trace("appended", mine, k, ranges(sb.buffered), `r${video.readyState}${video.seeking ? "s" : ""}@${video.currentTime.toFixed(1)}`);
       mark(`appended ${k}`, k);
       k++;

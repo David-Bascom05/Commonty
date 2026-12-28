@@ -66,6 +66,8 @@ static BOX_LINK: AtomicBool = AtomicBool::new(false);
 const BOX_LINK_BYTES_PER_S: u64 = 9_500_000;
 // where each video stopped, and the player's sound, as the app keeps them
 static PLACES: Mutex<BTreeMap<String, Place>> = Mutex::new(BTreeMap::new());
+// the film as one added before its subtitles could be read, and how long reading them takes
+static WORDLESS: AtomicBool = AtomicBool::new(false);
 static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
 // the subtitle language the person chose, as the app keeps it
 static LANGUAGE: Mutex<String> = Mutex::new(String::new());
@@ -84,6 +86,7 @@ pub fn set(v: &Value) {
     if let Some(on) = v["boxLink"].as_bool() { BOX_LINK.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["moviesRtt"].as_u64() { RTT_MS.store(ms, Ordering::SeqCst); }
     if let Some(n) = v["convertFails"].as_u64() { CONVERT_FAILS.store(n, Ordering::SeqCst); }
+    if let Some(on) = v["wordless"].as_bool() { WORDLESS.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["subtitleLag"].as_u64() { SUBTITLE_LAG.store(ms, Ordering::SeqCst); }
     if let Some(on) = v["subtitleRefused"].as_bool() { SUBTITLE_REFUSED.store(on, Ordering::SeqCst); }
     if v["moviesForget"].as_bool() == Some(true) { PLACES.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
@@ -117,7 +120,7 @@ fn film() -> Option<&'static Film> {
         let size = std::fs::metadata(&path).ok()?.len();
         let container = if path.extension().is_some_and(|e| e == "mp4") { "mp4" } else { "mkv" };
         let found = commonty_movies_core::probe::probe(container, &f)?;
-        let subs = commonty_movies_core::subtitles::mkv_text(&f).into_iter().filter(|t| !t.cues.is_empty())
+        let subs = commonty_movies_core::subtitles::texts(container, &f).into_iter().filter(|t| !t.cues.is_empty())
             .map(|t| (t.language, commonty_movies_core::subtitles::vtt(&t.cues))).collect();
         let parsed = commonty_movies_core::name::parse(&path.file_name()?.to_string_lossy());
         Some(Film { path, container, size, tracks: found.tracks, ms: found.duration_ms, subs, name: parsed.title, year: parsed.year.unwrap_or(2010) })
@@ -175,6 +178,11 @@ fn film_video(f: &Film) -> Value {
     v["burn"] = json!([]);
     // a French track the file holds and this cannot read (the Subtitles menu says so)
     v["unread"] = json!([{ "lang": "fre", "why": "bzip2 compression" }]);
+    if WORDLESS.load(Ordering::SeqCst) {
+        v["subs"] = json!([]);
+        v["unread"] = json!([{ "lang": "eng", "why": "tx3g subtitles in a .mp4 file" }]);
+        v["wordless"] = json!(true);
+    }
     v
 }
 
@@ -259,6 +267,11 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             if let Some(m) = action["muted"].as_bool() { s.1 = m; }
             if let Some(l) = action["language"].as_str() { *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = l.to_string(); }
             Ok(json!({ "ok": true }))
+        }
+        "words" => {
+            std::thread::sleep(std::time::Duration::from_millis(4500));
+            let f = film().ok_or("no film")?;
+            Ok(json!({ "read": f.subs.iter().map(|(l, t)| json!({ "lang": l, "vtt": t })).collect::<Vec<_>>(), "unread": [], "subs": [], "kept": false }))
         }
         "subtitle" => {
             let f = film().ok_or("no such video")?;

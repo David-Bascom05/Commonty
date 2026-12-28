@@ -19,7 +19,7 @@ function world(t, { duringClear, ended = () => false, slow = () => false } = {})
   const log = [];
   class Buffer extends EventTarget {
     updating = false; timestampOffset = 0; spans = [];
-    get buffered() { const s = this.spans; return { length: s.length, start: (i) => s[i][0], end: (i) => s[i][1] }; }
+    get buffered() { if (source.readyState === "closed") throw new DOMException("The object is in an invalid state.", "InvalidStateError"); const s = this.spans; return { length: s.length, start: (i) => s[i][0], end: (i) => s[i][1] }; }
     work(change) { this.updating = true; setTimeout(() => { change(); this.updating = false; this.dispatchEvent(new Event("updateend")); video.look(); }, 0); }
     abort() { this.n = 0; }
     // a stream's first piece says how it is made and holds no pictures
@@ -67,6 +67,22 @@ test("a seek back while the buffer is cleared for another lands", async (t) => {
   for (let i = 0; i < 200 && !w.source.sb.spans.some(([, e]) => e > 6); i++) await soon();
   w.video.currentTime = 160;
   assert.ok(await landed(w, 5), w.log.join(", "));
+});
+
+// closed while a piece was being given: the window ends that with an updateend,
+// and the buffer, no longer its source's, answers nothing (one close in 60, 2026-12-28)
+test("a film closed while a piece is given to the window asks the buffer nothing more", async (t) => {
+  const w = world(t), wrong = [];
+  const said = (e) => wrong.push(String(e));
+  process.on("unhandledRejection", said);
+  t.after(() => process.off("unhandledRejection", said));
+  for (let i = 0; i < 200 && !w.source.sb?.updating; i++) await soon();
+  assert.ok(w.source.sb.updating, "a piece is being given");
+  w.video.look = () => {};
+  w.stop();
+  w.source.readyState = "closed";
+  for (let i = 0; i < 20; i++) await soon();
+  assert.deepEqual(wrong, []);
 });
 
 // The window takes the next piece for the one a jump waits for; one that goes
@@ -149,4 +165,52 @@ test("the clock is at the place of a jump the moment it is asked for, and the la
   held.shift()();
   await jump;
   assert.deepEqual([clockAt(), video.currentTime], [30, 30]);
+});
+
+// Three seconds after a jump it is asked whether it landed. One that has is not
+// made again when the video goes elsewhere meanwhile (the film went back to 0:00)
+test("a jump that landed is not made again while the video goes to another place", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ends = "  // a skip is shown: a mark by the side it goes to";
+  assert.ok(text.indexOf(ends) > jumpFrom);
+  const video = Object.assign(new EventTarget(), { currentTime: 50, seeking: false, readyState: 4, buffered: { length: 1, start: () => 0, end: () => 180 } });
+  const playing = { video };
+  const seekTo = new Function("video", "playing", "paint", "trace", `const NEAR = 0.1; ${text.slice(jumpFrom, text.indexOf(ends))}; return seekTo;`)(video, playing, () => {}, () => {});
+  await seekTo(0);
+  video.seeking = true;
+  t.mock.timers.tick(100);
+  video.seeking = false;
+  video.dispatchEvent(new Event("seeked"));
+  t.mock.timers.tick(2800);
+  video.currentTime = 174;
+  video.seeking = true;
+  t.mock.timers.tick(200);
+  assert.equal(video.currentTime, 174);
+  // one that does not land is still made again, also when the window says of
+  // the move before it that it landed
+  video.seeking = false;
+  await seekTo(20);
+  video.seeking = true;
+  video.dispatchEvent(new Event("seeked"));
+  video.currentTime = 19;
+  t.mock.timers.tick(3000);
+  assert.equal(video.currentTime, 20);
+});
+
+// Which captions a film begins with
+const capFrom = text.indexOf("const THREE = ");
+const captionsFor = new Function(`${text.slice(capFrom, text.indexOf("\n}\n", text.indexOf("function captionsFor(")) + 2)}; return captionsFor;`)();
+
+test("captions show by themselves, in the language chosen last, else the app's own, else the first there is", () => {
+  const film = [null, "ger", "eng", null];
+  assert.equal(captionsFor(film, "", "en-US"), 2);
+  assert.equal(captionsFor(film, undefined, "fi"), 1);
+  assert.equal(captionsFor(film, "de", "en"), 1);
+  assert.equal(captionsFor(film, "fre", "en"), 2, "the film lacks the one chosen");
+  assert.equal(captionsFor([null, "", null], "", "en"), 1, "a track that names no language");
+});
+
+test("captions turned off stay off, and a film with none, or only pictures, shows none", () => {
+  assert.equal(captionsFor([null, "eng"], "off", "en"), 0);
+  assert.equal(captionsFor([null, null], "", "en"), 0);
 });

@@ -362,7 +362,12 @@ The Import screen (M4):
   in picture where the window can, the whole screen. Each is an icon with its
   name for a pointer that rests on it. All fade after 3 s of a still pointer.
 - Paused, the picture steps back behind the film's name, its year, length and
-  quality, and what it is about.
+  quality, what it is about, and what to do: Play, Start over and, for an
+  episode, Next episode (also in the row while it plays). They stand low at the
+  left; nothing stands in the middle of the picture, and the captions move over
+  the words, however many lines these take.
+- The bar is thin until a pointer is on it; its knob stands where the played part
+  ends, and shows under a pointer, by the keyboard and while paused.
 - While it plays the overlay stays small and is drawn once: each large
   see-through layer over the picture made a jump 50 to 100 ms slower where no
   graphics chip draws (2026-12-26).
@@ -480,8 +485,7 @@ M7:
   2013) are read by the device at import and shown by the page as WebVTT
   cues; ASS's styling is dropped, its text kept. A track in a compression
   this cannot undo (bzip2, lzo, encryption), one that unpacks to more than
-  64 KB a line or 16 MB in all and the text tracks of an MP4
-  (mov_text, not read) are kept as unreadable with the reason, and the
+  64 KB a line or 16 MB in all, and those of an MP4 stored in pieces are kept as unreadable with the reason, and the
   Subtitles menu lists them as such: a film whose subtitles cannot be shown
   says so, it never shows nothing, and one without any says "No captions in
   this film".
@@ -489,17 +493,28 @@ M7:
   of one that came from another device, and read from there: a read never
   waits on a sync or a slow box. One that cannot be loaded is said in the
   player, and playback goes on.
+- The timed text (tx3g) of an MP4 is read the same way, from its index and the
+  text's own places. A film added before its own subtitles could be read (an
+  MP4's, or compressed ones in a Matroska file, of which nothing was said) has
+  them read behind the window from the stored original, a film at a time, with
+  nothing held: a Matroska file's by its index, never the whole film. One the
+  index does not list is said. The film being watched does not wait its turn:
+  the player asks for its own as it opens, says in the menu that they are being
+  read, shows them there as they come, and turns on the person's language.
 - Sidecar .srt, .vtt and .ass files ("Film.en.srt", "Film.English.srt",
   "Film.en.forced.srt", "Film.srt"), in UTF-8, UTF-16 or windows-1252, are
   kept with the video and listed by their language.
 - Image subtitles (PGS, VobSub) are shown by having them burned in by a
-  converting box or device, for that viewing only.
+  converting box or device, for that viewing only; where nothing converts, the
+  menu says so.
 - Optional OpenSubtitles search, off by default (Settings, Movies): the
   device asks with the title, year, season, episode and language, never
   the file or its hash, and keeps the chosen file with the video. It needs
   the person's own OpenSubtitles account (entered in Settings, kept sealed
   in their storage) for downloads.
-- The subtitle language and size are remembered per person.
+- Captions come on by themselves: in the language chosen last, else the app's
+  own, else the first the film has. Off, once chosen, stays off. The language
+  and size are remembered per person.
 
 ## Downloads
 
@@ -610,8 +625,7 @@ drawn first on a canvas for David:
   back and on, the sound (mute and a level, kept in the person's
   choices), subtitles, cast, the whole screen. The controls and the
   cursor go after three seconds with the pointer still while it plays and
-  come back with any movement or key; paused, a play button stands in the
-  middle and the controls stay. A click on the picture plays or pauses, a
+  come back with any movement or key; paused, the controls stay. A click on the picture plays or pauses, a
   double click is the whole screen, and Space or K pauses whichever
   control was used last. The element is held to what the person asked:
   a play from anything else (a player readied ahead, a stream begun
@@ -812,7 +826,7 @@ Not yet:
   library, its members' boxes: they need the box to know whose it is,
   which it does not, and the metered allowance); the phone-friendly copy;
   hardware encoders on a computer (a box takes `commonty.movies.encoder`).
-- MP4 timed text (tx3g) tracks; OpenSubtitles search (off by default,
+- OpenSubtitles search (off by default,
   needs the person's own account in Settings); the subtitle size and
   language and size are also in Settings, Movies.
 - Casting a film that needs converting (relaying converted pieces to the
