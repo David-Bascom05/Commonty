@@ -18,5 +18,5 @@ crate: pub struct FileBackend :: pub asked: Mutex<Vec<String>>
 crate: pub struct TestAgent
 crate: pub struct TestAgent :: pub address: PathBuf
 crate: pub struct TestAgent :: pub backend: Arc<FileBackend>
-crate::site: pub fn built(storage: &Path, repo: &str, commit: &str, branch: &str, turn: u64, archive: &Path) -> Result<String, String>
+crate::site: pub fn built(storage: &Path, repo: &str, commit: &str, branch: &str, turn: u64, archive: &Path, pull: Option<u32>) -> Result<String, String>
 crate::site: pub fn show(storage: &Path, repo: &str) -> Result<String, String>
