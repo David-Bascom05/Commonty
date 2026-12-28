@@ -72,6 +72,19 @@ there is named by its place in the list as it was.
 - A list of over 5,000 lines or 16 deep was not read whole, and is refused rather than cut. The window takes 1,000.
 - The list is read back, and each line must have its title, its depth and its goal.
 
+## Two PDFs compared (`app/shared/pdf/src/compare.rs`)
+
+`app/web/shared/pdf/compare.js`, under More: the open PDF beside another of the person's, or beside an earlier version of itself, with a
+list of the differences. Nothing is written.
+
+- **Words** are matched over the whole of both files, so a page or a paragraph put in marks only itself. Words that stand once
+  in both hold the two together; between them the longest common row is found, and very long stretches that differ much are told as one.
+- What was only put in or taken out is told from where a page, a line or a sentence begins, if it can be.
+- **Looks:** two pages are the same one if most words of the one went to the other. Each such pair is drawn, a dot for a
+  point, and compared but for words that changed or moved. A difference of under a dot, and a few dots alone, are none.
+- Limits: 400,000 words a file, 5,000 differences. A moved paragraph is told as gone in one place and new in another. A
+  word that only looks different, such as one now bold, is told as "Looks different". Scans are compared by their looks alone.
+
 ## Pages of another PDF (`join.rs`)
 
 Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window
@@ -288,7 +301,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Page numbers, also with leading zeros and words | yes | yes | same (`running.rs`) |
 | Watermark | words or a picture | words or a picture | different: words |
 | Bookmarks made, renamed, moved | yes | yes | same (`contents.rs`) |
-| Two versions compared | yes | yes | missing |
+| Two versions compared | yes | yes | same, also with earlier versions the file has here (`compare.rs`) |
 | Text of the page changed | yes | yes | different: a line or a paragraph; not slanted, not in a drawing |
 | Pictures put on | yes | yes | same, JPEG and PNG |
 | Pictures of the page moved or taken out | yes | ? | missing |
@@ -314,7 +327,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | To and from Word, Excel | yes | yes | not here: belongs to the documents app |
 | Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
 
-What is missing is built in this order, most used first: comparing, every place of a word, splitting into many,
+What is missing is built in this order, most used first: every place of a word, splitting into many,
 title and hidden things, then the others.
 
 ## What it does not do

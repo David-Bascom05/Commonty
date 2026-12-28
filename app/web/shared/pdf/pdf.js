@@ -40,6 +40,8 @@ import { pdfCrop } from "./crop.js";
 import { pdfMake } from "./make.js";
 import { lockCopy } from "./password.js";
 import { lightCopy } from "./lighter.js";
+import { chooseOther } from "./add.js";
+import { comparePdfs } from "./compare.js";
 import { pdfContents } from "./contents.js";
 import { pageNumbers, pageWatermark } from "./running.js";
 import { pdfRedact } from "./redact.js";
@@ -113,6 +115,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   let secret = false;    // whether the PDF has a password
   const saved = ({ name: as, signed, sizes: went }) => why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${as}”, beside the original.${went ? ` ${went}.` : ""}${signed ? " The copy no longer matches the signature." : ""}` }));
   const wholes = !arrange ? [] : [
+    { label: "Compare", icon: "copy", open: () => openCompare() },
     { label: "Change the contents list", icon: "list", open: () => openContents() },
     { label: "Page numbers", icon: "text", open: () => openRuns("numbers") },
     { label: "Watermark", icon: "stamp", open: () => openRuns("watermark") },
@@ -900,6 +903,31 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     });
   }
 
+  // this PDF beside another, or beside itself as it was
+  let comparing = null;
+  function openCompare() {
+    why.replaceChildren();
+    chooseOther(ask, (other) => {
+      const over = () => ask({ do: "close", session: other.session }).catch(() => {}); // it goes at a lock anyway
+      if (closed || comparing || arranging) { over(); return; }
+      const at = spot(0), had = document.activeElement;
+      const under = [bar, why, pages.parentElement, pages];
+      under.forEach((n) => { n.hidden = true; });
+      const view = comparePdfs(root, {
+        ask, picture: marked,
+        now: { session, name: title || "This PDF", pages: sizes },
+        was: { session: other.session, name: other.name.slice(other.name.lastIndexOf("/") + 1), pages: other.pages },
+        onDone: () => {
+          comparing.close();
+          under.forEach((n) => { n.hidden = false; });
+          putBack(at);
+          if (had?.isConnected) had.focus({ preventScroll: true }); else rest();
+        },
+      });
+      comparing = { close() { comparing = null; view.close(); over(); } };
+    });
+  }
+
   // the PDF as it was last saved, where the person picks in the system's dialog
   let copying = false;
   async function saveCopy() {
@@ -981,6 +1009,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     going?.close();
     printing?.done();
     arranging?.close();
+    comparing?.close();
     marks.close();
     form.close();
     redact.close();

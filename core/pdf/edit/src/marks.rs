@@ -161,6 +161,7 @@ pub fn stamped(text: &str, size: f64) -> Result<Stamped, Refused> {
 /// A word of a page, to be marked. Words of one line that follow one another have the same `run`
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
+    pub text: String,
     pub bounds: Bounds,
     pub run: usize,
 }
@@ -199,7 +200,7 @@ pub(crate) fn to_view(page: &Page, b: Bounds) -> Bounds {
 pub fn words(text: &PageText, page: &Page) -> Vec<Word> {
     let mut out: Vec<Word> = vec![];
     // the word being read: its box in the page's own space, and its line
-    let mut word: Option<Bounds> = None;
+    let mut word: Option<(String, Bounds)> = None;
     let mut run = 0;
     // where the letter before ended, on which baseline, how large it was and which way it read
     let mut last: Option<(f64, f64, f64, (f64, f64))> = None;
@@ -216,16 +217,19 @@ pub fn words(text: &PageText, page: &Page) -> Vec<Word> {
         let new_run = !same_line || gap > 2.0 * g.size || gap < -0.5 * g.size;
         let space = g.text.trim().is_empty();
         if new_run || space || gap > 0.25 * g.size {
-            out.extend(word.take().map(|b| Word { bounds: to_view(page, b), run }));
+            out.extend(word.take().map(|(text, b)| Word { text, bounds: to_view(page, b), run }));
         }
         run += usize::from(new_run && last.is_some());
         last = Some((to, base, g.size, g.along));
         if !space {
             let b = g.bounds();
-            word = Some(word.map_or(b, |w| [w[0].min(b[0]), w[1].min(b[1]), w[2].max(b[2]), w[3].max(b[3])]));
+            word = Some(match word {
+                None => (g.text.clone(), b),
+                Some((text, w)) => (text + &g.text, [w[0].min(b[0]), w[1].min(b[1]), w[2].max(b[2]), w[3].max(b[3])]),
+            });
         }
     }
-    out.extend(word.map(|b| Word { bounds: to_view(page, b), run }));
+    out.extend(word.map(|(text, b)| Word { text, bounds: to_view(page, b), run }));
     out
 }
 

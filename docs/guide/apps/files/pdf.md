@@ -72,6 +72,15 @@ A total adds itself up while you type. Some forms work a box out in a way Common
 
 **Delete** also takes off a field the PDF already had. A field you saved cannot be moved: delete it and add it again.
 
+## Compare two PDFs, or two versions of one
+
+1. Open the newer PDF in Files, then choose **More** and **Compare**.
+2. Choose the PDF to compare it with. Earlier versions of the open PDF are at the top of the list.
+3. The two stand side by side, with a list of the differences. Click one to see it in both, or use the arrows.
+4. Choose **Done** to go back. Comparing changes nothing.
+
+Words that are in only one of the two are listed first. Commonty then looks for other differences page by page, such as a picture or a line, and adds them as **Looks different**.
+
 ## Make or change the contents list
 
 1. Open the PDF in Files, go to a page, then choose **More** and **Change the contents list**.

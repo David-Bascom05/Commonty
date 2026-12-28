@@ -208,6 +208,7 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Stamped :: pub wide:
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub bounds: Bounds
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub run: usize
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub text: String
 crate::marks: impl Out
 crate::marks: pub const BOLD: f64
 crate::marks: pub const FRAME: f64

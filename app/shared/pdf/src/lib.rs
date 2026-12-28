@@ -13,6 +13,8 @@
 //! Opening is the app's, so an app decides what may be opened and by whom.
 #![forbid(unsafe_code)]
 
+mod compare;
+
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
@@ -841,6 +843,12 @@ impl Sessions {
         self.get(id).ok_or_else(|| Failure::Unreadable("this PDF is not open".into()))?.tile(page, scale, stop)
     }
 
+    // the PDF of an action, and the one it is held against
+    fn two(&self, action: &Value) -> Result<(Arc<Viewer>, Arc<Viewer>), &'static str> {
+        let get = |k: &str| action[k].as_u64().and_then(|id| self.get(id)).ok_or("this PDF is not open");
+        Ok((get("session")?, get("with")?))
+    }
+
     /// Everything open dropped (a lock)
     pub fn close_all(&self) {
         let mut g = self.lock();
@@ -852,7 +860,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "compare" | "compareLook" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -923,6 +931,17 @@ impl Sessions {
             Some("totals") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 v.totals(action).map_err(|e| e.to_string())
+            }
+            // this PDF beside another that is open: what the words say in one and not in the other, and which pages are the same one
+            Some("compare") => {
+                let (v, other) = self.two(action)?;
+                compare::words(&other, &v, &Cancel::new()).map_err(|e| e.to_string())
+            }
+            // and what else looks different on one such pair of pages
+            Some("compareLook") => {
+                let (v, other) = self.two(action)?;
+                let page = |k: &str| action[k].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("no page");
+                compare::looks(&other, page("was")?, &v, page("now")?, &Cancel::new()).map(|b| json!({ "boxes": b })).map_err(|e| e.to_string())
             }
             // which of the two its pages have already
             Some("runs") => {

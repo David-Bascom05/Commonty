@@ -463,3 +463,58 @@ fn the_first_page_is_begun_as_the_file_is_opened_and_given_once() {
     drop(v.begin(Some((900.0, 1.0))));
     assert!(v.picture(Which::Begun, &Cancel::new()).is_err());
 }
+
+// pages of 300 by 400 with this content each
+fn pages(content: &[&str]) -> Vec<u8> {
+    let n = content.len();
+    let mut objs = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{}] /Count {n} /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> >>", (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    for (i, c) in content.iter().enumerate() {
+        objs.push(format!("<< /Type /Page /Parent 2 0 R /Contents {} 0 R >>", 5 + 2 * i));
+        objs.push(format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len()));
+    }
+    let (mut out, mut rows) = (b"%PDF-1.4\n".to_vec(), String::new());
+    for (i, o) in objs.iter().enumerate() {
+        rows += &format!("{:010} 00000 n \n", out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let (at, size) = (out.len(), objs.len() + 1);
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n{rows}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    out
+}
+
+fn compared(was: &[&str], now: &[&str]) -> (Value, Vec<Value>) {
+    let s = Sessions::new();
+    let (a, b) = (s.open(pages(was), &Cancel::new()).unwrap(), s.open(pages(now), &Cancel::new()).unwrap());
+    let r = s.handle(&json!({ "do": "compare", "session": b, "with": a })).unwrap();
+    let looks = r["pages"].as_array().unwrap().iter().map(|p| s.handle(&json!({ "do": "compareLook", "session": b, "with": a, "was": p[0], "now": p[1] })).unwrap()["boxes"].clone()).collect();
+    (r, looks)
+}
+
+#[test]
+fn two_versions_are_told_apart_by_their_words_and_their_looks() {
+    let one = "BT /F1 12 Tf 40 340 Td (The rent is 850 euros a month) Tj ET";
+    let two = "BT /F1 12 Tf 40 340 Td (The house has three rooms and a garden) Tj ET";
+    let box_ = "100 100 40 30 re f";
+    // the same twice, however it is written
+    let (r, looks) = compared(&[one, two, box_], &["BT /F1 12 Tf 40 340 Td (The rent) Tj ( is 850 euros a month) Tj ET", two, box_]);
+    assert_eq!((&r["changes"], &r["pages"], &looks), (&json!([]), &json!([[0, 0], [1, 1], [2, 2]]), &vec![json!([]); 3]));
+    // a word is another, a page came in before, and a drawing moved on a page that stayed
+    let now = [two, &one.replace("850", "900"), &format!("{} 200 200 40 30 re f", two.replace("house", "flat")), box_];
+    let was = [one, &format!("{} 60 200 40 30 re f", two.replace("house", "flat")), box_];
+    let (r, looks) = compared(&was, &now);
+    let said: Vec<_> = r["changes"].as_array().unwrap().iter().map(|c| (c["was"]["text"].as_str().unwrap(), c["now"]["text"].as_str().unwrap(), c["now"]["page"].as_u64().unwrap())).collect();
+    assert_eq!(said, [("", "The house has three rooms and a garden", 0), ("850", "900", 1)]);
+    assert_eq!(r["pages"], json!([[0, 1], [1, 2], [2, 3]]));
+    // the word that changed is no other look; the drawing is, where it was and where it is
+    assert_eq!((&looks[0], &looks[2]), (&json!([]), &json!([])));
+    assert_eq!(looks[1], json!([[56.0, 168.0, 104.0, 200.0], [200.0, 168.0, 240.0, 200.0]]));
+    // a page without words that only one has, and nothing at all against something
+    let (r, _) = compared(&[one], &[one, box_]);
+    assert_eq!((&r["changes"], &r["alone"]), (&json!([]), &json!({ "was": [], "now": [1] })));
+    let (r, _) = compared(&[""], &[one]);
+    assert_eq!(r["changes"][0]["was"], json!({ "page": 0, "down": 0.0, "boxes": [], "text": "" }));
+}

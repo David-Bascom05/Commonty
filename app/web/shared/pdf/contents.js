@@ -66,7 +66,7 @@ export function pdfContents({ ask, count, at, onSaved, onLeft }) {
           "-",
           { label: next - i > 1 ? "Remove, with the lines under it" : "Remove", icon: "trash", danger: true, onpick: () => { lines.splice(i, next - i); moved(lines[Math.min(i, lines.length - 1)]); } }];
       }, { label: "Move or remove", align: "end" });
-      line.row = el("div", { className: "pdfv-line", role: "listitem", style: `--deep: ${Math.min(line.depth, 6)}` }, title, page, more);
+      line.row = el("div", { className: "pdfv-heading", role: "listitem", style: `--deep: ${Math.min(line.depth, 6)}` }, title, page, more);
       Object.assign(line, { titled: title, paged: page });
       return line.row;
     }

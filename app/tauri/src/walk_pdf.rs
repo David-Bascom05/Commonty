@@ -51,7 +51,15 @@ pub fn file(n: usize) -> Vec<u8> {
 
 // one page with one paragraph of three lines, and a line under it
 fn paragraph() -> Vec<u8> {
-    let text = "BT /F1 12 Tf 15 TL 40 340 Td (The rent is 850 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET BT /F1 12 Tf 40 200 Td (Signed) Tj ET";
+    said("BT /F1 12 Tf 15 TL 40 340 Td (The rent is 850 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET BT /F1 12 Tf 40 200 Td (Signed) Tj ET")
+}
+
+// the same before: another rent, not signed, and with a mark on the page that went
+fn earlier() -> Vec<u8> {
+    said("BT /F1 12 Tf 15 TL 40 340 Td (The rent is 800 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET 0.7 0.2 0.1 rg 200 60 60 40 re f")
+}
+
+fn said(text: &str) -> Vec<u8> {
     written(&["<< /Type /Catalog /Pages 2 0 R >>".into(),
         "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> >>".into(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
@@ -214,6 +222,9 @@ pub fn handle(action: &Value) -> Result<Value, String> {
     if action["do"] == "addable" {
         return Ok(json!(["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"]));
     }
+    if action["do"] == "past" {
+        return Ok(json!([{ "version": "1.2", "time": 1_764_770_700 }]));
+    }
     if action["do"] == "pictures" {
         return Ok(json!(["Holiday/beach.png", "Holiday/lake.JPG", "film.png"]));
     }
@@ -227,7 +238,9 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         if action["name"] == "torn.pdf" {
             return Err("“torn.pdf” cannot be added: this PDF is damaged.".into());
         }
-        let id = sessions().open(file(2), &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        // the paragraph as it was before a word and a line were changed
+        let bytes = if action["version"].is_null() { file(2) } else { earlier() };
+        let id = sessions().open(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "session": id, "pages": sessions().get(id).map(|v| v.info().sizes()) }));
     }
     if action["do"] == "extract" {
