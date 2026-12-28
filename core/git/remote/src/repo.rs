@@ -1151,6 +1151,9 @@ pub fn move_to_with(
         }
         return Ok(m);
     }
+    if public && awaited(c, repo) {
+        return Err(AWAITED.into());
+    }
     // what its owner wrote in issues and pull requests while public, read
     // before anything is ordered: where some of it is missing nothing changed
     let talk = if public { Vec::new() } else { crate::talk::for_move(area(c, repo, true).as_mut(), m.rid, lose_missing, Vec::new())? };
@@ -1158,6 +1161,10 @@ pub fn move_to_with(
     // ordered, no device that asks the users service publishes again
     let mut next = m.clone();
     next.public = public;
+    // with the id its issues go by, so no device has to give one after
+    if !public && next.rid.is_none() {
+        next.rid = Some(crate::talk::new_rid()?);
+    }
     next.seq += 1;
     next.time = now();
     let next = fresh.record(c, next)?;
@@ -1298,14 +1305,35 @@ fn finish_move(
     Ok(m)
 }
 
+// Whether this device's own storage has the private record `m`, and the one
+// its public copy was left with: a record written on top of that one before
+// it came stands for no files
+fn followed(c: &mut dyn Storage, m: &Meta) -> bool {
+    let (owner, signers, gone) = (c.owner(), c.signers(), deleted_at(c, &m.repo));
+    let left = Loaded::load_some(&mut Public::of(c, &m.repo), &owner, &m.repo, &signers, None, false).meta;
+    let left = left.map(|(_, l)| l).filter(|l| !l.public && l.seq > gone);
+    let base = format!("git/{}/meta/", commonty_git_core::name::repo_key(&m.repo));
+    let here: BTreeSet<String> = c.list().into_iter().filter_map(|l| l.path.strip_prefix(&base).map(str::to_string)).collect();
+    std::iter::once(m).chain(&left).all(|m| here.contains(&hex(&id_of(&m.encode()))))
+}
+
+/// Whether a repository is private by a record another device is still
+/// sending: nothing is written on top of it here before it came (later.rs)
+pub fn awaited(c: &mut dyn Storage, repo: &str) -> bool {
+    matches!(locate(c, repo).0, Some((_, m)) if !m.public && !followed(c, &m))
+}
+
+/// Said by a function here that would write on top of such a record; a
+/// person's change is kept instead (later.rs)
+pub(crate) const AWAITED: &str = "another device is still sending this repository";
+
 // Whether the private repository `m` is the record of is on the boxes: that
 // very record in this device's storage, and every file beside it on the
 // boxes. A device that has not heard of the record yet has not heard of the
 // files either: another device is still sending them
 fn arrived(c: &mut dyn Storage, m: &Meta) -> bool {
     let private = format!("git/{}/", commonty_git_core::name::repo_key(&m.repo));
-    let record = format!("{private}meta/{}", hex(&id_of(&m.encode())));
-    let there = |c: &dyn Storage| c.list().iter().any(|l| l.path == record) && c.on_boxes(&private);
+    let there = |c: &mut dyn Storage| followed(c, m) && c.on_boxes(&private);
     if there(c) {
         return true;
     }
@@ -1699,6 +1727,21 @@ fn transfer_lfs(
     Ok(())
 }
 
+pub(crate) const DESCRIBED: &str = "a description is at most 350 characters, at most 20 topics of a-z 0-9 -, and the default branch a branch name";
+pub(crate) const NAMES: &str = "a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit";
+
+pub(crate) fn described(m: &mut Meta, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>) {
+    if let Some(d) = description {
+        m.description = d;
+    }
+    if let Some(t) = topics {
+        m.topics = t;
+    }
+    if let Some(b) = default_branch {
+        m.default_branch = b;
+    }
+}
+
 // a newer repository record with what changed
 pub fn describe(
     c: &mut dyn Storage,
@@ -1715,20 +1758,14 @@ pub fn describe(
     let (_, mut m) = meta.ok_or("no such repository: push to it first")?;
     if public {
         fresh.may_publish(c, Some(&m))?;
+    } else if awaited(c, repo) {
+        return Err(AWAITED.into());
     }
-    if let Some(d) = description {
-        m.description = d;
-    }
-    if let Some(t) = topics {
-        m.topics = t;
-    }
-    if let Some(b) = default_branch {
-        m.default_branch = b;
-    }
+    described(&mut m, description, topics, default_branch);
     m.seq += 1;
     m.time = now();
     if !m.clone().sign(signer.as_ref()).valid(&owner, repo, &signers) {
-        return Err("a description is at most 350 characters, at most 20 topics of a-z 0-9 -, and the default branch a branch name".into());
+        return Err(DESCRIBED.into());
     }
     let m = fresh.record(c, m)?;
     let b = m.encode();
@@ -2043,7 +2080,10 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
 // `lose_missing`: without the comments no box gives back (talk::for_move)
 pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String> {
     if !repo_ok(to.as_bytes()) {
-        return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
+        return Err(NAMES.into());
+    }
+    if awaited(c, repo) {
+        return Err(AWAITED.into());
     }
     let owner = c.owner();
     let signers = c.signers();

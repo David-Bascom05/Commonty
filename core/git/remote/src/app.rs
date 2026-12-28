@@ -6,6 +6,7 @@
 
 use crate::device::Settings;
 use crate::gitcli::Git;
+use crate::later::{self, Later};
 use crate::repo::{self, Fresh, Loaded};
 pub use commonty_held::Held;
 use commonty_git_view::search::Card;
@@ -1378,7 +1379,7 @@ impl Local {
             .filter(|d| want.contains_key(d))
             .map(|d| d.trim_start_matches("refs/heads/").to_string())
             .unwrap_or(meta.default_branch.clone());
-        let card = Card {
+        let mut card = Card {
             owner: self.username.clone(),
             // as its owner typed it, whatever case it was asked in
             name: meta.repo.clone(),
@@ -1395,8 +1396,24 @@ impl Local {
             commits: 0,
             fork_of: meta.fork_of.as_ref().map(|f| format!("{}/{}", f.username, f.repo)),
             stars: 0,
+            coming: None,
         };
+        later::shown(&self.dir, &mut card);
         (card, conflicts)
+    }
+
+    pub(crate) fn renamed(&self, c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<(), String> {
+        let m = repo::rename_with(c, repo, to, fresh, lose_missing)?;
+        self.forget(repo);
+        crate::dispatch::Queue::at(&self.dir).runs().gone(repo);
+        Settings::remember(&self.dir, to, m.seq)
+    }
+
+    pub(crate) fn moved(&self, c: &mut dyn Storage, repo: &str, public: bool, fresh: &Fresh, lose_missing: bool) -> Result<crate::record::Meta, String> {
+        let m = repo::move_to_with(c, repo, public, fresh, lose_missing)?;
+        let m = with_id(c, m, fresh);
+        Settings::remember(&self.dir, repo, m.seq)?;
+        Ok(m)
     }
 
     pub(crate) fn shown_branch(&self, repo: &str) -> Option<String> {
@@ -1724,6 +1741,10 @@ impl Local {
             }
             Action::Describe { repo, description, topics, default_branch } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
+                let what = Later { description: description.clone(), topics: topics.clone(), default_branch: default_branch.clone(), ..Default::default() };
+                if later::keep(c, self, &repo, what)? {
+                    return to_json(self.mirror(c, &repo)?.0);
+                }
                 let m = repo::describe(c, &repo, description, topics, default_branch, &fresh)?;
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
@@ -1754,14 +1775,15 @@ impl Local {
             }
             Action::Rename { repo, to, lose_missing } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                let m = repo::rename_with(c, &repo, &to, &fresh, lose_missing)?;
-                self.forget(&repo);
-                crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
-                Settings::remember(&self.dir, &to, m.seq)?;
+                if later::keep(c, self, &repo, Later { name: Some(to.clone()), ..Default::default() })? {
+                    return to_json(self.mirror(c, &repo)?.0);
+                }
+                self.renamed(c, &repo, &to, &fresh, lose_missing)?;
                 to_json(self.mirror(c, &to)?.0)
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
+                later::gone(&self.dir, &repo);
                 // filed under its id, which no later repository of the name has.
                 // Not inside `delete`: a rename deletes the old name too
                 let rid = repo::locate(c, &repo).0.and_then(|(_, m)| m.rid);
@@ -2176,9 +2198,10 @@ impl Local {
             Action::ActionAdd { repo, uses } => to_json(crate::actions::add(c, self, &repo, &uses)?),
             Action::Visibility { repo, public, lose_missing } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                let m = repo::move_to_with(c, &repo, public, &fresh, lose_missing)?;
-                let m = with_id(c, m, &fresh);
-                Settings::remember(&self.dir, &repo, m.seq)?;
+                if later::keep(c, self, &repo, Later { public: Some(public), ..Default::default() })? {
+                    return to_json(self.mirror(c, &repo)?.0);
+                }
+                self.moved(c, &repo, public, &fresh, lose_missing)?;
                 to_json(self.mirror(c, &repo)?.0)
             }
         }
@@ -2326,6 +2349,7 @@ impl Local {
     /// deletes a box has not taken yet, a public copy a box lacks
     pub fn tidy(&self, c: &mut dyn Storage, repo: &str) -> Result<(), String> {
         repo::retry_purges(c, &|r| Settings::seen(&self.dir, r));
+        later::finish(c, self);
         match repo::locate(c, repo).0 {
             Some((_, m)) => self.catch_up(c, repo, m.public),
             None => Ok(()),
@@ -2362,6 +2386,7 @@ impl Local {
     // Once, from a view just synced with every box answering: every
     // repository's record ordered (repo::migrate)
     pub fn order_all(&self, c: &mut dyn Storage) -> Result<(), String> {
+        later::finish(c, self);
         let Some(order) = crate::order::get(&c.owner()) else { return Ok(()) };
         if Settings::read(&self.dir)?.migrated || !repo::reached_all(c) {
             return Ok(());

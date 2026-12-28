@@ -1829,21 +1829,26 @@ const askWithout = (e, yes, onyes) => {
   return true;
 };
 
+// What waits for the rest of a repository another device made private
+// (commonty_git's later.rs), or why it could not be made
+const comes = (what, repo) => el("p", { className: "note", text: repo.coming.said ? `Not yet ${what}: ${repo.coming.said}` : `Becomes ${what} once your other device has sent the rest.` });
+
 function general(p, host, repo, root) {
   const name = el("c-field", { label: "Repository name", bare: true, value: repo.name });
   const rename = el("c-button", { variant: "secondary", label: "Rename" });
   const named = setting("Name", el("span", { className: "with" }, name, rename));
   rename.onclick = () => {
     const n = name.value.trim();
-    if (n === repo.name || rename.disabled) return;
+    if ((n === repo.name && !repo.coming?.name) || rename.disabled) return;
     rename.disabled = true;
     named.save(async () => {
       const bad = nameProblem(n);
       if (bad) throw bad;
       const go = async (without) => {
-        await host.data.rename(p.repo, n, without);
-        host.toast(`Renamed to ${n}`);
-        host.go(to.settings(p.owner, n));
+        const now = await host.data.rename(p.repo, n, without);
+        const name = now?.name ?? n;
+        if (name === n) host.toast(`Renamed to ${n}`);
+        host.go(to.settings(p.owner, name));
       };
       try { await go(false); } catch (e) {
         askWithout(e, "Rename without them", () => go(true).catch((e2) => { host.fail(e2); throw e2; }));
@@ -1851,6 +1856,7 @@ function general(p, host, repo, root) {
       }
     }).finally(() => { rename.disabled = false; });
   };
+  if (repo.coming?.name) named.row.append(comes(repo.coming.name, repo));
   const about = el("c-field", { label: "Description", bare: true, value: repo.description ?? "", maxlength: 350 });
   const described = setting("Description", about);
   about.onchange = () => {
@@ -1891,7 +1897,7 @@ function access(p, host, repo) {
     flip.disabled = true;
     try {
       const r = await host.data.setPublic(p.repo, open, without);
-      host.toast(r.public ? "Now public" : "Now private. Copies already fetched stay where they are.");
+      if (r.public || !open) host.toast(r.public ? "Now public" : "Now private. Copies already fetched stay where they are.");
       host.go(to.settings(p.owner, p.repo, "access"));
     } catch (e) {
       flip.disabled = false;
@@ -1901,7 +1907,9 @@ function access(p, host, repo) {
   const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
     onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
       text: `The whole history of ${full} becomes public, with its releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private. Issues and pull requests written so far are not carried over: they are hidden while it is public.` })) });
-  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
+  const waits = repo.coming?.public;
+  const not = waits && el("c-button", { variant: "secondary", icon: "lock", label: "Keep it private", onclick: () => change(false) });
+  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), waits ? not : flip, waits ? comes("public", repo) : ""))];
 }
 
 function danger(p, host, repo) {

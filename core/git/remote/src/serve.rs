@@ -7,6 +7,7 @@
 
 use crate::app::Local;
 use crate::gitcli::Git;
+use crate::later::{self, Later};
 use crate::repo::{self, Fresh, Loaded, Update};
 use crate::device::Settings;
 use commonty_agent::proto::{Request, Risk};
@@ -71,6 +72,16 @@ fn card(local: &Local, m: &crate::record::Meta) -> Value {
     })
 }
 
+// what a change that waits is answered with (later.rs)
+fn waiting(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Reply, String> {
+    let (_, mut m) = repo::locate(c, repo).0.ok_or("no such repository")?;
+    let l = later::of(&local.dir, repo)?.unwrap_or_default();
+    repo::described(&mut m, l.description, l.topics, l.default_branch);
+    let mut v = card(local, &m);
+    v["coming"] = json!({ "public": l.public == Some(true), "name": l.name });
+    Ok(Reply::Json(v))
+}
+
 /// One git request from a program
 pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
     // waits with nothing held: no storage, no copy
@@ -94,6 +105,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
     // (locked: tried on a later request)
     let _ = run(with, |c| {
         crate::repo::retry_purges(c, &|r| Settings::seen(&local.dir, r));
+        later::finish(c, local);
         Ok(())
     });
     match req {
@@ -154,6 +166,10 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
         Request::GitDescribe { repo, description, topics, default_branch } => run(with, |c| {
             let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo)?);
             commonty_agent::server::require_authorized()?;
+            let what = Later { description: description.clone(), topics: topics.clone(), default_branch: default_branch.clone(), ..Default::default() };
+            if later::keep(c, local, &repo, what)? {
+                return waiting(c, local, &repo);
+            }
             let m = repo::describe(c, &repo, description.clone(), topics.clone(), default_branch.clone(), &fresh)?;
             Settings::remember(&local.dir, &repo, m.seq)?;
             Ok(Reply::Json(card(local, &m)))
@@ -388,6 +404,9 @@ fn visibility(with: With, local: &Local, repo: &str, public: bool, lose: bool) -
     run(with, |c| {
         let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
         commonty_agent::server::require_authorized()?;
+        if later::keep(c, local, repo, Later { public: Some(public), ..Default::default() })? {
+            return waiting(c, local, repo);
+        }
         let m = repo::move_to_with(c, repo, public, &fresh, lose)?;
         Settings::remember(&local.dir, repo, m.seq)?;
         Ok(Reply::Json(card(local, &m)))
