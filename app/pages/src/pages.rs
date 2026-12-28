@@ -1257,7 +1257,7 @@ mod table;
 pub use files::{file_name, file_parts, file_path};
 #[path = "pages_sync.rs"]
 mod sync_;
-pub use sync_::{parse_object, Chain, Objects};
+pub use sync_::{parse_object, Chain, Covered, Objects};
 pub(crate) use sync_::{JOURNAL, STATE};
 use sync_::Syncing;
 

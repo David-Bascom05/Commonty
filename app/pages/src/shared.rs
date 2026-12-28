@@ -7,10 +7,11 @@
 //! An edit is on this device's disk before the window hears back, then an
 //! object of its own among those that wait (`out/`), then in shared content.
 //! No two devices write one name, so people who write at once keep every word
-use crate::pages::{parse_object, Chain, Objects, Pages, PRIVATE, ROOT};
+use crate::pages::{parse_object, Chain, Covered, Objects, Pages, PRIVATE, ROOT};
 use crate::pages_boxes::{keep_file, own_devices, restored_in, Disk};
 use crate::{close, now_ms, writes, Open};
 use commonty_accounts::users::hex32;
+use commonty_accounts_keys::content::Content;
 use commonty_accounts_core::access::{allows, Rung, Service, Where};
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::org::Org;
@@ -31,6 +32,9 @@ const TOGETHER: Duration = Duration::from_secs(10);
 // without a signal a space is looked at again after this long
 const LOOK_AGAIN: Duration = Duration::from_secs(300);
 const TRIES: usize = 4;
+// words that could not go out for this long are said in their page (at once where shared content
+// has no room for them: nothing passes by itself)
+const SAID_AFTER: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 60 });
 
 type Read = BTreeMap<String, Result<Vec<u8>, String>>;
 
@@ -47,6 +51,59 @@ struct Place {
     planned: bool,
     // the person is no longer in the space: kept here, shown nowhere
     left: bool,
+    stuck: Option<Stuck>,
+}
+
+// what was typed did not go out: since when, whether for want of room, and whether the window was told
+struct Stuck { since: Instant, at_ms: u64, full: bool, told: bool }
+impl Stuck {
+    fn shows(&self) -> bool { self.full || self.since.elapsed() >= SAID_AFTER }
+}
+
+// a shared content as a turn sees it (`Content`; a map in the tests)
+pub(crate) trait Shelf {
+    fn names(&self) -> BTreeSet<String>;
+    fn read(&self, name: &str) -> Result<Vec<u8>, String>;
+    // whether whoever wrote it might
+    fn written_by_one_who_may(&self, name: &str) -> bool;
+    fn write(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
+    fn delete(&mut self, name: &str) -> Result<(), String>;
+    fn settle(&mut self) -> Result<(), String>;
+}
+impl Shelf for Content<'_> {
+    fn names(&self) -> BTreeSet<String> { self.entries().into_iter().map(|e| e.name).collect() }
+    fn read(&self, name: &str) -> Result<Vec<u8>, String> { self.get(name) }
+    fn written_by_one_who_may(&self, name: &str) -> bool { matches!(self.author(name), Ok(Some(_))) }
+    fn write(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.put(name, bytes, now_ms() / 1000) }
+    fn delete(&mut self, name: &str) -> Result<(), String> { self.remove(name) }
+    fn settle(&mut self) -> Result<(), String> { self.commit().map(|_| ()) }
+}
+
+/// The writing of one turn, all of it or nothing: `out`, what waits here, goes in, and this
+/// device's own objects that `covered` names go out of it. Those only once their snapshot, which
+/// an earlier turn wrote, was read back from the boxes and has every word of theirs
+pub(crate) fn write_turn(c: &mut dyn Shelf, me: &[u8; 32], out: &BTreeSet<String>, mine: &dyn Fn(&str) -> Result<Vec<u8>, String>, covered: &[Covered]) -> Result<(), String> {
+    let there = c.names();
+    let mut any = false;
+    for path in out {
+        let mine = mine(path)?;
+        // there already: a turn that went through and was not heard of. A name of this
+        // device's with something else under it is written over
+        if there.contains(path) && c.read(path).is_ok_and(|b| b == mine) { continue; }
+        c.write(path, &mine)?;
+        any = true;
+    }
+    for x in covered {
+        if !x.proof.iter().all(|p| there.contains(p) && !out.contains(p) && c.written_by_one_who_may(p)) { continue; }
+        let Ok(read) = x.proof.iter().map(|p| c.read(p)).collect::<Result<Vec<_>, _>>() else { continue };
+        if !x.proves(me, &read) { eprintln!("pages: a snapshot in a shared page is not what was written: nothing goes"); continue; }
+        for name in x.gone.iter().filter(|n| there.contains(*n) && !out.contains(*n)) {
+            c.delete(name)?;
+            any = true;
+        }
+    }
+    if any { c.settle()?; }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -125,6 +182,7 @@ impl Objects for Space<'_> {
     fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         keep_file(&out_dir(self.dir), &self.key.seal_public(), &out_name(path), bytes, None)
     }
+    fn crowd(&self) -> Option<usize> { Some(self.names.len()) }
     fn sign(&self, message: &[u8]) -> [u8; 64] { self.key.sign(message) }
     fn device(&self) -> [u8; 32] { self.key.public() }
     // the devices of what was read: each object's author was checked against the
@@ -163,7 +221,7 @@ fn open_place(d: &Device, ns: Namespace, may: bool, key: &dyn DeviceKey) -> Resu
     let mut pages = if new { Pages::new(device) } else { restored_in(&dir, key)? };
     pages.owned_by(own_of(d)?);
     keep_place(&dir, &seal, &ns, may)?;
-    Ok(Place { ns, open: Open { pages, dir, seal, device }, may, names: None, looked: None, planned: false, left: false })
+    Ok(Place { ns, open: Open { pages, dir, seal, device }, may, names: None, looked: None, planned: false, left: false, stuck: None })
 }
 
 fn keep_place(dir: &Path, seal: &Key, ns: &Namespace, may: bool) -> Result<(), String> {
@@ -288,9 +346,12 @@ pub(crate) fn add(s: &Sitting, a: &Value, out: &mut Value) {
         let Ok(mut r) = place.open.pages.handle(a) else { continue };
         let list = if what == "open" { "tree" } else { "hits" };
         let mut more = r[list].take();
+        // the pages with words that are only on this device
+        let here = if place.stuck.as_ref().is_some_and(Stuck::shows) { place.open.pages.with_unsent(&waiting(&place.open.dir).unwrap_or_default()) } else { BTreeSet::new() };
         for n in more.as_array_mut().into_iter().flatten() {
             n["section"] = json!(place.ns.record);
             if !place.may { n["reads"] = json!(true); }
+            if let Some(k) = place.stuck.as_ref().filter(|k| k.shows() && n["id"].as_str().is_some_and(|id| here.contains(id))) { n["here"] = json!({ "since": k.at_ms, "full": k.full }); }
         }
         if let (Some(to), Value::Array(more)) = (out[list].as_array_mut(), more) { to.extend(more); }
         if what == "open" {
@@ -301,10 +362,35 @@ pub(crate) fn add(s: &Sitting, a: &Value, out: &mut Value) {
     });
 }
 
+// `turns`, and what became of the words that wait here: the window says in their page that they
+// are only on this device while they cannot go out
+fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
+    let done = turns(d, s, at);
+    let news = s.memory(|p: &mut Places| {
+        let Some(x) = p.all.get_mut(at) else { return false };
+        match &done {
+            Ok(_) => x.stuck.take().is_some_and(|k| k.told),
+            Err(e) => {
+                if !(x.open.pages.unsent() || waiting(&x.open.dir).is_ok_and(|w| !w.is_empty())) { return false; }
+                let k = x.stuck.get_or_insert_with(|| Stuck { since: Instant::now(), at_ms: now_ms(), full: false, told: false });
+                let was = k.full;
+                k.full = e.contains("shared manifest is full") || e.contains("too many files");
+                let new = k.shows() && (!k.told || was != k.full);
+                k.told |= new;
+                new
+            }
+        }
+    });
+    if news == Some(true) { tell(d); }
+    done
+}
+
 // One space's pages: what waits here goes out, and what others wrote comes in.
 // Whether anything came in. Shared content takes all of a turn or none of it;
 // somebody else's turn in between: read again and once more
-fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
+fn turns(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
+    #[cfg(all(test, unix))]
+    if OUT_OF_REACH.with(|x| x.borrow().as_ref() == Some(&d.dir)) { return Err("nothing answers".into()); }
     let (key, own) = (key_of(d)?, own_of(d)?);
     let (ns, dir, was) = s.memory(|p: &mut Places| p.all.get(at).map(|x| (x.ns.clone(), x.open.dir.clone(), x.may))).flatten().ok_or("locked")?;
     let may = may_write(d, &ns, key.as_ref())?;
@@ -316,25 +402,17 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
     loop {
         // what was read before says which numbers are taken: nothing goes out until then
         let unsent = s.memory(|p: &mut Places| {
-            let Some(x) = p.all.get_mut(at) else { return Ok(()) };
-            let (Some(names), true) = (&x.names, may && !x.open.pages.behind()) else { return Ok(()) };
-            let names = names.iter().cloned().chain(waiting(&dir)?).collect();
-            x.open.pages.push(&mut Space { dir: &dir, key: key.as_ref(), names: &names, got: None }).map(|_| ())
+            let Some(x) = p.all.get_mut(at) else { return Ok(vec![]) };
+            let (Some(there), true) = (&x.names, may && !x.open.pages.behind()) else { return Ok(vec![]) };
+            let covered = x.open.pages.covered(there);
+            let names = there.iter().cloned().chain(waiting(&dir)?).collect();
+            x.open.pages.push(&mut Space { dir: &dir, key: key.as_ref(), names: &names, got: None }).map(|_| covered)
         }).ok_or("locked")?;
-        unsent?;
+        let covered: Vec<Covered> = unsent?;
         let out = if may { waiting(&dir)? } else { BTreeSet::new() };
-        let done = d.with_shared(ns.clone(), !out.is_empty(), |c| {
-            let there: BTreeSet<String> = c.entries().into_iter().map(|e| e.name).collect();
-            let mut any = false;
-            for path in &out {
-                let mine = read_out(&dir, key.as_ref(), path)?;
-                // there already: a turn that went through and was not heard of. A name of this
-                // device's with something else under it is written over
-                if there.contains(path) && c.get(path).is_ok_and(|b| b == mine) { continue; }
-                c.put(path, &mine, now_ms() / 1000)?;
-                any = true;
-            }
-            if any { c.commit()?; }
+        let writes = !out.is_empty() || !covered.is_empty();
+        let done = d.with_shared(ns.clone(), writes, |c| {
+            if writes { write_turn(c, &key.public(), &out, &|p| read_out(&dir, key.as_ref(), p), &covered)?; }
             let names: BTreeSet<String> = c.entries().into_iter().map(|e| e.name).filter(|n| n.starts_with(ROOT)).collect();
             let want = s.memory(|p: &mut Places| p.all.get(at).map(|x| x.open.pages.unread(&Space { dir: &dir, key: key.as_ref(), names: &names, got: None }))).flatten().ok_or("locked")?;
             let mut got = Read::new();
@@ -350,7 +428,7 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
             Ok(x) => x,
             Err(e) => {
                 tries += 1;
-                if out.is_empty() || tries >= TRIES { return Err(e); }
+                if !writes || tries >= TRIES { return Err(e); }
                 std::thread::sleep(Duration::from_millis(200 * tries as u64));
                 continue;
             }
@@ -360,6 +438,7 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
         let more = s.memory(|p: &mut Places| {
             let Some(x) = p.all.get_mut(at) else { return Ok(false) };
             let first = x.names.is_none();
+            x.open.pages.let_go(&names);
             x.open.pages.owned_by(own.clone());
             let taken = x.open.pages.pull(&Space { dir: &dir, key: key.as_ref(), names: &names, got: Some(got) })?;
             came |= taken > 0;
@@ -455,6 +534,15 @@ pub(crate) fn all(d: &Device) -> Result<(), String> {
     Ok(())
 }
 
+/// One of them, now
+#[cfg(all(test, unix))]
+pub(crate) fn one(d: &Device, at: &str) -> Result<bool, String> { sync_one(d, &d.this_sitting().ok_or("locked")?, at) }
+/// Whether anything answers this device, on this thread
+#[cfg(all(test, unix))]
+pub(crate) fn reach(d: &Device, on: bool) { OUT_OF_REACH.with(|x| *x.borrow_mut() = (!on).then(|| d.dir.clone())); }
+#[cfg(all(test, unix))]
+thread_local!(static OUT_OF_REACH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
+
 /// The name of one object that waits to go out, made now as a send makes it
 #[cfg(all(test, unix))]
 pub(crate) fn next_out(d: &Device, at: &str) -> String {
@@ -465,4 +553,183 @@ pub(crate) fn next_out(d: &Device, at: &str) -> String {
         x.open.pages.push(&mut Space { dir: &dir, key: key.as_ref(), names: &names, got: None }).unwrap();
         waiting(&dir).unwrap().into_iter().next().unwrap()
     }).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_storage::keys::{FileDeviceKey, KeySigner};
+
+    fn hex_of(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+    // a shared content, with a list that ends, as the real one does
+    #[derive(Clone, Default)]
+    struct Boxes { files: BTreeMap<String, Vec<u8>>, bad: BTreeSet<String>, most: usize }
+    struct Turn<'a> { at: &'a mut Boxes, now: Boxes }
+    impl Shelf for Turn<'_> {
+        fn names(&self) -> BTreeSet<String> { self.now.files.keys().cloned().collect() }
+        fn read(&self, n: &str) -> Result<Vec<u8>, String> { if self.now.bad.contains(n) { return Err("no box has it now".into()); } self.now.files.get(n).cloned().ok_or("none".into()) }
+        fn written_by_one_who_may(&self, _: &str) -> bool { true }
+        fn write(&mut self, n: &str, b: &[u8]) -> Result<(), String> { self.now.files.insert(n.into(), b.to_vec()); Ok(()) }
+        fn delete(&mut self, n: &str) -> Result<(), String> { self.now.files.remove(n).map(|_| ()).ok_or("none".into()) }
+        fn settle(&mut self) -> Result<(), String> { if self.now.files.len() > self.at.most { return Err("this shared manifest is full".into()); } *self.at = self.now.clone(); Ok(()) }
+    }
+
+    struct Dev { pages: Pages, key: FileDeviceKey, dir: tempfile::TempDir, names: Option<BTreeSet<String>>, gone: usize }
+    impl Dev {
+        fn new(n: u8) -> Dev {
+            let key = FileDeviceKey::from_secret([n; 32]);
+            Dev { pages: Pages::new(key.public()), key, dir: tempfile::tempdir().unwrap(), names: None, gone: 0 }
+        }
+        // what `turns` does, over the map
+        fn turn(&mut self, at: &mut Boxes) -> Result<(), String> {
+            let dir = self.dir.path().to_path_buf();
+            loop {
+                let covered = match &self.names {
+                    Some(there) => {
+                        let covered = self.pages.covered(there);
+                        let names = there.iter().cloned().chain(waiting(&dir)?).collect();
+                        self.pages.push(&mut Space { dir: &dir, key: &self.key, names: &names, got: None })?;
+                        covered
+                    }
+                    None => vec![],
+                };
+                let out = waiting(&dir)?;
+                let had = at.files.len() + out.len();
+                write_turn(&mut Turn { now: at.clone(), at }, &self.key.public(), &out, &|p| read_out(&dir, &self.key, p), &covered)?;
+                self.gone += had.saturating_sub(at.files.len());
+                for p in &out { std::fs::remove_file(out_dir(&dir).join(out_name(p))).unwrap(); }
+                let names: BTreeSet<String> = at.files.keys().cloned().collect();
+                let got = self.pages.unread(&Space { dir: &dir, key: &self.key, names: &names, got: None }).into_iter().map(|p| { let b = at.files.get(&p).cloned().ok_or("none".into()); (p, b) }).collect();
+                self.pages.let_go(&names);
+                self.pages.pull(&Space { dir: &dir, key: &self.key, names: &names, got: Some(got) })?;
+                self.pages.caught_up(&Space { dir: &dir, key: &self.key, names: &names, got: None });
+                if self.names.replace(names).is_some() || !self.pages.unsent() { return Ok(()); }
+            }
+        }
+        fn act(&mut self, a: Value) -> Value { self.pages.handle(&a).unwrap() }
+        fn says(&mut self, page: &str, id: &str, text: &str) { self.act(json!({ "do": "edit", "page": page, "edits": [{ "do": "add_block", "after": null, "new": id, "type": "text" }, { "do": "set_text", "block": id, "text": text }] })); }
+        fn words(&mut self, page: &str) -> BTreeSet<String> { self.act(json!({ "do": "read", "page": page }))["blocks"].as_array().unwrap().iter().filter_map(|b| b["text"].as_str().filter(|t| !t.is_empty()).map(String::from)).collect() }
+    }
+
+    // Three devices write several thousand times in one section, each word its own object, while a
+    // fourth is away since the first of them and a fifth has never been there. The list stays small,
+    // and both have every word
+    #[test]
+    fn a_busy_section_stays_small_and_one_who_was_away_has_every_word() {
+        let mut at = Boxes { most: 3_700, ..Default::default() };
+        let mut devs: Vec<Dev> = (1..=4).map(Dev::new).collect();
+        devs[0].names = Some(BTreeSet::new());
+        let pages: Vec<String> = (0..3).map(|i| { let p = devs[0].act(json!({ "do": "add_page", "section": PRIVATE }))["id"].as_str().unwrap().to_string(); devs[0].says(&p, &format!("first{i}"), &format!("before {i}")); p }).collect();
+        for d in &mut devs { d.turn(&mut at).unwrap(); }
+        assert!(devs[3].words(&pages[0]).contains("before 0"));
+        let mut all: Vec<BTreeSet<String>> = (0..3).map(|i| BTreeSet::from([format!("before {i}")])).collect();
+        let (mut most, mut written) = (0, 0);
+        for n in 0..3_600usize {
+            let (who, page) = (n % 3, n / 7 % 3);
+            let text = format!("word {n}");
+            // (a line is written over now and then, so that the page stays one a person has)
+            if n % 40 < 3 { devs[who].says(&pages[page], &format!("l{n}"), &text); all[page].insert(text); }
+            else { devs[who].act(json!({ "do": "edit", "page": pages[page], "edits": [{ "do": "set_title", "title": text }] })); }
+            devs[who].turn(&mut at).unwrap();
+            written += 1;
+            most = most.max(at.files.len());
+        }
+        assert!(written == 3_600 && most < 400, "{most} objects in the list at once");
+        for d in &mut devs { d.turn(&mut at).unwrap(); }
+        for d in &mut devs[..3] { d.turn(&mut at).unwrap(); }
+        assert!(devs[..3].iter().all(|d| d.gone > 500), "each took its own out");
+        let mut fresh = Dev::new(9);
+        fresh.turn(&mut at).unwrap();
+        devs.push(fresh);
+        for (i, d) in devs.iter_mut().enumerate() {
+            for (page, words) in pages.iter().zip(&all) { let has = d.words(page); assert!(words.is_subset(&has), "{i}: {:?}", words.difference(&has).take(5).collect::<Vec<_>>()); }
+            assert!(d.pages.problems().is_empty(), "{i}: {:?}", d.pages.problems());
+        }
+        // what the one who was away writes now is there for all
+        devs[3].says(&pages[1], "late", "back again");
+        devs[3].turn(&mut at).unwrap();
+        for d in &mut devs { d.turn(&mut at).unwrap(); assert!(d.words(&pages[1]).contains("back again")); }
+    }
+
+    fn busy(at: &mut Boxes) -> (Dev, String) {
+        let mut a = Dev::new(1);
+        a.names = Some(BTreeSet::new());
+        let page = a.act(json!({ "do": "add_page", "section": PRIVATE }))["id"].as_str().unwrap().to_string();
+        let mut i = 0;
+        while !at.files.keys().any(|p| p.contains("/s/")) { a.says(&page, &format!("b{i}"), &format!("word {i}")); a.turn(at).unwrap(); i += 1; }
+        (a, page)
+    }
+
+    // A page too large for one object: what this device wrote is in several, each going on from the
+    // one before, and only what they have goes
+    #[test]
+    fn a_page_too_large_for_one_object_keeps_every_word_too() {
+        let mut at = Boxes { most: 3_700, ..Default::default() };
+        // a list that is a third full: made whole after three
+        for i in 0..1_001 { at.files.insert(format!("other/{i}"), vec![]); }
+        let mut a = Dev::new(1);
+        a.names = Some(at.files.keys().cloned().collect());
+        let page = a.act(json!({ "do": "add_page", "section": PRIVATE }))["id"].as_str().unwrap().to_string();
+        // (words that do not press together)
+        let mut x = 7u64;
+        let mut long = |n: usize| (0..n).map(|_| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); char::from(b'a' + ((x >> 33) % 26) as u8) }).collect::<String>();
+        let mut all = vec![];
+        for turn in 0..16 {
+            for part in 0..8 { let t = long(90_000); a.says(&page, &format!("t{turn}x{part}"), &t); all.push(t); }
+            a.turn(&mut at).unwrap();
+        }
+        a.turn(&mut at).unwrap();
+        let of = |what: &str| at.files.keys().filter(|p| p.contains(&format!("{page}/{what}/"))).count();
+        assert!(of("s") >= 3, "several snapshots: {}", of("s"));
+        assert!(of("u") < 12 && a.gone > 4, "{} updates, {} gone", of("u"), a.gone);
+        let mut other = Dev::new(2);
+        other.turn(&mut at).unwrap();
+        let has = other.words(&page);
+        assert!(all.iter().all(|w| has.contains(w)), "{} of {}", has.len(), all.len());
+        assert!(other.pages.problems().is_empty(), "{:?}", other.pages.problems());
+    }
+
+    // Nothing goes on the word of this device alone: a snapshot that is not listed, that cannot be
+    // read back, or that is not what was written keeps everything where it is
+    #[test]
+    fn nothing_goes_before_its_snapshot_was_read_back() {
+        let mut at = Boxes { most: 3_700, ..Default::default() };
+        let (mut a, page) = busy(&mut at);
+        let snap = at.files.keys().find(|p| p.contains("/s/")).unwrap().clone();
+        let updates = |at: &Boxes| at.files.keys().filter(|p| p.contains(&format!("{page}/u/"))).count();
+        let n = updates(&at);
+        assert!(n > 20 && a.gone == 0, "none in the turn that wrote it");
+        let whole = at.files[&snap].clone();
+        at.bad.insert(snap.clone());
+        a.turn(&mut at).unwrap();
+        assert_eq!(updates(&at), n);
+        at.bad.clear();
+        for other in [vec![], whole[..whole.len() - 1].to_vec(), { let mut b = whole.clone(); *b.last_mut().unwrap() ^= 1; b }] {
+            at.files.insert(snap.clone(), other);
+            a.turn(&mut at).unwrap();
+            assert_eq!(updates(&at), n);
+        }
+        at.files.remove(&snap);
+        a.turn(&mut at).unwrap();
+        assert_eq!(updates(&at), n);
+        // another device's objects never go
+        at.files.insert(snap, whole);
+        let theirs = at.files.keys().find(|p| p.contains(&format!("{page}/u/"))).unwrap().replace(&hex_of(&a.key.public()), &hex_of(&[7; 32]));
+        at.files.insert(theirs.clone(), vec![1]);
+        // (seen in the list by one turn, taken out by the next)
+        a.turn(&mut at).unwrap();
+        a.turn(&mut at).unwrap();
+        assert_eq!(updates(&at), 2, "the last of its own, and the other's");
+        assert!(at.files.contains_key(&theirs));
+        // what this device kept is lost: it counts on, and its words are there for all
+        let mut again = Dev::new(1);
+        at.files.remove(&theirs);
+        again.pages.read_own_first(None);
+        again.turn(&mut at).unwrap();
+        again.says(&page, "more", "after the loss");
+        again.turn(&mut at).unwrap();
+        let mut other = Dev::new(2);
+        other.turn(&mut at).unwrap();
+        assert!(["word 0", "word 20", "after the loss"].iter().all(|w| other.words(&page).contains(*w)), "{:?}", other.words(&page));
+    }
 }

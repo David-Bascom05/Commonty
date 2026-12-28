@@ -1972,6 +1972,7 @@ dependencies = [
  "base64 0.22.1",
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-app-core",
  "commonty-app-device",
