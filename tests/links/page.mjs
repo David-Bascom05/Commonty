@@ -471,6 +471,35 @@ async function once() {
   await p.close(); await other.close();
 }
 
+// ---- a film
+
+async function movies() {
+  const vtt = Buffer.from("WEBVTT\n\n00:00.000 --> 00:39.000\n<b>Hello</b> <script>x</script>\n"), still = { tile: items[0][1] };
+  const film1 = (sound, more = {}) => link({ title: "Quiet Test (2024)", kind: "movies", items: [["Quiet Test (2024).webm", film, { length: 40_000, sound }, still], ["Quiet Test (2024).de.vtt", vtt, { language: "de" }]], ...more });
+  const [heard, unheard, odd] = [await film1("vorbis"), await film1("ac-3"), await link({ title: "Odd", kind: "movies", items: [["Odd.mkv", Buffer.from("no film"), { sound: "\"><script>" }]] })];
+  for (const l of [heard, unheard, odd]) links.set(l.id, l);
+  const p = await open(heard.hash, { width: 390, height: 780 });
+  await p.until("document.querySelector('.lk-stage video')?.readyState >= 1 && document.querySelector('.lk-stage track') && document.querySelector('video').poster", "the film, at once, with its subtitles and picture");
+  check("it is called by its title", (await p.run("document.querySelector('.lk-bar .name').textContent")) === "Quiet Test (2024).webm" && !(await words(p)).includes("without sound"));
+  await p.run("document.querySelector('video').textTracks[0].mode = 'showing'");
+  await p.until("document.querySelector('video').textTracks[0].cues?.length === 1", "what is said in it");
+  check("its subtitles by their language", (await p.run("document.querySelector('track').label")) === "German" && (await p.run("document.querySelector('track').srclang")) === "de");
+  check("as wide as the phone", await p.run("document.documentElement.scrollWidth <= innerWidth"));
+  await shot(p, "movie");
+  await press(p, "document.querySelector('[aria-label=Back]')");
+  await p.until("document.querySelectorAll('.lk-open').length === 2", "the film and its subtitles, to save");
+  await p.close();
+  const q = await open(unheard.hash, { width: 390, height: 780 });
+  await q.until("document.querySelector('.lk-silent')", "that this browser has no such sound");
+  check("the player stays beside what is said", await q.run("(() => { const v = document.querySelector('.lk-stage video').getBoundingClientRect(), s = document.querySelector('.lk-silent').getBoundingClientRect(); return v.height > 200 && s.top >= v.bottom - 1 && s.bottom <= innerHeight; })()"));
+  await shot(q, "movie-silent");
+  await q.close();
+  const o = await open(odd.hash);
+  await o.until("document.querySelector('.lk-none')", "that it cannot be played");
+  check("and still saved", await o.run("[...document.querySelectorAll('c-button')].some((b) => b.textContent.trim() === 'Download')"));
+  await o.close();
+}
+
 // ---- photos
 
 async function photos() {
@@ -497,7 +526,7 @@ async function photos() {
   await p.close();
 }
 
-for (const f of [vectors, adds, photos, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
+for (const f of [vectors, adds, photos, movies, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 
