@@ -257,6 +257,7 @@ fn a_device() {
         let recovery = d.test_sign_up(pin()).unwrap().recovery.unwrap();
         std::fs::write(at.join("recovery-key"), recovery).unwrap();
         goes_on(&d);
+        known(&d, &fleet);
         fill(&d, &fleet, &at);
         sent(&d);
         // as after a restart: from what is stored, not from what was typed
@@ -305,6 +306,20 @@ fn until(what: &str, f: impl Fn() -> bool) {
         assert!(Instant::now() < end, "{what}");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+// until every box takes a member who just signed up: a box looks for a name it
+// does not know in the users log again only 5 seconds after it last did
+// (EARLY_FLOOR). The app waits for it by itself; what this test does in a
+// box's place does not
+fn known(d: &Arc<Device>, fleet: &Fleet) {
+    until("not every box has heard of the new member", || {
+        d.after_unlock();
+        d.with_client(|c| {
+            let space = format!("o/{}/", hex::encode(c.owner()));
+            Ok(fleet.boxes.iter().all(|b| c.store(b.0).is_some_and(|s| s.list_page(&space, "", 1).is_ok())))
+        }) == Ok(true)
+    });
 }
 
 // until the boxes have everything: only then is a loss one this promises for
@@ -524,8 +539,13 @@ fn take_in(d: &Device) {
     let (owner, key, store) = d.with_client(|c| Ok((c.owner(), c.device_key(), c.store(c.cat.boxes[0].place).cloned().unwrap()))).unwrap();
     let hold = commonty_mail_box::HttpHold::new(d.cfg.mail_url.as_deref().unwrap(), Box::new(Signs(key)));
     let (account, owner) = (hex::encode(d.account_key().unwrap()), hex::encode(owner));
-    let took = commonty_mail_box::round(&hold, &account, &owner, &Space(store, format!("o/{owner}/")), None).unwrap();
-    assert_eq!(took.stored, 3, "{took:?}");
+    // round after round, as a box does
+    let (space, stored) = (Space(store, format!("o/{owner}/")), std::cell::Cell::new(0));
+    until("not all three mails came to the box", || {
+        stored.set(stored.get() + commonty_mail_box::round(&hold, &account, &owner, &space, None).unwrap().stored);
+        stored.get() >= 3
+    });
+    assert_eq!(stored.get(), 3);
     mail(d, json!({ "do": "takeIn" }));
 }
 

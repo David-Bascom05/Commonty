@@ -25,6 +25,9 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
         d.unlock(Some(PIN)).unwrap();
     }
     goes_on(&d);
+    if then == "joins" {
+        known(&d, fleet);
+    }
     if then == "off" {
         // the space Files was last in: with no network the list of spaces is not shown
         let space = std::fs::read_to_string(at.join("space")).unwrap();
