@@ -1,14 +1,15 @@
 // The Bitwarden apps' server and certificate are set up only on a yes, from the first screen and from
-// the settings; and never a second time.
+// the settings; and never a second time. And what an unlock says that made this device's keys anew.
 //   node states/passwords-setup.mjs <app/web> <chromium>
 // The app's own page with made-up answers; nothing is asked of any network.
 import assert from "node:assert/strict";
 import { browser, page, serve } from "../corner.mjs";
 
-const APP = (already) => `(() => {
-  window.__did = 0; let up = ${already};
+const APP = (already, closed = false) => `(() => {
+  window.__did = 0; let up = ${already}, open = ${!closed};
   const answers = {
-    status: () => ({ on: true, open: true, supported: true, setUp: up, running: up, signedIn: [], waiting: [], address: up ? "https://127.0.0.1:1/made-up" : null, stores: [], minutes: 10, icons: true }),
+    unlock: () => { open = true; return { ...answers.status(), renewed: { unfinished: 2 } }; },
+    status: () => ({ on: true, open, supported: true, setUp: up, running: up, signedIn: [], waiting: [], address: up ? "https://127.0.0.1:1/made-up" : null, stores: [], minutes: 10, icons: true }),
     items: () => ({ items: [], folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
     setUp: () => { window.__did++; up = true; return answers.status(); },
   };
@@ -25,8 +26,8 @@ const first = `[...document.querySelectorAll(".pw-act c-button")].find((x) => x.
 const row = `[...document.querySelectorAll(".pw-set c-row")].find((x) => x.textContent.includes("Bitwarden apps"))?.querySelector(".act")`;
 const answer = (words) => `[...document.querySelectorAll(".c-popup button")].find((x) => x.textContent.trim() === "${words}")`;
 let failed = 0;
-const test = async (name, already, run) => {
-  const p = await page(b, { width: 1280, height: 800, script: APP(already) });
+const test = async (name, already, run, closed) => {
+  const p = await page(b, { width: 1280, height: 800, script: APP(already, closed) });
   const press = async (what, words) => { await p.until(what, words); await p.run(`(() => { const x = ${what}; (x.querySelector("button") ?? x).click(); })()`); };
   try {
     await p.open(site.url);
@@ -58,7 +59,13 @@ await test("set up already: shown, not made anew", true, async (p, press) => {
   await p.until(`document.querySelector(".pw-set")?.textContent.includes("Server address")`, "the address");
   assert.equal(await p.run("window.__did"), 0);
 });
+await test("opened anew: said, with what is gone", false, async (p, press) => {
+  await p.run(`import("./app.js").then((m) => { m.go("passwords"); })`);
+  await press(`document.querySelector(".locked.over .c-lock c-button, .locked.over c-button")`, "Unlock");
+  await p.until(`document.querySelector("c-toast, .c-toast, .toast")?.textContent.includes("2 unfinished entries on this device could not be opened and are gone")`, "what is gone, said");
+  assert.equal(await p.run(`!!document.querySelector(".locked.over")`), false);
+}, true);
 await b.close();
 await site.close();
-console.log(failed ? `${failed} of 3 failed` : "3 of 3: set up only on a yes");
+console.log(failed ? `${failed} of 4 failed` : "4 of 4: set up only on a yes");
 process.exit(failed ? 1 : 0);
