@@ -12117,6 +12117,11 @@ rec {
             path = "src/main.rs";
             requiredFeatures = [ ];
           }
+          {
+            name = "commonty-box-local";
+            path = "src/bin/commonty-box-local.rs";
+            requiredFeatures = [ ];
+          }
         ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/transport/testing; };
         dependencies = [

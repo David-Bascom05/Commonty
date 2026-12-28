@@ -10,6 +10,10 @@ rust-version = "1.91"
 name = "commonty-nat"
 path = "src/main.rs"
 
+[[bin]]
+name = "commonty-box-local"
+path = "src/bin/commonty-box-local.rs"
+
 [dependencies]
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }
