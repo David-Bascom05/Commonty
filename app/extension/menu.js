@@ -9,6 +9,9 @@ const seen = watch(list);
 const press = (m) => { if (seen()) port.postMessage(m); };
 const size = () => port.postMessage({ do: "size", height: Math.ceil(document.body.getBoundingClientRect().height) });
 
+// words that take another line after a press
+new ResizeObserver(() => { if (all) size(); }).observe(document.body);
+
 let at = -1, all = null, drawn = 0;
 // those whose user name or name has the words typed; all of them for none
 const fitting = (v, text) => {

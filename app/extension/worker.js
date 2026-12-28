@@ -163,6 +163,8 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     // asked while the menu's page loads, which draws nothing until there is
     // something to show
     const code = m.code === true;
+    // a frame of another address than the page's: said before it is filled
+    const frame = site !== top ? new URL(site).host : null;
     const make = m.fresh === true;
     const details = m.details === "card" || m.details === "address" ? m.details : null;
     // the login just filled here, whose code this is: that one alone
@@ -182,9 +184,9 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
       if (details) return kept(site, details, person);
       const v = await fits(site, code, person), its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
       return its.length ? { ...v, ok: { logins: its } } : v;
-    });
+    }).then((v) => !frame || !v.ok ? v : { ...v, frame, ok: v.ok.logins ? { ...v.ok, logins: v.ok.logins.map((l) => ({ ...l, frame })) } : v.ok });
     const first = look(false);
-    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, details, wants, look, first, asked: m.asked === true });
+    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, frame, code, make, details, wants, look, first, asked: m.asked === true });
     first.then((v) => {
       const up = m.asked === true || (v.ok ? make || (v.ok.details ?? v.ok.logins).length > 0 || v.ok.passkeys?.length > 0 : v.why === "locked" || v.why === "closed");
       if (!up) menus.delete(m.token);
@@ -271,7 +273,7 @@ function menu(p, token) {
   if (at.make) making(p, page, at.first, look);
   else if (at.details) detailing(p, page, at.site, at.details, look, at.top && ((id) => framedCard(at, token, id)));
   else {
-    serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document }, look);
+    serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document, framed: at.frame !== null }, look);
     if (at.wants) signing(p, page, at);
   }
   p.onMessage.addListener((m) => {
@@ -364,7 +366,8 @@ function serve(p, site, code, page, at, look = (person) => fits(site(), code, pe
         if (v.ok) Object.assign(values, v.ok);
         else if (what === "fill" || !wants.login) return say(v);
       }
-      const did = await page({ do: "fill", values, send: (await settings()).signIn }) === true;
+      // sent by itself only where the address a person sees is the form's
+      const did = await page({ do: "fill", values, send: !at.framed && (await settings()).signIn }) === true;
       if (did && wants.login) {
         drop(going, at.tab);
         filled(at.tab, m.id, site(), m.code === true && !wants.code);

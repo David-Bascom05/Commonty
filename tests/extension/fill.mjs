@@ -311,6 +311,43 @@ test("hidden_and_foreign_frames", async () => {
   await w.evaluate(() => chrome.storage.local.remove("notOn"));
 });
 
+test("a frame of another address says whose it is, and only clicks fill it", async () => {
+  await freshCounts();
+  const w = ctx.serviceWorkers()[0], says = "This part of the page belongs to library.test";
+  const open = async () => {
+    const p = await visit("/above", "www.library.test"), f = p.frameLocator("#f");
+    await f.locator("#u").click();
+    const m = await menuUp(p); await wait(400);
+    return { p, m, f, row: m.locator(".row", { hasText: "Library, Ana" }), sub: m.locator(".row", { hasText: "Library, Ana" }).locator(".sub"), got: async () => [await f.locator("#u").inputValue(), await f.locator("#p").inputValue()] };
+  };
+  const asked = () => seen.filter((l) => l.startsWith("fill "));
+  // sent by itself is chosen: not here
+  await w.evaluate(() => chrome.storage.local.set({ signIn: true }));
+  const a = await open(); seen = [];
+  assert.equal(await a.sub.textContent(), `ana.moreno · ${says}`);
+  await a.row.click(); await wait(400);
+  assert.equal(await a.sub.textContent(), `Press again. ${says}`);
+  assert.deepEqual([await a.got(), asked()], [["", ""], []], "one press only says so");
+  assert.ok(await a.sub.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight), "said whole");
+  await shot(a.p, "frame-of-another-address");
+  await a.row.click();
+  await until(async () => (await a.got())[1], "filled on the second");
+  const at = a.p.frames().find((f) => f.url().startsWith("https://library.test")).url();
+  await wait(1200);
+  assert.ok(a.p.frames().some((f) => f.url() === at), "not sent");
+  await a.p.close();
+  await w.evaluate(() => chrome.storage.local.remove("signIn"));
+  // by the keys, from the field and in the menu itself, however often
+  const b = await open(); seen = [];
+  await b.p.keyboard.press("ArrowDown"); await wait(100);
+  for (let i = 0; i < 3; i++) { await b.p.keyboard.press("Enter"); await wait(350); }
+  assert.match(await b.m.locator("#list").textContent(), /Click to fill\. This part of the page belongs to library\.test/);
+  await b.row.focus();
+  for (let i = 0; i < 3; i++) { await b.p.keyboard.press("Enter"); await wait(350); }
+  assert.deepEqual([await b.got(), asked()], [["", ""], []], "no key fills");
+  await b.p.close();
+});
+
 test("other_site_gets_nothing", async () => {
   const p = await visit("/", "evil.test");
   await p.click("#u");
@@ -1743,6 +1780,8 @@ for (const r of real) test(`a real page: ${siteOf(r)} ${r.name}`, async () => {
     const m = await menuUp(g.p); await wait(300);
     if (who) assert.deepEqual(await m.locator(".row .name").allTextContents(), who, "offered");
     await m.locator(".row").first().click({ timeout: 4000 });
+    // a frame of another address than the page's: said first
+    if (host !== page) { await wait(300); assert.equal(await g.value(sel), "", "one press only says so"); await m.locator(".row").first().click({ timeout: 4000 }); }
     await until(() => g.value(sel), `${sel} filled`);
   };
   const fields = Object.entries(r.more ?? {});

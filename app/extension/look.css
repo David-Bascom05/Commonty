@@ -45,6 +45,7 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .name, .sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .name { font-weight: 600; }
 .sub { color: #4A524D; font-size: 13.5px; }
+.sub.whole { white-space: normal; overflow-wrap: anywhere; }
 .note { display: flex; align-items: center; gap: 12px; padding: 8px 10px; min-height: 52px; font-weight: 600; }
 .note span { flex: 1; }
 .go { background: #1D5C42; color: #fff; font-weight: 600; height: 36px; padding: 0 16px; border-radius: 9px; }
