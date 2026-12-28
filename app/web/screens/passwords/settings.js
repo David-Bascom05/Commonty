@@ -277,19 +277,27 @@ export const passwordsSettings = {
           } }));
       };
       const show = (p) => {
+        const wrong = el("div");
         columns.hidden = true;
         const bits = [`${p.count} to add`, p.duplicates ? `${p.duplicates} already here` : null, p.logins ? `${p.logins} logins` : null, p.notes ? `${p.notes} notes` : null, p.cards ? `${p.cards} cards` : null, p.identities ? `${p.identities} identities` : null, p.passkeys ? `${p.passkeys} passkeys` : null, p.files ? `${p.files} attachments` : null].filter(Boolean);
         const parts = [el("c-row", { icon: "check", title: p.format, meta: bits.join(" · ") })];
         if (p.names.length) parts.push(el("p", { className: "meta", text: p.names.join(", ") + (p.count > p.names.length ? ", …" : "") }));
         if (p.folders.length) parts.push(el("p", { className: "meta", text: `Folders: ${p.folders.join(", ")}` }));
         if (p.skippedCount) parts.push(el("details", {}, el("summary", { text: `${p.skippedCount} could not be read` }), el("ul", {}, ...p.skipped.map((t) => el("li", { text: t })))));
-        parts.push(el("c-button", { label: p.count ? `Add ${p.count} items` : "Nothing to add", disabled: !p.count, onclick: async () => {
+        parts.push(el("c-button", { label: p.count ? `Add ${p.count} items` : "Nothing to add", disabled: !p.count, onclick: async (e) => {
+          const button = e.currentTarget;
+          wrong.replaceChildren();
+          button.disabled = true;
           try {
             const r = await ask({ do: "importRun", token: p.token, into: into.value || null });
             result.replaceChildren(el("c-row", { icon: "check", title: `Added ${r.added} items`, meta: r.failedCount ? `${r.failedCount} could not be added` : r.files ? `${r.files} attachments` : "" }));
             toast(`Added ${r.added} items`);
-          } catch (e) { fail(e); }
-        } }));
+          } catch (e) {
+            // stays there until it is pressed again or the page is left: nothing was added, and it can be tried again
+            wrong.replaceChildren(el("c-notice", { failure: e }));
+            button.disabled = false;
+          }
+        } }), wrong);
         result.replaceChildren(...parts);
       };
       const exportPass = el("c-field", { id: "export-password", label: "Protect the file with a password (8 or more characters, optional)", type: "password" });

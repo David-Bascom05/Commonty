@@ -1469,6 +1469,46 @@ fn import_and_export() {
     assert!(api.screen(&json!({ "do": "importRun", "token": p["token"] })).is_err());
 }
 
+// An import that could not be stored leaves nothing in the list, and the same
+// one is run again as if it were the first time: from the screen and from an app
+#[test]
+fn an_import_that_was_not_saved_can_be_done_again() {
+    use base64::Engine;
+    use std::sync::atomic::Ordering::SeqCst;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, answer) = sign_in(&d, approve);
+    let (token, user) = (answer["access_token"].as_str().unwrap().to_string(), user_key(&d, &answer));
+    let here = || {
+        let l = api.screen(&json!({ "do": "items" })).unwrap();
+        (l["items"].as_array().unwrap().len(), l["folders"].as_array().unwrap().len())
+    };
+    let file = base64::engine::general_purpose::STANDARD.encode("name,url,username,password\nBank,https://bank.example,ana,made-up\nShop,https://shop.example,ben,made-up\n");
+    let p = api.screen(&json!({ "do": "importPreview", "file": file })).unwrap();
+    let run = json!({ "do": "importRun", "token": p["token"], "into": "From Chrome" });
+    d.host.store.2.store(true, SeqCst);
+    assert!(api.screen(&run).unwrap_err().contains("nothing was added"));
+    assert_eq!(here(), (0, 0), "nothing of it is in the list");
+    let p = api.screen(&json!({ "do": "importPreview", "file": file })).unwrap();
+    assert_eq!((p["count"].as_u64(), p["duplicates"].as_u64()), (Some(2), Some(0)));
+    let run = json!({ "do": "importRun", "token": p["token"], "into": "From Chrome" });
+    assert!(api.screen(&run).is_err());
+    d.host.store.2.store(false, SeqCst);
+    assert_eq!(api.screen(&run).unwrap()["added"], 2, "the same one again, without choosing the file anew");
+    assert_eq!(here(), (2, 1));
+    // read again, as after a sync: it is stored
+    api.synced();
+    assert_eq!(here(), (2, 1));
+    let sealed = cipher::seal(&json!({ "type": 1, "name": "Gym", "login": { "password": "made-up" } }), &user).unwrap();
+    let all = json!({ "folders": [{ "name": user.encrypt_text("From the app") }], "ciphers": [sealed], "folderRelationships": [{ "key": 0, "value": 0 }] });
+    d.host.store.2.store(true, SeqCst);
+    assert_eq!(post_json(&d, "/api/ciphers/import", Some(&token), &all).0, 500);
+    assert_eq!(here(), (2, 1), "nothing of the app's either");
+    d.host.store.2.store(false, SeqCst);
+    assert_eq!(post_json(&d, "/api/ciphers/import", Some(&token), &all).0, 200);
+    assert_eq!(here(), (3, 2));
+}
+
 #[test]
 fn export_plain_and_protected() {
     let d = device();

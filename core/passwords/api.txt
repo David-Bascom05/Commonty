@@ -546,15 +546,15 @@ crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub by
 crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub conflict: Option<String>
 crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub name: String
 crate::vault: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Stored :: pub version: Option<String>
-crate::vault: #[derive(Debug, Default)] pub struct Vault
-crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub away: BTreeMap<String, Away>
-crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub copies: BTreeMap<String, Copy>
-crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub folders: BTreeMap<String, Value>
-crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub grants: BTreeMap<String, Value>
-crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub items: BTreeMap<String, Value>
-crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub revision: i64
-crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub sends: BTreeMap<String, Value>
-crate::vault: #[derive(Debug, Default)] pub struct Vault :: pub skipped: Vec<String>
+crate::vault: #[derive(Debug, Default, Clone)] pub struct Vault
+crate::vault: #[derive(Debug, Default, Clone)] pub struct Vault :: pub away: BTreeMap<String, Away>
+crate::vault: #[derive(Debug, Default, Clone)] pub struct Vault :: pub copies: BTreeMap<String, Copy>
+crate::vault: #[derive(Debug, Default, Clone)] pub struct Vault :: pub folders: BTreeMap<String, Value>
+crate::vault: #[derive(Debug, Default, Clone)] pub struct Vault :: pub grants: BTreeMap<String, Value>
+crate::vault: #[derive(Debug, Default, Clone)] pub struct Vault :: pub items: BTreeMap<String, Value>
+crate::vault: #[derive(Debug, Default, Clone)] pub struct Vault :: pub revision: i64
+crate::vault: #[derive(Debug, Default, Clone)] pub struct Vault :: pub sends: BTreeMap<String, Value>
+crate::vault: #[derive(Debug, Default, Clone)] pub struct Vault :: pub skipped: Vec<String>
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Away
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Bad(String)
@@ -563,7 +563,7 @@ crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Conflict
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: NotFound
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Stale
 crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Storage(String)
-crate::vault: #[derive(Default)] pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>)
+crate::vault: #[derive(Default)] pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>, pub std::sync::atomic::AtomicBool)
 crate::vault: impl Store for Buffered<'_>
 crate::vault: impl Store for MemoryStore
 crate::vault: impl StoredFile

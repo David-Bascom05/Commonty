@@ -11,12 +11,14 @@ const APP = (already, closed = false, away = []) => `(() => {
     unlock: () => { open = true; return { ...answers.status(), renewed: { unfinished: 2 } }; },
     status: () => ({ on: true, open, supported: true, setUp: up, running: up, signedIn: [], waiting: [], address: up ? "https://127.0.0.1:1/made-up" : null, stores: [], minutes: 10, icons: true }),
     items: () => ({ items: [], away: ${JSON.stringify(away)}, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
+    importPreview: () => ({ token: "t", format: "CSV", count: 2, duplicates: 0, logins: 2, names: ["Bank", "Shop"], folders: [], skipped: [], skippedCount: 0 }),
+    importRun: () => { if (!window.__tried) { window.__tried = true; throw new Error("The import could not be saved, and nothing was added: the disk is full"); } return { added: 2, files: 0, failedCount: 0 }; },
     setUp: () => { window.__did++; up = true; return answers.status(); },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
     if (name !== "passwords") return Promise.resolve(null);
-    return Promise.resolve(structuredClone(answers[args.action.do]?.(args.action) ?? null));
+    try { return Promise.resolve(structuredClone(answers[args.action.do]?.(args.action) ?? null)); } catch (e) { return Promise.reject(e.message); }
   } } };
 })();`;
 
@@ -70,7 +72,21 @@ await test("what is not here yet is named, and is no empty vault", false, async 
   await p.until(`document.querySelector(".pw-away")?.textContent.includes("not on this device yet: Bank")`, "it is named");
   assert.equal(await p.run(`!!document.querySelector(".pw-page.first")`), false);
 }, false, [{ name: "Bank", folder: false, at: 1 }]);
+await test("an import that failed says so until it is run again", false, async (p, press) => {
+  await p.run(`import("./app.js").then((m) => { m.go("passwordsSettings", { page: "import" }); })`);
+  await p.until(`document.querySelector("#import-file")`, "the page");
+  await p.run(`(() => { const d = new DataTransfer(); d.items.add(new File(["name,password"], "made-up.csv")); const f = document.querySelector("#import-file"); f.files = d.files; f.dispatchEvent(new Event("change")); })()`);
+  const button = (words) => `[...document.querySelectorAll(".pw-set c-button")].find((x) => x.textContent.trim() === "${words}")`;
+  await press(button("Show what would be added"), "the file is shown");
+  await press(button("Add 2 items"), "add");
+  const said = `document.querySelector(".import-result c-notice")?.textContent.includes("nothing was added")`;
+  await p.until(said, "it says what went wrong");
+  await p.run("new Promise((r) => setTimeout(r, 7000))");
+  assert.ok(await p.run(said), "and goes on saying it");
+  await press(button("Add 2 items"), "again");
+  await p.until(`document.querySelector(".import-result")?.textContent.includes("Added 2 items") && !document.querySelector(".import-result c-notice")`, "added");
+});
 await b.close();
 await site.close();
-console.log(failed ? `${failed} of 5 failed` : "5 of 5: set up only on a yes");
+console.log(failed ? `${failed} of 6 failed` : "6 of 6: set up only on a yes");
 process.exit(failed ? 1 : 0);

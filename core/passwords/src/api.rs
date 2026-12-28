@@ -724,20 +724,23 @@ impl Api {
                 return Ok(summary);
             }
             Some("importRun") => {
-                let staged = o.staged.take().filter(|s| action["token"].as_str().is_some_and(|t| crate::crypto::same(t.as_bytes(), s.token.as_bytes()))).ok_or("this import is not waiting: choose the file again")?;
+                let staged = o.staged.as_ref().filter(|s| action["token"].as_str().is_some_and(|t| crate::crypto::same(t.as_bytes(), s.token.as_bytes()))).ok_or("this import is not waiting: choose the file again")?;
+                // put in the list once it is stored: until then all of it is made beside the
+                // list, and the file waits, so the same import can be run again
+                let mut vault = o.vault.clone();
                 // every item into one folder the member names, or each to its own
                 let into = action["into"].as_str().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
-                let mut folder_ids: std::collections::HashMap<String, String> = o.vault.folders.values().filter_map(|f| Some((f["name"].as_str()?.to_string(), f["id"].as_str()?.to_string()))).collect();
+                let mut folder_ids: std::collections::HashMap<String, String> = vault.folders.values().filter_map(|f| Some((f["name"].as_str()?.to_string(), f["id"].as_str()?.to_string()))).collect();
                 let (mut added, mut files, mut failed) = (0usize, 0usize, Vec::new());
                 // every write held and made together: a big import is one save, not one a file
                 let buffered = crate::vault::Buffered::new(store.as_ref());
-                for e in staged.parsed.items {
+                for e in &staged.parsed.items {
                     let name = e.record["name"].as_str().unwrap_or("--").to_string();
-                    let mut record = e.record;
-                    let folder = into.clone().or(e.folder);
+                    let mut record = e.record.clone();
+                    let folder = into.clone().or(e.folder.clone());
                     if let Some(f) = folder {
                         if !folder_ids.contains_key(&f) {
-                            match o.vault.save_folder(&buffered, None, &f) {
+                            match vault.save_folder(&buffered, None, &f) {
                                 Ok(made) => {
                                     folder_ids.insert(f.clone(), made["id"].as_str().unwrap_or_default().to_string());
                                 }
@@ -749,13 +752,13 @@ impl Api {
                         }
                         record["folderId"] = folder_ids[&f].clone().into();
                     }
-                    match o.vault.create(&buffered, record) {
+                    match vault.create(&buffered, record) {
                         Ok(made) => {
                             added += 1;
                             let id = made["id"].as_str().unwrap_or_default().to_string();
-                            for (fname, bytes) in e.files {
+                            for (fname, bytes) in &e.files {
                                 let att: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
-                                match o.vault.add_attachment(&buffered, &id, &att, &fname, &bytes) {
+                                match vault.add_attachment(&buffered, &id, &att, fname, bytes) {
                                     Ok(_) => files += 1,
                                     Err(err) => failed.push(format!("{name}: the attachment {fname:?}: {err}")),
                                 }
@@ -765,7 +768,9 @@ impl Api {
                     }
                 }
                 // the folders, the items and their files: one write
-                buffered.flush().map_err(|e| format!("the import could not be saved: {e}"))?;
+                buffered.flush().map_err(|e| format!("The import could not be saved, and nothing was added: {e}"))?;
+                o.staged = None;
+                o.vault = vault;
                 // the versions they were saved as: the next edits are made on them
                 o.vault.reread(store.as_ref());
                 json!({ "added": added, "files": files, "failed": failed.iter().take(20).collect::<Vec<_>>(), "failedCount": failed.len() })
@@ -1518,12 +1523,15 @@ impl Api {
                     Ok(Response::bare(200))
                 }
                 ("POST", ["ciphers", "import"]) => {
-                    // folders by index, then each item to its folder
+                    // folders by index, then each item to its folder; all of it stored
+                    // together, and in the list only then
+                    let mut vault = o.vault.clone();
+                    let buffered = crate::vault::Buffered::new(store.as_ref());
                     let mut folder_ids = Vec::new();
                     for f in body.get("folders").and_then(Value::as_array).cloned().unwrap_or_default() {
                         let name = f.get("name").and_then(Value::as_str).ok_or_else(|| error(400, "a folder has a name"))?;
                         let name = o.keys.user_key.decrypt_text(name).map_err(|e| error(400, &e.to_string()))?;
-                        let made = o.vault.save_folder(store.as_ref(), None, &name).map_err(vault_error)?;
+                        let made = vault.save_folder(&buffered, None, &name).map_err(vault_error)?;
                         folder_ids.push(made["id"].as_str().unwrap_or_default().to_string());
                     }
                     let mut to_folder = std::collections::HashMap::new();
@@ -1539,8 +1547,11 @@ impl Api {
                     let opened: Vec<Value> = ciphers.iter().map(|c| self.opened(c, o)).collect::<Result<_, _>>()?;
                     for (n, mut r) in opened.into_iter().enumerate() {
                         r["folderId"] = to_folder.get(&n).and_then(|f| folder_ids.get(*f)).cloned().map(Value::from).unwrap_or(Value::Null);
-                        o.vault.create(store.as_ref(), r).map_err(vault_error)?;
+                        vault.create(&buffered, r).map_err(vault_error)?;
                     }
+                    buffered.flush().map_err(|e| error(500, &e))?;
+                    o.vault = vault;
+                    o.vault.reread(store.as_ref());
                     Ok(Response::bare(200))
                 }
                 ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) => {
