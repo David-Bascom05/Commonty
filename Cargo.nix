@@ -8623,6 +8623,10 @@ rec {
             packageId = "serde_json";
           }
           {
+            name = "sha1";
+            packageId = "sha1 0.10.7";
+          }
+          {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }

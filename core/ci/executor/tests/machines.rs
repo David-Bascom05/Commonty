@@ -32,7 +32,40 @@ use std::{
 };
 
 const FLOW: &str = ".commonty/workflows/ci.yml";
-const PLAIN: &[u8] = b"the repository at the commit, which no disk of the box holds in the clear";
+const UPLOAD: [u8; 5 << 20] = [3; 5 << 20];
+
+fn git(at: &Path, args: &[&str]) {
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "init.defaultBranch=main"];
+    let o = Command::new("git").arg("-C").arg(at).args(who).args(args).output().unwrap();
+    assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+}
+
+// the repository at the commit, which no disk of the box holds in the clear
+// when it is private
+fn plain() -> &'static [u8] {
+    static MADE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q"]);
+        fs::write(d.path().join("file"), "what the repository holds").unwrap();
+        git(d.path(), &["add", "-A"]);
+        git(d.path(), &["commit", "-qm", "x"]);
+        git(d.path(), &["bundle", "create", "-q", "b", "main"]);
+        fs::read(d.path().join("b")).unwrap()
+    })
+}
+
+// what a job finds of the earlier ones, laid out by git as in the guest
+fn uploads(bundle: &[u8], commit: &str) -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q"]);
+    fs::write(d.path().join(".git/b"), bundle).unwrap();
+    for from in ["main", commit] {
+        git(d.path(), &["fetch", "-q", ".git/b", from]);
+    }
+    git(d.path(), &["checkout", "-q", commit]);
+    d
+}
 
 fn device() -> SigningKey {
     SigningKey::from_bytes(&[1; 32])
@@ -162,10 +195,10 @@ esac
         let context = Context { github, origin: "https://git.commonty.org/ann/tool".into(), actor: "ann".into(), ..Default::default() };
         let flow = pack::Flow { path: FLOW.into(), file: file.into(), context, stop_on_failure: false };
         let mut p = Pack { warrant, sequence: 1, standing: false, flows: vec![flow], actions: None, waits: BTreeSet::new(), source: None, key: None };
-        fs::write(self.source(), PLAIN).unwrap();
+        fs::write(self.source(), plain()).unwrap();
         if !public {
             let mut bytes = Vec::new();
-            blob::seal(PLAIN, &mut bytes, &[7; 32], &p.source_scope()).unwrap();
+            blob::seal(plain(), &mut bytes, &[7; 32], &p.source_scope()).unwrap();
             fs::write(self.source(), &bytes).unwrap();
             p.source = Some(Source { digest: digest(&bytes), length: bytes.len() as u64, key: [7; 32] });
             p.key = Some([8; 32]);
@@ -224,18 +257,26 @@ esac
     fn finish(&self, id: &str, verdict: Verdict, outputs: &str) -> String {
         let (mut store, input, stage) = self.begin(id);
         let a = store.journal().assignment.clone();
+        let mut given = Vec::new();
         if input.input().private {
             let mut job = [0u8; 32];
             hex::decode_to_slice(&a.job, &mut job).unwrap();
-            let mut plain = Vec::new();
-            blob::open(&fs::read(self.config.spool.join("inputs").join(&input.input().source)).unwrap()[..], &mut plain, &stage.source_key, &job).unwrap();
-            assert_eq!(plain, PLAIN);
+            blob::open(&fs::read(self.config.spool.join("inputs").join(&input.input().source)).unwrap()[..], &mut given, &stage.source_key, &job).unwrap();
         } else {
-            assert_eq!(fs::read(transport::bundle_path(&self.config, id)).unwrap(), PLAIN);
+            given = fs::read(transport::bundle_path(&self.config, id)).unwrap();
+        }
+        match input.input().resolved.as_ref().and_then(|r| r.artifacts.as_ref()) {
+            Some(commit) => {
+                assert!(!input.input().resolved.as_ref().unwrap().needs.is_empty());
+                let d = uploads(&given, commit);
+                assert_eq!(fs::read(d.path().join("app/big")).unwrap(), UPLOAD);
+                assert!(!d.path().join(".commonty-report").exists());
+            }
+            None => assert_eq!(given, plain()),
         }
         let mut tar = tar::Builder::new(Vec::new());
         let body = format!("{{\"outputs\":{outputs}}}");
-        for (path, bytes) in [(".commonty-report/report.json", body.as_bytes()), ("app/big", &vec![3u8; 5 << 20][..])] {
+        for (path, bytes) in [(".commonty-report/report.json", body.as_bytes()), ("app/big", &UPLOAD[..])] {
             let mut header = tar::Header::new_gnu();
             header.set_size(bytes.len() as u64);
             header.set_mode(0o644);
@@ -305,7 +346,7 @@ fn a_private_run_goes_through_the_boxs_machines() {
     assert_eq!(b.only_unit(), first);
     everything_under(b.dir.path(), &mut |f| {
         let bytes = fs::read(f).unwrap();
-        assert!(!bytes.windows(PLAIN.len()).any(|w| w == PLAIN), "{}", f.display());
+        assert!(!bytes.windows(plain().len()).any(|w| w == plain()), "{}", f.display());
     });
     // the power goes while it runs: another attempt, never the same again
     let (store, ..) = b.begin(&first);
@@ -322,7 +363,14 @@ fn a_private_run_goes_through_the_boxs_machines() {
     let third = b.only_unit();
     let stage: Stage = adapter::read_json(&b.credentials(&third).join("stage")).unwrap();
     let input: commonty_ci_client::Input = serde_json::from_slice(&stage.evidence.input.payload).unwrap();
-    assert_eq!(input.resolved.unwrap().needs["build"]["outputs"]["v"], "7");
+    let resolved = input.resolved.unwrap();
+    assert_eq!((resolved.needs["build"]["outputs"]["v"].as_str(), resolved.artifacts.is_some()), (Some("7"), true));
+    // nor is the source, or what the first uploaded, in the clear anywhere
+    let pack = &plain()[plain().len() - 60..plain().len() - 20];
+    everything_under(b.dir.path(), &mut |f| {
+        let bytes = fs::read(f).unwrap();
+        assert!(!bytes.windows(40).any(|w| w == pack || w == &UPLOAD[..40]), "{}", f.display());
+    });
     assert_eq!((input.timeout_seconds, input.private, input.cache.map(|c| (c.repo, c.write))), (300, true, Some(("tool".into(), true))));
     assert_eq!(b.finish(&third, Verdict::Verified, "{}"), "test");
     assert_eq!(b.ends(&p), Some(Conclusion::Success));
@@ -341,6 +389,41 @@ fn a_public_run_on_another_members_box() {
     b.finish(&id, Verdict::Failed, "{}");
     assert_eq!(b.ends(&p), Some(Conclusion::Failure));
     assert_eq!(b.units().len(), 0);
+}
+
+#[test]
+fn a_public_run_hands_uploads_on_too() {
+    let mut b = Box_::new();
+    b.own = false;
+    let p = b.pack(TWO, &["build", "test"], true);
+    assert_eq!(b.ends(&p), None);
+    b.finish(&b.only_unit(), Verdict::Verified, "{}");
+    assert_eq!(b.ends(&p), None);
+    let second = b.only_unit();
+    // nothing is left of making it
+    assert!(!b.dir.path().join("run/with-uploads.bundle").exists());
+    assert_eq!(b.finish(&second, Verdict::Verified, "{}"), "test");
+    assert_eq!(b.ends(&p), Some(Conclusion::Success));
+}
+
+// what the CI user's folder holds of an earlier job is not taken on trust
+#[test]
+fn an_upload_that_was_changed_ends_the_job() {
+    let b = Box_::new();
+    let p = b.pack(TWO, &["build", "test"], false);
+    assert_eq!(b.ends(&p), None);
+    let first = b.only_unit();
+    b.finish(&first, Verdict::Verified, "{}");
+    let folder = b.config.spool.join("outputs").join(&first);
+    let big = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).max_by_key(|p| fs::metadata(p).unwrap().len()).unwrap();
+    // its end is cut off: the report before it can still be read
+    let bytes = fs::read(&big).unwrap();
+    fs::write(&big, &bytes[..bytes.len() - 100]).unwrap();
+    let (r, done) = b.tick(&p, &hers);
+    done.unwrap();
+    assert_eq!(r.conclusion().unwrap(), Some(Conclusion::Failure));
+    assert!(r.why(FLOW, "test").unwrap().starts_with("what an earlier job uploaded cannot be handed on"), "{:?}", r.why(FLOW, "test"));
+    assert_eq!((b.units().len(), inputs(&b)), (0, 0));
 }
 
 // The warrant is asked again for every start: a job that was let start and

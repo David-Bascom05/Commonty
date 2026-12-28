@@ -115,7 +115,7 @@ MAY = {
     "core/ci/executor/src/guest.rs": {OWN: "write_report"},
     "core/ci/executor/src/host.rs": {OWN: "drop"},
     "core/ci/executor/src/lib.rs": {OWN: "atomic_write"},
-    "core/ci/executor/src/machines.rs": {OWN: "clear make over seal_source"},
+    "core/ci/executor/src/machines.rs": {OWN: "bundle clear make over seal_source"},
     "core/cli/src/bin/commonty-agent.rs": {OWN: "newest"},
     "core/cli/src/install/command.rs": {OWN: "drop"},
     "core/cli/src/install/stick.rs": {OWN: "with_ticket"},

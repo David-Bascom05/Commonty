@@ -38,6 +38,8 @@ pub struct Start {
     /// what it may ask for, by the warrant
     pub secrets: BTreeSet<String>,
     pub resolved: Resolved,
+    /// the attempts whose uploads it may download, the newest last
+    pub after: Vec<String>,
     tries: u32,
     /// when it could first begin
     since: u64,
@@ -99,6 +101,9 @@ struct Flow {
     held: Vec<Start>,
     /// why a job failed that never ran, by its name
     why: BTreeMap<String, String>,
+    /// the attempts that came to a result, each leg's last one, in the order
+    /// they ended
+    ended: Vec<(String, usize, String)>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -146,7 +151,7 @@ impl<'a> Runner<'a> {
                 let mut flows = BTreeMap::new();
                 for f in &pack.flows {
                     let progress = Progress { stop_on_failure: f.stop_on_failure, ..graphs[&f.path].start()? };
-                    flows.insert(f.path.clone(), Flow { progress, out: vec![], held: vec![], why: BTreeMap::new() });
+                    flows.insert(f.path.clone(), Flow { progress, out: vec![], held: vec![], why: BTreeMap::new(), ended: vec![] });
                 }
                 let kept = Kept { run: run.clone(), round: 0, order: 0, approved: BTreeSet::new(), flows, over: BTreeSet::new() };
                 let new = Runner { at, pack, graphs, kept, waiting: BTreeMap::new() };
@@ -229,6 +234,9 @@ impl<'a> Runner<'a> {
                         _ => graph.again(&flow.progress)?,
                     };
                     flow.why.clear();
+                    if order.ask == Ask::RunAgain {
+                        flow.ended.clear();
+                    }
                 }
             }
         }
@@ -263,7 +271,13 @@ impl<'a> Runner<'a> {
                             state.out.push(s);
                             continue;
                         }
-                        At::Done(c, outputs) => (c, outputs),
+                        At::Done(c, outputs) => {
+                            if c != Conclusion::Cancelled {
+                                state.ended.retain(|(job, leg, _)| (job, *leg) != (&s.job, s.leg));
+                                state.ended.push((s.job.clone(), s.leg, s.id.clone()));
+                            }
+                            (c, outputs)
+                        }
                         At::Never | At::Lost | At::Ended(_) if stopped(&s) => (Conclusion::Cancelled, BTreeMap::new()),
                         At::Ended(why) => {
                             state.why.insert(s.name.clone(), why);
@@ -317,6 +331,12 @@ impl<'a> Runner<'a> {
                 for r in graph.advance(&mut state.progress, &roots(&flow.context, &flow.file))? {
                     moved = true;
                     let secrets = self.pack.warrant.job(&flow.path, &r.job).map(|j| j.secrets.clone()).unwrap_or_default();
+                    // one that waits for no other downloads nothing, as on
+                    // GitHub
+                    let after = match r.resolved.needs.is_empty() {
+                        true => vec![],
+                        false => state.ended.iter().map(|(.., id)| id.clone()).collect(),
+                    };
                     let s = Start {
                         id: attempt(&next.run, &flow.path, &r.job, r.leg, next.round, 0),
                         workflow: flow.path.clone(),
@@ -328,6 +348,7 @@ impl<'a> Runner<'a> {
                         timeout_minutes: r.timeout_minutes,
                         secrets,
                         resolved: r.resolved,
+                        after,
                         tries: 0,
                         since: here.now,
                     };
@@ -616,6 +637,26 @@ jobs:
                 return;
             }
         }
+    }
+
+    // what a job may download: what the run's jobs before it uploaded, the
+    // last attempt of each, and nothing from before the whole run began again
+    #[test]
+    fn a_job_is_handed_what_ended_before_it() {
+        let d = tempfile::tempdir().unwrap();
+        let p = pack("on: push\njobs:\n  a: {runs-on: nixos, steps: [{run: make}]}\n  b: {needs: a, runs-on: nixos, steps: [{run: make}]}\n  c: {needs: b, runs-on: nixos, steps: [{run: make}]}\n", &["a", "b", "c"], &[]);
+        let mut m = Machines { fails: ["b".to_string()].into(), ..Default::default() };
+        let mut r = Runner::open(d.path(), &p).unwrap();
+        assert_eq!(to_the_end(&mut r, &mut m), Conclusion::Failure);
+        m.fails.clear();
+        r.follow(&order(1, Ask::RunFailedAgain)).unwrap();
+        assert_eq!(to_the_end(&mut r, &mut m), Conclusion::Success);
+        r.follow(&order(2, Ask::RunAgain)).unwrap();
+        assert_eq!(to_the_end(&mut r, &mut m), Conclusion::Success);
+        assert_eq!(m.names(), ["a", "b", "b", "c", "a", "b", "c"]);
+        let id = |n: usize| m.ran[n].id.clone();
+        let after: Vec<Vec<String>> = m.ran.iter().map(|s| s.after.clone()).collect();
+        assert_eq!(after, [vec![], vec![id(0)], vec![id(0), id(1)], vec![id(0), id(2)], vec![], vec![id(4)], vec![id(4), id(5)]]);
     }
 
     // begun, cut, begun: not for ever
