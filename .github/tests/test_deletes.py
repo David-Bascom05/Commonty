@@ -113,6 +113,8 @@ MAY = {
         "closed, not restored, and the log's time is past its last day": "expire_due",
         "a word of a device not heard from for 37 days, by this service's clock; said again when it next reads": "kinds_known",
     },
+    "core/backup/src/files.rs": {OWN: "give_name step_aside write_whole"},
+    "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase erase_disk"},
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
     "core/ci/executor/src/adapter.rs": {OWN: "remove_staged"},
@@ -178,9 +180,10 @@ MAY = {
     "core/git/remote/src/lfs.rs": {OWN: "download store_public"},
     "core/git/remote/src/mirrors.rs": {OWN: "trim_under"},
     "core/git/remote/src/packages.rs": {ASKED: "delete", OWN: "oci publish"},
+    "core/git/remote/src/left_out.rs": {CARRIES: "delete lfs_delete"},
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
-        OWN: "move_to_with named_in pack_reached transfer_lfs",
+        OWN: "in_packs move_to_with pack_reached transfer_lfs",
         ASKED: "delete rename_with",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
@@ -232,6 +235,12 @@ MAY = {
         "once a week: what purge and gc let go": "weekly",
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
+    "core/records/store/src/rejoin.rs": {
+        "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
+    },
+    "core/records/store/src/store.rs": {
+        "two listed devices agreed to the checkpoint over it, or the only one did, and this box gave that back whole, every page; what could not be read keeps it": "publish",
+    },
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
     "core/storage/net/src/adders.rs": {CARRIES: "owners_now"},
     "core/storage/net/src/bin/commonty-storage.rs": {OWN: "public"},
@@ -252,6 +261,9 @@ MAY = {
         "a newer record is published": "put_record",
         "no record or staging names it, all of them read, past the days old ones are kept": "sweep_checked",
     },
+    "core/storage/net/src/records.rs": {
+        "a copy was put aside; and one put aside 90 days ago by the box's clock and the asking device's, no date ahead of now": "drop_one",
+    },
     "core/storage/net/src/removed.rs": {CARRIES: "erase_space", "a signed decision that the account is erased": "erase_noted"},
     "core/storage/net/src/server.rs": {
         CARRIES: "answer_now",
@@ -263,6 +275,11 @@ MAY = {
     "core/storage/store/src/adding.rs": {SPENT: "ask clear withdraw"},
     "core/storage/store/src/boxes.rs": {CARRIES: "delete remove_flushed", OWN: "bootstrap_retention open_local write_whole"},
     "core/storage/store/src/cli.rs": {ASKED: "run"},
+    "core/storage/store/src/backup.rs": {
+        ASKED: "backup_abort",
+        "the backup is committed: its upload's own notes": "backup_commit",
+        "an upload's own notes, untouched for 14 days": "backup_expire",
+    },
     "core/storage/store/src/client.rs": {
         OWN: "append_to_bundles move_bundle read_chunk_as tell trim_kept write_chunks",
         CARRIES: "drop_stripe",
