@@ -905,11 +905,13 @@ impl Photos {
             }, taken),
             None => self.lib.place_with(&m.fp, m.len, |_| Ok(false), taken),
         };
-        if let Some(e) = closed.into_inner() { return Err(e); }
         let id: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
         Ok(match place {
             Keep::Same(content) => Placed { content, shared: true, id },
-            Keep::New(content) => Placed { content, shared: false, id },
+            Keep::New(content) => match closed.into_inner() {
+                Some(e) => return Err(e),
+                None => Placed { content, shared: false, id },
+            },
         })
     }
 
