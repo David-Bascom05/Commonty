@@ -514,6 +514,7 @@ crate::report: pub const MOST_SUMMARY: usize
 crate::report: pub fn annotation(line: &str) -> Option<Annotation>
 crate::report: pub fn annotations(output: &str) -> Vec<Annotation>
 crate::report: pub fn annotations_of_log(log: &str) -> Vec<Annotation>
+crate::report: pub fn of_archive(artifacts: impl Read) -> Report
 crate::resolve: pub fn job_document(document: &mut Yaml, job: &str, resolved: Option<&Resolved>, given_secrets: &[&str]) -> Result<(), String>
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Scope
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Scope :: Account

@@ -31,6 +31,9 @@ struct Record {
     /// which runs as the CI user, checks the permit against this
     #[serde(default)]
     owner_key: Option<String>,
+    /// an attempt of a run this box holds the pack of (stage_run)
+    #[serde(default)]
+    run: bool,
 }
 #[derive(Serialize)]
 pub struct Info {
@@ -176,6 +179,7 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         length: delivery.stage.source_length,
         upload_until: now.saturating_add(24 * 3600),
         owner_key: authorized.owner_sequence().and(adapter::owner_key(config)),
+        run: false,
     };
     let mut record = record;
     if record_path.exists() {
@@ -188,6 +192,7 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
             || old.source != record.source
             || old.length != record.length
             || old.input_digest != record.input_digest
+            || old.run
         {
             return Err("CI refresh changed immutable transfer".into());
         }
@@ -218,6 +223,46 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         source: record.source,
         public,
     })
+}
+/// An attempt of a run this box holds the pack of (machines.rs), which
+/// `Runner` has just let start: staged as a delivery is, without one. `own`:
+/// the run is the box owner's, and the attempt starts only while they are.
+pub fn stage_run(config: &Config, a: &JobAssignment, stage: &transport::Stage, own: bool, now: u64) -> Result<(), String> {
+    stage.verify_manifest(a)?;
+    let authorized = crate::AuthorizedInput::verify_run(&stage.evidence, a, &config.start_pins, own, now)?;
+    config.installed.image(authorized.input())?;
+    let owner_key = match own {
+        true => Some(adapter::owner_key(config).ok_or("this box has no owner now")?),
+        false => None,
+    };
+    let id = adapter::id(a);
+    let (record_path, lock_path) = paths(config, &id)?;
+    let _lock = lock(&lock_path)?;
+    active(config, &id)?;
+    let record = Record {
+        assignment: a.clone(),
+        input_digest: authorized.input_digest.clone(),
+        source: authorized.input().source.clone(),
+        length: stage.source_length,
+        upload_until: now.saturating_add(3600),
+        owner_key,
+        run: true,
+    };
+    if record_path.exists() {
+        let old: Record = adapter::read_json(&record_path)?;
+        if !old.run || old.assignment != record.assignment || old.input_digest != record.input_digest || old.source != record.source {
+            return Err("CI refresh changed immutable transfer".into());
+        }
+    }
+    fs::create_dir_all(record_path.parent().ok_or("no transfer folder")?).map_err(|e| e.to_string())?;
+    atomic_write(&record_path, &serde_json::to_vec(&record).map_err(|e| e.to_string())?)?;
+    fs::create_dir_all(config.runtime.join("inbox")).map_err(|e| e.to_string())?;
+    let bytes = Zeroizing::new(serde_json::to_vec(stage).map_err(|e| e.to_string())?);
+    atomic_write(&config.runtime.join("inbox").join(format!("{id}.json")), &bytes)
+}
+/// Whether the attempt was staged by `stage_run`
+pub fn staged_run(config: &Config, id: &str) -> bool {
+    paths(config, id).ok().and_then(|(record, _)| adapter::read_json::<Record>(&record).ok()).is_some_and(|r| r.run)
 }
 #[derive(Serialize)]
 pub struct Stored {
@@ -454,6 +499,15 @@ pub fn staged_owner(config: &Config, id: &str) -> Option<String> {
 /// Kept back for the host's own services and caches
 const HOST_MEMORY: u64 = 4 << 30;
 const JOBS_AT_ONCE: u32 = 4;
+
+/// `capacity` of this machine
+pub fn capacity_here(config: &Config) -> commonty_ci_workflow::images::Capacity {
+    capacity(
+        std::thread::available_parallelism().map_or(1, |n| n.get() as u64),
+        &fs::read_to_string("/proc/meminfo").unwrap_or_default(),
+        config.jobs_at_once,
+    )
+}
 
 /// What the box gives all its jobs together: its cores, and its memory
 /// (`MemTotal` of `meminfo`) less the host's part; one job when unknown

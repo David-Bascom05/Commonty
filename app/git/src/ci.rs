@@ -4,6 +4,7 @@
 use crate::beside::GitStorage;
 use commonty_app_device::control::{Added, Control, PENDING_LOCK};
 use commonty_app_device::device::{now, Device};
+use commonty_ci_client::machine;
 use commonty_ci_workflow::images::{Capacity, Load, Size};
 use commonty_control_worker::wire::Envelope;
 use ed25519_dalek::SigningKey;
@@ -138,7 +139,7 @@ impl Ci<'_> {
             engine_revision: commonty_ci_client::ENGINE_REV.into(),
             target: Target { os: Os::Linux, architecture: Architecture::X86_64, image: image.name.clone(), entitlements: vec![] },
             requirements: Default::default(),
-            timeout_seconds: OWN_SECONDS,
+            timeout_seconds: machine::OWN_SECONDS,
             private: true,
             deployment: false,
             fork: false,
@@ -364,8 +365,7 @@ impl Ci<'_> {
                 input.cache = cache_of(&spec);
                 input.network = commonty_ci_client::Network::Outbound;
                 input.effect = commonty_control_worker::protocol::EffectClass::Unknown;
-                input.target.os = os_of(image.os);
-                input.timeout_seconds = spec.timeout_minutes.map_or(OWN_SECONDS, |m| m.saturating_mul(60).min(24 * 3600));
+                input.timeout_seconds = machine::seconds(true, spec.timeout_minutes);
                 let mut input = for_box(input, image, &spec.runs_on, offer, &a.box_key)?;
                 if let Some(r) = input.resolved.as_mut().filter(|r| r.artifacts.is_some()) {
                     r.artifacts = queue.runs().artifacts_commit(&spec, &bare)?;
@@ -688,35 +688,14 @@ struct PublicPending {
     placed: Option<(commonty_control_worker::protocol::JobAssignment, String, String)>,
 }
 const PUBLIC: &str = "control-public-jobs";
-/// A public job's run, at most (its minutes are reserved from the account's)
-const PUBLIC_SECONDS: u64 = 1800;
 /// The deliveries are sent again when the box has not taken them by then
 /// (the permits stand 90 seconds)
 const RESEND_SECONDS: u64 = 150;
 /// A public job is given up a day after it was submitted
 const GIVE_UP_SECONDS: u64 = 86_400;
 
-/// What a public job asks when its workflow says nothing: GitHub's smaller
-/// standard runner, for half an hour (the minutes are reserved from the
-/// account's month on other people's boxes)
-const PUBLIC_SIZE: Size = Size { cpu_millis: 2000, memory_bytes: 7 << 30, scratch_bytes: 16 << 30 };
-/// The most a public job runs, whatever its workflow says
-const PUBLIC_MOST_SECONDS: u64 = 6 * 3600;
-/// What a job asks of the owner's own box when its workflow says nothing:
-/// GitHub's standard runner and time limit, held to the box's limits
-const OWN_SIZE: Size = Size { cpu_millis: 4000, memory_bytes: 16 << 30, scratch_bytes: 32 << 30 };
-const OWN_SECONDS: u64 = 6 * 3600;
 /// for a box whose release publishes no limits
 const UNSTATED: Size = Size { cpu_millis: 1000, memory_bytes: 1536 << 20, scratch_bytes: 64 << 30 };
-
-fn requirements(size: Size, named: Vec<commonty_control_worker::protocol::ResourceUse>) -> commonty_control_worker::protocol::ResourceRequest {
-    commonty_control_worker::protocol::ResourceRequest {
-        cpu_millis: size.cpu_millis,
-        memory_bytes: size.memory_bytes,
-        scratch_bytes: size.scratch_bytes,
-        named,
-    }
-}
 
 /// What a box offers its owner's jobs
 struct Offer {
@@ -738,19 +717,8 @@ impl Offer {
     }
 }
 
-fn os_of(os: commonty_ci_workflow::images::Os) -> commonty_ci_client::Os {
-    use commonty_ci_workflow::images::Os;
-    match os {
-        Os::Linux => commonty_ci_client::Os::Linux,
-        Os::Windows => commonty_ci_client::Os::Windows,
-        Os::MacOs => commonty_ci_client::Os::MacOs,
-        // the emulator runs in a Linux guest
-        Os::Android => commonty_ci_client::Os::Linux,
-    }
-}
-
 fn size_on(image: &commonty_ci_workflow::images::Image, runs_on: &[String], offer: &Offer) -> Size {
-    let standard = if offer.most.is_some() { OWN_SIZE } else { UNSTATED };
+    let standard = if offer.most.is_some() { machine::OWN_SIZE } else { UNSTATED };
     commonty_ci_workflow::images::size(image, runs_on, standard, offer.most)
 }
 
@@ -766,34 +734,12 @@ fn for_box(
     if !offer.named.contains_key(&image.name) {
         return Err(format!("the box has no {} image ready yet", image.name));
     }
-    let size = size_on(image, runs_on, offer);
-    let mut named = vec![];
-    input.target.os = os_of(image.os);
-    if image.box_licence {
-        let grant = commonty_ci_client::digest(format!("commonty-ci/windows-licence/v1\0{box_key}").as_bytes());
-        input.target.entitlements = vec![grant.clone()];
-        named.push(commonty_control_worker::protocol::ResourceUse {
-            id: commonty_control_worker::protocol::windows_slot(box_key),
-            units: 1,
-            grant: Some(grant),
-        });
-    }
-    input.requirements = requirements(size, named);
+    machine::on_own_box(&mut input, image, size_on(image, runs_on, offer), box_key);
     Ok(input)
 }
 
-/// The repository's cache on the owner's box for a queued job: none for a
-/// fork's, a tag's or a release's (what ships is built from its commit
-/// alone), and written only by the default branch's own runs
 fn cache_of(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_client::Cache> {
-    let git_ref = spec.context.github["ref"].as_str().unwrap_or_default();
-    if spec.fork || spec.event == "release" || git_ref.starts_with("refs/tags/") {
-        return None;
-    }
-    let default = spec.context.github["event"]["repository"]["default_branch"].as_str();
-    let own = matches!(spec.event.as_str(), "push" | "schedule" | "workflow_dispatch");
-    let write = own && default.is_some_and(|b| git_ref.strip_prefix("refs/heads/") == Some(b));
-    Some(commonty_ci_client::Cache { repo: spec.repo.clone(), write })
+    machine::cache_of(&spec.repo, &spec.event, spec.fork, &spec.context.github)
 }
 
 fn git_in(dir: &std::path::Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -808,7 +754,7 @@ fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_cl
     use commonty_ci_client::{Architecture, Input, Os, Target};
     let images = commonty_ci_workflow::images::builtin();
     let image = images.iter().find(|i| Some(&i.name) == spec.image.as_ref())?;
-    let size = commonty_ci_workflow::images::size(image, &spec.runs_on, PUBLIC_SIZE, None);
+    let size = commonty_ci_workflow::images::size(image, &spec.runs_on, machine::PUBLIC_SIZE, None);
     Some(Input {
         version: 1,
         job: String::new(),
@@ -819,8 +765,8 @@ fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_cl
         job_name: spec.job_name.clone(),
         engine_revision: commonty_ci_client::ENGINE_REV.into(),
         target: Target { os: Os::Linux, architecture: Architecture::X86_64, image: image.name.clone(), entitlements: vec![] },
-        requirements: requirements(size, vec![]),
-        timeout_seconds: spec.timeout_minutes.map_or(PUBLIC_SECONDS, |m| m.saturating_mul(60).min(PUBLIC_MOST_SECONDS)),
+        requirements: machine::requirements(size, vec![]),
+        timeout_seconds: machine::seconds(false, spec.timeout_minutes),
         private: false,
         deployment: false,
         // a fork's pull request: never a secret (the input refuses one)
@@ -1276,11 +1222,11 @@ mod sender_tests {
         let mut s = spec(&["ubuntu-24.04", "cpu-8"]);
         let public = public_input(&s).unwrap();
         assert_eq!((public.requirements.cpu_millis, public.requirements.memory_bytes), (8000, 7 << 30));
-        assert_eq!(public.timeout_seconds, PUBLIC_SECONDS);
+        assert_eq!(public.timeout_seconds, machine::PUBLIC_SECONDS);
         s.timeout_minutes = Some(45);
         assert_eq!(public_input(&s).unwrap().timeout_seconds, 45 * 60);
         s.timeout_minutes = Some(u64::MAX);
-        assert_eq!(public_input(&s).unwrap().timeout_seconds, PUBLIC_MOST_SECONDS);
+        assert_eq!(public_input(&s).unwrap().timeout_seconds, machine::PUBLIC_MOST_SECONDS);
 
         let images = commonty_ci_workflow::images::builtin();
         let offer = |limits: Option<Size>, ready: &str| Offer {

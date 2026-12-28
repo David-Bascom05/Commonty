@@ -62,6 +62,7 @@ crate: pub fn verify_grant(signed: &Signed, key: &VerifyingKey, assignment: &Job
 crate: pub fn verify_input(signed: &Signed, key: &VerifyingKey) -> Result<Input, String>
 crate: pub mod b64
 crate: pub mod blob
+crate: pub mod machine
 crate: pub mod oidc
 crate: pub mod pack
 crate: pub mod private
@@ -74,6 +75,17 @@ crate::b64: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8
 crate::b64: pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error>
 crate::blob: pub fn open(mut input: impl Read, mut output: impl Write, key: &[u8; 32], job: &[u8; 32]) -> Result<(), String>
 crate::blob: pub fn seal(mut input: impl Read, mut output: impl Write, key: &[u8; 32], job: &[u8; 32]) -> Result<(), String>
+crate::machine: pub const OWN_MOST_SECONDS: u64
+crate::machine: pub const OWN_SECONDS: u64
+crate::machine: pub const OWN_SIZE: Size
+crate::machine: pub const PUBLIC_MOST_SECONDS: u64
+crate::machine: pub const PUBLIC_SECONDS: u64
+crate::machine: pub const PUBLIC_SIZE: Size
+crate::machine: pub fn cache_of(repo: &str, event: &str, fork: bool, github: &Value) -> Option<Cache>
+crate::machine: pub fn on_own_box(input: &mut Input, image: &Image, size: Size, box_key: &str)
+crate::machine: pub fn os_of(os: Os) -> crate::Os
+crate::machine: pub fn requirements(size: Size, named: Vec<ResourceUse>) -> ResourceRequest
+crate::machine: pub fn seconds(own: bool, minutes: Option<u64>) -> u64
 crate::oidc: pub fn claims(context: &Context, environment: Option<&str>, public: bool) -> Claims
 crate::oidc: pub fn grant(account: [u8; 32], device: &SigningKey, request: GrantFor) -> Result<String, String>
 crate::oidc: pub struct GrantFor<'a>
@@ -119,6 +131,7 @@ crate::pack: impl Order :: pub fn take(bytes: &[u8], warrant: &Warrant, here: &H
 crate::pack: impl Pack
 crate::pack: impl Pack :: pub fn public(&self, device: &dyn Subject) -> Result<Vec<u8>, String>
 crate::pack: impl Pack :: pub fn sealed(&self, device: &dyn Subject, to: &[u8; 32]) -> Result<Vec<u8>, String>
+crate::pack: impl Pack :: pub fn source_scope(&self) -> [u8; 32]
 crate::pack: impl Pack :: pub fn take_public(bytes: &[u8], here: &Here) -> Result<Pack, String>
 crate::pack: impl Pack :: pub fn take_sealed(bytes: &[u8], key: &crypto_box::SecretKey, here: &Here) -> Result<Pack, String>
 crate::pack: pub const MOST_PACK: usize
@@ -180,8 +193,10 @@ crate::start: impl Checked :: pub fn grant_digest(&self) -> &str
 crate::start: impl Checked :: pub fn input(&self) -> &Input
 crate::start: impl Checked :: pub fn input_digest(&self) -> &str
 crate::start: impl Checked :: pub fn owner_sequence(&self) -> Option<u64>
+crate::start: pub const RUN: &str
 crate::start: pub fn verify(evidence: &Evidence, assignment: &JobAssignment, pins: &Pins, owner: Option<&str>, now: u64) -> Result<Checked, String>
 crate::start: pub fn verify_preparation(evidence: &Evidence, assignment: &JobAssignment, pins: &Pins, owner: Option<&str>, now: u64) -> Result<Checked, String>
+crate::start: pub fn verify_run(evidence: &Evidence, assignment: &JobAssignment, pins: &Pins, own: bool, now: u64) -> Result<Checked, String>
 crate::start: pub struct Checked
 crate::subject: pub use commonty_storage::keys::KeySigner as Subject
 crate::transport: #[derive(Clone, Serialize, Deserialize)] pub struct Chunk

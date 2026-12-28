@@ -2,6 +2,7 @@
 crate: #[cfg(target_os = "linux")] pub mod cache
 crate: #[cfg(unix)] pub mod disks
 crate: #[cfg(unix)] pub mod host
+crate: #[cfg(unix)] pub mod machines
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State :: Accepted
 crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State :: Cancelled
@@ -29,6 +30,7 @@ crate: impl AuthorizedInput
 crate: impl AuthorizedInput :: pub fn input(&self) -> &Input
 crate: impl AuthorizedInput :: pub fn owner_sequence(&self) -> Option<u64>
 crate: impl AuthorizedInput :: pub fn verify(evidence: &commonty_ci_client::start::Evidence, assignment: &JobAssignment, pins: &commonty_ci_client::start::Pins, owner: Option<String>, now: u64) -> Result<Self, String>
+crate: impl AuthorizedInput :: pub fn verify_run(evidence: &commonty_ci_client::start::Evidence, assignment: &JobAssignment, pins: &commonty_ci_client::start::Pins, own: bool, now: u64) -> Result<Self, String>
 crate: impl State
 crate: pub const CACHE_SERIAL: &str
 crate: pub const GUEST_PROTOCOL: u32
@@ -95,8 +97,10 @@ crate::adapter: #[derive(Debug, Serialize)] pub struct Busy :: pub busy: bool
 crate::adapter: #[derive(Debug, Serialize)] pub struct Busy :: pub draining: bool
 crate::adapter: pub const OWNER_FRESH: u64
 crate::adapter: pub fn busy(config: &Config, drain: Option<bool>) -> Result<Busy, String>
+crate::adapter: pub fn ended_mark(config: &Config, id: &str) -> PathBuf
 crate::adapter: pub fn failing_mark(config: &Config, id: &str) -> PathBuf
 crate::adapter: pub fn id(a: &JobAssignment) -> String
+crate::adapter: pub fn load(config: &Config) -> Result<commonty_ci_workflow::images::Load, String>
 crate::adapter: pub fn load_config(path: &Path) -> Result<Config, String>
 crate::adapter: pub fn owner_epoch(config: &Config) -> Option<u64>
 crate::adapter: pub fn owner_key(config: &Config) -> Option<String>
@@ -203,6 +207,18 @@ crate::host: impl Watch
 crate::host: pub fn now() -> Result<u64, String>
 crate::host: pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Result<(), String>
 crate::host: pub use commonty_ci_client::transport::
+crate::machines: impl Drop for Made
+crate::machines: impl Jobs for Machines<'_>
+crate::machines: impl Machines<'_>
+crate::machines: pub struct Machines<'a>
+crate::machines: pub struct Machines<'a> :: pub box_epoch: u64
+crate::machines: pub struct Machines<'a> :: pub config: &'a Config
+crate::machines: pub struct Machines<'a> :: pub dir: &'a Path
+crate::machines: pub struct Machines<'a> :: pub now: u64
+crate::machines: pub struct Machines<'a> :: pub own_box: bool
+crate::machines: pub struct Machines<'a> :: pub pack: &'a Pack
+crate::machines: pub struct Machines<'a> :: pub release: &'a str
+crate::machines: pub struct Machines<'a> :: pub source: &'a Path
 crate::redact: impl Drop for Redactor
 crate::redact: impl Redactor
 crate::redact: impl Redactor :: pub fn copy(&mut self, mut input: impl Read, mut out: impl Write) -> std::io::Result<()>
@@ -223,9 +239,14 @@ crate::runas: pub const PASSWORD: &str
 crate::runas: pub const USER: &str
 crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At
 crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At :: Done(Conclusion, BTreeMap<String, String>)
+crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At :: Ended(String)
 crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At :: Lost
 crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At :: Never
 crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At :: Running
+crate::runner: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Begun
+crate::runner: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Begun :: No(String)
+crate::runner: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Begun :: Waits(String)
+crate::runner: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Begun :: Yes
 crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start
 crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub environment: Option<String>
 crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub id: String
@@ -244,16 +265,19 @@ crate::runner: impl<'a> Runner<'a> :: pub fn held(&self) -> Vec<(&str, &str)>
 crate::runner: impl<'a> Runner<'a> :: pub fn open(dir: &Path, pack: &'a Pack) -> Result<Runner<'a>, String>
 crate::runner: impl<'a> Runner<'a> :: pub fn order(&self) -> u64
 crate::runner: impl<'a> Runner<'a> :: pub fn tick(&mut self, jobs: &mut dyn Jobs, here: &Here) -> Result<(), String>
+crate::runner: impl<'a> Runner<'a> :: pub fn waiting(&self) -> &BTreeMap<String, String>
 crate::runner: impl<'a> Runner<'a> :: pub fn why(&self, workflow: &str, name: &str) -> Option<&str>
 crate::runner: pub struct Here<'a>
 crate::runner: pub struct Here<'a> :: pub counts: &'a dyn Fn(&[u8; 32]) -> bool
 crate::runner: pub struct Here<'a> :: pub now: u64
 crate::runner: pub struct Here<'a> :: pub own_box: bool
 crate::runner: pub struct Here<'a> :: pub this_box: &'a str
+crate::runner: pub struct Here<'a> :: pub up: u64
 crate::runner: pub struct Runner<'a>
 crate::runner: pub trait Jobs
 crate::runner: pub trait Jobs :: fn at(&mut self, id: &str) -> Result<At, String>
-crate::runner: pub trait Jobs :: fn start(&mut self, s: &Start) -> Result<(), String>
+crate::runner: pub trait Jobs :: fn over(&mut self, id: &str) -> Result<(), String>
+crate::runner: pub trait Jobs :: fn start(&mut self, s: &Start) -> Result<Begun, String>
 crate::runner: pub trait Jobs :: fn stop(&mut self, id: &str) -> Result<(), String>
 crate::transport: #[derive(Deserialize)] pub struct Bundle
 crate::transport: #[derive(Deserialize)] pub struct Bundle :: pub attempt: String
@@ -282,13 +306,16 @@ crate::transport: #[derive(Serialize)] pub struct Stored :: pub complete: bool
 crate::transport: #[derive(Serialize)] pub struct Stored :: pub offset: u64
 crate::transport: pub fn bundle_path(config: &Config, attempt: &str) -> PathBuf
 crate::transport: pub fn capacity(cores: u64, meminfo: &str, jobs: Option<u32>) -> commonty_ci_workflow::images::Capacity
+crate::transport: pub fn capacity_here(config: &Config) -> commonty_ci_workflow::images::Capacity
 crate::transport: pub fn info(config: &Config) -> Result<Info, String>
 crate::transport: pub fn initialize(config: &Config) -> Result<(), String>
 crate::transport: pub fn local_bundle(config: &Config, request: &Bundle, now: u64) -> Result<Stored, String>
 crate::transport: pub fn read(config: &Config, request: &Read, now: u64) -> Result<Part, String>
 crate::transport: pub fn read_local(config: &Config, request: &Read, now: u64) -> Result<Part, String>
 crate::transport: pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, String>
+crate::transport: pub fn stage_run(config: &Config, a: &JobAssignment, stage: &transport::Stage, own: bool, now: u64) -> Result<(), String>
 crate::transport: pub fn staged_owner(config: &Config, id: &str) -> Option<String>
+crate::transport: pub fn staged_run(config: &Config, id: &str) -> bool
 crate::transport: pub fn store(config: &Config, request: &Chunk, now: u64) -> Result<Stored, String>
 crate::transport: pub fn store_local(config: &Config, request: &Chunk, now: u64) -> Result<Stored, String>
 crate::vm: #[cfg(target_os = "linux")] pub fn attach_cache(command: &mut Command, overlay: &Path) -> Result<(), String>

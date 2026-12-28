@@ -180,7 +180,7 @@ pub fn id(a: &JobAssignment) -> String {
     commonty_ci_client::attempt_id(a)
 }
 
-fn journal_path(config: &Config, a: &JobAssignment) -> PathBuf {
+pub(crate) fn journal_path(config: &Config, a: &JobAssignment) -> PathBuf {
     config
         .spool
         .join(&a.job)
@@ -249,6 +249,45 @@ fn activation_lock(config: &Config) -> Result<File, String> {
     lock.lock().map_err(|e| e.to_string())?;
     Ok(lock)
 }
+/// The attempts whose units run now, each with what it was given
+pub fn load(config: &Config) -> Result<commonty_ci_workflow::images::Load, String> {
+    let mut load = commonty_ci_workflow::images::Load::default();
+    let slot = commonty_control_worker::protocol::windows_slot(&config.target_key);
+    for id in running(config)? {
+        let a: JobAssignment = read_json(&config.spool.join("desired").join(format!("{id}.json")))?;
+        let size = commonty_ci_workflow::images::Size {
+            cpu_millis: a.requirements.cpu_millis,
+            memory_bytes: a.requirements.memory_bytes,
+            scratch_bytes: a.requirements.scratch_bytes,
+        };
+        load.add(size, a.requirements.named.iter().any(|n| n.id == slot));
+    }
+    Ok(load)
+}
+fn running(config: &Config) -> Result<Vec<String>, String> {
+    let output = Command::new(&config.systemctl)
+        .args([
+            "list-units",
+            "--all",
+            "--no-legend",
+            "--plain",
+            "--no-pager",
+            "--state=activating,active,reloading,deactivating",
+            "commonty-ci-*.service",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("cannot inspect running CI services".into());
+    }
+    Ok(String::from_utf8(output.stdout)
+        .map_err(|_| "invalid CI unit listing")?
+        .lines()
+        .filter_map(|line| line.split_whitespace().next()?.strip_prefix("commonty-ci-")?.strip_suffix(".service"))
+        .filter(|id| reference(id))
+        .map(str::to_string)
+        .collect())
+}
 /// Persist drain before observing services. The same lock encloses every start,
 /// so an updater can wait without a new assignment racing its final busy check.
 /// Query errors fail closed; only an explicit resume removes a persisted drain.
@@ -265,32 +304,8 @@ pub fn busy(config: &Config, drain: Option<bool>) -> Result<Busy, String> {
         }
         None => {}
     }
-    let output = Command::new(&config.systemctl)
-        .args([
-            "list-units",
-            "--all",
-            "--no-legend",
-            "--plain",
-            "--no-pager",
-            "--state=activating,active,reloading,deactivating",
-            "commonty-ci-*.service",
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err("cannot inspect running CI services".into());
-    }
     Ok(Busy {
-        busy: String::from_utf8(output.stdout)
-            .map_err(|_| "invalid CI unit listing")?
-            .lines()
-            .any(|line| {
-                line.split_whitespace()
-                    .next()
-                    .and_then(|unit| unit.strip_prefix("commonty-ci-"))
-                    .and_then(|unit| unit.strip_suffix(".service"))
-                    .is_some_and(reference)
-            }),
+        busy: !running(config)?.is_empty(),
         draining: marker.exists(),
     })
 }
@@ -393,6 +408,13 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
                 crate::atomic_write(&owner_file, key.as_bytes())?;
             }
             let mut run = Command::new(&config.systemd_run);
+            // an attempt of a run this box holds the pack of: said by root,
+            // never by what was delivered
+            if crate::transport::staged_run(config, &id) {
+                let mark = config.runtime.join("run");
+                crate::atomic_write(&mark, b"run")?;
+                run.arg(format!("--property=LoadCredential=run:{}", mark.display()));
+            }
             if owner.is_some() {
                 run.arg(format!("--property=LoadCredential=owner:{}", owner_file.display()));
             }
@@ -485,6 +507,17 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
         candidate: output,
         failing: state == "running" && failing_mark(config, &id).exists(),
     })
+}
+
+/// Whether the attempt's unit is there, starting or stopping included
+#[cfg(unix)]
+pub(crate) fn unit_active(config: &Config, id: &str) -> Result<bool, String> {
+    Ok(!unit_inactive(config, &format!("commonty-ci-{id}.service"))?)
+}
+
+/// Where the host says why an attempt it saw to its end has no result
+pub fn ended_mark(config: &Config, id: &str) -> PathBuf {
+    config.spool.join(format!("{id}.ended"))
 }
 
 /// Where the host marks an attempt whose job has a failed step
