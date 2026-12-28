@@ -358,7 +358,7 @@ export function newComputer(like = null) {
     el("div", { className: "cp-pair" }, cores, memory),
     limit,
     size,
-    el("p", { className: "cp-warn", text: "A computer has no backup yet." }),
+    el("p", { className: "cp-quiet", text: "A computer has no backup yet." }),
     field("Runs on", where, warn, half),
     el("button", { type: "submit", hidden: true }));
   const p = popup({ title: "New computer", className: "cp-pop", body, onclose: () => { onRoom = null; },
