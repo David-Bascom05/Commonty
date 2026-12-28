@@ -140,10 +140,18 @@ enum Step {
     /// it is lost for good; still on the account, or off it
     Lost(usize),
     Off(usize),
+    /// one device takes the log of another off the list by hand
+    Remove(usize, usize),
+    /// its folder is copied, and put back later in place of what it became
+    Copy(usize),
+    PutBack(usize),
+    /// new keys are made, which only this device has; another learns of them
+    NewKeys(usize),
+    Learns(usize),
 }
 use Step::*;
 
-/// By name, with how many boxes there are
+/// By name, with how many boxes there are, the last of which has the faults
 fn histories() -> Vec<(&'static str, usize, Vec<Step>)> {
     let two = || vec![Write(0), Write(1), Sync(0), Sync(1), Sync(0), Sync(1)];
     let with = |more: &[Step]| two().into_iter().chain(more.iter().copied()).collect::<Vec<_>>();
@@ -160,12 +168,22 @@ fn histories() -> Vec<(&'static str, usize, Vec<Step>)> {
         ("half a year away, a checkpoint", 1, with(&[Write(1), Days(200), Write(0), Sync(0), Offer(0), Sync(0), Sync(0), Sync(1), Again(1), Write(1), Sync(1), Sync(0)])),
         ("off the account", 1, with(&[Write(1), Sync(1), Off(1), Write(0), Sync(0), Again(0), Write(2), Sync(2), Sync(0)])),
         ("off the account, two boxes", 2, with(&[Write(1), Sync(1), Off(1), Write(0), Sync(0), Again(0), Write(2), Sync(2), Sync(0)])),
+        ("removed by hand", 1, with(&[Write(1), Sync(1), Lost(1), Write(0), Remove(0, 1), Again(0), Write(2), Sync(2), Sync(0)])),
+        ("removed by hand, two boxes", 2, with(&[Write(1), Sync(1), Lost(1), Write(0), Remove(0, 1), Again(0), Write(2), Sync(2), Sync(0)])),
+        ("put back", 1, with(&[Copy(1), Write(1), Sync(1), Sync(0), PutBack(1), Write(1), Sync(1), Again(1), Write(1), Sync(1), Sync(0)])),
+        ("put back, a checkpoint", 1, with(&[Copy(1), Write(1), Sync(1), Sync(0), Offer(0), Sync(1), Sync(0), PutBack(1), Write(1), Sync(1), Again(1), Write(1), Sync(1), Sync(0)])),
+        ("put back unsent", 1, with(&[Write(1), Copy(1), Sync(1), Sync(0), PutBack(1), Write(1), Sync(1), Again(1), Sync(0)])),
+        ("new keys", 1, with(&[NewKeys(0), Write(0), Sync(0), Write(1), Sync(1), Again(1), Learns(1), Sync(1), Write(1), Sync(1), Sync(0)])),
+        ("new keys, a checkpoint", 1, with(&[NewKeys(0), Write(0), Sync(0), Offer(0), Sync(1), Learns(1), Sync(1), Sync(0), Write(1), Sync(1), Write(2), Learns(2), Sync(2), Sync(0)])),
+        ("new keys, a link lost", 1, with(&[NewKeys(0), Learns(1), LoseLink(1), Write(2), Learns(2), Sync(2), Write(0), Sync(0), Again(0), Write(1), Sync(1), Sync(2)])),
     ]
 }
 
-fn open(dir: &Path, who: usize, off: &Arc<AtomicBool>) -> Result<Db, String> {
+fn open(dir: &Path, who: usize, off: &Arc<AtomicBool>, keys: u64) -> Result<Db, String> {
     let mut ring = Ring::default();
-    ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
+    for g in 0..=keys {
+        ring.gens.insert(g, GenKeys::from_secret([5; 32], &[6 + g as u8; 32]));
+    }
     let keys = Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[11 + who as u8; 32])), "personal");
     let left = SigningKey::from_bytes(&[12; 32]).verifying_key().to_bytes();
     let off = off.clone();
@@ -178,17 +196,29 @@ fn open(dir: &Path, who: usize, off: &Arc<AtomicBool>) -> Result<Db, String> {
     Ok(db)
 }
 
+fn copy(from: &Path, to: &Path) {
+    let _ = std::fs::remove_dir_all(to);
+    std::fs::create_dir_all(to).unwrap();
+    for f in std::fs::read_dir(from).unwrap() {
+        let f = f.unwrap();
+        match f.file_type().unwrap().is_dir() {
+            true => copy(&f.path(), &to.join(f.file_name())),
+            false => drop(std::fs::copy(f.path(), to.join(f.file_name())).unwrap()),
+        }
+    }
+}
+
 fn texts(db: &Db) -> BTreeSet<String> {
     db.list(&T, 1000).into_iter().filter_map(|id| db.text(&T, id, TEXT)).collect()
 }
 
-/// How many calls the first box had, and what went wrong
-fn run(steps: &[Step], boxes: usize, faults: &[(u64, usize)]) -> (u64, Result<(), String>, Vec<String>) {
+/// How many calls the box with the faults had, and what went wrong
+fn run(steps: &[Step], boxes: usize, at: usize, faults: &[(u64, usize)]) -> (u64, Result<(), String>, Vec<String>) {
     let d = tempfile::TempDir::new().unwrap();
-    let made: Vec<Box_> = (0..boxes).map(|i| Box_ { dir: DirStore::create_local(&d.path().join(format!("box{i}"))).unwrap(), calls: Mutex::default(), faults: if i == 0 { faults.to_vec() } else { Vec::new() }, what: Mutex::default() }).collect();
+    let made: Vec<Box_> = (0..boxes).map(|i| Box_ { dir: DirStore::create_local(&d.path().join(format!("box{i}"))).unwrap(), calls: Mutex::default(), faults: if i == at { faults.to_vec() } else { Vec::new() }, what: Mutex::default() }).collect();
     let result = catch_unwind(AssertUnwindSafe(|| history(steps, &made, d.path()))).unwrap_or_else(|e| Err(format!("panicked: {:?}", e.downcast_ref::<String>())));
-    let what = made[0].what.lock().unwrap().clone();
-    let calls = made[0].calls.lock().unwrap().0;
+    let what = made[at].what.lock().unwrap().clone();
+    let calls = made[at].calls.lock().unwrap().0;
     (calls, result, what)
 }
 
@@ -196,13 +226,15 @@ fn history(steps: &[Step], made: &[Box_], d: &Path) -> Result<(), String> {
     let all: Vec<&dyn PieceStore> = made.iter().map(|b| b as &dyn PieceStore).collect();
     let off = Arc::new(AtomicBool::new(false));
     let at = |i: usize| d.join(i.to_string());
-    let mut dbs: Vec<Option<Db>> = (0..3).map(|i| open(&at(i), i, &off).map(Some)).collect::<Result<_, _>>()?;
+    let mut dbs: Vec<Option<Db>> = (0..3).map(|i| open(&at(i), i, &off, 0).map(Some)).collect::<Result<_, _>>()?;
     // its first two are there from the start; what the third writes comes later
     let (mut wrote, mut own, mut now) = (BTreeSet::new(), vec![BTreeSet::new(); 3], 1_800_000_000_000u64);
     // whether its last sync said all is on the boxes, and what may be lost with
     // a phone: what was on none of them, or no other device had read
     let (mut done, mut may_go) = ([false; 3], BTreeSet::new());
     let forgets = steps.iter().any(|s| matches!(s, LoseLink(_) | LoseFrom(_)));
+    // which keys each has, what it had when its folder was copied
+    let (mut has, mut copied) = ([0; 4], BTreeSet::new());
     let mut said = Vec::new();
     for (n, step) in steps.iter().enumerate() {
         let link = |n: u64| {
@@ -210,9 +242,9 @@ fn history(steps: &[Step], made: &[Box_], d: &Path) -> Result<(), String> {
             ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
             Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[11; 32])), "personal").link_name(n)
         };
-        if let Lost(i) | Off(i) = *step {
+        if let Lost(i) | Off(i) | PutBack(i) = *step {
             let shown: BTreeSet<String> = dbs.iter().enumerate().filter(|(j, _)| *j != i).filter_map(|(_, db)| db.as_ref()).flat_map(texts).collect();
-            let kept = done[i] && !forgets && !made[0].what.lock().unwrap().iter().any(|w| w.contains(KINDS[0]));
+            let kept = done[i] && !forgets && !made.iter().any(|b| b.what.lock().unwrap().iter().any(|w| w.contains(KINDS[0])));
             may_go.extend(own[i].difference(&shown).filter(|_| !kept).cloned());
         }
         match *step {
@@ -246,10 +278,39 @@ fn history(steps: &[Step], made: &[Box_], d: &Path) -> Result<(), String> {
             }
             Again(i) => {
                 drop(dbs[i].take());
-                dbs[i] = Some(open(&at(i), i, &off).map_err(|e| format!("step {n}: {e}; {said:?}"))?);
+                dbs[i] = Some(open(&at(i), i, &off, has[i]).map_err(|e| format!("step {n}: {e}; {said:?}"))?);
             }
             LoseLink(l) => made[0].dir.delete(&link(l)).unwrap(),
             LoseFrom(l) => (l..l + 8).for_each(|l| drop(made[0].dir.delete(&link(l)))),
+            Remove(i, j) => {
+                let log = SigningKey::from_bytes(&[11 + j as u8; 32]).verifying_key().to_bytes();
+                let db = dbs[i].as_mut().unwrap();
+                let mut store = db.store().unwrap();
+                let log = store.chain().signers.iter().find(|(_, s)| **s == log).map(|(l, _)| *l);
+                if let Some(Err(e)) = log.map(|log| store.remove(&all, log)) {
+                    said.push(format!("step {n}, {i} removes {j}: {e}"));
+                }
+                drop(store);
+                made.iter().for_each(|b| b.calls.lock().unwrap().1 = false);
+                db.refresh().map_err(|e| format!("step {n}: {i} shows nothing: {e}"))?;
+            }
+            Copy(i) => {
+                drop(dbs[i].take());
+                copy(&at(i), &d.join("copy"));
+                copied = own[i].clone();
+                dbs[i] = Some(open(&at(i), i, &off, has[i]).map_err(|e| format!("step {n}: {e}; {said:?}"))?);
+            }
+            PutBack(i) => {
+                drop(dbs[i].take());
+                copy(&d.join("copy"), &at(i));
+                own[i] = copied.clone();
+                dbs[i] = Some(open(&at(i), i, &off, has[i]).map_err(|e| format!("step {n}: {e}; {said:?}"))?);
+            }
+            NewKeys(i) | Learns(i) => {
+                has[i] = 1;
+                drop(dbs[i].take());
+                dbs[i] = Some(open(&at(i), i, &off, 1).map_err(|e| format!("step {n}: {e}; {said:?}"))?);
+            }
             Days(days) => now += days * 86_400_000,
             Lost(i) => drop(dbs[i].take()),
             Off(i) => {
@@ -265,7 +326,12 @@ fn history(steps: &[Step], made: &[Box_], d: &Path) -> Result<(), String> {
             }
         }
     }
-    // the box is well from here on
+    // the box is well from here on, and all have the keys
+    for (i, db) in dbs.iter_mut().enumerate() {
+        if db.take().is_some() {
+            *db = Some(open(&at(i), i, &off, 1).map_err(|e| format!("after it all: {e}; {said:?}"))?);
+        }
+    }
     let before = said.len();
     for round in 0..4 {
         for (i, db) in dbs.iter_mut().enumerate() {
@@ -282,10 +348,10 @@ fn history(steps: &[Step], made: &[Box_], d: &Path) -> Result<(), String> {
     }
     for (i, db) in dbs.iter_mut().enumerate() {
         if db.take().is_some() {
-            *db = Some(open(&at(i), i, &off).map_err(|e| format!("in the end: {e}"))?);
+            *db = Some(open(&at(i), i, &off, 1).map_err(|e| format!("in the end: {e}"))?);
         }
     }
-    dbs.push(Some(open(&at(3), 3, &off)?));
+    dbs.push(Some(open(&at(3), 3, &off, 1)?));
     let new = dbs[3].as_mut().unwrap();
     let well: Vec<&dyn PieceStore> = made.iter().map(|b| &b.dir as &dyn PieceStore).collect();
     new.syncer().unwrap().sync_at(&well, now).map_err(|e| format!("a new device: {e}"))?;
@@ -300,7 +366,7 @@ fn history(steps: &[Step], made: &[Box_], d: &Path) -> Result<(), String> {
         }
         // each note was written with a play
         if db.total(&T, SONG, PLAYS) != there.len() as u64 {
-            return Err(format!("in the end {i} counts {} of {}; {said:?}", db.total(&T, SONG, PLAYS), there.len()));
+            return Err(format!("in the end {i} counts {} of {}; {said:?}, 1 is asked about {:?}", db.total(&T, SONG, PLAYS), there.len(), dbs[1].as_ref().map(|b| b.unsent().iter().map(|u| (u.field.clone(), u.value.clone())).collect::<Vec<_>>())));
         }
         if !db.unsent().is_empty() {
             return Err(format!("in the end {i} asks about {:?}; {said:?}", db.unsent().iter().map(|u| (&u.field, &u.value)).collect::<Vec<_>>()));
@@ -315,11 +381,15 @@ fn one_call_goes_wrong() {
     let step = env("FAULT_STEP").and_then(|s| s.parse().ok()).unwrap_or(if cfg!(debug_assertions) { 47 } else { 7 });
     let pairs: u64 = env("FAULT_PAIRS").and_then(|s| s.parse().ok()).unwrap_or(0);
     let (only, one) = (env("FAULT_ONLY"), env("FAULT_KIND"));
+    let wrong: Mutex<BTreeMap<String, (u64, String)>> = Mutex::default();
     let mut work = Vec::new();
     let made = histories();
     for (h, (name, boxes, steps)) in made.iter().enumerate().filter(|(_, h)| only.as_ref().is_none_or(|o| o == h.0)) {
-        let (calls, well, _) = run(steps, *boxes, &[]);
-        assert_eq!(well, Ok(()), "{name}, with nothing wrong");
+        let (calls, well, _) = run(steps, *boxes, boxes - 1, &[]);
+        if let Err(e) = well {
+            wrong.lock().unwrap().insert(format!("{name}, with nothing wrong"), (1, e));
+            continue;
+        }
         let kinds: Vec<usize> = (0..KINDS.len()).filter(|k| one.as_ref().is_none_or(|o| o == KINDS[*k])).collect();
         if pairs == 0 {
             // a different share of the calls for each kind
@@ -335,13 +405,12 @@ fn one_call_goes_wrong() {
         work.extend((0..pairs).map(|_| (h, (0..2).map(|_| (1 + below(calls + 5), kinds[below(kinds.len() as u64) as usize])).collect())));
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let wrong: Mutex<BTreeMap<String, (u64, String)>> = Mutex::default();
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
             s.spawn(|| {
                 while let Some((h, faults)) = work.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let (name, boxes, steps) = &made[*h];
-                    if let (_, Err(e), what) = run(steps, *boxes, faults) {
+                    if let (_, Err(e), what) = run(steps, *boxes, boxes - 1, faults) {
                         let kind: String = e.chars().filter(|c| !c.is_ascii_digit()).take(34).collect();
                         wrong.lock().unwrap().entry(format!("{name}: {kind}")).or_insert((0, format!("{e} <- {what:?}"))).0 += 1;
                     }

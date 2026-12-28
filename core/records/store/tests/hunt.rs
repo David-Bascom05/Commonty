@@ -2576,3 +2576,52 @@ fn nobody_is_asked_about_the_version_of_a_table() {
     }
     assert!(asked.is_empty(), "{} times: {asked:#?}", asked.len());
 }
+
+/// A device's folder is put back from a copy made before a checkpoint, which
+/// counts more of its log than the copy holds, and it goes on. What it counts
+/// then counts, or the person is asked for just that, once; and about nothing
+/// that stands
+#[test]
+fn a_folder_put_back_from_before_a_checkpoint_asks_only_for_what_is_missing() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (home, spare) = (d.path().join("b"), d.path().join("spare"));
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&home, 12));
+    let ids: Vec<[u8; 16]> = (0..5).map(|i| add(&mut b, &format!("note {i}"))).collect();
+    b.edit(&T, |e| e.count(ids[0], PLAYS, 3)).unwrap();
+    for _ in 0..2 {
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    drop(b);
+    copy(&home, &spare);
+    let mut b = open(&home, 12);
+    b.edit(&T, |e| e.count(ids[0], PLAYS, 10)).unwrap();
+    sync(&mut b, &boxes, days(1));
+    sync(&mut a, &boxes, days(1));
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..2 {
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
+    drop(b);
+    std::fs::remove_dir_all(&home).unwrap();
+    copy(&spare, &home);
+    let mut b = open(&home, 12);
+    b.edit(&T, |e| {
+        e.count(ids[0], PLAYS, 100);
+        e.put(ids[1], A, "changed on the copy");
+    })
+    .unwrap();
+    for _ in 0..3 {
+        sync(&mut b, &boxes, days(2));
+        sync(&mut a, &boxes, days(2));
+    }
+    let asked: Vec<(String, u64)> = b.unsent().iter().map(|u| (u.field.clone(), u.value.as_deref().and_then(|v| v.try_into().ok()).map_or(0, u64::from_le_bytes))).collect();
+    let counts = [&a, &b].map(|db| db.total(&T, ids[0], PLAYS));
+    let texts = [&a, &b].map(|db| db.text(&T, ids[1], A).unwrap());
+    let right = counts == [113; 2] && asked.is_empty() || counts == [13; 2] && asked == [("plays".into(), 100)];
+    assert!(right && texts == ["changed on the copy"; 2], "of 113 plays there are {counts:?}, the person is asked for {asked:?}; the note reads {texts:?}");
+}
