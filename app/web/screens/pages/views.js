@@ -174,7 +174,7 @@ export function views({ edit, openRow, newRow, menu, seen, tag, src, drop }) {
       el("div", { className: "calbar" },
         el("c-iconbutton", { icon: "back", size: "small", label: `Previous ${span}`, onclick: () => step(-1) }),
         el("b", { text: span === "week" ? `${word(days[0], { day: "numeric", month: "short" })} – ${word(days[6], { day: "numeric", month: "short", year: "numeric" })}` : word(month, { month: "long", year: "numeric" }) }),
-        el("c-iconbutton", { icon: "next", size: "small", label: `Next ${span}`, onclick: () => step(1) }),
+        el("c-iconbutton", { className: "onward", icon: "back", size: "small", label: `Next ${span}`, onclick: () => step(1) }),
         el("c-button", { variant: "quiet", size: "small", label: "Today", onclick: () => { state.day = iso(today()); redraw(); } })),
       el("div", { className: "calgrid" }, ...days.slice(0, 7).map((x) => el("div", { className: "calh", text: word(x, { weekday: "short" }) })), ...cells));
   }

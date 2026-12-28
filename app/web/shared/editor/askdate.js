@@ -40,7 +40,7 @@ export function askDate(anchor, { now = "", until = "", ends = false, done }) {
   const value = () => write({ day: day.value, time: hour() ?? "", before: chosen() });
   // one that will never come is said here, not found out later
   const late = el("c-notice", { tone: "warn", text: "That time has passed: there will be no reminder", hidden: true });
-  const look = () => { lastTime.hidden = !ends || !hour(); last.error = lastTime.error = null; const at = due(value()); late.hidden = at === null || at > Date.now(); place(p.el, anchor); };
+  const look = () => { lastTime.hidden = !ends || !hour(); day.error = last.error = lastTime.error = null; const at = due(value()); late.hidden = at === null || at > Date.now(); place(p.el, anchor); };
   time.addEventListener("input", () => { time.error = null; offer(chosen()); look(); });
   // (as it was understood)
   time.addEventListener("change", () => { if (!picks && hour()) time.value = sayTime(hour()); });
@@ -48,12 +48,14 @@ export function askDate(anchor, { now = "", until = "", ends = false, done }) {
   for (const f of [day, last, lastTime]) f.addEventListener("input", look);
   remind.addEventListener("change", look);
   const set = (to, until = "") => { p.close(); done(to, until); };
-  const p = popover(anchor, { label: "Date", className: "editor-date", body: el("form", { onsubmit: (e) => {
+  const p = popover(anchor, { label: "Date", className: "editor-date", body: el("form", { noValidate: true, onsubmit: (e) => { // (WebKit refuses a day that was taken out again, and does not say so)
     e.preventDefault();
+    for (const f of [day, last]) f.error = f.input.validity.badInput || (f === day && !read(f.value)) ? "Choose a whole day" : null;
+    if (day.error || last.error) { place(p.el, anchor); (day.error ? day : last).focus(); return; }
     if (hour() === null) { time.error = `Type a time, as ${sayTime("15:30")}`; place(p.el, anchor); time.focus(); return; }
     const until = ending();
     if (until === null) { place(p.el, anchor); return; }
-    if (read(day.value)) set(value(), until);
+    set(value(), until);
   } }, day, time, last, lastTime, remind, late, el("div", { className: "go" },
     had ? el("c-button", { label: "Remove", variant: "quiet", onclick: () => set("") }) : null,
     el("c-button", { label: "Set date", size: "tiny", type: "submit" }))) });
