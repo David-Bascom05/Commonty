@@ -3954,7 +3954,7 @@ fn a_play_is_counted_once_where_the_first_box_is_away_as_the_folder_is_put_back(
         c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
         drop(c);
         copy_dir(&at, &kept);
-        let mut c = open_with(&at, 13, most);
+        let c = open_with(&at, 13, most);
         let _ = c.syncer().unwrap().sync_at(&[&place, &Going(&second, cut.into())], days(1));
         drop(c);
         fs::remove_dir_all(&at).unwrap();
