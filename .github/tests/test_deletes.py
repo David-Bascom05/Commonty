@@ -71,6 +71,8 @@ MAY = {
         "a copy of it was set aside": "note_at",
     },
     "app/mail/src/mail.rs": {"the boxes hold the message and the inbox safely; not known is no": "take_in_mail"},
+    # the opened messages kept on this device (a cache: each is in storage too)
+    "app/mail/src/opened.rs": {OWN: "drop keep remove shelf", ASKED: "clear"},
     "app/movies/src/movies.rs": {CARRIES: "delete", ASKED: "forget_tmdb_token"},
     "app/music/src/catalogue/keep.rs": {OWN: "clear prune remove"},
     "app/music/src/music.rs": {CARRIES: "delete"},
