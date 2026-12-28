@@ -13,7 +13,6 @@
 
 use commonty_network::addr::NetId;
 use commonty_accounts_core::access;
-use commonty_accounts_core::org::Role;
 use commonty_network::kept::{self, Keeper, Signers};
 use commonty_network::records::Org;
 use commonty_network::userspace::Stack;
@@ -134,12 +133,10 @@ struct Gate {
 
 impl Gate {
     fn has(&self, orgs: &[Org], owner: &[u8; 32], thing: &str) -> Option<bool> {
-        let member = |me: &[u8; 32]| {
-            let role = orgs.iter().find(|o| o.key == *owner).and_then(|o| access::role_of(&o.access, me));
-            // a guest of an organisation is asked, as anybody
-            role.is_some_and(|r| r != Role::Guest)
-        };
-        if self.me.is_some_and(|me| me == *owner || member(&me)) {
+        // an organisation adds whom it likes, so being in one is no yes to its
+        // servers; founding it is, for as long as they are in it
+        let founded = |me: &[u8; 32]| orgs.iter().any(|o| o.key == *owner && o.founder == *me && access::role_of(&o.access, me).is_some());
+        if self.me.is_some_and(|me| me == *owner || founded(&me)) {
             return Some(true);
         }
         self.known.as_ref().map(|l| l.has(owner, thing))

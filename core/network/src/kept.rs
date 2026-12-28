@@ -1317,7 +1317,8 @@ impl Records for Keeper {
                 if log::is_removed(&h.log.st.names, &a.key) {
                     return None;
                 }
-                Some(Org { key: ch.create.whose, name: String::from_utf8_lossy(a.name.bytes()).into_owned(), access: ch.access })
+                let log::Kind::Organisation(founder) = a.kind else { return None };
+                Some(Org { key: ch.create.whose, founder, name: String::from_utf8_lossy(a.name.bytes()).into_owned(), access: ch.access })
             })
             .collect()
     }

@@ -556,11 +556,11 @@ fn a_strangers_server_is_joined_after_a_yes_and_a_friends_at_once() {
     assert_eq!(on(), of(&["ben", "cat"]), "a yes after the block");
 }
 
-// A person's own servers, and those of an organisation they are a member of,
-// wait neither for a yes nor for the Friends files; those of one they are a
-// guest of are asked about as anybody's
+// A person's own servers, and those of an organisation they founded, wait
+// neither for a yes nor for the Friends files; those of one somebody added them
+// to are asked about as anybody's, whatever they are in it
 #[test]
-fn ones_own_servers_and_an_organisations_are_asked_about_never() {
+fn ones_own_servers_are_asked_about_never_and_an_organisations_as_anybodys() {
     use commonty_accounts_core::access::Kind;
     let (w, p) = World::new(&["ann", "cat"]);
     let (ann, cat) = (&p[0], &p[1]);
@@ -569,6 +569,14 @@ fn ones_own_servers_and_an_organisations_are_asked_about_never() {
     let key = cat.with_client(|c| Ok(c.device_key())).unwrap();
     let (boss, by) = (cat.account_key().unwrap(), commonty_app_device::signin::Speak(key.as_ref()));
     let who = id(ann);
+    let guild = {
+        let key = ann.with_client(|c| Ok(c.device_key())).unwrap();
+        let (me, by) = (ann.account_key().unwrap(), commonty_app_device::signin::Speak(key.as_ref()));
+        let org = ann.users().unwrap().found(&me, &by, "guild").unwrap();
+        let id = ann.users().unwrap().access_create(&me, &by, &org, Kind::Work).unwrap();
+        ann.users().unwrap().access_read(&id, &me, &by).unwrap();
+        org
+    };
     let founded = |name: &str, role: &str| {
         let org = users.found(&boss, &by, name).unwrap();
         let id = users.access_create(&boss, &by, &org, Kind::Work).unwrap();
@@ -590,8 +598,9 @@ fn ones_own_servers_and_an_organisations_are_asked_about_never() {
     let keeper = ann.privnet.keeper(&ann.dir, Some(signers(&w))).unwrap();
     cat.fresh_state().unwrap();
     cat.offer_records();
+    ann.offer_records();
     let chain = |d: &Device| d.with_client(|c| Ok(commonty_network::kept::chain_record(c.account()))).unwrap();
-    keeper.take(&[cat.feed.offered(), vec![chain(ann), chain(cat), place(ann.account_key().unwrap(), "home"), place(orgs[0], "work"), place(orgs[1], "play")]].concat(), t);
+    keeper.take(&[cat.feed.offered(), ann.feed.offered(), vec![chain(ann), chain(cat), place(ann.account_key().unwrap(), "home"), place(orgs[0], "work"), place(orgs[1], "play"), place(guild, "hall")]].concat(), t);
     let on = || {
         let nets = keeper.networks(t);
         let games = nets.iter().filter(|n| n.kind == commonty_network::rules::Kind::Game && n.nodes.iter().any(|x| x.carrier.0 == me));
@@ -602,10 +611,14 @@ fn ones_own_servers_and_an_organisations_are_asked_about_never() {
     ann.save_file(&format!("{}{}", crate::kept::FOLDER, "ab".repeat(32)), b"{\"people\": 7}").unwrap();
     assert!(ann.people_blocked().is_err() && !ann.privnet.lets_known());
     ann.privnet.mine(ann.account_key().unwrap());
-    assert_eq!(on(), of(&["ann", "acme"]));
-    // (that it is her place on it that lets the guest wait, not the records)
+    assert_eq!(on(), of(&["ann", "guild"]));
+    // she says yes to one
+    let work = commonty_accounts_guests::game_thing(&orgs[0], "work");
+    ann.privnet.let_in(commonty_app_device::privnet::LetIn { things: [work].into(), ..Default::default() });
+    assert_eq!(on(), of(&["acme", "ann", "guild"]));
+    // (that it is the missing yes that keeps her off the last, not the records)
     ann.privnet.let_in(commonty_app_device::privnet::LetIn { all: true, ..Default::default() });
-    assert_eq!(on(), of(&["acme", "ann", "club"]));
+    assert_eq!(on(), of(&["acme", "ann", "club", "guild"]));
 }
 
 // An app put back to an older version writes the file with what it knows, and

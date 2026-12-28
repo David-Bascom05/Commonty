@@ -184,6 +184,7 @@ crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub owner: Key
 crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub thing: String
 crate::records: #[derive(Clone, Debug)] pub struct Org
 crate::records: #[derive(Clone, Debug)] pub struct Org :: pub access: Access
+crate::records: #[derive(Clone, Debug)] pub struct Org :: pub founder: Key
 crate::records: #[derive(Clone, Debug)] pub struct Org :: pub key: Key
 crate::records: #[derive(Clone, Debug)] pub struct Org :: pub name: String
 crate::records: #[derive(Clone, Debug)] pub struct Person
