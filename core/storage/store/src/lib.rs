@@ -45,6 +45,7 @@ pub mod paged_set;
 pub mod pin_ledger;
 pub mod retention;
 pub mod retention_rpc;
+pub mod sending;
 pub mod shared;
 pub mod spot;
 pub mod stripe;
