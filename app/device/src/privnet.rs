@@ -96,13 +96,15 @@ pub enum Joined {
 // each (network, node) joined, how, and its in-app stack
 type JoinedMap = Arc<Mutex<BTreeMap<(NetId, String), (Joined, Option<Arc<Stack>>)>>>;
 
+// the guests ledger's records, by the server each is of (none: the whole one)
+type Ledgers = BTreeMap<Option<String>, Vec<u8>>;
+
 #[derive(Default)]
 pub struct Privnet {
     keeper: Mutex<Option<Arc<Keeper>>>,
     running: Mutex<Option<Running>>,
-    // the guests ledger as last read or answered, by the server each record
-    // is of (none for the whole one), and when it was read
-    ledger: Mutex<(BTreeMap<Option<String>, Vec<u8>>, u64)>,
+    // the guests ledger as last read or answered, and when it was read
+    ledger: Mutex<(Ledgers, u64)>,
     // invite lists this device signed, by thing
     invites: Mutex<BTreeMap<String, Vec<u8>>>,
     // each (network, node) joined, and how
