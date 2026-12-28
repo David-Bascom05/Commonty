@@ -5,49 +5,52 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Signers;
-use commonty_storage::repair::{good_piece, missing, run_box, Arbiter, Lease, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Receipt, Report, Throttle};
+use commonty_storage::repair::{good_piece, receipt_name, missing, run_box, Arbiter, Claim, Fleet, FullCheck, Helpers, Lease, LocalArbiter, Quiet, Receipt, Report, Throttle};
 use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::repair::URGENT_AFTER;
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering::SeqCst;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
-// the local arbiter, noting which box was given a claim and which gave it back
-struct Noted {
-    inner: LocalArbiter,
-    claimed: Mutex<Vec<(Lease, u64)>>,
-    released: Mutex<Vec<(Lease, u64)>>,
-}
-
-impl Noted {
-    fn new() -> Noted {
-        Noted { inner: LocalArbiter::from_seed([5; 32]), claimed: Mutex::default(), released: Mutex::default() }
+// The leases, as the storage Worker keeps them: `long` after the last rebuild a
+// claim that does not know of it is no longer refused, and is told of it but by
+// an `old` Worker. And each piece rebuilt, which box was given a claim and
+// which gave it back
+struct Leases { local: LocalArbiter, long: AtomicBool, old: AtomicBool, made: Mutex<[usize; 3]>, claimed: Mutex<Vec<(Lease, u64)>>, released: Mutex<Vec<(Lease, u64)>> }
+impl Leases {
+    fn new() -> Leases {
+        Leases { local: LocalArbiter::from_seed([5; 32]), long: false.into(), old: false.into(), made: Default::default(), claimed: Mutex::default(), released: Mutex::default() }
+    }
+    // claims that came to nothing and were not given back
+    fn left_open(&self) -> usize {
+        self.claimed.lock().unwrap().len() - self.released.lock().unwrap().len() - self.made.lock().unwrap().iter().sum::<usize>()
     }
 }
-
-impl Arbiter for Noted {
-    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool {
-        let given = self.inner.claim(lease, by, target, seen_gen, now);
-        if given {
+impl Arbiter for Leases {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen: u64, now: u64) -> Claim {
+        let said = match self.local.claim(lease, by, target, if self.long.load(SeqCst) { u64::MAX } else { seen }, now) {
+            Claim::Granted(_) if self.old.load(SeqCst) => Claim::Granted(None),
+            said => said,
+        };
+        if said.granted() {
             self.claimed.lock().unwrap().push((*lease, by));
         }
-        given
+        said
     }
-
-    fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt> {
-        self.inner.commit(lease, by, now)
-    }
-
     fn release(&self, lease: &Lease, by: u64) {
         self.released.lock().unwrap().push((*lease, by));
-        self.inner.release(lease, by);
+        self.local.release(lease, by);
     }
-
+    fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt> {
+        let r = self.local.commit(lease, by, now)?;
+        self.made.lock().unwrap()[lease.piece as usize] += 1;
+        Some(r)
+    }
     fn trusts(&self, r: &Receipt) -> bool {
-        self.inner.trusts(r)
+        self.local.trusts(r)
     }
 }
 
@@ -57,10 +60,11 @@ struct World {
     boxes: Vec<Arc<MemStore>>,
     st: Stripe,
     owner: Signers,
-    arbiter: Noted,
+    arbiter: Leases,
     throttle: Throttle,
     quiet: Quiet,
     silent: BTreeMap<u64, u64>,
+    now: u64,
 }
 
 // places 1 to 4; pieces 0, 1, 2 at 1, 2, 3
@@ -99,7 +103,7 @@ fn world() -> World {
         s.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
     }
     let owner = c.signers();
-    World { _dir: dir, c, boxes, st, owner, arbiter: Noted::new(), throttle: Throttle::new(1 << 30), quiet: Quiet::default(), silent: BTreeMap::new() }
+    World { _dir: dir, c, boxes, st, owner, arbiter: Leases::new(), throttle: Throttle::new(1 << 30), quiet: Quiet::default(), silent: BTreeMap::new(), now: 2_000_000 }
 }
 
 impl World {
@@ -119,7 +123,7 @@ impl World {
             spots: 0,
             arbiter: &self.arbiter,
             throttle: &self.throttle,
-            now: 2_000_000,
+            now: self.now,
             full: FullCheck::ALWAYS,
             quiet: &self.quiet,
             frames: &commonty_storage::repair::Unmetered,
@@ -368,7 +372,7 @@ impl World {
             }
         }
         self.silent.clear();
-        self.arbiter = Noted::new();
+        self.arbiter = Leases::new();
         self.throttle = Throttle::new(1 << 30);
         self.quiet = Quiet::default();
     }
@@ -414,18 +418,23 @@ fn a_rebuild_is_done_by_one_box_alone() {
     w.away(2, 2 * URGENT_AFTER);
     let lease = commonty_storage::repair::Lease::of(w.owner.owner, &w.st, 1).unwrap();
     use commonty_storage::repair::Arbiter;
-    assert!(w.arbiter.claim(&lease, 3, 1, 0, 2_000_000));
+    assert!(w.arbiter.claim(&lease, 3, 1, 0, 2_000_000).granted());
     let r = w.round_of(1, &w.c.fleet());
     assert_eq!((r.rebuilt, r.lease_refused), (0, 1));
 
-    let mut w = World::doubled();
-    w.away(2, 2 * URGENT_AFTER);
-    let name = stripe_name(&w.st.bundle, 2, 1);
-    let before = w.boxes[2].get(&name).unwrap();
-    assert_eq!(w.round(&[1]), 1);
-    w.boxes[2].put(&name, &before).unwrap();
-    assert_eq!(w.round(&[3]), 0, "rebuilt twice");
-    assert_eq!(w.holds(1), [4]);
+    // and one back later than the Worker refuses it, with its record from before
+    for (long, old) in [(false, false), (true, false), (true, true)] {
+        let mut w = World::doubled();
+        w.arbiter.old.store(old, SeqCst);
+        w.away(2, 2 * URGENT_AFTER);
+        let name = stripe_name(&w.st.bundle, 2, 1);
+        let before = w.boxes[2].get(&name).unwrap();
+        assert_eq!(w.round(&[1]), 1);
+        w.boxes[2].put(&name, &before).unwrap();
+        w.arbiter.long.store(long, SeqCst);
+        assert_eq!(w.round(&[3]), 0, "rebuilt twice, long {long}, old {old}");
+        assert_eq!(w.holds(1), [4]);
+    }
 }
 
 // After the mend each box cleans up, in any order, whatever the owner's word
@@ -503,7 +512,7 @@ fn a_stop_before_the_record_comes_to_rest() {
                 }
             }
             if !receipt {
-                w.arbiter = Noted::new();
+                w.arbiter = Leases::new();
             }
             let again: usize = (0..3).map(|_| w.round(&order)).sum();
             assert!(again <= !receipt as usize, "receipt {receipt}, {order:?}");
@@ -565,5 +574,167 @@ fn a_rebuild_that_could_not_write_gives_its_claim_back() {
     assert!(claimed.iter().any(|(l, _)| *l == lease), "no box claimed the lost piece");
     assert_eq!(*w.arbiter.released.lock().unwrap(), claimed, "every claim given is given back, by its holder");
     // whichever box wrote nothing, a box that is not that one is not refused
-    assert!(w.arbiter.claim(&lease, 9, 1, 0, 2_000_000), "another holds the claim");
+    assert!(w.arbiter.claim(&lease, 9, 1, 0, 2_000_000).granted(), "another holds the claim");
+}
+
+// Two devices spread one stripe at once, one of them without box 3: box 2 has
+// the one list, the others a newer one that does not name it, so it is given
+// nothing. Its list has piece 0 on box 1, which let it go for the one on 3
+#[test]
+fn a_box_with_a_list_of_its_own_rebuilds_what_another_box_holds_once_at_most() {
+    for (order, long) in orders(&ALL).into_iter().flat_map(|o| [(o.clone(), false), (o, true)]) {
+        let w = world();
+        w.arbiter.long.store(long, SeqCst);
+        let (record, piece) = (stripe_name(&w.st.bundle, 2, 1), |i| piece_name(&w.st.bundle, 2, 1, i));
+        let files: Vec<_> = (0..3).map(|i| w.boxes[i as usize].get(&piece(i)).unwrap()).collect();
+        w.boxes[0].delete(&piece(0)).unwrap();
+        w.boxes[2].delete(&piece(2)).unwrap();
+        for (i, at) in [(0, 3), (1, 4), (2, 1), (2, 4)] {
+            w.boxes[at - 1].put(&piece(i), &files[i as usize]).unwrap();
+        }
+        let list = |rev, at: &[(u64, u64)]| {
+            let holders = at.iter().map(|(piece, place)| Holder { piece: *piece, place: *place, gen: 0 }).collect();
+            Stripe { rev, holders, ..w.st.clone() }.encode()
+        };
+        for b in &w.boxes {
+            b.put(&record, &list(20, &[(0, 3), (1, 4), (2, 1), (2, 4)])).unwrap();
+        }
+        w.boxes[1].put(&record, &list(5, &[(0, 1), (1, 2), (2, 4)])).unwrap();
+        let rev = |b: &Vec<u8>| Stripe::decode(b).unwrap().rev;
+        // one region, so that no box is the better place
+        let mut fleet = w.c.fleet();
+        fleet.places.iter_mut().for_each(|p| p.region = 1);
+        for day in 1..=5 {
+            // a device has seen all there is, and signs the same again
+            w.keep(day, [3, 2, 4]);
+            for place in &order {
+                let before: Vec<_> = w.boxes.iter().map(|b| b.get(&record).unwrap()).collect();
+                w.round_of(*place, &fleet);
+                // whatever comes and goes, these stay
+                assert!([(0, 3), (1, 2), (2, 4)].iter().all(|(i, p)| w.holds(*i).contains(p)), "order {order:?}, long {long}, day {day}");
+                // no box takes an older record
+                for (b, was) in w.boxes.iter().zip(&before) {
+                    if b.get(&record).is_ok_and(|now| rev(&now) < rev(was)) {
+                        b.put(&record, was).unwrap();
+                    }
+                }
+            }
+        }
+        // a box asks the others only before a second time
+        let made = *w.arbiter.made.lock().unwrap();
+        assert!(made.iter().all(|n| *n <= 1), "order {order:?}, long {long}: {made:?}");
+        assert!(w.apart(&[]), "order {order:?}, long {long}");
+        assert_eq!(w.arbiter.left_open(), 0, "order {order:?}, long {long}");
+    }
+}
+
+// Box 2 is lost, its piece rebuilt on box 4, and box 3 is long away meanwhile: it
+// has the record from before. `known`: whether a list or receipt that answers
+// says where the piece went
+fn back_with_the_old_record(old: bool, known: bool) -> World {
+    let mut w = World::doubled();
+    w.arbiter.old.store(old, SeqCst);
+    w.away(2, 2 * URGENT_AFTER);
+    let name = stripe_name(&w.st.bundle, 2, 1);
+    let before: Vec<_> = [0, 2].map(|i| w.boxes[i].get(&name).unwrap()).into();
+    assert_eq!((w.round(&[1]), w.holds(1)), (1, vec![4]));
+    w.arbiter.long.store(true, SeqCst);
+    w.boxes[2].put(&name, &before[1]).unwrap();
+    if !known {
+        w.boxes[0].put(&name, &before[0]).unwrap();
+        w.boxes[0].delete(&receipt_name(&w.st.bundle, 2, 1, 1)).unwrap();
+    }
+    w
+}
+
+// It is given the lease before it finds the copy, sends nothing and gives the
+// lease back: another box may claim it at once. That copy dies next, and the piece
+// is rebuilt
+#[test]
+fn a_lease_not_used_is_given_back_at_once() {
+    for old in [false, true] {
+        let mut w = back_with_the_old_record(old, true);
+        assert_eq!((w.round(&[3]), w.holds(1)), (0, vec![4]));
+        assert_eq!(w.arbiter.left_open(), 0, "old {old}");
+        let lease = Lease::of(w.owner.owner, &w.st, 1).unwrap();
+        assert!(w.arbiter.claim(&lease, 1, 5, 1, w.now).granted(), "old {old}");
+        w.arbiter.release(&lease, 1);
+        w.away(4, 2 * URGENT_AFTER);
+        w.another_box();
+        assert_eq!((w.round(&[1, 3]), w.holds(1)), (1, vec![5]), "old {old}");
+    }
+}
+
+// The arbiter counted a rebuild and no box that answers knows where it went: the
+// piece is made again, and its line in the list counts on from the arbiter
+#[test]
+fn a_rebuild_nobody_knows_of_holds_none_up() {
+    for old in [false, true] {
+        let mut w = back_with_the_old_record(old, false);
+        w.away(4, 2 * URGENT_AFTER);
+        w.another_box();
+        assert_eq!((w.round(&[3, 1]), w.holds(1)), (1, vec![5]), "old {old}");
+        let st = Stripe::decode(&w.boxes[2].get(&stripe_name(&w.st.bundle, 2, 1)).unwrap()).unwrap();
+        assert!(st.holders.contains(&Holder { piece: 1, place: 5, gen: 2 }), "old {old}: {:?}", st.holders);
+        assert_eq!(w.round(&[1, 3, 5]), 0, "old {old}: at rest");
+    }
+}
+
+// Box 1 is lost while box 2 is off, and then the box its piece was rebuilt on:
+// box 2 comes back with a list from before both. Nothing is rebuilt for it, and no
+// good copy goes
+#[test]
+fn a_list_from_before_two_losses_costs_no_rebuild() {
+    for (order, long) in orders(&[2, 3, 5]).into_iter().flat_map(|o| [(o.clone(), false), (o, true)]) {
+        let when = format!("order {order:?}, long {long}");
+        let mut w = world();
+        w.another_box();
+        w.another_box();
+        // piece 1 on box 5 too, so that the others can rebuild without box 2
+        let (record, one) = (stripe_name(&w.st.bundle, 2, 1), piece_name(&w.st.bundle, 2, 1, 1));
+        w.boxes[4].put(&one, &w.boxes[1].get(&one).unwrap()).unwrap();
+        w.st.holders.push(Holder { piece: 1, place: 5, gen: 0 });
+        w.st.rev += 1;
+        for at in [1, 2, 3, 5] {
+            w.boxes[at - 1].put(&record, &w.st.encode()).unwrap();
+        }
+        w.away(2, 1);
+        for lost in 1..=2 {
+            let at = if lost == 1 { 1 } else { w.holds(0)[0] };
+            w.away(at, 2 * URGENT_AFTER);
+            w.round(&[3, 5]);
+            w.round(&[3, 5]);
+            assert_eq!((*w.arbiter.made.lock().unwrap(), w.holds(0).len()), ([lost, 0, 0], 1), "{when}");
+        }
+        let last = w.holds(0)[0];
+        w.back(2);
+        w.arbiter.long.store(long, SeqCst);
+        let stays = |w: &World, day: u64| {
+            assert!([(0, last), (1, 2), (2, 3)].iter().all(|(i, p)| w.holds(*i).contains(p)), "{when}, day {day}");
+            let made = *w.arbiter.made.lock().unwrap();
+            assert_eq!(made, [2, 0, 0], "{when}, day {day}");
+        };
+        for day in 1..=5 {
+            w.keep(day, [last, 2, 3]);
+            for place in &order {
+                w.round(&[*place]);
+                stays(&w, day);
+            }
+        }
+        // the lost ones are back with what they had
+        for p in 1..=6 {
+            w.back(p);
+        }
+        for day in 6..=8 {
+            w.keep(day, [last, 2, 3]);
+            for place in 1..=6 {
+                w.round(&[place]);
+                stays(&w, day);
+            }
+        }
+        let made = *w.arbiter.made.lock().unwrap();
+        (1..=6).for_each(|p| { w.round(&[p]); });
+        assert_eq!(made, *w.arbiter.made.lock().unwrap(), "{when}: at rest");
+        assert_eq!(w.arbiter.left_open(), 0, "{when}: every claim ends or is given back");
+    }
 }

@@ -14,6 +14,8 @@
 //! answered wrongly (`note_look`).
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::time::{Duration, Instant};
 
 const FOUND: &str = "pieces-short";
 /// Two looks this far apart have to find a file short before it is named.
@@ -111,6 +113,14 @@ struct Found {
     unsent: bool,
 }
 
+/// The places that did not tell all they hold in the time they had: those that
+/// do not answer, and those that did and were not finished
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Untold {
+    pub silent: Vec<u64>,
+    pub unfinished: Vec<u64>,
+}
+
 impl Client {
     /// A look at every box this device knows; none while one of them is not
     /// attached.
@@ -126,6 +136,88 @@ impl Client {
             held: HashSet::new(),
             requests: 0,
         })
+    }
+
+    /// How far apart the pieces of the stored files are where the boxes hold
+    /// them now, the least of them all: a box rebuilds a piece without this
+    /// device hearing of it. A place that has not told all in `within` counts
+    /// with what the catalog puts there, and is named: then the count is not
+    /// confirmed. All places are asked side by side.
+    pub fn spread_held(&self, within: Duration) -> Option<(Spread, Untold)> {
+        let places = self.places();
+        let stored = || self.cat.bundles.values().filter(|b| b.state == BundleState::Stored).filter_map(|b| b.stripe.as_ref());
+        // of all a box names, only these are kept
+        let known: Arc<HashSet<[u8; 16]>> = Arc::new(stored().flat_map(|st| (0..st.n()).map(|i| mark(&piece_name(&st.bundle, st.k, st.m, i)))).collect());
+        let began = Instant::now();
+        let asked: Vec<_> = places
+            .iter()
+            .map(|p| {
+                let (say, said) = std::sync::mpsc::channel();
+                let answers = Arc::new(AtomicBool::new(false));
+                if let Some(s) = self.stores.get(&p.id).filter(|_| p.up).cloned() {
+                    let (known, answers) = (known.clone(), answers.clone());
+                    // left behind when it hangs; it asks nothing more once the
+                    // time is over
+                    std::thread::spawn(move || {
+                        let mut look = Look { stores: vec![s], bundles: HashSet::new(), box_at: 0, shard: None, after: String::new(), held: HashSet::new(), requests: 0 };
+                        let mut has = HashSet::new();
+                        while began.elapsed() < within {
+                            let step = look.step();
+                            answers.store(step.is_ok(), SeqCst);
+                            let Ok(more) = step else { return };
+                            has.extend(look.held.drain().filter(|n| known.contains(n)));
+                            if !more {
+                                return drop(say.send(has));
+                            }
+                        }
+                    });
+                }
+                (p.id, said, answers)
+            })
+            .collect();
+        let mut untold = Untold::default();
+        let mut held: Vec<(u64, Option<HashSet<[u8; 16]>>)> = Vec::new();
+        for (p, said, answers) in asked {
+            let all = said.recv_timeout(within.saturating_sub(began.elapsed())).ok();
+            if all.is_none() {
+                let of = if answers.load(SeqCst) { &mut untold.unfinished } else { &mut untold.silent };
+                of.push(p);
+            }
+            held.push((p, all));
+        }
+        stored()
+            .map(|st| {
+                let at: Vec<Vec<u64>> = (0..st.n())
+                    .map(|i| {
+                        let name = mark(&piece_name(&st.bundle, st.k, st.m, i));
+                        let known = |p: u64| st.holders.iter().any(|h| h.piece == i as u64 && h.place == p);
+                        held.iter().filter(|(p, has)| has.as_ref().map_or_else(|| known(*p), |h| h.contains(&name))).map(|(p, _)| *p).collect()
+                    })
+                    .collect();
+                let boxes: Vec<Vec<u64>> = at.iter().map(|c| c.iter().map(|p| repair::box_of(&places, *p)).collect()).collect();
+                let sits = repair::apart(&boxes);
+                let chosen: Vec<u64> = at
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let own = sits.iter().find(|(_, x)| *x == i).map(|(b, _)| *b);
+                        c.iter().find(|p| own.is_none_or(|b| b == repair::box_of(&places, **p))).copied().unwrap_or(u64::MAX - i as u64)
+                    })
+                    .collect();
+                // a piece on no box is one lost already
+                let gone = at.iter().filter(|c| c.is_empty()).count() as u64;
+                let there: Vec<u64> = chosen.iter().zip(&at).filter(|(_, c)| !c.is_empty()).map(|(p, _)| *p).collect();
+                spread(&places, &there, (st.m as u64).saturating_sub(gone))
+            })
+            .reduce(least)
+            .map(|s| (s, untold))
+    }
+
+    /// The names of the boxes these places are in, each once.
+    pub fn boxes_of(&self, places: &[u64]) -> Vec<String> {
+        let base = |p: u64| self.disk_places.iter().find(|(d, _)| *d == p).map_or(p, |(_, b)| *b);
+        let bases: BTreeSet<u64> = places.iter().map(|p| base(*p)).collect();
+        self.cat.boxes.iter().filter(|b| bases.contains(&b.place)).map(|b| b.name.clone()).collect()
     }
 
     /// What a whole look found short, of every bundle the catalog still has:
@@ -281,5 +373,20 @@ impl Resend {
             }
         }
         Ok(())
+    }
+}
+
+/// The less of two in everything.
+pub(super) fn least(a: Spread, b: Spread) -> Spread {
+    Spread {
+        pieces: a.pieces.max(b.pieces),
+        regions: a.regions.min(b.regions),
+        homes: a.homes.min(b.homes),
+        boxes: a.boxes.min(b.boxes),
+        disks: a.disks.min(b.disks),
+        region_failures: a.region_failures.min(b.region_failures),
+        home_failures: a.home_failures.min(b.home_failures),
+        box_failures: a.box_failures.min(b.box_failures),
+        disk_failures: a.disk_failures.min(b.disk_failures),
     }
 }

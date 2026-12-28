@@ -259,6 +259,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 let mut repairer = Repairer::linked(&dcfg, &key, local, link.clone())?.on_disk(d).with_listed(listed.clone()).sharing_daemon(&peer_cache, &throttle);
                 repairer.binding = tpm_binding(&cfg);
                 let s = PieceServer::new(store, key.clone(), &owners, &peers, &checkers, cfg.staged_limit)
+                    .with_time_scale(cfg.time_scale)
                     .with_removed(repairer.removed.clone())
                     .with_listed(listed.clone())
                     .on_disk(d);

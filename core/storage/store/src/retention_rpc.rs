@@ -362,13 +362,46 @@ impl Disk {
     }
 }
 
+impl Op {
+    /// Changes nothing and promises nothing.
+    fn only_reads(&self) -> bool {
+        matches!(self, Op::Get | Op::Range | Op::Exists | Op::List | Op::ListPage | Op::Space | Op::Capability)
+    }
+}
+
+/// The accounts of this machine that may only read, by name, in the variable
+/// `COMMONTY_RETENTION_READERS`: programs strangers talk to. A name the machine
+/// does not have is an error, never a reader let through.
+#[cfg(target_os = "linux")]
+fn readers() -> io::Result<Vec<u32>> {
+    let Ok(names) = std::env::var("COMMONTY_RETENTION_READERS") else { return Ok(Vec::new()) };
+    let users = std::fs::read_to_string("/etc/passwd")?;
+    names.split_whitespace().map(|name| {
+        let user = users.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f.first() == Some(&name));
+        user.and_then(|f| f.get(2)?.parse().ok()).ok_or_else(|| invalid(format!("no such reader: {name}")))
+    }).collect()
+}
+#[cfg(all(unix, not(target_os = "linux")))]
+fn readers() -> io::Result<Vec<u32>> { Ok(Vec::new()) }
+
+/// Whether the program at the other end is one of `readers`, by the account
+/// the kernel says it connected as; one it cannot tell is, when there are any.
+#[cfg(unix)]
+fn is_reader(stream: &std::os::unix::net::UnixStream, readers: &[u32]) -> bool {
+    if readers.is_empty() { return false; }
+    #[cfg(target_os = "linux")]
+    { rustix::net::sockopt::socket_peercred(stream).map_or(true, |c| readers.contains(&c.uid.as_raw())) }
+    #[cfg(not(target_os = "linux"))]
+    { let _ = stream; true }
+}
+
 #[cfg(unix)]
 pub fn serve(socket: &Path, disks: Vec<Option<Arc<Disk>>>) -> io::Result<()> {
     use std::os::unix::{fs::PermissionsExt, net::UnixListener};
     if socket.exists() { std::fs::remove_file(socket)?; }
     let listener = UnixListener::bind(socket)?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))?;
-    serve_listener(listener,disks)
+    serve_listener_to(listener,disks,readers()?)
 }
 
 fn worker_slots(ram_bytes: u64, cgroup_bytes: Option<u64>) -> usize {
@@ -402,6 +435,12 @@ pub const MEMORY_FLOOR_MESSAGE:&str="this box has too little memory to store (at
 /// before starting their authority thread; no readiness polling is required.
 #[cfg(unix)]
 pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option<Arc<Disk>>>)->io::Result<()> {
+    serve_listener_to(listener,disks,Vec::new())
+}
+
+/// The same, where the accounts `readers` may only read.
+#[cfg(unix)]
+pub fn serve_listener_to(listener:std::os::unix::net::UnixListener,disks:Vec<Option<Arc<Disk>>>,readers:Vec<u32>)->io::Result<()> {
     let disks = Arc::new(disks);
     // Limit body/response residency, not just pending socket count. Small
     // boxes serialize authority operations; larger boxes get two workers.
@@ -412,16 +451,21 @@ pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option
         eprintln!("ALERT: {MEMORY_FLOOR_MESSAGE}");
         return refuse_all(listener);
     }
-    let (tx, rx) = std::sync::mpsc::sync_channel::<crate::coverage::DeadlineStream>(8);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<(crate::coverage::DeadlineStream,bool)>(8);
     let rx = Arc::new(Mutex::new(rx));
     for _ in 0..workers {
         let (rx, disks) = (rx.clone(), disks.clone());
         std::thread::spawn(move || loop {
-            let Ok(mut stream) = rx.lock().unwrap_or_else(|e| e.into_inner()).recv() else { break };
+            let Ok((mut stream,reader)) = rx.lock().unwrap_or_else(|e| e.into_inner()).recv() else { break };
             let result = (|| {
                 let req: Request = serde_json::from_slice(&frame(&mut stream, MAX_HEADER)?).map_err(invalid)?;
                 let limit=if matches!(req.op,Op::Put|Op::Commit|Op::CommitListed|Op::Certificate|Op::SharedAuthorization){MAX_BODY}else{0};
                 let body = frame(&mut stream, limit)?;
+                // the whole request is off the socket first: the caller reads this
+                // answer instead of a broken pipe
+                if reader && !req.op.only_reads() {
+                    return Err(io::Error::new(io::ErrorKind::PermissionDenied, "this program may only read the store"));
+                }
                 let disk = disks.get(req.disk as usize).and_then(Option::as_ref).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "retention disk unavailable"))?;
                 disk.dispatch(req, &body)
             })();
@@ -439,8 +483,10 @@ pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option
     for connection in listener.incoming() {
         // Queue residence is part of the same deadline. A full queue closes
         // excess sockets before reading or allocating their body.
-        let stream = crate::coverage::DeadlineStream::new(connection?,std::time::Duration::from_secs(60));
-        match tx.try_send(stream) {
+        let connection = connection?;
+        let reader = is_reader(&connection,&readers);
+        let stream = crate::coverage::DeadlineStream::new(connection,std::time::Duration::from_secs(60));
+        match tx.try_send((stream,reader)) {
             Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return Err(invalid("retention workers stopped")),
         }

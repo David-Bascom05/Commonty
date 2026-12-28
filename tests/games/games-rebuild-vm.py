@@ -208,5 +208,10 @@ with subtest("a rebuild nothing stops, onto the next image"):
     assert status()["rebuildFailed"] is None
 
 with subtest("and it still saves"):
-    ask(do="save")
-    assert max(backups()) > max(SAVES)
+    # a world nobody changed since is in the newest backup already
+    assert ask(do="save")["save"] == max(SAVES)
+    assert backups() == SAVES
+    inside("echo 'played on' > /home/container/world/level")
+    n = ask(do="save")["save"]
+    assert n > max(SAVES) and max(backups()) == n, (n, backups())
+    assert inside(f"cat /home/commonty-game/saves/{n:012d}/world/level") == "played on"

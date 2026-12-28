@@ -181,12 +181,16 @@ impl Private<'_> {
 impl Area for Private<'_> {
     fn names(&mut self, dir: &str) -> Vec<String> {
         let under = format!("{}{dir}/", self.base);
-        self.c
-            .list()
+        let listed = self.c.list();
+        let apart = match dir == crate::talk::DIR {
+            true => crate::repo::held_apart(&listed, self.base["git/".len()..].trim_end_matches('/')),
+            false => Default::default(),
+        };
+        listed
             .into_iter()
             .filter(|l| !l.conflict)
             .filter_map(|l| l.path.strip_prefix(&under).map(str::to_string))
-            .filter(|n| !n.contains('/'))
+            .filter(|n| !n.contains('/') && !apart.contains(n))
             .collect()
     }
     fn get(&mut self, name: &str) -> Result<Vec<u8>, String> {

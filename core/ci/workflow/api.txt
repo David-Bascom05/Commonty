@@ -116,6 +116,7 @@ crate::cache: pub fn save(entries: &mut Vec<Entry>, entry: Entry) -> Result<(), 
 crate::cache: pub fn write_scope(event: &Event) -> String
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub authors_machine: bool
+crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub issued: u64
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub name: String
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub passed: bool
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub workflow: String

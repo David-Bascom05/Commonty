@@ -146,8 +146,8 @@ MAY = {
     "core/games/runner/src/main.rs": {OWN: "main"},
     "core/games/runner/src/serve.rs": {SPENT: "take"},
     "core/games/runner/src/world.rs": {
-        OWN: "put",
-        "a save never finished, and complete ones past the number kept": "prune",
+        OWN: "clear_unfinished put save",
+        "a backup whose files the good one before it holds too, byte for byte, or one past the number or the room kept; where only one can stay beside a new one, that one was read to its end first": "let_go",
     },
     "core/git/box/src/bin/commonty-git-box.rs": {OWN: "bundle"},
     "core/git/box/src/scan.rs": {
@@ -175,11 +175,12 @@ MAY = {
     "core/git/remote/src/packages.rs": {ASKED: "delete", OWN: "oci publish"},
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
-        OWN: "move_to_with named_in pack_reached transfer_lfs",
-        ASKED: "delete rename",
+        OWN: "carry named_in pack_reached transfer_lfs",
+        ASKED: "delete_for",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
-        "the public copy of a repository that went private": "clean_public",
+        "the public copy of a repository that went private or was deleted": "clean_public clear_but_talk",
+        "each is written where its repository is now, or set aside in the owner's storage; what can't be read, or whose repository may be on a box not heard, stays": "carry_waiting",
         "the owner's order to delete the repository is written, and no newer one is under its name": "clear_private remove_from",
     },
     "core/git/remote/src/runs.rs": {OWN: "artifacts_commit", SPENT: "advance leave"},

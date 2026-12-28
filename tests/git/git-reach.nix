@@ -8,6 +8,24 @@
 let
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   key = "/var/lib/storage-key/box.key";
+  # asks the box's store one thing over its socket (retention_rpc.rs) and says
+  # as the probe does whether it was refused; any other error fails the test
+  ask = pkgs.writers.writePython3 "ask-store" { flakeIgnore = [ "E501" ]; } ''
+    import json
+    import socket
+    import struct
+    import sys
+
+    s = socket.socket(socket.AF_UNIX)
+    s.connect("/run/commonty-retention/store.sock")
+    head = json.dumps({"disk": 0, "op": sys.argv[1], "name": sys.argv[2]}).encode()
+    body = b"x" if sys.argv[1] == "Put" else b""
+    s.sendall(struct.pack("<Q", len(head)) + head + struct.pack("<Q", len(body)) + body)
+    f = s.makefile("rb")
+    error = json.loads(f.read(struct.unpack("<Q", f.read(8))[0]))["error"]
+    print(f"{sys.argv[3]}:", "reached" if error is None else "refused" if error[0] == "permission" else error)
+  '';
+  name = "o/${lib.strings.replicate 32 "ab"}/pieces/ab/x";
   probe = pkgs.writeShellScript "git-reach-probe" ''
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.util-linux pkgs.bash pkgs.socat ]}
     says() { if "''${@:2}" >/dev/null 2>&1; then echo "$1: reached"; else echo "$1: refused"; fi; }
@@ -22,6 +40,9 @@ let
     says attach socat -u /dev/null UNIX-CONNECT:/run/commonty-network/attach.sock
     says secret cat /run/secrets/test
     says store socat -u /dev/null UNIX-CONNECT:/run/commonty-retention/store.sock
+    ${ask} List o/ store-read
+    ${ask} Put ${name} store-write
+    ${ask} Delete ${name} store-delete
   '';
   # the site's name, for this VM alone: the links to large files start with it
   cert = pkgs.runCommand "git-reach-cert" { nativeBuildInputs = [ pkgs.openssl ]; } ''

@@ -327,6 +327,12 @@ pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>> {
     Ok(all)
 }
 
+/// The same without what costs next to nothing: the ids of those the game
+/// fetches itself
+pub fn heavy(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>> {
+    Ok(files(server, m)?.into_iter().filter(|p| p != ids::RECORD).collect())
+}
+
 /// The mods of a backup that are not here any more, put in again as they were
 /// then. One that is here stays as it is now, on or off, whatever its version
 pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()> {

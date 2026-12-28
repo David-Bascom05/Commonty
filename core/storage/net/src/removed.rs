@@ -738,6 +738,10 @@ impl RootSource for std::sync::Arc<UsersLog> {
 // stays.
 // how soon a mismatch, or a log that could not be read, asks the log again
 pub const RETRY: u64 = 2;
+// how long a name not known may ask for an early read, and how many such
+// names are remembered
+const STRANGER: u64 = 120;
+const STRANGERS: usize = 4096;
 
 // What the users log says of a chain's root
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -790,6 +794,8 @@ pub struct RootGate {
     every: u64,
     gate: Mutex<Gate>,
     reading: std::sync::atomic::AtomicBool,
+    // when each name the log does not hold was first asked about
+    strangers: Mutex<BTreeMap<Key, u64>>,
     // where the roots the log moved on from are kept across restarts
     file: Option<std::path::PathBuf>,
 }
@@ -813,6 +819,7 @@ impl RootGate {
                 book: Book::default(),
             }),
             reading: std::sync::atomic::AtomicBool::new(false),
+            strangers: Mutex::default(),
             file: None,
         }
     }
@@ -889,12 +896,27 @@ impl RootGate {
                 }
             }
         }
-        self.source.sooner();
+        if self.new_stranger(storage, now) {
+            self.source.sooner();
+        }
         // As in `refresh`, ask about no account. The original root may
         // already be in `gone` after recovery, which would short-circuit
         // `check(storage, storage)` before reading current membership.
         let _ = self.check(&[0; 32], &[0; 32], now);
         self.gate.lock().unwrap_or_else(|e| e.into_inner()).book.member(storage)
+    }
+
+    // Whether a name not known is new enough to read the log sooner for: a
+    // member who just signed up is in it within STRANGER seconds. A name that
+    // stays unknown, asked about on every pass, then waits for the reads made
+    // anyway, every `every` seconds
+    fn new_stranger(&self, storage: &Key, now: u64) -> bool {
+        let mut s = self.strangers.lock().unwrap_or_else(|e| e.into_inner());
+        if s.len() >= STRANGERS && !s.contains_key(storage) {
+            s.clear();
+        }
+        let first = *s.entry(*storage).or_insert(now);
+        now < first.saturating_add(STRANGER)
     }
 
     // The log read again when the table is older than `every`: members
@@ -1271,6 +1293,28 @@ mod tests {
         assert!(g.refresh_due(110));
         g.reading.store(true, std::sync::atomic::Ordering::Release);
         assert!(!g.refresh_due(110));
+    }
+
+    // a pass every 30 seconds that comes upon a name the log never holds asks
+    // for early reads for two minutes, not all day; a name new after that
+    // has its own two minutes
+    #[test]
+    fn a_name_that_stays_unknown_reads_the_log_early_only_at_first() {
+        struct Asked(std::sync::Arc<std::sync::atomic::AtomicU32>);
+        impl RootSource for Asked {
+            fn roots(&self) -> Result<BTreeMap<Key, Key>, String> { Ok(BTreeMap::from([([1; 32], [2; 32])])) }
+            fn sooner(&self) { self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+        }
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let g = RootGate::new(Box::new(Asked(asked.clone())), LOG_EVERY);
+        let t = 1_000_000;
+        for at in (t..t + 24 * 60 * 60).step_by(30) {
+            assert!(!g.member(&[9; 32], at));
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 4);
+        assert!(!g.member(&[8; 32], t + 24 * 60 * 60));
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 5);
+        assert!(g.member(&[1; 32], t + 24 * 60 * 60));
     }
 
     // A root the log moved on from stays refused for requests, the log

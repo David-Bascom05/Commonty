@@ -5,7 +5,7 @@ use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
 use commonty_storage::piece;
 use commonty_storage::repair::{
-    receipt_name, run_box, Arbiter, Helpers, Lease, LocalArbiter, NoArbiter, Receipt, Throttle,
+    receipt_name, run_box, Arbiter, Claim, Helpers, Lease, LocalArbiter, NoArbiter, Receipt, Throttle,
 };
 use commonty_storage::spot;
 use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep, Stripe};
@@ -365,14 +365,15 @@ fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
             // its own place is refused, whatever generation it claims to have seen
             assert!(!c
                 .arbiter
-                .claim(&lease, liar_place, liar_place, 999, 1_000_000));
+                .claim(&lease, liar_place, liar_place, 999, 1_000_000)
+                .granted());
             // an honest place holding nothing of the stripe gets a damaged copy
             // that still has a good header, and a receipt naming it
             let h = (0..5u64)
                 .map(|i| i + 1)
                 .find(|p| !st.holders.iter().any(|x| x.place == *p))
                 .unwrap();
-            assert!(c.arbiter.claim(&lease, liar_place, h, 999, 1_000_000));
+            assert!(c.arbiter.claim(&lease, liar_place, h, 999, 1_000_000).granted());
             let receipt = c.arbiter.commit(&lease, liar_place, 1_000_000).unwrap();
             assert_eq!((receipt.place, receipt.gen), (h, 1), "the arbiter chose");
             let pname = piece_name(&st.bundle, st.k, st.m, a.piece as u32);
@@ -434,8 +435,8 @@ impl Forger {
 }
 
 impl Arbiter for Forger {
-    fn claim(&self, _: &Lease, _: u64, _: u64, _: u64, _: u64) -> bool {
-        true
+    fn claim(&self, _: &Lease, _: u64, _: u64, _: u64, _: u64) -> Claim {
+        Claim::Granted(Some(0))
     }
     fn commit(&self, _: &Lease, _: u64, _: u64) -> Option<Receipt> {
         None
@@ -813,10 +814,10 @@ fn diverging_views_never_commit_two_rebuilds() {
         };
         let owner = c.signers();
         let lost = |_: u64| LOST;
-        // b read its record before a's update reached it: they run at once
-        let b_store = &boxes[(b - 1) as usize];
+        // b read the records, its own and the others', before a's update
+        // reached any: they run at once
         let rec_name = stripe_name(&st.bundle, st.k, st.m);
-        let b_record = b_store.get(&rec_name).unwrap();
+        let before: Vec<_> = others.iter().map(|p| (*p, boxes[(p - 1) as usize].get(&rec_name).unwrap())).collect();
         let ra = run_box(
             &full,
             idx(&full, a),
@@ -830,7 +831,9 @@ fn diverging_views_never_commit_two_rebuilds() {
                 quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered
             },
         );
-        b_store.put(&rec_name, &b_record).unwrap();
+        for (p, record) in &before {
+            boxes[(p - 1) as usize].put(&rec_name, record).unwrap();
+        }
         let rb = run_box(
             &view_b,
             idx(&view_b, b),
@@ -1069,7 +1072,7 @@ fn receipts_and_lists_do_not_steer_the_owners_record() {
         .put(&pname, &honest[a.place as usize - 1].get(&pname).unwrap())
         .unwrap();
     let lease = Lease::of(c.owner(), &st, a.piece).unwrap();
-    assert!(c.arbiter.claim(&lease, 77, h, 0, 1_000_000));
+    assert!(c.arbiter.claim(&lease, 77, h, 0, 1_000_000).granted());
     let receipt = c.arbiter.commit(&lease, 77, 1_000_000).unwrap();
     for b in &honest {
         b.put(
@@ -1264,7 +1267,7 @@ fn a_record_signed_before_a_second_rebuild_does_not_drop_it() {
     let lease = Lease::of(c.owner(), &st, a.piece).unwrap();
     let mut receipt = None;
     for gen in 0..2 {
-        assert!(c.arbiter.claim(&lease, h, a.place, gen, 1_000_000));
+        assert!(c.arbiter.claim(&lease, h, a.place, gen, 1_000_000).granted());
         receipt = c.arbiter.commit(&lease, h, 1_000_000);
     }
     let receipt = receipt.unwrap();

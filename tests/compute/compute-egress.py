@@ -4,8 +4,12 @@ for m in (lan, internet):
     m.wait_for_open_port(80)
 internet.wait_for_open_port(25)
 internet.wait_for_open_port(3333)
-box.wait_for_unit("commonty-compute-firewall.service")
-box.wait_for_unit("commonty-compute-lan.service")
+with subtest("the rules load by themselves after a failure at boot"):
+    box.wait_until_succeeds("test $(systemctl show -P NRestarts commonty-compute-firewall) -ge 3", timeout=60)
+    box.fail("nft list table inet commonty-compute")
+    box.succeed("touch /run/rules-may-load")
+    for unit in ("firewall", "lan"):
+        box.wait_until_succeeds(f"systemctl is-active commonty-compute-{unit}", timeout=30)
 box.wait_for_open_port(8080)
 
 def vm(url):

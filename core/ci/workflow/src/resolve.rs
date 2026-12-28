@@ -58,6 +58,18 @@ pub fn job_document(document: &mut Yaml, job: &str, resolved: Option<&Resolved>,
     // the device schedules; the guest runs one job now
     root.remove(key("concurrency"));
     root.remove(key("run-name"));
+    // it has decided that the workflow runs, also where the changed files are
+    // not known; the engine would ask the filters again and refuse. `types`
+    // stay: without them the engine takes only the usual ones
+    if let Some(on) = root.get_mut(key("on")).and_then(Yaml::as_mapping_mut) {
+        for (_, event) in on.iter_mut() {
+            if let Some(event) = event.as_mapping_mut() {
+                for filter in ["branches", "branches-ignore", "tags", "tags-ignore", "paths", "paths-ignore"] {
+                    event.remove(key(filter));
+                }
+            }
+        }
+    }
     if let Some(env) = root.get_mut(key("env")) {
         walk(env, known, &contexts, 0)?;
     }
@@ -84,6 +96,17 @@ pub fn job_document(document: &mut Yaml, job: &str, resolved: Option<&Resolved>,
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_filters_the_device_judged_are_not_asked_again() {
+        let mut doc: Yaml = yaml_serde::from_str(
+            "on:\n  push: {branches: [main], tags-ignore: [x], paths: ['src/**']}\n  pull_request: {types: [closed], paths-ignore: ['docs/**']}\n  workflow_dispatch: {inputs: {base: {default: a}}}\njobs: {a: {runs-on: x, steps: []}}\n",
+        )
+        .unwrap();
+        job_document(&mut doc, "a", None, &[]).unwrap();
+        let left: Yaml = yaml_serde::from_str("push: {}\npull_request: {types: [closed]}\nworkflow_dispatch: {inputs: {base: {default: a}}}\n").unwrap();
+        assert_eq!(doc["on"], left);
+    }
 
     #[test]
     fn one_job_one_leg_with_needs_filled_in() {

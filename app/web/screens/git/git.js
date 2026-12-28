@@ -1881,8 +1881,11 @@ function access(p, host, repo) {
     } catch (e) { host.fail(e); flip.disabled = false; }
   };
   const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
-    onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
-      text: `The whole history of ${full} becomes public, with its releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private. Issues and pull requests written so far are not carried over: they are hidden while it is public.` })) });
+    onclick: () => confirmPopup(repo.public
+      ? { title: `Make ${full} private?`, yes: "Make private", danger: false, onyes: () => change(false),
+        text: "Only you can open it then. Others can no longer clone it or read its issues, and what they wrote is hidden until it is public again. Copies they have already stay with them." }
+      : { title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
+        text: `The whole history of ${full} becomes public, with its issues, pull requests, earlier names, releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private.` }) });
   return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
 }
 
@@ -1925,8 +1928,34 @@ function settings(p, host, root) {
     };
     main.append(
       sideNav(SECTIONS, p.section, (key) => to.settings(p.owner, p.repo, key)),
-      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
+      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }),
+        ["general", "access"].includes(p.section) ? unreadCard(p, host) : "", bodies[p.section]()));
   });
+}
+
+// shown only while some of its issues, comments or rules do not read: they
+// hold up a push, a new name and a change of who can see it
+function unreadCard(p, host) {
+  const card = el("div", { className: "card", hidden: true });
+  host.data.unread(p.repo).then(({ records, away }) => {
+    if (!records.length) return;
+    const one = records.length === 1;
+    const leave = el("c-button", { variant: "danger", label: "Leave out", onclick: () => confirmPopup({
+      title: one ? "Leave it out?" : `Leave ${records.length} out?`,
+      text: `${one ? "It" : "Each"} may be an issue, a comment or a branch rule, which then no longer protects its branch. ${one ? "It is" : "They are"} not kept when you rename the repository or change who can see it.${away ? " A box is away and may still have it." : ""}`,
+      yes: "Leave out", danger: true,
+      onyes: async () => {
+        try {
+          for (let i = 0; i < records.length; i += 1000) await host.data.setAside(p.repo, records.slice(i, i + 1000));
+          card.hidden = true; host.toast("Left out");
+        } catch (e) { host.fail(e); throw e; }
+      } }) });
+    card.append(el("div", { className: "setting" }, el("h3", { text: "Cannot be read" }), leave,
+      el("p", { className: "note", text: `${one ? "A record" : `${records.length} records`} of its issues, comments and rules. Pushing and renaming wait for ${one ? "it" : "them"}.` }),
+      el("p", { className: "note" }, ...records.slice(0, 20).flatMap((id) => [el("code", { text: id.slice(0, 16), title: id }), " "]))));
+    card.hidden = false;
+  }).catch(() => {}); // only a hint: a push, a new name or a change of who sees it says so itself
+  return card;
 }
 
 // ---- issues and pull requests (docs/design/git.md, Collaboration)
@@ -2602,6 +2631,8 @@ export function appData(call, me, onChange) {
     rename: (r, toName) => wrote(call({ do: "rename", repo: r, to: toName })),
     // gone from every list at once, not drawn from what was kept
     remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
+    unread: (r) => call({ do: "unread", repo: r }),
+    setAside: (r, ids) => wrote(call({ do: "setAside", repo: r, ids })),
     setPublic: (r, isPublic) => wrote(call({ do: "visibility", repo: r, public: isPublic })),
     rulesets: (r) => call({ do: "rulesets", repo: r }),
     rulesetSave: (r, set) => wrote(call({ do: "rulesetSave", repo: r, set })),

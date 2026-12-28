@@ -138,6 +138,8 @@ type Batch = (Vec<String>, BTreeMap<usize, (Key, String)>);
 pub struct Allowance {
     path: PathBuf,
     state: Mutex<State>,
+    // when the month's key was last asked for
+    asked: Mutex<Option<u64>>,
 }
 
 fn random_index(n: usize) -> usize {
@@ -162,7 +164,7 @@ impl Allowance {
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .map(|v| State::from_json(&v))
             .unwrap_or(State { version: VERSION, ..State::default() });
-        Allowance { path, state: Mutex::new(state) }
+        Allowance { path, state: Mutex::new(state), asked: Mutex::new(None) }
     }
 
     fn save(&self, s: &State) {
@@ -295,8 +297,10 @@ impl Allowance {
     // refused. Nothing is sent before the hour is up.
     pub fn check_due(&self, users: &str, key: &SigningKey, entry: &BoxEntry) -> Result<usize, String> {
         let t = now();
-        if let Err(e) = self.learn_key(users) {
-            eprintln!("allowance: the month's key: {e}");
+        if self.key_due(t) {
+            if let Err(e) = self.learn_key(users) {
+                eprintln!("allowance: the month's key: {e}");
+            }
         }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -391,6 +395,21 @@ impl Allowance {
     // checks failed in a row (FAILING or more: no copy is taken)
     pub fn failures(&self) -> u32 {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).failures
+    }
+
+    // Whether to ask for the month's key now: only while it is not known, and
+    // once an hour, as this is called every few seconds and a Worker that has
+    // no key to give would be asked thousands of times a day
+    fn key_due(&self, t: u64) -> bool {
+        if self.month_key(al::month_of(t)).is_some() {
+            return false;
+        }
+        let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+        if asked.is_some_and(|at| t >= at && t - at < EVERY) {
+            return false;
+        }
+        *asked = Some(t);
+        true
     }
 
     // The month's key as the Worker gives it to this box: kept the first
@@ -492,6 +511,33 @@ mod tests {
         let p = al::blind(month, n, &mut rand_core::OsRng).unwrap();
         let (ev, proof) = al::evaluate(&SEED, month, &p.blinded, &mut rand_core::OsRng).unwrap();
         al::finish(&p, &al::month_key(&SEED, month).unwrap(), &ev, &proof).unwrap().iter().map(|t| t.to_string()).collect()
+    }
+
+    // a box's loop comes by every 30 seconds: over a day, a Worker that is
+    // not set up for the allowance is asked 24 times for the key and gets 24
+    // batches, whatever it answers them with; the known key is not asked for
+    #[test]
+    fn a_worker_without_the_allowance_is_asked_once_an_hour() {
+        for (status, text) in [(503u16, "no allowance key"), (404, "not found"), (500, ""), (200, "{}")] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let (key, entry) = (SigningKey::from_bytes(&[7; 32]), BoxEntry { name: "x".into(), key: SigningKey::from_bytes(&[7; 32]).verifying_key().to_bytes(), at: 1, sig: [0; 64] });
+            let a = Allowance::at(dir.path());
+            let t = now();
+            let (mut keys, mut batches) = (0, 0);
+            for at in (t..t + 24 * EVERY).step_by(30) {
+                keys += usize::from(a.key_due(at));
+                let _ = a.check_with(at, &key, &entry, &mut |_| {
+                    batches += 1;
+                    Ok((status, text.into()))
+                });
+            }
+            assert_eq!((keys, batches), (24, 24), "{status}");
+        }
+        let dir = tempfile::TempDir::new().unwrap();
+        let a = Allowance::at(dir.path());
+        let t = now();
+        a.take_key(al::month_of(t), al::month_key(&SEED, al::month_of(t)).unwrap(), t).unwrap();
+        assert!(!a.key_due(t));
     }
 
     // a stand-in for the users Worker: valid under SEED and not spent before

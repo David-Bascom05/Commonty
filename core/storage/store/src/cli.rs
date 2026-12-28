@@ -5,6 +5,8 @@ use crate::client::{
 };
 use crate::keys::Keys;
 use crate::Error;
+use commonty_storage_core::place::Spread;
+use std::time::Duration;
 use clap::{Parser, Subcommand};
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -353,6 +355,22 @@ fn join_box(
             .unwrap_or_default(),
     );
     Ok((place, store, path))
+}
+
+// what may be lost is said only when every box told all it holds. `silent`,
+// `unfinished`: the names of those that did not
+fn spread_line(sp: &Spread, silent: &[String], unfinished: &[String]) -> String {
+    let at = format!("{} region(s), {} home(s), {} box(es), {} disk(s)", sp.regions, sp.homes, sp.boxes, sp.disks);
+    if !silent.is_empty() {
+        return format!("spread (weakest file), by this device's own list: {at}; NOT CONFIRMED: {} does not answer", silent.join(", "));
+    }
+    if !unfinished.is_empty() {
+        return format!("spread (weakest file), by this device's own list: {at}; not confirmed (too much to ask in 10 seconds)");
+    }
+    format!(
+        "spread (weakest file): {at}; survives losing {} region(s), {} home(s), {} box(es), {} disk(s)",
+        sp.region_failures, sp.home_failures, sp.box_failures, sp.disk_failures
+    )
 }
 
 // The device's client, with every box in its catalog the opener reaches
@@ -913,14 +931,11 @@ pub fn run(
                     ),
                 )?;
             }
-            if let Some(sp) = s.worst {
-                w(
-                    &mut out,
-                    format!(
-                        "spread (weakest file): {} region(s), {} home(s), {} box(es), {} disk(s); survives losing {} region(s), {} home(s), {} box(es), {} disk(s)",
-                        sp.regions, sp.homes, sp.boxes, sp.disks, sp.region_failures, sp.home_failures, sp.box_failures, sp.disk_failures
-                    ),
-                )?;
+            // where the boxes hold the pieces now, and never better than what
+            // is known of the boxes' homes
+            let held = c.spread_held(Duration::from_secs(10));
+            if let Some((sp, untold)) = held.map(|(h, untold)| (s.worst.map_or(h, |w| Spread { home_failures: h.home_failures.min(w.home_failures), ..h }), untold)) {
+                w(&mut out, spread_line(&sp, &c.boxes_of(&untold.silent), &c.boxes_of(&untold.unfinished)))?;
             }
             w(
                 &mut out,

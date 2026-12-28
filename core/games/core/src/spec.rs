@@ -146,6 +146,39 @@ fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game,
     }
 }
 
+/// A game that keeps each world in a folder of its name and plays the one a
+/// setting names
+pub struct Named {
+    pub var: &'static str,
+    // the folder of the worlds' folders
+    pub worlds: &'static str,
+    // which one is played, written by the runner; every backup has it
+    pub mark: &'static str,
+}
+
+pub fn named_worlds(game: &Game) -> Option<Named> {
+    named(&game.id)
+}
+
+fn named(id: &str) -> Option<Named> {
+    (id == "project-zomboid").then_some(Named { var: "SERVER_NAME", worlds: ".cache/Saves/Multiplayer", mark: ".cache/Server/.commonty-world" })
+}
+
+/// The folder of the world its settings say a server plays
+pub fn world_played(kept: &Kept) -> Option<String> {
+    let Choice::Catalogue(id) = &kept.settings.game else { return None };
+    let named = named(id)?;
+    Some(format!("{}/{}/", named.worlds, kept.env.get(named.var)?))
+}
+
+// Zomboid's -servername is nowhere shown: it names the world's folder and the
+// server's files. The form's name is kept beside it, so a new one leaves the
+// world where it is
+fn world_name(game: &Game) -> Option<&crate::catalogue::Setting> {
+    let named = named_worlds(game)?;
+    game.settings.iter().find(|s| s.var == named.var)
+}
+
 /// The owner's new settings checked, and the environment made: from the
 /// kept one when the game is the same (its passwords stay unless changed),
 /// afresh otherwise. `random` fills a buffer with secure random bytes.
@@ -161,7 +194,7 @@ pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, rando
             return Err("backups every five minutes to once a day".into());
         }
     }
-    let env = match old {
+    let mut env = match old {
         Some(k) if k.settings.game == new.game => {
             let mut env = k.env.clone();
             settings::apply(game, &mut env, &new.settings).map_err(|e| e.to_string())?;
@@ -169,6 +202,10 @@ pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, rando
         }
         _ => settings::environment(game, &new.settings, random).map_err(|e| e.to_string())?,
     };
+    if let Some(s) = world_name(game) {
+        let was = old.filter(|k| k.settings.game == new.game).and_then(|k| k.env.get(&s.var));
+        env.insert(s.var.clone(), was.unwrap_or(&s.default).clone());
+    }
     // what is kept of the form: every value it shows, passwords only in env
     let mut chosen = old.filter(|k| k.settings.game == new.game).map(|k| k.settings.settings.clone()).unwrap_or_default();
     for (var, v) in &new.settings {
@@ -213,7 +250,10 @@ pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String> {
         .settings
         .iter()
         .filter(|s| s.editable && !secret_vars.contains(&s.var.as_str()))
-        .filter_map(|s| Some((s.var.as_str(), kept.env.get(&s.var)?.as_str())))
+        .filter_map(|s| {
+            let named = world_name(game).filter(|w| w.var == s.var).and_then(|w| kept.settings.settings.get(&w.var));
+            Some((s.var.as_str(), named.or_else(|| kept.env.get(&s.var))?.as_str()))
+        })
         .collect();
     let secrets: Vec<Value> = settings::secrets(game, &kept.env).into_iter().map(|(label, value)| json!({"label": label, "value": value})).collect();
     let (auto, every) = defaults(game);
@@ -252,6 +292,30 @@ mod tests {
             auto_stop_after_secs: None,
             backup_every_secs: None,
         }
+    }
+
+    #[test]
+    fn a_new_name_leaves_a_zomboid_world_where_it_is() {
+        let c = bundled();
+        let named = |n: &str| Settings {
+            game: Choice::Catalogue("project-zomboid".into()),
+            settings: [("SERVER_NAME".to_string(), n.to_string())].into(),
+            update_on_start: false,
+            auto_stop: None,
+            auto_stop_after_secs: None,
+            backup_every_secs: None,
+        };
+        let shows = |k: &Kept| shown(&c, k).unwrap()["settings"]["SERVER_NAME"].clone();
+        // new servers all keep it under one name, so a world moves between them
+        let k = configure(&c, None, named("Knox"), &mut rng()).unwrap();
+        assert_eq!((k.env["SERVER_NAME"].as_str(), shows(&k)), ("Pelican", json!("Knox")));
+        let k = configure(&c, Some(&k), named("Louisville"), &mut rng()).unwrap();
+        assert_eq!((k.env["SERVER_NAME"].as_str(), shows(&k)), ("Pelican", json!("Louisville")));
+        // one of before plays on in the folder its name made
+        let before = Kept { env: [("SERVER_NAME".to_string(), "Old".to_string())].into(), ..k };
+        let k = configure(&c, Some(&before), named("New"), &mut rng()).unwrap();
+        assert_eq!((k.env["SERVER_NAME"].as_str(), shows(&k)), ("Old", json!("New")));
+        assert_eq!(spec(&c, &k, 6144).unwrap().env["SERVER_NAME"], "Old");
     }
 
     #[test]

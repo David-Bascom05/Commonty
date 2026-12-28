@@ -158,7 +158,8 @@ crate::talk: pub const MOST_NAMES: usize
 crate::talk: pub const MOST_PER_PASS: usize
 crate::talk: pub const MOST_STAR: usize
 crate::talk: pub const MOST_STARS_ANSWER: usize
-crate::talk: pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<(Key, String)>>
-crate::talk: pub fn intake(owner: &Key, repo: &str, rid: &[u8; 16], own: &Arc<dyn PieceStore>, others: &[(Key, String)], spaces: &BTreeMap<Key, Arc<dyn PieceStore>>, kept: &Arc<dyn PieceStore>, names_key: Option<&Key>) -> Talk
+crate::talk: pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<Found>>
+crate::talk: pub fn intake(owner: &Key, repo: &str, rid: &[u8; 16], own: &Arc<dyn PieceStore>, others: &[Found], spaces: &BTreeMap<Key, Arc<dyn PieceStore>>, kept: &Arc<dyn PieceStore>, names_key: Option<&Key>) -> Talk
 crate::talk: pub fn people(f: &collab::Fold) -> BTreeSet<Key>
 crate::talk: pub fn refused(fold: &collab::Fold, writer: &Key, batch: &talk::Opened) -> Option<&'static str>
+crate::talk: pub type Found = (Key, String, String)

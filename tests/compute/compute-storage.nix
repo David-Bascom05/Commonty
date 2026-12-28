@@ -4,8 +4,9 @@
 # it could not), and the compute service (os/services/compute) starts two
 # computers on their owner's network through it. One reaches the other's
 # SSH by its .internal name; then one is purged and its disks and user are
-# freed; what a computer is doing now is asked as the network service asks;
-# and a new game server, on the games image, comes up and its runner answers.
+# freed; what a computer is doing now is asked as the network service asks,
+# idle and under a known load; and a new game server, on the games image,
+# comes up and its runner answers.
 # The records come from the private network's test tool (`privnet
 # issue`, the users log, chains and the controller's placements under its
 # test keys), told to the storage service's feed socket as the control

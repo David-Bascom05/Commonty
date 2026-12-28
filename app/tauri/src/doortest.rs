@@ -456,6 +456,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("environmentWaiting", ""),
         repo("environmentApprove", r#","run":"a1","environment":"release""#),
         repo("onFailure", ""),
+        repo("unread", ""),
+        repo("setAside", &format!(r#","ids":["{}"]"#, "1".repeat(64))),
         repo("queue", r#","number":1,"on":true"#),
         repo("queuePass", ""),
         repo("queueSetting", r#","on":true"#),

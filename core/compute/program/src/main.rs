@@ -1,6 +1,7 @@
 //! `commonty-compute-box`: the box's compute commands.
-//!   firewall --uids FIRST-LAST   the egress table, for `nft -f -`
-//!   lan                 the home's networks into it, from `ip -j route`
+//!   firewall --table NAME --uids FIRST-LAST
+//!                       those users' egress table, for `nft -f -`
+//!   lan --table NAME    the home's networks into it, from `ip -j route`
 //!   serve CONFIG        the computers: orders on CONFIG's run/orders.sock
 //!   order CONFIG        one request from stdin to that socket, its answer out
 //!   now CONFIG          one ask from stdin to run/now.sock, its answer out
@@ -24,7 +25,11 @@ use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub const TABLE: &str = "commonty-compute";
+/// A table's name goes into nft's commands as it is
+fn table(name: &str) -> Result<&str, String> {
+    let ok = name.starts_with(|c: char| c.is_ascii_lowercase()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    ok.then_some(name).ok_or("--table: a name of a-z, 0-9 and -".into())
+}
 
 fn routes(v6: bool) -> Result<String, String> {
     let mut c = Command::new("ip");
@@ -217,6 +222,12 @@ const NOW_AT_ONCE: usize = 8;
 
 fn serve_now(listener: UnixListener, host: Arc<Mutex<Host>>) {
     let now = Arc::new(now::Now::default());
+    // read all along, so that a first ask has something to measure from
+    let (looking, h) = (now.clone(), host.clone());
+    std::thread::spawn(move || loop {
+        looking.look(&h);
+        std::thread::sleep(now::LOOK_EVERY);
+    });
     let at_once = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
@@ -316,18 +327,19 @@ fn order(path: &str) -> Result<String, String> {
 fn run() -> Result<String, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["firewall", "--uids", range] => {
+        ["firewall", "--table", name, "--uids", range] => {
             let (a, b) = range.split_once('-').ok_or("--uids takes FIRST-LAST")?;
             let a: u32 = a.parse().map_err(|_| "--uids takes FIRST-LAST")?;
             let b: u32 = b.parse().map_err(|_| "--uids takes FIRST-LAST")?;
             if a == 0 || b < a {
                 return Err("--uids: a range of users above root".into());
             }
-            Ok(nft(TABLE, (a, b)))
+            Ok(nft(table(name)?, (a, b)))
         }
-        ["lan"] => {
+        ["lan", "--table", name] => {
+            let name = table(name)?;
             let (l4, l6) = on_link(&routes(false)?, &routes(true)?)?;
-            Ok(lan_update(TABLE, &l4, &l6))
+            Ok(lan_update(name, &l4, &l6))
         }
         ["serve", path] => serve(path),
         ["order", path] => order(path),
@@ -336,7 +348,7 @@ fn run() -> Result<String, String> {
         ["game", path] => sock_ask(path, "game.sock"),
         ["pipe", socket] => pipe_main(Path::new(socket)).map(|_| String::new()),
         ["start", socket, macs @ ..] => start_main(Path::new(socket), macs).map(|_| String::new()),
-        _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan | serve CONFIG | order CONFIG | now CONFIG | wake CONFIG | game CONFIG".into()),
+        _ => Err("usage: commonty-compute-box firewall --table NAME --uids FIRST-LAST | lan --table NAME | serve CONFIG | order CONFIG | now CONFIG | wake CONFIG | game CONFIG".into()),
     }
 }
 
@@ -356,6 +368,16 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tables_name_adds_nothing_to_nfts_commands() {
+        for good in ["commonty-compute", "commonty-ci"] {
+            assert_eq!(table(good), Ok(good));
+        }
+        for bad in ["", "-a", "a b", "a;flush ruleset", "a\n", "A", "a{"] {
+            assert!(table(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn an_answer_that_panics_gives_its_place_back() {

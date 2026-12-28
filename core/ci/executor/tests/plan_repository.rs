@@ -48,12 +48,11 @@ fn declared_outputs(workflow: &[u8], job: &str, event: &str) -> BTreeMap<String,
         .unwrap_or_default()
 }
 
-fn plan(engine: &str, repository: &std::path::Path, file: &str, workflow: &[u8], ready: &Ready, event: &str) -> Result<(), String> {
+fn plan(engine: &str, repository: &std::path::Path, workflow: &[u8], ready: &Ready, event: &str) -> Result<(), String> {
     let mut input = input(&ready.job);
     input.event = event.into();
-    // the push changed the workflow itself, which each `paths:` here names
-    let changed = (event == "push").then(|| vec![format!(".github/workflows/{file}")]);
-    input.context = Some(commonty_ci_workflow::context::Context { changed, ..Default::default() });
+    // as after a first push: which files it changed is not known
+    input.context = Some(commonty_ci_workflow::context::Context::default());
     let mut document: yaml_serde::Value = yaml_serde::from_slice(workflow).map_err(|e| e.to_string())?;
     engine::check_actions(&document)?;
     resolve::job_document(&mut document, &ready.job, Some(&ready.resolved), &[])?;
@@ -127,7 +126,7 @@ fn every_job_of_this_repository_plans() {
                 for r in ready {
                     // Macs are the exclusion (David, 2026-12-22)
                     if !r.runs_on.iter().any(|l| l.starts_with("macos")) {
-                        match plan(&engine, dir.path(), &file, &bytes, &r, event) {
+                        match plan(&engine, dir.path(), &bytes, &r, event) {
                             Ok(()) => planned += 1,
                             Err(e) => failures.push(format!("{file} {} on {event}: {e}", r.name)),
                         }

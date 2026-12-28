@@ -452,7 +452,7 @@ fn stock_git_end_to_end() {
     w.ask("laptop", described).unwrap();
     w.ask("laptop", Request::GitPublic { repo: "demo".into() }).unwrap();
     let asked = w.agents.borrow()["laptop"].asked();
-    assert_eq!(asked.last(), Some(&format!("{} wants to make demo public, readable by anyone", program())), "going public is asked");
+    assert_eq!(asked.last(), Some(&format!("{} wants to make demo public, readable by anyone with its history, issues and pull requests", program())), "going public is asked");
     assert!(boxes_hold(&w, &secret[1000..1064]), "the public copy holds the files");
     w.git("desktop", "b", &["fsck", "--full"]);
     w.git("desktop", "b", &["pull", "-q", "--no-rebase", "origin", "main"]);

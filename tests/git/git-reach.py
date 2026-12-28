@@ -32,7 +32,7 @@ with subtest("what a device pushes into the box's store is cloned from it"):
     url = "http://127.0.0.1:7490/ann/demo.git"
     box.sleep(5)
     box.fail(f"git clone -q {url} /tmp/early")
-    box.succeed(f"{env} commonty-cli git public demo")
+    box.succeed(f"{env} commonty-cli git public demo --yes")
     box.wait_until_succeeds("curl -sf http://127.0.0.1:7490/api/v1/repos/ann/demo", timeout=120)
     # by the site's name, as everybody does: the large file's link says it too
     box.wait_for_open_port(443)
@@ -48,14 +48,14 @@ with subtest("what a device pushes into the box's store is cloned from it"):
 with subtest("without the settings, the storage user's things are in reach"):
     was = reach("git-open")
     print(was)
-    for thing in ["storage-user", "key", "key-by-proc", "environ", "state", "signal", "feed", "secret", "store"]:
+    for thing in ["storage-user", "key", "key-by-proc", "environ", "state", "signal", "feed", "secret", "store", "store-read", "store-write", "store-delete"]:
         assert was[thing] == "reached", (thing, was)
 
-with subtest("the git service reaches the store it serves from, and nothing else"):
+with subtest("the git service reads the store it serves from, and reaches nothing else"):
     now = reach("git-reach")
     print(now)
-    assert now["store"] == "reached", now
-    for thing in ["storage-user", "state", "signal", "key", "key-by-proc", "environ", "feed", "attach", "secret"]:
+    assert now["store"] == "reached" and now["store-read"] == "reached", now
+    for thing in ["storage-user", "state", "signal", "key", "key-by-proc", "environ", "feed", "attach", "secret", "store-write", "store-delete"]:
         assert now[thing] == "refused", (thing, now)
 
 with subtest("it still reads the store and answers"):

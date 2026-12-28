@@ -68,22 +68,23 @@ fn a_world_restored_is_the_save_and_nothing_newer() {
     server.write(&format!("{dir}/later.dat"), b"x").unwrap();
     // out as an archive and in again under another number, as the box moves saves
     let mut zip = Cursor::new(Vec::new());
-    world::archive(&saves, 1, &mut zip).unwrap();
+    world::archive(&game, &saves, 1, &mut zip).unwrap();
     zip.set_position(0);
-    world::put(&saves, 2, zip).unwrap();
-    world::restore(&game, &server, &saves, 2).unwrap();
+    world::put(&game, &saves, 2, zip).unwrap();
+    world::restore(&game, &Default::default(), &server, &saves, 2).unwrap();
     assert_eq!(server.read(&format!("{dir}/level.dat")).unwrap(), b"old");
     assert!(!server.exists(&format!("{dir}/later.dat")));
 }
 
 #[test]
 fn a_hostile_world_archive_leaves_no_save() {
+    let game = bundled().game("minecraft").unwrap().clone();
     let tmp = tempfile::tempdir().unwrap();
     let saves = Folder::open(&tmp.path().join("saves")).unwrap();
-    for (n, bad) in [zip_of(&[("w/a", b"x"), ("../../etc/cron.d/x", b"x")]), zip_of(&[("/abs", b"x")]), b"PK\x03\x04 truncated".to_vec()].into_iter().enumerate() {
-        assert!(world::put(&saves, n as u64 + 1, Cursor::new(bad)).is_err());
+    for (n, bad) in [zip_of(&[("world/a", b"x"), ("../../etc/cron.d/x", b"x")]), zip_of(&[("/abs", b"x")]), b"PK\x03\x04 truncated".to_vec()].into_iter().enumerate() {
+        assert!(world::put(&game, &saves, n as u64 + 1, Cursor::new(bad)).is_err());
     }
-    assert!(world::backups(&saves).unwrap().is_empty());
+    assert!(world::backups(&game, &saves).unwrap().is_empty());
     assert!(saves.top().unwrap().is_empty());
 }
 

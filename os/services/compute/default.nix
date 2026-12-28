@@ -103,6 +103,8 @@ in
     };
   };
   config = lib.mkIf cfg.enable (lib.mkMerge [ {
+    systemd.services = import ../egress.nix { inherit lib pkgs; } { name = "compute"; what = "Hosted VMs"; inherit (cfg) uids; inherit box; waiting = lib.optional ordered "commonty-compute.service"; };
+  } {
     # each computer's user and group, named so systemd can run its units as them
     users.users = lib.listToAttrs (map (u: lib.nameValuePair "commonty-vm-${toString u}" {
       uid = u;
@@ -144,38 +146,6 @@ in
     boot.blacklistedKernelModules = [ "vhost_vsock" ];
     networking.nftables.enable = true;
     environment.systemPackages = [ cfg.package ];
-    systemd.services.commonty-compute-firewall = {
-      description = "The hosted VMs' egress rules";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "nftables.service" "network-online.target" ];
-      wants = [ "network-online.target" ];
-      path = [ pkgs.iproute2 pkgs.nftables ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-      script = ''
-        nft delete table inet commonty-compute 2>/dev/null || true
-        ${box} firewall --uids ${cfg.uids} | nft -f -
-        ${box} lan | nft -f -
-      '';
-    };
-    # the home's networks follow the box's routes: a new DHCP lease or IPv6
-    # prefix is in the set within seconds
-    systemd.services.commonty-compute-lan = {
-      description = "The home's networks, kept in the egress rules";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "commonty-compute-firewall.service" ];
-      requires = [ "commonty-compute-firewall.service" ];
-      path = [ pkgs.iproute2 pkgs.nftables pkgs.coreutils ];
-      serviceConfig.Restart = "always";
-      script = ''
-        ${box} lan | nft -f -
-        ip monitor route | while read -r _; do
-          ${box} lan | nft -f -
-        done
-      '';
-    };
   } (lib.optionalAttrs (options ? commonty.control.capabilities) {
     # in the release-signed descriptor: the controller places computers only
     # where the release says the box hosts them, and what it gives them

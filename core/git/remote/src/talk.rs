@@ -182,18 +182,41 @@ pub fn recs(o: &Opened, rid: &[u8; 16], bytes: &[u8], names_key: Option<&Key>, r
     out
 }
 
+type Batches = Vec<([u8; 32], Vec<u8>)>;
+
 // the batches an area holds, each read and checked against its name
-pub fn batches(area: &mut dyn Area) -> Vec<([u8; 32], Vec<u8>)> {
-    let mut out = Vec::new();
+pub fn batches(area: &mut dyn Area) -> Batches {
+    told(area).0
+}
+
+// The same, and the names listed that did not read
+pub fn told(area: &mut dyn Area) -> (Batches, Vec<String>) {
+    let (mut out, mut unread) = (Vec::new(), Vec::new());
     for n in area.names(DIR) {
         let Some(id) = unhex32(&n) else { continue };
-        if let Ok(b) = area.get(&format!("{DIR}/{n}")) {
-            if id_of(&b) == id {
-                out.push((id, b));
-            }
+        match area.get(&format!("{DIR}/{n}")) {
+            Ok(b) if id_of(&b) == id => out.push((id, b)),
+            _ => unread.push(n),
         }
     }
-    out
+    (out, unread)
+}
+
+// names for a sentence: a box can list any number
+pub fn few(names: &[String]) -> String {
+    let more = names.len().saturating_sub(5);
+    names[..names.len() - more].join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() }
+}
+
+// Every batch an area lists, as files, or an error: a repository moves with
+// all of them or not at all, but for those its owner let go (`gone`)
+pub fn whole(area: &mut dyn Area, gone: &std::collections::BTreeSet<String>) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let (held, mut unread) = told(area);
+    unread.retain(|id| !gone.contains(id));
+    if !unread.is_empty() {
+        return Err(format!("nothing was changed: of the repository's issues, comments and rules these cannot be read now: {}. Try again when all your boxes answer, or leave them out in its settings in the app.", few(&unread)));
+    }
+    Ok(held.into_iter().map(|(id, b)| (format!("{DIR}/{}", hex(&id)), b)).collect())
 }
 
 // a batch stored in an area, under its id
@@ -308,9 +331,22 @@ pub fn load(
     served: &[(Vec<u8>, Signers)],
     names_key: Option<&Key>,
 ) -> Vec<Rec> {
+    load_told(area, owner, rid, owner_signers, served, names_key).0
+}
+
+// The same, and the area's batches that are listed but did not read
+pub fn load_told(
+    area: &mut dyn Area,
+    owner: &Key,
+    rid: &[u8; 16],
+    owner_signers: &Signers,
+    served: &[(Vec<u8>, Signers)],
+    names_key: Option<&Key>,
+) -> (Vec<Rec>, Vec<String>) {
     let mut recs = Vec::new();
+    let (held, unread) = told(area);
     let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
-    for (_, b) in batches(area) {
+    for (_, b) in held {
         if let Ok(o) = open(&b, rid, owner, &own) {
             if o.author == *owner {
                 recs.extend(recs_of(&o, rid, &b, names_key));
@@ -323,7 +359,7 @@ pub fn load(
             recs.extend(recs_of(&o, rid, b, names_key));
         }
     }
-    recs
+    (recs, unread)
 }
 
 fn recs_of(o: &Opened, rid: &[u8; 16], b: &[u8], names_key: Option<&Key>) -> Vec<Rec> {

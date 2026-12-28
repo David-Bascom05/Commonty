@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 use commonty_storage::boxes::{owner_prefix, DirStore, Faults, PieceStore, Scoped};
 use commonty_storage::keys::Keys;
-use commonty_storage::repair::{good_piece, Arbiter, Lease, LocalArbiter, Receipt, Report};
+use commonty_storage::repair::{good_piece, Arbiter, Claim, Lease, LocalArbiter, Receipt, Report};
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
@@ -31,7 +31,7 @@ pub struct Worker {
     last: Mutex<HashMap<[u8; 32], u64>>,
 }
 impl Arbiter for Worker {
-    fn claim(&self, lease: &Lease, by: u64, target: u64, seen: u64, now: u64) -> bool {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen: u64, now: u64) -> Claim {
         let long = self.last.lock().unwrap().get(&lease.id).is_some_and(|at| now >= at + 3600);
         self.leases.claim(lease, by, target, if long { u64::MAX } else { seen }, now)
     }

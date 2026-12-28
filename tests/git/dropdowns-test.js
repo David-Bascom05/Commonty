@@ -21,6 +21,9 @@ const answers = {
   newRelease: async (r, tag) => { called.push(`newRelease ${tag}`); return { tag, name: tag }; },
   newForkPull: async (r, t, b, base, head) => { called.push(`newForkPull ${base} ${head}`); return { owner: "ann", repo: "plans", number: 1 }; },
   merge: said("merge"),
+  unread: async () => ({ records: ["ab".repeat(32)], away: true }),
+  setAside: said("setAside", null),
+  setPublic: said("setPublic", { public: false }),
 };
 const host = {
   web: false, readOnly: false, me: () => "david", go() {}, toast() {}, fail: (e) => bad.push(`failed: ${e}`),
@@ -53,6 +56,25 @@ try {
   is(named("When a job fails").disabled, false, "once it is known");
   await pick(named("When a job fails"), "stop");
 
+  // a record no box gives: left out only after the question
+  await page(to.settings("david", "garden", "access"));
+  [...work.querySelectorAll("button")].find((b) => b.textContent === "Leave out").click();
+  await settle();
+  const leave = document.querySelector(".c-popup");
+  is(called.some((c) => c.startsWith("setAside")), false, "left out before the answer");
+  is(/branch rule/.test(leave.textContent) && /away/.test(leave.textContent), true, "what it may be");
+  [...leave.querySelectorAll("button")].find((b) => b.textContent === "Leave out").click();
+  await settle();
+
+  // asked first, with what others lose
+  [...work.querySelectorAll("button")].find((b) => b.textContent === "Make private").click();
+  await settle();
+  const ask = document.querySelector(".c-popup");
+  is(called.some((c) => c.startsWith("setPublic")), false, "made private before the answer");
+  is(/what they wrote is hidden/.test(ask.textContent), true, "what others lose");
+  [...ask.querySelectorAll("button")].find((b) => b.textContent === "Make private").click();
+  await settle();
+
   await page(to.branches("david", "garden"));
   is(named("From").value, "main", "a new branch's start");
   work.querySelector(".new-branch input").value = "peas";
@@ -81,7 +103,7 @@ try {
   await pick(named("How to merge"), "squash");
   work.querySelector(".tside.merge .gbtn").click();
   await settle();
-  is(called.join("; "), "watch ignore; onFailure stop; newBranch peas beans; newRelease v1; newForkPull theirs main; merge garden 2 squash", "what was asked for");
+  is(called.join("; "), `watch ignore; onFailure stop; setAside garden ${"ab".repeat(32)}; setPublic garden false; newBranch peas beans; newRelease v1; newForkPull theirs main; merge garden 2 squash`, "what was asked for");
 } catch (e) { bad.push(String(e.stack ?? e)); }
 
 document.getElementById("out").textContent = bad.length ? `DROPDOWNS FAILED\n${bad.join("\n")}` : "DROPDOWNS OK";

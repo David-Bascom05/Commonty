@@ -42,7 +42,8 @@ pub struct Game {
     pub ports: BTreeMap<String, u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub join: Option<String>,
-    // folders the game saves its world in, under the server's folder
+    // folders the game saves its world in, under the server's folder: the
+    // first is the world itself, without which there is no backup
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub world: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -525,6 +526,62 @@ mod tests {
         for id in ["terraria-tmodloader", "terraria-tshock"] {
             let g = bundled().game(id).unwrap().clone();
             assert!(g.recipe.startup.contains(&format!("{}/{{{{WORLD_NAME}}}}.wld", g.world[0])), "{id}: {}", g.recipe.startup);
+        }
+    }
+
+    // each game's world, and what in its definition puts it there; None is
+    // the game's own habit, which no definition says. A new game with world
+    // folders is added here once its place is known
+    #[test]
+    fn every_games_world_is_where_its_definition_puts_it() {
+        let java = Some("java ");
+        let valheim = (".config/unity3d/IronGate/Valheim/worlds_local", None);
+        let known: BTreeMap<&str, (&str, Option<&str>)> = [
+            ("7-days-to-die", (".local/share/7DaysToDie/Saves", None)),
+            ("ark-survival-ascended", ("ShooterGame/Saved", Some("./ShooterGame/Saved/Logs/ShooterGame.log"))),
+            ("ark-survival-evolved", ("ShooterGame/Saved", Some("cd ShooterGame/Binaries/Linux"))),
+            ("astroneer", ("Astro/Saved/SaveGames", Some("Astro/Saved/Config/WindowsServer/"))),
+            ("enshrouded", ("savegame", None)),
+            ("factorio", ("saves", Some("--start-server saves/{{SAVE_NAME}}.zip"))),
+            ("minecraft", ("world", java)),
+            ("minecraft-bedrock", ("worlds", Some("./bedrock_server"))),
+            ("minecraft-fabric", ("world", java)),
+            ("minecraft-forge", ("world", java)),
+            ("minecraft-modpack", ("world", java)),
+            ("minecraft-neoforge", ("world", java)),
+            ("minecraft-paper", ("world", java)),
+            ("palworld", ("Pal/Saved/SaveGames", Some("/home/container/Pal/Binaries/"))),
+            ("portal-knights", ("dedicated_server/savedata", Some("\"basicServerData.saveFolderPath\":\"./savedata\""))),
+            ("project-zomboid", (".cache/Saves", Some("-cachedir=/home/container/.cache "))),
+            ("rust", ("server", Some("+server.identity \"rust\""))),
+            ("rust-autowipe", ("server", Some("+server.identity \"rust\""))),
+            ("rust-staging", ("server", Some("+server.identity \"rust\""))),
+            ("satisfactory", (".config/Epic/FactoryGame/Saved/SaveGames", None)),
+            ("terraria", ("saves/Worlds", Some("/home/container/saves/Worlds/"))),
+            ("terraria-tmodloader", ("saves/Worlds", Some("-world ~/saves/Worlds/"))),
+            ("terraria-tshock", ("saves/Worlds", Some("-world saves/Worlds/"))),
+            ("the-lord-of-the-rings-return-to-moria", ("Moria/Saved/SaveGamesDedicated", Some("./Moria/Saved/Logs/Moria.log"))),
+            ("v-rising", ("save-data/Saves", Some("-persistentDataPath save-data"))),
+            ("v-rising-bepinex", ("save-data/Saves", Some("-persistentDataPath save-data "))),
+            ("valheim", valheim),
+            ("valheim-bepinex", valheim),
+            ("valheim-plus-mod", valheim),
+        ]
+        .into();
+        let c = bundled();
+        let mut named: Vec<&Game> = c.games.iter().filter(|g| !g.world.is_empty()).collect();
+        named.sort_by_key(|g| &g.id);
+        assert_eq!(named.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), known.keys().copied().collect::<Vec<_>>());
+        for g in named {
+            let (world, says) = known[g.id.as_str()];
+            assert_eq!(g.world[0], world, "{}", g.id);
+            let told = format!("{} {}", g.recipe.startup, g.recipe.files);
+            assert!(says.is_none_or(|s| told.contains(s)), "{}: {told}", g.id);
+            // told to keep its things in one folder, all of the world is in it
+            if let Some((_, dir)) = told.split_once("-cachedir=/home/container/") {
+                let dir = dir.split(' ').next().unwrap();
+                assert!(g.world.iter().all(|w| w.starts_with(&format!("{dir}/"))), "{}: {:?}", g.id, g.world);
+            }
         }
     }
 
