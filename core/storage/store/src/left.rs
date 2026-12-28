@@ -128,8 +128,23 @@ fn checked(bytes: &[u8], account: &Key, path: &str) -> Option<Line> {
 }
 
 fn name(l: &Line, bytes: &[u8]) -> String {
-    let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
     format!("{FOLDER}{}/{}", hex(&l.device), hex(blake3::hash(bytes).as_bytes()))
+}
+
+/// A device that left, whose records an app has not been through here
+pub struct Waiting {
+    pub device: Key,
+    /// the public records boxes named just before it was taken off, where it
+    /// was taken off here: nothing it signed afterwards is among them
+    pub named: BTreeSet<Hash>,
+}
+
+// a file for each device being taken off: the hashes public files were named
+// by, one after another; and an empty one for each app that is through
+const WAITING: &str = "left-waiting";
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The lines a client has read, and what they came to
@@ -178,6 +193,49 @@ impl Client {
         stays
     }
 
+    /// Before `device` is taken off: what public files the boxes name now, so
+    /// that the line can wait, over a break too. A box that does not answer
+    /// names nothing; what only it has is asked about later
+    pub(crate) fn note_leaving(&self, device: &Key) -> Result<(), Error> {
+        let mut named: BTreeSet<Hash> = BTreeSet::new();
+        for s in self.boxes_reached() {
+            for n in s.list("git/pub/").unwrap_or_default() {
+                let id = n.rsplit('/').next().and_then(crate::left::unhex);
+                named.extend(id);
+            }
+        }
+        let dir = self.dir().join(WAITING);
+        std::fs::create_dir_all(&dir)?;
+        let bytes: Vec<u8> = named.into_iter().flatten().collect();
+        crate::boxes::atomic_write(&dir, &hex(device), &bytes, None)?;
+        Ok(())
+    }
+
+    /// The devices that left for which `app` has not been through its records
+    /// here: each device looks once, so what one could not see is not missed
+    pub fn left_waiting(&self, app: &str) -> Result<Vec<Waiting>, Error> {
+        let now = self.signers();
+        let dir = self.dir().join(WAITING);
+        let ever = self.account().signers_ever();
+        let mut out = Vec::new();
+        for device in ever.devices.into_iter().chain(ever.root).collect::<BTreeSet<Key>>() {
+            if now.accepts(&device) || dir.join(format!("{}.{app}", hex(&device))).exists() {
+                continue;
+            }
+            let named = crate::kept::read(&dir.join(hex(&device)))?.unwrap_or_default().chunks_exact(32).map(|c| c.try_into().unwrap_or_default()).collect();
+            out.push(Waiting { device, named });
+        }
+        Ok(out)
+    }
+
+    /// `app` is through with what that device signed
+    pub fn left_done(&self, device: &Key, app: &str) -> Result<(), Error> {
+        let dir = self.dir().join(WAITING);
+        std::fs::create_dir_all(&dir)?;
+        crate::boxes::atomic_write(&dir, &format!("{}.{app}", hex(device)), b"", None)?;
+        Ok(())
+    }
+
     /// Writes down which records of a device that left count, and signs again
     /// what lines of its own said of others. Those a line by a listed device
     /// has already are not said twice. How many lines were made
@@ -211,6 +269,17 @@ impl Client {
         }
         Ok(made)
     }
+}
+
+fn unhex(s: &str) -> Option<Hash> {
+    let mut out = [0; 32];
+    if s.len() != 64 || !s.is_ascii() {
+        return None;
+    }
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
 }
 
 #[cfg(test)]

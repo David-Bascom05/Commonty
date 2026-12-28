@@ -2044,6 +2044,10 @@ impl Client {
             .filter(|m| m.sign != gone.sign)
             .cloned()
             .collect();
+        // the removal never waits for the line about it (left.rs)
+        if let Err(e) = self.note_leaving(&gone.sign) {
+            eprintln!("storage: what the boxes name was not noted: {e}");
+        }
         let before = self.account.clone();
         self.account.append(
             self.device.as_ref(),
@@ -2437,6 +2441,10 @@ impl Client {
             removed: plan.removed.iter().map(|d| d.id).collect(),
             pending: self.account_pending(),
         })
+    }
+
+    pub(crate) fn boxes_reached(&self) -> impl Iterator<Item = &Arc<dyn PieceStore>> {
+        self.stores.values()
     }
 
     // Every stripe and keep record signed again by this device: records a

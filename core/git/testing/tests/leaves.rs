@@ -446,18 +446,18 @@ impl World {
         .filter_map(|(n, there)| there.then_some(n))
         .collect()
     }
-    fn key(&self, device: &str) -> [u8; 32] {
-        self.open(device).device_key().public()
-    }
-    // what a device had signed is written down as it is taken off
     fn leaves_well(&self, device: &str, by: &str) {
-        let gone = self.key(device);
-        let mut c = self.open(by);
+        self.leaves(device, by);
+        assert_eq!(self.writes_down(by), Vec::<String>::new());
+    }
+    // what the app does after a sync; what it asks about
+    fn writes_down(&self, on: &str) -> Vec<String> {
+        let mut c = self.open(on);
+        let waiting = c.left_waiting("git").unwrap();
+        let judged = left_out::judge(&c, &waiting, &|_| false);
+        left_out::write_down(&mut c, &judged).unwrap();
         c.sync().unwrap();
-        let theirs = left_out::signed_by(&c, &gone).unwrap();
-        c.revoke(device).unwrap();
-        c.keep_left(gone, &theirs).unwrap();
-        c.sync().unwrap();
+        judged.into_iter().flat_map(|j| j.ask.into_values()).collect()
     }
     // the ways a phone leaves the account; the device that looks afterwards
     fn removed(&self, way: &str) -> &'static str {
@@ -485,7 +485,6 @@ impl World {
             // each took the other off, on a box of its own: the account is
             // taken back with the recovery key
             "with the account taken back" => {
-                let gone = self.key("phone");
                 self.away("box1");
                 self.open("phone").revoke("laptop").unwrap();
                 self.back("box1");
@@ -496,9 +495,9 @@ impl World {
                 let root = commonty_storage::keys::Keys::from_recovery(&key).unwrap();
                 let plan = c.plan_take_back().unwrap();
                 assert_eq!(c.take_back(&root, &plan).unwrap().removed.len(), 1);
-                let theirs = left_out::signed_by(&c, &gone).unwrap();
-                c.keep_left(gone, &theirs).unwrap();
                 c.sync().unwrap();
+                drop(c);
+                assert_eq!(self.writes_down("laptop"), Vec::<String>::new());
                 "laptop"
             }
             // the device that wrote it down leaves in its turn
@@ -588,4 +587,52 @@ fn a_device_that_left_adds_nothing() {
     let f = repo::Fresh::sync(&mut c, 0);
     let e = repo::move_to(&mut c, "garden", false, &f).unwrap_err();
     assert!(e.contains("nothing was changed") && e.contains("release a"), "{e}");
+}
+
+// The line comes later, by a device that did not take it off: what two homes
+// hold counts, and what one box alone has is asked about, not dropped
+#[test]
+fn a_late_line_takes_what_two_homes_hold_and_asks_about_the_rest() {
+    let w = World::public();
+    w.joins("tablet", "laptop", "box1");
+    w.push("phone", "seeds", "two");
+    let before = w.on_boxes();
+    w.push("phone", "beans", "three");
+    for f in w.on_boxes() {
+        if !before.contains(&f) && f.starts_with(w.p("box1")) && f.parent().unwrap().ends_with("tips") { std::fs::remove_file(f).unwrap() }
+    }
+    w.leaves("phone", "laptop");
+    w.open("tablet").sync().unwrap();
+    for _ in 0..2 {
+        assert_eq!(w.writes_down("tablet"), ["garden: branch beans"], "asked until it is answered");
+    }
+    let mut c = w.open("tablet");
+    let (owner, signers) = (c.owner(), commonty_git::storage::Storage::signers(&c));
+    let l = repo::Loaded::load(repo::area(&mut c, "garden", true).as_mut(), &owner, "garden", &signers);
+    assert_eq!(l.refs.keys().collect::<Vec<_>>(), ["refs/heads/main", "refs/heads/seeds"]);
+    drop(c);
+    // the one that took it off had seen what the boxes named before
+    assert_eq!(w.writes_down("laptop"), Vec::<String>::new());
+    let mut c = w.open("laptop");
+    let signers = commonty_git::storage::Storage::signers(&c);
+    let l = repo::Loaded::load(repo::area(&mut c, "garden", true).as_mut(), &owner, "garden", &signers);
+    assert_eq!(l.refs.len(), 3);
+    assert!(c.left_waiting("git").unwrap().is_empty());
+}
+
+// A box that is away keeps nothing back: what is known counts at once, the
+// rest once it answers
+#[test]
+fn a_box_away_holds_no_line_up() {
+    let w = World::new();
+    w.all_of("phone");
+    let before = w.counts("laptop");
+    w.leaves("phone", "laptop");
+    w.away("box2");
+    w.writes_down("laptop");
+    assert_eq!(w.open("laptop").left_waiting("git").unwrap().len(), 1, "looked at again once the box is back");
+    assert_eq!(w.counts("laptop"), before);
+    w.back("box2");
+    w.writes_down("laptop");
+    assert!(w.open("laptop").left_waiting("git").unwrap().is_empty());
 }

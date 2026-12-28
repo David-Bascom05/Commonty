@@ -16,6 +16,7 @@ crate: pub mod gitcli
 crate: pub mod gixops
 crate: pub mod helper
 crate: pub mod images
+crate: pub mod left_out
 crate: pub mod lfs
 crate: pub mod manual
 crate: pub mod mirrors
@@ -559,7 +560,14 @@ crate::left_out: impl Out
 crate::left_out: impl Over<'_>
 crate::left_out: impl Over<'_> :: pub fn all_packs(&mut self) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::left_out: impl Over<'_> :: pub fn whole(&self) -> Result<(), String>
+crate::left_out: pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) -> Vec<Judged>
 crate::left_out: pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without: Option<bool>) -> Result<Held, String>
+crate::left_out: pub fn write_down(c: &mut commonty_storage::client::Client, judged: &[Judged]) -> Result<(), String>
+crate::left_out: pub struct Judged
+crate::left_out: pub struct Judged :: pub ask: BTreeMap<Id, String>
+crate::left_out: pub struct Judged :: pub device: Key
+crate::left_out: pub struct Judged :: pub stay: BTreeSet<Id>
+crate::left_out: pub struct Judged :: pub whole: bool
 crate::left_out: pub struct Over<'a>
 crate::lfs: impl Transfer
 crate::lfs: pub const AGENT: &str
@@ -1062,6 +1070,7 @@ crate::signed: pub fn is_signed(bytes: &[u8]) -> bool
 crate::signed: pub fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, R>
 crate::signed: pub fn newest_of<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, most: usize) -> BTreeMap<String, R>
 crate::signed: pub fn put<R: Record>(a: &mut dyn Area, r: &R, key: &dyn KeySigner) -> Result<(), String>
+crate::signed: pub fn signer_named(bytes: &[u8]) -> Option<Key>
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: const DIR: &'static str
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn name(&self) -> String

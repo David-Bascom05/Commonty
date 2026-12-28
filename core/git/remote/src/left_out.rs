@@ -10,6 +10,7 @@ use crate::signed::{self, Record};
 use crate::storage::Storage;
 use commonty_git_core::tips::Id;
 use commonty_storage::keys::Signers;
+use commonty_storage::left::Waiting;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
@@ -310,8 +311,8 @@ fn some(mut all: Vec<String>) -> String {
     }
 }
 
-/// The records under this name's folder, with the key each says signed it.
-/// Whether it did is asked where one is read, whatever counts
+/// Whether a record in this folder says `device` signed it. Whether it did is
+/// asked where one is read, whatever counts
 fn signer_named(dir: &str, device: &Key, bytes: &[u8]) -> bool {
     let named = match dir {
         "meta" => Meta::decode(bytes).map(|m| m.signer),
@@ -321,53 +322,143 @@ fn signer_named(dir: &str, device: &Key, bytes: &[u8]) -> bool {
         crate::talk::DIR => return commonty_git_core::collab::split_batch(bytes).is_some_and(|(h, _, _)| h.device == device[..4]),
         crate::secrets::DIR | crate::secrets::OF_ENVIRONMENTS => crate::secrets::signer_named(bytes),
         crate::environments::DIR => crate::environments::signer_named(bytes),
+        crate::images::ENTRIES => crate::images::signer_named(bytes),
         d if [crate::releases::Release::DIR, crate::packages::Package::DIR, crate::caches::Cache::DIR, crate::actions::ActionLock::DIR].contains(&d) => signed::signer_named(bytes),
         _ => None,
     };
     named.as_ref() == Some(device)
 }
 
-/// The hashes of every record of this account's repositories and images that
-/// `device` signed, as storage and the boxes have them: for the line written
-/// when it leaves (storage.md, What a device that left had signed). One that
-/// is listed and cannot be read is an error: the line would miss it
-pub fn signed_by(c: &dyn Storage, device: &Key) -> Result<BTreeSet<Id>, String> {
-    let mut out = BTreeSet::new();
-    for l in c.list() {
-        let ours = match l.path.strip_prefix("git/") {
-            Some(rest) => {
-                let mut parts = rest.splitn(3, '/');
-                let (Some(repo), Some(dir), Some(_)) = (parts.next(), parts.next(), parts.next()) else { continue };
-                if repo == "pub" || !DIRS.contains(&dir) {
-                    continue;
-                }
-                let b = c.get(&l.name)?;
-                signer_named(dir, device, &b).then_some(b)
+/// One record a device signed: where it is held
+#[derive(Default)]
+struct Found {
+    // in personal storage: in the account's own list
+    ours: bool,
+    // the homes of the boxes that gave it back
+    homes: BTreeSet<String>,
+    what: String,
+}
+
+/// Which records of a device that left count from now on, and which only the
+/// person can say
+pub struct Judged {
+    pub device: Key,
+    pub stay: BTreeSet<Id>,
+    /// each with what it is
+    pub ask: BTreeMap<Id, String>,
+    /// whether everything the boxes list was looked at
+    pub whole: bool,
+}
+
+/// What the devices that left had signed of this account's repositories and
+/// images, as storage and the boxes have it (storage.md, What a device that
+/// left had signed). Read beside the app's work, on a copy: it changes nothing.
+/// `had`: whether this device held a public record before. While a box does not
+/// answer, or a record listed cannot be read, what is known already is said
+/// now and the rest in a later line
+pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) -> Vec<Judged> {
+    let said = c.signers();
+    let mut whole = true;
+    let mut found: Vec<BTreeMap<Id, Found>> = waiting.iter().map(|_| BTreeMap::new()).collect();
+    let mut note = |dir: &str, repo: &str, b: &[u8], home: Option<&BTreeSet<String>>| {
+        for (w, all) in waiting.iter().zip(&mut found) {
+            if signer_named(dir, &w.device, b) {
+                let f = all.entry(id_of(b)).or_default();
+                f.what = format!("{repo}: {}", what(dir, b));
+                f.ours |= home.is_none();
+                f.homes.extend(home.into_iter().flatten().cloned());
             }
-            None if l.path.starts_with(crate::images::ENTRIES) => Some(c.get(&l.name)?).filter(|b| crate::images::signer_named(b).as_ref() == Some(device)),
-            None => None,
-        };
-        out.extend(ours.map(|b| id_of(&b)));
+        }
+    };
+    for l in c.list() {
+        if l.path.starts_with(crate::images::ENTRIES) {
+            match c.get(&l.name) {
+                Ok(b) => note(crate::images::ENTRIES, "images", &b, None),
+                Err(_) => whole = false,
+            }
+            continue;
+        }
+        let mut parts = l.path.strip_prefix("git/").unwrap_or_default().splitn(3, '/');
+        let (Some(repo), Some(dir), Some(_)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        if repo != "pub" && DIRS.contains(&dir) {
+            match c.get(&l.name) {
+                Ok(b) => note(dir, repo, &b, None),
+                Err(_) => whole = false,
+            }
+        }
     }
-    // public: named by their hashes; one box that gives it back is enough
-    let stores: Vec<_> = c.boxes().iter().filter(|b| !c.removed(b.place)).filter_map(|b| c.store(b.place).cloned()).collect();
-    let mut at: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (i, s) in stores.iter().enumerate() {
-        for n in s.list("git/pub/").map_err(|e| e.to_string())? {
+    // public: named by their hashes, and each box's own bytes looked at
+    let mut at: BTreeMap<String, Vec<(String, std::sync::Arc<dyn commonty_storage::boxes::PieceStore>)>> = BTreeMap::new();
+    for b in c.boxes().iter().filter(|b| !c.removed(b.place)) {
+        let Some((s, names)) = c.store(b.place).and_then(|s| Some((s, s.list("git/pub/").ok()?))) else {
+            whole = false;
+            continue;
+        };
+        for n in names {
             if n.split('/').nth(3).is_some_and(|d| DIRS.contains(&d)) {
-                at.entry(n).or_default().push(i);
+                at.entry(n).or_default().push((b.home.clone(), s.clone()));
             }
         }
     }
     for (n, held) in at {
-        let mut parts = n.split('/').skip(3);
-        let (Some(dir), Some(id)) = (parts.next(), parts.next().and_then(unhex32)) else { continue };
-        let b = held.iter().find_map(|i| stores[*i].get(&n).ok().filter(|b| id_of(b) == id));
-        if signer_named(dir, device, &b.ok_or_else(|| format!("no box gives back {n}"))?) {
-            out.insert(id);
+        let mut parts = n.split('/').skip(2);
+        let (Some(repo), Some(dir), Some(id)) = (parts.next(), parts.next(), parts.next().and_then(unhex32)) else { continue };
+        let mut homes = BTreeSet::new();
+        let mut bytes = None;
+        for (home, s) in held {
+            if let Some(b) = s.get(&n).ok().filter(|b| id_of(b) == id) {
+                homes.insert(home);
+                bytes = Some(b);
+            }
+        }
+        match bytes {
+            Some(b) => note(dir, repo, &b, Some(&homes)),
+            None => whole = false,
         }
     }
-    Ok(out)
+    waiting.iter().zip(found).map(|(w, all)| {
+        let mut j = Judged { device: w.device, stay: BTreeSet::new(), ask: BTreeMap::new(), whole };
+        for (id, f) in all {
+            if f.ours || said.left.has(&w.device, &id) || w.named.contains(&id) || f.homes.len() > 1 || had(&id) {
+                j.stay.insert(id);
+            } else {
+                j.ask.insert(id, f.what);
+            }
+        }
+        j
+    }).collect()
+}
+
+/// The lines for what was judged to stay. A device with nothing left to look
+/// at or to ask about is through
+pub fn write_down(c: &mut commonty_storage::client::Client, judged: &[Judged]) -> Result<(), String> {
+    for j in judged {
+        c.keep_left(j.device, &j.stay).map_err(|e| e.to_string())?;
+        if j.whole && j.ask.is_empty() {
+            c.left_done(&j.device, "git").map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn what(dir: &str, b: &[u8]) -> String {
+    let named = |k: &str| {
+        let body: Option<serde_json::Value> = serde_json::from_slice::<serde_json::Value>(b).ok().and_then(|e| serde_json::from_str(e["body"].as_str()?).ok());
+        body.and_then(|b| Some(b[k].as_str()?.to_string())).unwrap_or_default()
+    };
+    match dir {
+        "meta" => "its settings".into(),
+        "tips" => TipRecord::decode(b).map_or_else(String::new, |t| match t.refname.strip_prefix("refs/tags/") {
+            Some(tag) => format!("tag {tag}"),
+            None => format!("branch {}", t.refname.strip_prefix("refs/heads/").unwrap_or(&t.refname)),
+        }),
+        "ci" => RunRecord::decode(b).map_or_else(String::new, |r| format!("run {}", r.run)),
+        "releases" => format!("release {}", named("tag")),
+        "packages" => format!("package {} {}", named("name"), named("version")),
+        "caches" => format!("cache {}", named("key")),
+        crate::talk::DIR => "comments".into(),
+        d => d.into(),
+    }
 }
 
 const DIRS: [&str; 12] = [
