@@ -4,6 +4,8 @@
 //! -mail, -git, -computers, -org, -updater) is built on it and adds to it
 //! through an extension trait; the device names none of them (hooks.rs)
 pub mod account;
+/// The kind of an error when nobody answered
+pub use commonty_accounts::away;
 pub mod accountkey;
 pub mod allowance;
 #[cfg(target_os = "android")]
@@ -25,6 +27,7 @@ pub mod hooks;
 pub mod instance;
 pub mod kept;
 pub mod net;
+pub mod notes;
 pub mod notify;
 pub mod online;
 pub mod ownership;
