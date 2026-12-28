@@ -64,6 +64,20 @@ export const WAKE_FAILURES = 5;
 // a sealed message of MOST bytes: head, summary, and each piece's tag and length
 const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
 const MOST_SUMMARY_FIELD = 998;
+// What a box takes of a message, and no more (core/mail/box: MOST_HEAD,
+// MOST_BODY). One it refuses would wait here for good, so none is let in;
+// core/mail/box/tests/limits.json is tried on both.
+export const MOST_SEALED_HEAD = 72 + 64 * 1024;
+const MOST_BODY = MOST + MOST_PIECES * 16;
+function boxRefuses({ head, pieces }) {
+  if (head.length > MOST_SEALED_HEAD) return 'the head is too large';
+  if (!pieces.length) return 'no pieces';
+  return pieces.reduce((n, p) => n + p.length, 0) > MOST_BODY ? 'too large' : null;
+}
+// the most messages in one answer to `list`
+export const MOST_LISTED = 5000;
+// the most messages of one member that wait here
+export const MOST_FROM_ONE = 500;
 // how far into a message its header block is looked for
 const HEAD_MOST = 64 * 1024;
 
@@ -977,7 +991,7 @@ export class Hold {
     });
     if (refused) return refused;
     if (`/mail/${msg.op}` !== path) return text(400, 'signed for another action');
-    if (msg.op === 'list') return json(await this.list());
+    if (msg.op === 'list') return json(await this.list(msg.key));
     if (msg.op === 'get') return this.get(msg);
     if (msg.op === 'ack') return this.ack(msg, account, fetchers);
     if (msg.op === 'fetchers') return this.setFetchers(msg, account.devices);
@@ -1136,7 +1150,11 @@ export class Hold {
     if (!m) return;
     await this.storage.delete(`h:${id}`);
     for (let i = 0; i < m.pieces; i += 1) await this.storage.delete(`p:${id}:${i}`);
-    await this.storage.delete(`m:${id}`);
+    const others = m.by ? ((await this.storage.get(`from:${m.by}`)) ?? 1) - 1 : 0;
+    // together, as they came
+    const gone = [this.storage.delete(`m:${id}`)];
+    if (m.by) gone.push(others > 0 ? this.storage.put(`from:${m.by}`, others) : this.storage.delete(`from:${m.by}`));
+    await Promise.all(gone);
   }
 
   // A message streaming in from Email Routing, sealed piece by piece. It is
@@ -1188,7 +1206,8 @@ export class Hold {
         return f.length === 1 ? field(utf8(f[0][1].trim())) : null;
       };
       summary.from = from ? field(utf8(from.value)) : summary.from;
-      summary.from_address = from ? from.address : '';
+      // one longer than any address can be is none: a cut one would be another's
+      summary.from_address = from && from.address.length <= 320 ? from.address : '';
       summary.subject = one('subject') ?? summary.subject;
       summary.date = one('date') ?? summary.date;
       summary.checks = await senderChecks({
@@ -1226,6 +1245,10 @@ export class Hold {
     // who sent it and how long it is, before a byte of it is read
     const [msg, refused] = await checkSigned(this.storage, signed, async (key, m) => m.op === 'deliver' && account.sender === key);
     if (refused) return refused;
+    // counted before the bytes are read, and again when they are here
+    const waiting = async () => (await this.storage.get(`from:${account.member}`)) ?? 0;
+    const full = () => text(429, 'too many of your messages wait for this member: send it again later');
+    if ((await waiting()) >= MOST_FROM_ONE) return full();
     const length = request.headers.get('content-length');
     if (!/^(0|[1-9]\d{0,9})$/.test(length ?? '') || Number(length) > MOST_SEALED) return text(411, 'a length of at most 26 MB');
     let bytes;
@@ -1242,24 +1265,43 @@ export class Hold {
     } catch (e) {
       return text(400, `not a sealed message: ${e.message}`);
     }
+    const refuses = boxRefuses(s);
+    if (refuses) return text(413, refuses);
     const id = hex(s.id);
     if (await this.storage.get(`m:${id}`)) return text(409, 'already here');
+    const others = await waiting();
+    if (others >= MOST_FROM_ONE) return full();
     await this.keep(`h:${id}`, s.head);
     for (let i = 0; i < s.pieces.length; i += 1) await this.keep(`p:${id}:${i}`, s.pieces[i]);
-    await this.keep(`m:${id}`, {
-      id, gen: s.gen, size: bytes.length, pieces: s.pieces.length, at: now(), complete: true, acks: [], took: false, from: 'member',
-    });
+    const meta = {
+      id, gen: s.gen, size: bytes.length, pieces: s.pieces.length, at: now(), complete: true, acks: [], took: false, from: 'member', by: account.member,
+    };
+    // together, with no await between: a message and its place in the count
+    await Promise.all([this.keep(`m:${id}`, meta), this.keep(`from:${account.member}`, others + 1)]);
     await this.wakeBoxes(account.devices);
     await this.later(this.wakeDevices(account.devices));
     return json({ id });
   }
 
-  async list() {
-    const out = [];
-    for (const m of (await this.storage.list({ prefix: 'm:' })).values()) {
-      if (m.complete) out.push({ id: m.id, gen: m.gen, size: m.size, pieces: m.pieces, at: m.at, from: m.from });
+  // MOST_LISTED at most, the oldest first: a box takes no answer longer than
+  // 1 MiB. Those it has said it keeps come after the others, and one with no
+  // piece, which no box keeps, after them. When more are left than one answer
+  // holds, the next begins after the last of this one, and round again: so
+  // none hides another for good, whatever the box does with it.
+  async list(key) {
+    const order = (a, b) => a.at - b.at || (a.id < b.id ? -1 : Number(a.id > b.id));
+    const all = [...(await this.storage.list({ prefix: 'm:' })).values()].filter((m) => m.complete).sort(order);
+    const kept = (m) => m.acks.includes(key);
+    let left = all.filter((m) => m.pieces && !kept(m));
+    if (left.length > MOST_LISTED) {
+      const last = await this.storage.get(`listed:${key}`);
+      const from = last ? left.findIndex((m) => order(m, last) > 0) : 0;
+      if (from > 0) left = [...left.slice(from), ...left.slice(0, from)];
+      const { at, id } = left[MOST_LISTED - 1];
+      await this.keep(`listed:${key}`, { at, id });
     }
-    return out;
+    const rest = left.length < MOST_LISTED ? [...all.filter((m) => m.pieces && kept(m)), ...all.filter((m) => !m.pieces)] : [];
+    return [...left, ...rest].slice(0, MOST_LISTED).map((m) => ({ id: m.id, gen: m.gen, size: m.size, pieces: m.pieces, at: m.at, from: m.from }));
   }
 
   // part -1 is the head, 0.. the pieces
@@ -1345,7 +1387,7 @@ export class Hold {
 const directory = (env) => env.DIRECTORY.get(env.DIRECTORY.idFromName('directory'));
 const hold = (env, account) => env.HOLD.get(env.HOLD.idFromName(account));
 
-const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD);
+const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD).toWellFormed();
 
 export async function receive(message, env) {
   const address = lower(String(message.to ?? ''));
@@ -1483,7 +1525,7 @@ export default {
       if (!policyAllows(sender?.policy, 'write', now(), sender?.issued)) return text(403, 'mail upload refused');
       if (!policyAllows(to.policy, 'write', now(), to.issued)) return text(403, 'account not accepting new mail');
       const headers = new Headers(request.headers);
-      headers.set('x-account', JSON.stringify({ id: to.account, devices: to.devices, sender: senderKey }));
+      headers.set('x-account', JSON.stringify({ id: to.account, devices: to.devices, sender: senderKey, member }));
       return hold(env, to.account).fetch(new Request(request.url, { method: 'POST', headers, body: request.body, duplex: 'half' }));
     }
     if (HOLD_OPS.includes(op)) {
