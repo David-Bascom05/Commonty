@@ -117,7 +117,7 @@ struct World {
 }
 
 fn sync(d: &Device) {
-    d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    d.with_client_mut(|c| c.sync().and_then(|_| c.send_catalog(c.writes().now().count)).map(|_| ()).map_err(|e| e.to_string())).unwrap();
 }
 
 /// A person with two devices, two boxes and the door's own program.
@@ -463,8 +463,8 @@ fn what_others_add_through_a_link_comes_to_a_folder_of_its_own() {
     let address = ready(&w.ann, &id)["address"].as_str().unwrap().to_string();
     assert_eq!(add_to(&w, &address, "beach.jpg", b"x"), 0, "nobody said so");
     ask(&w.ann, json!({ "do": "set", "id": id, "until": 0, "password": null, "adds": true }));
+    until("the page may add", || { sent_and_looked(&w.ann);  opened(w.site, &address, None).unwrap().0.adds });
     ready(&w.ann, &id);
-    until("the page may add", || opened(w.site, &address, None).unwrap().0.adds);
 
     let picture: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
     let stored = |d: &Device| d.with_client(|c| Ok(c.list().into_iter().filter(|l| !l.path.starts_with(".commonty/")).map(|l| (l.path, l.version)).collect::<BTreeMap<_, _>>())).unwrap();
@@ -477,7 +477,7 @@ fn what_others_add_through_a_link_comes_to_a_folder_of_its_own() {
     let link_id = Link::read(&address).unwrap().keys(None).id;
     assert_eq!(add_sealed(&w, &link_id, &[7; 5000]), 200);
     let count = |d: &Device| link(d, &id).unwrap()["added"]["count"].as_u64().unwrap();
-    until("it came", || { w.ann.links_now(); (count(&w.ann) == 3).then_some(()) });
+    until("it came", || { sent_and_looked(&w.ann); (count(&w.ann) == 3).then_some(()) });
     let after = stored(&w.ann);
     assert!(before.iter().all(|(name, v)| after.get(name) == Some(v)), "nothing there was touched");
     let new: Vec<&str> = after.keys().filter(|k| !before.contains_key(*k)).map(|k| k.as_str()).collect();
@@ -487,14 +487,14 @@ fn what_others_add_through_a_link_comes_to_a_folder_of_its_own() {
     // no visitor sees it, and the box has it no more
     assert_eq!(opened(w.site, &address, None).unwrap().1, BTreeMap::from([("notes.txt".to_string(), b"sun".to_vec())]));
     until("the box let go of it", || {
-        w.ann.links_now();
+        sent_and_looked(&w.ann);
         std::fs::read_dir(w.tmp.path().join("state/added")).unwrap().next().is_none().then_some(())
     });
     assert_eq!(count(&w.ann), 3, "and each came once");
 
     // so much, and no more: the link then takes none
     assert_eq!(add_to(&w, &address, "large.bin", &vec![1; 2_900_000]), 200);
-    until("it is full", || { w.ann.links_now(); (link(&w.ann, &id).unwrap()["added"]["full"] == true).then_some(()) });
+    until("it is full", || { sent_and_looked(&w.ann); (link(&w.ann, &id).unwrap()["added"]["full"] == true).then_some(()) });
     until("and says so", || opened(w.site, &address, None).unwrap().0.adds.is_none().then_some(()));
     until("and the box takes none", || (add_sealed(&w, &link_id, &[7; 5000]) == 404).then_some(()));
     ready(&w.ann, &id);
@@ -503,15 +503,15 @@ fn what_others_add_through_a_link_comes_to_a_folder_of_its_own() {
     for adds in [false, true] {
         ask(&w.ann, json!({ "do": "set", "id": id, "until": 0, "password": null, "adds": adds }));
     }
-    until("turned on again", || opened(w.site, &address, None).unwrap().0.adds);
+    until("turned on again", || { sent_and_looked(&w.ann); opened(w.site, &address, None).unwrap().0.adds });
     let hold = w.ann.test_collect_none();
     assert_eq!(add_to(&w, &address, "last.txt", b"bye"), 200);
     ask(&w.ann, json!({ "do": "end", "id": id }));
     until("ended", || link(&w.ann, &id).is_none().then_some(()));
     drop(hold);
-    until("it came all the same", || { w.ann.links_now(); w.ann.get_file("Added by link/Trip/last.txt").ok().map(|b| assert_eq!(b.to_vec(), b"bye")) });
+    until("it came all the same", || { sent_and_looked(&w.ann); w.ann.get_file("Added by link/Trip/last.txt").ok().map(|b| assert_eq!(b.to_vec(), b"bye")) });
     let key = format!(".commonty/links/{id}/adding");
-    until("then the key goes", || { w.ann.links_now(); w.ann.get_file(&key).is_err().then_some(()) });
+    until("then the key goes", || { sent_and_looked(&w.ann); w.ann.get_file(&key).is_err().then_some(()) });
     w.ann.lock(Why::Asked);
     w.rt.shutdown_background();
 }
@@ -528,7 +528,7 @@ fn a_file_sealed_to_a_key_that_is_not_here_yet_waits_for_it() {
     let hold = w.phone.test_collect_none();
     let on = json!({ "do": "set", "id": id, "until": 0, "password": null, "adds": true });
     ask(&w.phone, on.clone());
-    until("the page may add", || { w.phone.links_now(); opened(w.site, &address, None).unwrap().0.adds });
+    until("the page may add", || { sent_and_looked(&w.phone); opened(w.site, &address, None).unwrap().0.adds });
     ask(&w.ann, on);
     assert_eq!(add_to(&w, &address, "from Oma.txt", b"for you"), 200);
     let there = || std::fs::read_dir(w.tmp.path().join("state/added")).unwrap().count();
@@ -540,6 +540,156 @@ fn a_file_sealed_to_a_key_that_is_not_here_yet_waits_for_it() {
     until("the laptop has it", || { w.ann.links_now(); w.ann.get_file("Added by link/Trip/from Oma.txt").ok().map(|b| assert_eq!(b.to_vec(), b"for you")) });
     drop(hold);
     w.ann.lock(Why::Asked);
+    w.phone.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+/// What the app's sender does meanwhile, and a look.
+fn sent_and_looked(d: &Device) {
+    sync(d);
+    d.links_now();
+}
+
+fn a_few_looks(d: &Device) {
+    for _ in 0..8 {
+        d.links_now();
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn waits_there(w: &World) -> usize {
+    std::fs::read_dir(w.tmp.path().join("state/added")).unwrap().count()
+}
+
+/// A link others may add through, as this device alone knows it so far.
+fn a_link_that_takes(w: &World, password: Option<&str>) -> (String, String) {
+    put(&w.ann, "Trip/notes.txt", b"sun");
+    sync(&w.ann);
+    let id = ask(&w.ann, json!({ "do": "make", "app": "files", "from": ["Trip/"] }))["made"].as_str().unwrap().to_string();
+    let address = ready(&w.ann, &id)["address"].as_str().unwrap().to_string();
+    ask(&w.ann, json!({ "do": "set", "id": id, "until": 0, "password": password, "adds": true }));
+    (id, address)
+}
+
+#[test]
+fn a_link_takes_files_only_once_its_key_would_outlive_this_device() {
+    let w = world();
+    let (id, address) = a_link_that_takes(&w, Some("horse"));
+    until("the password holds at once", || { w.ann.links_now(); opened(w.site, &address, Some("horse")).ok() });
+    a_few_looks(&w.ann);
+    assert!(opened(w.site, &address, Some("horse")).unwrap().0.adds.is_none(), "files were asked for with a key that is on this device alone");
+    assert_ne!(link(&w.ann, &id).unwrap()["state"], "ready", "nor is it said to be as chosen");
+    let adds = until("the page may add", || { sent_and_looked(&w.ann); opened(w.site, &address, Some("horse")).unwrap().0.adds });
+    // the laptop is lost now: the key is not
+    sync(&w.phone);
+    let kept: Value = serde_json::from_slice(&w.phone.get_file(&format!(".commonty/links/{id}/adding")).unwrap()).unwrap();
+    let mine = commonty_links::added::Owner::from_bytes(&hex::decode(kept["secrets"][0].as_str().unwrap()).unwrap().try_into().unwrap()).unwrap();
+    assert_eq!(mine.adds().to, adds.to);
+    w.ann.lock(Why::Asked);
+    w.phone.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+#[test]
+fn the_box_keeps_what_was_added_until_it_would_outlive_this_device() {
+    let w = world();
+    let (id, address) = a_link_that_takes(&w, None);
+    until("the page may add", || { sent_and_looked(&w.ann); opened(w.site, &address, None).unwrap().0.adds });
+    let picture: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
+    assert_eq!(add_to(&w, &address, "beach.jpg", &picture), 200);
+    until("it came", || { w.ann.links_now(); (link(&w.ann, &id).unwrap()["added"]["count"] == 1).then_some(()) });
+    a_few_looks(&w.ann);
+    assert_eq!(waits_there(&w), 1, "the box let go of it while this device had the only copy");
+    until("the box let go of it", || { sent_and_looked(&w.ann); (waits_there(&w) == 0).then_some(()) });
+    assert_eq!(link(&w.ann, &id).unwrap()["added"]["count"], 1, "it came once");
+    // the laptop is lost now: the picture is not
+    sync(&w.phone);
+    assert!(w.phone.get_file("Added by link/Trip/beach.jpg").unwrap().to_vec() == picture);
+    w.ann.lock(Why::Asked);
+    w.phone.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+#[test]
+fn a_file_that_did_not_come_whole_is_told_of() {
+    let w = world();
+    let (id, address) = a_link_that_takes(&w, None);
+    let adds = until("the page may add", || { sent_and_looked(&w.ann); opened(w.site, &address, None).unwrap().0.adds });
+    let to = Link::read(&address).unwrap().keys(None).id;
+    let mut cut = commonty_links::added::seal_added(&adds, &to, "beach.jpg", &mut &[7; 300_000][..]).unwrap();
+    *cut.last_mut().unwrap() ^= 1;
+    assert_eq!(add_sealed(&w, &to, &cut), 200);
+    assert_eq!(add_sealed(&w, &to, &[7; 5000]), 200);
+    let told = |d: &Device| link(d, &id).unwrap()["added"]["broken"].clone();
+    until("both are told of", || { w.ann.links_now(); (told(&w.ann) == 2).then_some(()) });
+    assert_eq!(link(&w.ann, &id).unwrap()["added"]["count"], 0);
+    until("and the box let go of them", || { sent_and_looked(&w.ann); (waits_there(&w) == 0).then_some(()) });
+    sync(&w.phone);
+    assert_eq!(told(&w.phone), 2, "on every device");
+    assert!(w.ann.with_client(|c| Ok(c.list().iter().all(|l| !l.path.starts_with("Added by link/")))).unwrap(), "no half of it is kept");
+    // turned on anew it is a new count
+    for adds in [false, true] {
+        ask(&w.ann, json!({ "do": "set", "id": id, "until": 0, "password": null, "adds": adds }));
+    }
+    assert_eq!(told(&w.ann), 0);
+    w.ann.lock(Why::Asked);
+    w.phone.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+#[test]
+fn what_a_lost_device_had_fetched_comes_to_another() {
+    let w = world();
+    let (id, address) = a_link_that_takes(&w, None);
+    until("the page may add", || { sent_and_looked(&w.ann); opened(w.site, &address, None).unwrap().0.adds });
+    let picture: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
+    assert_eq!(add_to(&w, &address, "beach.jpg", &picture), 200);
+    until("it came", || { w.ann.links_now(); (link(&w.ann, &id).unwrap()["added"]["count"] == 1).then_some(()) });
+    // the others hear of it, and the laptop is lost before the picture is
+    // sent: what is written after it goes up first
+    let waiting = |c: &mut commonty_storage::client::Client| {
+        c.upload_elsewhere = true;
+        c.seal_open().unwrap();
+        let (mut all, mut last) = (std::collections::BTreeSet::new(), None);
+        while let Some(u) = c.take_upload_after(last.as_ref()).filter(|u| all.insert(u.bundle())) {
+            last = Some(u.bundle());
+        }
+        all
+    };
+    let before = w.ann.with_client_mut(|c| Ok(waiting(c))).unwrap();
+    assert!(!before.is_empty());
+    for adds in [false, true] {
+        ask(&w.ann, json!({ "do": "set", "id": id, "until": 0, "password": null, "adds": adds }));
+    }
+    w.ann.with_client_mut(|c| {
+        for bundle in waiting(c).difference(&before) {
+            let mut last = None;
+            let up = loop {
+                let u = c.take_upload_after(last.as_ref()).unwrap();
+                if u.bundle() == *bundle { break u; }
+                last = Some(u.bundle());
+            };
+            let p = up.prepare().unwrap();
+            assert!(c.start_upload(&p).unwrap());
+            p.send().unwrap();
+            c.finish_upload(p).unwrap();
+        }
+        c.send_catalog(c.writes().now().count).map(|_| ()).map_err(|e| e.to_string())
+    }).unwrap();
+    w.ann.lock(Why::Asked);
+    sync(&w.phone);
+    let mine = || w.phone.with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with("Added by link/")).map(|l| l.path).collect::<Vec<_>>())).unwrap();
+    assert_eq!(link(&w.phone, &id).unwrap()["added"]["count"], 1);
+    // ten minutes on, the box no longer keeps it for the laptop: here it is
+    // started again, which forgets that too
+    w.door.abort();
+    let listener = until("the port again", || w.rt.block_on(tokio::net::TcpListener::bind(w.listen)).ok());
+    w.rt.spawn(serving::run((w.config)(), Box::new(Http::new(&w.url)), listener));
+    a_few_looks(&w.phone);
+    assert_eq!(waits_there(&w), 1);
+    until("the phone took it", || { sent_and_looked(&w.phone); (waits_there(&w) == 0).then_some(()) });
+    assert!(mine().iter().any(|p| w.phone.get_file(p).is_ok_and(|b| b.to_vec() == picture)), "{:?}", mine());
+    assert_eq!(link(&w.phone, &id).unwrap()["added"]["count"], 1, "one file was added");
     w.phone.lock(Why::Asked);
     w.rt.shutdown_background();
 }

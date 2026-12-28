@@ -9,7 +9,7 @@ fn link(id: &str, from: &Value, state: &str) -> Value {
     let first = from[0].as_str().unwrap_or_default().trim_end_matches('/');
     json!({ "id": id, "app": "files", "from": from, "title": first.rsplit('/').next(), "files": 3, "size": 20_400_000, "made": 1_797_000_000,
         "address": "https://links.example.org/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh", "until": 0, "password": null, "adds": true,
-        "added": { "count": 4, "folder": format!("Added by link/{}", first.rsplit('/').next().unwrap_or_default()), "full": false, "most": 20_000_000_000u64, "failed": null },
+        "added": { "count": 4, "broken": 1, "folder": format!("Added by link/{}", first.rsplit('/').next().unwrap_or_default()), "full": false, "most": 20_000_000_000u64, "failed": null },
         "state": state, "opens": true, "holds": true, "sent": 3_000_000, "of": 20_400_000, "failed": null })
 }
 

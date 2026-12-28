@@ -26,6 +26,9 @@ then add photos and other files, up to 4 GB each. Only you see them: they come
 into the folder **Added by link** in Files while Commonty is open on one of your
 devices. To show one to everyone with the link, move it into the shared folder.
 
+If a file did not arrive whole, it is left out, and the link says so. Ask for it
+again.
+
 After 20 GB the link takes no more, until you turn this off and on again.
 
 ## Your links

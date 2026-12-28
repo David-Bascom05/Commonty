@@ -42,14 +42,16 @@ export function stateOf(l) {
 
 // what others added through it
 const came = (l) => (l.added?.count ? `${files(l.added.count)} added` : null);
-const addsSaid = (l) => {
+const broken = (l) => (l.added?.broken ? `${files(l.added.broken)} did not arrive whole` : null);
+const addsSaid = (l) => [howAdded(l), l.added?.broken ? `${broken(l)} and ${l.added.broken === 1 ? "was" : "were"} left out.` : null].filter(Boolean).join(" ");
+const howAdded = (l) => {
   const a = l.added;
-  if (a?.failed) return `Something was added and is not here yet: ${a.failed}`;
+  if (a?.failed) return `Something was added and is not here yet: ${a.failed}.`;
   if (a?.full && l.adds) return `${size(a.most)} came, and it takes no more. Turn it off and on to take more.`;
   return `Only you see what they add. It goes into ${a?.folder ?? "Added by link"}, ${size(a?.most ?? 20e9)} at most.`;
 };
 
-export const about = (l) => [files(l.files), size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · ");
+export const about = (l) => [files(l.files), size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), broken(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · ");
 
 export function endLink(l, ended) {
   return confirmPopup({ title: `End the link to ${l.title}?`, yes: "End link", safe: true,

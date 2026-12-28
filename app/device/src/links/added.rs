@@ -1,7 +1,9 @@
 //! What others add through a link (docs/design/links.md, Adding). It waits on
 //! the box, sealed to a key only this account has, until a device of the
 //! account's fetches it: opened as it comes, stored as a new file in a folder
-//! of its own, and only then dropped by the box. What a stranger sent decides
+//! of its own, and dropped by the box only once the account's storage has it
+//! on the boxes: until then the box's copy is the one that outlives this
+//! device. The key goes the same way before a link gives it out. What a stranger sent decides
 //! nothing but the last part of a name, made safe.
 use super::*;
 use crate::files::{free, names_taken};
@@ -16,7 +18,23 @@ const FOLDER: &str = "Added by link/";
 /// How much may come through one link until the person turns it on again.
 const MOST_ADDED: u64 = if cfg!(test) { 3_000_000 } else { 20_000_000_000 };
 
+/// How long another device has to bring what it fetched to the boxes, in
+/// seconds. The box has it still, so a device that was lost loses nothing.
+const ALONE: u64 = if cfg!(test) { 10 } else { 86_400 };
+/// How soon to look whether what was written is sent, and for how long.
+const SENT: Duration = Duration::from_secs(3);
+const SENDING: Duration = Duration::from_secs(120);
+
 const NO_KEY: &str = "it is sealed to a key of another device's, which is not here yet";
+
+/// A file that was fetched: its path (none: it did not come whole), the device
+/// that did, and when.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Here {
+    path: Option<String>,
+    by: String,
+    at: u64,
+}
 
 /// The key to what others add through a link, and how much came.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -28,8 +46,12 @@ struct Taking {
     /// Sealed bytes fetched since it was turned on, those that opened to
     /// nothing too.
     bytes: u64,
-    /// In storage, and perhaps not yet dropped by the box.
-    took: Vec<String>,
+    /// How many did not come whole, or were sealed for nobody.
+    #[serde(default)]
+    broken: u64,
+    /// Fetched, and perhaps not yet dropped by the box.
+    #[serde(default)]
+    took: BTreeMap<String, Here>,
 }
 
 fn owner(secret: &str) -> Option<Owner> {
@@ -93,7 +115,8 @@ impl Device {
                 secrets.push(s.clone());
             }
         }
-        Ok(all.pop().map(|t| Taking { secrets, ..t }))
+        let took: BTreeMap<String, Here> = all.iter().flat_map(|t| t.took.clone()).collect();
+        Ok(all.pop().map(|t| Taking { secrets, took, ..t }))
     }
 
     /// Others may add from now on: with the key there was, if any, and room for
@@ -108,8 +131,37 @@ impl Device {
             Some(t) => t.secrets.clone(),
             None => vec![Zeroizing::new(hex::encode(*Owner::new().map_err(|e| e.to_string())?.secret()))],
         };
-        let (count, took) = was.map_or((0, Vec::new()), |t| (t.count, t.took));
-        self.keep_link(&path(id, "adding"), &Taking { secrets, folder, count, bytes: 0, took })
+        let (count, took) = was.map_or_else(Default::default, |t| (t.count, t.took));
+        self.keep_link(&path(id, "adding"), &Taking { secrets, folder, count, bytes: 0, broken: 0, took })
+    }
+
+    /// Whether this device could be lost now, and what `seen` has under a
+    /// path would not be: its bytes are on the boxes, and so is the word of
+    /// them. `what` names it. Looked at again soon if not.
+    fn link_sent(&self, s: &Sitting, seen: &Seen, what: &str, there: bool) -> bool {
+        // `seen` first, then the count: every write it has is counted
+        let now = seen.c.writes().now();
+        let sent = there && !seen.c.unsent();
+        s.memory(|l: &mut Looking| {
+            let (count, at) = *l.written.entry(what.to_string()).or_insert((now.count.max(1), Instant::now()));
+            let sent = sent || there && now.done >= count;
+            if sent {
+                l.written.remove(what);
+            } else if at.elapsed() < SENDING {
+                let soon = Instant::now() + SENT;
+                l.next = Some(l.next.map_or(soon, |n| n.min(soon)));
+            }
+            sent
+        }) == Some(true)
+    }
+
+    /// The same as `link_adds`, but a key goes out only when it would outlive
+    /// this device: what is sealed to one that is lost opens for nobody.
+    /// `out`: the one the link gives already.
+    pub(super) fn link_adds_now(&self, s: &Sitting, seen: &Seen, id: &str, r: &Record, out: Option<&Adds>) -> Result<Option<Adds>, String> {
+        let Some(adds) = self.link_adds(seen, id, r)? else { return Ok(None) };
+        let sent = || self.link_sent(s, seen, &format!("{id}/{}", adds.to), seen.c.on_boxes(&path(id, "adding")));
+        Ok(if out == Some(&adds) || sent() { Some(adds) } else { None })
     }
 
     /// What a link's list is to say of adding. None: it takes no files, or no
@@ -126,7 +178,7 @@ impl Device {
     pub(super) fn link_added(&self, s: &Sitting, seen: &Seen, id: &str) -> Result<Value, String> {
         let Some(t) = self.link_taking(seen, id)? else { return Ok(Value::Null) };
         let stuck = s.memory(|l: &mut Looking| l.stuck.get(id).cloned()).flatten();
-        Ok(json!({ "count": t.count, "folder": t.folder.trim_end_matches('/'), "full": t.bytes >= MOST_ADDED, "most": MOST_ADDED, "failed": stuck }))
+        Ok(json!({ "count": t.count, "broken": t.broken, "folder": t.folder.trim_end_matches('/'), "full": t.bytes >= MOST_ADDED, "most": MOST_ADDED, "failed": stuck }))
     }
 
     fn link_waits(&self, method: &str, account: &[u8; 32], what: &str, at: &str) -> Result<(u16, Vec<u8>), String> {
@@ -175,11 +227,12 @@ impl Device {
             return Err(format!("the links site answered {status}"));
         }
         let waits: Vec<Waiting> = serde_json::from_slice(&told).map_err(|e| e.to_string())?;
-        let mut wrong = None;
+        let (mut wrong, mut fetched) = (None, false);
         for one in waits.iter().filter(|w| ids.contains(&w.link)) {
             let got = self.link_fetch(s, &account, one, &waits);
+            fetched |= got == Ok(true);
             s.memory(|l: &mut Looking| match &got {
-                Ok(()) => l.stuck.remove(&one.link),
+                Ok(_) => l.stuck.remove(&one.link),
                 Err(e) => l.stuck.insert(one.link.clone(), e.clone()),
             });
             if !s.now() {
@@ -187,6 +240,7 @@ impl Device {
             }
             wrong = got.err().or(wrong);
         }
+        wrong = self.link_drops(s, &account, &waits).err().or(wrong);
         // the key of a link that ended goes a while after the last file came:
         // one may have been on its way as it ended
         let seen = self.links_seen()?;
@@ -199,65 +253,108 @@ impl Device {
                 self.forget_links(&|p| p == path(&id, "adding"))?;
             }
         }
-        if wrong.is_none() && waits.len() >= TOLD {
+        // more waits than the box told of, and some of it was new
+        if wrong.is_none() && fetched && waits.len() >= TOLD {
             s.memory(|l: &mut Looking| l.next = None);
         }
         wrong.map_or(Ok(()), Err)
     }
 
-    fn link_fetch(&self, s: &Sitting, account: &[u8; 32], one: &Waiting, waits: &[Waiting]) -> Result<(), String> {
-        let taking = || Ok::<_, String>(self.link_taking(&self.links_seen()?, &one.link)?.ok_or("the key to it is gone")?);
-        let t = taking()?;
-        let mut from = FromBox { d: self, s, account: *account, one, at: 0, piece: Vec::new(), read: 0, others: false };
-        let mut added = false;
-        if !t.took.contains(&one.id) {
-            // a device that cannot open it leaves it to the others, until it
-            // has another key: to ask for it keeps them from it (`FETCHING`)
-            let left = |(keys, at): &(usize, Instant)| *keys == t.secrets.len() && at.elapsed().as_secs() < 2 * FETCHING;
-            if s.memory(|l: &mut Looking| l.closed.get(&one.id).is_some_and(left)) == Some(true) {
-                return Err(NO_KEY.into());
-            }
-            let mut head = vec![0; HEAD];
-            if let Err(e) = from.read_exact(&mut head) {
-                return if from.others { Ok(()) } else { Err(e.to_string()) };
-            }
-            let link = unhex(&one.link)?;
-            let opened = t.secrets.iter().filter_map(|k| owner(k)).find_map(|o| o.open(&link, &head));
-            // what opens with no key was sealed for nobody, and is let go of:
-            // but only once every key the link gave out is surely here
-            if opened.is_none() && !self.link_keys_here(s, &one.link, &t).unwrap_or(false) {
-                s.memory(|l: &mut Looking| l.closed.insert(one.id.clone(), (t.secrets.len(), Instant::now())));
-                return Err(NO_KEY.into());
-            }
-            if let Some(((name, key), size)) = opened.zip(size_of(one.size)) {
-                let name = format!("{}{}", t.folder, safe_name(&name));
-                let c = self.read_copy()?;
-                let to = self.place(&c, &free(&name, &names_taken(&c)))?;
-                drop(c);
-                let mut file = Checked { from: Opening::new(key, size, &mut from), damaged: false };
-                // a new file whatever is there by then: nothing is written over
-                let took = self.by("files").take_new_file(&to, &mut file);
-                added = took.is_ok();
-                if let Err(e) = took.or_else(|e| if file.damaged { Ok(()) } else { Err(e) }) {
-                    return if from.others { Ok(()) } else { Err(e) };
+    /// Tells the box to drop what would outlive this device now.
+    fn link_drops(&self, s: &Sitting, account: &[u8; 32], waits: &[Waiting]) -> Result<(), String> {
+        let seen = self.links_seen()?;
+        let mut took = Vec::new();
+        let links: BTreeSet<&str> = waits.iter().map(|w| w.link.as_str()).collect();
+        for link in links {
+            for (id, here) in self.link_taking(&seen, link)?.map(|t| t.took).unwrap_or_default() {
+                if waits.iter().any(|w| w.link == link && w.id == id) {
+                    took.push((link, id, here.path));
                 }
             }
-            // read again: it may have been turned on anew meanwhile
-            let mut t = taking()?;
-            t.count += u64::from(added);
-            t.bytes += one.size;
-            t.took.retain(|id| waits.iter().any(|w| w.id == *id));
-            t.took.push(one.id.clone());
-            self.keep_link(&path(&one.link, "adding"), &t)?;
-            if t.bytes >= MOST_ADDED {
-                // as much as may come: the link takes no more
-                s.memory(|l: &mut Looking| (l.next, l.again) = (None, true));
+        }
+        let paths: BTreeSet<&str> = took.iter().filter_map(|(.., p)| p.as_deref()).collect();
+        let away = seen.c.not_on_boxes(|p| paths.contains(p));
+        for (link, id, at) in &took {
+            // what it says of it (that it did not come whole) is kept too
+            if !self.link_sent(s, &seen, id, at.as_ref().is_none_or(|p| !away.contains(p))) {
+                continue;
+            }
+            if !s.now() {
+                return Err("locked".into());
+            }
+            match self.link_waits("DELETE", account, &format!("drop {link} {id}"), &format!("/{link}/{id}"))?.0 {
+                204 => {}
+                status => return Err(format!("the links site answered {status}")),
             }
         }
-        let what = format!("drop {} {}", one.link, one.id);
-        match self.link_waits("DELETE", account, &what, &format!("/{}/{}", one.link, one.id))?.0 {
-            204 => Ok(()),
-            status => Err(format!("the links site answered {status}")),
+        Ok(())
+    }
+
+    /// Whether what was taken is another device's to bring to the boxes, and
+    /// it has not: this one takes it too then.
+    fn link_alone(&self, here: &Here) -> Result<bool, String> {
+        let Some(path) = &here.path else { return Ok(false) };
+        if now().saturating_sub(here.at) <= ALONE || here.by == self.link_device()? {
+            return Ok(false);
         }
+        Ok(!self.read_copy()?.not_on_boxes(|p| p == path).is_empty())
+    }
+
+    /// True: it came. The box has it until `link_drops`.
+    fn link_fetch(&self, s: &Sitting, account: &[u8; 32], one: &Waiting, waits: &[Waiting]) -> Result<bool, String> {
+        let taking = || Ok::<_, String>(self.link_taking(&self.links_seen()?, &one.link)?.ok_or("the key to it is gone")?);
+        let t = taking()?;
+        let again = match t.took.get(&one.id) {
+            Some(here) if !self.link_alone(here)? => return Ok(false),
+            took => took.is_some(),
+        };
+        let mut from = FromBox { d: self, s, account: *account, one, at: 0, piece: Vec::new(), read: 0, others: false };
+        // a device that cannot open it leaves it to the others, until it
+        // has another key: to ask for it keeps them from it (`FETCHING`)
+        let left = |(keys, at): &(usize, Instant)| *keys == t.secrets.len() && at.elapsed().as_secs() < 2 * FETCHING;
+        if s.memory(|l: &mut Looking| l.closed.get(&one.id).is_some_and(left)) == Some(true) {
+            return Err(NO_KEY.into());
+        }
+        let mut head = vec![0; HEAD];
+        if let Err(e) = from.read_exact(&mut head) {
+            return if from.others { Ok(false) } else { Err(e.to_string()) };
+        }
+        let link = unhex(&one.link)?;
+        let opened = t.secrets.iter().filter_map(|k| owner(k)).find_map(|o| o.open(&link, &head));
+        // what opens with no key was sealed for nobody, and is let go of:
+        // but only once every key the link gave out is surely here
+        if opened.is_none() && !self.link_keys_here(s, &one.link, &t).unwrap_or(false) {
+            s.memory(|l: &mut Looking| l.closed.insert(one.id.clone(), (t.secrets.len(), Instant::now())));
+            return Err(NO_KEY.into());
+        }
+        let mut stored = None;
+        if let Some(((name, key), size)) = opened.zip(size_of(one.size)) {
+            let name = format!("{}{}", t.folder, safe_name(&name));
+            let c = self.read_copy()?;
+            let to = self.place(&c, &free(&name, &names_taken(&c)))?;
+            drop(c);
+            let mut file = Checked { from: Opening::new(key, size, &mut from), damaged: false };
+            // a new file whatever is there by then: nothing is written over
+            match self.by("files").take_new_file(&to, &mut file) {
+                Ok(()) => stored = Some(to),
+                Err(_) if file.damaged => {}
+                Err(e) => return if from.others { Ok(false) } else { Err(e) },
+            }
+        }
+        // read again: it may have been turned on anew meanwhile
+        let mut t = taking()?;
+        if !again {
+            t.count += u64::from(stored.is_some());
+            t.broken += u64::from(stored.is_none());
+            t.bytes += one.size;
+        }
+        t.took.retain(|id, _| waits.iter().any(|w| w.id == *id));
+        t.took.insert(one.id.clone(), Here { path: stored, by: self.link_device()?, at: now() });
+        self.keep_link(&path(&one.link, "adding"), &t)?;
+        if t.bytes >= MOST_ADDED {
+            // as much as may come: the link takes no more
+            s.memory(|l: &mut Looking| (l.next, l.again) = (None, true));
+        }
+        Ok(true)
     }
 }
