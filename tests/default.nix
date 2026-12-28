@@ -810,6 +810,7 @@ in
         cp ${../workers/mail/relay.mjs} mail/relay.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
+        cp ${../core/mail/box/tests/limits.json} mail/limits.json
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
