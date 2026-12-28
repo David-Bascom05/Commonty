@@ -448,7 +448,13 @@ impl Syncing<'_> {
                 *at.entry(n).or_default() += 1;
             }
         }
-        // or else two batches stand at the next number: neither counts, and
+        // two selves of this folder may have written there: what this one wrote
+        // it makes again. The other may be gone, where the folder was put back
+        // from a copy, so the log ends where that one did
+        if let Some(end) = self.other_self(log)? {
+            return self.append(b, crate::chain::Change::SetAside { log, count: end.count, last: end.last });
+        }
+        // else two batches stand at the next number: neither counts, and
         // what each copy wrote from there on is its own to make again
         // nor does one that can never count, or any after it
         let ends = at.get(&head.count).is_some_and(|held| *held >= 2) || self.replica.shut_out(&log).is_some_and(|n| n <= head.count);
@@ -456,6 +462,20 @@ impl Syncing<'_> {
             return Ok(false);
         }
         self.append(b, crate::chain::Change::SetAside { log, count: head.count, last: head.last })
+    }
+
+    /// The end of what another self of this folder wrote in `log`, where that and
+    /// what was written here part
+    fn other_self(&mut self, log: LogId) -> Result<Option<commonty_records::checkpoint::Head>, Error> {
+        let path = journal_path(&self.dir, &log);
+        if self.replica.branch(&log, |_, _| false).is_none() || !path.exists() {
+            return Ok(None);
+        }
+        self.keys.expect(&self.chain, &[self.replica.log, log]);
+        let old = Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log));
+        self.keys.expect(&self.chain, &[self.replica.log]);
+        let old = old?;
+        Ok(self.replica.branch(&log, |n, sealed| old.wrote(&log, n, sealed)))
     }
 
     /// What a box holds of this device's own batches that the end of their log

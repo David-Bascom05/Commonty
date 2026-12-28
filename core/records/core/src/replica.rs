@@ -681,6 +681,26 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         true
     }
 
+    /// Where a log is two from its next number on: the end of the longest run of
+    /// batches held that goes on from what is applied of it, by count and last.
+    /// None that `mine` says yes to is in it. None where the log is not two there
+    pub fn branch(&self, log: &LogId, mine: impl Fn(u64, &[u8]) -> bool) -> Option<Head> {
+        let from = self.fold.applied.get(log).copied().unwrap_or_default();
+        if self.held.get(&(*log, from.count)).is_none_or(|v| v.len() < 2) {
+            return None;
+        }
+        let mut ends = vec![from];
+        let mut longest = None;
+        while let Some(at) = ends.pop() {
+            let next = self.held.get(&(*log, at.count)).into_iter().flatten().filter(|h| h.batch.prev == at.last && h.batch.num > at.num && !mine(at.count, &h.sealed));
+            ends.extend(next.map(|h| Head { count: at.count + 1, last: h.hash, num: h.batch.num }));
+            if at.count > longest.map_or(from.count, |l: Head| l.count) {
+                longest = Some(at);
+            }
+        }
+        longest
+    }
+
     /// A held batch's changes
     fn ops<'a>(&self, log: &LogId, n: u64, h: &'a Held) -> std::borrow::Cow<'a, [Op]> {
         use std::borrow::Cow;
