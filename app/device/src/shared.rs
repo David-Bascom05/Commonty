@@ -11,10 +11,6 @@ use commonty_storage_net::{remote::{parse_spec, RemoteStore}, shared::SharedStor
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-/// Names at the top of a space, each with who can read it and whether they may
-/// change it
-pub type Readers = Vec<(String, Vec<(String, bool)>)>;
-
 mod names;
 mod placed;
 mod waiting;
@@ -343,6 +339,10 @@ impl Device {
     }
 }
 
+/// A name at a space's top, and who may read it: each person's name, and
+/// whether they may change it too
+pub type Readers = (String, Vec<(String, bool)>);
+
 impl Device {
     fn shared_file_namespace(&self, record: &str, name: &str) -> Result<Namespace, String> {
         self.shared_place(record, name, &self.shared_things(record)?)
@@ -365,7 +365,7 @@ impl Device {
     /// Who can read what is put into each of `tops` of a space, the names at
     /// its top: their usernames, the person's own first, and whether they may
     /// change it
-    pub fn shared_readers(&self, record: &str, tops: &[String]) -> Result<Readers, String> {
+    pub fn shared_readers(&self, record: &str, tops: &[String]) -> Result<Vec<Readers>, String> {
         use commonty_accounts_core::access::{allows, Rung, Service, Where};
         let (users, account) = (self.users()?, self.account_key()?);
         let st = self.fresh_state()?;

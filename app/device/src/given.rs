@@ -64,8 +64,15 @@ pub(crate) fn people(a: &Access) -> BTreeSet<Key> {
     all
 }
 
+/// What Pages and Projects keep in a space, in the `files` service as its files
+/// are: theirs to show and to delete, never Files'. A computer's backups belong
+/// in no space; were they in one, a pack gone there would break several
+pub fn an_apps(name: &str) -> bool {
+    [".commonty/pages/", ".commonty/projects/", ".commonty/computers/"].iter().any(|own| name.starts_with(own))
+}
+
 fn picked(items: &[&Item], name: &str) -> bool {
-    items.iter().any(|i| if i.name.ends_with('/') { name.starts_with(i.name.as_str()) } else { i.name == name })
+    !an_apps(name) && items.iter().any(|i| if i.name.ends_with('/') { name.starts_with(i.name.as_str()) } else { i.name == name })
 }
 
 impl Device {
@@ -177,7 +184,7 @@ impl Device {
                 went = self.with_shared(namespace.clone(), true, |content| {
                     let there: BTreeSet<Given> = content.entries().into_iter().map(|e| Given { thing: thing.into(), name: e.name, size: e.size, time: e.time }).collect();
                     let mut left_out = false;
-                    for f in files.iter().filter(|f| there.contains(**f)) {
+                    for f in files.iter().filter(|f| there.contains(**f) && !an_apps(&f.name)) {
                         // the one it was asked for, and this person's own
                         if content.author(&f.name).ok().flatten() == Some(account) {
                             // nothing of a space is deleted for good

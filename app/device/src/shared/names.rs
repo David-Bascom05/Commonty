@@ -173,6 +173,8 @@ impl Device {
             let to = if folder { format!("{}/", r.to.trim_end_matches('/')) } else { r.to.clone() };
             let checked = Namespace { record: space.into(), service: "files".into(), thing: hex::encode([1; 32]) };
             commonty_accounts_keys::content::FileEdit::new(checked, to.trim_end_matches('/'), &[], now())?;
+            // as an upload is refused there (uploads.rs)
+            if [&r.from, &to].iter().any(|n| top(n) == ".commonty") { return Err("The apps keep their own things in a folder called .commonty".into()); }
             if to.starts_with(&r.from) && folder && to != r.from { return Err("A folder does not go into itself".into()); }
             if !(top(&r.from) == top(&to) && !at_top(&r.from) || at_top(&r.from) && at_top(&to)) {
                 return Err("Not from one shared folder to another yet".into());
@@ -205,7 +207,7 @@ impl Device {
         while list.iter().any(|t| items.iter().any(|i| covers(&trash_name(&i.name, at), &t.name))) { at += 1; }
         let mut going = Vec::new();
         for i in items {
-            if trashed(&i.name).is_some() || !list.iter().any(|t| t.namespace == i.thing && covers(&i.name, &t.name)) { return Err("It is no longer there".into()); }
+            if top(&i.name) == ".commonty" || !list.iter().any(|t| t.namespace == i.thing && covers(&i.name, &t.name)) { return Err("It is no longer there".into()); }
             let to = trash_name(&i.name, at);
             if to.len() > 4096 { return Err("Its name is too long for Trash".into()); }
             going.push((i.thing.clone(), i.name.clone(), to));

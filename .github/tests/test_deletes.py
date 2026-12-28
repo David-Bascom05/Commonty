@@ -52,6 +52,7 @@ MAY = {
     "app/device/src/emoji.rs": {ASKED: "emoji"},
     "app/device/src/files.rs": {ASKED: "files"},
     "app/device/src/given.rs": {"the space has the change, or says for good that this person may not": "back_one"},
+    "app/device/src/here.rs": {"the account removed this device: its own list of what to bring": "here_forget"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
@@ -279,6 +280,11 @@ MAY = {
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
+    "core/storage/store/src/here.rs": {
+        # copies of what the boxes hold; what was not sent yet is in cache/
+        OWN: "put trim",
+        "the account removed this device: copies only": "forget_here",
+    },
     "core/storage/store/src/kept.rs": {"a copy of it was set aside": "give_up_damaged"},
     "core/storage/store/src/last_word.rs": {CARRIES: "delete_catalog"},
     "core/storage/store/src/nofollow.rs": {CARRIES: "remove_dir remove_file remove_strict"},

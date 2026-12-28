@@ -16,6 +16,7 @@ const APP = `(() => {
         items: some([{ id: 1, name: "Work/a film.mp4", size: 9, sent: 0, state: "failed", why: "The file could not be read: Permission denied (os error 13), and more words than a phone is wide" }]),
         down: { active: false, count: 2, done: 1, sent: 0, total: 9, missing: full() ? 1 : 0, failed: some([{ name: "Work/letter.eml", why: "The disk is full (os error 28), and more words than a phone is wide" }]) } },
       trash: some([{ name: deep + "/old list.txt", version: "a.1", size: 20, time: now - 60 }]) })[a.do],
+    here: (a) => (a.do === "size" ? { bytes: 9, have: 0, room: 99, fits: true } : { things: some([{ app: "files", id: "Work/", title: "Work", files: 2, bytes: 1300, have: 300, gone: false }]), lately: 0, waits: { why: "nothing" }, busy: true }),
     open_thing: () => (full() ? { text: "Some words\\nand more", size: 20 } : { text: null, size: 123456 }),
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
@@ -38,13 +39,19 @@ await look({
     ["grid", "files", {}, "import('./screens/files/files.js').then((m) => m.files.look({ grid: true }))", { full: [["Work", true]], refused }],
     ["folder", "files", { folder: deep }, "import('./screens/files/files.js').then((m) => m.files.look({ grid: false }))", { full: [["report.pdf", true]], empty: [["Empty folder", true]], refused: [["Empty folder", false], ...refused] }],
     ["trash", "files", { view: "trash" }, "", { full: [["old list.txt", true]], empty: [["Trash is empty", true]], refused: [["Trash is empty", false], ...refused], waiting: [["Trash is empty", false]] }],
-    ["file", "file", { name: "Work/notes.txt" }, "", { full: [["Some words", true]], empty: [["Text", true]], refused: [["notes.txt", true], ...refused] }],
+    ["file", "file", { name: "Work/notes.txt" }, "", { full: [["Some words", true]], empty: [["Text", true]], refused: [["notes.txt", true], ["Try again", true]] }],
     ["blend", "file", { name: "Work/model.blend", size: 148e6 }, "", { empty: [["File, 148.0 MB", true], ["Download", true]] }],
     ["mail", "file", { name: "Work/letter.eml", size: 12e3 }, "", { full: [["Mail, 12.0 KB", true], ["Not saved", true]] }],
     ["settings", "filesSettings"],
   ],
+  // what is kept says so beside its name; and a file that no box gives now is
+  // said to be that, not broken
   // the way back stands where nothing could be read, and Try again asks again
   also: async (p, mode) => {
+    if (mode === "refused") {
+      const said = await p.run(`import("./app.js").then((m) => { m.go("file", { name: "Work/notes.txt" }); return new Promise((r) => setTimeout(r, 400)); }).then(() => document.querySelector(".fv-other")?.textContent ?? "")`);
+      if (!said.includes("Not on this device") || !said.includes("Try again")) return ["a file that is not here says: " + said];
+    }
     if (mode === "full") {
       // a shared space: what is not sent yet says so; two items' files of one
       // name are two rows, and the one pressed is the one opened, by its id
@@ -54,6 +61,8 @@ await look({
         rows.find((r) => r.dataset.id === "bb/plan.txt")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await wait();
         window.__space = false; await s.pickSpace(null); await wait(); return [rows.length, said, window.__opened.join()].join(" "); })`);
       if (space !== "3 false,false,true bb") return [`a shared space shows: ${space}`];
+      const marks = await p.run(`import("./app.js").then((m) => { m.go("files", {}); return new Promise((r) => setTimeout(r, 300)); }).then(() => [...document.querySelectorAll(".fs-row")].map((r) => r.querySelector(".c-here")?.ariaLabel ?? "").join())`);
+      if (marks.replaceAll(",", "") !== "Coming to this device") return ["what is kept is marked: " + marks];
       // scrolled to its end, the list leaves its last row clear of Monty
       const under = await p.run(`import("./app.js").then(async (m) => { const wait = () => new Promise((r) => setTimeout(r, 300)); window.__many = 60; document.documentElement.classList.add("monty-out");
         const out = []; for (const grid of [false, true]) { (await import("./screens/files/files.js")).files.look({ grid }); m.go("files", { view: "trash" }); await wait(); m.go("files", {}); await wait();

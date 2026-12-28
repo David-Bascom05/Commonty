@@ -930,6 +930,7 @@ impl Device {
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        client.cached_apart = crate::plans::STORED_FIRST.iter().map(|p| p.to_string()).collect();
         inner.client = Some(client);
         inner.heard = 0;
         // a sync is due at once, behind Home
@@ -959,6 +960,8 @@ impl Device {
     /// dropped from the account locks, as at any sync
     pub fn after_unlock(&self) {
         let began = std::time::Instant::now();
+        // whether or not a box answers
+        self.here_soon();
         self.net.probe();
         let probed = began.elapsed().as_millis();
         let network = crate::net::network_now();
@@ -1337,6 +1340,9 @@ impl Device {
                 shows(&page.into_iter().collect::<Vec<_>>());
             }
             crate::hooks::changed_here(&d, &apps);
+            if !apps.is_empty() {
+                d.here_soon();
+            }
             std::thread::sleep(TELL_PACE);
         });
         if begun.is_err() {
@@ -1437,6 +1443,7 @@ impl Device {
                 crate::hooks::after_sync(self);
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
+                self.here_soon();
             }
             Err(_) => self.left(),
         }
@@ -1520,6 +1527,7 @@ impl Device {
         crate::notify::forget();
         crate::hooks::revoked(self);
         self.space_lists_forget();
+        self.here_forget();
     }
 
     // what a sync does once the catalogs are in, with the client: the
@@ -2223,7 +2231,7 @@ impl Device {
             return c.get(name).map_err(|e| e.to_string());
         }
         let name = name.to_string();
-        crate::reads::within(crate::reads::READ_DEADLINE, move || c.get(&name).map_err(|e| e.to_string()))
+        crate::reads::within(crate::reads::READ_DEADLINE, move || c.get_opened(&name).map_err(|e| e.to_string()))
     }
 
     /// Whether `name` is a file now, as `get_file` would read it (None: not found)
@@ -2506,6 +2514,9 @@ impl Device {
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
         drop(inner);
+        if matches!(name, "cacheMb" | "keepMobile") {
+            self.here_soon();
+        }
         // a service's previews turned on or off: its keys in or out of the store
         #[cfg(target_os = "android")]
         if name == "previews" {
@@ -4731,7 +4742,9 @@ pub(crate) mod tests {
     // answer. `aged`: it waited long enough to go before a change that waits;
     // else the client was free when it came. Either way a change waits for no
     // call to that box, or for a second at most once the sync gave way often,
-    // and what needs no client waits for nothing
+    // and what needs no client waits for nothing. Timed is how soon the sync
+    // lets go; all of it only where the folder is in memory: on a disk each
+    // save waits for the disk too (a Mac's flushes all it holds)
     #[cfg(unix)]
     fn a_sync_before_a_person(aged: bool, box_does: impl Fn(&crate::testing::Slow), calls: impl Fn(&crate::testing::Slow) -> usize + Sync) {
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -4744,7 +4757,7 @@ pub(crate) mod tests {
             box_does(&slow);
             let order = Mutex::new(Vec::new());
             let before = AtomicUsize::new(usize::MAX);
-            let (took, asked_any) = std::thread::scope(|s| {
+            let (took, (asked_any, let_go), change_asked, alone) = std::thread::scope(|s| {
                 let (d, order, slow, calls, before) = (&d, &order, &slow, &calls, &before);
                 let (end, ends) = std::sync::mpsc::channel::<()>();
                 let (has, had) = std::sync::mpsc::channel();
@@ -4760,16 +4773,28 @@ pub(crate) mod tests {
                     put(c, "sent").unwrap();
                     before.store(calls(slow), SeqCst);
                     let _ = c.sync();
-                    calls(slow) > before.load(SeqCst)
+                    (calls(slow) > before.load(SeqCst), Instant::now())
                 }).unwrap());
                 while if aged { d.aged.load(SeqCst) == 0 } else { calls(slow) <= before.load(SeqCst) } {
                     std::thread::sleep(Duration::from_millis(5));
                 }
+                // whoever waits for a box that never answers is let go in the
+                // end, so the test ends and says so
+                let (done, ended) = std::sync::mpsc::channel::<()>();
+                let alone = s.spawn(move || {
+                    let alone = ended.recv_timeout(Duration::from_secs(60)).is_ok();
+                    if !alone {
+                        slow.each(0);
+                        slow.halve(false);
+                        slow.release();
+                    }
+                    alone
+                });
                 let asked = d.client_waits.load(SeqCst);
                 let change = s.spawn(move || {
                     let began = Instant::now();
                     d.with_client_lent(|c| { order.lock().unwrap().push("change"); put(c, "changed") }).unwrap();
-                    began.elapsed()
+                    (began, began.elapsed())
                 });
                 while d.client_waits.load(SeqCst) == asked && !change.is_finished() {
                     std::thread::yield_now();
@@ -4785,19 +4810,24 @@ pub(crate) mod tests {
                 let open = timed(&|| assert_eq!(d.get_file("here").unwrap(), b"new"));
                 let list = timed(&|| assert!(d.with_client(|c| Ok(c.list().iter().any(|f| f.name == "here"))).unwrap()));
                 let save = timed(&|| d.save_file("saved", b"saved").unwrap());
-                ([("state", state), ("open", open), ("list", list), ("save", save), ("change", change.join().unwrap())], sync.join().unwrap())
+                let (began, change) = change.join().unwrap();
+                done.send(()).unwrap_or(());
+                ([("state", state), ("open", open), ("list", list), ("save", save), ("change", change)], sync.join().unwrap(), began, alone.join().unwrap())
             });
-            println!("aged {aged}, hurried {hurried}: {took:?}");
+            let gave_way = let_go.saturating_duration_since(change_asked);
+            println!("aged {aged}, hurried {hurried}: let go in {gave_way:?}, {took:?}");
+            assert!(alone, "aged {aged}, hurried {hurried}: someone waited for the box");
             // no call of the sync's began while the change waited, but once hurried
             assert_eq!(asked_any, hurried || !aged);
             slow.each(0);
             slow.halve(false);
             slow.release();
             assert_eq!(order.into_inner().unwrap(), ["sync", "change"]);
-            for (what, t) in took {
-                let waits = hurried && matches!(what, "save" | "change");
-                let most = Duration::from_millis(if waits { 1500 } else { 500 });
-                assert!(t < most, "aged {aged}, hurried {hurried}: {what} took {t:?}");
+            let most = |waits: bool| Duration::from_millis(if waits { 1500 } else { 500 });
+            assert!(gave_way < most(hurried), "aged {aged}, hurried {hurried}: the sync let go after {gave_way:?}");
+            let in_memory = tmp.path().starts_with("/dev/shm");
+            for (what, t) in took.into_iter().filter(|(what, _)| in_memory || matches!(*what, "open" | "list")) {
+                assert!(t < most(hurried && matches!(what, "save" | "change")), "aged {aged}, hurried {hurried}: {what} took {t:?}");
             }
             crate::testing::until_whole(&d);
             for (name, bytes) in [("changed", &b"new"[..]), ("saved", b"saved"), ("photos/settings", b"state")] {

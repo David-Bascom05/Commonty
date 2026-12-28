@@ -366,6 +366,8 @@ fn a_rename_with_no_connection_shows_at_once_and_is_sent_with_what_is_saved() {
         assert_eq!(name(&ann, &[("journey/day/b.txt", "journey/day/b.txt", "journey/plan.txt")]).unwrap()["names"], json!(["journey/plan (2).txt"]));
         // from one shared folder to another it is not moved, nor out of the space's names
         for bad in ["tour/b.txt", "b.txt", "journey/../x", "journey//x"] { assert!(name(&ann, &[("journey/plan (2).txt", "journey/plan (2).txt", bad)]).is_err(), "{bad}"); }
+        // there it would be gone from Files, as an app's
+        assert!(name(&ann, &[("journey/plan (2).txt", "journey/", ".commonty")]).is_err());
         assert!(ann.files(&serde_json::from_value(json!({ "do": "name", "space": "00".repeat(32), "names": [] })).unwrap()).is_err(), "another space than the one shown");
         ann.shared_save_file(id, "journey/plan.txt", b"after").unwrap();
         let now = ["journey/new.txt", "journey/plan (2).txt", "journey/plan.txt", "notes.txt", "tour.txt"];
@@ -478,6 +480,8 @@ fn what_is_deleted_in_a_space_is_in_its_trash_and_comes_back() {
         assert!(trash(&ann).is_empty());
         // only what is in Trash comes back from it, and only what is there goes
         for bad in [json!({ "do": "unbin", "space": id, "items": [{ "thing": thing(&ann, "plan.txt"), "name": "plan.txt" }] }), json!({ "do": "bin", "space": id, "items": [{ "thing": thing(&ann, "plan.txt"), "name": "no.txt" }] }),
+            // the apps' own, and what is in Trash already
+            json!({ "do": "bin", "space": id, "items": [{ "thing": thing(&ann, "plan.txt"), "name": ".commonty/" }] }),
             json!({ "do": "bin", "space": "00".repeat(32), "items": [] })] { assert!(ask(&ann, bad.clone()).is_err(), "{bad}"); }
     });
 }
@@ -722,6 +726,27 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         assert_eq!((w["mine"].as_array().unwrap().len(), &w["others"]), (1, &json!(0)));
         ask(json!({ "do": "takeBack", "files": w["mine"], "space": id })).unwrap();
         assert!(!there().contains(&"lake/a.txt".to_string()) && there().contains(&"lake/b.txt".to_string()), "{:?}", there());
+        // what Pages and Projects keep in the space is theirs: not listed, not said, not
+        // taken back even when asked by its id, and nothing is put among it
+        let kept = [".commonty/pages/o/1", ".commonty/projects/t/1", ".commonty/computers/c/packs/1"];
+        let theirs = ann.create_shared_namespace(id, "files").unwrap();
+        ann.with_shared(theirs.clone(), true, |c| { for n in kept { c.put(n, b"theirs", 1)?; } c.commit().map(|_| ()) }).unwrap();
+        assert!(kept.iter().all(|n| there().iter().any(|t| t == n)), "{:?}", there());
+        assert!(ann.space_things(id).unwrap().iter().all(|t| !t.name.starts_with(".commonty/")));
+        ann.set_setting("space", &json!(id)).unwrap();
+        assert!(ask(json!({ "do": "list" })).unwrap()["things"].as_array().unwrap().iter().all(|t| !t["name"].as_str().unwrap().starts_with(".commonty/")));
+        for n in kept.iter().copied().chain([".commonty/", ".commonty/pages/"]) {
+            assert!(ask(json!({ "do": "who", "items": [{ "thing": theirs.thing, "name": n }], "space": id })).is_err(), "{n}");
+        }
+        let files: Vec<_> = kept.iter().map(|n| json!({ "thing": theirs.thing, "name": n, "size": 6, "time": 1 })).collect();
+        ask(json!({ "do": "takeBack", "files": files, "space": id })).unwrap();
+        assert!(kept.iter().all(|n| there().iter().any(|t| t == n)), "{:?}", there());
+        let up = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(up.path().join(".commonty/pages")).unwrap();
+        std::fs::write(up.path().join(".commonty/pages/mine.txt"), b"x").unwrap();
+        ann.upload(vec![up.path().join(".commonty")], "", Some(id)).unwrap();
+        settled();
+        assert!(!there().iter().any(|t| t.ends_with("mine.txt")), "{:?}", there());
         // another file that has the name by then is not the one asked back
         let mut old = who(json!(["c.txt"]))["mine"].clone();
         old[0]["size"] = json!(1);
