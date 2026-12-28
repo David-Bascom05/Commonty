@@ -90,6 +90,8 @@ crate::public: pub async fn image(State(app): State<App>, Path((o, r)): Path<(St
 crate::public: pub async fn issue(State(app): State<App>, Path((o, r, n)): Path<(String, String, u64)>) -> Response
 crate::public: pub async fn issues(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<Which>) -> Response
 crate::public: pub async fn pull_diff(State(app): State<App>, Path((o, r, n)): Path<(String, String, u64)>, headers: HeaderMap) -> Response
+crate::public: pub async fn stars(State(app): State<App>, headers: HeaderMap, Path((o, r)): Path<(String, String)>, Query(a): Query<Which>) -> Response
+crate::public: pub async fn user_stars(State(app): State<App>, Path(o): Path<String>) -> Response
 crate::public: pub fn blame_runs(out: &str) -> Vec<Value>
 crate::public: pub fn card(e: &Entry) -> Value
 crate::public: pub fn takes(e: &Entry) -> &'static str
@@ -146,11 +148,16 @@ crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub accounts: A
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub batches: Arc<Vec<String>>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub recs: Arc<Vec<collab::Rec>>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub shown: Arc<collab::Fold>
+crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub stars: Arc<Vec<(String, Key)>>
+crate::talk: impl Talk
+crate::talk: impl Talk :: pub fn stars_page(&self, page: usize) -> (Vec<&(String, Key)>, bool)
 crate::talk: pub const ACCOUNT: &str
 crate::talk: pub const MOST_KEPT: usize
 crate::talk: pub const MOST_MARKS: usize
 crate::talk: pub const MOST_NAMES: usize
 crate::talk: pub const MOST_PER_PASS: usize
+crate::talk: pub const MOST_STAR: usize
+crate::talk: pub const MOST_STARS_ANSWER: usize
 crate::talk: pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<(Key, String)>>
 crate::talk: pub fn intake(owner: &Key, repo: &str, rid: &[u8; 16], own: &Arc<dyn PieceStore>, others: &[(Key, String)], spaces: &BTreeMap<Key, Arc<dyn PieceStore>>, kept: &Arc<dyn PieceStore>, names_key: Option<&Key>) -> Talk
 crate::talk: pub fn people(f: &collab::Fold) -> BTreeSet<Key>
