@@ -344,7 +344,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "stopJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("projects", &[
             "addCost", "addField", "addLabel", "alarms", "comment", "create", "csv", "cycles", "delete", "deleteComment", "deleteCost",
-            "deleteView", "editComment", "editField", "editTime", "exportTeam", "gantt", "gitFollow", "gitIssues", "gitPulls", "gitRepos",
+            "deleteView", "editComment", "editField", "editTime", "exportTeam", "gantt", "gitFollow", "gitIssues", "gitPulls", "guests", "gitRepos",
             "home", "importApi", "importApply", "importRead", "inbox", "issue", "issueLinks", "label", "library", "link", "list", "logTime",
             "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "picture", "pictureShow", "postUpdate", "project",
             "projectLinks", "react", "readAll", "redo", "relate", "report", "resource", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
