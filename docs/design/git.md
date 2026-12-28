@@ -271,7 +271,16 @@ Decided 2026-12-05 (David approved the direction).
   `commonty git private <repo> --lose-missing`
   goes private without them (they are gone): a box can then hold
   going private up only until the owner says so, and nothing is ever left
-  in the clear to get there. Going public that fails part
+  in the clear to get there. Changing who sees a repository, renaming it, and
+  deleting a run, release, package or cache first read every record of it
+  (`left_out.rs`): while one signed by a device that has left the account names
+  what nothing else holds, or one cannot be read, or a box does not say what it
+  holds, nothing is changed, and what it is about is named. The records read
+  then are the ones moved. Issues and pull requests are held to the same.
+  Going private or taking a new name, the owner may go on without what is
+  missing (in the app, or with the same flag); both name everything that can be
+  lost: pushes, releases, packages, CI runs, issues, pull requests, comments and
+  large files. Going public that fails part
   way takes back the parts it wrote. Going public deletes from storage
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
@@ -337,6 +346,11 @@ almost nothing:
   It signs each number, and every reader checks that no number is given
   twice; a counter that lies can refuse or delay, never give one twice.
 - Comments and other changes are written like any storage write.
+- They are signed for the repository's id, so its owner's go with it as they
+  are under a new name, and into its encrypted storage when it goes private.
+  Those written before it was public stay encrypted while it is, and are
+  shown again when it is private. What other members wrote on a public
+  repository is in their own space, under the name it had.
 
 ### Who may post
 

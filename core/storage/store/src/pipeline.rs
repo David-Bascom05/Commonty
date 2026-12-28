@@ -1,4 +1,4 @@
-use crate::crypto::{chunk_id, random_bytes, seal_chunk};
+use crate::crypto::{chunk_id, random_bytes, seal_chunk_with, Compression};
 use crate::erasure;
 use crate::keys::Key;
 use crate::piece;
@@ -58,6 +58,17 @@ pub fn prepare(
     ids: &[Hash],
     known: &(dyn Fn(&Hash) -> bool + Sync),
 ) -> Result<Vec<Prepared>, Error> {
+    prepare_with(data, cuts, ids, known, &Compression::Default)
+}
+
+// the same, each chunk compressed as `how` says
+pub fn prepare_with(
+    data: &[u8],
+    cuts: &[(usize, usize)],
+    ids: &[Hash],
+    known: &(dyn Fn(&Hash) -> bool + Sync),
+    how: &Compression,
+) -> Result<Vec<Prepared>, Error> {
     // the first copy of a chunk within this file is sealed, later ones refer to it
     let mut first = std::collections::HashSet::new();
     let fresh: Vec<bool> = ids
@@ -70,7 +81,7 @@ pub fn prepare(
         .map(|((&(o, l), id), &fresh)| {
             let (sealed, key) = if fresh {
                 let key: Key = random_bytes()?;
-                (Some(seal_chunk(&key, id, &data[o..o + l])?), Some(key))
+                (Some(seal_chunk_with(&key, id, &data[o..o + l], how)?), Some(key))
             } else {
                 (None, None)
             };
