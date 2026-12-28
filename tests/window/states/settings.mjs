@@ -67,7 +67,7 @@ await look({
     form("licences", { full: [["Settings", true], ["Notices", true]] }),
     form("bugReport", { full: [["Settings", true], ["Commonty 0.14.0", true]] }),
     tab("orgs", { full: [["New family", true], ["New organisation", true]], empty: [["New family", true]] }),
-    ["org", "settings", { tab: "orgs", org: "o" }, "", { full: [["The bakery on the corner", true], ["When someone leaves", true], ["Loading", false]], refused: [["the disk does not answer", true]], waiting: [["Loading", true]] }],
+    ["org", "settings", { tab: "orgs", org: "o" }, "", { full: [["The bakery on the corner", true], ["Everyone in", true], ["When someone leaves", false], ["Loading", false]], refused: [["the disk does not answer", true]], waiting: [["Loading", true]] }],
     ["person", "settings", { tab: "orgs", org: "o", person: "2" }, "", { full: [["a-baker-with-a-long-username", true], ["Role", true]], refused: [["the disk does not answer", true]] }],
     ["decideRemoval", "decideRemoval", { key: "2222222222" }, "", { full: [["Not me", true]], empty: [["Signing in", true]] }],
   ],
