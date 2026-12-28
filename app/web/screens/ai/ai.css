@@ -69,11 +69,12 @@
 .ai-reading[hidden] { display: none; }
 .ai-reading c-meter { flex: 1; }
 .ai-attach[hidden], .ai-seek[hidden] { display: none; }
-/* narrow, and one more button: the model has a row of its own, so that its name can be read */
+/* narrow, and one more button: the model has a row of its own, so that its name can be read.
+   A class, not :has([hidden]): with that, WebKit looks again at every `hidden` set on any page */
 @media (max-width: 600px) {
-  .ai-bar:has(.ai-seek:not([hidden])) { flex-wrap: wrap; }
-  .ai-bar:has(.ai-seek:not([hidden])) .ai-pick { order: -1; flex: 1 1 100%; max-width: none; }
-  .ai-bar:has(.ai-seek:not([hidden])) .ai-pace { order: 0; flex: 0 1 auto; }
+  .ai-bar.seeks { flex-wrap: wrap; }
+  .ai-bar.seeks .ai-pick { order: -1; flex: 1 1 100%; max-width: none; }
+  .ai-bar.seeks .ai-pace { order: 0; flex: 0 1 auto; }
 }
 .ai-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s2); }
 .ai-cite { color: var(--green); }
