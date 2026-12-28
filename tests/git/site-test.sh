@@ -38,6 +38,8 @@ has repo.html '<a href="/david" class="owner">david</a>'
 has repo.html '<h1>Commonty</h1>'
 has repo.html 'README.md'
 has repo.html 'https://git.commonty.org/david/commonty.git'
+# the star's button says how many
+has repo.html '<span class="n">'
 has repo.html 'document.title = "pwned"'
 hasnt repo.html '<title>pwned'
 has repo.html '/image?ref=main&amp;path=docs%2Fbox.svg'
