@@ -179,7 +179,9 @@ impl Hearing {
                     Ok(None) => continue,
                     Err(_) => return,
                 }
-                if s.over || (begun.elapsed() > most && !loading) {
+                // one that begins anew is asked only where the person stops, and what is not wanted at the end is given up: a piece that
+                // took long costs nothing after it
+                if s.over || (!anew && begun.elapsed() > most && !loading) {
                     return;
                 }
                 *heard.lock().unwrap_or_else(|e| e.into_inner()) = s.text();

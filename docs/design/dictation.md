@@ -1029,15 +1029,15 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 
   Someone else talking is what does harm: some of their words get in.
 - **The small model** (Whisper small, the same 13 recordings and script with `COMMONTY_SPEED_MODEL=small`, one round, 4 virtual CPUs, no GPU):
-  2.1 s after 5 s of speech (longest 2.9), 2.4 s after 15 s (2.9), 4.2 s after 30 s (5.9), with 25 word errors in 431, against 14 for
+  1.2 s after 5 s of speech (longest 2.0), 1.3 s after 15 s (1.4), 1.6 s after 30 s (3.3), with 27 word errors in 431, against 14 for
   Qwen3-ASR. It begins anew with each piece, so it is asked where the person stops, in pieces of 5 to 11 s (`Pauses::short`), and names the
-  language of each. Taking the first piece's language for all of them would save half a second, and spoil a dictation in two languages.
+  language of each. One slow answer does not end the listening: what is not wanted at the end is given up.
 - **The budget.** The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
   6 s for four threads on an idle machine; and on any, 20 s for one thread, stretched on a busy machine by timing a fixed piece of arithmetic beside
   it), so that this cannot come back unseen.
 - **The narrow Whisper window** (the audio context cut to the speech) makes the encoder see less than it was trained on; it then repeats a sentence or runs on. A guard
-  catches it and asks again with the full window (30 s). The language is looked for in the same window (`patches/whisper.cpp-language-in-the-window.patch`): in thirty seconds it took longer
-  than the words did.
+  catches it and asks again with the full window (30 s). The language is looked for in the same window, and the words begin with what was encoded for it
+  (`patches/whisper.cpp-language-in-the-window.patch`): in thirty seconds of its own it took longer than the words did.
 - **Text at once, clean-up behind it.** The text is typed as the recogniser wrote it, with the spoken punctuation and the vocabulary applied; a sentence that has a
   capital, a stop and no filler is final. Otherwise the clean-up model runs behind the typing, and what it makes of the text (if the guard passes it) replaces it
   **in history only**: what is typed is never overwritten, because the person may have written on.

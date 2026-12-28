@@ -266,6 +266,8 @@ fn the_words_so_far_come_while_a_dictation_is_spoken_and_are_gone_when_it_ends()
 struct Talking {
     asked: std::sync::Mutex<Vec<usize>>,
     forgot: AtomicBool,
+    /// How long the first answer takes, in ms
+    first: std::sync::atomic::AtomicU64,
 }
 
 impl commonty_ai_runtime::backend::Backend for Talking {
@@ -280,6 +282,7 @@ impl commonty_ai_runtime::backend::Backend for Talking {
         use commonty_ai_runtime::backend::*;
         let Job::Transcribe { pcm, .. } = job else { return Err(Error::Unsupported("chat")) };
         self.asked.lock().unwrap().push(pcm.len());
+        std::thread::sleep(std::time::Duration::from_millis(self.first.swap(0, Ordering::SeqCst)));
         // each sentence is a tone as loud as its number
         let mut said: Vec<i32> = pcm.chunks(1600).map(|c| (c.iter().fold(0.0f32, |m, s| m.max(s.abs())) * 100.0).round() as i32).filter(|n| *n >= 10).collect();
         said.dedup();
@@ -309,7 +312,7 @@ impl Source for Fast {
     }
 }
 
-/// The small model begins anew with each piece: it is not asked every second, not before there is enough to tell the language by, and
+/// The small model begins anew with each piece: it is not asked every second, only where the person stops, and
 /// its pieces are short, so that little is left to do at the end.
 #[test]
 fn the_small_model_is_asked_where_the_person_stops_and_in_short_pieces() {
@@ -331,10 +334,29 @@ fn the_small_model_is_asked_where_the_person_stops_and_in_short_pieces() {
     let each: Vec<String> = (1..=8).map(|n| format!("Sentence {}.", n * 10)).collect();
     assert_eq!(done.outcome.raw, each.join(" "), "every sentence, once, in order");
     let asked = ears.asked.lock().unwrap();
-    assert!(before > 0 && asked[0] >= 16_000 * 2, "enough to tell the language by: {asked:?}");
+    assert!(before > 0 && asked[0] >= 16_000 * 2, "not before the person stops: {asked:?}");
     assert!(asked.iter().all(|n| *n <= 16_000 * 11), "{asked:?}");
     let left: usize = asked[before..].iter().sum();
     assert!(left <= 16_000 * 11, "{left} samples were left to the end: {asked:?}");
+}
+
+/// It now and then hears a piece twice, which takes seconds: the rest is still heard while it is spoken, not all of it at the end.
+#[test]
+fn one_slow_answer_of_the_small_model_does_not_leave_the_rest_to_the_end() {
+    let mut pcm = Vec::new();
+    for n in 1..=8 {
+        pcm.extend((0..16_000 * 3).map(|i| if i % 2 == 0 { 0.1 } else { -0.1 } * n as f32));
+        pcm.extend(vec![0.0; 8_000]);
+    }
+    let ears = Arc::new(Talking { first: 1500.into(), ..Default::default() });
+    let r = Recorder::with_engines(Arc::new(Fast(pcm, Default::default())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, anew: Some(Arc::new(|_| true)) });
+    r.start(Kind::Dictation, None).unwrap();
+    let began = std::time::Instant::now();
+    while !r.heard().contains("Sentence 70.") {
+        assert!(began.elapsed() < std::time::Duration::from_secs(30), "it stopped listening: {:?}", ears.asked.lock().unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    r.cancel();
 }
 
 #[test]

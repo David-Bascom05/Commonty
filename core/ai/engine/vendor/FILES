@@ -495,4 +495,4 @@ a7d19f7feb5be52426628ff07e0602de28a30dc4312d0d0603e1e536753f76dd  whisper.cpp/in
 9870672ab5115132b47de746a588bb38915abf1c0adc6e49de9603fca0e44c1f  whisper.cpp/src/aneforge/whisper-aneforge.h
 f35cf51d54c4df7e1c504ba8ef3f06012ba483459ddf2a5cba533deb7b85c239  whisper.cpp/src/whisper-arch.h
 7da5eab6a3d0fc05632984491cb1ebe34c397734ec247e8126e7a336ea655efe  whisper.cpp/src/whisper-logging.h
-587b65abb1d8f2808a4ab43b83c66a3a8293ef03e51e07f12f7ce78f2922a90c  whisper.cpp/src/whisper.cpp
+524d45bafeb2c582e5b7bd10ca59232d3bcd3d4ad5b72c753dff8a538f78a072  whisper.cpp/src/whisper.cpp
