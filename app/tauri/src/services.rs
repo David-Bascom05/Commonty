@@ -10,6 +10,7 @@ pub mod prelude {
     pub use commonty_app_mail::prelude::*;
     pub use commonty_app_movies::prelude::*;
     pub use commonty_app_music::prelude::*;
+    pub use commonty_app_nas::prelude::*;
     pub use commonty_app_org::prelude::*;
     pub use commonty_app_pages::prelude::*;
     pub use commonty_app_passwords::prelude::*;
@@ -26,6 +27,7 @@ pub fn register() {
     commonty_app_music::register();
     commonty_app_pages::register();
     commonty_app_computers::register();
+    commonty_app_nas::register();
     commonty_app_passwords::register();
     commonty_app_git::register();
     commonty_app_games::register();

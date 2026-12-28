@@ -573,6 +573,21 @@ pub fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     }
 }
 
+/// The boxes, or whom else this device knows
+struct Known {
+    boxes: Arc<Roster>,
+    rest: Arc<commonty_network::Either>,
+}
+
+impl commonty_transport::Trust for Known {
+    fn check<'a>(&'a self, key: &'a NodeKey) -> futures_util::future::BoxFuture<'a, Option<commonty_transport::Peer>> {
+        match self.boxes.get(key) {
+            Some(p) => Box::pin(async move { Some(p) }),
+            None => self.rest.check(key),
+        }
+    }
+}
+
 fn close(t: Transport) {
     t.link.clear();
     t.router.shutdown();
@@ -591,6 +606,9 @@ struct Transport {
     // the boxes this device takes connections with: the catalog's, whose
     // keys came signed by the storage Worker
     boxes: Arc<Roster>,
+    // the account's NASes, which this device calls (docs/design/nas.md); one
+    // that calls is refused: it is on no network
+    nases: Arc<Roster>,
     endpoint: Arc<IrohTransport>,
     rt: tokio::runtime::Runtime,
     // the chain our relays were last shown
@@ -752,7 +770,9 @@ impl Net {
         // the boxes, and the nodes of this device's private networks, which
         // reach it only on the networks' protocol
         let net_trust = commonty_network::NetTrust::new();
-        let trust = Arc::new(commonty_network::Either { first: boxes.clone(), net: net_trust.clone() });
+        let nases = Roster::new();
+        let called = Arc::new(commonty_network::Either { first: nases.clone(), net: net_trust.clone() });
+        let trust = Arc::new(Known { boxes: boxes.clone(), rest: called });
         let mut c = TransportConfig::new(*secret, trust);
         c.alpns = vec![commonty_network::ALPN.to_vec()];
         c.relays = via.to_vec();
@@ -766,7 +786,7 @@ impl Net {
         let router = commonty_network::Router::new(endpoint.clone());
         net_trust.set(&router);
         rt.spawn(router.clone().serve());
-        let new = Transport { link, boxes, endpoint, rt, shown: Mutex::new(None), via: via.to_vec(), router };
+        let new = Transport { link, boxes, nases, endpoint, rt, shown: Mutex::new(None), via: via.to_vec(), router };
         // held across the whole replace: the old endpoint is always closed,
         // and a lock that came meanwhile closes the new one
         let mut state = self.transport.lock().unwrap_or_else(|e| e.into_inner());
@@ -890,6 +910,30 @@ impl Net {
         });
         let (t, rt) = self.feed_transport()?;
         Some((addr, t, rt))
+    }
+
+    /// The way to a NAS of the account, by its key: our relays, the running
+    /// transport, which may now dial it, and its runtime
+    pub fn nas_dial(&self, key: &Key) -> Option<(commonty_nas::join::Relays, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)> {
+        let relays = self.nas_relays()?;
+        let guard = self.transport.lock().unwrap_or_else(|e| e.into_inner());
+        let t = guard.now.as_ref()?;
+        t.nases.set(NodeKey(*key), commonty_transport::Peer { kind: commonty_transport::Kind::Device, name: String::new(), owner: String::new() });
+        Some((relays, t.endpoint.clone(), t.rt.handle().clone()))
+    }
+
+    /// Our relays as a NAS is given them
+    pub fn nas_relays(&self) -> Option<commonty_nas::join::Relays> {
+        let pinned = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|r| r.to_string()).collect();
+        let urls = self.transport.lock().unwrap_or_else(|e| e.into_inner()).now.as_ref()?.via.clone();
+        Some(commonty_nas::join::Relays { urls, pinned })
+    }
+
+    /// One taken away is not dialed any more
+    pub fn nas_drop(&self, key: &Key) {
+        if let Some(t) = self.transport.lock().unwrap_or_else(|e| e.into_inner()).now.as_ref() {
+            t.nases.remove(&NodeKey(*key));
+        }
     }
 
     fn link(&self) -> Option<(Arc<Link>, Arc<Roster>)> {

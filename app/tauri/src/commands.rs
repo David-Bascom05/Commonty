@@ -552,6 +552,39 @@ pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_
     // words typed are saved even as it locks (`draft`): what was done stays done
     device.in_one_sitting(|| commonty_app_ai::handle(&device, &action))
 }
+/// The account's NASes (docs/design/nas.md): one added, its folders opened,
+/// closed and read, taken away. Where a file is saved is asked here: the
+/// window names no place on this device
+#[tauri::command(async)]
+pub fn nas(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    if action["do"] != "save" {
+        return device.nas(&action);
+    }
+    let path = action["path"].as_str().unwrap_or("");
+    let name = commonty_app_core::message::safe_file_name(path.rsplit('/').next().unwrap_or(""));
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        let at = device.storage_dir().join("nas-saved");
+        let bytes = device.nas_save(&action, &at).and_then(|()| std::fs::read(&at).map_err(|e| e.to_string()));
+        let _ = std::fs::remove_file(&at);
+        let bytes = bytes?;
+        match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+            Ok(()) => Ok(serde_json::json!({ "ok": true })),
+            Err(e) if e == "not saved" => Ok(serde_json::json!({ "ok": false })),
+            Err(e) => Err(e),
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let Some(place) = app.dialog().file().set_title("Save the file").set_file_name(&name).blocking_save_file() else {
+            return Ok(serde_json::json!({ "ok": false }));
+        };
+        device.nas_save(&action, &place.into_path().map_err(|e| e.to_string())?)?;
+        Ok(serde_json::json!({ "ok": true }))
+    }
+})}
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that
 /// used Commonty, the question showing and its answer, Stop. Turning it on

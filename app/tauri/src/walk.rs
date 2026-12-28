@@ -598,6 +598,15 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             Ok(json!({ "offline": false }))
         }
         "monty" if args["action"]["do"].as_str().is_some_and(|d| d.starts_with("memory_")) => Ok(memory(&args["action"])),
+        "nas" => Ok(match args["action"]["do"].as_str().unwrap_or_default() {
+            "all" => json!({
+                "all": [{ "key": "5e".repeat(32), "name": "Cellar", "code": "5e5e 5e5e 5e5e 5e5e", "folders": ["films", "scans"], "open": ["films"], "up": true, "version": "0.1.0", "asking": false }],
+                "kinds": [{ "kind": "synology", "user": "1026:100" }],
+                "saving": [],
+            }),
+            "list" => json!({ "entries": [{ "name": "1998", "dir": true, "size": 0, "changed": 1_790_000_000u64 }, { "name": "wedding.mkv", "dir": false, "size": 4_200_000_000u64, "changed": 1_790_000_000u64 }], "more": false, "last": "wedding.mkv" }),
+            _ => Value::Null,
+        }),
         other => Err(format!("no command {other}")),
     }
 }
@@ -2721,6 +2730,9 @@ fn desktop() -> Vec<Step> {
         s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
         s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),
         s("FleetBoxResumed", "__w.click('.joined-boxes c-row .act', 'Resume')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Active'"),
+        s("NasOpened", "[...document.querySelectorAll('c-row')].find((r) => r.textContent.startsWith('Cellar')).querySelector('.act').click()", "=[...document.querySelectorAll('.nas c-row')].some((r) => r.textContent.startsWith('films') && r.querySelector('.act')) && [...document.querySelectorAll('.nas c-row')].some((r) => r.textContent.startsWith('scans') && !r.querySelector('.act'))"),
+        s("NasFolder", "[...document.querySelectorAll('.nas c-row')].find((r) => r.textContent.startsWith('films')).querySelector('.act').click()", "=[...document.querySelectorAll('.nas c-row')].some((r) => r.textContent.startsWith('wedding.mkv') && r.textContent.includes('Save'))"),
+        s("NasBack", "import('./app.js').then((a) => a.go('settings', { tab: 'hardware' }))", ".joined-boxes c-row"),
         s("HardwareRename", "__w.click('c-row .act', 'Rename')", "c-row input.rename"),
         s("HardwareRenamed", "__w.type('c-row input.rename', 'garage'); __w.click('c-row .act.save')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'garage')"),
         s("AddBox", "__w.click('c-button button', 'Add a box')", "c-field#box-code"),

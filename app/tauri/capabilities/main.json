@@ -44,6 +44,7 @@
     "allow-network",
     "allow-computers",
     "allow-ai",
+    "allow-nas",
     "allow-crash",
     "allow-buckets",
     "allow-git-keys",

@@ -130,6 +130,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::ai,
+        commands::nas,
         commands::crash,
         commands::buckets,
         commands::git_keys,

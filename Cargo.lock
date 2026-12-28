@@ -1552,6 +1552,7 @@ dependencies = [
  "commonty-app-mail",
  "commonty-app-movies",
  "commonty-app-music",
+ "commonty-app-nas",
  "commonty-app-org",
  "commonty-app-pages",
  "commonty-app-passwords",
@@ -1723,6 +1724,7 @@ dependencies = [
  "commonty-control-worker",
  "commonty-feed",
  "commonty-held",
+ "commonty-nas",
  "commonty-network",
  "commonty-storage",
  "commonty-storage-net",
@@ -1941,6 +1943,21 @@ dependencies = [
  "tempfile",
  "ureq",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-app-nas"
+version = "0.1.0"
+dependencies = [
+ "commonty-app-device",
+ "commonty-nas",
+ "commonty-storage",
+ "commonty-transport",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

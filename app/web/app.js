@@ -27,6 +27,7 @@ import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
 import * as games from "./screens/games/games.js";
 import * as computerScreens from "./screens/computers/computers.js";
+import * as nasScreens from "./screens/nas/nas.js";
 import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
@@ -122,6 +123,7 @@ const screens = {
   games: games.games, gameServer: games.gameServer, guestServer: games.guestServer,
   ...computerScreens.screens,
   ...imageScreens.screens,
+  ...nasScreens.screens,
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,

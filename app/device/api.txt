@@ -557,6 +557,9 @@ crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::Node
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
+crate::net: impl Net :: pub fn nas_dial(&self, key: &Key) -> Option<(commonty_nas::join::Relays, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
+crate::net: impl Net :: pub fn nas_drop(&self, key: &Key)
+crate::net: impl Net :: pub fn nas_relays(&self) -> Option<commonty_nas::join::Relays>
 crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
 crate::net: impl Net :: pub fn reset(&self)
@@ -574,6 +577,7 @@ crate::net: impl Reach :: pub fn probe(&self) -> bool
 crate::net: impl Reach :: pub fn reset(&self)
 crate::net: impl State
 crate::net: impl commonty_storage::boxes::Carry for Along
+crate::net: impl commonty_transport::Trust for Known
 crate::net: pub fn after_people()
 crate::net: pub fn fleet_and_relays(url: &str, key: &Key, signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>) -> Result<(Vec<BoxRec>, Vec<commonty_transport::RelaySpec>), String>
 crate::net: pub fn fleet_records(url: &str, key: &Key, signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>) -> Result<Vec<BoxRec>, String>

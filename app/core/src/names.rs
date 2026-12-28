@@ -97,6 +97,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "ai/programs/{hex16}",
         ],
     ),
+    ("nas", &["nas/{hex64}"]),
     ("monty", &["monty/memory.json", "monty/corrections.json"]),
     ("projects", &["projects/you", "projects/teams/{hex32}/{hex16}/{n}", "projects/money/{hex32}/{hex16}/{n}"]),
 ];
@@ -241,6 +242,7 @@ mod tests {
             "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(), format!("music/t/{h32} (conflict from desk)"),
             "mail/index.json".into(), "git/notes/tips/x".into(), ".commonty/apps".to_string(),
             "projects/you".into(), format!("projects/teams/{h32}/0123456789abcdef/0"), format!("projects/money/{h32}/0123456789abcdef/12"), "projects/you (conflict from desk)".into(), "projects/you (conflict from Ann's a/b (old))".into(),
+            format!("nas/{h64}"), format!("nas/{h64} (conflict from desk)"),
             "monty/memory.json".into(), "monty/corrections.json".into(), "monty/memory (conflict from desk).json".into(),
         ];
         for n in &own {
@@ -255,6 +257,7 @@ mod tests {
             "music/song.mp3", "music/t/notes.txt", "music/t/live/a.mp3", "music/gone/foo", "music/p/pl/party", "music/p/song.mp3", "music/art/cover", "music/settings.txt",
             "music/song (conflict from desk).mp3", "music/p/h/desk/2026-123",
             "projects/house/plan.pdf", "projects/teams/notes", "projects/teams/house/0123456789abcdef/3", "projects/you (conflict from desk).d/a", "projects/teams/house/a/b/3", "projects/you.txt",
+            "nas/films.txt", "nas/backup/a",
             "monty/notes.txt", "monty/memory.txt", "monty/a/memory.json", "Monty/memory.json"] {
             assert_eq!(keeper(n), None, "{n}");
             assert_eq!(all(&[n]), [Some(n.to_string())]);

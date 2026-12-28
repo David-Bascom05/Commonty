@@ -76,10 +76,10 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
 }
 
 // the app registered under the first folder of `name`. A folder named projects,
-// music or ai may be the person's own: only the app's own files there are its
+// music, ai or nas may be the person's own: only the app's own files there are its
 fn own(name: &str) -> Option<&'static str> {
     let (folder, _) = name.split_once('/')?;
-    if ["projects", "music", "ai"].contains(&folder) && !commonty_app_core::apps::own_file(name) {
+    if ["projects", "music", "ai", "nas"].contains(&folder) && !commonty_app_core::apps::own_file(name) {
         return None;
     }
     crate::hooks::registered(folder)

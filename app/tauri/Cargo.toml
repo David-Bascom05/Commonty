@@ -44,6 +44,7 @@ commonty-app-projects = { path = "../projects" }
 commonty-app-ai = { path = "../ai" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
+commonty-app-nas = { path = "../nas" }
 commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
 commonty-app-updater = { path = "../updater" }

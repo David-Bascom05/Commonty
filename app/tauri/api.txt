@@ -113,6 +113,7 @@ crate::commands: pub fn monty(device: State<'_, Device>, monty: State<'_, crate:
 crate::commands: pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String>
+crate::commands: pub fn nas(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String>
 crate::commands: pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String>
@@ -230,6 +231,7 @@ crate::services::prelude: pub use commonty_app_git::prelude::*
 crate::services::prelude: pub use commonty_app_mail::prelude::*
 crate::services::prelude: pub use commonty_app_movies::prelude::*
 crate::services::prelude: pub use commonty_app_music::prelude::*
+crate::services::prelude: pub use commonty_app_nas::prelude::*
 crate::services::prelude: pub use commonty_app_org::prelude::*
 crate::services::prelude: pub use commonty_app_pages::prelude::*
 crate::services::prelude: pub use commonty_app_passwords::prelude::*

@@ -323,6 +323,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-nas" = rec {
+      packageId = "commonty-app-nas";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-nas";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-org" = rec {
       packageId = "commonty-app-org";
       build = internal.buildRustCrateWithFeatures {
@@ -6110,6 +6120,10 @@ rec {
             packageId = "commonty-app-music";
           }
           {
+            name = "commonty-app-nas";
+            packageId = "commonty-app-nas";
+          }
+          {
             name = "commonty-app-org";
             packageId = "commonty-app-org";
           }
@@ -6862,6 +6876,10 @@ rec {
           {
             name = "commonty-held";
             packageId = "commonty-held";
+          }
+          {
+            name = "commonty-nas";
+            packageId = "commonty-nas";
           }
           {
             name = "commonty-network";
@@ -7781,6 +7799,61 @@ rec {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
           }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-app-nas" = rec {
+        crateName = "commonty-app-nas";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/nas; };
+        libName = "commonty_app_nas";
+        dependencies = [
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-nas";
+            packageId = "commonty-nas";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "time" "fs" "io-util" ];
+          }
+        ];
+        devDependencies = [
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";

@@ -114,6 +114,7 @@ members = [
     "app/ai",
     "app/git",
     "app/computers",
+    "app/nas",
     "app/passwords",
     "app/games",
     "app/updater",

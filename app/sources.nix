@@ -14,6 +14,7 @@
   ./git/build.rs
   ./computers/build.rs
   ./games/build.rs
+  ./nas/build.rs
   ./passwords/build.rs
   ./updater/build.rs
   # the ggml engine's: the workspace names it; no phone build links it

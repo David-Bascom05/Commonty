@@ -136,6 +136,8 @@ let
       "-p"
       "commonty-app-games"
       "-p"
+      "commonty-app-nas"
+      "-p"
       "commonty-app-updater"
     ];
     doCheck = runTests;

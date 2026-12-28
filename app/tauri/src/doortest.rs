@@ -359,6 +359,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
         ("network", &["status", "forward", "unforward", "system", "invites", "home", "homeScan", "homeSwitch"]),
+        ("nas", &["all", "begin", "waiting", "allow", "set", "remove", "list", "save"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
         ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
@@ -551,7 +552,7 @@ fn answer(command: &str, what: &str) -> Option<String> {
 /// A refusal that says the call itself was not understood, not that the app
 /// is locked
 fn not_understood(refusal: &str) -> bool {
-    ["invalid args", "unknown variant", "unknown field", "missing field", "not allowed by", "Plugin not found", "not a command of this app", "computers action", "control action", "network action", "git action", "apps action"]
+    ["invalid args", "unknown variant", "unknown field", "missing field", "not allowed by", "Plugin not found", "not a command of this app", "computers action", "nas action", "control action", "network action", "git action", "apps action"]
         .iter()
         .any(|m| refusal.contains(m))
 }

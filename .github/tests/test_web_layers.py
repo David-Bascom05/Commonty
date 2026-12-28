@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "app" / "web"
 
 # the apps: a folder of screens each. settings, signin and the page's shell files are the shell's
-APPS = {"computers", "images", "files", "games", "git", "mail", "movies", "pages", "passwords", "photos"}
+APPS = {"computers", "images", "files", "games", "git", "mail", "movies", "nas", "pages", "passwords", "photos"}
 
 # (importing app, imported folder): what still crosses. Take one out with the change that takes the
 # import out; never add one

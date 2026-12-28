@@ -12,6 +12,7 @@ import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
 import { homeDevices } from "./home-devices.js";
+import { nasSection } from "../nas/nas.js";
 import { programsTab } from "./programs.js";
 import { montyTab } from "./monty.js";
 import { mineOn, catalog } from "../../apps.js";
@@ -381,6 +382,7 @@ function hardware() {
   drawJoined();
   return el("div", { className: "tab" }, section("Your boxes", boxes,
     el("c-button", { label: "Add a box", variant: "secondary", size: "small", dataset: { monty: "settings.add-box-button" }, onclick: () => go("addBox") })),
+    nasSection(),
     section("In the fleet", joined));
 }
 
