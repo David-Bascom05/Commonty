@@ -161,3 +161,31 @@ fn a_file_storage_puts_where_its_move_goes_has_arrived() {
 fn new_bytes_on_a_version_replaced_since_are_a_file_of_their_own() {
     run_passes(9300048314, true);
 }
+
+// Runs the judge was too strict on, by the rule it lacked
+// (docs/design/storage-sim.md, What the judge allows)
+#[test]
+fn judge_a_version_two_devices_saved_over_is_not_followed() {
+    for seed in [7000020540, 7000051640, 7000072002, 7000101321, 7000117814, 9100020435, 9100025499, 9100026821, 9100047164] {
+        run_passes(seed, true);
+    }
+}
+
+#[test]
+fn judge_a_file_out_of_a_space_stays_one_when_moved_again_or_written_on() {
+    for seed in [7000001061, 7000012466, 7000015059, 7000066124, 9100004772] {
+        run_passes(seed, true);
+    }
+}
+
+#[test]
+fn judge_the_same_bytes_again_are_another_version() {
+    run_passes(7000062380, true);
+}
+
+#[test]
+fn judge_a_file_hidden_under_a_new_one_is_not_removed_with_it() {
+    run_passes(7000068740, false);
+    run_passes(40415012944760549, true);
+    run_passes(40415012944760549, false);
+}

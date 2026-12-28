@@ -100,6 +100,54 @@ contents saved and not since replaced or removed by someone who saw them.
 Not yet checked: who may read what, and space used returning to what the files
 need.
 
+## What the judge allows
+
+*Differs* asks whether a folder's files are what its person did. Where others
+change the same files meanwhile, more than one end is right. Each rule stands in
+plain words, then exactly, as in `records-safety.md`; **Tested** names the runs
+that failed without it (`found.rs`), all of them the judge's mistake. A rule
+excuses the place of a file only. *Lost* and *Unseen* know no exception.
+
+**J1. A file two devices saved over at once is not followed.** Storage cannot say
+which of the two it went on as, so a move of it not yet made is not made: both
+show where it was.
+Exactly: a move is excused if a version with the content it carried, or one that
+came of it, has more than one version based on it. Read from the index's
+versions, not from the client's own answer (`became`).
+Tested: `judge_a_version_two_devices_saved_over_is_not_followed`.
+
+**J2. A file moved out of a space is a space's file until the move is made**,
+through further moves and new bytes. A space does not say what became of a
+version, so once another member has saved over it, moved or deleted it, the move
+is not made.
+Exactly: a content put at a place where a move not yet compared brought the
+content before it counts as moved there too, and out of a space if that one was.
+Tested: `judge_a_file_out_of_a_space_stays_one_when_moved_again_or_written_on`.
+
+**J3. The same bytes again are another version.**
+Exactly: J2 holds from the first change another member made on that content
+since the folder was last compared, whatever it put there.
+Tested: `judge_the_same_bytes_again_are_another_version`.
+
+**J4. Nothing is removed that the folder did not show.** Storage's file hidden
+under a new one of its name comes back when the new one goes.
+Exactly: a stored file the folder does not show is excused only if its content was
+never shown on this device, or if it was a conflict copy that storage listed
+under the plain name already, with a change waiting there, when it was removed.
+Tested: `judge_a_file_hidden_under_a_new_one_is_not_removed_with_it`.
+
+A looser judge must still see a broken drive. Six faults put into the stage by
+hand, 2,000 runs in each of two setups, failures seen before these rules and after:
+
+| Fault | Before | After |
+|---|---|---|
+| one save elsewhere undoes a move | 3 | 2 |
+| any new listing undoes every move out of a space | 1,121 | 1,121 |
+| a move is forgotten once its new bytes are stored | 70 | 68 |
+| a deletion is forgotten when its file is listed under another name | 33 | 31 |
+| some deletions are never sent | 2,237 | 2,237 |
+| a file moved over another in another root lands beside it | 304 | 279 |
+
 ## Running it
 
 - The storage gate: `cargo test --release -p commonty-storage-sim`, fixed seeds
