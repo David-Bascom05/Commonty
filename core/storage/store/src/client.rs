@@ -10,6 +10,10 @@ pub use direct::{Cached, Direct};
 
 #[path = "missing.rs"]
 mod missing;
+#[path = "filing.rs"]
+pub mod filing;
+#[path = "granting.rs"]
+pub mod granting;
 #[path = "whole.rs"]
 mod whole;
 pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
@@ -302,6 +306,11 @@ pub struct HistoryUse {
 // What draining a box did: pieces moved off it, and pieces still on it
 // because their box did not answer or a copy did not check out (`waiting`),
 // or no other place had room (`no_room`)
+/// What a device put on a box for the owner's other devices to take in
+/// (docs/design/add-key.md): no catalog names it, so whatever empties a box
+/// asks the box itself.
+pub const DROPS: &str = "drops/";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Drain {
     pub moved: u64,
@@ -606,6 +615,9 @@ pub struct Client {
     // time of the removal it follows (`drained` beside the
     // catalog, by place)
     pub drained: BTreeMap<u64, u64>,
+    // uploads each of them last said it still holds for this owner that no
+    // device has taken in (`DROPS`): `drained-uploads`, beside it
+    uploads_at: BTreeMap<u64, u64>,
     // how near each box is, nearest read first (the network layer feeds it)
     pub ranker: Arc<dyn Ranker>,
     // repair's bytes-per-second budget, from the catalog's repair_rate
@@ -1151,6 +1163,7 @@ impl Client {
             observed: Default::default(),
             own_home: None,
             drained: BTreeMap::new(),
+            uploads_at: BTreeMap::new(),
             account_service: None,
             flush_budget: None,
             held_saves: BTreeMap::new(),
@@ -1420,17 +1433,22 @@ impl Client {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        c.drained = fs::read_to_string(dir.join("drained"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| {
-                let mut f = l.split_whitespace();
-                Some((
-                    f.next()?.parse().ok()?,
-                    f.next().and_then(|t| t.parse().ok()).unwrap_or(0),
-                ))
-            })
-            .collect();
+        // a number for each place, one a line
+        let by_place = |file: &str| -> BTreeMap<u64, u64> {
+            fs::read_to_string(dir.join(file))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| {
+                    let mut f = l.split_whitespace();
+                    Some((
+                        f.next()?.parse().ok()?,
+                        f.next().and_then(|t| t.parse().ok()).unwrap_or(0),
+                    ))
+                })
+                .collect()
+        };
+        c.drained = by_place("drained");
+        c.uploads_at = by_place("drained-uploads");
         if let Some((seen, named)) = fs::read(dir.join("where"))
             .ok()
             .and_then(|b| locate::decode(&b).ok())
@@ -2783,6 +2801,7 @@ impl Client {
             refused: BTreeMap::new(),
             own_home: self.own_home.clone(),
             drained: self.drained.clone(),
+            uploads_at: self.uploads_at.clone(),
             ranker: self.ranker.clone(),
             throttle: self.throttle.clone(),
             resync: false,
@@ -3829,7 +3848,25 @@ impl Client {
             self.may_move()?;
             self.drop_strays(place, from);
         }
+        // nothing moves these: a device takes them in, and until then the box
+        // is not empty. One that does not say holds what it last said
+        if let Some(Ok(names)) = from.map(|s| s.list(DROPS)) {
+            self.set_uploads_at(place, names.len() as u64)?;
+        }
+        out.waiting += self.uploads_at.get(&place).copied().unwrap_or(0);
         self.save()?;
+        Ok(())
+    }
+
+    fn set_uploads_at(&mut self, place: u64, n: u64) -> Result<(), Error> {
+        if self.uploads_at.get(&place).copied().unwrap_or(0) == n {
+            return Ok(());
+        }
+        let mut now = self.uploads_at.clone();
+        if n == 0 { now.remove(&place) } else { now.insert(place, n) };
+        let text: String = now.iter().map(|(p, n)| format!("{p} {n}\n")).collect();
+        atomic_write(&self.dir, "drained-uploads", text.as_bytes(), None)?;
+        self.uploads_at = now;
         Ok(())
     }
 
@@ -3909,14 +3946,17 @@ impl Client {
         }
     }
 
-    // pieces of this owner the catalog still puts at `place`
+    // pieces of this owner the catalog still puts at `place`, and uploads
+    // there that no device has taken in, as a drain last saw them
     pub fn held_at(&self, place: u64) -> u64 {
-        self.cat
+        let uploads = self.uploads_at.get(&place).copied().unwrap_or(0);
+        let pieces: u64 = self.cat
             .bundles
             .values()
             .filter_map(|b| b.stripe.as_ref())
             .map(|st| st.holders.iter().filter(|h| h.place == place).count() as u64)
-            .sum()
+            .sum();
+        pieces + uploads
     }
 
     // The places in the owner's own home that may take a large file's local

@@ -5,6 +5,7 @@ crate: #[cfg(not(target_os = "android"))] pub mod instance
 crate: #[cfg(target_os = "android")] pub mod android
 crate: pub mod account
 crate: pub mod accountkey
+crate: pub mod adding
 crate: pub mod allowance
 crate: pub mod apps
 crate: pub mod ask_pace
@@ -93,6 +94,16 @@ crate::accountkey: impl Device
 crate::accountkey: impl Device :: pub fn account_key(&self) -> Result<Key, String>
 crate::accountkey: impl Device :: pub fn publish_mail_key(&self, c: &Client)
 crate::accountkey: impl Device :: pub fn username(&self) -> Result<String, String>
+crate::adding: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Relays
+crate::adding: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Relays :: pub pinned: Vec<String>
+crate::adding: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Relays :: pub via: Vec<String>
+crate::adding: impl Drop for Way
+crate::adding: impl Net
+crate::adding: impl Net :: pub fn relays(&self) -> Relays
+crate::adding: impl Way
+crate::adding: impl Way :: pub fn boxes(&self, owner: &Key, boxes: &[(u64, String)]) -> Vec<(u64, Box<dyn DropBox>)>
+crate::adding: impl Way :: pub fn open(adder: &SigningKey, boxes: &[(u64, String)], relays: &Relays, shows: &str) -> Result<Way, String>
+crate::adding: pub struct Way
 crate::allowance: impl Device
 crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
 crate::allowance: impl commonty_accounts::Speaker for Way
@@ -101,6 +112,10 @@ crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>
 crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
+crate::android: pub fn gallery() -> Result<Value, String>
+crate::android: pub fn gallery_ask(settings: bool) -> Result<(), String>
+crate::android: pub fn gallery_now() -> Result<Value, String>
+crate::android: pub fn gallery_open(uri: &str) -> std::io::Result<std::fs::File>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
@@ -114,7 +129,7 @@ crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
-crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
@@ -735,6 +750,7 @@ crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
 crate::saves: impl Kept
 crate::saves: impl Saves
+crate::saves: impl Saves :: pub fn give_now(&self) -> Result<(), String>
 crate::saves: impl Saves :: pub fn keep_here(&self, name: &str, bytes: &[u8]) -> Result<(), NotSaved>
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Saves :: pub fn read_here(&self, name: &str) -> Result<Option<Vec<u8>>, String>
@@ -743,6 +759,7 @@ crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Res
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn set_aside_damaged(&self) -> (usize, Option<String>)
+crate::saves: impl Saves :: pub fn typed_on(&self, name: &str, stamp: Stamp) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
 crate::saves: impl Stamp
 crate::saves: impl Stamp :: pub fn waits(&self) -> bool

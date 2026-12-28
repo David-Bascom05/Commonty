@@ -128,6 +128,9 @@ pub enum Role {
     Checker,
     // any other key: a new device asking to join, and reading the answer
     Stranger,
+    // a phone's add key, for a name of its own drop alone and only to put or
+    // to ask after a part (adders.rs); a stranger for everything else
+    Adder,
 }
 
 // A stripe in an owner's space, at one box (every disk of it answers here)
@@ -225,6 +228,7 @@ pub struct PieceServer {
     listed: Option<Arc<crate::listed::Listed>>,
     // the copies this box places and holds (copies.rs), once they run
     pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>,
+    adders: crate::adders::Adders,
     // members' inboxes for what other people send them (people.rs)
     pub people: std::sync::OnceLock<Arc<crate::people::Inboxes>>,
     nonces: Mutex<ReplayCache>,
@@ -397,6 +401,7 @@ impl PieceServer {
         for c in checkers {
             roles.insert(*c, Role::Checker);
         }
+        let adders = crate::adders::Adders::new(store.clone());
         PieceServer {
             store,
             me: key.verifying_key().to_bytes(),
@@ -414,6 +419,7 @@ impl PieceServer {
             people: std::sync::OnceLock::new(),
             name_puts: Default::default(),
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
+            adders,
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
             staged: Mutex::new(HashMap::new()),
@@ -624,6 +630,13 @@ impl PieceServer {
         self
     }
 
+    // tests: uploads measured against a disk this full, not the machine's
+    #[doc(hidden)]
+    pub fn uploads_on_a_disk_of(mut self, free: u64, total: u64) -> PieceServer {
+        self.adders.on_a_disk_of(free, total);
+        self
+    }
+
     pub fn key(&self) -> Key {
         self.me
     }
@@ -635,7 +648,15 @@ impl PieceServer {
         if self.peer_role(key) == Some(Role::Peer) {
             return Some(commonty_transport::Kind::Box);
         }
-        self.signs_for_any(key).then_some(commonty_transport::Kind::Device)
+        if self.signs_for_any(key) {
+            return Some(commonty_transport::Kind::Device);
+        }
+        self.adds_for_any(key).then_some(commonty_transport::Kind::Adder)
+    }
+
+    /// A phone's add key, good now in the space of an owner this box serves
+    pub fn adds_for_any(&self, key: &Key) -> bool {
+        self.served().iter().any(|o| self.serves(o) && self.adders.stands(o, key, now()))
     }
 
     // one frame in, one signed answer out, whatever arrives
@@ -868,7 +889,10 @@ impl PieceServer {
         let role = if join {
             Role::Stranger
         } else {
-            self.role(&req.from, owner.as_ref())
+            match (self.role(&req.from, owner.as_ref()), owner.as_ref()) {
+                (Role::Stranger, Some(o)) if adds(req, inner) && self.adders.stands(o, &req.from, now()) => Role::Adder,
+                (r, _) => r,
+            }
         };
         let account_put = req.op == Op::Put && owner.is_some() && inner == ACCOUNT;
         // a stranger may only touch join requests, and offer an owner's
@@ -951,6 +975,15 @@ impl PieceServer {
         }
         if !allowed(role, req.op, inner, &req.name) {
             return Answer::status(Status::Refused, "not allowed");
+        }
+        // a phone's uploads, and its grant (adders.rs)
+        if let Some(o) = &owner {
+            if role == Role::Adder {
+                return self.adders.answer(o, req, now());
+            }
+            if let Some(a) = self.adders.owners(o, inner, req) {
+                return a;
+            }
         }
         // where the fleet's boxes answer, as each signed it, sealed to the
         // asker's one-time key: to the boxes of the list and members'
@@ -1751,6 +1784,17 @@ pub fn join_kind(name: &str) -> Option<(&str, JoinPart)> {
     ok.then_some((id, kind))
 }
 
+/// Whether a request is what only an add key asks (docs/design/add-key.md)
+pub(crate) fn an_upload(req: &Request) -> bool {
+    owner_parts(&req.name).is_some_and(|(_, inner)| adds(req, inner))
+}
+
+// what an add key may ask at all: to put down a part of its own drop, or
+// whether one is there whole
+fn adds(req: &Request, inner: &str) -> bool {
+    matches!(req.op, Op::Put | Op::Exists) && commonty_storage::adder::its_own(inner, &req.from)
+}
+
 // `inner` is the name within an owner's space (the whole name outside one)
 fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
     // names here have passed shape_ok: the first segment is the whole story
@@ -1758,6 +1802,7 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
     let data = under("pieces") || under("stripes") || under("receipts");
     match (role, op) {
         (Role::Owner, _) => true,
+        (Role::Adder, _) => matches!(op, Op::Put | Op::Exists) && commonty_storage::adder::drop_parts(inner).is_some(),
         // the reach book: boxes of the list; never the Worker, never a stranger
         (Role::Peer, Op::Reach) => true,
         (_, Op::Reach | Op::Home | Op::Place | Op::People) => false,

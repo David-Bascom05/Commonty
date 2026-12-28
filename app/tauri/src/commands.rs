@@ -5,6 +5,7 @@ use crate::services::prelude::*;
 use commonty_app_device::buckets;
 use commonty_app_git::keys as gitkeys;
 use commonty_app_device::device::Device;
+use commonty_shared_take::picked::Picked;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
@@ -258,8 +259,8 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
         #[cfg(not(target_os = "android"))]
         Mail::Attach { files } => {
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
-            let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
-            device.attach(files, &paths)
+            let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(Picked::at).collect();
+            device.attach_picked(files, &paths)
         }
         // (lib.rs keeps their paths)
         #[cfg(not(target_os = "android"))]
@@ -269,13 +270,13 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
             if paths.iter().any(|p| p.is_dir()) {
                 return Err("a folder cannot be attached".into());
             }
-            device.attach(files, &paths)
+            device.attach_picked(files, &paths.into_iter().map(Picked::at).collect::<Vec<_>>())
         }
         // Android's dialogs give the app places to read and write, not paths
         #[cfg(target_os = "android")]
         Mail::Attach { files } => {
             device.account_key()?;
-            device.attach_files(files, commonty_app_device::android::pick_files(commonty_app_core::message::MOST)?)
+            device.attach_picked(files, &commonty_app_device::android::pick_files()?)
         }
         #[cfg(target_os = "android")]
         Mail::Save { id, index } => {
@@ -737,31 +738,38 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             use tauri_plugin_dialog::DialogExt;
             device.photos_unlocked()?;
             let picked = app.dialog().file().set_title("Add photos").blocking_pick_files();
-            let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
-            device.photos_add_paths(paths)
+            device.photos_add_paths(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
         }
         #[cfg(target_os = "android")]
         Some("add") => {
             let _ = &app;
             device.photos_unlocked()?;
-            let files = commonty_app_device::android::pick_files(500)?.into_iter().map(|(n, b)| (n, b, 0)).collect();
-            device.photos_add(files)
+            device.photos_add_picked(commonty_app_device::android::pick_files()?)
         }
+        // several at once: into a folder the person picks
+        #[cfg(not(target_os = "android"))]
+        Some("download") if action["ids"].is_array() => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let Some(to) = app.dialog().file().set_title("Save the photos").blocking_pick_folder() else { return Ok(serde_json::json!({ "saved": false })) };
+            let count = device.photos_download_start(&action, to.into_path().map_err(|e| e.to_string())?)?;
+            Ok(serde_json::json!({ "saved": true, "count": count }))
+        }
+        #[cfg(not(target_os = "android"))]
+        Some("downloadState") => device.photos_download_state(),
+        #[cfg(not(target_os = "android"))]
+        Some("downloadStop") => device.photos_download_stop(),
         // a photo as edited, or its original where that was picked, or a video
         // this window cannot play: saved where the person picks
-        #[cfg(not(target_os = "android"))]
-        Some("download") => {
-            use tauri_plugin_dialog::DialogExt;
+        Some("download") => match action["album"].as_str() {
             // a shared album's (photos_albums.rs) or the library's own
-            let (name, bytes) = match action["album"].as_str() {
-                Some(album) => device.shared_original(album, action["id"].as_str().unwrap_or_default())?,
-                None => device.photos_download(&action)?,
-            };
-            let Some(to) = app.dialog().file().set_title("Download").set_file_name(&name).blocking_save_file() else { return Ok(serde_json::json!({ "saved": false })) };
-            let to = to.into_path().map_err(|e| e.to_string())?;
-            commonty_app_core::files::replace_file(&to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| e.to_string()))?;
-            Ok(serde_json::json!({ "saved": true }))
-        }
+            Some(album) => {
+                let (name, bytes) = device.shared_original(album, action["id"].as_str().unwrap_or_default())?;
+                if cfg!(target_os = "android") && bytes.len() as u64 > commonty_app_photos::photos::MOST_ON_A_PHONE { return Err(commonty_app_photos::photos::TOO_LARGE_ON_A_PHONE.into()); }
+                crate::save::save(&app, &name, |f| crate::save::all(f, &bytes))
+            }
+            None => crate::save::save(&app, &device.photos_download_name(&action)?, |f| crate::save::all(f, &device.photos_download(&action)?.1)),
+        },
         // the hidden folder opens with the device's own check (photos.md)
         Some("openHidden") => device.photos_open_hidden(&pin),
         // and locked again as the person leaves it
@@ -769,7 +777,26 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // importing (photos_import.rs): what to import is picked here, in
         // the system's dialog; the Ente key, when given, comes as `pin` and
         // is used once in memory
-        // backup from this computer (photos_backup.rs)
+        // backup from this computer (photos_backup.rs) or this phone (photos_phone.rs)
+        #[cfg(target_os = "android")]
+        Some("backupView") => {
+            use commonty_app_photos::photos_phone::{send, ThisPhone};
+            let view = device.phone_backup_view(&ThisPhone)?;
+            // the person just answered Android's question, or took a photo
+            if view["anew"] == true { send(&device); }
+            Ok(view)
+        }
+        #[cfg(target_os = "android")]
+        Some("backupSet") => {
+            use commonty_app_photos::photos_phone::{send, ThisPhone};
+            device.photos_unlocked()?;
+            // the phone asks the person itself; what they answered is in the view
+            if action["on"] == true { commonty_app_device::android::gallery_ask(action["settings"] == true)?; }
+            let view = device.phone_backup_set(&ThisPhone, &action);
+            send(&device);
+            view
+        }
+        #[cfg(not(target_os = "android"))]
         Some("backupView") => device.photos_backup_view(),
         Some("backupRemove") => device.photos_backup_remove(action["at"].as_u64().unwrap_or(u64::MAX) as usize),
         #[cfg(not(target_os = "android"))]
@@ -787,6 +814,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             Ok(serde_json::json!({ "ok": true }))
         }
         Some("importState") => { device.photos_unlocked()?; Ok(device.photos_import_state()) }
+        Some("addedLater") => { device.photos_unlocked()?; Ok(device.photos_added_later()) }
         Some("importClear") => { device.photos_unlocked()?; Ok(device.photos_import_clear()) }
         #[cfg(not(target_os = "android"))]
         Some("importPick") => {
@@ -922,7 +950,7 @@ fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Val
         Some("export_place" | "export" | "export_open" | "export_show") => Some(page_export(app, device, action)),
         Some("file_add") => Some(page_files_add(app, device, page, action["only"].as_str().unwrap_or_default())),
         #[cfg(not(target_os = "android"))]
-        Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped())),
+        Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped().into_iter().map(Picked::at).collect())),
         Some("file_save") => Some(page_file_save(app, device, action["name"].as_str().unwrap_or_default())),
         _ => None,
     }
@@ -969,19 +997,12 @@ fn page_export(_: &tauri::AppHandle, device: &Device, action: &serde_json::Value
 }
 
 // each file as it is on this device: those before one that cannot be read are in the page
-#[cfg(not(target_os = "android"))]
-fn page_files_from(device: &Device, page: &str, paths: Vec<std::path::PathBuf>) -> Result<serde_json::Value, String> {
+fn page_files_from(device: &Device, page: &str, picked: Vec<Picked>) -> Result<serde_json::Value, String> {
     let mut files = vec![];
-    for path in paths {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let one = || {
-            if path.is_dir() { return Err("a folder cannot be put into a page".to_string()); }
-            let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-            device.page_file_add(page, &name, &mut f)
-        };
-        match one() {
+    for p in picked {
+        match p.open().map_err(|e| e.to_string()).and_then(|mut f| device.page_file_add(page, &p.name, &mut f)) {
             Ok(f) => files.push(f),
-            Err(e) => return Ok(serde_json::json!({ "files": files, "failed": format!("{name}: {e}") })),
+            Err(e) => return Ok(serde_json::json!({ "files": files, "failed": format!("{}: {e}", p.name) })),
         }
     }
     Ok(serde_json::json!({ "files": files }))
@@ -999,17 +1020,13 @@ fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str, only: &st
         dialog = dialog.add_filter(name, &both.iter().map(String::as_str).collect::<Vec<_>>()).add_filter("Every file", &["*"]);
     }
     let picked = dialog.blocking_pick_files();
-    page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
+    page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(Picked::at).collect())
 }
 
 #[cfg(target_os = "android")]
 fn page_files_add(_: &tauri::AppHandle, device: &Device, page: &str, _: &str) -> Result<serde_json::Value, String> {
     device.pages(&serde_json::json!({ "do": "behind" }))?;
-    let picked = commonty_app_device::android::pick_files(commonty_app_pages::attach::DROP_MOST)
-        .map_err(|e| if e.starts_with("too large") { "more than 100 MB together".to_string() } else { e })?;
-    let mut files = vec![];
-    for (name, bytes) in picked { files.push(device.page_file_add(page, &name, &mut bytes.as_slice())?); }
-    Ok(serde_json::json!({ "files": files }))
+    page_files_from(device, page, commonty_app_device::android::pick_files()?)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -1265,6 +1282,17 @@ mod registered {
         let mut seen = 0;
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
+            // a name put together at run time is one this scan cannot hold to
+            // the list: app.js alone passes a name on
+            let passes_on = ["invoke(name, args) {", "invoke(name, args).catch("];
+            for part in text.split("invoke(").skip(1).filter(|p| !p.starts_with('"')) {
+                assert!(
+                    f.ends_with("web/app.js") && passes_on.iter().any(|w| format!("invoke({part}").starts_with(w)),
+                    "{} invokes a command it does not name: invoke({}",
+                    f.display(),
+                    part.lines().next().unwrap_or_default()
+                );
+            }
             for part in text.split("invoke(\"").skip(1) {
                 let name = part.split('"').next().unwrap();
                 seen += 1;
@@ -1290,6 +1318,50 @@ mod isolation {
         got.sort();
         assert_eq!(got, want);
     }
+
+    // one list for every system: a command that only some have would be
+    // refused, or not found, on the others alone
+    #[test]
+    fn every_system_answers_the_same_commands() {
+        let lib = include_str!("lib.rs");
+        let list = &lib[lib.find("generate_handler![").unwrap()..];
+        let list = &list[..list.find("]);").unwrap()];
+        assert!(!list.contains("cfg"), "a command only some systems answer: {list}");
+    }
+
+    // Android's page fetches a large answer by a command of Tauri's own. The
+    // frame must let that one through: without it the phone's Photos stayed
+    // empty. Tauri names it, so this asks Tauri itself, on any system
+    #[test]
+    fn the_frame_allows_the_fetch_of_a_large_answer() {
+        use std::str::FromStr;
+        use tauri::ipc::{Channel, InvokeResponseBody, JavaScriptChannelId};
+        let js = include_str!("../../isolation/index.js");
+        let name = js.split("const largeAnswer = \"").nth(1).and_then(|r| r.split('"').next()).expect("the frame names the fetch");
+        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let page = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let answer = format!("[\"{}\"]", "a".repeat(8192));
+        let channel: Channel<InvokeResponseBody> = JavaScriptChannelId::from_str("__CHANNEL__:1").unwrap().channel_on(page.as_ref().clone());
+        channel.send(InvokeResponseBody::Json(answer.clone())).unwrap();
+        let mut headers = tauri::http::HeaderMap::new();
+        headers.insert("Tauri-Channel-Id", "0".parse().unwrap());
+        let got = tauri::test::get_ipc_response(
+            &page,
+            tauri::webview::InvokeRequest {
+                cmd: name.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+                body: Default::default(),
+                headers,
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        );
+        match got {
+            Ok(InvokeResponseBody::Json(v)) => assert_eq!(v, answer),
+            other => panic!("Tauri does not answer {name} with what waited: {other:?}"),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1312,8 +1384,29 @@ mod sitting_tests {
 }
 
 // a phone's picker gives a file's bytes, all in memory
+#[cfg(any(target_os = "android", test))]
+const PHONE_MOST: u64 = 500 << 20;
 #[cfg(target_os = "android")]
-const PHONE_MOST: usize = 500 << 20;
+fn phone_files() -> Result<Vec<(String, Vec<u8>)>, String> {
+    commonty_shared_take::picked::read_whole(&commonty_app_device::android::pick_files()?, PHONE_MOST, "Too large for a phone: 500 MB at once")
+}
+
+#[cfg(test)]
+mod phone_limits {
+    // `read_whole` takes bytes. A bare number there reads like megabytes, and
+    // every photo was refused for being over 500 bytes: each limit has a name
+    #[test]
+    fn a_phone_s_limit_is_a_named_number_of_bytes() {
+        let source = include_str!("commands.rs");
+        let call = concat!("picked::read", "_whole(");
+        let limits: Vec<&str> = source.split(call).skip(1).filter_map(|rest| rest.split(", ").nth(1)).collect();
+        assert!(!limits.is_empty());
+        for limit in limits {
+            assert!(limit.chars().all(|c| c.is_ascii_uppercase() || c == '_'), "a phone may pick at most {limit} bytes: give the limit a name");
+        }
+        assert_eq!(super::PHONE_MOST, 500 * 1024 * 1024);
+    }
+}
 
 /// Files' screen (docs/design/files.md): its lists, and a change to the
 /// person's own files. A change that waited for a sync past a lock is refused
@@ -1335,7 +1428,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         #[cfg(target_os = "android")]
         {
             let _ = (&app, folders);
-            return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to);
+            return device.upload_bytes(phone_files()?, to);
         }
     }
     let _ = &app;

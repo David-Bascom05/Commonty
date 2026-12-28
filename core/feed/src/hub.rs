@@ -705,6 +705,8 @@ impl Hub {
                     self.follower(conn, s).await;
                 }
             }
+            // it follows nothing
+            Kind::Adder => conn.close("no feed for this key"),
         }
     }
 

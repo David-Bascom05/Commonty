@@ -180,6 +180,9 @@ impl fmt::Display for RelaySpec {
 pub enum Kind {
     Box,
     Device,
+    /// A locked phone's add key (docs/design/add-key.md): it puts sealed
+    /// uploads down at a box, and no protocol but storage answers it
+    Adder,
 }
 
 /// What the signed records say a key is: a box (named in the storage

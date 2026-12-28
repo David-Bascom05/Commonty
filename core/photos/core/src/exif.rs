@@ -308,6 +308,35 @@ fn cr3(b: &[u8]) -> Option<Details> {
 /// thumbnail is made from, as cameras show it.
 pub fn raw_preview(file: &[u8]) -> Option<&[u8]> { crate::raw::preview(file) }
 
+/// A JPEG made from a photo, saying when that was taken and nothing else of
+/// it: programs that sort by it put the two side by side. `offset`, the
+/// minutes from UTC, 0 where the photo said none.
+pub fn with_taken(jpeg: &[u8], taken: i64, offset: i16) -> Vec<u8> {
+    let local = taken.saturating_add(i64::from(offset) * 60);
+    let (y, m, d) = crate::index::civil(local.div_euclid(86_400));
+    if !jpeg.starts_with(&[0xff, 0xd8]) || !(1..=9999).contains(&y) { return jpeg.to_vec(); }
+    let s = local.rem_euclid(86_400);
+    let time = format!("{y:04}:{m:02}:{d:02} {:02}:{:02}:{:02}\0", s / 3600, s / 60 % 60, s % 60);
+    let zone = format!("{}{:02}:{:02}\0", if offset < 0 { '-' } else { '+' }, offset.unsigned_abs() / 60, offset.unsigned_abs() % 60);
+    // one IFD that points at the Exif IFD, that one's tags, and their words
+    let tags: Vec<(u16, &str)> = [(0x9003, time.as_str()), (0x9011, zone.as_str())].into_iter().take(if offset == 0 { 1 } else { 2 }).collect();
+    let (exif, mut words) = (26u32, 26 + 2 + 12 * tags.len() as u32 + 4);
+    let mut t = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x87\x69\0\x04\0\0\0\x01".to_vec();
+    t.extend(exif.to_be_bytes());
+    t.extend([0; 4]);
+    t.extend((tags.len() as u16).to_be_bytes());
+    for (tag, word) in &tags {
+        t.extend(tag.to_be_bytes());
+        t.extend(2u16.to_be_bytes());
+        t.extend((word.len() as u32).to_be_bytes());
+        t.extend(words.to_be_bytes());
+        words += word.len() as u32;
+    }
+    t.extend([0; 4]);
+    for (_, word) in &tags { t.extend(word.as_bytes()); }
+    [&jpeg[..2], &[0xff, 0xe1], &(t.len() as u16 + 2).to_be_bytes(), &t, &jpeg[2..]].concat()
+}
+
 /// "+05:30" to minutes.
 pub fn parse_offset(s: &str) -> Option<i16> {
     let (sign, rest) = match s.as_bytes().first()? { b'+' => (1, &s[1..]), b'-' => (-1, &s[1..]), _ => return None };
@@ -390,6 +419,20 @@ pub(crate) mod tests {
         j.extend_from_slice(&tiff);
         j.extend_from_slice(&[0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9]);
         j
+    }
+
+    #[test]
+    fn a_picture_made_from_a_photo_says_when_that_was_taken_and_no_more() {
+        let plain = [&[0xff, 0xd8][..], &[0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9]].concat();
+        for (taken, offset) in [(1_796_094_000, -300), (1_700_000_000, 345), (0, 0), (-86_399, 60), (951_782_399, 0)] {
+            let made = with_taken(&plain, taken, offset);
+            let d = read(&made);
+            assert_eq!((d.taken, d.offset_minutes), (Some(taken), (offset != 0).then_some(offset)));
+            assert!(d.camera.is_none() && d.lat.is_none() && d.lon.is_none());
+            assert!(made.ends_with(&plain[2..]), "the picture itself is not touched");
+        }
+        assert_eq!(with_taken(&plain, i64::MAX, 0), plain, "no year a file can say");
+        assert_eq!(with_taken(b"GIF89a", 0, 0), b"GIF89a");
     }
 
     #[test]

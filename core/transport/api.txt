@@ -1,6 +1,7 @@
 # commonty-transport: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(feature = "relay")] pub mod relay
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Adder
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Box
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Device
 crate: #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct NodeKey(pub[u8; 32])

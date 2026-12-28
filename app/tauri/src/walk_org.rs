@@ -223,7 +223,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     // header's switcher is held: Home, Files and Git scoped to one; Search
     // in every space, a filter narrowing it
     ("SpaceAcme", "import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home'))",
-     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git,Movies' && document.querySelector('.big-search input').placeholder === 'Search'"),
+     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Photos,Git,Movies' && document.querySelector('.big-search input').placeholder === 'Search'"),
     ("SpaceFiles", "__w.click('.home-page .app', 'Files')", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'Design' && ![...document.querySelectorAll('.fs c-sidebar button')].some((b) => b.textContent === 'New')"),
     ("SpaceFolder", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'Design').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'overview.txt'"),
     ("SpaceFile", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'overview.txt').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.fv-page, .viewer .page')?.textContent.trim() === \"Acme's private design\""),

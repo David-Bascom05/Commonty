@@ -170,53 +170,173 @@ object Phone {
         }
     }
 
-    // Files to attach, picked in the system's dialog; read one by one by
-    // their place in the last pick
-    @Volatile
-    private var picked: List<Uri> = emptyList()
-
+    // Files the person picks in the system's dialog: where each is, and what
+    // its provider says of it. Only Rust sees the places, not the window
     @JvmStatic
     fun pickFiles(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         val uris = ask(ActivityResultContracts.OpenMultipleDocuments(), arrayOf("*/*")).getOrElse { return failure(it.message) }
-        picked = uris
         val files = org.json.JSONArray()
-        uris.forEachIndexed { i, uri ->
-            var name = "file"
-            var size = -1L
-            val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
-            context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    c.getString(0)?.let { name = it }
-                    if (!c.isNull(1)) size = c.getLong(1)
+        for (uri in uris) {
+            val file = JSONObject().put("uri", uri.toString()).put("name", "file")
+            // one its provider says nothing of is still opened by its place
+            try {
+                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    if (!c.moveToFirst()) return@use
+                    fun at(column: String) = c.getColumnIndex(column).takeIf { it >= 0 && !c.isNull(it) }
+                    at(android.provider.OpenableColumns.DISPLAY_NAME)?.let { file.put("name", c.getString(it)) }
+                    at(android.provider.OpenableColumns.SIZE)?.let { file.put("size", c.getLong(it)) }
+                    // milliseconds
+                    at(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)?.let { file.put("modified", c.getLong(it)) }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "a picked file's name was not read: ${e.message}")
             }
-            // the size the provider says, or -1: read files are held to it too
-            files.put(JSONObject().put("name", name).put("index", i).put("size", size))
+            files.put(file)
         }
         return JSONObject().put("files", files).toString()
     }
 
-    // The file's bytes, or null past `most`
+    // A picked file, opened to be read: {"fd": n}, Rust's from here on
     @JvmStatic
-    fun read(context: Context, index: Int, most: Long): ByteArray? {
-        val uri = picked.getOrNull(index) ?: return null
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > most) return null
-                    out.write(buf, 0, n)
-                }
-                out.toByteArray()
-            }
+    fun openFile(context: Context, uri: String): String =
+        try {
+            val fd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")
+            if (fd == null) failure("it cannot be opened") else JSONObject().put("fd", fd.detachFd()).toString()
         } catch (e: Exception) {
-            null
+            failure(e.message)
         }
+
+    // Whether the gallery may be read, and what a backup waits for (Rust:
+    // photos_phone.rs). `mark` is another one when anything in it changed
+    @JvmStatic
+    fun galleryNow(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val net = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val power = context.getSystemService(android.os.BatteryManager::class.java)
+        val out = JSONObject()
+            .put("allowed", galleryAllowed(context))
+            .put("unmetered", net.activeNetwork != null && !net.isActiveNetworkMetered)
+            .put("charging", power.isCharging)
+            // from Android 10 on one still being written is not listed
+            .put("whole", Build.VERSION.SDK_INT >= 29)
+        // photos picked one by one change no mark: listed anew each time
+        if (Build.VERSION.SDK_INT >= 30 && galleryAllowed(context) == "all") {
+            try {
+                val volumes = android.provider.MediaStore.getExternalVolumeNames(context).sorted()
+                val mark = volumes.joinToString(" ") {
+                    "$it:${android.provider.MediaStore.getVersion(context, it)}:${android.provider.MediaStore.getGeneration(context, it)}"
+                }
+                out.put("mark", mark)
+            } catch (e: Exception) {
+                Log.w(TAG, "the gallery's state: ${e.message}")
+            }
+        }
+        return out.toString()
+    }
+
+    private fun has(context: Context, permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun galleryAllowed(context: Context): String = when {
+        Build.VERSION.SDK_INT < 33 -> if (has(context, Manifest.permission.READ_EXTERNAL_STORAGE)) "all" else "none"
+        has(context, Manifest.permission.READ_MEDIA_IMAGES) && has(context, Manifest.permission.READ_MEDIA_VIDEO) -> "all"
+        Build.VERSION.SDK_INT >= 34 && has(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) -> "some"
+        // one of the two
+        has(context, Manifest.permission.READ_MEDIA_IMAGES) || has(context, Manifest.permission.READ_MEDIA_VIDEO) -> "some"
+        else -> "none"
+    }
+
+    // The person is asked; "settings": in the phone's own settings, as
+    // Android does not ask a third time. What they said, galleryNow tells
+    @JvmStatic
+    fun galleryAsk(context: Context, where: String): String {
+        if (galleryAllowed(context) == "all") return ok()
+        if (where == "settings") {
+            val activity = MainActivity.activity() ?: return failure("no window to ask in")
+            return try {
+                activity.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                )
+                ok()
+            } catch (e: Exception) {
+                failure(e.message)
+            }
+        }
+        val wanted = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 33) {
+            wanted += Manifest.permission.READ_MEDIA_IMAGES
+            wanted += Manifest.permission.READ_MEDIA_VIDEO
+        } else {
+            wanted += Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (Build.VERSION.SDK_INT >= 34) wanted += Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+        if (Build.VERSION.SDK_INT >= 29) wanted += Manifest.permission.ACCESS_MEDIA_LOCATION
+        return ask(ActivityResultContracts.RequestMultiplePermissions(), wanted.toTypedArray()).fold({ ok() }, { failure(it.message) })
+    }
+
+    // Every photo and video of the gallery, the newest first:
+    // {"files": [[uri, folder, name, size, seconds], ..]}. One being written
+    // by a camera is not listed yet
+    @JvmStatic
+    fun gallery(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val files = org.json.JSONArray()
+        val media = android.provider.MediaStore.Files.getContentUri("external")
+        val id = android.provider.BaseColumns._ID
+        val name = android.provider.MediaStore.MediaColumns.DISPLAY_NAME
+        val size = android.provider.MediaStore.MediaColumns.SIZE
+        val modified = android.provider.MediaStore.MediaColumns.DATE_MODIFIED
+        val type = android.provider.MediaStore.Files.FileColumns.MEDIA_TYPE
+        val image = android.provider.MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
+        val video = android.provider.MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+        val scoped = Build.VERSION.SDK_INT >= 29
+        @Suppress("DEPRECATION")
+        val where = if (scoped) android.provider.MediaStore.MediaColumns.RELATIVE_PATH else android.provider.MediaStore.MediaColumns.DATA
+        val columns = mutableListOf(id, name, size, modified, type, where)
+        if (scoped) columns += android.provider.MediaStore.MediaColumns.VOLUME_NAME
+        return try {
+            val order = "$modified DESC, $id DESC"
+            context.contentResolver.query(media, columns.toTypedArray(), "$type IN ($image, $video)", null, order)?.use { c ->
+                while (c.moveToNext()) {
+                    val base = if (c.getInt(4) == video) {
+                        android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    } else {
+                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    }
+                    var folder = c.getString(5) ?: ""
+                    if (scoped) {
+                        // a card's folders apart from the phone's own
+                        val volume = c.getString(6) ?: ""
+                        if (volume != "" && volume != "external_primary") folder = "$volume/$folder"
+                    } else {
+                        @Suppress("DEPRECATION")
+                        folder = folder.removePrefix("${android.os.Environment.getExternalStorageDirectory()}/").substringBeforeLast('/', "")
+                    }
+                    files.put(
+                        org.json.JSONArray()
+                            .put(android.content.ContentUris.withAppendedId(base, c.getLong(0)).toString())
+                            .put(folder).put(c.getString(1) ?: continue).put(c.getLong(2)).put(c.getLong(3)),
+                    )
+                }
+            } ?: return failure("the gallery did not answer")
+            JSONObject().put("files", files).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    // One of them, byte for byte: with the place it was taken where the
+    // person allowed that, as Android else blanks it out
+    @JvmStatic
+    fun galleryOpen(context: Context, uri: String): String {
+        if (Build.VERSION.SDK_INT >= 29 && has(context, Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+            try {
+                val whole = android.provider.MediaStore.setRequireOriginal(Uri.parse(uri))
+                val fd = context.contentResolver.openFileDescriptor(whole, "r")
+                if (fd != null) return JSONObject().put("fd", fd.detachFd()).toString()
+            } catch (e: Exception) {
+                Log.w(TAG, "a photo's original: ${e.message}")
+            }
+        }
+        return openFile(context, uri)
     }
 
     // "New mail", without who or what: the lock screen may show it

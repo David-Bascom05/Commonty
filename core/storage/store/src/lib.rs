@@ -8,6 +8,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut, unreachable_code))]
 
 pub mod account;
+pub mod adder;
 pub mod adding;
 pub mod boxes;
 pub mod catalog;
@@ -15,6 +16,7 @@ pub mod cli;
 pub mod client;
 pub mod codec;
 pub mod crypto;
+pub mod dropped;
 pub mod erasure;
 pub mod folder;
 pub mod health;
@@ -44,6 +46,7 @@ pub mod paged_set;
 pub mod pin_ledger;
 pub mod retention;
 pub mod retention_rpc;
+pub mod sending;
 pub mod shared;
 pub mod spot;
 pub mod stripe;

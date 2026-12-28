@@ -984,6 +984,65 @@ Existing history behavior (subject to the retention requirement above):
   record each owner's device signs at every sync; nothing names an owner or a
   file.
 
+## Uploads of a locked phone
+
+What a box does for a phone's add key ([add-key.md](add-key.md)). No phone
+makes one yet: this is the boxes' part, `core/storage/net/src/adders.rs`, by
+the rule in `core/storage/store/src/adder.rs`.
+
+The phone's side is in two files of storage and one of Photos. In
+`core/storage/store/src/granting.rs` an unlocked phone signs its add key's next
+grant and picks up to three boxes, in different homes where it can. In
+`core/storage/store/src/sending.rs` a locked one sends a file to them part by
+part, the header last, and goes on where it stopped. Once all of those boxes
+hold it, or two for a day, the phone drops the file's key. It reaches a box
+directly or over the transport (`core/storage/net/src/drops.rs`), never through
+the Cloudflare relay.
+Photos puts the two together in `app/photos/src/photos_locked.rs`. What a
+locked phone needs lies in `photos/locked/` under a key of the phone's own: the
+add key, its grant, the boxes' addresses, our relays and the account's chain
+to show them, the backup's settings, what was sent, and a record of each file on
+its way. A run opens a transport of its own with the add key
+(`app/device/src/adding.rs`), makes connections with those boxes alone, and
+closes it at its end. An unlock makes a new grant once the last
+is a day old, and looks at each file sent while locked: filed in, it counts as
+backed up, also if its photo was deleted since; half sent, or at no box whole
+for a week, it is given up on the list first and then sent by the unlocked
+phone. Until one of these is so the unlocked backup leaves the file alone. A
+run and that backup take turns by a lock on `photos/locked.turn`. No
+phone has such a key yet (`Phone::keys`), so none of this runs.
+
+- One of the account's devices puts the grant at `adders/<add key>` in the
+  account's space, signed by the phone it is for. The box takes it only from
+  a device that is in the account now, and only with a higher number than the
+  last it saw of that phone. The newest grant of a device in the account
+  can't be deleted, so an old one can't be shown again.
+- The key may put a part at `drops/<its own key>/<item>/<part>`, and ask
+  whether a part there is whole by its length and hash. A part is never
+  changed. For anything else it is answered as a key nobody knows. The grant
+  is looked at against the newest account link for every request.
+- The parts of all the account's phones count together against the grant's
+  half, each phone's against its own limit, and a box more than 90 % full
+  takes none. The count is read from the disk after a restart.
+- A connection of an add key is for these requests alone: the feed and every
+  other protocol close it, and it ends when the grant no longer stands.
+- Nothing of it comes through the Cloudflare relay.
+- The account's devices list, read and delete parts as they do all else in
+  their space. They put none there.
+
+How an unlocked device files them in is in `core/storage/store/src/filing.rs`,
+and for Photos in `app/photos/src/photos_filing.rs`: at an unlock and every few
+minutes, each upload a step on. It finds the finished uploads of add keys that a device
+of the account granted, and reads each part from any box that has it whole.
+The names of those filed in, or given up by their phone, are kept for each add
+key in `.commonty/phone-uploads/<add key>`, a file every device writes; a name
+on it stays on it. The parts go only while that list is whole at the boxes and
+the other devices were told of it.
+A photo gets its id from the add key and the item's name, so two devices that
+file it in make one. It goes on the list once its record and original were read
+back whole from the boxes. Until it is added its parts are on the device's disk
+as the phone sealed them, in `photos/filing/`.
+
 ## Removing a box
 
 - A member takes one of their boxes off their account from a device of
@@ -1013,6 +1072,10 @@ Existing history behavior (subject to the retention requirement above):
   told the box was removed, which would say whose it was. If the box then
   leaves the fleet, repair rebuilds their pieces as for any box that fails,
   within their ratio.
+- What a device put on the box for the owner's others to take in (`drops/`,
+  add-key.md) is in no catalog and nothing moves it. Until a device has taken
+  it in, the box counts as keeping something, as with a piece that has not
+  moved. A box that does not answer keeps what it last said.
 - It is not private from boxes: a box keeps each owner's pieces apart, so
   the removed box, and the boxes the pieces go to, see that one owner's
   pieces leave it (accounts.md, What is proved).

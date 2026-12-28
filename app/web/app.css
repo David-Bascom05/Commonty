@@ -15,7 +15,10 @@ body.frame-app #view { overflow: auto; }
 .banner.offline c-button > button { color: var(--wait-ink); text-decoration: underline; }
 
 /* over everything, open dialogs too, while a locking computer waits for the last words */
-#cover { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--ground); }
+#cover { position: fixed; z-index: 2147483647; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--ground); }
+/* only then: a WebView without popovers would leave it lying over everything */
+#cover:not(.on) { display: none; }
+body:has(#cover.on) dialog { visibility: hidden; }
 
 /* a white card on the ground, as lists and forms sit in */
 .card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }

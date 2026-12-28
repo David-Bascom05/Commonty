@@ -8,6 +8,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_shared_take::picked::Picked;
 use crate::photos::{library_of, Store};
 use commonty_agent::proto::{Grant, Request, Risk};
 use commonty_agent::server::Reply;
@@ -154,7 +155,7 @@ fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
         "media": if i.media == 1 { "video" } else { "photo" }, "bytes": i.bytes,
         "width": i.width, "height": i.height, "favourite": i.favourite, "caption": i.caption,
         "camera": i.camera, "place": i.place.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon })),
-        "edited": i.edits.as_ref().is_some_and(|r| !r.is_empty()),
+        "edited": i.edits.is_some(),
         "albums": albums.iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, _, _)| k).collect::<Vec<_>>(),
     })
 }
@@ -253,7 +254,7 @@ impl PhotosAgentExt for Device {
                     _ => {
                         let original = lib.original(&b, &i, false)?;
                         match &whole {
-                            Some(r) => commonty_photos_render::edited(&original, r)?,
+                            Some(r) => crate::photos::edited_file(&item, &original, r)?,
                             None => original,
                         }
                     }
@@ -271,7 +272,7 @@ impl PhotosAgentExt for Device {
                 }
                 let file = input.ok_or("no bytes came")?;
                 let place = place.as_deref().and_then(|p| p.split_once(',')).and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
-                let given = Given { taken, place, caption, favourite: false };
+                let given = Given { taken, place, caption, favourite: false, id: None };
                 let up = |bytes: Vec<u8>| Upload { name: name.clone(), bytes, from: Some("a program".into()), modified: now, given: given.clone() };
                 if let Some(a) = &album {
                     if !p.read().albums_shown(false).iter().any(|(k, _, _)| k == a) { return Err("no such album".into()); }
@@ -280,7 +281,7 @@ impl PhotosAgentExt for Device {
                 // and sent from its file straight to the boxes either way
                 let _ = size;
                 let len = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
-                let one = if len >= BIG { Bring::Big(file.to_path_buf(), up(Vec::new())) } else { Bring::Whole(up(std::fs::read(file).map_err(|e| e.to_string())?)) };
+                let one = if len >= BIG { Bring::Big(Picked::at(file.to_path_buf()), up(Vec::new())) } else { Bring::Whole(up(std::fs::read(file).map_err(|e| e.to_string())?)) };
                 let (mut added, _) = self.photos_bring(vec![one])?;
                 let (id, shared) = match added.pop().ok_or("nothing was added")?.0 {
                     Added::Entry { id, shared } => (id, shared),

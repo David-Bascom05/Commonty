@@ -519,8 +519,13 @@ pub fn run() {
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
                     let device = handle.state::<Device>();
+                    #[cfg(not(target_os = "android"))]
                     device.photos_backup_pass(device::now() as i64);
+                    #[cfg(target_os = "android")]
+                    commonty_app_photos::photos_phone::send(&device);
                     device.photos_resume();
+                    device.photos_add_resume();
+                    device.photos_file_in();
                 });
             }
 
