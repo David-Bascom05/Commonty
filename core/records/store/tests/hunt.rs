@@ -3532,11 +3532,15 @@ fn open_with(dir: &Path, who: u8, most: u64) -> Db {
 #[test]
 fn a_folder_put_back_before_it_has_the_new_keys_writes_on() {
     let mut wrong = Vec::new();
-    for (one, two) in [1, 4, 7].into_iter().flat_map(|x| [0, 8, 14, 20].map(|y| (x, y))) {
+    for (one, two, early, writes) in [1, 4, 7].into_iter().flat_map(|x| [0, 8, 14, 20].map(|y| (x, y))).flat_map(|(x, y)| [(x, y, false, false), (x, y, false, true), (x, y, true, true)]) {
         let d = tempfile::TempDir::new().unwrap();
         let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
         let boxes: [&dyn PieceStore; 1] = [&place];
         let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        if early {
+            drop(open(&at, 13));
+            copy_dir(&at, &kept);
+        }
         // it stays open from one sync to the next
         let c = std::sync::Mutex::new(Some(open(&at, 13)));
         let c_syncs = || sync(c.lock().unwrap().as_mut().unwrap(), &boxes, days(1));
@@ -3555,7 +3559,9 @@ fn a_folder_put_back_before_it_has_the_new_keys_writes_on() {
         during(&mut a, false, one, &|| {
             during(&mut open(&d.path().join("e"), 14), true, 7, &c_syncs);
             drop(c.lock().unwrap().take());
-            copy_dir(&at, &kept);
+            if !early {
+                copy_dir(&at, &kept);
+            }
             *c.lock().unwrap() = Some(open(&at, 13));
         });
         during(&mut a, false, 0, &c_syncs);
@@ -3563,7 +3569,11 @@ fn a_folder_put_back_before_it_has_the_new_keys_writes_on() {
             drop(c.lock().unwrap().take());
             fs::remove_dir_all(&at).unwrap();
             copy_dir(&kept, &at);
-            *c.lock().unwrap() = Some(open(&at, 13));
+            let mut back = open(&at, 13);
+            if writes {
+                add(&mut back, "before the sync");
+            }
+            *c.lock().unwrap() = Some(back);
             c_syncs();
         });
         let mut c = c.into_inner().unwrap().unwrap();
@@ -3575,7 +3585,7 @@ fn a_folder_put_back_before_it_has_the_new_keys_writes_on() {
                 sync(&mut a, &boxes, days(1));
             }
             let again = c.edit(&T, |e| e.put([9; 16], A, "again")).map_err(|e| e.to_string());
-            wrong.push(format!("the others acted before calls {one} and {two}: {more:?}; then syncs say {later:?}, and writing {again:?}"));
+            wrong.push(format!("the others acted before calls {one} and {two}, copied before all {early}, wrote before the sync {writes}: {more:?}; then syncs say {later:?}, and writing {again:?}"));
         }
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
@@ -3865,6 +3875,159 @@ fn own_notes_in_a_copy_stay_though_a_checkpoint_has_the_new_keys() {
         let end = [&a, &b, &c].map(lacks);
         if !gone.is_empty() || writes.is_err() || end.iter().any(|l| !l.is_empty()) {
             wrong.push(format!("others before calls {inner} and {outer}: sync {first:?}; its own screen lacks {gone:?}, writing {writes:?}; with the keys on all, a, b and c lack {end:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// A play, a copy, another play: both go up joined into one as another device
+/// reads, which settles over them. The folder is put back from the copy and
+/// something else is written there: two plays, on every device
+#[test]
+fn plays_joined_and_settled_are_counted_once_as_the_folder_is_put_back() {
+    let song = [7; 16];
+    let mut wrong = Vec::new();
+    for (call, writes, pause) in (0..24).flat_map(|c| [(c, false, false), (c, false, true), (c, true, false), (c, true, true)]) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&at, 13));
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(if pause { 5 } else { 0 }));
+        sync(&mut b, &boxes, days(1));
+        add(&mut c, "of c");
+        wait();
+        c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        wait();
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open(&at, 13);
+        c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        wait();
+        {
+            let act = || c.checkpoint(&boxes).unwrap();
+            let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(act))) };
+            sync(&mut b, &[&between], days(1));
+            if between.act.lock().unwrap().is_some() {
+                break; // that sync makes fewer calls
+            }
+        }
+        drop(c);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut c = open(&at, 13);
+        if writes {
+            c.edit(&T, |e| e.put([13; 16], A, "page")).unwrap();
+        }
+        for _ in 0..3 {
+            for db in [&mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let asked: u64 = c.unsent().iter().filter(|u| u.field == "plays").map(|u| u64::from_le_bytes(u.value.clone().unwrap().try_into().unwrap())).sum();
+        let total = [&a, &b, &c].map(|db| db.total(&T, song, PLAYS));
+        // where it cannot tell it may ask
+        if total.iter().any(|t| *t > 2 || t + asked < 2) {
+            wrong.push(format!("before call {call}, writes {writes}, pauses {pause}: {total:?} of 2, asked about {asked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// A play, a copy, and the first sync of all, which one of two boxes breaks off.
+/// The folder is put back from the copy, and its next sync reaches only the
+/// second box: the play is counted once
+#[test]
+fn a_play_is_counted_once_where_the_first_box_is_away_as_the_folder_is_put_back() {
+    let song = [7; 16];
+    let mut wrong = Vec::new();
+    for (most, cut, first, writes) in (0..2).flat_map(|k| (0..30).flat_map(move |c| [(k, c, 0, true), (k, c, 0, false), (k, c, 1, true)])) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+        let boxes: [&dyn PieceStore; 2] = [&place, &second];
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let mut b = open(&d.path().join("b"), 12);
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(1));
+        let mut c = open_with(&at, 13, most);
+        c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open_with(&at, 13, most);
+        let _ = c.syncer().unwrap().sync_at(&[&place, &Going(&second, cut.into())], days(1));
+        drop(c);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut c = open_with(&at, 13, most);
+        if writes {
+            c.edit(&T, |e| e.put([13; 16], A, "page")).unwrap();
+        }
+        let _ = c.syncer().unwrap().sync_at(&[&Going(&place, first.into()), &second], days(1));
+        drop(b);
+        let mut b = open_with(&d.path().join("b"), 12, most);
+        for _ in 0..3 {
+            for db in [&mut b, &mut c] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let asked: u64 = c.unsent().iter().filter(|u| u.field == "plays").map(|u| u64::from_le_bytes(u.value.clone().unwrap().try_into().unwrap())).sum();
+        let total = [&b, &c].map(|db| db.total(&T, song, PLAYS));
+        if total.iter().any(|t| *t > 1 || t + asked < 1) {
+            wrong.push(format!("keys {most}, second box gone after {cut} calls, then the first after {first}, writes {writes}: {total:?} of 1, asked about {asked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// An early copy of a folder is put back, and something is written there before
+/// it syncs. Another device, which has the new keys already, settled over what
+/// the folder's later self had sent. The folder may write on after its sync
+#[test]
+fn a_folder_written_on_before_its_sync_writes_on_after_it() {
+    let mut wrong = Vec::new();
+    for way in 0..16 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        drop(open(&at, 13));
+        copy_dir(&at, &kept);
+        let (mut b, mut c) = (open(&d.path().join("b"), 12), open(&at, 13));
+        sync(&mut b, &boxes, days(1));
+        sync(&mut open(&d.path().join("a"), 11), &boxes, days(1));
+        let mut a = open_with(&d.path().join("a"), 11, u64::from(on(0)));
+        {
+            let act = || {
+                c.edit(&T, |e| e.put([13; 16], A, "page")).unwrap();
+                sync(&mut c, &boxes, days(1));
+            };
+            let call = [4, 1, 7, 10][way >> 1 & 3];
+            let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(act))) };
+            b.checkpoint(&[&between]).unwrap();
+            assert!(between.act.lock().unwrap().is_none());
+        }
+        c.checkpoint(&boxes).unwrap();
+        if on(3) {
+            sync(&mut b, &boxes, days(1));
+        }
+        drop(c);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut c = open(&at, 13);
+        c.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+        a.checkpoint(&boxes).unwrap();
+        let first = c.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string());
+        c.refresh().unwrap();
+        if let Err(e) = c.edit(&T, |e| e.put([9; 16], A, "of c")) {
+            let mut later = Vec::new();
+            for _ in 0..3 {
+                sync(&mut a, &boxes, days(1));
+                let _ = c.syncer().unwrap().sync_at(&boxes, days(1));
+                later.push(c.edit(&T, |e| e.put([9; 16], A, "again")).map_err(|e| e.to_string()));
+            }
+            wrong.push(format!("way {way:04b}: the sync says {first:?}, writing {e}, and after each later sync {later:?}"));
         }
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
