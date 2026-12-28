@@ -609,6 +609,152 @@ fn photos_backup_sends_new_files_once_and_one_way() {
     assert_eq!(laptop.photos_backup_remove(0).unwrap()["folders"].as_array().unwrap().len(), 0);
 }
 
+type Told = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+// A phone with a gallery (photos_phone.rs), and what it says of itself
+struct APhone { dir: tempfile::TempDir, listed: std::sync::Mutex<Vec<crate::photos_phone::Listed>>, now: std::sync::Mutex<crate::photos_phone::Now>, lists: std::sync::atomic::AtomicUsize,
+    // told of the next file opened, which waits for an answer
+    opened: Arc<std::sync::Mutex<Option<Told>>> }
+impl APhone {
+    fn has(&self, folder: &str, name: &str, bytes: &[u8]) {
+        std::fs::write(self.dir.path().join(name), bytes).unwrap();
+        let one = crate::photos_phone::Listed { folder: folder.into(), name: name.into(), uri: name.into(), size: Some(bytes.len() as u64), modified: 1_700_000_000 };
+        let mut l = self.listed.lock().unwrap();
+        l.retain(|o| o.uri != name);
+        l.insert(0, one);
+        self.now.lock().unwrap().mark.push('.');
+    }
+    fn says(&self, f: impl FnOnce(&mut crate::photos_phone::Now)) { f(&mut self.now.lock().unwrap()); }
+}
+impl crate::photos_phone::Phone for APhone {
+    fn now(&self) -> Result<crate::photos_phone::Now, String> { Ok(self.now.lock().unwrap().clone()) }
+    fn list(&self) -> Result<Vec<crate::photos_phone::Listed>, String> {
+        self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(self.listed.lock().unwrap().clone())
+    }
+    fn open(&self, uri: &str) -> crate::photos_phone::Picking {
+        let p = self.dir.path().join(uri);
+        let opened = self.opened.clone();
+        Arc::new(move || {
+            if let Some((tell, wait)) = opened.lock().unwrap().take() { tell.send(()).unwrap(); wait.recv().unwrap(); }
+            std::fs::File::open(&p)
+        })
+    }
+}
+
+#[test]
+fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let d = w.device("phone");
+    d.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    d.test_sign_up(pin()).unwrap();
+    d.photos(&serde_json::json!({ "do": "session" })).unwrap();
+    let names = || {
+        let months = d.photos(&serde_json::json!({ "do": "summary" })).unwrap();
+        months.as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>()
+    };
+    let phone = APhone { dir: tempfile::tempdir().unwrap(), listed: Default::default(), now: Default::default(), lists: Default::default(), opened: Default::default() };
+    phone.says(|n| *n = crate::photos_phone::Now { allowed: "none".into(), unmetered: true, charging: false, mark: "1".into(), whole: false });
+    phone.has("DCIM/Camera", "one.jpg", b"one");
+    phone.has("Pictures/Screenshots", "shot.png", b"a screen");
+    let now = commonty_app_device::device::now() as i64;
+    let set = |v: serde_json::Value| d.phone_backup_set(&phone, &v).unwrap();
+    // off, and not allowed: nothing of the gallery is read, nothing goes up
+    d.phone_backup_pass(&phone, now);
+    set(serde_json::json!({ "on": true }));
+    d.phone_backup_pass(&phone, now);
+    assert_eq!((names(), phone.lists.load(std::sync::atomic::Ordering::SeqCst)), (0, 0));
+    // allowed: the camera's, not the screenshots. The page that asked says at
+    // once that a pass is due, and once only
+    assert_eq!(d.phone_backup_view(&phone).unwrap()["anew"], false);
+    phone.says(|n| n.allowed = "all".into());
+    assert_eq!(d.phone_backup_view(&phone).unwrap()["anew"], true);
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 1);
+    let v = d.phone_backup_view(&phone).unwrap();
+    assert_eq!(v["anew"], false);
+    assert_eq!((&v["total"], &v["there"], &v["waits"]), (&1.into(), &1.into(), &serde_json::Value::Null), "{v}");
+    assert_eq!(v["folders"], serde_json::json!([
+        { "at": 0, "name": "Camera", "camera": true, "count": 1, "on": true }, { "at": 1, "name": "Screenshots", "camera": false, "count": 1, "on": false }]));
+    assert!(!v.to_string().contains("DCIM"), "a place on the phone goes to the page");
+    // the gallery is listed again only when it changed
+    let lists = phone.lists.load(std::sync::atomic::Ordering::SeqCst);
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(phone.lists.load(std::sync::atomic::Ordering::SeqCst), lists);
+    // a photo just taken: at once where the phone lists none before it is
+    // whole, else once it has stayed as it is for a minute
+    phone.has("DCIM/Camera", "now.jpg", b"now");
+    phone.listed.lock().unwrap()[0].modified = now - 2;
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 1);
+    phone.says(|n| n.whole = true);
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 2);
+    // not on Wi-Fi, then not charging: they wait, and the page can say for what
+    phone.has("DCIM/Camera", "two.jpg", b"two");
+    phone.says(|n| n.unmetered = false);
+    d.phone_backup_pass(&phone, now);
+    assert_eq!((names(), &d.phone_backup_view(&phone).unwrap()["waits"]), (2, &"wifi".into()));
+    assert_eq!(set(serde_json::json!({ "wifi": false, "charging": true }))["waits"], "charging");
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 2);
+    phone.says(|n| n.charging = true);
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 3);
+    // a folder chosen goes up, one let go does not; what is up stays
+    set(serde_json::json!({ "at": 1, "chosen": true }));
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 4);
+    set(serde_json::json!({ "at": 0, "chosen": false }));
+    phone.has("DCIM/Camera", "three.jpg", b"three");
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 4);
+    // folders changed while photos go up: the rest of the one let go stays,
+    // and the one chosen follows at once
+    set(serde_json::json!({ "at": 0, "chosen": true }));
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 5);
+    set(serde_json::json!({ "at": 1, "chosen": false }));
+    for n in ["four.jpg", "five.jpg"] { phone.has("DCIM/Camera", n, n.as_bytes()); }
+    phone.has("Pictures/Screenshots", "more.png", b"another screen");
+    let ((tell, told), (answer, wait)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    *phone.opened.lock().unwrap() = Some((tell, wait));
+    std::thread::scope(|s| {
+        s.spawn(|| d.phone_backup_pass(&phone, now));
+        told.recv().unwrap();
+        set(serde_json::json!({ "at": 0, "chosen": false }));
+        set(serde_json::json!({ "at": 1, "chosen": true }));
+        answer.send(()).unwrap();
+    });
+    assert_eq!(names(), 7, "five.jpg and more.png, not four.jpg");
+    // the app installed again on a phone: the same bytes make no second
+    // entry, under another name and in Trash too; the new one goes up
+    let p = crate::photos::library_of(&d).unwrap();
+    p.read().put_local("phone", b"{}").unwrap();
+    p.read().put_local("phone-sent", &serde_json::to_vec(&commonty_shared_take::watched::Watched::default()).unwrap()).unwrap();
+    drop(p);
+    let ids: Vec<String> = d.photos(&serde_json::json!({ "do": "summary" })).unwrap().as_array().unwrap().iter()
+        .flat_map(|m| d.photos(&serde_json::json!({ "do": "month", "month": m["month"] })).unwrap().as_array().unwrap().clone())
+        .filter_map(|i| i["id"].as_str().map(String::from)).collect();
+    d.photos(&serde_json::json!({ "do": "trash", "id": ids[0] })).unwrap();
+    let left = names();
+    phone.has("DCIM/Camera", "copy-of-one.jpg", b"one");
+    set(serde_json::json!({ "on": true, "wifi": false }));
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), left + 1, "four.jpg alone");
+    assert_eq!(d.phone_backup_view(&phone).unwrap()["there"], 7);
+}
+
 // A photo added on one device is in the other's library on the next signal,
 // with nothing asking the library to look: it reads what changed itself
 #[test]
