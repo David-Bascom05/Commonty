@@ -145,6 +145,11 @@ impl Queue {
         }
     }
 
+    fn pause(&mut self, on: bool) {
+        (self.paused, self.full) = (on, None);
+        self.pace.clear(); // the pause is no part of the pace
+    }
+
     fn drop_item(&mut self, id: u64) {
         if let Some(at) = self.items.iter().position(|i| i.id == id) {
             if let Some(i) = self.items.remove(at) {
@@ -497,7 +502,7 @@ impl Device {
     }
 
     pub fn upload_pause(&self, on: bool) -> Result<Value, String> {
-        queue(self, |q| (q.paused, q.full) = (on, None))?;
+        queue(self, |q| q.pause(on))?;
         self.uploads()
     }
 
@@ -778,6 +783,38 @@ mod tests {
         d.upload_retry(u["items"][0]["id"].as_u64().unwrap()).unwrap();
         assert_eq!(quiet(&d)["items"], json!([]));
         assert_eq!(d.read_copy().unwrap().get("log.bin").unwrap().len(), (6 << 20) + 4);
+    }
+
+    // the time left is reckoned from what went since it was let go on, never
+    // from the pause; and an upload after another counts its own files
+    #[test]
+    fn a_pause_is_no_part_of_the_time_left_and_each_upload_counts_its_own() {
+        let mut q = Queue::default();
+        q.put(Source::Path("a".into()), "a".into(), 1_000_000);
+        q.items[0].state = State::Sending;
+        // paused for eight seconds after 1000 bytes
+        q.pause(true);
+        let was = Instant::now().checked_sub(Duration::from_secs(8)).unwrap();
+        q.items[0].sent = 1000;
+        q.pace.push_back((was, 1000));
+        assert_eq!(q.view()["left"], Value::Null);
+        q.pause(false);
+        q.items[0].sent = 500_000;
+        assert_eq!(q.view()["left"], Value::Null, "said from the pause");
+        // a second and a bit later, at 100,000 bytes a second or so
+        for (t, _) in &mut q.pace { *t = t.checked_sub(Duration::from_secs(2)).unwrap(); }
+        q.items[0].sent = 700_000;
+        let left = q.view()["left"].as_u64().unwrap();
+        assert!((2..=3).contains(&left), "{left}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        for n in ["one", "two", "three"] { std::fs::write(tmp.path().join(n), n).unwrap(); }
+        d.upload(vec![tmp.path().join("one")], "").unwrap();
+        quiet(&d);
+        d.upload(vec![tmp.path().join("two"), tmp.path().join("three")], "").unwrap();
+        let u = quiet(&d);
+        assert_eq!((&u["done"], &u["count"]), (&json!(2), &json!(2)), "{u}");
     }
 
     // a sync holds the storage: what is dropped is taken at once, shown, and
