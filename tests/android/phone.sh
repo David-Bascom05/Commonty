@@ -26,11 +26,12 @@ mem() {
   say "memory $1: $m app $($adb shell dumpsys meminfo -s $pkg 2>/dev/null | awk '/TOTAL PSS/ { print int($3 / 1024) " MB" }')"
 }
 
-# Wait until `$@` succeeds, at most $most seconds; never a fixed sleep
+# Wait until `$@` succeeds, at most $most seconds; never a fixed sleep. Without
+# KVM (ACCEL=off) an emulator is some ten times slower: SLOW=10
 most=60
 until_ok() {
   local what=$1; shift
-  local end=$(( $(date +%s) + most ))
+  local end=$(( $(date +%s) + most * ${SLOW:-1} ))
   until "$@" > /dev/null 2>&1; do
     if [ "$(date +%s)" -ge "$end" ]; then say "$what: not within ${most}s"; why; return 1; fi
     sleep 0.5
@@ -125,7 +126,7 @@ middle() {
 # tapped once it is on screen, scrolled to if it is further down
 touch_at() {
   local end at
-  end=$(( $(date +%s) + 60 ))
+  end=$(( $(date +%s) + 60 * ${SLOW:-1} ))
   until at=$(middle "$1" "$2" "${3:-1}") && [ -n "$at" ]; do
     if [ "$(date +%s)" -ge "$end" ]; then say "sign-in: nothing to tap: $1 $2"; dump >&2; return 1; fi
     $adb shell input swipe 540 1800 540 900 200
