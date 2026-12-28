@@ -273,6 +273,41 @@ def plan(files, names, deps, walked=None):
     }
 
 
+# The units' tests on Linux over two machines, where one has more than ALONE
+# seconds of them: before its first crate a machine takes three minutes. A
+# unit's seconds are those of its Rust to build, and of its tests, four
+# programs at a time: only the balance depends on these. Measured on GitHub's
+# machines, 2026-12-28, run 52209265033; a unit not here has under 10 s of tests
+ALONE, PER_MB, REST = 300, 21.5, 1.6
+TESTS = {"commonty-git-box": 143, "commonty-control-worker": 142, "commonty-app-device": 89, "commonty-passwords": 85,
+         "commonty-app-ai": 69, "commonty-git-testing": 48, "commonty-ai-engine": 47, "commonty-app-pages": 42,
+         "commonty-accounts": 37, "commonty-accounts-core": 34, "commonty-app-git": 33, "commonty-app-music": 31,
+         "commonty-decision-eval": 30, "commonty-pdf-edit": 25, "commonty-app-files": 24, "commonty-app-projects": 24,
+         "commonty-pdf": 24, "commonty-app-mail": 23, "commonty-movies-convert": 23, "commonty-feed": 22,
+         "commonty-games-runner": 17, "commonty-app-photos": 14, "commonty-app-updater": 13, "commonty-buckets-files": 11,
+         "commonty-loopback": 10}
+
+
+def seconds(name, d, dirs):
+    """What a unit takes: its own .rs files, not those of a unit inside its folder"""
+    size = 0
+    for at, inside, files in os.walk(os.path.join(ROOT, d)):
+        inside[:] = [i for i in inside if i != "target" and os.path.relpath(os.path.join(at, i), ROOT) not in dirs]
+        size += sum(os.path.getsize(os.path.join(at, f)) for f in files if f.endswith(".rs"))
+    return size / 1e6 * PER_MB + TESTS.get(name, REST) / 4
+
+
+def halves(names, where):
+    """The units on one machine, or on two that end about together. where: {name: dir}"""
+    takes = {n: seconds(n, where[n], set(where.values())) for n in names}
+    bins = [[0, []] for _ in range(2 if sum(takes.values()) > ALONE else 1)]
+    for n in sorted(names, key=lambda n: (-takes[n], n)):
+        least = min(bins, key=lambda b: b[0])
+        least[0] += takes[n]
+        least[1].append(n)
+    return [sorted(b[1]) for b in bins if b[1]]
+
+
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
 # these. Measured on GitHub's machines, 2026-12-26, run 52003770257 (Movies

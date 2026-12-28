@@ -50,7 +50,6 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       linux: ${{ steps.plan.outputs.linux }}
-      app_build: ${{ steps.plan.outputs.app_build }}
       walk: ${{ steps.plan.outputs.walk }}
       platforms: ${{ steps.plan.outputs.platforms }}
       lint: ${{ steps.plan.outputs.lint }}
@@ -77,7 +76,7 @@ jobs:
           fi
           python3 -B .github/changes.py app
           # the daily run's Linux and Android are after every merge's own
-          [ "$MACS" != true ] || printf 'linux=\nandroid=false\n' >> "$GITHUB_OUTPUT"
+          [ "$MACS" != true ] || printf 'linux=[]\nandroid=false\n' >> "$GITHUB_OUTPUT"
 
   # only when something is wrong: where all passed it is skipped, and waits for
   # no machine to say so (docs/design/ci.md)
@@ -114,8 +113,14 @@ jobs:
 
   # the units' cargo tests; storage's own are storage.yml's, in both its builds
   linux:
+    name: linux (${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.linux != ''
+    if: needs.changes.outputs.linux != '[]'
+    # the units on two machines where they are many (.github/units.py, halves)
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.linux) }}
     env:
       MODE: ${{ needs.changes.outputs.mode }}
       DENY: ${{ needs.changes.outputs.mode == 'cache' && '' || '-D warnings' }}
@@ -154,7 +159,7 @@ jobs:
         timeout-minutes: 60
         shell: bash
         env:
-          UNITS: ${{ needs.changes.outputs.linux }}
+          UNITS: ${{ matrix.units }}
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # empty for main's cache, two words in a test
@@ -167,7 +172,7 @@ jobs:
       # every time
       - name: The reader of 3D files, what it is made of
         id: shapes
-        if: contains(needs.changes.outputs.linux, 'commonty-shapes')
+        if: contains(matrix.units, 'commonty-shapes')
         shell: bash
         run: |
           tools=$( (rustc -vV; cargo -V) | sha256sum | cut -c1-16)
@@ -183,7 +188,7 @@ jobs:
             ${{ runner.temp }}/shapes
           key: ${{ steps.shapes.outputs.key }}
       - name: The reader of 3D files, tried from inside
-        if: contains(needs.changes.outputs.linux, 'commonty-shapes') && !(env.MODE == 'cache' && steps.shapes-kept.outputs.cache-hit == 'true')
+        if: contains(matrix.units, 'commonty-shapes') && !(env.MODE == 'cache' && steps.shapes-kept.outputs.cache-hit == 'true')
         timeout-minutes: 15
         shell: bash
         env:
@@ -201,7 +206,7 @@ jobs:
       # stock git, which finds git-remote-commonty on PATH, answered by the
       # test agent: keys in files, tests only)
       - name: The app and its commands
-        if: env.CARGO_CACHE_FRESH != 'true' && needs.changes.outputs.app_build == 'true'
+        if: env.CARGO_CACHE_FRESH != 'true' && matrix.app_build
         timeout-minutes: 45
         shell: bash
         run: |
@@ -212,7 +217,7 @@ jobs:
       # core/passwords/clients.toml pins, checked against its pinned sha256
       # before it runs (no npm dependency tree to trust)
       - name: The pinned Bitwarden command line client
-        if: env.CARGO_CACHE_FRESH != 'true' && needs.changes.outputs.mode != 'cache' && contains(needs.changes.outputs.linux, 'commonty-passwords')
+        if: env.CARGO_CACHE_FRESH != 'true' && needs.changes.outputs.mode != 'cache' && contains(matrix.units, 'commonty-passwords')
         timeout-minutes: 10
         shell: bash
         run: |
@@ -232,7 +237,7 @@ jobs:
         timeout-minutes: 45
         shell: bash
         env:
-          UNITS: ${{ needs.changes.outputs.linux }}
+          UNITS: ${{ matrix.units }}
           # the tests' own code is not optimised, what they test is
           RUSTC_WRAPPER: ${{ github.workspace }}/.github/test-rustc.sh
         run: |
@@ -266,7 +271,7 @@ jobs:
         timeout-minutes: 90
         shell: bash
         env:
-          UNITS: ${{ needs.changes.outputs.linux }}
+          UNITS: ${{ matrix.units }}
           # the loopback servers' trust stores against NSS and a real Chrome,
           # and their walls refusing another user (sudo -u nobody): required here
           COMMONTY_TRUST_TEST: "1"
@@ -297,7 +302,7 @@ jobs:
           if [ -n "$device" ]; then sh keystore/test-session.sh cargo test "${p[@]}" --lib e2e_recovery; fi
       # a fault at every step of a box's update (tests/updates/sim/sim.py)
       - name: The updater, cut off at every step
-        if: needs.changes.outputs.mode == 'test' && contains(format(' {0} ', needs.changes.outputs.linux), ' commonty ')
+        if: needs.changes.outputs.mode == 'test' && contains(format(' {0} ', matrix.units), ' commonty ')
         run: sudo python3 -I ../tests/updates/sim/sim.py --agent ../target/debug/commonty-agent
 
   # the window and what its walk runs, built once for all the walk's machines
