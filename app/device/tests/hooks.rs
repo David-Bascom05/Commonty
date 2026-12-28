@@ -85,6 +85,10 @@ impl Service for Ear {
         heard("update_ready");
         None
     }
+    fn linked(&self, _: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
+        heard("linked");
+        Some(Ok((from[0].clone(), Vec::new())))
+    }
 }
 
 const PIN: &str = "654321";
@@ -181,6 +185,8 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::update_ready(), None);
     assert_eq!(hooks::running(&device)["ear"], serde_json::json!([7]));
     assert_eq!(hooks::stop_running(&device, "ear", &[]), Ok(()));
+    assert_eq!(hooks::linked(&device, "ear", &["shell".into()]).map(|(title, _)| title), Ok("shell".into()));
+    assert!(hooks::linked(&device, "nobody", &[]).is_err());
     hooks::closing(&device);
     hooks::revoked(&device);
     device.lock(Why::Asked);

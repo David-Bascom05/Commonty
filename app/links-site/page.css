@@ -17,6 +17,11 @@ body { display: flex; flex-direction: column; min-height: 100vh; }
 .lk-open .icon { color: var(--ink-4); }
 .lk-open b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lk-open span:last-child { font-size: var(--t-sm); color: var(--ink-4); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* photos */
+.lk-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(30%, 160px), 1fr)); gap: var(--s1); }
+.lk-photo { position: relative; aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--panel); color: var(--ink-4); cursor: pointer; }
+.lk-photo img { width: 100%; height: 100%; object-fit: cover; }
+.lk-photo .long { position: absolute; right: var(--s1); bottom: var(--s1); padding: 0 var(--s1); border-radius: var(--r-sm); background: var(--navy-deep); color: var(--paper); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
 /* a word, a question, or that it has ended */
 .lk-mid { flex: 1; display: grid; place-items: center; padding: var(--s4); }
 .lk-card { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: var(--s4); padding: var(--s7); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-card); }

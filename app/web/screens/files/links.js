@@ -19,9 +19,9 @@ export const links = {
       const now = JSON.stringify(view.links);
       if (now === drawn) return;
       drawn = now;
-      if (!view.links.length) { body.replaceChildren(el("c-empty", { icon: "link", title: "No links", line: "Copy link on a file or folder lets anyone open it in a browser." })); return; }
+      if (!view.links.length) { body.replaceChildren(el("c-empty", { icon: "link", title: "No links", line: "Copy link on a file, a folder or an album lets anyone open it in a browser." })); return; }
       body.replaceChildren(el("div", { className: "card rows" }, ...view.links.map((l) => {
-        const row = el("c-row", { icon: l.from[0]?.endsWith("/") ? "folder" : "file", title: l.title, meta: about(l),
+        const row = el("c-row", { icon: { photos: "photos", music: "list" }[l.app] ?? (l.from[0]?.endsWith("/") ? "folder" : "file"), title: l.title, meta: about(l),
           ...(l.state === "ending" ? {} : { action: "End", action2: "Copy" }) });
         row.onaction = async () => { endLink(l, draw); };
         row.onaction2 = async () => { if (!await copyLink(l)) toast("The link could not be copied", { tone: "error" }); };

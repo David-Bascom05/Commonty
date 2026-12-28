@@ -60,6 +60,12 @@ pub trait Service: Sync + Send {
     /// This device is no longer a member of the account, or was just set up
     /// (anew): nothing kept of an earlier membership is to stay
     fn revoked(&self) {}
+    /// What a link to `from` shows to people without Commonty, and what it is
+    /// headed with (links.rs); `from` is as the app's own screen named it.
+    /// None: the app has no links
+    fn linked(&self, _device: &Device, _from: &[String]) -> Option<Result<(String, Vec<crate::links::Want>), String>> {
+        None
+    }
     /// The window closes or the app quits, still unlocked: what the service
     /// has not saved yet is saved now, before the last send
     fn closing(&self, _device: &Device) {}
@@ -408,6 +414,12 @@ pub fn running(device: &Device) -> serde_json::Map<String, serde_json::Value> {
 
 pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String> {
     services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("nothing of {name} is running")), |(_, s)| s.stop(device, ids))
+}
+
+/// What a link of the app `name` shows, and what it is headed with
+#[allow(clippy::type_complexity)]
+pub fn linked(device: &Device, name: &str, from: &[String]) -> Result<(String, Vec<crate::links::Want>), String> {
+    services().into_iter().find(|(n, _)| *n == name).and_then(|(_, s)| s.linked(device, from)).ok_or("this app makes no links")?
 }
 
 /// What the recently viewed copies of every service but those named hold; a

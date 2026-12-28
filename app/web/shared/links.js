@@ -49,7 +49,8 @@ const addsSaid = (l) => {
   return `Only you see what they add. It goes into ${a?.folder ?? "Added by link"}, ${size(a?.most ?? 20e9)} at most.`;
 };
 
-export const about = (l) => [files(l.files), size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · ");
+const holds = (l) => (l.app === "photos" ? (l.files === 1 ? "1 photo" : `${l.files} photos`) : files(l.files));
+export const about = (l) => [holds(l), size(l.size), l.until ? `ends ${when(l.until, false)}` : null, l.password ? "password" : null, l.adds ? "others may add" : null, came(l), l.state === "ready" ? null : stateOf(l)].filter(Boolean).join(" · ");
 
 export function endLink(l, ended) {
   return confirmPopup({ title: `End the link to ${l.title}?`, yes: "End link", safe: true,

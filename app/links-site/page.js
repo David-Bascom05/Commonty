@@ -56,6 +56,9 @@ function asks(wrong) {
 const sound = (p) => p && [p.pack, p.at, p.size].every((n) => Number.isSafeInteger(n) && n >= 0) && /^[0-9a-f]{64}$/.test(p.key);
 function shown(got) {
   list = { title: String(got.title ?? ""), items: (got.items ?? []).filter((i) => typeof i.name === "string" && sound(i.parts?.whole)) };
+  // photos are shown by their pictures, in the order they were taken
+  list.photos = got.kind === "photos";
+  for (const i of list.items) for (const small of ["tile", "screen"]) if (!sound(i.parts[small])) delete i.parts[small];
   list.coming = Number.isSafeInteger(got.coming) && got.coming > 0 ? got.coming : 0;
   const adds = got.adds;
   list.adds = adds && /^04[0-9a-f]{128}$/.test(adds.to) && Number.isSafeInteger(adds.most) ? { to: adds.to, most: adds.most } : null;
@@ -96,21 +99,58 @@ function all() {
   const row = (ic, name, said, onclick, end) => el("div", { className: "lk-row" },
     el("button", { type: "button", className: "lk-open", onclick }, icon(ic, 20), el("b", { text: name, title: name }), el("span", { text: said })), end); // a row of the list, not a button's look
   const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
-  here.sort((a, b) => order(a.name, b.name));
+  if (!list.photos) here.sort((a, b) => order(a.name, b.name));
   const parts = folder.split("/").filter(Boolean);
   const total = under.reduce((n, i) => n + i.parts.whole.size, 0);
+  const photos = list.photos ? grid(here) : null;
   draw(el("div", { className: "lk" },
     el("div", { className: "lk-top" },
-      el("div", {}, el("h1", { text: list.title }), el("div", { className: "said", text: `${files(under.length)}, ${size(total)}${list.coming ? `. ${list.coming} more ${list.coming === 1 ? "is" : "are"} still being sent` : ""}` })),
+      el("div", {}, el("h1", { text: list.title }), el("div", { className: "said", text: `${list.photos ? `${under.length} ${under.length === 1 ? "photo" : "photos"}` : files(under.length)}, ${size(total)}${list.coming ? `. ${list.coming} more ${list.coming === 1 ? "is" : "are"} still being sent` : ""}` })),
       list.adds ? el("c-button", { label: "Add files", icon: "upload", variant: "secondary", onclick: () => picker().click() }) : null,
       under.length ? el("c-button", { label: "Download all", icon: "download", onclick: () => save(`${parts.at(-1) ?? list.title}.zip`, total, (s, t) => saveAll(opened, parts.at(-1) ?? list.title, under, s, t)) }) : null),
     list.adds ? el("p", { className: "lk-adds", text: "Only whoever made this link sees what you add." }) : null,
     parts.length ? el("nav", { className: "lk-path", ariaLabel: "Folders" }, el("button", { type: "button", text: list.title, onclick: () => go("") }), // a word of the path, not a button's look
       parts.flatMap((p, n) => [el("span", { text: "/" }), el("button", { type: "button", text: p, onclick: () => go(`${parts.slice(0, n + 1).join("/")}/`) })])) : null, // as the first
-    el("div", { className: "lk-list" },
+    photos ? photos.shown : el("div", { className: "lk-list" },
       [...folders].sort(([a], [b]) => order(a, b)).map(([f, n]) => row("folder", f, size(n), () => go(`${folder}${f}/`))),
       here.map((i, n) => row(iconOf(i.name), base(i.name), size(i.parts.whole.size), () => one(here, n),
         el("c-iconbutton", { icon: "download", label: `Download ${base(i.name)}`, onclick: () => saveThis(i) }))))));
+  close = photos?.end ?? null;
+}
+
+// photos as a grid of squares: each picture is fetched as it comes near, a few at a time
+const FETCHES = 6;
+function grid(items) {
+  const left = new AbortController(), urls = [], waits = new Set();
+  let busy = 0;
+  const next = async () => {
+    const [cell] = waits;
+    if (!cell || busy >= FETCHES || left.signal.aborted) return;
+    waits.delete(cell);
+    busy++;
+    next();
+    const item = items[cell.dataset.n];
+    try {
+      const url = await blob(item.parts.tile, "image/jpeg", left.signal);
+      if (left.signal.aborted) { URL.revokeObjectURL(url); return; }
+      urls.push(url);
+      const img = el("img", { alt: "", src: url });
+      await img.decode();
+      cell.querySelector(".icon")?.replaceWith(img);
+    } catch { /* its sign stays, and it still opens */ } finally { busy--; next(); }
+  };
+  const near = new IntersectionObserver((seen) => {
+    for (const s of seen) if (s.isIntersecting) { near.unobserve(s.target); waits.add(s.target); }
+    next();
+  }, { rootMargin: "600px" });
+  const cells = items.map((i, n) => {
+    const long = i.about?.length, film = kindOf(i.name) === "video";
+    const cell = el("button", { type: "button", className: "lk-photo", ariaLabel: base(i.name), title: base(i.name), dataset: { n }, onclick: () => one(items, n) }, // a photo, not a button's look
+      icon(iconOf(i.name), 28), film ? el("span", { className: "long", text: Number.isFinite(long) && long > 0 ? `${Math.floor(long / 60000)}:${String(Math.floor(long / 1000) % 60).padStart(2, "0")}` : "Video" }) : null);
+    if (i.parts.tile) near.observe(cell);
+    return cell;
+  });
+  return { shown: el("div", { className: "lk-photos" }, cells), end: () => { left.abort(); near.disconnect(); urls.forEach((u) => URL.revokeObjectURL(u)); } };
 }
 
 // ---- one thing
@@ -160,6 +200,14 @@ function one(among, n) {
       el("c-button", { label: "Download", icon: "download", size: "small", variant: "secondary", onclick: () => saveThis(item) })),
     stage));
   addEventListener("keydown", keys);
+  // a swipe, but not over a player's own controls
+  let from = null;
+  stage.addEventListener("touchstart", (e) => { from = e.touches.length === 1 && !e.target.closest("video, audio, iframe, .lk-text") ? e.touches[0] : null; }, { passive: true });
+  stage.addEventListener("touchend", (e) => {
+    const to = e.changedTouches[0], x = from ? to.clientX - from.clientX : 0, y = from ? to.clientY - from.clientY : 0;
+    from = null;
+    if (Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y) && (window.visualViewport?.scale ?? 1) < 1.05) step(x < 0 ? 1 : -1);
+  }, { passive: true });
   close = () => { left.abort(); removeEventListener("keydown", keys); playing.delete(token); if (url) URL.revokeObjectURL(url); };
 
   const put = (e, src) => { e.src = src; e.onerror = () => none("This browser can't show it."); stage.replaceChildren(e); };
@@ -181,6 +229,10 @@ function one(among, n) {
         url = await blob(part, type, signal);
         put(e, url);
       } else none();
+    } else if (kind === "picture" && item.parts.screen) {
+      // made to be looked at, and shown where the browser has no HEIC
+      url = await blob(item.parts.screen, "image/jpeg", signal);
+      put(el("img", { alt: base(item.name) }), url);
     } else if ((kind === "picture" || (kind === "pdf" && navigator.pdfViewerEnabled)) && type && part.size <= MOST_SHOWN) {
       url = await blob(part, type, signal);
       put(kind === "pdf" ? el("iframe", { title: base(item.name) }) : el("img", { alt: base(item.name) }), url);

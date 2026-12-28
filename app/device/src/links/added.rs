@@ -102,7 +102,7 @@ impl Device {
         let was = self.link_taking(seen, id)?;
         let folder = match &was {
             Some(t) => t.folder.clone(),
-            None => format!("{FOLDER}{}/", safe_name(&seen.of(r)?.0)),
+            None => format!("{FOLDER}{}/", safe_name(&seen.of(self, r)?.0)),
         };
         let secrets = match &was {
             Some(t) => t.secrets.clone(),
