@@ -316,11 +316,27 @@ its config like any other setting.
   section. The owner picks a zip of at most 2 GB (what a box takes back);
   the app lays the world's files where the server reads them, keeps it as a
   version once the server has it, and puts it on as a roll back does, so
-  the world it replaces stays. Only games whose world it can place for sure
-  take one: Minecraft Java (the folder with `level.dat`, and Paper's
-  `_nether` and `_the_end` beside it), Valheim and Terraria (the files named
-  as the server's world; a world of another name is refused, saying which
-  setting to change). A name that climbs out refuses the whole zip.
+  the world it replaces stays. Each game's world is known by files only that
+  game writes, so a zip of something else, or of another game, is refused;
+  one that needs another setting says which. Only the world is taken: not
+  the other host's settings, passwords or mods. A name that climbs out
+  refuses the whole zip.
+  - Minecraft Java: the folder with `level.dat`, and Paper's `_nether` and
+    `_the_end` beside it. Bedrock: the one with `level.dat` and `db`, or an
+    `.mcworld`.
+  - Valheim, Terraria and tModLoader: the files named as the server's world.
+  - Factorio: the save's own zip, or one that holds it.
+  - ARK (both): the map's file with its players and tribes; the server must
+    play that map.
+  - Rust: the map's save with its players; the server must have its size and
+    seed. A save from before the last forced wipe is not read by the game.
+  - Enshrouded: the world's files, renamed as a dedicated server's.
+  - Palworld and 7 Days to Die: put where the server's newest backup has its
+    own world, so it needs a backup first. 7 Days to Die: only a world on the
+    map the server plays. In Palworld the player who hosted a world from
+    their own computer begins anew.
+  - Not yet: Project Zomboid (needs a box release), TShock, and Satisfactory,
+    whose server takes a save in the game itself.
 - Worlds show on the server page, not in Files.
 - A server's VM can be rebuilt or moved to another box at any time: its
   world comes from storage.

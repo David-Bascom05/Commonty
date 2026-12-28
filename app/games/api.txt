@@ -125,10 +125,21 @@ crate::games_mods: impl Games :: pub fn mods_put(&self, src: &dyn Source, id: &s
 crate::games_mods: impl OfSitting for Dropped
 crate::games_mods: pub fn dropped(device: &Device, paths: Vec<PathBuf>)
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Ark
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Ascended
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Bedrock
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Enshrouded
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Factorio
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Java
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Modded
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Palworld
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Rust
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: SevenDays
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Terraria
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Valheim
+crate::games_worlds: #[derive(Clone, Debug, Default)] pub struct Plays
+crate::games_worlds: #[derive(Clone, Debug, Default)] pub struct Plays :: pub own: Vec<String>
+crate::games_worlds: #[derive(Clone, Debug, Default)] pub struct Plays :: pub set: Vec<String>
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub game: String
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub name: String
@@ -148,14 +159,15 @@ crate::games_worlds: impl Games :: pub fn worlds_of(&self, src: &dyn Source, id:
 crate::games_worlds: impl Games :: pub fn worlds_pass(&'static self, src: &Arc<dyn Source>, only: Option<&str>)
 crate::games_worlds: impl Part
 crate::games_worlds: impl Uploads
-crate::games_worlds: impl Uploads :: pub fn name_setting(self) -> Option<&'static str>
+crate::games_worlds: impl Uploads :: pub fn by_own(self) -> bool
 crate::games_worlds: impl Uploads :: pub fn of(game: &str) -> Option<Uploads>
+crate::games_worlds: impl Uploads :: pub fn settings(self) -> &'static[&'static str]
 crate::games_worlds: pub const FOLDER: &str
 crate::games_worlds: pub const PASS_EVERY: u64
 crate::games_worlds: pub const PIECE: u64
 crate::games_worlds: pub const TAKE_MOST: u64
 crate::games_worlds: pub fn index_path(id: &str) -> String
-crate::games_worlds: pub fn repack<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(kind: Uploads, world: &str, picked: R, out: W) -> Result<W, String>
+crate::games_worlds: pub fn repack<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(kind: Uploads, plays: &Plays, picked: R, out: W) -> Result<W, String>
 crate::games_worlds: pub fn to_take(backups: &Value, index: &Index) -> Option<(u64, u64, u64)>
 crate::games_worlds: pub fn too_large(backups: &Value) -> Option<u64>
 crate::games_worlds: pub fn world_path(id: &str) -> String
