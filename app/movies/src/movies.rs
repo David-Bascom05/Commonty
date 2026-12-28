@@ -143,6 +143,7 @@ impl Job {
     }
 }
 /// Whether an import of the person's is adding files now
+#[cfg(not(target_os = "android"))]
 pub(crate) fn adding(sitting: &Sitting) -> bool { sitting.memory(|m: &mut Mem| m.importing.running) == Some(true) }
 const MOST_STARTS: u32 = 5;
 // this start of the app: a lock and an unlock are within one

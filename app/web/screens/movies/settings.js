@@ -76,7 +76,9 @@ moviesSettings.leave = () => leave();
 function foldersSection() {
   const does = { view: "foldersView", add: "foldersAdd", remove: "foldersRemove", now: "foldersNow" };
   const folders = watched({ look: "mv-watched", when, fail,
-    button: (text, onclick, { ariaLabel }) => el("button", { type: "button", className: "link-back", text, onclick, ariaLabel }),
+    button: (label, onclick, { ariaLabel }) => (ariaLabel
+      ? el("button", { type: "button", className: "link-back", text: label, onclick, ariaLabel }) // Stop says to a reader which folder: the kit's button has no name but its label
+      : el("c-button", { label, variant: "secondary", size: "small", onclick })),
     stopping: (name) => `Stop watching ${name}`, words: { going: "Adding", missed: "not added", now: "Look now" },
     ask: (what, more) => ask({ do: does[what], ...more }) });
   leave = folders.leave;
