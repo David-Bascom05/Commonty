@@ -9,6 +9,7 @@ use commonty_app_keystore::{self as keystore, KeyStore};
 use commonty_storage::client::Client;
 use commonty_storage::inbox;
 use commonty_storage::keys::{DeviceKey, Keys};
+use commonty_storage::merged;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -377,6 +378,9 @@ pub struct By<'a> {
     app: &'static str,
 }
 
+// a record that changes under every one of so many reads is left for later
+const UPDATES: usize = 5;
+
 impl By<'_> {
     pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         self.device.client_change(true, Some(self.app), f)
@@ -396,6 +400,51 @@ impl By<'_> {
 
     pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
         self.device.take_file_by(Some(self.app), name, false, reader)
+    }
+
+    // one of the app's own records, about to be written here
+    fn writes(&self, name: &str) -> Result<(), String> {
+        commonty_app_core::apps::declared(self.app, name)?;
+        crate::plans::changed(&self.device.dir, name);
+        Ok(())
+    }
+
+    /// `merged::update` of one of the app's records: read and changed with no
+    /// client held, then written if nothing arrived meanwhile; else read again
+    pub fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared(self.app, name)?;
+        for _ in 0..UPDATES {
+            let made = self.device.with_client(|c| merged::prepare(c, name, join, change))?;
+            if !made.writes() {
+                return Ok(made.now);
+            }
+            crate::plans::changed(&self.device.dir, name);
+            if self.with_client_mut(|c| made.write(c, name))?.is_some() {
+                return Ok(made.now);
+            }
+        }
+        Err(format!("{name} changed all the while"))
+    }
+
+    /// `merged::update_here`: with no box asked
+    pub fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        self.writes(name)?;
+        self.with_client_mut(|c| merged::update_here(c, name, join, change))
+    }
+
+    /// `merged::change_on`: what a person changed, made from `before`, which
+    /// had the stamp `seen` (`merged::stamp`) when it was read. No box is
+    /// asked. The record's stamp now, and the record
+    pub fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(String, Vec<u8>), String> {
+        self.writes(name)?;
+        let seen = seen.and_then(merged::of_stamp);
+        self.with_client_mut(|c| merged::change_on(c, name, join, seen, before, mine)).map(|(id, now)| (merged::stamp(id), now))
+    }
+
+    /// A new file, and its stamp
+    pub fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<String, String> {
+        self.writes(name)?;
+        self.with_client_mut(|c| c.put(name, bytes).map_err(|e| self.device.write_failed(e))).map(merged::stamp)
     }
 
     /// A new file, never a new version of one: what has the name by the time
