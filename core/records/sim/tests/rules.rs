@@ -759,3 +759,74 @@ fn a_member_who_vouches_for_its_own_making_takes_no_ones_changes() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// What the checkpoint says stands under the changes of others: a listed member
+/// who vouches for its own making gives nobody a count they never made, nor a
+/// value in their place
+#[test]
+fn a_member_who_vouches_writes_no_ones_count() {
+    let count = |n: u64| set("t", R, "plays", Kind::Counter, &A, Some(&n.to_le_bytes()));
+    let mut acc = access(&[A, B, H]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    a.write(vec![count(1)], 0).unwrap();
+    exchange(&mut a, &mut b);
+    // at home the member plays both itself and A, up to a number of its choice
+    let alone = access(&[A]);
+    let mut played = device(A, &alone);
+    for _ in 0..20 {
+        played.write(vec![count(1000)], 0).unwrap();
+    }
+    let made = played.make_checkpoint().unwrap();
+    let mut h = Liar::new(H);
+    h.say(1, &[], None, Vec::new(), &mut [&mut a, &mut b]);
+    let cp = Checkpoint { access: 0, after: None, frontier: [(H, Head { count: 1, last: h.prev, num: 1 })].into(), floor: Default::default(), root: made.root.clone() };
+    let plain = Batch { log: H, n: 1, num: 2, prev: h.prev, seen: Vec::new(), ack: Some(cp.id()), ops: Vec::new() }.encode();
+    let mut head = Writer::default();
+    head.varint(1);
+    head.raw(&H);
+    head.varint(1);
+    head.bytes(&SimSeal.seal(&H, 1, &plain));
+    head.raw(&cp.manifest());
+    acc.vouch(cp.id(), vec![H]);
+    acc.admit(C, Vec::new());
+    a.set_access(acc.clone());
+    b.set_access(acc.clone());
+    let mut new = device(C, &acc);
+    let taken = [&mut a, &mut b, &mut new].map(|d| d.start_from_head(&head.0, |name| played.page(name)));
+    exchange(&mut a, &mut b);
+    exchange(&mut a, &mut new);
+    let shows = |d: &Device| d.cells().record("t", &R).iter().filter(|(k, _)| k.kind == Kind::Counter).filter_map(|(_, v)| v.last()).map(|v| u64::from_le_bytes(v.bytes[..].try_into().unwrap())).sum::<u64>();
+    assert_eq!([&a, &b, &new].map(shows), [1; 3], "taken {taken:?}");
+}
+
+/// A checkpoint vouched for is not taken where it would hide what a writer
+/// since removed wrote: that one is not here to make it again
+#[test]
+fn a_vouched_checkpoint_hides_nothing_of_a_removed_one() {
+    let took = |wrote: bool| {
+        let mut acc = access(&[A, B, H]);
+        let mut a = device(A, &acc);
+        let mut gone = Liar::new(B);
+        if wrote {
+            gone.say(1, &[], None, vec![op("g", "of one since removed")], &mut [&mut a]);
+            assert_eq!(value(&a, "g").as_deref(), Some("of one since removed"));
+        }
+        acc.remove(B, gone.n, gone.prev);
+        let mut h = Liar::new(H);
+        h.say(1, &[], None, Vec::new(), &mut [&mut a]);
+        // what was forgotten under it, only its writer had seen
+        let cp = Checkpoint { access: 0, after: None, frontier: [(H, Head { count: 1, last: h.prev, num: 1 })].into(), floor: [(H, 1)].into(), root: Vec::new() };
+        let plain = Batch { log: H, n: 1, num: 2, prev: h.prev, seen: Vec::new(), ack: Some(cp.id()), ops: Vec::new() }.encode();
+        let mut head = Writer::default();
+        head.varint(1);
+        head.raw(&H);
+        head.varint(1);
+        head.bytes(&SimSeal.seal(&H, 1, &plain));
+        head.raw(&cp.manifest());
+        acc.vouch(cp.id(), vec![H]);
+        a.set_access(acc);
+        a.start_from_head(&head.0, |_| None)
+    };
+    assert!(took(false), "the history does not say what it should");
+    assert!(!took(true), "taken, and what the removed one wrote is hidden");
+}
