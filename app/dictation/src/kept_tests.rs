@@ -287,7 +287,9 @@ fn three() -> Three {
         let now = keys.clone();
         d.net.own().set(d.net.own().asked(), &[9; 32], keys.clone(), Arc::new(move || now.clone()));
     }
-    let (heard, slow, hurried, connections): ([Arc<std::sync::Mutex<Vec<usize>>>; 2], [Arc<AtomicU64>; 2], Arc<AtomicU64>, Arc<AtomicU64>) = Default::default();
+    let heard: [Arc<std::sync::Mutex<Vec<usize>>>; 2] = Default::default();
+    let slow: [Arc<AtomicU64>; 2] = Default::default();
+    let (hurried, connections): (Arc<AtomicU64>, Arc<AtomicU64>) = Default::default();
     for (i, d) in all[1..].iter().enumerate() {
         let mut settings = d.dictation(&json!({ "do": "state" }), no_decoder).unwrap()["device"].clone();
         settings["helper"] = json!(true);
