@@ -93,7 +93,7 @@ fn real_workbooks_are_the_same_once_filtered() {
             let hidden = (a.top + 1..=a.bottom).step_by(2).map(|r| (r, r)).collect();
             let keep = Some(Keep { texts: vec!["x".into()], blank: true, days: vec![] });
             match b.filter(&Filter { sheet, area: a, column: Some(column), keep, hidden }, NOW) {
-                Err(e) => { println!("  {name} {sheet}: {}", e.0); *refused.entry(e.0).or_default() += 1; continue }
+                Err(e) => { *refused.entry(e.0).or_default() += 1; continue }
                 Ok(c) => assert!(c.file.is_some()),
             }
             let new = b.save().unwrap_or_else(|e| panic!("{name}: {}", e.0));

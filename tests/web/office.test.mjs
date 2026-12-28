@@ -284,3 +284,11 @@ test("cells go into a formula where they can stand, brackets left open are close
   assert.equal(f4("=S!A1|"), "=S!$A$1");
   for (const no of ['="A1|"', "=LOG10|(2)", "=1|"]) assert.equal(f4(no), null, no);
 });
+
+test("how wide a column must be is told by the longest it says in each look, but for joined cells and those that go on to the next line", async () => {
+  const book = await xlsx(made.budget(), DAY), { grid } = await book.sheet(0), all = new Map(grid.longest(0, 3));
+  assert.ok(all.get(0).some(([t]) => t === "Savings") && all.get(2).some(([t]) => t.startsWith("$1,250")), JSON.stringify([...all]));
+  assert.ok(![...all.keys()].some((c) => c > 3));
+  const joined = await one('<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>a title over them all</t></is></c></row><row r="2"><c r="A2"><v>5</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells>');
+  assert.deepEqual(joined.grid.longest(0, 5), [[0, [["5", 0]]]]);
+});

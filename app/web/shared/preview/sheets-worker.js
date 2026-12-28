@@ -72,16 +72,17 @@ serve(["xlsx", "ods"], async ({ kind, old, now, edit }) => {
   postMessage({ is: "done", old: about(books.old), now: about(books.now), sheet: await look(side, books[side].first) });
 }, (data) => { const turn = last.then(() => answer(data)); last = turn.catch(() => {}); return turn; }); // one after the other: a file read anew takes its time
 
-async function answer({ side, no, block, sum, put, words, look: style, filter }) {
+async function answer({ side, no, block, sum, put, words, look: style, filter, fits }) {
   if (sum) { postMessage({ is: "sum", sum: sumOf(books.given) }); return; }
   if (words) { postMessage({ is: "words", of: words.join(), text: books.now.read.get(no).grid.words(...words) }); return; }
   if (style !== undefined) { const { bold, italic, under, colour, ground, across } = books.now.looks[style] ?? {}; postMessage({ is: "look", style, look: { bold, italic, under, colour, ground, across } }); return; }
-  // the values of a column to choose from, or the rows hidden once some are
+  // the values of a column to choose from, or the rows hidden once some are; or what columns must have room for
+  if (fits) { const of = books.now.read.get(no).grid.longest(...fits).map(([c, all]) => [c, all.map(([text, n]) => { const { bold, italic, size, indent } = books.now.looks[n] ?? {}; return [text, { bold, italic, size, indent }]; })]); postMessage({ is: "told", fits: of }); return; }
   if (filter) {
     const { grid, from1904 } = books.now.read.get(no), { area, column, wanted } = filter;
     let said;
     try { said = wanted === undefined ? { values: values(grid, area, column, from1904) } : { ask: filtered(grid, area, column, wanted, from1904) }; } catch (e) { if (!(e instanceof Bad)) throw e; said = { why: e.message }; }
-    postMessage({ is: "filter", ...said });
+    postMessage({ is: "told", ...said });
     return;
   }
   if (put?.file) await anew(put.file, no);

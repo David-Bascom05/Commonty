@@ -50,6 +50,9 @@ a file is shown is previews.md's.
   without their headings. Where several rows are chosen, those.
 - Rows are filtered by what a column reads, from **Filter** over the sheet: a list
   of its values to tick. Which columns are filtered stands by the file's size.
+- How wide columns are and how high rows, and which are hidden, from **Width and
+  height** or by pulling a side among the letters or numbers; pressed twice, a side
+  goes to what fits.
 - Undo and Redo, as far back as it was opened, over a save too.
 - Nothing is written before Save. Leaving with changes asks first.
 - A cell that can't be changed says why: the sheet is protected, it belongs to
@@ -150,6 +153,21 @@ left. `core/sheets/src/filter.rs` writes it, by the way rows and columns go.
 - `SUBTOTAL` counts only the rows a filter shows, and is worked out again.
 - It is not applied again by itself once a cell changes, as in Excel.
 
+## Widths and heights
+
+`core/sheets/src/size.rs` writes only them; every cell stays as it is.
+
+- As Excel counts them: a width in digits of its own letters (7 px each, and 5
+  beside), a height in points.
+- What fits a column the page finds, for it alone measures words: the worker gives
+  the longest of each look. Joined cells and those whose words go on to the next line
+  don't count, and an empty column stays as it is, as in Excel.
+- What fits a row is no height at all in the file: Excel, and the page, then make it
+  as high as its words.
+- One pulled among several chosen whole takes them all with it. Pulled to nothing it
+  is hidden. Hidden ones come back from those beside them.
+- Rows a filter hides stay hidden, and keep their height.
+
 ## What is saved
 
 - The file is written anew from the one opened. In a sheet only the changed
@@ -200,6 +218,8 @@ as any other.
 | a filter loses rows, or hides others than those said | rows are only marked hidden; read again, every cell and every hidden row is compared | `rows_are_hidden_as_excel_writes_it_and_come_back`, `real_workbooks_are_the_same_once_filtered` |
 | the window hides rows elsewhere, or writes XML of its own as a value | rows of the area alone, in order; values are escaped, 10,000 at most | `a_filter_that_can_t_be_is_refused_and_changes_nothing` |
 | a filter is taken for another than it is | days, cases, empty cells and kinds not known are told apart | tests/web/office.test.mjs, `a_table_is_filtered_in_its_own_file` |
+| a width or height loses cells, or shows rows a filter hides | read again, every cell is compared; rows a filter hides are left alone | `rows_a_filter_hides_stay_hidden`, `real_workbooks_are_the_same_with_other_widths` |
+| the window sends widths that can't be | in order, within the sheet, numbers alone, 100,000 rows at most; a protected sheet is refused | `a_size_that_can_t_be_is_refused_and_changes_nothing` |
 | other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
 | rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
 | what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |

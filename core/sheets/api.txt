@@ -17,6 +17,7 @@ crate: pub use book::
 crate: pub use filter::
 crate: pub use formula::Area
 crate: pub use shift::Lines
+crate: pub use size::Size
 crate: pub use styles::
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub at: Option<(usize, u32, u32)>
@@ -107,6 +108,13 @@ crate::shift: impl Book
 crate::shift: impl Book :: pub fn lines(&mut self, by: Lines, now: f64) -> Result<Changed, Refused>
 crate::shift: impl Lines
 crate::shift: impl Mover<'_>
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size :: pub columns: bool
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size :: pub hidden: Option<bool>
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size :: pub sheet: usize
+crate::size: #[derive(Clone, Debug, PartialEq)] pub struct Size :: pub sizes: Vec<(u32, u32, Option<f64>)>
+crate::size: impl Book
+crate::size: impl Book :: pub fn size(&mut self, by: &Size, now: f64) -> Result<Changed, Refused>
 crate::sort: impl Book
 crate::sort: impl Book :: pub fn sort(&mut self, sheet: usize, a: Area, column: u32, down: bool, now: f64) -> Result<Changed, Refused>
 crate::sort: impl Book :: pub fn to_sort(&self, sheet: usize, chosen: Area, column: u32) -> Result<Area, Refused>

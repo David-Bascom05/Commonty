@@ -14,6 +14,7 @@ const HEAD = 26, ROWS = 64, COLUMNS = 32; // px of the letters over the columns;
 const KEPT = 60; // of those kept
 const LONGEST = 20_000; // ms its worker may take for the next cells
 const PT = 13 / 11; // px of our letters for a point: Excel's 11 are the page's 13
+const NEAR = 4; // px from the side of a row or column, where it is pulled
 const CELL = 3; // px beside a cell's words
 
 adopt("preview-sheets", `
@@ -46,7 +47,7 @@ function letters(c) { let s = ""; for (let n = c + 1; n > 0; n = Math.floor((n -
 function find(a, x) { let lo = 0, hi = a.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a[mid] <= x) lo = mid; else hi = mid - 1; } return lo; }
 
 export function make({ of, root, body, size, tools, offer, ask, plainly }) {
-  let books = null, files = 0, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null;
+  let books = null, files = 0, by = 1, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null;
   const looks = { old: new Map(), now: new Map() }, kept = new Map(), used = new Set(), chosen = {}, places = new Map();
   const pane = (name) => el("div", { className: `pane ${name}` });
   const panes = [[pane("up side"), pane("up")], [pane("side"), pane("")]]; // [above or below][beside or not]
@@ -60,6 +61,21 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       const [fr, fc] = frozen, x = first + lefts[c] - (c < fc ? 0 : over.scrollLeft), y = HEAD + at.tops[r] - (r < fr ? 0 : over.scrollTop);
       return { x, y, w: lefts[c2 + 1] - lefts[c], h: at.tops[r2 + 1] - at.tops[r] };
     },
+    // the column whose right side the pointer is at, up among the letters, or the row whose bottom: [which, whether it is a column, its px]
+    edge(e) {
+      const h = this.head(e), b = over.getBoundingClientRect();
+      if (!h) return null;
+      const [n, column] = h, a = column ? lefts : at.tops, still = frozen[column ? 1 : 0], scrolled = column ? over.scrollLeft : over.scrollTop;
+      const p = (column ? e.clientX - b.left - first : e.clientY - b.top - HEAD) + (n < still ? 0 : scrolled);
+      if (a[n + 1] - p <= NEAR) return [n, column, a[n + 1] - a[n]];
+      let k = n - 1;
+      while (k >= 0 && a[k + 1] === a[k]) k--;
+      return k >= 0 && p - a[n] < NEAR ? [k, column, a[k + 1] - a[k]] : null;
+    },
+    // px here for one of the file's, across
+    by: () => by,
+    // how wide a cell must be for these words, in the file's px
+    needs: (text, l) => Math.ceil((wide(text, fontOf(l)) + 2 * CELL + 2 + (l.indent ?? 0) * 9) / by) + 1,
     // the row whose number is pressed, or the column whose letter: [which, whether it is a column]
     head(e) {
       const b = over.getBoundingClientRect(), { tops, shown } = at, [fr, fc] = frozen;
@@ -91,7 +107,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     },
     go(name) { const no = books[side].names.indexOf(name); if (no >= 0 && no !== at.no) { edit.left(); pick(no); } return no === at.no; },
   } }) : null;
-  const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell)] : [over]), tabs);
+  const box = el("div", { className: `pv-sheet${edit ? " may" : ""}` }, ...(edit ? [edit.looks, edit.bar, edit.said, el("div", { className: "room" }, over, edit.cell, edit.guide)] : [over]), tabs);
   const later = () => { soon ||= requestAnimationFrame(() => { soon = 0; draw(); }); };
 
   // its worker answers one after the other: each has its time from the last
@@ -131,7 +147,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     drawnAs = "";
     family = getComputedStyle(over).fontFamily;
     // widths are told in the digits of Excel's letters, 7 px each: as many of ours
-    const by = Math.max(1, wide("0", `13px ${family}`) / 7);
+    by = Math.max(1, wide("0", `13px ${family}`) / 7);
     lefts = Float64Array.from(sheet.lefts, (x) => Math.round(x * by));
     first = Math.max(34, String(sheet.shown).length * 8 + 14);
     const { tops } = sheet;

@@ -17,6 +17,9 @@ mod load;
 mod package;
 mod save;
 mod shift;
+mod size;
+#[cfg(test)]
+mod size_tests;
 mod sort;
 mod styles;
 mod tree;
@@ -29,6 +32,7 @@ pub use book::{Book, Changed, Said, Shown};
 pub use formula::Area;
 pub use filter::{Filter, Keep};
 pub use shift::Lines;
+pub use size::Size;
 pub use styles::{Across, Colour, Look, Made, Numbers};
 use std::sync::Arc;
 

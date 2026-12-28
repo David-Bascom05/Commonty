@@ -147,6 +147,7 @@ const APP = `() => {
       steps.length = done; steps.push({ at: [ask.sheet, 0, ask.column ?? 0], file: "filtered.xlsx", was: "budget.xlsx" }); done++;
       return { ...said({}, steps[done - 1].at), file: window.made["filtered.xlsx"] };
     }
+    if (ask.do === "size") return said({}, [ask.sheet, 0, 0]);
     if (ask.do === "sort") return said({}, [ask.sheet, ask.area[0], 0]);
     if (ask.do === "undo" && steps[done - 1]?.file) { const s = steps[--done]; return { ...said(change([...cells]), s.at), file: window.made[s.was] }; }
     if (ask.do === "undo") { if (!done) return said({}, null); const s = steps[--done]; return said(change(s.from), s.at); }
@@ -492,7 +493,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const asks = JSON.parse(await asked("filter"))[0];
   hold(JSON.stringify(asks.keep) === '{"texts":["Rent"],"blank":false,"days":[]}' && asks.column === 0 && JSON.stringify(asks.hidden.slice(0, 2)) === "[[2,4],[6,8]]" && asks.area.join() === "0,0,60,4", `what is wanted, and which rows are hidden ${at}: ${JSON.stringify(asks)}`);
   hold(await p.run("window.asked.filter((a) => a.do === 'filter' || a.do === 'filtering').every((a) => Object.keys(a).sort().join() === (a.do === 'filter' ? 'area,column,do,hidden,keep,now,session,sheet' : 'area,column,do,session,sheet'))"), `with nothing the app does not take ${at}`);
-const seen = await p.run("[...p.querySelectorAll('.pane.side > .h')].map((h) => h.textContent).filter((t) => Number(t)).slice(0, 4).join()");
+  const seen = await p.run("[...p.querySelectorAll('.pane.side > .h')].map((h) => h.textContent).filter((t) => Number(t)).slice(0, 4).join()");
   hold(seen === "1,2,6,10", `only its rows are shown ${at}: ${seen}`);
   await p.run(`${filters}.click()`);
   await p.until("document.querySelector('.pv-filter .all label')", "the values again");
@@ -507,7 +508,55 @@ const seen = await p.run("[...p.querySelectorAll('.pane.side > .h')].map((h) => 
   await p.until("p.view.still && !p.querySelector('.size').textContent.includes('Filtered')", "as it was");
   await p.rest();
   await press(3, "B"); await known();
+  // a width typed as Excel counts it, one as wide as what is in it, and one hidden
+  const wants = async () => JSON.parse(await asked("size")), sizes = "[...p.querySelectorAll('.pv-looks button')].find((b) => b.textContent === 'Width and height')";
+  const offered = async () => { await p.run(`${sizes}.click()`); await p.until("document.querySelector('.c-menu')", "what widths and heights offer"); await p.rest(); };
+  await offered();
+  await p.keep(`cell-size-${width}`);
+  hold(await items() === "Column width…,Fit column to its contents,Hide column,Row height…,Fit row to its contents,Hide row", `widths and heights ${at}: ${await items()}`);
+  await pick("Column width…");
+  await p.until("document.querySelector('.c-popover c-field input')", "a width to type");
+  await p.rest();
+  await p.keep(`cell-width-${width}`);
+  const was = Number(await p.run("document.querySelector('.c-popover c-field input').value"));
+  await p.run("document.querySelector('.c-popover c-field').value = '300'"); await p.run("[...document.querySelectorAll('.c-popover button')].find((b) => b.textContent === 'Apply').click()");
+  hold(was > 5 && was < 30 && (await wants()).length === 0 && (await p.run("document.querySelector('.c-popover .wrong').textContent")).includes("255"), `one too wide is not taken ${at}: ${was}`);
+  await p.run("document.querySelector('.c-popover c-field').value = '20'"); await p.run("[...document.querySelectorAll('.c-popover button')].find((b) => b.textContent === 'Apply').click()");
+  await p.until("p.view.still && window.asked.filter((a) => a.do === 'size').length === 1", "a width asked for");
+  await offered(); await pick("Fit column to its contents");
+  await p.until("p.view.still && window.asked.filter((a) => a.do === 'size').length === 2", "a width that fits asked for");
+  await offered(); await pick("Hide row");
+  await p.until("p.view.still && window.asked.filter((a) => a.do === 'size').length === 3", "a row hidden");
+  const [typed, fits, gone] = await wants();
+  hold(JSON.stringify(typed) === '{"sheet":"Budget","columns":true,"sizes":[[1,1,145]],"hidden":null}', `a width typed ${at}: ${JSON.stringify(typed)}`);
+  hold(fits.columns && fits.sizes.length === 1 && fits.sizes[0][0] === 1 && fits.sizes[0][2] > 45 && fits.sizes[0][2] < 110 && fits.hidden === null, `one that fits ${at}: ${JSON.stringify(fits)}`);
+  hold(JSON.stringify(gone) === '{"sheet":"Budget","columns":false,"sizes":[[2,2,null]],"hidden":true}', `a row hidden ${at}: ${JSON.stringify(gone)}`);
+  hold(await p.run("window.asked.filter((a) => a.do === 'size').every((a) => Object.keys(a).sort().join() === 'columns,do,hidden,now,session,sheet,sizes')"), `with nothing the app does not take ${at}`);
+  await p.rest();
+  await press(3, "B"); await known();
   if (!coarse) {
+    // the side of a column pulled, as wide as it is let go; the bottom of a row; pressed twice, as wide as what is in it
+    await p.run("Element.prototype.setPointerCapture = () => {}");
+    const side = (t, column) => p.run(`(() => { const b = [...p.querySelectorAll('.pane .h')].find((h) => h.textContent === '${t}').getBoundingClientRect(); return ${column} ? [b.right - 1, b.top + b.height / 2, b.width] : [b.left + b.width / 2, b.bottom - 1, b.height]; })()`);
+    const at_side = (kind, x, y) => p.run(`(() => { const o = { clientX: ${x}, clientY: ${y}, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', bubbles: true, cancelable: true }; p.querySelector('.over').dispatchEvent('${kind}' === 'dblclick' ? new MouseEvent('dblclick', o) : new PointerEvent('pointer${kind}', o)); })()`);
+    const [cx, cy, wide] = await side("C", true);
+    await at_side("move", cx, cy);
+    hold(await p.run("p.querySelector('.over').classList.contains('wider')"), "the pointer says that a side can be pulled");
+    await at_side("down", cx, cy); await at_side("move", cx + 40, cy);
+    await p.keep("cell-pull");
+    hold(await p.run(`!p.querySelector('.guide').hidden && Math.abs(p.querySelector('.guide').getBoundingClientRect().left - ${cx + 40}) < 2.5`), "a line shows where it goes");
+    await at_side("up", cx + 40, cy);
+    await p.until("p.view.still && window.asked.filter((a) => a.do === 'size').length === 4", "the width asked for");
+    const [rx, ry, high] = await side("5", false);
+    await at_side("down", rx, ry); await at_side("move", rx, ry + 15); await at_side("up", rx, ry + 15);
+    await p.until("p.view.still && window.asked.filter((a) => a.do === 'size').length === 5", "the height asked for");
+    await at_side("down", cx, cy); await at_side("up", cx, cy); await at_side("dblclick", cx, cy);
+    await p.until("p.view.still && window.asked.filter((a) => a.do === 'size').length === 6", "a width that fits asked for");
+    const [w, h, f] = (await wants()).slice(3), kept = w.sizes[0][2] * wide / (wide + 40);
+    hold(w.columns && w.sizes[0][0] === 2 && w.hidden === null && kept > 60 && kept <= wide, `a width pulled: ${JSON.stringify(w)} from ${wide}`);
+    hold(!h.columns && h.sizes[0][0] === 4 && Math.abs(h.sizes[0][2] - high - 15) < 1.1, `a height pulled: ${JSON.stringify(h)} ${high}`);
+    hold(f.columns && f.sizes[0][0] === 2 && f.sizes[0][2] > 50, `pressed twice it fits: ${JSON.stringify(f)}`);
+    hold(await p.run("p.querySelector('.guide').hidden") && await name() === "B3", "what is chosen stays");
     // by its number a row is chosen whole, by its letter a column
     const head = (t, side) => p.run(`(() => { const b = [...p.querySelectorAll('.pane${side} > .h')].find((h) => h.textContent === '${t}').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
     await p.click(...await head("8", ".side"));
@@ -521,7 +570,7 @@ const seen = await p.run("[...p.querySelectorAll('.pane.side > .h')].map((h) => 
     const [x, y] = await head("D", ".up");
     await p.run(`document.elementFromPoint(${x}, ${y}).dispatchEvent(new MouseEvent('contextmenu', { clientX: ${x}, clientY: ${y}, button: 2, bubbles: true, cancelable: true }))`);
     await p.until("document.querySelector('.c-menu')", "the menu under the pointer");
-    hold(await items() === "Insert column left,Insert column right,Delete column" && (await name()).startsWith("D1:"), `a right click offers the same: ${await items()}`);
+    hold(await items() === "Insert column left,Insert column right,Delete column,Column width…,Fit column to its contents,Hide column" && (await name()).startsWith("D1:"), `a right click offers the same: ${await items()}`);
     await p.key("Escape", 27);
   }
   await press(1, "A");

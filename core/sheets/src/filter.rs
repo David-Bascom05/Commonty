@@ -2,13 +2,14 @@
 //! does it. Which those are is told: what a cell reads as is known where it is
 //! shown. The file says both, what is wanted and the rows hidden: Excel opens it
 //! as it was left, and its own filter goes on from there
-use crate::book::{Book, Changed, Key};
+use crate::book::{Book, Changed, Key, Sheet};
 use crate::formula::{letters, Area, Expr};
 use crate::load::links;
 use crate::shift::{said, HELD};
 use crate::tree::{changed, Do, Node};
-use crate::xml::{escaped, Tags};
+use crate::xml::{escaped, Tag, Tags};
 use crate::{Refused, DAMAGED};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MOST: usize = 10_000; // values of one column: as many as Excel's own list has
@@ -93,27 +94,42 @@ impl Book {
             xml = marked(&xml, on)?;
             files.insert(mid.main.clone(), Some(named(&mid.package.text(&mid.main)?, f.sheet, &format!("'{}'!{}", mid.sheets[f.sheet].name.replace('\'', "''"), fixed(a)))?));
         }
-        files.insert(file, Some(rows(&xml, a, &f.hidden)?));
+        let hides = |r: u32| f.hidden.binary_search_by(|(x, y)| if *y < r { Ordering::Less } else if *x > r { Ordering::Greater } else { Ordering::Equal }).is_ok();
+        // (what says that it is not hidden stays)
+        let new = rows(&xml, (a.top + 1, a.bottom), &|r, tag| if hides(r) { vec![("hidden", Some("1".into()))] } else if tag.is_some_and(|t| t.on("hidden") == Some(true)) { vec![("hidden", None)] } else { Vec::new() })?;
+        files.insert(file, Some(new));
         let mut new = Book::open(mid.package.with(&files)?).map_err(|_| LOST)?;
         if !mid.is_same_but_hidden(&new, f) {
             return Err(LOST);
         }
-        // what counts only the rows that are seen
-        let mut dirty = BTreeSet::new();
-        for (key, x) in mid.formulas_in() {
-            let mut counts = false;
-            if let Some(t) = &mid.formulas[x.formula as usize].tree {
-                t.each(&mut |e| counts = counts || matches!(e, Expr::Call(n, _) if matches!(&**n, "SUBTOTAL" | "AGGREGATE")));
-            }
-            if counts {
-                dirty.insert(key);
-            }
-        }
+        let dirty = mid.counting();
         let at: Key = (f.sheet, a.top, f.column.unwrap_or(a.left));
         self.carry(&mut new, dirty, &Some, now)?;
         self.became(new, at);
         while self.held_cells() > HELD && self.forget() {}
         Ok(self.whole(Some(at)))
+    }
+
+    /// The formulas that count only the rows that are seen
+    pub(crate) fn counting(&self) -> BTreeSet<Key> {
+        let mut out = BTreeSet::new();
+        for (key, x) in self.formulas_in() {
+            let mut counts = false;
+            if let Some(t) = &self.formulas[x.formula as usize].tree {
+                t.each(&mut |e| counts = counts || matches!(e, Expr::Call(n, _) if matches!(&**n, "SUBTOTAL" | "AGGREGATE")));
+            }
+            if counts {
+                out.insert(key);
+            }
+        }
+        out
+    }
+    /// Read again: every cell as it was
+    pub(crate) fn has_the_cells_of(&self, new: &Book) -> bool {
+        let cells = |s: &Sheet| s.columns.iter().map(|c| c.rows.len()).sum::<usize>();
+        self.sheets.len() == new.sheets.len() && self.sheets.iter().zip(&new.sheets).all(|(old, new)| {
+            cells(old) == cells(new) && old.columns.iter().zip(&new.columns).all(|(x, y)| x.rows == y.rows && x.cells.iter().zip(&y.cells).all(|(x, y)| (&x.value, x.style, x.formula) == (&y.value, y.style, y.formula)))
+        })
     }
 
     fn table_file(&self, sheet: &str, a: Area) -> Result<(String, String), Refused> {
@@ -132,18 +148,13 @@ impl Book {
         Err(LOST)
     }
 
-    // read again: every cell as it was, and those rows hidden that were to be
+    // and those rows hidden that were to be
     fn is_same_but_hidden(&self, new: &Book, f: &Filter) -> bool {
-        let is = |r: &u32| f.hidden.iter().any(|(x, y)| x <= r && r <= y);
-        self.sheets.len() == new.sheets.len() && self.sheets.iter().zip(&new.sheets).enumerate().all(|(i, (old, new_))| {
-            let hidden = if i == f.sheet {
-                let out: BTreeSet<u32> = old.hidden.iter().copied().filter(|r| *r <= f.area.top || *r > f.area.bottom).chain(f.hidden.iter().flat_map(|(x, y)| *x..=*y)).collect();
-                out == new_.hidden && new_.hidden.iter().filter(|r| f.area.top < **r && **r <= f.area.bottom).all(is)
-            } else {
-                old.hidden == new_.hidden
-            };
-            let cells = |s: &crate::book::Sheet| s.columns.iter().map(|c| c.rows.len()).sum::<usize>();
-            hidden && cells(old) == cells(new_) && old.columns.iter().zip(&new_.columns).all(|(x, y)| x.rows == y.rows && x.cells.iter().zip(&y.cells).all(|(x, y)| (&x.value, x.style, x.formula) == (&y.value, y.style, y.formula)))
+        self.has_the_cells_of(new) && self.sheets.iter().zip(&new.sheets).enumerate().all(|(i, (old, new))| {
+            if i != f.sheet {
+                return old.hidden == new.hidden;
+            }
+            old.hidden.iter().copied().filter(|r| *r <= f.area.top || *r > f.area.bottom).chain(f.hidden.iter().flat_map(|(x, y)| *x..=*y)).collect::<BTreeSet<u32>>() == new.hidden
         })
     }
 }
@@ -250,44 +261,59 @@ fn named(xml: &str, sheet: usize, place: &str) -> Result<String, Refused> {
     Ok(format!("{}<{p}definedNames>{one}</{p}definedNames>{}", &xml[..at], &xml[at..]))
 }
 
-// the rows of the area hidden that are to be, and the others not
-fn rows(xml: &str, a: Area, hidden: &[(u32, u32)]) -> Result<String, Refused> {
+/// What a tag is to say: none takes it out
+pub(crate) type Attrs = Vec<(&'static str, Option<String>)>;
+/// Rows from the first to the last told changed: `attrs` says what of each
+/// that is there, and of one without cells, which is put in unless that is nothing
+pub(crate) fn rows(xml: &str, (first, last): (u32, u32), attrs: &dyn Fn(u32, Option<&Tag>) -> Attrs) -> Result<String, Refused> {
     let (mut out, mut done, mut t) = (String::with_capacity(xml.len() + 1024), 0, Tags::new(xml));
-    let mut left = hidden.iter().flat_map(|(x, y)| *x..=*y).peekable();
-    let (mut before, mut inside) = (None::<u32>, false);
+    let (mut before, mut inside, mut next) = (None::<u32>, false, first);
     while let Some(tag) = t.next()? {
-        // one that is hidden and has no cells is put in
-        let mut fill = |to: u32, out: &mut String| while let Some(r) = left.next_if(|r| *r < to) { out.push_str(&format!("<{}row r=\"{}\" hidden=\"1\"/>", tag.prefix, r + 1)) };
-        if tag.name == "sheetData" {
-            if tag.close || !tag.open {
-                if tag.open {
-                    return Err(DAMAGED);
+        let mut fill = |to: u32, out: &mut String| {
+            for r in next..to.min(last + 1) {
+                let new: String = attrs(r, None).into_iter().filter_map(|(k, v)| v.map(|v| format!(" {k}=\"{}\"", escaped(&v)))).collect();
+                if !new.is_empty() {
+                    out.push_str(&format!("<{}row r=\"{}\"{new}/>", tag.prefix, r + 1));
                 }
-                out.push_str(&xml[done..tag.from]);
+            }
+            next = next.max(to);
+        };
+        if tag.name == "sheetData" {
+            if tag.open && !tag.close {
+                inside = true;
+                continue;
+            }
+            out.push_str(&xml[done..tag.from]);
+            if tag.open {
+                // a sheet without a cell
+                out.push_str(&tag.with(&[], false));
+                fill(u32::MAX, &mut out);
+                out.push_str(&format!("</{}sheetData>", tag.prefix));
+                done = tag.to;
+            } else {
                 fill(u32::MAX, &mut out);
                 done = tag.from;
-                break;
             }
-            inside = true;
-        } else if inside && tag.open && tag.name == "row" {
+            out.push_str(&xml[done..]);
+            return Ok(out);
+        }
+        if inside && tag.open && tag.name == "row" {
             let r = tag.num("r").map_or(Some(before.map_or(0, |b| b + 1)), |n| n.checked_sub(1)).ok_or(DAMAGED)?;
             before = Some(r);
             out.push_str(&xml[done..tag.from]);
             fill(r, &mut out);
+            fill(r + 1, &mut String::new());
             done = tag.from;
-            if a.top < r && r <= a.bottom {
-                let hide = left.next_if_eq(&r).is_some();
-                if hide != (tag.on("hidden") == Some(true)) {
-                    // (a row that says no number of its own must, once one is put in before it)
-                    out.push_str(&tag.with(&[("r", Some((r + 1).to_string())), ("hidden", hide.then(|| "1".into()))], tag.close));
-                    done = tag.to;
-                }
+            // (a row that says no number of its own must, once one is put in before it)
+            let mut new = if first <= r && r <= last { attrs(r, Some(&tag)) } else { Vec::new() };
+            if tag.attr("r").is_none() {
+                new.push(("r", Some((r + 1).to_string())));
+            }
+            if new.iter().any(|(k, v)| tag.attr(k).as_deref() != v.as_deref()) {
+                out.push_str(&tag.with(&new, tag.close));
+                done = tag.to;
             }
         }
     }
-    if left.peek().is_some() {
-        return Err(LOST);
-    }
-    out.push_str(&xml[done..]);
-    Ok(out)
+    Err(LOST)
 }

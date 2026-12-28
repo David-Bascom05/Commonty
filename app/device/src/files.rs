@@ -109,6 +109,8 @@ pub enum Sheet {
     Filtering { session: u64, sheet: String, area: [u32; 4], column: u32 },
     /// one column, or all; `keep`: what is wanted of it, or all; `hidden`: the rows then hidden, from and to
     Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 },
+    /// columns, or rows, from and to, each with its px: none for a row as high as what is in it, or where only `hidden` is said
+    Size { session: u64, sheet: String, columns: bool, sizes: Vec<(u32, u32, Option<f64>)>, hidden: Option<bool>, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },

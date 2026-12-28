@@ -136,6 +136,24 @@ export class Grid {
     }
     return out.join("\n");
   }
+  // Of each column from `left` to `right` the longest it says in each look, that one may see how wide it must be:
+  // [column, [[text, style], ...]]. Cells made one do not count, nor those whose words go on to the next line
+  longest(left, right) {
+    const out = new Map(), key = (r, c) => r * MOST_COLUMNS + c, one = new Set(this.merged.map(([t, l]) => key(t, l)));
+    for (let k = 0; k < this.rows.n; k++) {
+      const r = this.rows.a[k];
+      for (let i = this.first.a[k]; i < this.first.a[k + 1]; i++) {
+        const c = this.column.a[i], style = this.style.a[i], kind = this.kind.a[i];
+        if (c < left || c > right || kind === EMPTY || (this.looks[style]?.wrap && kind !== NUMBER) || one.has(key(r, c))) continue;
+        const text = this.text(kind, this.value.a[i], style).text.replaceAll("\0", "").replace(/\s*\n\s*/g, " ").slice(0, LONGEST);
+        if (!out.has(c)) out.set(c, new Map());
+        const by = out.get(c), had = by.get(style) ?? [];
+        by.set(style, had);
+        if (had.length < 20 || text.length > had.at(-1).length) { if (!had.includes(text)) { had.push(text); had.sort((a, b) => b.length - a.length); had.length = Math.min(had.length, 20); } }
+      }
+    }
+    return [...out].map(([c, by]) => [c, [...by].flatMap(([style, texts]) => texts.map((t) => [t, style]))]);
+  }
   // one cell as it reads, what it holds, and whether that is a day
   said_at(r, c) {
     const i = this.#at(r, c), kind = i < 0 ? EMPTY : this.kind.a[i], said = kind === EMPTY ? null : this.text(kind, this.value.a[i], this.style.a[i]);
