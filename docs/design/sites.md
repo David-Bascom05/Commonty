@@ -142,6 +142,16 @@ say so. The others need nothing.
   VM has 5 seconds to accept a connection; one lasts 15 minutes at most, and
   carries 100 MB in and 1 GB out.
 
+- **Started** (`core/sites/box/src/vm.rs`; no box has the unit or the guest's
+  system yet) by a program of its own for each server, `commonty-site-server`.
+  The sites program, which strangers talk to, starts no VM: it asks on a local
+  socket and hands over the archive. The starter needs no root, and the VM lasts
+  as long as that connection, so nothing runs on when either program is gone.
+  The VM has the guest's system and its archive, both read-only, and no network
+  at all yet: it answers, and reaches nothing. The archive's space on the box is
+  free again once the VM has it open. A server has 60 seconds to answer; one
+  that does not is stopped, and why is said to the sites program.
+
 Tried on small apps of all five kinds: the workflow's own steps, the archive
 unpacked elsewhere, the server started from it alone. First answers came within
 half a second, and every script a page named was among the files.
