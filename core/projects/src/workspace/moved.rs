@@ -183,6 +183,11 @@ impl Names {
                     key.field = format!("{}{}", crate::rules::REACT, self.person(p));
                 }
             }
+            (Entity::View, "issue") => whose(&mut v, "assignee"),
+            (Entity::View, "project") => {
+                v.get_mut("members").and_then(|m| m.as_array_mut()).into_iter().flatten().for_each(one);
+                v.get_mut("issues").and_then(|i| i.as_array_mut()).into_iter().flatten().for_each(|i| whose(i, "assignee"));
+            }
             (Entity::Template, _) => ["author", "assignee"].iter().for_each(|k| whose(&mut v, k)),
             (Entity::Time | Entity::Rate, _) => whose(&mut v, "person"),
             (Entity::Person, _) => key.id = self.person(&key.id),

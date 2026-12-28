@@ -9,7 +9,7 @@ import { extraSections } from "./settings-extras.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { addLine, choice, drawIdle, field, item, seg } from "./parts.js";
 import { spaceList } from "../../space.js";
-import { dot, face, markOfStatus, shortDate } from "./symbols.js";
+import { dot, face, markOfStatus, projectIcon, shortDate } from "./symbols.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -162,11 +162,38 @@ function body() {
     section("Labels", ...m.labels.map((l) => item({ mark: dot(l.color), title: l.name, change: manage ? [`Change ${l.name}`, () => labelled(l)] : null, act: manage ? "trash" : null, label: `Remove ${l.name}`, sure: ["It is taken from every issue.", "Remove"],
       run: () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); } })), manage ? addLine("New label", () => labelled()) : null)), part(
     section("Templates", ...(m.issueTemplates ?? []).map((t) => item({ mark: "issue", title: t.name, meta: t.title, act: "pen", label: `Change ${t.name}`, run: () => template(m, t) })),
+      ...(m.projectTemplates ?? []).map((t) => item({ mark: projectIcon(t), title: t.name, meta: holds(t), change: [`Rename ${t.name}`, () => projectTemplate(m, { was: t }).then(draw)], act: "trash", label: `Delete ${t.name}`, sure: ["Projects made from it stay.", "Delete"],
+        run: () => { m.projectTemplates = m.projectTemplates.filter((x) => x !== t); draw(); ask({ do: "projectTemplate", team: m.id, id: t.id, deleted: true }).catch(fail).then(() => load()); } })),
       addLine("New template", () => template(m))),
     others ? section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))) : null,
     ...extraSections(m, manage, section, row, draw, load, ask1Day),
     section("Deleted", item({ mark: "clock", title: "Deleted issues", act: "down", label: "Open deleted issues", run: () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } }) }))));
   return out;
+}
+
+const holds = (t) => [[t.issues, "issue"], [t.milestones, "milestone"]].filter(([n]) => n).map(([n, word]) => `${n} ${word}${n === 1 ? "" : "s"}`).join(", ");
+
+// a project saved for new ones to start from, or with `was` one renamed. A name
+// there is already takes that one's place. Done once it is kept
+export function projectTemplate(m, { was = null, project = null } = {}) {
+  return new Promise((done) => {
+    const same = () => (m.projectTemplates ?? []).find((t) => t !== was && t.name.toLowerCase() === name.value.trim().toLowerCase());
+    const name = field("Name", { value: was?.name ?? project.name, autofocus: true, oninput: () => said() });
+    const save = el("c-button", { onclick: () => keep() });
+    const said = () => { save.label = !was && same() ? "Replace template" : was ? "Rename" : "Save template"; };
+    const keep = async () => {
+      const called = name.value.trim();
+      if (!called) { name.focus(); return; }
+      p.close();
+      const over = was ?? same();
+      try { await ask({ do: "projectTemplate", team: m.id, name: called, ...(over ? { id: over.id } : {}), ...(project ? { project: project.id } : {}) }); } catch (e) { fail(e); return; }
+      if (was) was.name = called;
+      done(called);
+    };
+    said();
+    const p = popup({ title: was ? "Rename template" : "Save as template", className: "small", body: el("div", { className: "pj-form" }, name), foot: save });
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); keep(); } });
+  });
 }
 
 // a template made, changed or deleted, shown at once

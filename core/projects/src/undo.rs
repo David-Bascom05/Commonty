@@ -66,7 +66,7 @@ fn made(key: &Key) -> Option<&'static str> {
         (Entity::Relation, "relation") | (Entity::Link, "link") => "removed",
         (Entity::Issue | Entity::Comment | Entity::Time | Entity::Cost, "created")
         | (Entity::Update, "update")
-        | (Entity::View, "view" | "issue" | "initiative")
+        | (Entity::View, "view" | "issue" | "initiative" | "project")
         | (Entity::Field, "def")
         | (Entity::Label | Entity::Status | Entity::Project | Entity::Milestone, "name") => "deleted",
         _ => return None,

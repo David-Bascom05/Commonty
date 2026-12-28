@@ -178,7 +178,7 @@ Labels, statuses    named, limits, a label's colour,      -
                     a team's own statuses
 Relations           blocks, blocked by, related,          -
                     duplicates, follows, sub-issue of
-Templates           issues, recurring issues              projects from one
+Templates           issues, recurring issues, projects    -
 Projects            page as a document, symbols, "/",     -
                     links, milestones, members, health,
                     listed by how far they are
@@ -200,8 +200,8 @@ wrong, unless encryption forces it. What comes next, in this order:
    side column is a page too, behind the first button of every list; the
    header's arrow and the phone's own back go one page back.
 
-Three need a new stored form that an older app skips, one PR each, each with
-a test of that: projects from a template; issues archived by a rule of the team's own; which groups are
+Two need a new stored form that an older app skips, one PR each, each with a
+test of that: issues archived by a rule of the team's own; which groups are
 folded.
 
 Open, not planned: chores that take turns, and a plain list for a household.
@@ -499,6 +499,13 @@ links         Git links, page links, attachments (Integrations)
   Settings, chosen in New issue, where all they hold can still be changed.
   What a template leaves open stays as it was. A recurring issue is another
   thing: it makes issues by itself.
+- A project saved as a template keeps its icon, summary, text, members,
+  milestones and issues, sub-issues under theirs, with every day counted from
+  its start. Left out are what was cancelled or waits in triage, comments,
+  updates, links, relations between issues and custom fields. New project
+  offers the team's: the days are counted from the start chosen there, or from
+  today, and every issue begins anew. It is kept beside the views, in the field
+  `project`; a version that does not know it keeps it and shows nothing.
 - An initiative is a goal with the projects that lead to it, from any team,
   one initiative a project. It belongs to the team it was made in, whose
   people see it; its progress is its projects'.

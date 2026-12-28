@@ -38,6 +38,11 @@ pub const MAX_TITLE: usize = 500;
 pub const MAX_TEXT: usize = 100_000;
 pub const MAX_NAME: usize = 100;
 pub const MAX_SUMMARY: usize = 300;
+/// The most issues of a project's template, its most bytes, and how far its
+/// days go from its start
+const MOST_PLANNED: usize = 500;
+const MOST_TEMPLATE: usize = 512 << 10;
+const MOST_DAYS: i32 = 3660;
 
 pub struct Entry {
     pub team: Team,
@@ -493,7 +498,8 @@ impl Workspace {
             "estimates": s.estimates, "scale": s.estimates.values().iter().map(|v| json!({ "value": v, "word": s.estimates.word(*v) })).collect::<Vec<_>>(),
             "cycleWeeks": s.cycle_weeks, "cycleStart": s.cycle_start, "guestIssues": s.guest_issues, "private": s.private,
             "statuses": team.statuses(), "labels": team.labels(), "projects": team.projects(), "milestones": team.milestones(),
-            "cycles": team.cycles(), "views": self.views(t), "templates": team.templates(), "issueTemplates": team.issue_templates(), "roles": team.roles(), "branch": s.branch,
+            "cycles": team.cycles(), "views": self.views(t), "templates": team.templates(), "issueTemplates": team.issue_templates(),
+            "projectTemplates": team.project_templates().iter().map(|x| json!({ "id": x.id, "name": x.name, "icon": x.icon, "issues": x.issues.len(), "milestones": x.milestones.len(), "target": x.target })).collect::<Vec<_>>(), "roles": team.roles(), "branch": s.branch,
             "people": self.people(t).iter().map(|p| json!({ "account": p.account, "name": p.name, "kind": p.kind })).collect::<Vec<_>>(),
             "rung": rung, "role": role.id, "limits": role.limits, "version": self.version(t),
             "fields": team.field_defs(), "money": self.holds_money(&team.id),
@@ -651,6 +657,7 @@ impl Workspace {
             }
             "template" => self.template(a, now),
             "issueTemplate" => self.issue_template(a, now),
+            "projectTemplate" => self.project_template(a, now),
             "initiative" => self.initiative(a, now),
             other => self.handle_more(other, a, now),
         }
@@ -1143,6 +1150,10 @@ impl Workspace {
         if name.is_empty() {
             return Err("A project needs a name".into());
         }
+        let from = match opt(a, "template") {
+            Some(id) => Some(self.teams[t].team.project_templates().into_iter().find(|x| x.id == id).ok_or("That template is not here")?),
+            None => None,
+        };
         let id = self.new_id();
         let last = self.teams[t].team.projects().into_iter().map(|p| p.order).max();
         let mut w = vec![
@@ -1161,7 +1172,143 @@ impl Workspace {
             }
         }
         self.write(t, now, w);
+        if let Some(x) = from {
+            self.filled_from(t, &id, x, a, now)?;
+        }
         Ok(json!({ "id": id }))
+    }
+
+    /// What a template holds, put in a project made now: its days counted from
+    /// the project's start, or from today
+    fn filled_from(&mut self, t: usize, id: &str, x: ProjectTemplate, a: &Value, now: i64) -> Result<(), String> {
+        if self.project_team(id).is_err() {
+            return Err("Your role does not allow this".into());
+        }
+        let first = opt(a, "start").and_then(|d| Date::parse(&d)).unwrap_or(today(now));
+        let on = |day: Option<i32>| day.map(|n| first.add_days(n.clamp(-MOST_DAYS, MOST_DAYS)));
+        let of = |field: &str| Key::new(Entity::Project, id, field);
+        let people = self.people(t);
+        let here = |who: &str| people.iter().any(|p| p.account == who);
+        let mut w = vec![];
+        for (f, v) in [("icon", &x.icon), ("summary", &x.summary), ("description", &x.description)] {
+            if !v.is_empty() && opt(a, f).is_none() {
+                w.push((of(f), json!(v)));
+            }
+        }
+        if let Some(d) = on(x.target).filter(|_| opt(a, "target").is_none()) {
+            w.push((of("target"), json!(d)));
+        }
+        w.extend(x.members.iter().filter(|m| here(m)).map(|m| (of(&format!("member:{m}")), json!(true))));
+        let mut miles = vec![];
+        for m in &x.milestones {
+            let mid = self.new_id();
+            w.push((Key::new(Entity::Milestone, &mid, "project"), json!(id)));
+            w.push((Key::new(Entity::Milestone, &mid, "name"), json!(m.name)));
+            w.extend(on(m.day).map(|d| (Key::new(Entity::Milestone, &mid, "date"), json!(d))));
+            miles.push(mid);
+        }
+        self.write(t, now, w);
+        let team = self.teams[t].team.id.clone();
+        let mut made: Vec<String> = vec![];
+        for i in x.issues.into_iter().take(MOST_PLANNED) {
+            let labels: Vec<String> = { let all = self.teams[t].team.labels(); i.labels.into_iter().filter(|l| all.iter().any(|x| &x.id == l)).collect() };
+            let mut one = json!({ "team": team, "project": id, "title": i.title, "description": i.description, "priority": i.priority, "estimate": i.estimate, "labels": labels });
+            let more = [
+                ("assignee", i.assignee.filter(|p| here(p))),
+                ("due", on(i.due).map(|d| d.to_string())),
+                ("milestone", i.milestone.and_then(|n| miles.get(n).cloned())),
+                // it stands after the one it is under
+                ("parent", i.under.and_then(|n| made.get(n).cloned())),
+            ];
+            for (f, v) in more {
+                one[f] = json!(v);
+            }
+            // one that cannot be made holds up none of the others
+            made.push(self.create(&one, now).map(|r| s(&r, "id")).unwrap_or_default());
+        }
+        Ok(())
+    }
+
+    /// Saves a project as it stands for new ones to start from, under a name
+    /// or in place of one saved before; renames one; or deletes it
+    fn project_template(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let gone = a.get("deleted").and_then(|d| d.as_bool()) == Some(true);
+        let was = match opt(a, "id") {
+            Some(id) => Some(self.teams[t].team.project_templates().into_iter().find(|x| x.id == id).ok_or("That template is not here")?),
+            None => None,
+        };
+        let id = was.as_ref().map_or_else(|| self.new_id(), |x| x.id.clone());
+        let w = if gone {
+            (Key::new(Entity::View, &id, "deleted"), json!(true))
+        } else {
+            let name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
+            if name.is_empty() {
+                return Err("A template needs a name".into());
+            }
+            let more = was.as_ref().map(|x| x.more.clone()).unwrap_or_default();
+            let x = match opt(a, "project") {
+                Some(p) => self.planned(t, &p)?,
+                None => was.ok_or("no such project")?,
+            };
+            let v = serde_json::to_value(ProjectTemplate { id: String::new(), name, more, ..x }).map_err(|e| e.to_string())?;
+            if v.to_string().len() > MOST_TEMPLATE {
+                return Err("This project is too long for a template".into());
+            }
+            (Key::new(Entity::View, &id, "project"), v)
+        };
+        self.write(t, now, vec![w]);
+        if self.teams[t].team.project_templates().iter().any(|x| x.id == id) == gone {
+            return Err("Your role does not allow this".into());
+        }
+        Ok(json!({ "id": id }))
+    }
+
+    // a project as it stands, its issues to be begun anew: not what was
+    // cancelled or waits in triage
+    fn planned(&self, t: usize, project: &str) -> Result<ProjectTemplate, String> {
+        let team = &self.teams[t].team;
+        let p = team.projects().into_iter().find(|p| p.id == project).ok_or("no such project")?;
+        let miles: Vec<Milestone> = team.milestones().into_iter().filter(|m| m.project == project).collect();
+        let mut issues: Vec<Issue> = team.issues().into_iter().filter(|i| i.project.as_deref() == Some(project) && !i.deleted && !i.title.is_empty() && !matches!(team.status_kind(&i.status), Some(StatusKind::Cancelled | StatusKind::Triage))).collect();
+        if issues.len() > MOST_PLANNED {
+            return Err(format!("A template holds {MOST_PLANNED} issues at most"));
+        }
+        issues.sort_by(|a, b| a.order.cmp(&b.order).then(a.id.cmp(&b.id)));
+        // each after the one it is under
+        let mut sorted: Vec<Issue> = vec![];
+        while !issues.is_empty() {
+            let waits = |i: &Issue| i.parent.as_ref().is_some_and(|p| issues.iter().any(|x| &x.id == p));
+            let (later, next): (Vec<Issue>, Vec<Issue>) = issues.iter().cloned().partition(waits);
+            // (round in a ring: none of them is under another)
+            let stuck = next.is_empty();
+            sorted.extend(if stuck { later.clone() } else { next });
+            issues = if stuck { vec![] } else { later };
+        }
+        let dated = || miles.iter().filter_map(|m| m.date).chain(sorted.iter().filter_map(|i| i.due)).chain(p.target);
+        let first = p.start.or_else(|| dated().min());
+        let day = |d: Option<Date>| d.zip(first).map(|(d, f)| (d.0 - f.0).clamp(-MOST_DAYS, MOST_DAYS));
+        let place = |n: usize, up: &Option<String>| up.as_ref().and_then(|u| sorted[..n].iter().position(|x| &x.id == u));
+        Ok(ProjectTemplate {
+            icon: p.icon,
+            summary: p.summary,
+            description: p.description,
+            members: p.members,
+            target: day(p.target),
+            milestones: miles.iter().map(|m| PlannedMilestone { name: m.name.clone(), day: day(m.date) }).collect(),
+            issues: sorted.iter().enumerate().map(|(n, i)| PlannedIssue {
+                title: i.title.clone(),
+                description: i.description.clone(),
+                priority: i.priority.0,
+                estimate: i.estimate,
+                labels: i.labels.clone(),
+                assignee: i.assignee.clone(),
+                due: day(i.due),
+                milestone: i.milestone.as_ref().and_then(|m| miles.iter().position(|x| &x.id == m)),
+                under: place(n, &i.parent),
+            }).collect(),
+            ..Default::default()
+        })
     }
 
     fn project_team(&self, id: &str) -> Result<usize, String> {

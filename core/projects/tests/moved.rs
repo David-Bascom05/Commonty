@@ -70,6 +70,8 @@ fn a_team_goes_to_a_space_whole_and_what_was_taken_back_stays_behind() {
     let took = id(ask(&mut a, json!({ "do": "comment", "id": tiles, "text": "Secret taken back" })));
     ask(&mut a, json!({ "do": "deleteComment", "id": took, "issue": tiles }));
     ask(&mut a, json!({ "do": "favourite", "id": tiles, "on": true }));
+    ask(&mut a, json!({ "do": "projectTemplate", "team": team, "project": project, "name": "A roof" }));
+    ask(&mut a, json!({ "do": "issueTemplate", "team": team, "name": "Fault", "issue": { "assignee": "ann" } }));
     let post = |a: &mut Workspace, text: &str| id(ask(a, json!({ "do": "postUpdate", "project": project, "health": "onTrack", "text": text })));
     let (said, unsaid) = (post(&mut a, "Secret news"), post(&mut a, "Secret unsaid"));
     ask(&mut a, json!({ "do": "editUpdate", "id": said, "health": "atRisk", "text": "Rain" }));
@@ -98,6 +100,8 @@ fn a_team_goes_to_a_space_whole_and_what_was_taken_back_stays_behind() {
     assert_eq!(said.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Red ones", "Or brown"]);
     assert_eq!(said[1].to.as_deref(), Some(said[0].id.as_str()));
     assert_eq!(said[0].at, NOW, "each with its own time");
+    assert_eq!(e.team.project_templates()[0].issues.iter().map(|i| (i.title.as_str(), i.assignee.as_deref())).collect::<Vec<_>>(), [("Tiles", Some("key-ann"))]);
+    assert_eq!(e.team.issue_templates()[0].assignee.as_deref(), Some("key-ann"));
     let news = e.team.updates(&tiles2.project.clone().unwrap());
     assert_eq!(news.iter().map(|u| (u.text.as_str(), u.by.as_str())).collect::<Vec<_>>(), [("Rain", "key-ann")]);
     assert_eq!(e.team.answers(&news[0].id).iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Until Friday"]);

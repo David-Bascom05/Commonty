@@ -2362,7 +2362,8 @@ function drawProjects() {
 
 function newProject(was = {}) {
   const team = was.team ?? place.team;
-  const d = { lead: meIn(team), start: null, target: null, ...was, members: [] };
+  const d = { lead: meIn(team), start: null, target: null, template: null, ...was, members: [] };
+  const saved = meta(team)?.projectTemplates ?? [];
   const name = el("input", { className: "pj-in-title", placeholder: "Project name", ariaLabel: "Name", autofocus: true, maxLength: 200, value: was.name ?? "", onkeydown: (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); make(); } } });
   const syms = ["Lead", "Start", "Target"].map((prop) => {
     const x = PROJECT_SYMBOLS[prop], take = (v) => { d[x.key] = v; dress(b, prop, meta(team), v, { p: x, words: "always" }); };
@@ -2370,10 +2371,17 @@ function newProject(was = {}) {
       onpick: (v) => (v === OTHER_DAY ? askDay(d[x.key], take, prop) : take(v)) }) });
     return b;
   });
+  if (saved.length) {
+    const x = { ...FORM.Template, word: (m, v) => saved.find((t) => t.id === v)?.name ?? "" };
+    const b = symbol("Template", meta(team), d.template, { p: x, words: "always", onclick: () => openList(() => b, { label: "Template", value: d.template,
+      items: [{ value: null, label: "No template", icon: "minus" }, ...saved.map((t) => ({ value: t.id, label: t.name, icon: projectIcon(t) }))],
+      onpick: (v) => { d.template = v; dress(b, "Template", meta(team), v, { p: x, words: "always" }); } }) });
+    syms.push(b);
+  }
   const p = popup({ title: "New project", className: "small", body: el("div", { className: "pj-create-body" }, name, el("div", { className: "pj-create-syms", role: "group", ariaLabel: "Properties" }, ...syms)),
     foot: el("c-button", { label: "Create project", onclick: () => make() }) });
   async function make() {
-      const made_ = { team, name: name.value.trim(), lead: d.lead, start: d.start ?? "", target: d.target ?? "" };
+      const made_ = { team, name: name.value.trim(), lead: d.lead, start: d.start ?? "", target: d.target ?? "", ...(d.template ? { template: d.template } : {}) };
       if (!made_.name) { name.focus(); return; }
       p.close();
       const m = meta(team);
@@ -2402,7 +2410,7 @@ function drawProject() {
   const p = v.project, m = v.team;
   metas.set(m.id, m);
   const more = el("c-iconbutton", { className: "pj-project-more", icon: "more", label: "More", size: "small", onclick: () => {
-    import("../../kit/menu.js").then(({ menu }) => menu(more, [{ label: "Delete project", danger: true, onpick: () => deleteProject(p, m.id) }], { label: "Project" }), fail);
+    import("../../kit/menu.js").then(({ menu }) => menu(more, [...(place.kind === "project" && !["read", "comment"].includes(m.rung) ? [{ label: "Save as template", onpick: () => settings.projectTemplate(m, { project: p }).then((name) => { toast(`${name} saved as a template`); refresh(); }) }] : []), { label: "Delete project", danger: true, onpick: () => deleteProject(p, m.id) }], { label: "Project" }), fail);
   } });
   const bar = el("div", { className: "pj-bar" }, backTo(), el("span", { className: "pj-crumb", text: m.name }), starButton("project", p.id, m.id, p.name), links.projectFollow(p.id),
     more,

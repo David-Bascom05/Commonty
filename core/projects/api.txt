@@ -515,6 +515,30 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Defa
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub project: Option<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub status: Option<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub title: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue :: pub assignee: Option<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue :: pub description: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue :: pub due: Option<i32>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue :: pub estimate: Option<u32>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue :: pub labels: Vec<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue :: pub milestone: Option<usize>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue :: pub priority: u8
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue :: pub title: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedIssue :: pub under: Option<usize>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedMilestone
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedMilestone :: pub day: Option<i32>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct PlannedMilestone :: pub name: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub description: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub icon: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub id: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub issues: Vec<PlannedIssue>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub members: Vec<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub milestones: Vec<PlannedMilestone>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub more: serde_json::Map<String, serde_json::Value>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub name: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub summary: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct ProjectTemplate :: pub target: Option<i32>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub filter: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub group: String
@@ -903,6 +927,7 @@ crate::store: impl Team :: pub fn numbers_given(&self) -> impl Iterator<Item = (
 crate::store: impl Team :: pub fn numbers_unsaid(&self, peer: u64) -> Option<u64>
 crate::store: impl Team :: pub fn open(id: &str, log: Box<dyn Log>, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>, now: i64) -> Team
 crate::store: impl Team :: pub fn parent_of(&self, id: &str) -> Option<String>
+crate::store: impl Team :: pub fn project_templates(&self) -> Vec<ProjectTemplate>
 crate::store: impl Team :: pub fn projects(&self) -> Vec<Project>
 crate::store: impl Team :: pub fn receive(&mut self, changes: impl IntoIterator<Item = Change>, now: i64)
 crate::store: impl Team :: pub fn reg(&self, key: &Key) -> Option<&Reg>
