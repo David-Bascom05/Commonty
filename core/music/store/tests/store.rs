@@ -432,6 +432,89 @@ fn a_change_of_the_settings_stands_and_look_ups_are_off_until_chosen() {
     assert!(!two.settings().looks_up() && !store(&old).lookups && two.settings().history_paused);
 }
 
+// A person's own library takes a change however old the view is; only freeing
+// for good asks for a fresh one
+#[test]
+fn an_own_library_is_never_refused_for_an_old_view_but_freeing_is() {
+    struct Old<'a>(&'a Mem);
+    impl Blobs for Old<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+        fn age(&self) -> Option<i64> { Some(10 * 86_400) }
+    }
+    let (d, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let old = Old(&mem);
+    let mut m = own(d.path(), 1);
+    let id = add(&mut m, &old, &bytes(3000, 3), None, "Late");
+    m.remove(&old, &id, 1_000).unwrap();
+    m.restore(&old, &id).unwrap();
+    m.remove(&old, &id, 1_000).unwrap();
+    let e = m.purge(&old, &Mine(&mem), 1_000 + 40 * 86_400, &none).unwrap_err();
+    assert!(e.contains("catching up"), "{e}");
+}
+
+// What the earlier code wrote opens unchanged under the exact-shape rule: songs,
+// lyrics, art, looked-up details, a conflict copy, playlists, stars, history,
+// podcasts, servers, the queue, settings, and the Trash mark that frees a song
+// a week later. The stores are files that code left (written_by_<commit>.json,
+// made by a test run at that commit), each name with its bytes in hex
+fn written_by(commit: &str) -> (Mem, Mem, String, String) {
+    let path = format!("{}/tests/fixtures/written_by_{commit}.json", env!("CARGO_MANIFEST_DIR"));
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let (lib, mine) = (Mem::default(), Mem::default());
+    for (k, h) in v["files"].as_object().unwrap() {
+        let (side, name) = k.split_once(':').unwrap();
+        let h = h.as_str().unwrap();
+        let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();
+        (if side == "lib" { &lib } else { &mine }).put(name, &b).unwrap();
+    }
+    (lib, mine, v["keep"].as_str().unwrap().into(), v["trashed"].as_str().unwrap().into())
+}
+
+#[test]
+fn what_the_earlier_code_wrote_opens_unchanged() {
+    for commit in ["ff7fcb581", "b5e6fb3dc"] {
+        let (lib, mine, keep, trashed) = written_by(commit);
+        let before: Vec<(String, Vec<u8>)> = ["music/", ].iter().flat_map(|p| lib.list(p).unwrap().into_iter().chain(mine.list(p).unwrap())).map(|(n, _)| n).map(|n| { let b = lib.get(&n).or_else(|_| mine.get(&n)).unwrap(); (n, b) }).collect();
+        // every name it made is of a shape the store takes as its own
+        for (n, _) in &before {
+            assert!(commonty_music_core::names::parse_copy(n).is_some() || n.starts_with(commonty_music_core::names::PERSONAL_PREFIX) || n == "music/settings", "{commit}: {n}");
+        }
+        let d = tempfile::tempdir().unwrap();
+        let mut m = own(d.path(), 7);
+        m.refresh(&lib, &Mine(&mine), &none, 2_000_000_000).unwrap();
+        assert_eq!(m.tracks().count(), 1, "{commit}");
+        assert_eq!(m.track(&keep).unwrap().title().as_deref(), Some("Kept"), "{commit}");
+        assert_eq!(m.trash().len(), 1, "{commit}: the song in Trash");
+        assert_eq!(m.lyrics(&keep).and_then(|l| l.plain.as_deref()), Some("la la"), "{commit}");
+        assert!(m.details("01234567-89ab-cdef-0123-456789abcdef").is_some(), "{commit}");
+        let art = m.track(&keep).unwrap().art.clone().expect("the cover");
+        assert_eq!(m.art(&lib, &art).unwrap().len(), 900, "{commit}");
+        assert_eq!(m.playlists().count(), 1, "{commit}: the playlist (its copy joined)");
+        assert!(m.marks("ann").is_some() || m.marks("me").is_some(), "{commit}: stars");
+        assert_eq!(m.history().len(), 1, "{commit}");
+        assert_eq!(m.subscriptions().feeds.len(), 1, "{commit}");
+        assert_eq!(m.servers().items.len(), 1, "{commit}");
+        assert_eq!(m.queue().map(|q| q.tracks.len()), Some(1), "{commit}");
+        // the Trash mark is honoured: first seen, then a week on, the song is freed
+        let day = 86_400;
+        let t = 2_000_000_000;
+        m.purge(&lib, &Mine(&mine), t, &none).unwrap();
+        m.purge(&lib, &Mine(&mine), t + 8 * day, &none).unwrap();
+        m.refresh(&lib, &Mine(&mine), &none, t + 8 * day).unwrap();
+        assert!(m.trash().is_empty() && m.tracks().count() == 1, "{commit}: freed");
+        // nothing else was changed or removed (what the song's removal frees apart)
+        for (n, b) in &before {
+            if n.contains(&trashed) || n.starts_with("music/o/") || n.starts_with("music/gone/") || n.starts_with("music/p/") || n.starts_with("music/t/") { continue; }
+            assert_eq!(&lib.get(n).unwrap(), b, "{commit}: {n}");
+        }
+        for (n, b) in before.iter().filter(|(n, _)| n.starts_with("music/p/") && !n.contains("conflict")) { assert!(mine.get(n).is_ok(), "{commit}: {n} kept ({} bytes)", b.len()); }
+        assert!(lib.get(&format!("music/t/{keep}")).is_ok() && lib.get(&format!("music/l/{keep}")).is_ok(), "{commit}: the kept song stays");
+    }
+}
+
 #[test]
 fn trash_keeps_thirty_days_then_frees_what_nothing_refers_to() {
     let d = tempfile::tempdir().unwrap();

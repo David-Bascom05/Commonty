@@ -91,6 +91,21 @@ fn a_rotated_page_and_a_png() {
     assert_eq!(b.pixel(40, 50), WHITE);
     let png = b.to_png().unwrap();
     assert_eq!(&png[1..4], b"PNG");
+    // the same dots come out of it: one value a dot for a page without colours, three with, four if some are clear
+    let read = |b: &[u8]| {
+        let mut r = png::Decoder::new(std::io::Cursor::new(b)).read_info().unwrap();
+        let mut dots = vec![0; r.output_buffer_size().unwrap()];
+        r.next_frame(&mut dots).unwrap();
+        (r.info().color_type, dots)
+    };
+    let three: Vec<u8> = b.data.chunks(4).flat_map(|p| p[..3].to_vec()).collect();
+    assert_eq!(read(&png), (png::ColorType::Rgb, three));
+    let mut clear = b.clone();
+    clear.data[3] = 0;
+    assert_eq!(read(&clear.to_png().unwrap()), (png::ColorType::Rgba, clear.data.clone()));
+    let mut plain = b.clone();
+    plain.data.chunks_mut(4).enumerate().for_each(|(i, p)| p[..3].fill(i as u8));
+    assert_eq!(read(&plain.to_png().unwrap()), (png::ColorType::Grayscale, plain.data.iter().step_by(4).copied().collect::<Vec<_>>()));
 }
 
 #[test]
@@ -906,4 +921,47 @@ fn a_page_of_a_size_no_bitmap_could_hold_is_refused_before_it_is_drawn() {
     let p = d.pages(&Cancel::new()).unwrap();
     let r = d.render_page(&p[0], 2.0, &Cancel::new());
     assert!(matches!(r, Err(commonty_pdf::Error::Limit(_))));
+}
+
+#[test]
+fn a_picture_made_smaller_is_the_mean_of_what_it_covers_however_the_rows_are_shared() {
+    // 800 by 800 samples on 400 by 400 dots, enough for more than one core: each dot stands for four samples
+    let (w, h) = (800usize, 800usize);
+    let at = |x: usize, y: usize| ((x * 7 + y * 13) % 256) as u8;
+    let hex: String = (0..h).flat_map(|y| (0..w).map(move |x| format!("{:02x}", at(x, y)))).collect();
+    let image = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}>\nendstream", hex.len() + 1);
+    let b = render("q 100 0 0 100 0 0 cm /X1 Do Q", &[(6, image)], 4.0);
+    assert_eq!((b.width, b.height), (400, 400));
+    for y in 0..400 {
+        for x in 0..400 {
+            let sum: u32 = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|(i, j)| u32::from(at(x * 2 + i, y * 2 + j))).sum();
+            let is = i32::from(b.pixel(x, y)[0]);
+            assert!((is - (sum as f32 / 4.0).round() as i32).abs() <= 1, "{x} {y}: {is}, not {}", sum / 4);
+        }
+    }
+}
+
+#[test]
+fn a_page_drawn_again_with_the_fonts_that_were_kept_is_the_same() {
+    let c = "BT /F1 40 Tf 5 40 Td (Hag) Tj ET";
+    let objs: Vec<(u32, String)> = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+        (2, "<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>".into()),
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".into()),
+        (4, format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len())),
+        (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>".into()),
+        (6, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".into()),
+        // the same letters by the same name, in another font
+        (7, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> >>".into()),
+    ];
+    let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+    let open = || Document::open(support::classic(&refs), Limits::default(), &Cancel::new()).unwrap();
+    let draw = |d: &Document, n: usize| d.render_page(&d.pages(&Cancel::new()).unwrap()[n], 2.0, &Cancel::new()).unwrap().data;
+    let kept = open();
+    let (first, other) = (draw(&kept, 0), draw(&kept, 1));
+    assert!(first.iter().any(|d| *d < 128), "the letters are drawn");
+    assert_ne!(first, other);
+    assert_eq!(draw(&kept, 0), first);
+    // as in a document that has drawn nothing else
+    assert_eq!(draw(&open(), 1), other);
 }

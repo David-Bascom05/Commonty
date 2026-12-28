@@ -86,7 +86,8 @@ with subtest("box1's router maps its relay's ports; box2, of another home, check
         r.succeed("nft delete table inet block")
     box1.succeed("commonty-nat owner > /tmp/members && mkdir -p /tmp/rb")
     box1.succeed(f"systemd-run --unit nat-relaybox -- commonty-nat relaybox 1 2 {cf} /tmp/members /tmp/rb")
-    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay offered https://20.0.0.10:'", timeout=180)
+    # before the router answers, the relay's own ports are offered; this is about the mapped ones
+    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay offered https://20.0.0.10:.* mapped$'", timeout=180)
     spec = box1.succeed("cat /tmp/rb/spec").strip()
     addr1 = box1.succeed("cat /tmp/rb/addr").strip()
     print("offered", spec)

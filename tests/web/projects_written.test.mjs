@@ -19,6 +19,19 @@ test("a checklist's marks are found where they are drawn, and none in code", () 
   assert.equal(ticked(text, 6), text);
 });
 
+test("@ offers whom a word begins, and nobody once they are named", async () => {
+  const at = await readFile(new URL("../../app/web/screens/projects/written.js", import.meta.url), "utf8");
+  globalThis.document = { addEventListener() {} };
+  const { whom } = await import(`data:text/javascript,${encodeURIComponent(at.replace(/^import .*$/gm, ""))}`);
+  const people = [["ann", "Ann Li"], ["bob.smith", "Bob Smith"], ["zoe", "Zoë Lind"]].map(([account, name]) => ({ account, name }));
+  const who = (text, at = text.length) => whom(people, text, at)?.hits.map((h) => h.link).join() ?? null;
+  assert.deepEqual(["@", "ask @li", "(@ZOE", "@bob sm", "@bob.s", "@nobody"].map((t) => who(t)), ["ann,bob.smith,zoe", "ann,zoe", "zoe", "bob.smith", "bob.smith", ""]);
+  assert.deepEqual(["ann@x", "@ann ", "@ann l", "no one"].map((t) => who(t)), [null, null, null, null]);
+  assert.deepEqual([who("@an is here", 3), who("@an is here")], ["ann", null]);
+  const { from, to } = whom(people, "ask @li", 7).hits[0];
+  assert.deepEqual([from, to], [4, 7]);
+});
+
 test("every long text is written in the one editor", async () => {
   const { readdir } = await import("node:fs/promises");
   const at = new URL("../../app/web/screens/projects/", import.meta.url), found = [];
