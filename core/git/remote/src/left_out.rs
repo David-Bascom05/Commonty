@@ -329,6 +329,27 @@ fn signer_named(dir: &str, device: &Key, bytes: &[u8]) -> bool {
     named.as_ref() == Some(device)
 }
 
+/// Why a name is not given again: what is there does not count yet
+pub(crate) fn waits(what: &str) -> String {
+    format!("there is {what} already, made by a device that has left the account. Nothing was changed: it is looked at behind the next sync, and is back then")
+}
+
+/// Whether a repository of this name is stored that only a device that has
+/// left the account vouches for. A stranger's record is none
+pub(crate) fn made_by_one_that_left(c: &mut dyn Storage, repo: &str) -> bool {
+    let (owner, signers, known) = (c.owner(), c.signers(), c.signers_ever());
+    let Some(known) = known else { return false };
+    let once = |k: &Key| known.accepts(k);
+    let at = At { owner, repo, signers, once: &once };
+    [false, true].into_iter().any(|public| {
+        let mut a = area(c, repo, public);
+        a.names("meta").into_iter().any(|n| {
+            let m = a.get(&format!("meta/{n}")).ok().and_then(|b| Some((id_of(&b), Meta::decode(&b)?)));
+            m.is_some_and(|(id, m)| at.left(&m.signer, &id, &|s| m.valid(&at.owner, repo, s)))
+        })
+    })
+}
+
 /// One record a device signed: where it is held
 #[derive(Default)]
 struct Found {

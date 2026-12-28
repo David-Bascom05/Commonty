@@ -156,6 +156,10 @@ pub fn set(c: &mut dyn Storage, repo: &str, environment: Environment, fresh: &Fr
     if held.len() >= MOST && !held.iter().any(|n| n.eq_ignore_ascii_case(&environment.name)) {
         return Err("a repository has at most 32 environments".into());
     }
+    // one that does not count is not written over
+    if held.iter().any(|n| n.eq_ignore_ascii_case(&environment.name)) {
+        get(c, repo, &environment.name).map_err(|_| crate::left_out::waits(&format!("an environment {}", environment.name)))?;
+    }
     let signer = c.device_key();
     let mut record = Record { account: c.owner(), rid, environment, signer: signer.public(), signature: String::new() };
     record.signature = crate::record::hex(&signer.sign(&record.message()));

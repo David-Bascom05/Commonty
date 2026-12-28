@@ -124,6 +124,12 @@ pub enum Action {
     /// the days with commits in every repository of the account, as far as this
     /// device has them
     Activity,
+    /// What a device that left had signed and only the person can say of;
+    /// `keep`: the answer. The app's own (it is asked before the repositories)
+    Left {
+        #[serde(default)]
+        keep: Option<bool>,
+    },
     /// its code by language, and who wrote it
     About {
         repo: String,
@@ -2112,6 +2118,7 @@ impl Local {
                 found["entries"] = Value::Array(mine);
                 found
             }),
+            Action::Left { .. } => Err("only the app answers this".into()),
             Action::Library => {
                 let all = crate::images::usable(c, &self.username);
                 Ok(serde_json::json!({ "images": all.iter().map(crate::images::shown).collect::<Vec<_>>() }))

@@ -450,6 +450,9 @@ impl World {
         self.leaves(device, by);
         assert_eq!(self.writes_down(by), Vec::<String>::new());
     }
+    fn phone_key(&self) -> [u8; 32] {
+        self.open("laptop").left_waiting("git").unwrap()[0].device
+    }
     // what the app does after a sync; what it asks about
     fn writes_down(&self, on: &str) -> Vec<String> {
         let mut c = self.open(on);
@@ -635,4 +638,46 @@ fn a_box_away_holds_no_line_up() {
     w.back("box2");
     w.writes_down("laptop");
     assert!(w.open("laptop").left_waiting("git").unwrap().is_empty());
+}
+
+// Before its line is there, what a device that left had made is not written
+// over by something new of the same name; afterwards it is replaced as ever
+#[test]
+fn nothing_new_takes_the_name_of_what_waits() {
+    let w = World::new();
+    w.all_of("phone");
+    w.leaves("phone", "laptop");
+    let stored = |w: &World| {
+        let c = w.open("laptop");
+        let mut all: Vec<(String, Vec<u8>)> = c.list_under("git/").into_iter().map(|l| (l.path, c.get(&l.name).unwrap())).collect();
+        all.sort();
+        all
+    };
+    let before = stored(&w);
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    let e = repo::create(&mut c, "Garden", "ann", "", false, &f).unwrap_err();
+    assert!(e.contains("a device that has left"), "{e}");
+    drop(c);
+    assert_eq!(stored(&w), before);
+    // the repository known again, and its secret and environment not yet
+    let gone = w.phone_key();
+    let mut c = w.open("laptop");
+    let metas: std::collections::BTreeSet<[u8; 32]> = before.iter().filter(|(p, _)| p.contains("/meta/")).map(|(_, b)| record::id_of(b)).collect();
+    c.keep_left(gone, &metas).unwrap();
+    let f = repo::Fresh::sync(&mut c, 0);
+    for e in [
+        secrets::set(&mut c, "garden", "TOKEN", "new", &[], &[], 2).unwrap_err(),
+        environments::set(&mut c, "garden", environments::Environment { name: "Live".into(), branches: vec![], approve: true }, &f).unwrap_err(),
+    ] {
+        assert!(e.contains("a device that has left"), "{e}");
+    }
+    drop(c);
+    assert_eq!(stored(&w), before);
+    w.writes_down("laptop");
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    secrets::set(&mut c, "garden", "TOKEN", "new", &[], &[], 2).unwrap();
+    environments::set(&mut c, "garden", environments::Environment { name: "Live".into(), branches: vec![], approve: true }, &f).unwrap();
+    assert!(environments::get(&mut c, "garden", "live").unwrap().unwrap().approve);
 }
