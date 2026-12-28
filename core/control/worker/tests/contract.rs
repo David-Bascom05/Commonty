@@ -185,3 +185,46 @@ fn an_asker_past_the_ceiling_waits_out_the_minute_and_a_box_is_hinted_once_a_min
     assert!(pace.due(119).is_empty());
     assert_eq!(pace.due(120), vec![("b".to_string(), vec!["compute-v1"])]);
 }
+
+// The operations `Engine::client` takes, each with its code; the names in
+// a `matches!` of glue.rs's `text`
+fn operations() -> Vec<(Vec<String>, String)> {
+    let mut all: Vec<(Vec<String>, String)> = vec![];
+    let engine = include_str!("../src/engine.rs").split_once("match req.operation.as_str() {").unwrap().1;
+    for line in engine.lines().take_while(|l| !l.contains("unsupported client operation")) {
+        if line.starts_with("                    \"") && line.contains("=> {") {
+            all.push((quoted(line.split("=>").next().unwrap()), String::new()));
+        } else if let (Some((_, code)), false) = (all.last_mut(), line.trim_start().starts_with("//")) {
+            code.push_str(line);
+            code.push('\n');
+        }
+    }
+    all
+}
+fn quoted(text: &str) -> Vec<String> {
+    text.split('"').skip(1).step_by(2).map(String::from).collect()
+}
+
+// An operation that asks the names log is one the Worker reads it for, and
+// with the log away it is refused in words
+#[test]
+fn every_operation_that_asks_the_names_log_is_given_it() {
+    let glue = include_str!("../src/glue.rs").split_once("let accounts = if matches!(").unwrap().1;
+    let (read, rest) = glue.split_once(") {").unwrap();
+    let (refused, _) = rest.split_once("Err(e) => return Err(e)").unwrap();
+    let (read, refused) = (quoted(read), quoted(refused));
+    let mut asking = 0;
+    for (names, code) in operations() {
+        let asks = code.match_indices("accounts").any(|(i, _)| {
+            let after = &code[i + "accounts".len()..];
+            !code[..i].ends_with(|c: char| c == '.' || c == '_' || c.is_alphanumeric())
+                && (after.starts_with("_now()") || !after.starts_with(|c: char| c == '_' || c.is_alphanumeric()))
+        });
+        for name in names.iter().filter(|_| asks) {
+            asking += 1;
+            assert!(read.contains(name), "{name} asks the names log: list it in glue.rs, where the log is read");
+            assert!(refused.contains(name) || !code.contains("names-log-unavailable"), "{name} says when the names log is away: list it in glue.rs, where that is no fault");
+        }
+    }
+    assert!(asking > 30, "{asking}");
+}
