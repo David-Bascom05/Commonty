@@ -19,7 +19,7 @@ const APP = `
       const a = args.action;
       window.__asked.push(a);
       if (a.do === "open") return Promise.resolve({ tree: window.__pages.map((p) => ({ ...p })), spaces: [], problems: [], deleted: {}, shortcuts: true, last: "home" });
-      if (a.do === "move_page") { window.__pages.find((p) => p.id === a.page).parent = a.parent ?? null; return Promise.resolve({}); }
+      if (a.do === "move_page") { window.__pages.find((p) => p.id === a.page).parent = a.parent ?? null; return new Promise((r) => { window.__answer = () => r({}); if (!window.__late) r({}); }); }
     }
     return new Promise(() => {});
   } } };`;
@@ -91,6 +91,41 @@ async function mouse() {
 
   await press("notes", " .label");
   await p.until("document.querySelector('.pages-side .leaf.on')?.dataset.path === 'notes'", "a press on a name opens the page");
+
+  // another page opened before a move is answered: the person stays there, and the list shows the move
+  await p.run("window.__late = true; 1");
+  await drag("last", "costs");
+  await press("home", " .label");
+  await p.until("document.querySelector('.pages-side .leaf.on')?.dataset.path === 'home'", "another page, before the answer");
+  await p.run("window.__late = false; window.__answer(); 1");
+  await p.until(`${names} === "home,plans,spring,notes,costs,last"`, "the page moved, one open elsewhere");
+  await p.run("new Promise((r) => setTimeout(r, 300))");
+  check("the answer leaves the person where they went", await p.run("document.querySelector('.pages-side .leaf.on')?.dataset.path") === "home");
+
+  // a press right after a drag, before the page has had a moment: the release's click goes nowhere, the press opens its page
+  const soon = await p.run(`(() => { const row = (n) => document.querySelector('.pages-side .leaf[data-path=' + n + ']'), before = row("home").classList.contains("on");
+    const e = (n, t) => { const b = row(n).getBoundingClientRect(); row(n).dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, button: 0, pointerType: "mouse", clientX: b.x + b.width / 2, clientY: b.y + b.height / 2 })); };
+    e("spring", "pointerdown"); e("home", "pointermove"); e("home", "pointermove"); e("home", "pointerup"); row("home").querySelector(".name").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    e("notes", "pointerdown"); e("notes", "pointerup"); row("notes").querySelector(".name").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); return before; })()`);
+  await p.until("document.querySelector('.pages-side .leaf.on')?.dataset.path === 'notes'", "a press right after a drag");
+  check("it stood on another page before", soon === true);
+  await press("home", " .label");
+  await p.until("document.querySelector('.pages-side .leaf.on')?.dataset.path === 'home'", "home again");
+
+  // the rows made anew between a press and its release, as when an answer comes: the press counts, once
+  const anew = async (path, part, act) => {
+    const [x, y] = await p.run(place(path, part)), mouse = (type) => p.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    await p.move(x, y); await mouse("mousePressed"); await p.run(act); await mouse("mouseReleased");
+  };
+  const redraw = "(() => { const t = document.querySelector('.pages-side c-tree'), r = t.querySelector('.leaf'); t.draw(); if (r.isConnected) throw new Error('the same rows'); })()";
+  await anew("last", " .label", redraw);
+  await p.until("document.querySelector('.pages-side .leaf.on')?.dataset.path === 'last'", "a press on a name opens the page, its row made anew meanwhile");
+  const twisted = async () => p.run("document.querySelector('.pages-side .leaf[data-path=notes]').ariaExpanded"), before = await twisted();
+  await anew("notes", " .twist", redraw);
+  check("a folder pressed as its row is made anew turns once", await twisted() !== before, before);
+  await press("notes", " .twist");
+  await press("notes", " .label");
+  await p.until("document.querySelector('.pages-side .leaf.on')?.dataset.path === 'notes'", "back at the page");
   check("said as the one shown", await p.run("document.querySelector('.leaf.on').ariaCurrent") === "page");
   check("what was open stays open", await p.run(names) === "home,plans,spring,notes,costs,last");
   // its name changed while it is shown, kept when the tree is drawn anew
