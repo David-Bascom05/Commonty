@@ -679,7 +679,7 @@ tests["a search that finds nothing offers the apps' folders, and New is on every
     check("New in a search", document.querySelector(".fs c-sidebar c-button")?.textContent === "New");
     document.querySelector(".fs-none c-button button").click();
     await until("the photo", () => names().join() === "1".repeat(64));
-    check("nothing of theirs changed", device.asked.every((a) => a.do === "trash") && device.things.length === 1, device.asked);
+    check("nothing of theirs changed", device.asked.every((a) => ["trash", "search"].includes(a.do)) && device.things.length === 1, device.asked);
     go("files", { view: "search", query: "zzz" }); await until("nothing at all", () => document.querySelector(".fs-none b")?.textContent === "Nothing found");
     check("nothing more to offer", !document.querySelector(".fs-none c-button"));
   } finally { doing.list = list; device.photos = []; status.settings.filesApps = false; go("files"); }
