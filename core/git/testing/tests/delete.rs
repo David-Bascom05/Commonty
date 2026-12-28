@@ -779,7 +779,7 @@ fn a_waiting_name_meets_the_rules_that_come() {
     let f = Fresh::with(true, 0, commonty_git::order::get(&s.owner()));
     repo::move_to(&mut s, "garden", false, &f).unwrap();
     let local = commonty_git::app::Local::new(&w.p("desktop/app-git"), "ann");
-    let mut run = |a: serde_json::Value| local.run(&mut synced(&w, "desktop"), serde_json::from_value(a).unwrap()).unwrap();
+    let run = |a: serde_json::Value| local.run(&mut synced(&w, "desktop"), serde_json::from_value(a).unwrap()).unwrap();
     assert_eq!(run(json!({ "do": "rename", "repo": "garden", "to": "orchard" }))["coming"]["name"], "orchard");
     s.slow = false;
     s.sync().unwrap();
