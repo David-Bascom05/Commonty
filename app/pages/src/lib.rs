@@ -252,8 +252,8 @@ fn left(sitting: &Sitting) {
                 c.save().map_err(say)?;
                 sync_pages(sitting, c);
             }
-            // (a file a box could not give now is looked for again after the next sync)
-            if whole { c.left_done(&gone.device, "pages").map_err(say)?; }
+            // (a file or a line a box could not give now is looked for again after the next sync)
+            if whole { c.left_done(&gone, "pages").map_err(say)?; }
             Ok(())
         });
         if let Some(Err(e)) = done { eprintln!("pages: what a device that left wrote is not written down yet: {e}"); }

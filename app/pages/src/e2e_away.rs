@@ -204,3 +204,29 @@ fn the_pin_is_forgotten() {
     assert!(!lists(&laptop, &was), "the old key is cut off at once");
     assert_eq!(shown(&laptop, &page), all());
 }
+
+// the device that wrote the line leaves in turn: the one that stays says it anew, for those to come
+#[test]
+fn the_device_that_wrote_it_down_leaves_too() {
+    let w = World::new();
+    let (laptop, page, _) = w.laptop();
+    let with_password = |name: &str| {
+        let d = w.device(name);
+        d.sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new(PASSWORD.into()), pin: pin() }).unwrap();
+        d
+    };
+    let phone = with_password("phone");
+    sync(&phone);
+    let gone = key(&laptop);
+    drop(laptop);
+    w.remove(&phone, &gone);
+    assert_eq!(shown(&phone, &page), all());
+    let tablet = with_password("tablet");
+    sync(&tablet);
+    let gone = key(&phone);
+    drop(phone);
+    w.remove(&tablet, &gone);
+    assert_eq!(shown(&tablet, &page), all());
+    drop(tablet);
+    assert_eq!(shown(&with_password("next"), &page), all());
+}
