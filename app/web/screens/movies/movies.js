@@ -1366,6 +1366,8 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
       if (stopped || g !== gen) return;
       try { if (times && sb.timestampOffset !== times.offset) sb.timestampOffset = times.offset; sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); refused(e); return; }
       await idle();
+      // (closed meanwhile: the buffer is no longer its source's, and answers nothing)
+      if (stopped) return;
       if (k < 3) trace("appended", mine, k, ranges(sb.buffered), `r${video.readyState}${video.seeking ? "s" : ""}@${video.currentTime.toFixed(1)}`);
       mark(`appended ${k}`, k);
       k++;
