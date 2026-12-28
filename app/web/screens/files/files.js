@@ -769,7 +769,8 @@ export const files = {
       const k = e.detail;
       if (k === "buckets") go("buckets");
       else if (k.startsWith("space:")) pickSpace(k.slice(6)).then(() => go("files"));
-      else if (key) pickSpace(null).then(() => go("files", { view: k }));
+      // a space has a Trash of its own
+      else if (key && k !== "trash") pickSpace(null).then(() => go("files", { view: k }));
       else go("files", { view: k });
     });
     parts().catch(fail);
