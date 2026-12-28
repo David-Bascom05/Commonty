@@ -92,6 +92,11 @@ function initials(text) {
 }
 function cover(name, art_, shape = "") {
   const box = el("span", { className: `mu-art ${shape}`, ariaHidden: "true" });
+  // of several: four of them as one picture
+  if (Array.isArray(art_)) {
+    if (art_.length > 3) { box.classList.add("four"); box.append(...art_.slice(0, 4).map((a) => cover(a.name, a.art))); return box; }
+    art_ = art_[0]?.art;
+  }
   box.style.setProperty("--h", hue(name || ""));
   const url = art(art_);
   const drawn = () => el("b", { text: initials(name || "") });
@@ -266,6 +271,7 @@ function readShelves(kept) {
     shelves = h;
     if (!kept) page?.querySelector(".mu-home")?.__anew();
     if (page?.isConnected && lib && view.kind === "home") drawHome();
+    if (page?.isConnected && lib) drawSide(whole(lib)); // what it offers while nothing is saved
   }, () => { shelves ??= { rows: [], played: [], asking: false }; if (page?.isConnected && lib && view.kind === "home") drawHome(); });
 }
 
@@ -513,6 +519,21 @@ const sideItem = (i) => ({ name: i.key, of: [i.name, i.sub, i.art], draw: () => 
   cover(i.name, i.art, i.round ? "round" : ""), el("span", {}, el("b", { text: i.name }), el("small", { text: i.sub }))),
 again: (n) => { n.classList.toggle("in", Boolean(i.inside)); n.classList.toggle("on", view.kind === i.to.kind && view.id === i.to.id); } });
 
+// nothing saved of a kind yet: what there is to press instead
+const popular = () => shelves?.rows?.[0];
+const makersOf = (items) => [...new Map(items.filter((r) => r.by).reverse().map((r) => [r.by, r])).values()].reverse();
+function toBegin() {
+  const start = (key, name, icon_, go) => ({ name: `start:${key}`, of: name, draw: () => el("button", { type: "button", className: "mu-item mu-begin", onclick: go }, el("i", {}, icon(icon_)), el("b", { text: name })) });
+  const own = { playlists: () => [start("list", "New playlist", "plus", lists.fresh), start("import", "Import a playlist", "upload", playlistImport)],
+    podcasts: () => [start("podcast", "Follow a podcast", "plus", podcastFollow)], servers: () => [start("server", "Add a server", "plus", serverAdd)] }[chip];
+  if (own) return own();
+  const row = popular(), items = (chip === "artists" ? makersOf(row?.items ?? []) : row?.items ?? []).slice(0, 12);
+  if (!items.length) return may() ? [start("songs", "Add songs", "plus", (e) => openMenu(e.currentTarget))] : [];
+  return [{ name: "head", of: row.title, draw: () => el("p", { className: "mu-empty small", text: row.title }) },
+    ...items.map((r) => sideItem(chip === "artists" ? { key: `m:${r.source}/${r.by}`, name: r.by, sub: "Artist", art: r.art, round: true, to: { kind: "maker", source: r.source, name: r.by, id: r.by } }
+      : { key: `s:${r.source}/${r.id}`, name: r.title, sub: `Album · ${r.by || "Unknown artist"}`, art: r.art, to: { kind: "record", source: r.source, id: r.id, found: r } }))];
+}
+
 // "Your library", in the sidebar and on a phone as a page
 function libraryPanel() {
   const chips = ["playlists", "albums", "artists", "podcasts", "servers"].map((c) => el("button", { type: "button", className: "mu-chip", dataset: { chip: c }, text: c[0].toUpperCase() + c.slice(1), onclick: () => { chip = c; drawSide(lib ? whole(lib) : nothing()); } }));
@@ -528,7 +549,7 @@ function libraryPanel() {
     box.querySelector(".mu-trash").hidden = !l.trash && view.kind !== "trash";
     for (const c of chips) { const on = c.dataset.chip === chip; c.classList.toggle("on", on); c.ariaPressed = String(on); }
     const list = chip === "playlists" ? inFolders(l) : savedItems(l).map(sideItem);
-    fill(items, list.length ? list : [{ name: "none", draw: () => el("p", { className: "mu-empty small", text: "Nothing saved here yet." }) }]);
+    fill(items, list.length ? list : toBegin());
     if (shown !== chip) items.scrollTop = 0;
     shown = chip;
   };
@@ -724,7 +745,7 @@ function homeParts(l, played, now) {
   // the makers of what was played, then of what is popular: there is something to go on with from the first visit
   const makers = [...new Map([...played, ...some.map((x) => x.found), ...(rows[0]?.items ?? [])].filter((r) => r.by).reverse().map((r) => [r.by, r])).values()].reverse().slice(0, 6);
   const own = l.songs.length > 0 || played.length > 0;
-  const listen = !own && !makers.length ? [] : [card("mix", { name: "Your mix", sub: own ? "From what you played" : "From what is popular", art: makers[0]?.art }, playMix, false, playMix),
+  const listen = !own && !makers.length ? [] : [card("mix", { name: "Your mix", sub: own ? "From what you played" : "From what is popular", art: makers.map((r) => ({ name: r.by, art: r.art })) }, playMix, false, playMix),
     ...makers.map((r) => card(`radio:${r.source}/${r.id}`, { name: `${r.by} radio`, sub: "Radio", art: r.art }, () => radioRecord(r), false, () => radioRecord(r), null, () => warmRecord(r))),
     ...l.artists.slice(0, 6).map((a) => card(`radio:${a.id}`, { name: `${a.name} radio`, sub: "Radio", art: artOf(l, a.tracks) }, () => radioOwn(oneOf(a.tracks)), false, () => radioOwn(oneOf(a.tracks)), a.tracks))];
   const row = (r) => shelfPart(r.title, r.items.map(recordCard), () => show({ kind: "row", source: r.source, key: r.key, title: r.title }), `row:${r.source}:${r.key}`);

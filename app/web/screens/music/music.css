@@ -41,6 +41,9 @@
 .mu-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mu-art b { align-self: end; padding: 6px; font-size: 11px; font-weight: 800; }
 .mu-art.round { border-radius: 50%; }
+.mu-art.four { grid-template: 1fr 1fr / 1fr 1fr; }
+.mu-art.four > .mu-art { grid-area: auto; width: 100%; height: 100%; min-width: 0; min-height: 0; aspect-ratio: auto; margin: 0; border-radius: 0; box-shadow: none; }
+.mu-art.four > .mu-art b { padding: 6px; font-size: 13px; }
 .mu-art.round b { align-self: center; justify-self: center; padding: 0; }
 
 .mu-main { flex: 1; min-width: 0; border-radius: 10px; overflow-y: auto; background: var(--mu-panel); padding-bottom: 24px; }
@@ -174,6 +177,7 @@
 .mu-folder .mu-item { flex: 1; min-width: 0; padding: 8px; }
 .mu-folder .icon { color: var(--mu-muted); }
 .mu-item.in { margin-left: 20px; }
+.mu-begin i { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 4px; background: var(--mu-lift); }
 .mu-table .mu-more { margin: -8px -8px -8px 8px; vertical-align: middle; }
 @media (hover: hover) { .mu-table .mu-more { opacity: 0; } .mu-table tr:hover .mu-more, .mu-table tr:focus-within .mu-more { opacity: 1; } }
 .mu-panel-over { position: absolute; z-index: 3; right: 8px; bottom: 84px; width: 340px; max-height: 60%; overflow-y: auto; padding: 16px; border-radius: 10px; background: var(--mu-pop); box-shadow: 0 8px 32px rgba(0, 0, 0, .5); display: grid; gap: 4px; align-content: start; }

@@ -56,6 +56,7 @@ export function playlists({ library, change, menu, show, trash, trashes, radio, 
 
   return {
     byName,
+    fresh: () => create(),
     plus: (button) => menu(button, [{ label: "New playlist", onpick: () => create() }, { label: "New folder", onpick: () => createFolder() }]),
     ofPlaylist: (button, p) => menu(button, [...(p.tracks.length ? queueing({ tracks: p.tracks }, p.name) : []),
       { label: "Rename…", onpick: () => ask("Rename playlist", "Rename", p.name, (name) => change({ op: "rename", id: p.id, name }, edit(p.id, () => ({ name })))) },
