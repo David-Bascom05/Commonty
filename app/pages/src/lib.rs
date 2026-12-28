@@ -339,6 +339,8 @@ mod tests {
             typed(&mut o, &a, &block, "sent");
             sync_open(&mut o, &app_a, &mut a);
             a.sync().unwrap();
+            // the boxes have it: what core's saves kept of it goes too, as in the app
+            folder(a.dir()).give(&mut a, true);
             a.reclaim_cache();
             typed(&mut o, &a, &block, "sent, not this");
             std::mem::forget(o.take());

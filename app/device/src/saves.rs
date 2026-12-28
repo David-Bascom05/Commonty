@@ -49,7 +49,7 @@ use std::time::{Duration, Instant};
 
 pub const FOLDER: &str = "saves";
 /// What an app keeps on this device alone (`Saves::keep_here`): never sent
-const HERE: &str = "here";
+pub(crate) const HERE: &str = "here";
 const MAGIC: &[u8; 8] = b"CTYSAVE1";
 // in the listed name of a version beside the one that has the path
 const COPY: &str = " (conflict from ";
@@ -193,7 +193,8 @@ enum Kind {
     Text,
     // let go, storage not told
     Removed,
-    // in this device's storage, on its way to the boxes
+    // in this device's storage, on its way to the boxes; what is here goes
+    // once they have it
     Sent,
     // on the boxes: which version the last save became
     Done,
@@ -219,7 +220,8 @@ struct Kept {
     how: How,
     app: String,
     at: u64,
-    // the first save storage has nothing of
+    // the first save storage has nothing of. 0 in one that is `Sent`: its
+    // text is still here, for a device set up again before the boxes have it
     since: u64,
     size: u64,
     base: Option<VersionId>,
@@ -514,6 +516,87 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
     static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Folder>>>> = OnceLock::new();
     let mut all = guard(ALL.get_or_init(Default::default));
     all.entry(dir.to_path_buf()).or_insert_with(|| Arc::new(Folder::new(dir))).clone()
+}
+
+/// When a file kept here was written; none for one that is not one of ours or
+/// is damaged
+pub(crate) fn kept_at(path: &Path) -> std::io::Result<Option<u64>> {
+    Ok(kept::read(path)?.and_then(|b| Kept::decode(&b).ok()).map(|k| k.at))
+}
+
+/// The saves in `old`, a storage folder this one replaced (again.rs), go into
+/// storage, each on the version it was typed on; a file is let go once its
+/// text reads there. One that cannot be read stays. The first error, after
+/// trying all
+pub(crate) fn give_left(old: &Path, live: &Folder, c: &mut Client) -> Result<(), String> {
+    let text = |e: Error| e.to_string();
+    let rd = match std::fs::read_dir(old.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other.map_err(|e| e.to_string())?,
+    };
+    let mut done = Ok(());
+    for e in rd {
+        let mut one = || -> Result<(), String> {
+            let path = e.as_ref().map_err(|e| e.to_string())?.path();
+            let Some(b) = kept::read(&path).map_err(|e| e.to_string())? else { return Ok(()) };
+            crate::again::writes(&path).map_err(|e| e.to_string())?;
+            let k = Kept::decode(&b).map_err(text)?;
+            // one the storage before this had taken in has its text too
+            let text_here = k.kind == Kind::Text || k.kind == Kind::Sent && k.since == 0;
+            if text_here || k.kind == Kind::Removed {
+                let (name, bytes) = k.open(c.ring()).map_err(text)?;
+                let _held = live.free(&name).ok_or("one typed since goes first")?;
+                let version = text_here.then(|| c.put_on(&name, &bytes, k.base)).transpose().map_err(text)?;
+                for v in &k.gone {
+                    c.delete_version(&name, *v).map_err(text)?;
+                }
+                c.save().map_err(text)?;
+                if let Some(v) = version {
+                    let there = c.versions_of(&name).into_iter().find(|x| x.id == v).ok_or("not in storage")?;
+                    if c.read_version(&there).map_err(text)? != bytes {
+                        return Err("it reads otherwise in storage".into());
+                    }
+                }
+            }
+            crate::again::step();
+            std::fs::remove_file(&path).map_err(|e| e.to_string())
+        };
+        done = done.and(one().map_err(|e| format!("a save from before this device was set up again waits: {e}")));
+    }
+    done
+}
+
+/// The saves in `old`, a storage folder being replaced, that its storage took
+/// in and whose text is still there wait again: the storage that takes its
+/// place may not have them. A record's change is the person's own text from
+/// here on: storage without the version it was made from says it was removed
+/// (`removed_since`), and this storage may never have had that one
+pub(crate) fn wait_again(old: &Path) -> std::io::Result<()> {
+    let rd = match std::fs::read_dir(old.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for e in rd {
+        let path = e?.path();
+        // one that cannot be read is carried as it is
+        let Some(k) = kept::read(&path)?.and_then(|b| Kept::decode(&b).ok()) else { continue };
+        let taken_in = k.kind == Kind::Sent && k.since == 0;
+        if taken_in || k.kind == Kind::Text && k.how == How::Record {
+            crate::again::writes(&path)?;
+            let (since, given) = if taken_in { (k.at, None) } else { (k.since, k.given) };
+            let how = if k.how == How::Record { How::Typed } else { k.how };
+            kept::write(&path, &Kept { kind: Kind::Text, how, since, given, ..k }.encode())?;
+        }
+    }
+    Ok(())
+}
+
+impl Folder {
+    /// The versions storage made of saves whose text is still here
+    pub(crate) fn carried(&self) -> std::collections::BTreeSet<VersionId> {
+        let here = |k: &&Kept| k.kind == Kind::Text || k.kind == Kind::Sent && k.since == 0;
+        self.heads(None).iter().map(|(_, k)| &**k).filter(here).filter_map(|k| k.given).map(|g| g.1).collect()
+    }
 }
 
 // A name's file held for a change; free again when dropped, and whoever asked
@@ -1164,7 +1247,14 @@ impl Folder {
         let _busy = self.busy(&file);
         let c = copy()?;
         let (all, k) = self.texts(&c, app, name)?;
-        let here = k.filter(|k| all.first().is_some_and(|t| t.stamp.at == k.at)).map(|k| k.open(c.ring()).map(|t| t.1)).transpose().map_err(|e| e.to_string())?;
+        let first = all.first().map(|t| t.stamp);
+        // one in storage already reads here too while its file has the text
+        let has = |k: &Kept| match k.kind {
+            Kind::Text => first.is_some_and(|s| s.at == k.at),
+            Kind::Sent => k.since == 0 && k.given.is_some_and(|g| g.0 == k.at && first == Some(Stamp::stored(g.1))),
+            _ => false,
+        };
+        let here = k.filter(has).map(|k| k.open(c.ring()).map(|t| t.1)).transpose().map_err(|e| e.to_string())?;
         Ok((c, all, here))
     }
 
@@ -1196,7 +1286,7 @@ impl Folder {
             let i = all.iter().position(|o| o.at <= own.at).unwrap_or(all.len());
             all.insert(i, own);
         }
-        Ok((all, k.filter(|k| k.kind == Kind::Text)))
+        Ok((all, k))
     }
 
     /// The bytes of one text of `name` (`Text::others`)
@@ -1222,12 +1312,13 @@ impl Folder {
     /// after: cut short, it goes in again as the same version. One that fails
     /// waits; the rest go
     pub fn give(&self, c: &mut Client, all: bool) -> usize {
-        let mut given = 0;
+        let (mut given, mut carried) = (0, Vec::new());
         loop {
             let round = self.give_round(c, |k| all || k.kind != Kind::Text || due(k));
-            let n = round.0.len();
-            given += n;
-            if !self.given(round) {
+            given += round.0.len();
+            let more = self.given(round, &mut carried);
+            tell_carried(c, &mut carried);
+            if !more {
                 return given;
             }
         }
@@ -1241,7 +1332,10 @@ impl Folder {
         while self.held(&mut guard(&self.state)).apps.values().any(|of| of.here > 0 && of.files.values().any(|k| first(k))) {
             let round = self.give_round(c, first);
             seen(c);
-            if !self.given(round) {
+            let mut carried = Vec::new();
+            let more = self.given(round, &mut carried);
+            tell_carried(c, &mut carried);
+            if !more {
                 return;
             }
         }
@@ -1265,6 +1359,10 @@ impl Folder {
         for (file, seen) in heads {
             if began.elapsed() > self.round && (!out.is_empty() || seen.kind == Kind::Sent) {
                 break;
+            }
+            // nobody has heard of it yet: not read for that
+            if seen.kind == Kind::Sent && seen.given.is_some_and(|g| !c.heard_of(g.1)) {
+                continue;
             }
             let Some(busy) = self.busy_now(&file) else { continue };
             // as it is now, no save between
@@ -1292,16 +1390,18 @@ impl Folder {
         Given(out)
     }
 
-    // One in this device's storage: done with once the boxes have it
-    fn sent(&self, c: &Client, file: &str, mut k: Kept, all: bool) -> Result<(), String> {
-        if !all && !c.on_boxes(&k.open(c.ring()).map_err(|e| e.to_string())?.0) {
+    // One in this device's storage: done with once the boxes have it, and only
+    // then its text goes from here
+    fn sent(&self, c: &Client, file: &str, k: Kept, all: bool) -> Result<(), String> {
+        let name = k.open(c.ring()).map_err(|e| e.to_string())?.0;
+        if !all && !c.on_boxes(&name) {
             return Ok(());
         }
         if k.how == How::Grows {
             return self.unlink(file);
         }
-        k.kind = Kind::Done;
-        self.write(file, &k).map_err(|e| e.to_string())
+        let (gen, sealed) = self.seal(&name, 0, None, b"").map_err(|e| e.to_string())?;
+        self.write(file, &Kept { kind: Kind::Done, since: k.at, gen, sealed, ..k }).map_err(|e| e.to_string())
     }
 
     // Each `put` and `delete` is on the disk in storage when it returns
@@ -1342,16 +1442,17 @@ impl Folder {
         Ok((name, k))
     }
 
-    // They are storage's now: the name alone stays here, until the boxes have
-    // them. Whether there may be more to give
-    fn given(&self, round: Given) -> bool {
+    // They are storage's now; the text stays here too, until the boxes have it
+    // (again.rs), and `carried` gets their versions, for storage to be told.
+    // Whether there may be more to give
+    fn given(&self, round: Given, carried: &mut Vec<(String, VersionId)>) -> bool {
         let any = !round.0.is_empty();
         for (busy, name, mut k) in round.0 {
             let done = match k.kind {
-                Kind::Text => self.seal(&name, 0, None, b"").and_then(|(gen, sealed)| {
-                    (k.kind, k.gen, k.sealed) = (Kind::Sent, gen, sealed);
-                    self.write(&busy.1, &k)
-                }),
+                Kind::Text => {
+                    (k.kind, k.since) = (Kind::Sent, 0);
+                    self.write(&busy.1, &k).inspect(|()| carried.extend(k.given.map(|g| (name.clone(), g.1))))
+                }
                 _ => self.unlink(&busy.1).map_err(NotSaved::Refused),
             };
             if let Err(e) = done {
@@ -1572,6 +1673,13 @@ fn path_of(c: &Client, listed: &str) -> String {
     copy.map_or_else(|| listed.to_string(), |v| String::from_utf8_lossy(&v.path).into_owned())
 }
 
+// Storage counts them as here alone no more: their text is kept here too
+fn tell_carried(c: &mut Client, carried: &mut Vec<(String, VersionId)>) {
+    for (name, v) in carried.drain(..) {
+        c.carried(&name, v);
+    }
+}
+
 // What storage is told a text was made from. One saved after a removal is made
 // from what was let go, so that it takes its place and is no copy beside it
 fn made_from(c: &Client, name: &str, k: &Kept) -> Option<VersionId> {
@@ -1663,12 +1771,23 @@ impl Device {
     // client free for others between the rounds. Whether any still waits
     pub(crate) fn give_saves(&self) -> bool {
         let f = folder(&self.storage_dir());
+        let mut carried = Vec::new();
         while !f.held(&mut guard(&f.state)).is_empty() {
-            let Ok(round) = self.with_client_mut_bg(|c| Ok(f.give_round(c, |k| k.kind != Kind::Text || due(k)))) else { break };
+            let round = self.with_client_mut_bg(|c| {
+                tell_carried(c, &mut carried);
+                Ok(f.give_round(c, |k| k.kind != Kind::Text || due(k)))
+            });
             // the copy screens read has them by now (`with_client_mut_bg`)
-            if !f.given(round) {
+            if !round.is_ok_and(|round| f.given(round, &mut carried)) {
                 break;
             }
+        }
+        if !carried.is_empty() {
+            // not now: they are counted as here alone a while longer
+            let _ = self.with_client_mut_bg(|c| {
+                tell_carried(c, &mut carried);
+                Ok(())
+            });
         }
         f.waits(None)
     }
@@ -2739,7 +2858,7 @@ mod tests {
         assert!(!round.0.is_empty());
         // a name in a round is not taken for stored before it is marked so
         assert!(f.heads(None).iter().all(|(_, k)| k.kind == Kind::Text));
-        f.given(round);
+        f.given(round, &mut vec![]);
         f.give(&mut a, true);
         assert_eq!(a.list().iter().filter(|l| l.path.starts_with("mail/n/")).count(), 1000);
         assert!(!f.waits(None));

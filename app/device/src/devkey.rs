@@ -9,6 +9,9 @@ use zeroize::Zeroizing;
 pub const DEVICE_KEY: &str = "device-key";
 /// the key a device being set up again makes, until it signs in with it
 pub const DEVICE_KEY_AGAIN: &str = "device-key-again";
+/// The same while the first name's key is the only one to the storage in
+/// place (again.rs)
+pub const DEVICE_KEY_AGAIN_2: &str = "device-key-again-2";
 /// what an unlock says when the key store's key is gone (keystore Error::Gone)
 pub const KEY_GONE: &str = "this device's key is gone";
 
@@ -43,6 +46,15 @@ impl HeldKey {
         getrandom::getrandom(&mut k).map_err(|e| format!("no randomness: {e}"))?;
         store.put(name, &k, pin).map_err(|e| e.to_string())?;
         HeldKey::load_named(store, name, pin)
+    }
+
+    /// The key `make` left under `name`. Never another in its place: a storage
+    /// is sealed to that one
+    pub(crate) fn made(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<HeldKey, String> {
+        match store.get(name, pin) {
+            Ok(None) => Err("no new key was made for this device".into()),
+            _ => HeldKey::load_named(store, name, pin),
+        }
     }
 
     pub fn load_named(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<HeldKey, String> {
@@ -126,13 +138,14 @@ pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> R
     Ok(())
 }
 
-/// The key a device set up again made, kept as its device key from now on
+/// The key a device set up again made, under `name`, kept as its device key from now on
 /// (read back under `pin`); the one it replaces is not opened
-pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String> {
+pub fn promote(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<(), String> {
     let secret = store
-        .get(DEVICE_KEY_AGAIN, pin)
-        .map_err(|e| e.to_string())?
+        .get(name, pin)
+        .map_err(|e| if matches!(e, commonty_app_keystore::Error::Gone) { KEY_GONE.to_string() } else { e.to_string() })?
         .ok_or("no new key was made for this device")?;
+    crate::again::step();
     store.put(DEVICE_KEY, &secret, pin).map_err(|e| e.to_string())?;
     let back = store.get(DEVICE_KEY, pin).map_err(|e| e.to_string())?;
     if back.as_deref().map(|b| b.as_slice()) != Some(secret.as_slice()) {
