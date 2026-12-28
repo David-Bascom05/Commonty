@@ -57,7 +57,12 @@ const doing = {
 };
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" }, apps: ["dictation"] }),
-  dictation: ({ action }) => { device.asked.push(action); return { name: `${action.path}.transcript.vtt` }; },
+  // the recorder's bar asks every second whether one is recorded (`level`): not what Files asked
+  dictation: ({ action }) => {
+    if (action.do !== "transcribe") return { recording: null };
+    device.asked.push(action);
+    return { name: `${action.path}.transcript.vtt` };
+  },
   files: async ({ action }) => {
     if (action.do !== "list" && action.do !== "uploads") {
       device.asked.push(action);
