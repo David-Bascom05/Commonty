@@ -9,6 +9,7 @@ import { Plan, arc, circle, within } from "./plan.js";
 const NOT_ONE = "This isn't a Gerber file this can read.", TOO_MUCH = "This drawing has more in it than can be shown here.";
 const TAU = Math.PI * 2, UP = [1, 0, 0, -1, 0, 0]; // its y goes up, a plan's down
 const DEEP = 24; // blocks in blocks, brackets in brackets
+const MOST_IN = 1_000_000; // things in one block
 // what a layer is for, as the file says, and the colour it has on a board
 const FOR = [[/^Copper,.*Top/i, "#c83434"], [/^Copper,.*Bot/i, "#4d7fc4"], [/^Copper/i, "#7fc87f"], [/^Soldermask,Bot/i, "#02ffee"], [/^Soldermask/i, "#d864ff"], [/^Legend,Bot/i, "#e8b2a7"], [/^Legend/i, "#f2eda1"], [/^Paste/i, "#b4a09a"], [/^Profile/i, "#d0d2cd"]];
 const ENDS = [[/\.gtl$/i, 0], [/\.gbl$/i, 1], [/\.g(p?\d+)$/i, 2], [/\.gbs$/i, 3], [/\.gts$/i, 4], [/\.gbo$/i, 5], [/\.gto$/i, 6], [/\.g[tb]p$/i, 7], [/\.g(ko|ml|m\d+)$/i, 8]];
@@ -114,13 +115,22 @@ export function gerber(b, name = "") {
     const how = { t, colour: on ? undefined : GROUND };
     if (o.line) layer.line(o.line, o.width * Math.hypot(t[0], t[1]), how); else layer.area(o.rings, how);
   }
-  function put(o) { seen = true; if (into) { steps.take(1 + (o.line?.length ?? 0)); into.push(o); if (into.length > 1_000_000) throw new Bad(TOO_MUCH); } else { draw(o); plan.end(); } }
+  // what a block takes to draw, blocks in it and all: [steps, shapes, points].
+  // Known when it closes, so that one too large is refused before it is begun
+  const costs = (block) => block.reduce((c, o) => {
+    if (o.block) return c.map((v, i) => v + o.block.cost[i] + (i ? 0 : 1));
+    for (const r of o.line ? [o.line] : o.rings) if (r.length >= 2) { c[1]++; c[2] += r.length / 2; }
+    c[0]++;
+    return c;
+  }, [0, 0, 0]);
+  const afford = (block, times = 1) => { const [n, shapes, points] = block.cost; if (times * (n + 1) > steps.left || times * shapes > plan.shapes.left || times * points > plan.points.left) throw new Bad(TOO_MUCH); };
+  function put(o) { seen = true; if (into) { steps.take(1 + (o.line?.length ?? 0)); into.push(o); if (into.length > MOST_IN) throw new Bad(TOO_MUCH); } else { draw(o); plan.end(); } }
 
   function flash(x, y) {
     if (!tool) { plan.left++; return; }
     const t = [...shaped()];
     t[4] = x; t[5] = y;
-    if (tool.block) put({ block: tool.block, t, dark });
+    if (tool.block) { if (!into) afford(tool.block); put({ block: tool.block, t, dark }); }
     else if (tool.round !== undefined) put({ line: [x, y], width: tool.round * look.size, dark });
     else for (const [rings, on] of tool.areas) put({ rings: rings.map((r) => moved(t, r)), dark: on === dark });
   }
@@ -178,7 +188,9 @@ export function gerber(b, name = "") {
     if (o?.kind !== kind) throw new Bad(NOT_ONE);
     const all = into;
     into = o.into;
+    all.cost = costs(all);
     if (kind === "AB") { tools.set(o.no, { block: all }); return; }
+    if (into) { if (into.length + o.nx * o.ny > MOST_IN) throw new Bad(TOO_MUCH); } else afford(all, o.nx * o.ny);
     for (let i = 0; i < o.nx; i++) for (let j = 0; j < o.ny; j++) put({ block: all, t: [1, 0, 0, 1, i * o.dx, j * o.dy], dark: true });
   }
   function start(o) { if (open.length >= DEEP) throw new Bad(TOO_MUCH); open.push({ ...o, into }); into = []; }
