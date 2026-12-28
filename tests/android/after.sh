@@ -77,17 +77,30 @@ unlock_app() {
 # Photos' backup from this phone, turned on as a person does it: Android's own
 # question, the camera's photos up and its screenshots not, until they are
 # chosen; what is on the phone stays as it is
+# a picture made here, each its own: the app's window lets no one take a
+# screenshot, so screencap writes an empty file while it is in front
+picture() {
+  node -e '
+    const { deflateSync, crc32 } = require("node:zlib"), [w, h, n] = [900, 600, +process.argv[1]];
+    const crc = b => { if (crc32) return crc32(b); let c = ~0; for (const x of b) { c ^= x; for (let i = 0; i < 8; i++) c = c >>> 1 ^ (c & 1 ? 0xedb88320 : 0); } return ~c >>> 0; };
+    const part = (t, d) => { const b = Buffer.concat([Buffer.from(t), d]), o = Buffer.alloc(b.length + 8); o.writeUInt32BE(d.length); b.copy(o, 4); o.writeUInt32BE(crc(b), b.length + 4); return o; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+    const rows = Buffer.alloc(h * (w * 3 + 1));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rows.set([x * n >> 2 & 255, y * n >> 1 & 255, n * 60 & 255], y * (w * 3 + 1) + 1 + x * 3);
+    process.stdout.write(Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), part("IHDR", head), part("IDAT", deflateSync(rows)), part("IEND", Buffer.alloc(0))]));
+  ' "$1"
+}
+pictures=0
 photo_on_phone() {
-  $adb exec-out screencap -p > "$2"
+  pictures=$((pictures + 1))
+  picture $pictures > "$2"
   $adb shell mkdir -p "/sdcard/$1"
   $adb push -a "$2" "/sdcard/$1/$2" >&2
 }
 in_gallery() { local g; g=$($adb shell content query --uri content://media/external/images/media --projection relative_path:_display_name | tr -d '\r'); [ "$(grep -c "_display_name=$1" <<<"$g")" -ge 1 ]; }
 photo_on_phone DCIM/Camera walk-one.png
-$adb shell input keyevent KEYCODE_VOLUME_UP # another picture on the screen
 photo_on_phone DCIM/Camera walk-two.png
 photo_on_phone Pictures/Screenshots walk-screen.png
-printf 'more' >> walk-screen.png && $adb push -a walk-screen.png /sdcard/Pictures/Screenshots/walk-screen.png >&2
 $adb shell content call --uri content://media --method scan_volume --arg external_primary >&2
 most=60 until_ok "the phone's gallery listing them" in_gallery walk-screen.png
 sums() { $adb shell 'cd /sdcard && md5sum DCIM/Camera/* Pictures/Screenshots/*'; }
