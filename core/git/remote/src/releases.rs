@@ -189,7 +189,12 @@ pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Resu
         leaving.extend(before.iter().flat_map(|b| b.assets.iter().cloned()));
         leaving.extend(held.shown(&r.tag).iter().flat_map(|b| b.assets.iter().cloned()));
     }
-    let elsewhere = if leaving.is_empty() { BTreeSet::new() } else { named_elsewhere(c, repo)? };
+    let mut elsewhere = if leaving.is_empty() { BTreeSet::new() } else { named_elsewhere(c, repo)? };
+    // the record about to be written names these in the clear, also if no box
+    // answers when that is looked up after
+    if clear {
+        elsewhere.extend(copied.iter().map(|a| a.oid.clone()));
+    }
     copy_files(c, repo, &copied, clear)?;
     let key = c.device_key();
     signed::put(area(c, repo, clear).as_mut(), &r, key.as_ref())?;
