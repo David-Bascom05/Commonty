@@ -18,7 +18,8 @@ mod compare;
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
-use commonty_pdf_edit::{blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf::image::jpeg_of;
+use commonty_pdf_edit::{album, MOST_ALBUM, blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -345,6 +346,25 @@ impl Viewer {
             // the marks the window draws over it are not in the picture too
             let bare = (!whole).then(|| unmarked(&self.doc, page));
             Ok(self.doc.render_page(bare.as_ref().unwrap_or(page), scale, work).and_then(|b| b.to_png()).map_err(Refused::Pdf)?)
+        })
+    }
+
+    /// A page as a picture to keep, PNG or JPEG, with so many dots to the inch, and everything on it
+    pub fn as_picture(&self, n: usize, dots: f64, jpeg: bool, stop: &Cancel) -> Result<Vec<u8>, Failure> {
+        let page = self.pages.get(n).ok_or(Refused::OtherFile)?;
+        if !(36.0..=600.0).contains(&dots) {
+            return Err(Refused::TooMuch.into());
+        }
+        // a very large page in as many dots as are drawn at all
+        let (w, h) = page.size();
+        let most = (self.doc.limits().raster_pixels as f64 * 0.9 / (w * h).max(1.0)).sqrt();
+        self.within(self.doc.limits().page_ms * 4, stop, |work| {
+            let map = self.doc.render_page(page, (dots / 72.0).min(most), work).map_err(Refused::Pdf)?;
+            if !jpeg {
+                return Ok(map.to_small_png().map_err(Refused::Pdf)?);
+            }
+            let rgb: Vec<u8> = map.data.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+            jpeg_of(&rgb, map.width, map.height, 3, 90).ok_or(Failure::Fixed("The picture could not be made."))
         })
     }
 
@@ -1172,6 +1192,24 @@ fn making(m: &Value) -> Option<Made> {
 // whether there are pages among them that are not the PDF's own, each once
 fn more(pages: &Value) -> bool {
     pages.as_array().is_some_and(|a| a.iter().any(|p| ["from", "copy", "blank"].iter().any(|k| !p[*k].is_null())))
+}
+
+/// A PDF of pictures (JPEG or PNG files, each with its name), a page each
+pub fn of_pictures(files: impl IntoIterator<Item = Result<(String, Vec<u8>), String>>, cancel: &Cancel) -> Result<Vec<u8>, String> {
+    let make = std::panic::AssertUnwindSafe(|| {
+        let (mut photos, mut weight) = (vec![], 0);
+        for f in files {
+            let (name, file) = f?;
+            let photo = Photo::read(&file, cancel).map_err(|e| format!("“{name}”: {}", match e { Refused::Cannot(why) => why.to_string(), e => Failure::from(e).to_string() }))?;
+            weight += photo.weight();
+            photos.push(photo);
+            if weight > MOST_ALBUM {
+                return Err("These pictures are more than 200 MB together. Make a PDF of fewer.".into());
+            }
+        }
+        album(&photos, cancel).map(|d| d.data().to_vec()).map_err(|e| Failure::from(e).to_string())
+    });
+    std::panic::catch_unwind(make).unwrap_or_else(|_| Err(Failure::Crashed.to_string()))
 }
 
 /// The pages the window asks to save: `[{ "page": n, "turn": quarters }]`; a

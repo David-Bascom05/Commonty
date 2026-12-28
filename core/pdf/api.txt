@@ -487,6 +487,7 @@ crate::raster: impl Bitmap :: pub fn paint(&mut self, cov: &[u8], rgb: [u8; 3], 
 crate::raster: impl Bitmap :: pub fn pixel(&self, x: usize, y: usize) -> [u8; 4]
 crate::raster: impl Bitmap :: pub fn put(&mut self, o: usize, rgb: [f64; 3], k: f64)
 crate::raster: impl Bitmap :: pub fn to_png(&self) -> Result<Vec<u8>>
+crate::raster: impl Bitmap :: pub fn to_small_png(&self) -> Result<Vec<u8>>
 crate::raster: impl Blend
 crate::raster: impl Blend :: pub fn blend_rgb(self, b: [f64; 3], s: [f64; 3]) -> [f64; 3]
 crate::raster: impl Blend :: pub fn named(n: &str) -> Blend

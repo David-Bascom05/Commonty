@@ -54,6 +54,7 @@ crate: impl Sessions :: pub fn unlock(&self, id: u64, password: &str, cancel: &C
 crate: impl Viewer
 crate: impl Viewer :: pub fn address(&self, n: usize, index: usize) -> Option<String>
 crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
+crate: impl Viewer :: pub fn as_picture(&self, n: usize, dots: f64, jpeg: bool, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer :: pub fn begin(self: &Arc<Self>, room: Option<(f64, f64)>) -> Option<impl FnOnce() + Send + 'static>
 crate: impl Viewer :: pub fn blank_pages(&self, from: usize, cancel: &Cancel) -> Result<(Vec<usize>, Option<usize>), Failure>
 crate: impl Viewer :: pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure>
@@ -92,6 +93,7 @@ crate: pub const MAX_OPEN: usize
 crate: pub const MAX_QUERY: usize
 crate: pub fn asked(path: &str) -> Option<(u64, Which)>
 crate: pub fn marked(marks: &Value, photos: &[Arc<Photo>]) -> Option<Vec<(usize, Change)>>
+crate: pub fn of_pictures(files: impl IntoIterator<Item = Result<(String, Vec<u8>), String>>, cancel: &Cancel) -> Result<Vec<u8>, String>
 crate: pub fn placed(pages: &Value) -> Option<Vec<Placed>>
 crate: pub struct Viewer
 crate: pub type Boxes = Vec<(usize, Bounds)>

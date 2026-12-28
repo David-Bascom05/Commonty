@@ -224,13 +224,27 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         viewer.made_flat(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "name": "lease (form fixed).pdf", "signed": false }));
     }
+    if action["do"] == "album" {
+        commonty_shared_pdf::of_pictures([Ok(("beach.png".into(), beach()?))], &commonty_pdf::Cancel::new())?;
+        return Ok(json!({ "name": "Taxes 2026/lease.pdf" }));
+    }
+    if action["do"] == "asPicture" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let page = action["page"].as_u64().ok_or("no page")?;
+        let made = viewer.as_picture(page as usize, action["dots"].as_f64().ok_or("no size")?, action["jpeg"] == true, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": format!("lease (page {}).{}", page + 1, if made.starts_with(&[0xff, 0xd8]) { "jpg" } else { "png" }) }));
+    }
     if action["do"] == "lighter" {
         let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
         let made = viewer.made_lighter(action["low"] == true, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "name": "photo (smaller).pdf", "was": photo().len(), "now": made.len(), "signed": false }));
     }
     if action["do"] == "addable" {
-        return Ok(json!(["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"]));
+        let mut all = vec!["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"];
+        if action["pictures"] == true {
+            all.push("Holiday/beach.png");
+        }
+        return Ok(json!(all));
     }
     if action["do"] == "past" {
         return Ok(json!([{ "version": "1.2", "time": 1_764_770_700 }]));
@@ -249,7 +263,7 @@ pub fn handle(action: &Value) -> Result<Value, String> {
             return Err("“torn.pdf” cannot be added: this PDF is damaged.".into());
         }
         // the paragraph as it was before a word and a line were changed
-        let bytes = if action["version"].is_null() { file(2) } else { earlier() };
+        let bytes = if action["name"] == "Holiday/beach.png" { commonty_shared_pdf::of_pictures([Ok(("beach.png".into(), beach()?))], &commonty_pdf::Cancel::new())? } else if action["version"].is_null() { file(2) } else { earlier() };
         let id = sessions().open(bytes, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "session": id, "pages": sessions().get(id).map(|v| v.info().sizes()) }));
     }
