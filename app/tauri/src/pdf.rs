@@ -714,6 +714,15 @@ mod tests {
         assert_eq!(says(&new), ["Leaf 2", "Page 3", "Leaf 1", "Page 1"]);
         assert!(!new.windows(8).any(|w| w == b"(Page 2)"));
         assert_eq!(d.get_file(two).unwrap(), other);
+        // one of its own twice, an empty one, and a page of the other twice; which is the empty one is found
+        let more = json!([{ "page": 0, "turn": 0 }, { "page": 0, "turn": 1, "copy": true }, { "blank": [300, 200], "turn": 0 }, { "page": 1, "turn": 0, "from": from }, { "page": 1, "turn": 0, "from": from }]);
+        let part = ask(json!({ "do": "extract", "session": out["session"], "pages": more })).unwrap();
+        let part = json!(open_file(&d, format!("Taxes/{}", part["name"].as_str().unwrap())).unwrap());
+        assert_eq!(ask(json!({ "do": "blanks", "session": part })).unwrap(), json!({ "pages": [2], "next": null }));
+        assert_eq!(ask(json!({ "do": "info", "session": part })).unwrap()["pages"].as_array().unwrap().len(), 5);
+        for bad in [json!([1]), json!("x"), json!([0, 5]), json!([-3, 5])] {
+            assert!(ask(json!({ "do": "extract", "session": out["session"], "pages": [{ "blank": bad, "turn": 0 }] })).is_err());
+        }
         // one no longer open is never taken for a page of the file's own
         let now = out["session"].clone();
         ask(json!({ "do": "close", "session": from })).unwrap();

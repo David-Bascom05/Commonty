@@ -55,6 +55,7 @@ crate: impl Viewer
 crate: impl Viewer :: pub fn address(&self, n: usize, index: usize) -> Option<String>
 crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn begin(self: &Arc<Self>, room: Option<(f64, f64)>) -> Option<impl FnOnce() + Send + 'static>
+crate: impl Viewer :: pub fn blank_pages(&self, from: usize, cancel: &Cancel) -> Result<(Vec<usize>, Option<usize>), Failure>
 crate: impl Viewer :: pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn comments(&self, from: usize) -> Result<(Vec<Value>, Option<usize>), Failure>
 crate: impl Viewer :: pub fn document(&self) -> &Document

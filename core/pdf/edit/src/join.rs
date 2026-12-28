@@ -20,7 +20,8 @@ fn list(o: Option<&Object>) -> Vec<Object> {
 }
 
 /// `doc` with pages of others after its own, in this order, read back: each is
-/// a PDF and which of its pages (from 0). What the caller then arranges is this
+/// a PDF and which of its pages (from 0);
+/// with `doc` itself, they are copies. What the caller then arranges is this
 pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel) -> Result<Document, Refused> {
     may_save(doc, cancel)?;
     let (root, pages) = whole_tree(doc, cancel)?;
@@ -56,7 +57,10 @@ pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel)
         }
         g.fields(&mut own, &mut to)?;
         g.layers(&mut own, &mut to)?;
-        g.bookmarks(&mut own, &mut to)?;
+        // pages of the file itself, once more: its list goes to them as it is
+        if !std::ptr::eq(*other, doc) {
+            g.bookmarks(&mut own, &mut to)?;
+        }
         g.copy(&mut to)?;
         came.append(&mut g.pages);
     }

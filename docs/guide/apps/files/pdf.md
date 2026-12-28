@@ -121,6 +121,10 @@ Some text cannot be changed: a scan is a picture of its words, and text that is 
 3. To turn or delete pages, click them, then **Turn left**, **Turn right** or **Delete**. Shift and a click picks all pages in between, **Pick all** or Ctrl+A picks every page. Drag one of the picked pages, and the others move with it.
 4. Choose **Save**, then **Done**.
 
+To have a page twice, click it and choose **Duplicate**. **Add blank page** puts an empty page after the one you picked, or at the end.
+
+To clear out the empty sides of a scan, choose **Pick blank pages**. Look at what was picked, click any page you want to keep, then choose **Delete**.
+
 ## Crop pages
 
 1. Choose **Crop** in the bar.
