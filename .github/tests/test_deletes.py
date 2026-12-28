@@ -271,6 +271,9 @@ MAY = {
         "a person ran it; nothing uses the bundle, and every device still in use has seen it marked": "gc",
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
+    "core/storage/store/src/filing.rs": {
+        "the item is on the account's list, all of it read, and the list is whole on the boxes now: put there once its file was found whole there, or once its phone gave it up": "clear",
+    },
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
     "core/storage/store/src/kept.rs": {"a copy of it was set aside": "give_up_damaged"},
     "core/storage/store/src/last_word.rs": {CARRIES: "delete_catalog"},
