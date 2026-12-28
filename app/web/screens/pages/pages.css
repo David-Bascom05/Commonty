@@ -103,7 +103,7 @@
 .pages-pop .pcoveracts { display: flex; gap: var(--s2); }
 .pages-pop .pcoverpick .plain-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: none; font: var(--t-sm) var(--sans); color: var(--ink-2); cursor: pointer; }
 .pages-screen .ptop { display: flex; gap: 2px; height: 30px; margin: 0 0 4px -10px; opacity: 0; }
-.pages-screen .pbody:has(> .ptop:hover, > .ptitle:hover, > .picon-wrap:hover) .ptop, .pages-screen .ptop:focus-within { opacity: 1; }
+.pages-screen .pbody:has(> .ptop:hover) .ptop, .pages-screen .pbody:has(> .ptitle:hover) .ptop, .pages-screen .pbody:has(> .picon-wrap:hover) .ptop, .pages-screen .ptop:focus-within { opacity: 1; }
 @media (pointer: coarse) { .pages-screen .ptop, .pages-screen .pcover > .pcoveracts { opacity: 1; } }
 .pages-screen .pbody:not(.pthen) > .picon-wrap:has(> .picon.none[aria-expanded="false"]) { display: none; }
 .pages-screen .pcovered { padding-top: 12px; }
