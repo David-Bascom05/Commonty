@@ -2,9 +2,9 @@
 // keys are): it carries questions and answers and keeps no item. A login just
 // sent is held in memory, never stored, until it is answered for or three
 // minutes are over. The site is always the browser's own record of who is asking
-// a worker in Chromium; in Firefox a page, which has settings.js already
-globalThis.importScripts?.("settings.js");
-const { settings, notOn } = globalThis.chosen;
+// a worker in Chromium; in Firefox a page, which has both already
+globalThis.importScripts?.("settings.js", "ownframe.js");
+const { settings, notOn } = globalThis.chosen, { ownFrame } = globalThis.commonty;
 const HOST = "org.commonty.passwords";
 let port = null, n = 0, idle = 0;
 const waiting = new Map();
@@ -31,7 +31,7 @@ function ask(what, person = false) {
 
 const rest = () => { if (!waiting.size && !sent.size) { port?.disconnect(); port = null; } };
 
-const FILES = ["find.js", "read.js", "box.js", "details.js", "page.js", "sent.js"];
+const FILES = ["ownframe.js", "find.js", "read.js", "box.js", "details.js", "page.js", "sent.js"];
 // what fits a site; for a field that takes a code, the logins that have one
 const fits = async (site, code, person = false) => {
   const v = await ask({ do: "passwords.fits", origin: site }, person);
@@ -42,6 +42,8 @@ const made = (symbols, person = false) => ask({ do: "passwords.make", length: 20
 // a site where a person wants nothing offered, or a kind they want nowhere:
 // only what they ask for themselves
 const quiet = async (site, kind) => { const s = await settings(); return s.notOn.includes(new URL(site).host) || s.notKinds.includes(kind); };
+// said of the page or of its frame, it holds for the frame
+const either = (site, top, kind) => Promise.all([quiet(site, kind), quiet(top, kind)]).then((no) => no.includes(true));
 const origin = (url) => { try { const o = new URL(url).origin; return /^https?:/.test(o) ? o : null; } catch { return null; } };
 // the menus up now, by the token their frame made: where each belongs
 const menus = new Map();
@@ -130,7 +132,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
   if (m.do === "field") {
     const site = origin(from.origin);
     chrome.scripting.executeScript({ target: at, files: FILES }).then(() => {
-      if (!site || site !== origin(from.tab.url)) return;
+      if (!site || !ownFrame(site, origin(from.tab.url))) return;
       expect(from.tab.id, from.documentId, site);
       if (from.frameId === 0) return arrived(from.tab.id, from.documentId, site);
     }).catch(() => {});
@@ -155,8 +157,9 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
   } else if (m.do === "here") {
     gathering.get(m.n)?.(from, m.parts);
   } else if (m.do === "menu") {
-    const site = from.origin;
-    if (!origin(site) || site !== origin(from.tab.url) || (ASKS && from.frameId !== 0)) { answer(false); return; }
+    const site = from.origin, top = origin(from.tab.url);
+    // a card in a frame of another name is asked about by both (framed)
+    if (!origin(site) || !ownFrame(site, top) || (m.details && site !== top) || (ASKS && from.frameId !== 0)) { answer(false); return; }
     // asked while the menu's page loads, which draws nothing until there is
     // something to show
     const code = m.code === true;
@@ -171,7 +174,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     // asked again after an unlock: what is not to be offered is left out then too
     // a right-click is a person asking, on a site to be left alone too; a
     // kind they turned off stays off
-    const quietHere = (kind) => m.asked === true ? settings().then((s) => s.notKinds.includes(kind)) : quiet(site, kind);
+    const quietHere = (kind) => m.asked === true ? settings().then((s) => s.notKinds.includes(kind)) : either(site, top, kind);
     const look = (person) => Promise.all([quietHere(make ? "new" : details ?? "login"), quietHere("passkey")]).then(async ([no, noKeys]) => {
       if (wants && !noKeys) return withKeys(site, wants, person, no);
       if (no) return { why: "quiet" };
@@ -189,10 +192,10 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     });
     return true;
   } else if (m.do === "sent") {
-    if (origin(from.origin) && from.origin === origin(from.tab.url)) {
+    if (origin(from.origin) && ownFrame(from.origin, origin(from.tab.url))) {
       const { origin: site, tab } = from;
       if (m.asked === true) login(tab.id, site, String(m.user), String(m.password), true);
-      else quiet(site, "save").then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });
+      else either(site, origin(tab.url), "save").then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });
     }
   } else if (m.do === "passkey") {
     passkeys(m, from).then(answer);

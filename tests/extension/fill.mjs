@@ -70,6 +70,7 @@ const PAGES = {
   "/later": page(`<button id="b" onclick='document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)})'>Sign in</button>`),
   "/frame": page(`<iframe id="f" src="/" width="700" height="700"></iframe>`),
   "/foreign": page(`<iframe id="f" src="https://library.test:PORT/" width="700" height="700"></iframe>`),
+  "/above": page(`<iframe id="f" src="https://library.test/" width="700" height="700"></iframe>`),
   "/go": page(form.replace(' onsubmit="return false"', ' action="/none"')),
   "/auto": page(form.replace(' onsubmit="return false"', ' action="/none"') + `<script>setTimeout(() => { document.querySelector("#u").value = "gus"; document.querySelector("#p").value = "made-up"; document.querySelector("form").requestSubmit(); }, 900)</script>`),
   "/code": page(`<form onsubmit="return false"><label>Verification code <input id="c" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button>Verify</button></form>`),
@@ -279,6 +280,22 @@ test("hidden_and_foreign_frames", async () => {
   await p.frameLocator("#f").locator("#u").click();
   await noMenu(p);
   assert.deepEqual(seen, [], "the app was not asked");
+  await p.close();
+  // a page of a name under the site, or beside it, is not the site; the page's own address is
+  for (const [host, up] of [["ana.library.test", false], ["library.test.evil.test", false], ["www.library.test", true]]) {
+    seen = [];
+    const q = await visit("/above", host);
+    await q.frameLocator("#f").locator("#u").click();
+    if (up) await menuUp(q); else { await noMenu(q); assert.deepEqual(seen, [], host); }
+    await q.close();
+  }
+  // left alone there by the person: its frame too
+  const w = ctx.serviceWorkers()[0];
+  await w.evaluate(() => chrome.storage.local.set({ notOn: ["www.library.test"] }));
+  const q = await visit("/above", "www.library.test");
+  await q.frameLocator("#f").locator("#u").click();
+  await noMenu(q);
+  await w.evaluate(() => chrome.storage.local.remove("notOn"));
 });
 
 test("other_site_gets_nothing", async () => {
@@ -1879,7 +1896,7 @@ test("what is stored", async () => {
   assert.ok(files.length, "its folder is there");
   // the names chosen under "Not on this site" may be there, those taken back
   // too: the browser clears its file later. Whole and in quotes, nothing around
-  const chosen = ["library.test", "shop.test", "left-alone.test"].map((s) => JSON.stringify(s));
+  const chosen = ["library.test", "www.library.test", "shop.test", "left-alone.test"].map((s) => JSON.stringify(s));
   for (const f of files) {
     const b = Buffer.from(chosen.reduce((t, s) => t.replaceAll(s, ""), readFileSync(f, "latin1")), "latin1");
     for (const word of ["made-up", "moreno", "family", "4471", "bank", "library", ".test", "Slow"]) {

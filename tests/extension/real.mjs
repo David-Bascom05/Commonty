@@ -116,6 +116,10 @@ export const real = [
     "/box": doc(`<form action="/done"><p>Enter the 6-digit code we sent</p><label>Security code <input id="p" name="code" inputmode="numeric" maxlength="6"></label><button id="go">Verify</button></form>`),
   }, { kind: "code", frame: "#f" }),
   at("a code over the page the password was on", doc(`${GOT}<main><form><label>User name <input id="u" value="ana" disabled></label><label>Password <input type="password" value="made-up" disabled></label></form><dialog id="d"><h2>Verification code</h2><input id="p" autocomplete="one-time-code" inputmode="numeric" placeholder="000000"><button id="go">Verify</button></dialog></main><script>setTimeout(() => d.showModal(), 200); go.onclick = () => { const code = p.value; d.close(); sentNow({ code }); };</script>`), { kind: "code" }),
+  at("in a frame of the site's own sign-in address", {
+    "/": doc(`<h1>News</h1><iframe id="f" src="https://login.SELF.test/box" width="600" height="420"></iframe>`),
+    "/box": doc(`<form action="/done">${pair("User name", "Password")}<button id="go">Sign in</button></form>`),
+  }, { frame: "#f", host: "login.SELF.test" }),
 ];
 const no = (i) => `p${String(i + 1).padStart(2, "0")}`;
 export const site = (r) => no(real.indexOf(r));
