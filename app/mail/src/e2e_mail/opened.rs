@@ -86,9 +86,8 @@ fn opened_once_it_opens_with_no_box_and_clearing_loses_nothing() {
     assert!(size(ann) > raw(1).len() as u64);
     until("cleared, and written again by the opening before", || {
         ann.mail(&Mail::ClearOpened).unwrap();
-        size(ann) == 0
+        size(ann) == 0 && open(ann, &all[0]).is_err()
     });
-    assert!(open(ann, &all[0]).is_err());
     away.back();
     assert_eq!(ann.mail(&Mail::SendWaiting { but: vec![] }).unwrap(), json!({ "sent": 1, "waiting": 0, "problems": [] }));
     receive(bob);
