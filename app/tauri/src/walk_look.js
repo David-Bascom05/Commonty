@@ -72,7 +72,7 @@
       : "";
     if (wrong) {
       const last = window.__errors.length > e0 ? window.__errors.at(-1) : why;
-      window.__note = wrong + (window.__note ? ": " + window.__note : "") + (last ? "; last error: " + last : "");
+      window.__note = wrong + (window.__note ? ": " + window.__note : "") + (last ? "; last error: " + last : "") + ` (${step})`;
     }
     window.__steps.push([step, !wrong]);
     if (window.__note) { await tell("walk-note", String(window.__note)); window.__note = null; }
