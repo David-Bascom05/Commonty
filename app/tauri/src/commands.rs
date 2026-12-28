@@ -728,19 +728,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         // a photo as edited, or its original where that was picked, or a video
         // this window cannot play: saved where the person picks
-        #[cfg(not(target_os = "android"))]
-        Some("download") => {
-            use tauri_plugin_dialog::DialogExt;
+        Some("download") => match action["album"].as_str() {
             // a shared album's (photos_albums.rs) or the library's own
-            let (name, bytes) = match action["album"].as_str() {
-                Some(album) => device.shared_original(album, action["id"].as_str().unwrap_or_default())?,
-                None => device.photos_download(&action)?,
-            };
-            let Some(to) = app.dialog().file().set_title("Download").set_file_name(&name).blocking_save_file() else { return Ok(serde_json::json!({ "saved": false })) };
-            let to = to.into_path().map_err(|e| e.to_string())?;
-            commonty_app_core::files::replace_file(&to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| e.to_string()))?;
-            Ok(serde_json::json!({ "saved": true }))
-        }
+            Some(album) => {
+                let (name, bytes) = device.shared_original(album, action["id"].as_str().unwrap_or_default())?;
+                if cfg!(target_os = "android") && bytes.len() as u64 > commonty_app_photos::photos::MOST_ON_A_PHONE { return Err(commonty_app_photos::photos::TOO_LARGE_ON_A_PHONE.into()); }
+                crate::save::save(&app, &name, |f| crate::save::all(f, &bytes))
+            }
+            None => crate::save::save(&app, &device.photos_download_name(&action)?, |f| crate::save::all(f, &device.photos_download(&action)?.1)),
+        },
         // the hidden folder opens with the device's own check (photos.md)
         Some("openHidden") => device.photos_open_hidden(&pin),
         // and locked again as the person leaves it

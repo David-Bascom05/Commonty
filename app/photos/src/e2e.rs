@@ -177,6 +177,11 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let i = image::load_from_memory(&bytes).unwrap().into_rgb8();
     assert!(name.ends_with("-edited.jpg") && i.dimensions() == (120, 120), "{name} {:?}", i.dimensions());
     assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "saved with its colours");
+    // it says when the photo was taken, so it sorts beside the original
+    assert_eq!(commonty_photos_core::exif::read(&bytes).taken, entry(&id)["taken"].as_i64());
+    for (what, name) in [("edited", &name), ("original", &laptop.photos_original(&serde_json::json!({ "id": id })).unwrap().0)] {
+        assert_eq!(&laptop.photos_download_name(&serde_json::json!({ "id": id, "what": what })).unwrap(), name);
+    }
     assert_eq!(down(serde_json::json!({ "id": id, "what": "edited" })).1, bytes);
     let original = laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
     assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original && original.1 != bytes);
