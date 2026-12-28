@@ -1270,6 +1270,10 @@ in
   # a box's look at the home it stands in: a printer and a NAS whose addresses
   # change places, neither ever opened for the other
   network-home = vm "network" "home" { timeout = 600; };
+  # the app for a NAS: its tests, and the image itself in Docker, started with
+  # the text the app gives (docs/design/nas.md)
+  nas = pkgs.callPackage ../core/nas/package.nix { runTests = true; };
+  nas-image = vm "nas" "image" { timeout = 600; };
   # a box of this release beside one of the release before over the feed: a
   # record early for good never costs them their link
   network-mixed-feed = vm "network" "mixed-feed" { timeout = 900; };

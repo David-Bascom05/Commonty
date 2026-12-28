@@ -40,45 +40,13 @@ let
   sdkRoot = "${sdk}/libexec/android-sdk";
   ndk = "${sdkRoot}/ndk/${ndkVersion}";
 
-  # Rust as the Rust project ships it, with the standard library for both
-  # phones' processors: nixpkgs' rustc has no Android std
-  rustVersion = "1.95.0";
-  component =
-    name: target: hash:
-    pkgs.fetchurl {
-      url = "https://static.rust-lang.org/dist/${name}-${rustVersion}-${target}.tar.xz";
-      inherit hash;
-    };
-  rust = pkgs.stdenv.mkDerivation {
-    pname = "rust-android";
-    version = rustVersion;
-    srcs = [
-      (component "rustc" "x86_64-unknown-linux-gnu" "sha256-hCaj0XClh59WgvX73QJKF3mzlR57q6aFry1twypt/BU=")
-      (component "cargo" "x86_64-unknown-linux-gnu" "sha256-507dLPfQ8fE4O08A65DIQ3ULxInizPchTmR2Z4qQdCU=")
-      (component "clippy" "x86_64-unknown-linux-gnu" "sha256-rHebyYOd1HGAgGsTPk4lY8SjRxYoTNW4/t6O8on0Uso=")
-      (component "rust-std" "x86_64-unknown-linux-gnu" "sha256-BH6nCYgD01APoQcunO5Tkml+IVJVWeRFgSiiv4dKo4I=")
-      (component "rust-std" "aarch64-linux-android" "sha256-3l6PpdlVgJiR7qd2goEfyQvnBfeIg72UBx6Y9ac40Fs=")
-      (component "rust-std" "x86_64-linux-android" "sha256-d7jivkpueEpjzXfelEhkyARN301cfVb2Y62oo4qDGcQ=")
+  # with the standard library for both phones' processors
+  rust = import ../core/rust-project.nix { inherit pkgs; } {
+    name = "rust-android";
+    targets = [
+      "aarch64-linux-android"
+      "x86_64-linux-android"
     ];
-    sourceRoot = ".";
-    nativeBuildInputs = [ pkgs.autoPatchelfHook ];
-    buildInputs = [
-      pkgs.zlib
-      pkgs.stdenv.cc.cc.lib
-    ];
-    dontConfigure = true;
-    dontBuild = true;
-    dontStrip = true;
-    # only the compiler's own programs and libraries run here; the Android
-    # libraries are linked into the phone's, never loaded on this machine
-    dontAutoPatchelf = true;
-    installPhase = ''
-      for d in */; do
-        bash "$d/install.sh" --prefix=$out --disable-ldconfig > /dev/null
-      done
-      addAutoPatchelfSearchPath $out/lib ${pkgs.zlib}/lib ${pkgs.stdenv.cc.cc.lib}/lib
-      autoPatchelf -- $out/bin $out/lib/*.so* $out/libexec $out/lib/rustlib/x86_64-unknown-linux-gnu/bin
-    '';
   };
 
   # tauri.conf.json's 0.N.0, and a version code Android compares: 0.5.0 is 5000

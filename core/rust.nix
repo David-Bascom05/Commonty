@@ -206,6 +206,23 @@ in
           # overridden, it is built alone, as crate2nix has it
           build = beside name // { inherit (member.build) override; };
           alone = member.build;
+          # its integration tests as programs, to be run elsewhere (a VM test)
+          testPrograms =
+            ((cargo.internal.builtRustCratesWithFeatures {
+              inherit (member) packageId;
+              features = rootFeatures;
+              runTests = true;
+              buildRustCrateForPkgsFunc =
+                pkgs:
+                pkgs.buildRustCrate.override {
+                  defaultCrateOverrides = overrides // {
+                    tokio = _: { };
+                    ${name} = attrs: overrides.${name} attrs // { src = sources.${name} or (source dirs.${name} false); };
+                  };
+                };
+            }).crates.${member.packageId}
+            ).override
+              { buildTests = true; };
           testSource = sources.${name} or (source dirs.${name} false);
         }
       ) cargo.workspaceMembers;

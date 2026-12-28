@@ -79,6 +79,8 @@
         control-agent = nixpkgs.legacyPackages.${system}.callPackage ./core/control/package.nix { };
         control-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/control/worker.nix { };
         accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/worker.nix { };
+        # the app for a NAS, an image for each kind of processor (docs/design/nas.md)
+        nas-images = nixpkgs.legacyPackages.${system}.callPackage ./core/nas/package.nix { };
         # the app for Linux (docs/design/app.md); other systems build on GitHub
         commonty-app = nixpkgs.legacyPackages.${system}.callPackage ./app/package.nix { };
         # git.commonty.org's page, which boxes serve (docs/design/git.md, Pages)
