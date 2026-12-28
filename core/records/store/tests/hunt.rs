@@ -1757,11 +1757,11 @@ fn a_new_device_joins_where_one_link_is_lost() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// A page of the settled checkpoint goes bad on the box, so a new device has
-/// read nothing yet. From it the person removes a lost phone: what that phone
-/// wrote, and everyone shows, stays
-#[test]
-fn a_writer_removed_by_a_device_that_has_not_read_all() {
+/// Something on the box went bad, so a new device has not read all. It takes a
+/// lost phone out of the store, pressed or by itself once the phone is off the
+/// account: what that phone wrote, and another device shows, stays. `late` are
+/// written after the checkpoint
+fn removed_unread(bad: &str, by_itself: bool) -> Result<(), String> {
     let d = tempfile::TempDir::new().unwrap();
     let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
@@ -1779,31 +1779,68 @@ fn a_writer_removed_by_a_device_that_has_not_read_all() {
         sync(&mut a, &boxes, days(1));
     }
     assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
-    let late = add(&mut phone, "written since");
-    sync(&mut phone, &boxes, days(1));
-    sync(&mut a, &boxes, days(1));
-    let shows = |db: &Db| (db.list(&T, 5000).len(), db.text(&T, late, A));
-    let well = (1501, Some("written since".to_string()));
-    assert_eq!(shows(&a), well);
-    let page = {
-        let store = a.store().unwrap();
-        let cp = store.replica.settled().unwrap().clone();
-        store.replica.page_names(&cp).unwrap().into_iter().next().unwrap()
-    };
-    let name = keys(11).page_name(&page);
-    let mut bytes = place.get(&name).unwrap();
-    let middle = bytes.len() / 2;
-    bytes[middle] ^= 1;
-    place.delete(&name).unwrap();
-    place.put(&name, &bytes).unwrap();
-    let new = open(&d.path().join("new"), 13);
-    let _ = new.syncer().unwrap().sync_at(&boxes, days(1));
     let lost = phone.store().unwrap().log();
-    let said = new.store().unwrap().remove(&boxes, lost).map_err(|e| e.to_string());
+    let dir = keys(11).log_dir(&lost);
+    let before = place.list(&dir).unwrap();
+    for i in 0..3 {
+        add(&mut phone, &format!("written since {i}"));
+        sync(&mut phone, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    assert_eq!(a.list(&T, 5000).len(), 1503);
+    let name = match bad {
+        "nothing" => None,
+        "a page" => {
+            let store = a.store().unwrap();
+            let cp = store.replica.settled().unwrap().clone();
+            let page = store.replica.page_names(&cp).unwrap().into_iter().next().unwrap();
+            Some(keys(11).page_name(&page))
+        }
+        // the first of those written since
+        _ => {
+            let mut since: Vec<String> = place.list(&dir).unwrap().into_iter().filter(|n| !before.contains(n)).collect();
+            since.sort();
+            Some(since.swap_remove(0))
+        }
+    };
+    if let Some(name) = name {
+        let mut bytes = place.get(&name).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        place.delete(&name).unwrap();
+        if !bad.ends_with("gone") {
+            place.put(&name, &bytes).unwrap();
+        }
+    }
+    let off = SigningKey::from_bytes(&[12; 32]).verifying_key().to_bytes();
+    let accepts = move |s: &[u8; 32]| if by_itself && *s == off { Standing::Before } else { Standing::Now };
+    let new = Db::open(&d.path().join("new"), keys(13), Box::new(accepts), Indexes::default()).unwrap();
+    let mut said = Vec::new();
+    for _ in 0..2 {
+        said.push(new.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string()));
+    }
+    if !by_itself {
+        said.push(new.store().unwrap().remove(&boxes, lost).map_err(|e| e.to_string()));
+    }
     for _ in 0..3 {
         sync(&mut a, &boxes, days(9));
         let _ = new.syncer().unwrap().sync_at(&boxes, days(9));
     }
-    let cut = a.store().unwrap().chain().access.cut(&lost);
-    assert_eq!(shows(&a), well, "the new device removed it: {said:?}, its log ends at {cut:?}");
+    let (shown, cut) = (a.list(&T, 5000).len(), a.store().unwrap().chain().access.cut(&lost).map(|c| c.0));
+    match shown {
+        1503 => Ok(()),
+        _ => Err(format!("{bad}, by itself {by_itself}: {shown} of 1503 left on the other device, the phone's log ends at {cut:?}, the new device was told {said:?}")),
+    }
+}
+
+#[test]
+fn a_writer_removed_by_a_device_that_has_not_read_all() {
+    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, false).err()).collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn a_writer_off_the_account_cut_by_a_device_that_has_not_read_all() {
+    let bad: Vec<String> = ["nothing", "a page", "a batch", "a batch gone"].iter().filter_map(|bad| removed_unread(bad, true).err()).collect();
+    assert!(bad.is_empty(), "{bad:#?}");
 }
