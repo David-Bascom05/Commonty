@@ -164,7 +164,7 @@ fn far(state: &commonty_monty::types::AppState, text: &str, told: &mut String) -
     let b = Scripted::text(text);
     let (memory, history) = (["likes tea".to_string()], [commonty_monty::prompt::Turn { from_member: true, text: "earlier words".into() }]);
     let g = guides();
-    let i = Input { registry: &registry(), guides: &g, state, shortlist: &[], memory: &memory, history: &history, routine: None, message: "how do I share it?", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let i = Input { registry: &registry(), guides: &g, state, shortlist: &[], memory: &memory, history: &history, routine: None, message: "how do I share this?", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
     let o = decide(&b, Route::Provider, &Settings::at_a_provider(), &mut Extras::new(), &NoReference, &i, &mut |w| {
         told.push_str(w);
         true
@@ -180,9 +180,14 @@ fn a_provider_is_told_the_question_this_conversation_and_the_pages_name_only() {
     s.title = "Files".into();
     s.fields.push(commonty_monty::types::Field { name: "address".into(), value: "ann@example.org".into(), origin: commonty_monty::types::Origin::Member, share: commonty_monty::types::Share::Decide });
     let (_, prompt) = far(&s, "x", &mut String::new());
-    for has in ["how do I share it?", "earlier words", "it means Files.", "guide:apps/photos/share Share an album: Who sees an album.", "files.trash"] {
+    for has in ["how do I share this?", "earlier words", "it means Files.", "guide:apps/photos/share Share an album: Who sees an album.", "files.trash"] {
         assert!(prompt.contains(has), "{has}");
     }
+    // and that name only with a message about it
+    let i = Input { registry: &registry(), guides: &[], state: &s, shortlist: &[], memory: &[], history: &[], routine: None, message: "Who wrote Faust?", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let b = Scripted::text("Goethe.");
+    decide(&b, Route::Provider, &Settings::at_a_provider(), &mut Extras::new(), &NoReference, &i, &mut |_| true);
+    assert!(!b.seen.borrow()[0].prompt.contains("it means"));
     // in the form for his own box, a provider is not asked at all
     assert_eq!(ask_with(Route::Provider, "hi", "x", &[], &mut |_| true).0, Outcome::NoRoute);
     // what is on the page and what he remembers are given to him here, and go no further
@@ -217,9 +222,9 @@ fn a_free_answer_has_its_places_and_guides_taken_out_of_the_words() {
     }
     assert!(matches!(run("So it is. [files.made-up]").0, Outcome::Answered { text, places, .. } if text == "So it is." && places.is_empty()));
     // brackets that are only brackets stay
-    let (o, told) = run("a[1] is b[i, and [x](y) [www.org] too");
-    assert_eq!(told, "a[1] is b[i, and [x](y) [www.org] too");
-    assert!(matches!(o, Outcome::Answered { text, .. } if text == "a[1] is b[i, and [x](y) [www.org] too"));
+    let (o, told) = run("a[1] is b[k, and [x](y) [www.org] too");
+    assert_eq!(told, "a[1] is b[k, and [x](y) [www.org] too");
+    assert!(matches!(o, Outcome::Answered { text, .. } if text == "a[1] is b[k, and [x](y) [www.org] too"));
 }
 
 #[test]
@@ -239,4 +244,88 @@ fn a_provider_is_not_told_what_was_said_to_another_before_it() {
         assert!(!r.prompt.contains("secret one") && !r.prompt.contains("At home."));
     }
     assert!(seen[2].prompt.contains("second") && seen[2].prompt.contains("Far."));
+}
+
+#[test]
+fn what_a_provider_would_do_is_a_card_first_and_done_after_a_yes() {
+    use commonty_monty::actions::Choice;
+    use commonty_monty::session::Event;
+    let can: Vec<String> = ["search", "pages.new", "files.delete"].map(String::from).into();
+    let mut reg = registry();
+    reg.actions = commonty_monty::does::offered(&can);
+    assert_eq!(reg.actions.len(), 2, "only what is in the list");
+    let page = "Here it is.\nDO {\"do\":\"pages.new\",\"title\":\"Beach\",\"text\":\"- Towels\"}";
+    let b = Scripted::new([page, "DO {\"do\":\"files.delete\",\"file\":\"x\"}", page, "Yes."].map(|t| Ok(Generation { text: t.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })).into());
+    let (st, set, g) = (state(), Settings::at_a_provider(), guides());
+    let e = Env { backend: &b, route: Route::Provider, settings: &set, registry: &reg, guides: &g, state: &st, shortlist: &[], rules: &NoRules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now: 1, seed: 7, today: 1, roll: 1 };
+    let mut s = Session::new("c", "files", "files.home", 0);
+    let mut told = String::new();
+    let ev = s.send("a page for the beach", &e, &mut |w| {
+        told += w;
+        true
+    });
+    assert_eq!(told.trim_end(), "Here it is.");
+    let id = ev.iter().find_map(|v| if let Event::Ask { ask_id, action, args, .. } = v { assert_eq!((action.as_str(), args.len()), ("pages.new", 2)); Some(*ask_id) } else { None }).expect("a card");
+    assert!(!ev.iter().any(|v| matches!(v, Event::Execute { .. })));
+    assert!(matches!(&s.approve(id, Choice::Approve, &e)[..], [Event::Execute { action, .. }] if action == "pages.new"));
+    // once
+    assert!(!s.approve(id, Choice::Approve, &e).iter().any(|v| matches!(v, Event::Execute { .. })));
+    // not in the list: nothing, and none of it is told
+    let ev = s.send("delete x", &e, &mut |w| {
+        assert!(!w.contains("DO"));
+        true
+    });
+    assert!(!ev.iter().any(|v| matches!(v, Event::Ask { .. } | Event::Execute { .. })), "{ev:?}");
+    // a yes in words presses nothing, and a cancelled one is not done later
+    let ev = s.send("again", &e, &mut |_| true);
+    let id = ev.iter().find_map(|v| if let Event::Ask { ask_id, .. } = v { Some(*ask_id) } else { None }).unwrap();
+    assert!(!s.send("yes, do it", &e, &mut |_| true).iter().any(|v| matches!(v, Event::Execute { .. })));
+    assert!(!s.approve(id, Choice::Cancel, &e).iter().any(|v| matches!(v, Event::Execute { .. })));
+    assert!(b.seen.borrow()[0].prompt.contains("pages.new: ") && !b.seen.borrow()[0].prompt.contains("git.new-issue: "));
+    // his own box's form has none of it
+    assert!(!ask_with(Route::OwnBox, "hi", "x", &[], &mut |_| true).1.seen.borrow()[0].prompt.contains("DO {"));
+}
+
+/// Only a card's press does anything: his words are held against what it did, on every route
+#[test]
+fn nothing_is_said_to_be_done_that_was_not() {
+    use commonty_monty::actions::Choice;
+    let mut reg = registry();
+    reg.actions = commonty_monty::does::offered(&["pages.new".to_string()]);
+    let claim = "Sure. I have added yoga to your calendar. You will be told at seven.";
+    let page = "I've made the page.\nDO {\"do\":\"pages.new\",\"title\":\"Beach\"}";
+    let (st, g) = (state(), guides());
+    for (route, set) in [(Route::OwnBox, Settings::on_a_box()), (Route::Device, Settings::on_a_device()), (Route::Provider, Settings::at_a_provider())] {
+        let b = Scripted::new([claim, page, claim, page, claim].map(|t| Ok(Generation { text: t.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })).into());
+        let e = Env { backend: &b, route, settings: &set, registry: &reg, guides: &g, state: &st, shortlist: &[], rules: &NoRules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now: 1, seed: 7, today: 1, roll: 1 };
+        let mut s = Session::new("c", "files", "files.home", 0);
+        let ask = |s: &mut Session| {
+            let mut told = String::new();
+            let ev = s.send("yoga on friday", &e, &mut |w| {
+                told += w;
+                true
+            });
+            assert!(!told.contains("added") && !told.contains("made"), "{told}");
+            let card = ev.iter().find_map(|v| if let Event::Ask { ask_id, .. } = v { Some(*ask_id) } else { None });
+            (ev.into_iter().find_map(|v| if let Event::Text(t) = v { Some(t) } else { None }), card)
+        };
+        let not = "Sure. I haven't done that. Nothing was made or changed.";
+        assert_eq!(ask(&mut s).0.as_deref(), Some(not));
+        assert!(!s.chat.msgs.iter().any(|m| m.text.contains("added yoga")), "nor is it told so to the model later");
+        if route != Route::Provider {
+            continue;
+        }
+        // the card alone says what he would do; pressed, and it could not be done
+        let (text, card) = ask(&mut s);
+        assert_eq!(text, None);
+        s.approve(card.unwrap(), Choice::Approve, &e);
+        s.did(card.unwrap(), false);
+        assert_eq!(ask(&mut s).0.as_deref(), Some(not));
+        // one never pressed cannot be told as done
+        let card = ask(&mut s).1.unwrap();
+        s.did(card, true);
+        s.approve(card, Choice::Approve, &e);
+        s.did(card, true);
+        assert_eq!(ask(&mut s).0.as_deref(), Some("Sure. What I did in this conversation: Made the page “Beach”."));
+    }
 }

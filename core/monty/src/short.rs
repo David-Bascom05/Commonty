@@ -9,7 +9,7 @@
 //! afresh for each message (Threats 2).
 use crate::backend::ChoicePoint;
 use crate::codes::CodeTable;
-use crate::decision::{Decision, Target};
+use crate::decision::{Args, Decision, Target};
 use crate::margin::{self, Thresholds, Verdict};
 use crate::prompt::escape;
 use crate::types::{Guide, Registry};
@@ -123,6 +123,9 @@ impl Form {
             Form::Codes => crate::persona::ON_A_BOX,
             Form::Free => crate::persona::AT_A_PROVIDER,
         });
+        if self == Form::Free {
+            p.push_str(&crate::does::told(reg));
+        }
         p.push_str("\n\nPLACES\n");
         for (c, i) in &codes.place_order {
             let x = &reg.places[*i];
@@ -207,14 +210,23 @@ pub struct Free {
     pub places: Vec<String>,
     /// ids of guides
     pub guides: Vec<String>,
+    /// what it would do, checked (does.rs)
+    pub does: Option<(String, Args)>,
 }
 
 /// Brackets that hold only names of the list are taken for them, wherever
 /// they stand; all else is words. `whole`: no more comes. Before that, what
 /// may still become a name is not in the words yet
-pub fn free(text: &str, codes: &CodeTable, guides: &[Guide], whole: bool) -> Free {
+pub fn free(text: &str, reg: &Registry, codes: &CodeTable, guides: &[Guide], whole: bool) -> Free {
     let mut f = Free::default();
-    let mut rest = text;
+    // a line that is to be done is never told as words, understood or not
+    let mut rest = match crate::does::begins(text, whole) {
+        Some(at) => {
+            f.does = whole.then(|| crate::does::parse(&text[at..], reg)).flatten();
+            &text[..at]
+        }
+        None => text,
+    };
     while let Some(at) = rest.find('[') {
         f.words.push_str(&rest[..at]);
         rest = &rest[at..];

@@ -38,12 +38,31 @@ impl Generate for Made {
         }
         let away = self.who().away();
         // a company gets the app's name and the guides, and nothing of the page
-        if away && r.prompt.ends_with("how do I share an album?") && r.prompt.contains("it means AI. Else") && r.prompt.contains("\nguide:apps/photos/albums") {
+        if away && r.prompt.ends_with("how do I share an album?") && !r.prompt.contains("it means") && r.prompt.contains("\nguide:apps/photos/albums") {
             let text = "You choose who sees it.\n[guide:apps/photos/albums]";
             for w in text.split_inclusive(' ') {
                 said(w);
             }
             return Ok(Generation { text: text.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 });
+        }
+        // a model that says it did what it did not
+        if away && r.prompt.ends_with("put yoga in my calendar") {
+            let text = "Sure. I have added yoga to your calendar.";
+            for w in text.split_inclusive(' ') {
+                said(w);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            return Ok(Generation { text: text.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 });
+        }
+        // what he would do: shown on a card, and done after a press
+        let does = match r.prompt.lines().last() {
+            Some("make a page with a packing list") => r#"DO {"do":"pages.new","title":"Packing list","text":"- [ ] Towels\n- [ ] Sun cream"}"#,
+            Some("dentist on friday at half past three") => r#"DO {"do":"pages.new-event","title":"Dentist","day":"friday","time":"15:30"}"#,
+            _ => "",
+        };
+        if away && !does.is_empty() && r.prompt.contains("\nDOING\n") {
+            said(does);
+            return Ok(Generation { text: does.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 });
         }
         if away {
             *self.0.lock().unwrap() = Some("Your plan is used up for now".into());
