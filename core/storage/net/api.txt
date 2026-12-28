@@ -1138,7 +1138,9 @@ crate::tv_give: impl Tv
 crate::tv_give: impl Tv :: pub fn new(account: Key, key: Key, now: u64) -> Result<Tv, String>
 crate::tv_give: impl Tv :: pub fn shelf_key(&self) -> ShelfKey
 crate::tv_give: impl<'a> Giving<'a>
+crate::tv_give: impl<'a> Giving<'a> :: pub fn before(&self) -> Option<Vec<u8>>
 crate::tv_give: impl<'a> Giving<'a> :: pub fn bring(self, list: &[u8], items: &BTreeSet<String>, objects: BTreeSet<Key>) -> Result<Brought, String>
+crate::tv_give: impl<'a> Giving<'a> :: pub fn has(&self, name: &str) -> bool
 crate::tv_give: impl<'a> Giving<'a> :: pub fn key(&self) -> ShelfKey
 crate::tv_give: impl<'a> Giving<'a> :: pub fn put(&mut self, item: Item) -> Result<(), String>
 crate::tv_give: impl<'a> Giving<'a> :: pub fn start(tv: &'a Tv, orders: &'a dyn Orders, stores: &Stores) -> Giving<'a>

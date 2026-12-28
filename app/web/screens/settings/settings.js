@@ -88,11 +88,11 @@ function tvs() {
     sect.hidden = !all.length;
     list.replaceChildren(...all.map((t) => {
       const row = el("c-row", {
-        icon: "cast", title: t.name, meta: t.pin ? "Plays your films and series · Asks for a PIN" : "Plays your films and series",
-        action: "Remove", danger: true, action2: t.pin ? "Change PIN" : "Set PIN",
+        icon: "cast", title: t.name, meta: ["Plays your films and series", t.albums.length ? "Shows photo albums" : "", t.pin ? "Asks for a PIN" : ""].filter(Boolean).join(" · "),
+        action: "Remove", danger: true, action2: "Change",
         confirm: `${t.name} will stop playing within seconds.`,
       });
-      row.onaction2 = () => go("tvPin", { tv: t });
+      row.onaction2 = () => go("tvChange", { tv: t });
       row.onaction = async () => {
         try {
           await invoke("manage", { action: { do: "removeTv", key: t.key } });
@@ -806,7 +806,7 @@ export const addDevice = {
         shown.replaceChildren(el("div", { className: "asking" },
           el("h2", { text: a.tv ? "Let this TV play your films?" : "Let this device into your account?" }),
           el("p", { className: "who", text: `“${a.name}” (${a.kind})` }),
-          a.tv ? el("p", { text: "Anyone at the TV can play all your films and series. It can't open anything else." }) : null,
+          a.tv ? el("p", { text: "Anyone at the TV can play all your films and series. It can't open anything else unless you choose it." }) : null,
           a.older
             ? el("c-notice", { tone: "warn", text: "It runs an older Commonty, so there is no number to compare. Approve only if it is your own and in front of you." })
             : el("div", {}, el("p", { text: "Its screen must show this number. If it doesn't, press No." }), el("div", { className: "check-number", text: a.check })),
@@ -1185,8 +1185,8 @@ export const changePin = {
   back() { go("settings", { tab: "device" }); return true; },
 };
 
-// the PIN a TV asks for (docs/design/tv.md, The PIN)
-export const tvPin = {
+// what a TV shows beside films, and the PIN it asks for (docs/design/tv.md)
+export const tvChange = {
   frame: "app",
   service: "Settings",
   sub: true,
@@ -1196,10 +1196,28 @@ export const tvPin = {
       go("settings", { tab: "account" });
     });
     const off = tv.pin ? el("c-button", { label: "Remove PIN", variant: "secondary", full: true, onclick: () => set(null, `${tv.name} will stop asking for a PIN`).catch(fail) }) : null;
-    return flowFrom("account", `PIN for ${tv.name}`, false, form(() => set(take("tv-pin"), `${tv.name} will ask for this PIN`),
+    // each switch is saved as it is turned, one after the other
+    const on = new Set(tv.albums);
+    const list = rows();
+    let saving = Promise.resolve();
+    const turn = (id, yes) => {
+      if (yes) on.add(id); else on.delete(id);
+      const albums = [...on];
+      saving = saving.then(() => invoke("manage", { action: { do: "tvPhotos", key: tv.key, albums } })).then(() => { tv.albums = albums; }, fail);
+    };
+    invoke("photos", { action: { do: "albums" } }).then((all) => {
+      list.replaceChildren(...(all.length ? all.map((a) => {
+        const t = el("c-toggle", { label: a.name, checked: on.has(a.id) });
+        t.addEventListener("change", (e) => turn(a.id, e.detail));
+        return el("c-row", { icon: "photos", title: a.name, meta: `${a.count} photo${a.count === 1 ? "" : "s"}`, end: t });
+      }) : [el("div", { className: "empty", text: "No albums yet" })]));
+    }, fail);
+    return flowFrom("account", tv.name, false,
+      section("Photo albums", el("div", {}, el("p", { text: "Anyone at the TV can look at the ones you turn on." }), list)),
+      section("PIN", form(() => set(take("tv-pin"), `${tv.name} will ask for this PIN`),
       el("p", { text: "The TV asks for it whenever Commonty is opened there. Choose another than your own devices' PIN: someone who takes the TV apart could find it out." }),
-      el("c-pin", { id: "tv-pin", label: "PIN for the TV", autofocus: true }),
-      el("c-button", { label: "Save PIN", type: "submit", full: true }), off));
+      el("c-pin", { id: "tv-pin", label: "PIN for the TV" }),
+      el("c-button", { label: "Save PIN", type: "submit", full: true }), off)));
   },
   back() { go("settings", { tab: "account" }); return true; },
 };

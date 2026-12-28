@@ -363,6 +363,8 @@ pub struct TvView {
     pub added: u64,
     /// it asks for a PIN
     pub pin: bool,
+    /// the photo albums it shows
+    pub albums: Vec<String>,
 }
 
 /// What a sign-in step gives back to show
@@ -511,6 +513,8 @@ pub enum Manage {
     RemoveTv { key: String },
     /// the PIN a TV asks for; none: it asks for none
     TvPin { key: String, pin: Option<Zeroizing<String>> },
+    /// the photo albums a TV shows, all of them; none: it shows no photo
+    TvPhotos { key: String, albums: Vec<String> },
     AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
     AddPasskey { pin: Option<Zeroizing<String>> },
     SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> },

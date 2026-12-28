@@ -3,6 +3,7 @@
 //! here by what its letter opens; what a box serves it is
 //! core/storage/net/tests/tv.rs's.
 use crate::movies_on_tv::TvMovies;
+use commonty_app_device::tv_page::TvPage;
 use crate::no_wait::film;
 use crate::prelude::*;
 use commonty_accounts_worker::local::serve;
@@ -30,6 +31,11 @@ use std::time::{Duration, Instant};
 // Movies' part of a TV's list
 fn films(l: &Listed) -> List {
     serde_json::from_value(l.apps["movies"].clone()).unwrap()
+}
+
+// a TV's page with Movies on it
+fn on_page(tv: OnTv) -> TvPage {
+    TvPage::new(tv, vec![Box::new(TvMovies::default())])
 }
 
 struct Living {
@@ -121,7 +127,7 @@ fn a_tv_let_in_plays_the_films_until_it_is_removed() {
     assert_eq!((letter.name.as_str(), letter.boxes.len()), ("david", 1));
 
     // its record is not on the boxes yet: nothing is there for it
-    crate::movies_tv::give(&l.laptop);
+    l.laptop.give_tvs();
     assert!(l.on_box("").is_empty(), "{:?}", l.on_box(""));
 
     // no device of the account, and shown as a TV
@@ -156,7 +162,7 @@ fn a_tv_let_in_plays_the_films_until_it_is_removed() {
     assert!(l.on_box("shelf/").is_empty());
     assert_eq!(l.on_box("pass/").len(), 1, "the one that says it is removed");
     l.laptop.sync_whole().unwrap();
-    crate::movies_tv::give(&l.laptop);
+    l.laptop.give_tvs();
     assert!(l.on_box("shelf/").is_empty(), "a sync brings nothing back");
 }
 
@@ -172,7 +178,7 @@ fn a_device_that_has_not_caught_up_changes_nothing_on_a_tv() {
     l.laptop.test_view_from(1_700_000_000);
     assert!(l.laptop.view_age().unwrap() > 86_400 * 30);
     l.laptop.movies(&json!({ "do": "trash", "id": id })).unwrap();
-    crate::movies_tv::give(&l.laptop);
+    l.laptop.give_tvs();
     assert_eq!(l.list(&letter).unwrap().titles.len(), 1);
     l.until("caught up", || l.list(&letter).is_some_and(|x| x.titles.is_empty()));
 }
@@ -186,7 +192,7 @@ fn a_tv_that_is_told_no_gets_nothing_and_is_not_listed() {
     assert_eq!(l.letter(), None);
     assert_eq!(l.laptop.manage(&Manage::Tvs).unwrap().tvs.unwrap(), []);
     l.laptop.sync_whole().unwrap();
-    crate::movies_tv::give(&l.laptop);
+    l.laptop.give_tvs();
     assert!(l.on_box("").is_empty());
 }
 
@@ -393,17 +399,17 @@ fn a_tv_takes_no_letter_for_another_account_than_the_one_compared() {
 #[test]
 fn a_tv_s_page_gets_what_the_list_holds_and_nothing_once_it_is_removed() {
     let r = Room::new();
-    let page = TvMovies::new(r.tv());
+    let page = on_page(r.tv());
     let ask = |do_: &str| page.answer(&json!({ "do": do_ }));
     // two seconds on while it shows a code, a minute once it has its films
     assert_eq!(ask("step").unwrap()["ms"], 2000);
     assert_eq!(ask("shows").unwrap()["state"], "code");
-    assert!(ask("films").is_err() && page.picture(&"a".repeat(64)).is_err() && page.bytes("x", 0, 1).is_err());
+    assert!(ask("films").is_err() && page.picture("p", &"a".repeat(64)).is_err() && page.bytes("x", 0, 1).is_err());
     drop(page);
 
     // the same TV, let in while its app was closed
     r.lets_in(&r.tv());
-    let page = TvMovies::new(r.tv());
+    let page = on_page(r.tv());
     let ask = |do_: &str| page.answer(&json!({ "do": do_ }));
     assert_eq!(ask("step").unwrap()["ms"], 60000);
     let shown = ask("shows").unwrap();
@@ -425,7 +431,7 @@ fn a_tv_s_page_gets_what_the_list_holds_and_nothing_once_it_is_removed() {
     let list = r.shelf();
     let keys = &list.titles[0].files[0].keys;
     assert!(!films.to_string().contains(keys.as_str()));
-    assert_eq!(page.picture(keys).unwrap_err(), "no such picture");
+    assert_eq!(page.picture("p", keys).unwrap_err(), "no such picture");
     assert_eq!(page.answer(&json!({ "do": "subtitles", "item": keys })).unwrap_err(), "no such subtitles");
 
     // cleared while the film plays: not one byte more, though it was open
@@ -438,7 +444,7 @@ fn a_tv_s_page_gets_what_the_list_holds_and_nothing_once_it_is_removed() {
 #[test]
 fn what_a_tv_keeps_of_a_title_goes_when_the_title_does() {
     let r = Room::new();
-    let page = TvMovies::new(r.tv());
+    let page = on_page(r.tv());
     r.lets_in(page.tv());
     let title = r.shelf().titles.remove(0);
     let item = &title.files[0].keys;
@@ -467,9 +473,9 @@ fn laptop_place(l: &Living) -> Option<(u32, bool, String)> {
 #[test]
 fn where_a_film_was_stopped_on_a_tv_is_kept_and_known_elsewhere() {
     let r = Room::new();
-    let page = TvMovies::new(r.tv());
+    let page = on_page(r.tv());
     r.lets_in(page.tv());
-    let film = |p: &TvMovies| p.answer(&json!({ "do": "films" })).unwrap()["titles"][0]["files"][0].clone();
+    let film = |p: &TvPage| p.answer(&json!({ "do": "films" })).unwrap()["titles"][0]["files"][0].clone();
     let id = film(&page)["id"].clone();
     let stop = |at: u32| page.answer(&json!({ "do": "place", "file": id, "at": at })).unwrap();
     stop(1);
@@ -477,7 +483,7 @@ fn where_a_film_was_stopped_on_a_tv_is_kept_and_known_elsewhere() {
     // the app closed and opened again, with no network
     drop(page);
     r.offline.store(true, SeqCst);
-    let page = TvMovies::new(r.tv());
+    let page = on_page(r.tv());
     page.tv().step().ok();
     assert_eq!(film(&page)["place"]["at"], 1);
     r.offline.store(false, SeqCst);
@@ -509,7 +515,7 @@ fn a_tvs_word_moves_no_place_it_may_not() {
     let says = |places: serde_json::Value| {
         tv.write_note("movies", |_| json!({ "places": places })).unwrap();
         tv.send_note().unwrap();
-        crate::movies_tv::give(&r.l.laptop);
+        r.l.laptop.give_tvs();
     };
     r.l.laptop.movies(&json!({ "do": "place", "video": id, "at": 2, "of": 8, "store": true })).unwrap();
     let mine = laptop_place(&r.l);
@@ -526,8 +532,8 @@ fn a_tvs_word_moves_no_place_it_may_not() {
 }
 
 /// The TV started again: what is kept, read from its disk
-fn started(r: &Room) -> TvMovies {
-    let page = TvMovies::new(r.tv());
+fn started(r: &Room) -> TvPage {
+    let page = on_page(r.tv());
     page.answer(&json!({ "do": "step" })).unwrap();
     page
 }
@@ -535,10 +541,10 @@ fn started(r: &Room) -> TvMovies {
 #[test]
 fn a_tv_with_a_pin_gives_nothing_until_it_is_typed() {
     let r = Room::new();
-    let page = TvMovies::new(r.tv());
+    let page = on_page(r.tv());
     r.lets_in(page.tv());
-    let ask = |p: &TvMovies, a: serde_json::Value| p.answer(&a);
-    let state = |p: &TvMovies| ask(p, json!({ "do": "shows" })).unwrap()["state"].clone();
+    let ask = |p: &TvPage, a: serde_json::Value| p.answer(&a);
+    let state = |p: &TvPage| ask(p, json!({ "do": "shows" })).unwrap()["state"].clone();
     let films = ask(&page, json!({ "do": "films" })).unwrap();
     let id = films["titles"][0]["files"][0]["id"].as_str().unwrap().to_string();
     let item = r.shelf().titles[0].files[0].keys.clone();
@@ -554,20 +560,20 @@ fn a_tv_with_a_pin_gives_nothing_until_it_is_typed() {
     assert!(set(Some("12")).is_err());
     set(Some("204816")).unwrap();
     assert!(r.l.laptop.manage(&Manage::Tvs).unwrap().tvs.unwrap()[0].pin);
-    let until = |p: &TvMovies, what: &str| r.l.until(what, || { ask(p, json!({ "do": "step" })).unwrap(); state(p) == what });
+    let until = |p: &TvPage, what: &str| r.l.until(what, || { ask(p, json!({ "do": "step" })).unwrap(); state(p) == what });
     until(&page, "locked");
-    let closed = |p: &TvMovies| {
+    let closed = |p: &TvPage| {
         assert_eq!(state(p), "locked");
         for a in [json!({ "do": "films" }), json!({ "do": "place", "file": id, "at": 1 }), json!({ "do": "subtitles", "item": item })] {
             assert!(ask(p, a.clone()).is_err(), "{a}");
         }
-        assert!(p.bytes(&id, 0, 1).is_err() && p.picture(&item).is_err() && p.tv().item(&item, false).is_err());
+        assert!(p.bytes(&id, 0, 1).is_err() && p.picture("p", &item).is_err() && p.tv().item(&item, false).is_err());
         assert!(p.tv().shelf().is_none() && p.tv().watching().is_none() && p.tv().note("movies").is_none() && !p.playing());
         let shown = ask(p, json!({ "do": "shows" })).unwrap();
         assert!(shown["name"] == "" && shown["number"].is_null(), "{shown}");
     };
     closed(&page);
-    let types = |p: &TvMovies, pin: &str| ask(p, json!({ "do": "unlock", "pin": pin })).unwrap()["ok"] == true;
+    let types = |p: &TvPage, pin: &str| ask(p, json!({ "do": "unlock", "pin": pin })).unwrap()["ok"] == true;
     assert!(!types(&page, "204817") && !types(&page, ""));
     closed(&page);
     assert!(types(&page, "204816"));
@@ -591,7 +597,7 @@ fn a_tv_with_a_pin_gives_nothing_until_it_is_typed() {
     drop(page);
     let page = started(&r);
     for _ in 0..2 { assert!(!types(&page, "111111")); }
-    let wait = |p: &TvMovies| ask(p, json!({ "do": "shows" })).unwrap()["wait"].as_u64().unwrap();
+    let wait = |p: &TvPage| ask(p, json!({ "do": "shows" })).unwrap()["wait"].as_u64().unwrap();
     assert!((50..=60).contains(&wait(&page)));
     assert!(!types(&page, "204816"));
     drop(page);

@@ -4,209 +4,139 @@
 //! the list holds now, and for nothing else.
 use commonty_app_device::on_tv::{OnTv, Shelf};
 use commonty_app_device::played::Played;
+use commonty_app_device::tv_page::{Plays, TvApp};
 use commonty_app_device::tvs::Listed;
 use commonty_movies_store::tv::{stored_at, File, List, OnTv as Title, Stopped};
-use commonty_storage_net::film::Film;
-use commonty_storage_net::tv_watch::Watching;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The most of a film handed to the page at once
 const MOST: u64 = 4 << 20;
 /// Its part of what the TV leaves for the person's devices
 const APP: &str = "movies";
 
-struct Playing {
-    file: String,
-    // it was let in by this letter: a film does not outlive a removal
-    by: Arc<Watching>,
-    film: Arc<Film>,
-}
-
 /// A list as it came, and as it reads: read again only once it is another
 type Read = (Arc<Listed>, Arc<List>);
 
+#[derive(Default)]
 pub struct TvMovies {
-    tv: OnTv,
-    // the list opened, and the bytes it was opened from
     list: Mutex<Option<Read>>,
-    playing: Mutex<Option<Playing>>,
-    // the list whose titles' pictures alone are kept here
-    tidied: Mutex<Option<u64>>,
-}
-
-fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
+    plays: Plays,
 }
 
 fn pictures(l: &List) -> impl Iterator<Item = &String> {
     l.titles.iter().flat_map(|t| t.poster.iter().chain(&t.backdrop).chain(t.files.iter().filter_map(|f| f.still.as_ref())))
 }
+fn files(l: &List) -> impl Iterator<Item = &File> {
+    l.titles.iter().flat_map(|t| &t.files)
+}
+
+fn stopped(tv: &OnTv) -> Stopped {
+    tv.note(APP).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+}
 
 impl TvMovies {
-    pub fn new(tv: OnTv) -> TvMovies {
-        TvMovies { tv, list: Mutex::default(), playing: Mutex::default(), tidied: Mutex::default() }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn tv(&self) -> &OnTv {
-        &self.tv
-    }
-
-    /// One step on (`OnTv::step`), and how long until the next. It asks over
-    /// the network
-    fn step(&self) -> Duration {
-        // said in the log by `step`; the next one tries again
-        let _ = self.tv.step();
-        let now = self.tv.shelf();
-        if now.is_none() {
-            *held(&self.list) = None;
-            *held(&self.playing) = None;
-        }
-        // the pictures of titles that went, once a newer list was read
-        if let Some(s) = now.filter(|s| Some(s.number) != *held(&self.tidied)) {
-            if let Ok(l) = self.list() {
-                self.tv.keep_only(&pictures(&l).cloned().collect::<BTreeSet<_>>());
-                *held(&self.tidied) = Some(s.number);
-            }
-        }
-        self.tv.pause()
-    }
-
-    fn list(&self) -> Result<Arc<List>, String> {
-        let Shelf { list, .. } = self.tv.shelf().ok_or("this TV has no films yet")?;
-        let mut kept = held(&self.list);
+    fn list(&self, tv: &OnTv) -> Result<Arc<List>, String> {
+        let Shelf { list, .. } = tv.shelf().ok_or("this TV has no films yet")?;
+        let mut kept = self.list.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, l)) = kept.as_ref().filter(|(of, _)| Arc::ptr_eq(of, &list)) {
             return Ok(l.clone());
         }
-        let l = Arc::new(List::deserialize(list.apps.get(APP).ok_or("this TV was given no films")?).map_err(|e| e.to_string())?);
+        // a TV that was given none has none
+        let l = Arc::new(list.apps.get(APP).map_or(Ok(List::default()), List::deserialize).map_err(|e| e.to_string())?);
         *kept = Some((list, l.clone()));
         Ok(l)
     }
 
-    /// Whether a film is open in the player
-    pub fn playing(&self) -> bool {
-        held(&self.playing).is_some()
-    }
-
-    fn stopped(&self) -> Stopped {
-        self.tv.note(APP).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
-    }
-
     // where a film is now, kept here
-    fn stop_at(&self, action: &Value) -> Result<(), String> {
-        let (l, file) = (self.list()?, action["file"].as_str().unwrap_or_default());
+    fn stop_at(&self, tv: &OnTv, action: &Value) -> Result<(), String> {
+        let (l, file) = (self.list(tv)?, action["file"].as_str().unwrap_or_default());
         let at = action["at"].as_u64().and_then(|a| u32::try_from(a).ok()).ok_or("say where")?;
-        if !l.titles.iter().flat_map(|t| &t.files).any(|f| f.id == file) {
+        if !files(&l).any(|f| f.id == file) {
             return Err("no such film".into());
         }
-        self.tv.write_note(APP, |had| {
+        tv.write_note(APP, |had| {
             let mut stopped: Stopped = had.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
             stopped.stop(&l, file, at, commonty_app_device::device::now() as i64);
             json!(stopped)
         })
     }
 
-    fn send(&self) {
-        if let Err(e) = self.tv.send_note() {
-            eprintln!("tv: where a film was stopped goes later: {e}");
+    fn subtitles(&self, tv: &OnTv, item: &str) -> Result<Value, String> {
+        if !files(&*self.list(tv)?).any(|f| f.subtitles.iter().any(|(_, i)| i == item)) {
+            return Err("no such subtitles".into());
         }
+        Ok(json!({ "vtt": String::from_utf8_lossy(&tv.item(item, false)?) }))
     }
 
-    /// The page's one question. All but "shows" and "films" may wait for the
-    /// network: never on the window's thread
-    pub fn answer(&self, action: &Value) -> Result<Value, String> {
-        match action["do"].as_str().unwrap_or_default() {
-            // from memory: the page asks often
-            "shows" => {
-                let mut v = serde_json::to_value(self.tv.shows()).map_err(|e| e.to_string())?;
-                v["number"] = json!(self.tv.shelf().map(|s| s.number));
-                Ok(v)
-            }
-            // the page asks again after `ms`; one that is under way goes on
-            "step" => Ok(json!({ "ms": self.step().as_millis() as u64 })),
-            "films" => {
-                let (list, stopped) = (self.list()?, self.stopped());
-                Ok(json!({ "titles": list.titles.iter().map(|t| title(t, &stopped)).collect::<Vec<_>>() }))
-            }
-            // where a film is now: kept at once, then brought to the boxes. One
-            // that does not get there goes with a later step
-            "place" => {
-                self.stop_at(action)?;
-                self.send();
-                Ok(json!({ "ok": true }))
-            }
-            // nobody is at the TV any more. Where a film was goes with it, as
-            // nothing is taken once it is locked
-            "lock" => {
-                if action["file"].is_string() {
-                    if let Err(e) = self.stop_at(action) {
-                        eprintln!("tv: where a film was stopped is not kept: {e}");
-                    }
-                }
-                self.tv.lock();
-                if self.tv.shelf().is_none() {
-                    *held(&self.list) = None;
-                    *held(&self.playing) = None;
-                }
-                self.send();
-                Ok(json!({ "ok": true }))
-            }
-            "unlock" => Ok(json!({ "ok": self.tv.unlock(action["pin"].as_str().unwrap_or_default())? })),
-            "subtitles" => {
-                let (l, want) = (self.list()?, action["item"].as_str().unwrap_or_default());
-                if !l.titles.iter().flat_map(|t| &t.files).any(|f| f.subtitles.iter().any(|(_, i)| i == want)) {
-                    return Err("no such subtitles".into());
-                }
-                Ok(json!({ "vtt": String::from_utf8_lossy(&self.tv.item(want, false)?) }))
-            }
-            "stop" => {
-                *held(&self.playing) = None;
-                Ok(json!({ "ok": true }))
-            }
-            _ => Err("a TV has no such thing".into()),
-        }
-    }
-
-    /// A picture the list names
-    pub fn picture(&self, item: &str) -> Result<Vec<u8>, String> {
-        if !pictures(&*self.list()?).any(|p| p == item) {
-            return Err("no such picture".into());
-        }
-        self.tv.item(item, true)
-    }
-
-    /// A part of a film the list names
-    pub fn bytes(&self, file: &str, start: u64, len: u64) -> Result<Played, String> {
-        let l = self.list()?;
-        let f = l.titles.iter().flat_map(|t| &t.files).find(|f| f.id == file).ok_or("no such film")?;
+    fn part(&self, tv: &OnTv, f: &File, start: u64, len: u64) -> Result<Played, String> {
         if start >= f.size {
             return Err("past the film's end".into());
         }
-        let film = self.film(f)?;
+        let film = self.plays.film(tv, &f.id, || tv.item(&f.keys, false))?;
         let bytes = film.range(stored_at(start), len.min(MOST).min(f.size - start))?;
         if bytes.is_empty() {
             return Err("nothing there".into());
         }
-        // removed while it was read
-        self.tv.shelf().ok_or("this TV was removed")?;
         Ok(Played { bytes, start, total: f.size })
     }
+}
 
-    fn film(&self, f: &File) -> Result<Arc<Film>, String> {
-        let by = self.tv.watching().ok_or("this TV is not let in")?;
-        let same = |p: &&Playing| p.file == f.id && Arc::ptr_eq(&p.by, &by);
-        if let Some(p) = held(&self.playing).as_ref().filter(same) {
-            return Ok(p.film.clone());
+impl TvApp for TvMovies {
+    fn keeps(&self, tv: &OnTv) -> Result<BTreeSet<String>, String> {
+        Ok(pictures(&*self.list(tv)?).cloned().collect())
+    }
+
+    fn answer(&self, tv: &OnTv, action: &Value) -> Option<Result<Value, String>> {
+        Some(match action["do"].as_str()? {
+            "films" => self.list(tv).map(|l| {
+                let stopped = stopped(tv);
+                json!({ "titles": l.titles.iter().map(|t| title(t, &stopped)).collect::<Vec<_>>() })
+            }),
+            // where a film is now: kept at once, then brought to the boxes. One
+            // that does not get there goes with a later step
+            "place" => self.stop_at(tv, action).map(|()| {
+                tv.send_note_or_later();
+                json!({ "ok": true })
+            }),
+            "subtitles" => self.subtitles(tv, action["item"].as_str().unwrap_or_default()),
+            "stop" => {
+                self.plays.end();
+                Ok(json!({ "ok": true }))
+            }
+            _ => return None,
+        })
+    }
+
+    fn picture(&self, tv: &OnTv, kind: &str, id: &str) -> Option<Result<Vec<u8>, String>> {
+        let l = self.list(tv).ok().filter(|_| kind == "p")?;
+        let there = pictures(&l).any(|p| p == id);
+        there.then(|| tv.item(id, true))
+    }
+
+    fn bytes(&self, tv: &OnTv, id: &str, start: u64, len: u64) -> Option<Result<Played, String>> {
+        let l = self.list(tv).ok()?;
+        let f = files(&l).find(|f| f.id == id)?;
+        Some(self.part(tv, f, start, len))
+    }
+
+    fn left(&self, tv: &OnTv, action: &Value) {
+        if action["file"].is_string() {
+            if let Err(e) = self.stop_at(tv, action) {
+                eprintln!("tv: where a film was stopped is not kept: {e}");
+            }
         }
-        // asked for without holding up a film that plays; of two at once the
-        // later is kept, and either reads the same
-        let film = Arc::new(by.film(&self.tv.item(&f.keys, false)?)?);
-        *held(&self.playing) = Some(Playing { file: f.id.clone(), by, film: film.clone() });
-        Ok(film)
+    }
+
+    fn playing(&self) -> bool {
+        self.plays.any()
+    }
+
+    fn let_go(&self) {
+        *self.list.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.plays.end();
     }
 }
 

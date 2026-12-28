@@ -253,9 +253,11 @@ crate::titlebar: #[cfg(not(target_os = "linux"))] pub fn buttons()
 crate::titlebar: #[cfg(target_os = "linux")] pub fn buttons()
 crate::tv: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
 crate::tv: pub fn is_one() -> bool
+crate::tv: pub fn may_be_one() -> bool
 crate::tv: pub fn on(app: &tauri::AppHandle) -> bool
 crate::tv: pub fn scheme(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
 crate::tv: pub fn start(app: &tauri::App, dir: &Path) -> Result<(), Box<dyn std::error::Error>>
+crate::tv: pub fn window(app: &tauri::App, page: Option<&str>) -> tauri::Result<()>
 crate::tvtest: pub fn on() -> bool
 crate::tvtest: pub fn run(app: tauri::AppHandle)
 crate::tvtest: pub fn start()

@@ -20,7 +20,9 @@ mod movies_tv;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::sitting::Sitting;
+use commonty_app_device::tvs::{Record, TvPart};
 use commonty_storage::client::Client;
+use commonty_storage_net::tv_give::Giving;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -35,8 +37,14 @@ impl Service for Movies {
     fn keep_keys(&self, sitting: &Sitting, client: &Client) {
         movies::keep_keys(sitting, client);
     }
-    fn after_sync(&self, device: &Device) {
-        device.behind("movies", |s| movies_tv::give(s.device()));
+    fn tv_folders(&self) -> &'static [&'static str] {
+        &["movies/"]
+    }
+    fn tv_part(&self, device: &Device, given: &serde_json::Value, giving: &mut Giving) -> Result<TvPart, String> {
+        movies_tv::part(device, given, giving)
+    }
+    fn tv_left(&self, device: &Device, record: &Record) -> Result<(), String> {
+        movies_tv::take_places(device, record)
     }
     fn forget(&self, _: &Device, _: u64) {
         movies::forget();

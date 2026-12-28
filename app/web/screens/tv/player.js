@@ -24,7 +24,9 @@ const clock = (t) => {
   return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
 };
 
-export function playFilm({ f, at, ask, url, name, place, closed }) {
+const CAST = "This TV cannot play this film as it is stored. Open it on your phone or computer and cast it to this TV.";
+// `place`: told where it was stopped; none, and that is kept nowhere
+export function playFilm({ f, at, ask, url, name, place, closed, cannot = CAST }) {
   closePlayer(false);
   const plays = ["mp4", "m4v", "mov"].includes(f.container) && window.MediaSource;
   const source = plays ? new MediaSource() : null;
@@ -62,7 +64,7 @@ export function playFilm({ f, at, ask, url, name, place, closed }) {
     wait.hidden = true;
     page.classList.add("refused");
     const back = el("c-button", { label: "Back", onclick: () => closePlayer(true) });
-    over.replaceChildren(el("h1", { text: name }), el("p", { text: "This TV cannot play this film as it is stored. Open it on your phone or computer and cast it to this TV." }), el("div", { dataset: { line: "" } }, back));
+    over.replaceChildren(el("h1", { text: name }), el("p", { text: cannot }), el("div", { dataset: { line: "" } }, back));
     focused(over);
   };
   // the film's own time, and what waits for bytes says so after a moment
@@ -94,14 +96,14 @@ export function playFilm({ f, at, ask, url, name, place, closed }) {
 // where the film is now, told; not twice the same, and not where it barely began
 function keep(p) {
   const at = p.target ?? p.video.currentTime;
-  if (now !== p || p.refused || Math.floor(at) <= STARTED || Math.floor(at) === p.kept) return;
+  if (now !== p || !p.place || p.refused || Math.floor(at) <= STARTED || Math.floor(at) === p.kept) return;
   p.kept = Math.floor(at);
   p.place(at, p.of());
 }
 // the same, for the app to keep as it locks
 export const stoppedAt = () => {
   const at = now ? Math.floor(now.target ?? now.video.currentTime) : 0;
-  return at > STARTED && !now.refused ? { file: now.f.id, at, paused: now.video.paused } : { paused: now?.video.paused };
+  return at > STARTED && now.place && !now.refused ? { file: now.f.id, at, paused: now.video.paused } : { paused: now?.video.paused };
 };
 // the remote's Home, or the TV switched off: nobody watches any more
 document.addEventListener("visibilitychange", () => { if (document.hidden) now?.video.pause(); });

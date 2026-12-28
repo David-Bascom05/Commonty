@@ -41,6 +41,7 @@ pub mod signin;
 pub mod sitting;
 pub mod trust;
 mod tv_lock;
+pub mod tv_page;
 pub mod tvs;
 pub mod uploads;
 

@@ -3,7 +3,9 @@
 //! nothing else of the app is there to be asked for.
 use crate::{device::Device, photos};
 use commonty_app_device::on_tv::OnTv;
+use commonty_app_device::tv_page::TvPage;
 use commonty_app_movies::movies_on_tv::TvMovies;
+use commonty_app_photos::photos_on_tv::TvPhotos;
 use std::path::Path;
 use tauri::http::{Request, Response};
 use tauri::Manager;
@@ -37,7 +39,7 @@ pub fn window(app: &tauri::App, page: Option<&str>) -> tauri::Result<()> {
 
 /// Whether the app was started as a TV's
 pub fn on(app: &tauri::AppHandle) -> bool {
-    app.try_state::<TvMovies>().is_some()
+    app.try_state::<TvPage>().is_some()
 }
 
 #[cfg(target_os = "android")]
@@ -50,29 +52,29 @@ fn store(dir: &Path) -> Box<dyn commonty_app_keystore::KeyStore> {
 }
 
 /// What the TV's page stands on. The page asks for each
-/// step (`TvMovies`), so nothing goes on behind it
+/// step (`TvPage`), so nothing goes on behind it
 pub fn start(app: &tauri::App, dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let own = dir.join("tv");
     // where the users service is; never signed in, and no command reaches it
     let device = Device::open(dir);
-    app.manage(TvMovies::new(OnTv::new(own.clone(), store(&own), Box::new(move || device.users()))));
+    app.manage(TvPage::new(OnTv::new(own.clone(), store(&own), Box::new(move || device.users())), vec![Box::new(TvMovies::default()), Box::new(TvPhotos::default())]));
     window(app, Some("tv.html"))?;
     // as on a phone, but never over a film (updater.rs)
     #[cfg(target_os = "android")]
     {
         let handle = app.handle().clone();
-        crate::updater::start_when(app.handle().clone(), move || !handle.state::<TvMovies>().playing());
+        crate::updater::start_when(app.handle().clone(), move || !handle.state::<TvPage>().playing());
     }
     crate::testexit::set(app.handle());
     crate::tvtest::run(app.handle().clone());
     Ok(())
 }
 
-/// What the page asks (`TvMovies::answer`), off the window's thread, as it may
+/// What the page asks (`TvPage::answer`), off the window's thread, as it may
 /// wait for the network
 #[tauri::command(async)]
-fn tv(movies: tauri::State<'_, TvMovies>, action: serde_json::Value) -> Result<serde_json::Value, String> {
-    movies.answer(&action)
+fn tv(page: tauri::State<'_, TvPage>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    page.answer(&action)
 }
 
 /// The window's calls on a TV: `tv` alone
@@ -85,7 +87,8 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
     answer(invoke)
 }
 
-/// `/p/<item>`, a picture; `/v/<file>`, a part of a film
+/// `/p/<item>`, a picture; `/s/<photo>`, a photo; `/v/<file>`, a part of a
+/// film or video
 pub fn scheme(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
     let answer = || {
@@ -100,9 +103,9 @@ pub fn scheme(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Response<Ve
     if request.method() == tauri::http::Method::OPTIONS {
         return refused(204);
     }
-    let Some(m) = app.try_state::<TvMovies>() else { return refused(404) };
+    let Some(m) = app.try_state::<TvPage>() else { return refused(404) };
     match request.uri().path().trim_start_matches('/').split_once('/') {
-        Some(("p", item)) => match m.picture(item) {
+        Some((kind @ ("p" | "s"), id)) => match m.picture(kind, id) {
             Ok(b) => answer().header("content-type", "image/jpeg").body(b).unwrap_or_default(),
             Err(_) => refused(404),
         },

@@ -415,6 +415,13 @@ impl OnTv {
         })
     }
 
+    /// The same, where a later step may bring it as well
+    pub fn send_note_or_later(&self) {
+        if let Err(e) = self.send_note() {
+            eprintln!("tv: what it leaves goes later: {e}");
+        }
+    }
+
     /// Everything of the person's goes, and the key with it: a TV let in again
     /// is a new one to the boxes
     pub fn clear(&self) -> Result<(), String> {

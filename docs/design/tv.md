@@ -11,8 +11,8 @@ Status: this page is the design. What is built is said at its end.
 
 - **It opens** the films and series the person lets it have, and nothing
   else: their names, pictures, subtitles and the videos themselves. Photos
-  and Music come later, each off until the person turns it on, and Photos
-  only as albums picked one by one.
+  are off until the person turns on an album for the TV, and then it opens
+  the albums picked, one by one. Music comes later, off until it is turned on.
 - **It never opens** mail, passwords, files, Git, settings, or anything in
   Movies that was not given to it. It holds no key of the account, so this is
   not a rule the TV follows: it has nothing that would open them.
@@ -75,6 +75,9 @@ name, no title, and no key that opens anything.
 | A TV at work that no device knows of | it gets nothing until its record is on the boxes |
 | Someone with the remote tries PINs | five tries, then waits of 1, 5, 15 and 60 minutes, which neither a restart nor the TV's clock shortens |
 | Whoever takes the TV apart finds the PIN | it opens nothing but that TV, and the person is told to choose another than their devices' |
+| Something blurred or cropped away in a photo is seen on the TV | a photo with edits goes there only as edited, drawn on the person's device, with no key of it as it was taken; one whose edits do not read stays away |
+| A hidden photo, or one in Trash, in an album the TV has | it is on no TV's list |
+| Where a photo was taken, or what was written to it | the TV is not told |
 | An old request sent again | a proof is for one box and one request, once (limited-keys.md) |
 
 Each gets its test with the part that meets it.
@@ -126,8 +129,10 @@ finds the removal, or no pass it may go on from. Removing is made from the TV's
 first pass and the Worker's number alone, and needs no box to answer. Where
 the Worker does not answer, the TV is not removed and the person is told.
 
-The app does this after a sync, behind it (`app/movies/src/movies_tv.rs`), and
-only where the films, the boxes or what the TV was given changed. A device
+The app does this after a sync, behind it (`app/device/src/tvs.rs`, with each
+app's part from its own crate: `tv_part` in `hooks.rs`), and only where the
+apps' files, the boxes or what the TV was given changed. All apps' parts go in
+one list: where one cannot be made now, the TV keeps the list it has. A device
 gives nothing by a view of the library that is more than 10 minutes old, or
 with titles it could not read: it would take back what another device gave.
 The library is held for one title at a time and never while a box is asked, so
@@ -166,7 +171,8 @@ Its page is `app/web/tv.html`, apart from the phone's and the computer's. On a
 TV, as the system says it is one (`leanback`), the app opens that page and
 nothing else (`app/tauri/src/tv.rs`): the page has one command, for what is
 shown, the titles and a subtitle's text, and one address, for a picture or a
-part of a film that the list holds now (`app/movies/src/movies_on_tv.rs`). It
+part of a film that the list holds now (`app/device/src/tv_page.rs`, and for
+each app its own part: `movies_on_tv.rs`, `photos_on_tv.rs`). It
 is never told the name of the item with a film's keys. A TV that is cleared
 answers neither, in the middle of a film too.
 
@@ -226,6 +232,31 @@ still serves it, the TV clears itself. A box that lies can so make a TV forget
 its list, and the person lets it in again; it gains nothing. A TV let in again
 makes a new key first.
 
+### Photos
+
+A TV has none until the person turns on an album for it, under Settings,
+Account, TVs, Change. Only their own albums are offered, not those others
+share with them. An album turned on is given as it is from then on: a photo put
+into it later reaches the TV too, and one taken out, hidden or put in Trash
+leaves it.
+
+What the TV gets (`commonty_photos_store::tv`) is an item for each small
+picture, and one for each album with the chunk keys of its photos' files. A
+photo as it was taken is not copied: its keys open the screen picture the
+person keeps of it, 2560 px at most, and never the original. One with edits is
+drawn on the person's device, small and whole, and goes as items of its own;
+its unedited pictures and their keys are never named. A video is played from
+its original, by ranges, as a film is; one with edits stays away. A photo this
+cannot be done for now waits, and holds up no other.
+
+The list says when a photo was taken, its size, and how long a video is. Not
+its place, its caption, its file's name, its camera, or who is on it. The small
+pictures a TV has shown are kept on it, sealed; whole ones are not.
+
+On its page Films and Photos stand above, once the TV has both. An album opens
+as a grid, a photo over the whole glass, left and right to the next, and Back
+to where it was. A video the TV cannot play says so.
+
 ## The pass
 
 What a box goes by (`commonty_accounts_limited::tv`, `commonty-storage-net`'s
@@ -248,7 +279,8 @@ those added later with it.
 Tests: `core/storage/net/tests/tv.rs`, `core/storage/net/tests/tv_give.rs`,
 `core/accounts/limited/tests/tv.rs`,
 `core/storage/store/tests/adding_tv.rs`, `core/storage/store/tests/shelf.rs`,
-`core/movies/store/tests/tv.rs`, `app/movies/src/e2e_tv.rs`,
+`core/movies/store/tests/tv.rs`, `core/photos/store/tests/tv.rs`,
+`app/movies/src/e2e_tv.rs`, `app/photos/src/e2e_tv.rs`,
 `tests/window/tv.mjs` (its page in a real browser, by a remote's keys),
 `commonty-app --tv-test` (`app/tauri/src/tvtest.rs`: in the real window, a TV
 refuses every other command of the app). The app starts on
@@ -267,11 +299,12 @@ an Android TV emulator in `android-tv-vm` (`tests/android/tv.sh`), a run started
 - Where a film was stopped, kept on the TV and known on the other devices.
 - The app updating itself.
 - The PIN.
+- Photos: the albums turned on for it.
 
 Not yet, and needed before it is offered to people: a run on a real TV, an
 update on one with it. A TV whose Android is 32-bit takes a package of its own
 (`android-tv-apk`, app/android.nix), built once a day and for each release,
 signed with a release, and offered on no page yet. And later: films a TV cannot play as they
 are stored; choosing single
-titles for a TV (it gets all); telling a TV of a box added later; a film stored
+titles for a TV (it gets all); Music; telling a TV of a box added later; a film stored
 before files had chunk keys of their own, which waits; reaching a box through a relay.

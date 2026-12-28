@@ -1755,6 +1755,10 @@ impl Device {
                 self.tv_pin(&hex_key(key)?, pin.as_ref().map(|p| p.as_str()))?;
                 Step { done: true, ..Step::default() }
             }
+            Manage::TvPhotos { key, albums } => {
+                self.tv_albums(&hex_key(key)?, albums)?;
+                Step { done: true, ..Step::default() }
+            }
             Manage::Revoke { key, pin } => {
                 self.ask_again(pin)?;
                 let key = hex_key(key)?;

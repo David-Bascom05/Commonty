@@ -57,10 +57,6 @@ pub(crate) struct Mem {
     // videos downloading now, and the parts each has
     downloading: HashMap<String, u64>,
     keys: Option<(Secret, Secret)>,
-    // what each TV's films were made of when it last got them all (movies_tv.rs)
-    pub(crate) tvs: HashMap<[u8; 32], [u8; 32]>,
-    // held while they are given: one round at a time
-    pub(crate) giving: Arc<Mutex<()>>,
 }
 type Secret = zeroize::Zeroizing<[u8; 32]>;
 impl OfSitting for Mem {

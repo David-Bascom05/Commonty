@@ -12,7 +12,7 @@ import { browser, page } from "./corner.mjs";
 const [web, chromium, film, pictures] = process.argv.slice(2);
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 const bytes = await readFile(film);
-const failed = [], ranges = [], places = [];
+const failed = [], ranges = [], places = [], wholes = [];
 let held = 0;
 const hold = (ok, what) => { if (ok) held++; else { failed.push(what); console.error(`NOT SO: ${what}`); } };
 
@@ -25,6 +25,7 @@ const server = createServer(async (req, res) => {
     if (n === "none") { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "content-type": "image/svg+xml" }); res.end(poster(n.length * 7 + n.charCodeAt(n.length - 1))); return;
   }
+  if (path.startsWith("photo/s/")) { wholes.push(path.slice(8)); res.writeHead(200, { "content-type": "image/svg+xml" }); res.end(poster(path.charCodeAt(path.length - 1))); return; }
   if (path.startsWith("photo/v/")) {
     const [, a, b] = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "") ?? [0, 0, bytes.length];
     const part = bytes.subarray(Number(a), Number(b) + 1);
@@ -51,6 +52,15 @@ const APP = `(() => {
   const show = { id: "s1", kind: "show", name: "A Series With a Rather Long Name That Goes Past One Line of the Screen", year: 2020, added: 1, overview: "Its story.", poster: "s", backdrop: "sb",
     files: [1, 2].flatMap((s) => [1, 2, 3, 4, 5, 6].map((e) => file("e" + s + e, { season: s, episode: e, name: "The One With the Number " + e, still: "still" + e, place: s === 1 && e < 3 ? { at: 399, of: 400, when: 9, done: true, started: false } : null }))) };
   window.__titles = [...films, show];
+  const photo = (id, more) => ({ id, taken: 1718400000 + 86400 * id.charCodeAt(1), offset: 120, tile: "t" + id, ms: null, ...more });
+  const some = (a, n) => Array.from({ length: n }, (_, i) => photo("p" + String.fromCharCode(65 + i) + a));
+  const albums = Array.from({ length: 6 }, (_, i) => ({ id: "a" + i, name: ["Lake", "Grandma's ninetieth birthday with everyone there", "Winter", "Garden", "Walks", "Old"][i], photos: some(i, 14 + i) }));
+  albums[0].photos[2] = photo("vC0", { ms: 400000 });
+  albums[0].photos[3] = photo("broken", { ms: 3000, tile: null });
+  albums.push({ id: "a9", name: "Nothing in it", photos: [] });
+  window.__albums = [];
+  window.__unread = true;
+  window.__all = albums;
   window.__asked = [];
   const code = { state: "code", code: "ABCD-EFGH-JKLM-NPQR", qr: Array.from({ length: 29 }, (_, y) => Array.from({ length: 29 }, (_, x) => ((x * y + x) % 3 ? "1" : "0")).join("")), name: "", check: "", said: "", number: null };
   window.__say = (s) => { window.__shows = { ...code, ...s }; };
@@ -68,6 +78,8 @@ const APP = `(() => {
     window.__asked.push(name + " " + action.do);
     if (action.do === "shows") return window.__shows;
     if (action.do === "films") return { titles: window.__titles };
+    if (action.do === "albums" && window.__unread) throw "not read";
+    if (action.do === "albums") return { albums: window.__albums };
     if (action.do === "subtitles") return { vtt: "WEBVTT\\n\\n00:00.000 --> 06:40.000\\nHallo, " + action.item + "\\n" };
     if (action.do === "step") return { ms: 2000 };
     if (action.do === "lock") { (window.__locks ??= []).push(action); if (window.__pin) window.__say({ state: "locked", wait: 0 }); }
@@ -143,6 +155,9 @@ for (const [width, height] of [[960, 540], [1280, 720]]) {
   // ---- the films, by the arrows
   await p.run("window.__say({ state: 'in', name: 'ann', number: 3 })");
   await has("the films", "h2", "Continue watching");
+  // (the albums did not read: the films are there all the same)
+  hold(await p.run("window.__unread && window.__asked.includes('tv albums')"), `${at}: the films show though the albums do not read`);
+  await p.run("window.__unread = false");
   hold((await focus()) === "Film E", `${at}: the film part-way seen is first, not ${await focus()}`);
   await good("films");
   await press("up", "left");
@@ -214,6 +229,8 @@ for (const [width, height] of [[960, 540], [1280, 720]]) {
   await press("ok");
   await p.until("document.querySelector('.tv-video').paused", `${at}: paused`);
   // paused: where it stands is told at once, for the TV may be switched off
+  // (the engine can stand at 0:00 for a moment first, until the player puts it back)
+  await p.until("(() => { const v = document.querySelector('.tv-video'); return !v.seeking && v.currentTime > 70; })()", `${at}: paused, it stands where it was`);
   const told = await p.run("[window.__places.at(-1), Math.floor(document.querySelector('.tv-video').currentTime)].flat()");
   hold(told[0] === "v0" && Math.abs(told[1] - told[2]) <= 1, `${at}: a paused film's place is told: ${told}`);
   await press("right");
@@ -311,6 +328,77 @@ for (const [width, height] of [[960, 540], [1280, 720]]) {
   await p.run("window.__pin = null");
   await good("unlocked");
 
+  // ---- photos, once an album was turned on for this TV
+  hold(!(await p.run("Boolean(document.querySelector('.tv-tabs'))")), `${at}: no word of photos on a TV that has none`);
+  await p.run("window.__albums = window.__all, window.__say({ state: 'in', name: 'ann', number: 7 })");
+  await has("the tabs", ".tv-tab", "Photos");
+  await good("tabs");
+  for (let i = 0; i < 12; i++) await press("up");
+  await press("right");
+  hold((await focus()) === "Photos", `${at}: up from the films to the tabs (${await focus()})`);
+  await good("tab-focus");
+  await press("ok");
+  await has("the albums", ".tv-name", "Lake");
+  hold(!(await p.run("document.body.innerText")).includes("Nothing in it"), `${at}: an empty album is not shown`);
+  await press("down");
+  hold((await focus()).startsWith("Lake"), `${at}: down to the first album (${await focus()})`);
+  await good("albums");
+  await press("down");
+  await good("albums-2");
+  await press("up", "ok");
+  await has("an album", "h1", "Lake");
+  await good("album");
+  await press("down", "down");
+  await good("album-end");
+  await press("up", "up", "ok");
+  await p.until("document.querySelector('.tv-photo img[src$=\"s/pA0\"]')?.complete", `${at}: a photo on the whole glass`);
+  await has("its day", ".tv-day", "1 of 14");
+  await good("photo");
+  await press("left");
+  await has("nothing before the first", ".tv-day", "1 of 14");
+  await press("right", "right");
+  await has("a video", ".tv-photo button", "Play");
+  await good("video");
+  await press("ok");
+  await p.until("document.querySelector('.tv-video')?.currentTime > 0.3", `${at}: the video plays`);
+  const told2 = await p.run("window.__places.length");
+  // far enough in that a film's place would be kept
+  await p.run("document.querySelector('.tv-video').currentTime = 90");
+  await p.until("document.querySelector('.tv-video').currentTime > 89 && !document.querySelector('.tv-video').seeking", `${at}: 90 s into the video`);
+  await press("ok");
+  await p.until("document.querySelector('.tv-video').paused", `${at}: the video paused`);
+  hold((await p.run("window.__places.length")) === told2, `${at}: where a video stopped is kept nowhere`);
+  await back();
+  hold((await focus()) === "Play" && !(await p.run("Boolean(document.querySelector('.tv-player'))")), `${at}: Back to the video (${await focus()})`);
+  await press("right", "ok");
+  await has("one it cannot play", ".tv-controls p", "cannot play this video");
+  await good("video-refused");
+  await press("ok", "right");
+  await p.until("!document.querySelector('.tv-day') || document.querySelector('.tv-day').hidden", `${at}: the day goes after a moment`);
+  await back();
+  hold((await p.run("document.activeElement.dataset.at")) === "4", `${at}: Back to the album, on the photo last seen`);
+  // a newer list waits while an album is open
+  await p.run("window.__albums = window.__all.slice(1), window.__say({ state: 'in', name: 'ann', number: 8 })");
+  await new Promise((r) => setTimeout(r, 1300));
+  hold((await p.run("Boolean(document.querySelector('.tv-album'))")), `${at}: an open album stays`);
+  hold((await back()) === true, `${at}: Back to the albums`);
+  await p.until("!document.body.innerText.includes('Lake')", `${at}: then the newer list is drawn`);
+  await good("albums-newer");
+  // locked with a photo open: none of it is left
+  await press("down", "ok", "ok");
+  await p.until("document.querySelector('.tv-photo')", `${at}: a photo open`);
+  await p.run("window.__pin = '204816', window.__say({ state: 'locked', wait: 0 })");
+  await has("the PIN over a photo", "h1", "This TV's PIN");
+  hold(!(await p.run("Boolean(document.querySelector('img'))")), `${at}: nothing of the photos behind the PIN`);
+  await type("204816");
+  await has("the photos again", ".tv-name", "Winter");
+  // photos alone, and then films alone
+  await p.run("window.__films = window.__titles, window.__titles = [], window.__say({ state: 'in', name: 'ann', number: 9 })");
+  await has("photos alone", "h1", "Photos");
+  await good("photos-alone");
+  await p.run("window.__titles = window.__films, window.__albums = [], window.__pin = null, window.__say({ state: 'in', name: 'ann', number: 10 })");
+  await has("films alone", "h2", "Films");
+
   // ---- removed while a film plays: nothing of the person's is left
   await p.run("document.querySelector('[data-key=\"Films/f0\"]').focus()");
   await press("ok", "ok");
@@ -320,10 +408,11 @@ for (const [width, height] of [[960, 540], [1280, 720]]) {
   hold(!/Film|Series|ann/.test(await p.run("document.body.innerText")) && !(await p.run("Boolean(document.querySelector('video, img'))")), `${at}: nothing is left of the films`);
   await good("removed");
   const asked = await p.run("[...new Set(window.__asked)].sort().join()");
-  hold(asked === "tv films,tv lock,tv place,tv shows,tv step,tv stop,tv subtitles,tv unlock", `${at}: the page asks one command: ${asked}`);
+  hold(asked === "tv albums,tv films,tv lock,tv place,tv shows,tv step,tv stop,tv stopVideo,tv subtitles,tv unlock", `${at}: the page asks one command: ${asked}`);
   await p.close();
 }
 hold(!ranges.includes("v1"), "a film that cannot play is not asked for");
+hold(!wholes.some((w) => w.startsWith("v") || w === "broken"), "a video has no whole picture to ask for");
 hold(places.some((a) => a > 0), "the film was read in parts");
 await b.close();
 server.close();

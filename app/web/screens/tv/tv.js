@@ -1,5 +1,5 @@
 // The app on a TV (docs/design/tv.md, On the TV): the code that lets it in,
-// the films it was given, and the player, all by a remote's arrows, OK and
+// the films and photos it was given, and the player, all by a remote's arrows, OK and
 // Back. Nothing is typed here but the TV's PIN, where it has one. The page asks the app one command, "tv".
 "use strict";
 
@@ -7,6 +7,7 @@ import "../../kit/logo.js";
 import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
 import { drawQr } from "../../kit/qr.js";
+import { albumOpen, albumsPage, leavePhotos, photoKey, photoOpen, photosBack } from "./photos.js";
 import { lockScreen } from "./pin.js";
 import { focus, focused, move } from "./remote.js";
 import { closePlayer, playerBack, playerKey, playing, playFilm, stoppedAt } from "./player.js";
@@ -19,8 +20,9 @@ const view = document.getElementById("view");
 // not answered: what is shown stays, and it is asked again
 const logged = (e) => console.info(String(e));
 
-// what the app last said, the films, and the title open over them
-let shows = null, films = [], open = null;
+// what the app last said, the films and the albums, which of the two is
+// shown, and the title open over them
+let shows = null, films = [], albums = [], tab = "films", open = null;
 // the app's own rule (progress.rs): less is barely begun, and so near its end
 // it was seen
 const STARTED = 30;
@@ -39,7 +41,7 @@ const clock = (t) => {
 function placeOf(f) {
   return f.place?.started ? { at: f.place.at, of: f.place.of, when: f.place.when } : null;
 }
-const image = (item) => (item ? el("img", { src: `${base}p/${item}`, alt: "", loading: "lazy", decoding: "async", onerror: (e) => e.target.remove() }) : null);
+const image = (item, kind = "p") => (item ? el("img", { src: `${base}${kind}/${item}`, alt: "", loading: "lazy", decoding: "async", onerror: (e) => e.target.remove() }) : null);
 const bar = (p) => {
   if (!p?.of) return null;
   const i = el("i");
@@ -73,7 +75,7 @@ function letIn(s) {
       el("h1", { text: "Let this TV in" }),
       el("p", { text: "In Commonty on your phone or computer: Settings, Account, Add a device. Scan this, or type:" }),
       el("code", { text: s.code }),
-      el("p", { className: "tv-small", text: "Anyone at this TV can then play your films and series, and nothing else." })),
+      el("p", { className: "tv-small", text: "Anyone at this TV can then play your films and series. It opens nothing else unless you choose it." })),
     s.qr.length ? qr : null);
 }
 
@@ -130,7 +132,7 @@ function library() {
   };
   const row = (list) => list.map((t) => [t, null]);
   const of = (kind) => films.filter((t) => (t.kind === "show") === (kind === "show")).sort((a, b) => a.name.localeCompare(b.name));
-  return el("section", { className: "tv-library" },
+  return el("section", { className: "tv-library" }, tabs(),
     el("div", { className: "tv-top" }, el("div", { className: "tv-back" }), el("div", { className: "tv-about" })),
     el("div", { className: "tv-lines" },
       ...lines("Continue watching", going.slice(0, ACROSS)),
@@ -138,6 +140,16 @@ function library() {
       ...lines("Films", row(of("film"))),
       ...lines("Series", row(of("show")))));
 }
+
+// from the films to the photos and back, where the TV has both
+function tabs() {
+  if (!films.length || !albums.length) return null;
+  const one = (name, text) => el("button", { type: "button", className: "tv-tab", /* one of the TV's two halves */ ariaPressed: String(tab === name), dataset: { key: `tab/${name}` }, text,
+    onclick: () => { if (tab !== name) { tab = name; draw(); } } });
+  return el("div", { className: "tv-tabs", dataset: { line: "" } }, one("films", "Films"), one("photos", "Photos"));
+}
+const photos = () => el("section", { className: "tv-library" }, tabs() ?? el("h1", { className: "tv-head", text: "Photos" }),
+  albumsPage(albums, { image: (kind, id) => image(id, kind), play: watch }));
 
 function empty(s) {
   return el("section", { className: "tv-gate" }, el("div", { className: "tv-words" }, el("c-logo", { tone: "light" }),
@@ -150,9 +162,11 @@ function empty(s) {
 function draw() {
   const key = document.activeElement?.dataset?.key;
   open = null;
-  view.replaceChildren(films.length ? library() : empty(shows));
+  leavePhotos();
+  if (!albums.length || (tab !== "photos" && !films.length)) tab = films.length ? "films" : "photos";
+  view.replaceChildren(films.length || albums.length ? (tab === "photos" ? photos() : library()) : empty(shows));
   const same = key && [...view.querySelectorAll("[data-key]")].find((c) => c.dataset.key === key);
-  if (same) focus(same); else focused(view);
+  if (same) focus(same); else focus(view.querySelector(".tv-lines button")) ?? focused(view);
 }
 
 // ---- one title
@@ -211,6 +225,11 @@ function start(t, f, at) {
     } });
 }
 
+// a photo album's video: nothing of it is kept
+const watch = (p, name, closed) => playFilm({ f: { id: p.id, container: "mp4", ms: p.ms, subtitles: [] }, at: 0, ask, url: `${base}v/${p.id}`, name, place: null,
+  cannot: "This TV cannot play this video. Open it on your phone or computer.",
+  closed: () => { ask({ do: "stopVideo" }).catch(() => {}); /* it only lets memory go */ closed(); } });
+
 function closeTitle() {
   const { from } = open;
   open = null;
@@ -227,10 +246,11 @@ const root = () => open?.page ?? view;
 window.__back = () => {
   if (playing()) { playerBack(); return true; }
   if (open) { closeTitle(); return true; }
-  return false;
+  return photosBack();
 };
 document.addEventListener("keydown", (e) => {
   if (playing()) { if (playerKey(e)) e.preventDefault(); return; }
+  if (photoOpen() && photoKey(e)) { e.preventDefault(); return; }
   if (e.key.startsWith("Arrow")) { e.preventDefault(); move(root(), e.key); }
   else if (locked?.key(e.key)) e.preventDefault();
   // held down, OK is one press
@@ -260,8 +280,10 @@ async function look() {
   if (same === drawn) return;
   if (s.state === "in") {
     // a newer list waits for the film that plays, and for the title that is open
-    if (shows?.state === "in" && (playing() || open)) return;
-    films = s.number === null ? [] : (await ask({ do: "films" })).titles;
+    if (shows?.state === "in" && (playing() || open || albumOpen())) return;
+    // one that does not read takes nothing from the other
+    const of = (what) => (s.number === null ? {} : ask({ do: what }).catch((e) => { logged(e); return {}; }));
+    [films, albums] = [(await of("films")).titles ?? [], ((await of("albums")).albums ?? []).filter((a) => a.photos.length)];
     [shows, locked] = [s, null];
     draw();
   } else if (s.state === "locked" && locked) {
@@ -269,7 +291,8 @@ async function look() {
   } else {
     // removed: what it showed goes at once
     closePlayer(false);
-    [films, open, shows, locked] = [[], null, s, null];
+    leavePhotos();
+    [films, albums, open, shows, locked] = [[], [], null, s, null];
     if (s.state === "locked") {
       locked = lockScreen(s.wait, (pin) => ask({ do: "unlock", pin }).then(async (r) => { await look(); return r.ok; }));
       view.replaceChildren(locked.page);

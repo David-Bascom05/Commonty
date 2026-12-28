@@ -84,3 +84,22 @@
 .tv-menu { position: absolute; right: var(--edge-x); bottom: 120px; width: 280px; max-height: 340px; overflow: hidden; padding: var(--s3); border-radius: var(--r-md); background: var(--navy); }
 .tv-choice { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: var(--s3); border: 0; border-radius: var(--r-sm); background: none; font-size: var(--t-md); text-align: left; }
 .tv-menu .tv-choice:focus { outline-offset: -4px; }
+
+.tv-tabs { display: flex; gap: var(--s3); padding: var(--edge-y) var(--edge-x) 0; }
+.tv-tab { padding: var(--s1) var(--s4); border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-3); font-size: var(--t); font-weight: 600; }
+.tv-tab[aria-pressed="true"] { background: var(--navy-2); color: var(--ink); }
+.tv-tabs + .tv-top { flex-basis: 200px; }
+.tv-tabs + .tv-top .tv-about { padding-top: var(--s3); }
+.tv-head, .tv-album h1 { padding: var(--edge-y) var(--edge-x) 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-albums { padding-top: var(--s4); }
+.tv-albums .tv-meta { padding-top: 0; }
+.tv-album { height: 100%; display: flex; flex-direction: column; }
+.tv-album h1 { flex-shrink: 0; padding-bottom: var(--s3); }
+.tv-tile { position: relative; flex: 0 0 130px; height: 130px; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--navy-2); display: flex; align-items: center; justify-content: center; overflow: hidden; scroll-margin: var(--s4) var(--edge-x) var(--edge-y); }
+.tv-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tv-tile .icon, .tv-tile svg { position: relative; filter: drop-shadow(0 0 4px black); }
+.tv-photo { position: relative; height: 100%; background: black; }
+.tv-photo > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.tv-plays { position: absolute; inset: 0; display: grid; place-content: center; }
+.tv-plays button { font-size: var(--t-md); }
+.tv-day { position: absolute; left: var(--edge-x); bottom: var(--edge-y); margin: 0; text-shadow: var(--shade); }

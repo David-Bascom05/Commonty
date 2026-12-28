@@ -1441,6 +1441,7 @@ impl Device {
                 crate::hooks::after_sync(self);
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
+                self.behind("tvs", |s| s.device().give_tvs());
             }
             Err(_) => self.left(),
         }

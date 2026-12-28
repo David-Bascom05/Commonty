@@ -95,6 +95,7 @@ struct World {
     tv: bool,
     tvs: Vec<&'static str>,
     tv_pin: bool,
+    tv_albums: Vec<String>,
     holding: Option<String>,
     update_ready: bool,
     empty: bool,
@@ -131,6 +132,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     tv: false,
     tvs: Vec::new(),
     tv_pin: false,
+    tv_albums: Vec::new(),
     holding: None,
     update_ready: false,
     empty: false,
@@ -784,13 +786,17 @@ fn manage(action: Value) -> Result<Value, String> {
         }
         "tvs" => {
             let w = world();
-            Ok(json!({ "tvs": w.tvs.iter().map(|n| json!({ "key": "bb01", "name": n, "added": 1_790_000_000, "pin": w.tv_pin })).collect::<Vec<_>>() }))
+            Ok(json!({ "tvs": w.tvs.iter().map(|n| json!({ "key": "bb01", "name": n, "added": 1_790_000_000, "pin": w.tv_pin, "albums": w.tv_albums })).collect::<Vec<_>>() }))
         }
         "tvPin" => {
             if action["pin"].as_str().is_some_and(|p| p != "204816") {
                 return Err("another PIN than was typed".into());
             }
             world().tv_pin = action["pin"].is_string();
+            Ok(json!({ "done": true }))
+        }
+        "tvPhotos" => {
+            world().tv_albums = action["albums"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect();
             Ok(json!({ "done": true }))
         }
         "removeTv" => {
@@ -2859,11 +2865,13 @@ fn desktop() -> Vec<Step> {
         s("AddTvAsks", "__w.world({ camera: false, tv: true }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('settings', { tab: 'account' }); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); setTimeout(() => __w.world({ compared: true }), 900); }))", "=document.querySelector('.adding h2')?.textContent === 'Let this TV play your films?' && document.querySelector('.adding .who')?.textContent.includes('Living room') && document.querySelector('.adding .check-number')?.textContent === '482 913' && document.activeElement?.textContent === 'No'"),
         s("AddTvAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Your films will appear on it')"),
         s("TvListed", "__w.click('.adding c-button button', 'Done')", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.querySelector('c-row .title')?.textContent === 'Living room'"),
-        // its PIN, set and then taken away
-        s("TvPin", "__w.click('.sect:not([hidden]) c-row .act', 'Set PIN')", "=document.querySelector('.flow h1')?.textContent === 'PIN for Living room' && document.querySelector('c-pin#tv-pin') && !document.querySelector('.flow').textContent.includes('Remove PIN')"),
+        // an album turned on for it; its PIN, set and then taken away
+        s("TvChange", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow h1')?.textContent === 'Living room' && [...document.querySelectorAll('.flow c-toggle button')].some((b) => b.ariaLabel === 'Grandma 90' && b.ariaChecked === 'false')"),
+        s("TvAlbumOn", "document.querySelector('.flow c-toggle button').click(); setTimeout(() => __w.click('.back-link'), 300)", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent.includes('Shows photo albums')"),
+        s("TvPin", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow c-toggle button')?.ariaChecked === 'true' && document.querySelector('c-pin#tv-pin') && !document.querySelector('.flow').textContent.includes('Remove PIN')"),
         s("TvPinSet", "__w.type('#tv-pin input', '204816'); __w.click('.flow c-button button', 'Save PIN')", "=[...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent.includes('Asks for a PIN')"),
-        s("TvPinChange", "__w.click('.sect:not([hidden]) c-row .act', 'Change PIN')", "=document.querySelector('.flow')?.textContent.includes('Remove PIN')"),
-        s("TvPinOff", "__w.click('.flow c-button button', 'Remove PIN')", "=[...document.querySelectorAll('.sect:not([hidden]) c-row .act')].some((b) => b.textContent === 'Set PIN')"),
+        s("TvPinChange", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act').click()", "=document.querySelector('.flow')?.textContent.includes('Remove PIN')"),
+        s("TvPinOff", "__w.click('.flow c-button button', 'Remove PIN')", "=(() => { const t = [...document.querySelectorAll('.sect:not([hidden])')].find((x) => x.querySelector('h2')?.textContent === 'TVs')?.textContent; return t?.includes('Shows photo albums') && !t.includes('Asks for a PIN'); })()"),
         s("TvRemoveAsks", "[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').querySelector('c-row .act:last-child').click()", "=[...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').textContent.includes('will stop playing within seconds')"),
         s("TvRemoved", "__w.click('.sect c-row .acts .danger', 'Remove')", "=!document.querySelector('.tab').textContent.includes('Living room') && [...document.querySelectorAll('.sect')].find((x) => x.querySelector('h2')?.textContent === 'TVs').hidden"),
         s("AddKey", "__w.world({ camera: false, tv: false, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),

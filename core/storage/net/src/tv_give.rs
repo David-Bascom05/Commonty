@@ -134,6 +134,16 @@ impl<'a> Giving<'a> {
         self.key.clone()
     }
 
+    /// Whether every box has the item already
+    pub fn has(&self, name: &str) -> bool {
+        self.boxes.values().all(|b| b.has.contains(name))
+    }
+
+    /// The newest list on the boxes: what the TV has now
+    pub fn before(&self) -> Option<Vec<u8>> {
+        self.boxes.values().filter_map(|b| self.listed(b)).max_by_key(|l| l.0).map(|l| l.1)
+    }
+
     /// On every box that lacks it. An error when none has it.
     pub fn put(&mut self, item: Item) -> Result<(), String> {
         let name = self.tv.on_shelf(&item.name);
