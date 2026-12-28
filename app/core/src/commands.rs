@@ -54,6 +54,7 @@ pub const COMMANDS: &[&str] = &[
     "projects",
     "dictation",
     "passwords",
+    "people",
     "explain",
     "emoji",
     "files",
