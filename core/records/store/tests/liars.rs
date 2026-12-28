@@ -75,7 +75,12 @@ impl PieceStore for Lying {
         match self.lies("put", name) {
             Some(("put: kept, and is not", _)) => return Ok(()),
             Some(("put: not kept, and is", _)) => {
-                self.had.lock().unwrap().entry(name.into()).or_default().push(bytes.to_vec());
+                // but not over another: a name is written once
+                let mut had = self.had.lock().unwrap();
+                let held = had.entry(name.into()).or_default();
+                if held.is_empty() {
+                    held.push(bytes.to_vec());
+                }
                 return Err(io::ErrorKind::TimedOut.into());
             }
             Some(_) => return Err(io::ErrorKind::AlreadyExists.into()),

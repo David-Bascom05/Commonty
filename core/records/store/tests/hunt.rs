@@ -2839,3 +2839,106 @@ fn a_note_the_read_copy_missed_is_shown() {
     shown.push(("another device: of 4", b.list(&T, 10).len()));
     assert_eq!(shown.iter().map(|s| s.1).collect::<Vec<_>>(), [3, 3, 3, 4, 4], "{shown:?}");
 }
+
+/// A box to which `name` comes only later
+struct NotYet {
+    of: Once,
+    name: &'static str,
+    yet: std::sync::atomic::AtomicBool,
+}
+
+impl PieceStore for NotYet {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.of.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        if name.ends_with(self.name) && !self.yet.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.of.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.of.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.of.exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.of.delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.of.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.of.free()
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        self.of.list_page(prefix, after, limit)
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        self.of.space()
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.of.disks()
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    fn takes_records(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
+}
+
+/// While `a` syncs, just after it has read who may write, `c` joins, and `b`
+/// writes having seen what `c` wrote: `a` takes that batch, and writes. The
+/// next sync breaks off, wherever that is: its own notes stay on its screen
+#[test]
+fn own_notes_stay_though_a_sync_breaks_off_after_another_joined() {
+    let mut wrong = Vec::new();
+    for calls in 0..40 {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = NotYet { of: Once(DirStore::create_local(&d.path().join("box")).unwrap()), name: "/access/00000000000000000002", yet: true.into() };
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let at = |who: &str| d.path().join(who);
+        let (mut a, mut b, mut c) = (open(&at("a"), 11), open(&at("b"), 12), open(&at("c"), 13));
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+        add(&mut c, "of c");
+        sync(&mut c, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(1));
+        place.yet.store(false, std::sync::atomic::Ordering::Relaxed);
+        sync(&mut a, &boxes, days(1));
+        place.yet.store(true, std::sync::atomic::Ordering::Relaxed);
+        for note in ["of a, one", "of a, two"] {
+            add(&mut a, note);
+        }
+        let own = |a: &Db| a.list(&T, 10).into_iter().filter_map(|id| a.text(&T, id, A)).filter(|t| t.starts_with("of a")).count();
+        assert_eq!(own(&a), 2);
+        let said = a.syncer().unwrap().sync_at(&[&Going(&place, calls.into())], days(1)).map_err(|e| e.to_string());
+        a.refresh().unwrap();
+        let after = own(&a);
+        let more = a.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, "of a, three");
+        });
+        let more = more.map_err(|e| e.to_string());
+        let shown = own(&a);
+        drop(a);
+        let mut a = open(&at("a"), 11);
+        let again = own(&a);
+        for _ in 0..3 {
+            for db in [&mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let end: Vec<usize> = [&a, &b, &c].iter().map(|db| db.list(&T, 10).len()).collect();
+        if (after, shown, again) != (2, 3, 3) || more.is_err() || end != [5; 3] {
+            wrong.push(format!("broken off after {calls} calls, {said:?}: a shows {after} of its 2 notes; one more {more:?}: {shown} of 3; opened again {again} of 3; in the end {end:?} of 5"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
