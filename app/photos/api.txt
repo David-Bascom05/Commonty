@@ -12,6 +12,7 @@ crate: pub mod photos_filing
 crate: pub mod photos_fit
 crate: pub mod photos_glance
 crate: pub mod photos_import
+crate: pub mod photos_locked
 crate: pub mod photos_mend
 crate: pub mod photos_phone
 crate: pub mod photos_zoom
@@ -179,6 +180,21 @@ crate::photos_import: pub trait PhotosImportExt :: fn photos_pending(&self) -> u
 crate::photos_import: pub trait PhotosImportExt :: fn photos_program_imported(&self, failed: Option<String>)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_resume(&self)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_send_one(&self, f: Found) -> Result<(), String>
+crate::photos_locked: impl Its
+crate::photos_locked: impl OfSitting for Pending
+crate::photos_locked: impl PhotosLockedExt for Device
+crate::photos_locked: impl Place<'_>
+crate::photos_locked: pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<(), String>
+crate::photos_locked: pub struct To<'a>
+crate::photos_locked: pub struct To<'a> :: pub adder: &'a SigningKey
+crate::photos_locked: pub struct To<'a> :: pub boxes: &'a[(u64, String)]
+crate::photos_locked: pub struct To<'a> :: pub owner: Key
+crate::photos_locked: pub trait Keys
+crate::photos_locked: pub trait Keys :: fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, String>
+crate::photos_locked: pub trait Keys :: fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, String>
+crate::photos_locked: pub trait PhotosLockedExt
+crate::photos_locked: pub trait PhotosLockedExt :: fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool
+crate::photos_locked: pub type Reach<'a> = dyn Fn(&To) -> Vec<(u64, Box<dyn DropBox>)> + 'a
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
 crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
@@ -207,6 +223,7 @@ crate::photos_phone: impl OfSitting for Gallery
 crate::photos_phone: impl PhotosPhoneExt for Device
 crate::photos_phone: impl Take for Backup<'_>
 crate::photos_phone: pub trait Phone
+crate::photos_phone: pub trait Phone :: fn keys(&self) -> Option<&dyn crate::photos_locked::Keys>
 crate::photos_phone: pub trait Phone :: fn list(&self) -> Result<Vec<Listed>, String>
 crate::photos_phone: pub trait Phone :: fn now(&self) -> Result<Now, String>
 crate::photos_phone: pub trait Phone :: fn open(&self, uri: &str) -> Picking
@@ -228,5 +245,6 @@ crate::prelude: pub use crate::photos_albums::PhotosAlbumsExt
 crate::prelude: pub use crate::photos_backup::PhotosBackupExt
 crate::prelude: pub use crate::photos_filing::PhotosFilingExt
 crate::prelude: pub use crate::photos_import::PhotosImportExt
+crate::prelude: pub use crate::photos_locked::PhotosLockedExt
 crate::prelude: pub use crate::photos_mend::PhotosMendExt
 crate::prelude: pub use crate::photos_phone::PhotosPhoneExt

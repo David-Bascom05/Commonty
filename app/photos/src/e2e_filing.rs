@@ -19,9 +19,9 @@ use ed25519_dalek::SigningKey;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-struct Two { _w: World, laptop: Arc<Device>, other: Device, store: DirStore }
+pub(crate) struct Two { pub(crate) _w: World, pub(crate) laptop: Arc<Device>, pub(crate) other: Arc<Device>, pub(crate) store: DirStore }
 
-fn two() -> Two {
+pub(crate) fn two() -> Two {
     crate::register();
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
@@ -41,20 +41,22 @@ fn two() -> Two {
     let sending = laptop.clone();
     std::thread::spawn(move || sending.upload_loop());
     w.boxes = laptop.with_client(|c| Ok(c.cat.boxes.clone())).unwrap();
-    let other = w.device("other");
+    let other = Arc::new(w.device("other"));
     other.sign_in(&SignIn::Recovery { name: "david".into(), key: Zeroizing::new(recovery), pin: pin() }).unwrap();
+    let sending = other.clone();
+    std::thread::spawn(move || sending.upload_loop());
     let store = DirStore::open(&w.tmp.path().join("box")).unwrap();
-    for d in [&*laptop, &other] { d.photos(&serde_json::json!({ "do": "session" })).unwrap(); }
+    for d in [&laptop, &other] { d.photos(&serde_json::json!({ "do": "session" })).unwrap(); }
     Two { _w: w, laptop, other, store }
 }
 
-fn jpeg(shade: u8) -> Vec<u8> {
+pub(crate) fn jpeg(shade: u8) -> Vec<u8> {
     let img = image::RgbImage::from_fn(320, 240, |x, y| image::Rgb([x as u8, y as u8, shade]));
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&img).unwrap();
     out
 }
-fn count(d: &Device) -> u64 { d.photos(&serde_json::json!({ "do": "summary" })).unwrap().as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum() }
+pub(crate) fn count(d: &Device) -> u64 { d.photos(&serde_json::json!({ "do": "summary" })).unwrap().as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum() }
 
 impl Two {
     // as a locked phone puts one down: the names and their sealed bytes
@@ -76,10 +78,10 @@ impl Two {
         self.put(&all);
         (item.id, all)
     }
-    fn put(&self, all: &[(String, Vec<u8>)]) { for (n, b) in all { self.store.put(n, b).unwrap(); } }
-    fn left(&self) -> usize { self.store.list("drops/").unwrap().len() }
+    pub(crate) fn put(&self, all: &[(String, Vec<u8>)]) { for (n, b) in all { self.store.put(n, b).unwrap(); } }
+    pub(crate) fn left(&self) -> usize { self.store.list("drops/").unwrap().len() }
     // passes until it is so
-    fn until(&self, d: &Device, what: &str, so: impl Fn() -> bool) {
+    pub(crate) fn until(&self, d: &Device, what: &str, so: impl Fn() -> bool) {
         let began = std::time::Instant::now();
         while !so() {
             assert!(began.elapsed() < std::time::Duration::from_secs(40), "{what}");

@@ -27,6 +27,7 @@ crate::watched: impl Watched :: pub fn add(&mut self, folders: Vec<PathBuf>)
 crate::watched: impl Watched :: pub fn folders(&self) -> &[PathBuf]
 crate::watched: impl Watched :: pub fn has(&self, path: &Path, size: u64, modified: i64) -> bool
 crate::watched: impl Watched :: pub fn learn(&mut self, pass: &Watched)
+crate::watched: impl Watched :: pub fn note(&mut self, path: PathBuf, size: u64, modified: i64, sha256: String)
 crate::watched: impl Watched :: pub fn pass(&mut self, now: i64, from: &dyn From, app: &dyn Take)
 crate::watched: impl Watched :: pub fn remove(&mut self, at: usize)
 crate::watched: impl Watched :: pub fn view(&self, now: &Progress) -> Value
