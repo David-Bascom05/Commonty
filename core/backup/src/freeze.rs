@@ -5,7 +5,7 @@
 //! So a second process stands beside this one before the first is frozen, and
 //! does nothing but wait. It thaws everything when this program ends, however
 //! it ends, when it hangs, and in any case when the time is up. Then the freeze
-//! does not count (`thaw` is an error), as somebody may have written meanwhile.
+//! does not count (`thaw` says so), as somebody may have written meanwhile.
 //! And if that process is gone, nothing is frozen, or it is thawed at once.
 //!
 //! Left over: both killed at the same moment. So the second one leaves the
@@ -158,9 +158,9 @@ impl Freezer {
         Ok(going_on)
     }
 
-    /// They go on. An error if one of them had gone on before: then this freeze
-    /// does not count
-    pub fn thaw(&mut self) -> Result<()> {
+    /// They go on. Whether all were frozen until now: if not, this freeze does
+    /// not count
+    pub fn thaw(&mut self) -> Result<bool> {
         let mut early = false;
         let mut failed = None;
         for i in (0..self.fs.len()).rev() {
@@ -182,10 +182,7 @@ impl Freezer {
         if let Some(e) = failed {
             return Err(Error::Refused(format!("a filesystem was not thawed: {e}")));
         }
-        if early {
-            return Err(Error::Refused("the time was up before all was read".into()));
-        }
-        heard
+        heard.map(|()| !early)
     }
 }
 

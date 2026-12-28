@@ -112,7 +112,9 @@ mod linux {
         GUARD.store(f.guard(), SeqCst);
         f.freeze()?;
         std::thread::sleep(Duration::from_millis(100));
-        f.thaw()?;
+        if !f.thaw()? {
+            return Err(Error::Refused("the time was up before all was read".into()));
+        }
         println!("{}", count.load(SeqCst));
         Ok(())
     }

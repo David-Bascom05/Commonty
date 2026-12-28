@@ -252,7 +252,7 @@ crate::freeze: impl Freezer
 crate::freeze: impl Freezer :: pub fn freeze(&mut self) -> Result<Vec<usize>>
 crate::freeze: impl Freezer :: pub fn guard(&self) -> u32
 crate::freeze: impl Freezer :: pub fn new(mounts: &[&Path]) -> Result<Self>
-crate::freeze: impl Freezer :: pub fn thaw(&mut self) -> Result<()>
+crate::freeze: impl Freezer :: pub fn thaw(&mut self) -> Result<bool>
 crate::freeze: impl Freezer :: pub fn with(mounts: &[&Path], limit: Duration, step: Box<dyn Fn()>) -> Result<Self>
 crate::freeze: pub const LIMIT: Duration
 crate::freeze: pub struct Freezer
