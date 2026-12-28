@@ -598,6 +598,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   const pictureOut = () => Promise.race([told, new Promise((ok) => setTimeout(ok, 250))]);
   video.addEventListener("seeked", () => {
     trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
+    clearTimeout(landing);
     if (nextSeek === null) return;
     // the next one only once this one's picture is out: a jump begun in the
     // moment the last had landed hung the window's player for good (AV1, the
