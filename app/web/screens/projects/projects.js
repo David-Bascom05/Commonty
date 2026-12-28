@@ -148,6 +148,12 @@ async function refresh() {
   const k = placeKey(p);
   try {
     await loadHome();
+    // its team is gone since (deleted, on another device too): the person's
+    // own issues, and no error
+    if (p.team && place === p && !home.teams.some((t) => t.id === p.team)) {
+      place = { kind: "mine" };
+      return refresh();
+    }
     if (p.kind === "issue") issues.set(p.id, await ask({ do: "issue", id: p.id }));
     else if (["roadmap", "initiatives"].includes(p.kind)) roadmapAns = await ask({ do: "roadmap" });
     else if (p.kind === "projects") await Promise.all((home?.teams ?? []).filter((t) => !p.team || t.id === p.team).map((t) => ask({ do: "team", team: t.id }).then((m) => metas.set(t.id, m))));
