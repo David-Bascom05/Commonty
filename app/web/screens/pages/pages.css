@@ -250,8 +250,6 @@
 .pages-screen .dbtable tr > :first-child:has(> .dbtick) { padding-left: 30px; }
 .pages-screen .dbtable .dbtick { position: absolute; left: 8px; top: 9px; margin: 0; opacity: 0; }
 .pages-screen .dbtable tr:hover > * > .dbtick, .pages-screen .dbtable .dbtick:focus-within, .pages-screen .ticking .dbtable .dbtick { opacity: 1; }
-.pages-screen .pthen .dbtick { display: none; }
-.pages-screen .pthen .dbtable tr > :first-child:has(> .dbtick) { padding-left: 0; }
 .pages-screen .dbtable tr.ticked > td, .pages-screen .dbtable tr.ticked > td:first-child { background: var(--picked); }
 .pages-screen .dbbar { position: relative; }
 .pages-screen .dbticked { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; gap: 4px 8px; overflow-x: auto; background: var(--paper); }
@@ -519,7 +517,7 @@
 .pages-screen .pthen .txt:empty::after { content: "\200b"; } /* an empty line is as high as it was */
 .pages-screen .pthenbare { visibility: hidden; }
 .pages-screen .pthen .pinset .pititle { margin-bottom: 10px; }
-.pages-screen .pthen .dbval { min-height: 36px; color: var(--ink); }
+.pages-screen .pthen .dbval { min-height: 36px; color: var(--ink); overflow-wrap: anywhere; }
 .pages-screen .pthen .dbnext, .pages-screen .pthen .dbname c-iconbutton { display: none; }
 .pages-screen .hcopy { position: absolute; left: -9999px; }
 .pages-screen .hsaid { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
