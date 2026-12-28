@@ -187,6 +187,11 @@ pub struct Look {
     // this device's copy is the same
     changed: Vec<(String, Option<Vec<[u8; 32]>>)>,
     unread: usize,
+    // how many entries this look reads at most, and how many it left
+    most: usize,
+    left: usize,
+    // entries that did not read in an earlier look of the same refresh
+    failed: BTreeSet<String>,
 }
 
 /// The question an edit waits for: what is stored now, and every edit there
@@ -551,10 +556,33 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
 
+// boxes asked for this many entries at once: a library new to a device is
+// thousands of small files
+const AT_ONCE: usize = 8;
+
+// `read` of every name, in their order, `AT_ONCE` of them at a time
+fn each<T: Send>(names: &[&str], read: impl Fn(&str) -> T + Sync) -> Vec<T> {
+    let read = &read;
+    std::thread::scope(|s| {
+        let parts: Vec<_> = names.chunks(names.len().div_ceil(AT_ONCE).max(1))
+            .map(|part| s.spawn(move || part.iter().map(|n| read(n)).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
+
 impl Look {
+    /// At most `most` entries read, the rest left for the next look
+    /// (`left`): a large library is shown as it comes. `failed`: what the
+    /// looks before this one could not read, not asked for again.
+    pub fn at_most(mut self, most: usize, failed: BTreeSet<String>) -> Look { (self.most, self.failed) = (most, failed); self }
+    /// The entries this look did not read.
+    pub fn left(&self) -> usize { self.left }
+    /// Those that did not read, in this look and the ones before it.
+    pub fn failed(&self) -> BTreeSet<String> { self.failed.clone() }
+
     /// Storage as it is now.
     pub fn read(mut self, b: &dyn Blobs) -> Result<Look, String> {
-        let mut unread = 0;
+        let mut unread = self.failed.len();
         let listed = Photos::folded(b, "photos/e/", joined::entry)?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (name, stamp) in &listed {
@@ -562,15 +590,18 @@ impl Look {
             let id = name.trim_start_matches("photos/e/").chars().take(64).collect::<String>();
             by_id.entry(id).or_default().push((name.clone(), stamp.clone()));
         }
-        let mut seen = BTreeSet::new();
-        for (id, copies) in by_id {
-            seen.insert(id.clone());
-            if copies.iter().all(|(n, s)| self.stamps.get(n) == Some(s)) { continue; }
+        let seen: BTreeSet<String> = by_id.keys().cloned().collect();
+        let mut new: Vec<Vec<(String, String)>> = by_id.into_values().filter(|copies| !copies.iter().all(|(n, s)| self.stamps.get(n) == Some(s) || self.failed.contains(n))).collect();
+        self.left = new.len().saturating_sub(self.most);
+        new.truncate(self.most);
+        let names: Vec<&str> = new.iter().flatten().map(|(n, _)| n.as_str()).collect();
+        let mut read = each(&names, |n| read_json::<Item>(b, n)).into_iter();
+        for copies in &new {
             let mut best: Option<Item> = None;
-            for (name, stamp) in &copies {
-                let item: Item = match read_json(b, name) {
+            for (name, stamp) in copies {
+                let item: Item = match read.next().unwrap_or_else(|| Err("not read".into())) {
                     Ok(item) => item,
-                    Err(e) => { eprintln!("photos: {name} not read: {e}"); unread += 1; continue; }
+                    Err(e) => { eprintln!("photos: {name} not read: {e}"); if self.failed.insert(name.clone()) { unread += 1; } continue; }
                 };
                 if best.as_ref().is_none_or(|old| item.changed > old.changed) { best = Some(item); }
                 self.stamps.insert(name.clone(), stamp.clone());
@@ -610,6 +641,8 @@ impl Look {
         listed.sort_by_key(|(n, _)| { let (head, num) = n.rsplit_once('-').unwrap_or((n, "0")); (head.to_string(), num.parse::<u64>().unwrap_or(0)) });
         let mut held: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (at, name) in &self.packs.at { held.entry(name.as_str()).or_default().push(at.as_str()); }
+        let fresh: Vec<&str> = listed.iter().filter(|(n, s)| self.packs.stamps.get(n) != Some(s)).map(|(n, _)| n.as_str()).collect();
+        let mut tables: BTreeMap<&str, Result<Vec<[u8; 32]>, String>> = fresh.iter().copied().zip(each(&fresh, |n| Photos::pack_ids(b, n))).collect();
         for (name, stamp) in &listed {
             let rest = name.trim_start_matches("photos/p/");
             let Some((size, file)) = rest.split_once('/') else { continue };
@@ -618,7 +651,7 @@ impl Look {
             if self.packs.stamps.get(name) == Some(stamp) {
                 for at in held.get(name.as_str()).into_iter().flatten() { packs.at.insert(at.to_string(), name.clone()); }
             } else {
-                let ids = match Photos::pack_ids(b, name) {
+                let ids = match tables.remove(name.as_str()).unwrap_or_else(|| Err("not read".into())) {
                     Ok(ids) => ids,
                     Err(e) => {
                         eprintln!("photos: {name} not read: {e}");
@@ -762,8 +795,11 @@ impl Photos {
     /// `Look::read` holding nothing, then `take`.
     pub fn look(&self) -> Look {
         let was = (self.lib.clone(), self.packs.clone(), self.stamps.clone());
-        Look { lib: was.0.clone(), packs: was.1.clone(), stamps: was.2.clone(), was, changed: Vec::new(), unread: 0 }
+        Look { lib: was.0.clone(), packs: was.1.clone(), stamps: was.2.clone(), was, changed: Vec::new(), unread: 0, most: usize::MAX, left: 0, failed: BTreeSet::new() }
     }
+
+    /// Whether this device ever took anything of the library from storage.
+    pub fn was_read(&self) -> bool { !self.stamps.is_empty() }
 
     /// Whether anything was new; none when the library changed since `look`,
     /// and nothing is taken: look again.

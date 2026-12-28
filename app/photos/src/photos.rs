@@ -317,6 +317,9 @@ pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(devic
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
+/// Whether the account has photos, by the names this device knows.
+pub fn any_stored(device: &Device) -> bool { Store(device).list("photos/e/").is_ok_and(|l| !l.is_empty()) }
+
 // an edit as the window sends it; none: no edits
 fn recipe(v: &Value) -> Result<Option<commonty_photos_core::recipe::Recipe>, String> {
     if v.is_null() { return Ok(None); }
@@ -770,6 +773,10 @@ impl PhotosExt for Device {
             return Ok(json!({ "ok": true }));
         }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places" | "trashKept") {
+            // not read from storage yet on this device, or still being read: the
+            // page says so, and how far it is. Asked before the library is
+            // taken, so that one just finished is never called whole too soon
+            let reading = p.reading().map(|(done, of)| json!({ "done": done, "of": of })).or_else(|| (!p.known()).then(|| json!({})));
             let lib = p.read();
             checked(&lib, action, shown)?;
             return match what {
@@ -781,7 +788,7 @@ impl PhotosExt for Device {
                     let v = view(action)?;
                     let months = lib.summary(v, shown);
                     let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
-                    let answer = json!({ "token": opened(self)?.token,
+                    let answer = json!({ "token": opened(self)?.token, "reading": reading,
                         "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first });
                     settle(self, &lib);
                     Ok(answer)

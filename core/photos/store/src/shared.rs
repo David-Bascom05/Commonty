@@ -5,11 +5,10 @@
 //! place once it is made: until then every read has the library before it,
 //! so a refresh from a slow box keeps no picture waiting either. Nor does it
 //! keep a change waiting: it reads the boxes with nothing held.
-use crate::library::Note;
 use crate::{Blobs, Photos};
 use commonty_photos_core::pack::Size;
 use commonty_storage::merged;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -19,6 +18,10 @@ pub struct Shared {
     now: RwLock<Arc<Photos>>,
     changing: Mutex<()>,
     refreshing: Mutex<()>,
+    // while a refresh has much to read: how many entries are read, of how many
+    reading: Mutex<Option<(usize, usize)>>,
+    // a refresh came to its end with everything read
+    whole: AtomicBool,
 }
 
 /// One change under way: the only one, put in place as it is let go.
@@ -30,7 +33,15 @@ pub struct Change<'a> {
 }
 
 impl Shared {
-    pub fn new(p: Photos) -> Shared { Shared { now: RwLock::new(Arc::new(p)), changing: Mutex::default(), refreshing: Mutex::default() } }
+    pub fn new(p: Photos) -> Shared { Shared { now: RwLock::new(Arc::new(p)), changing: Mutex::default(), refreshing: Mutex::default(), reading: Mutex::default(), whole: AtomicBool::new(false) } }
+
+    /// Whether this device has the library: something of it was read from
+    /// storage, or all was asked for and there is nothing.
+    pub fn known(&self) -> bool { self.whole.load(Relaxed) || self.read().was_read() }
+
+    /// How far a refresh is that reads the library for the first time here, or
+    /// more than `ROUND` entries of it: entries read, and all it reads.
+    pub fn reading(&self) -> Option<(usize, usize)> { *self.reading.lock().unwrap_or_else(|e| e.into_inner()) }
 
     pub fn read(&self) -> Arc<Photos> { self.now.read().unwrap_or_else(|e| e.into_inner()).clone() }
 
@@ -60,31 +71,59 @@ impl Shared {
     /// what was read of the boxes is not read twice. Overtaken `TRIES` times
     /// (an import changes the library every second), it is made of what was
     /// read by then, the change waiting for no box; the rest stays as last
-    /// seen, for the next refresh.
+    /// seen, for the next refresh. Much to read comes in rounds, each in place
+    /// as it is read, so a library new to this device is shown as it comes.
     pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String> {
         let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
         let read = Read { b, had: Mutex::default(), closed: AtomicBool::new(false) };
-        for tried in 0.. {
+        let said = Said(&self.reading);
+        // read by now, and at the last time the record was written down
+        let (mut done, mut kept) = (0, 0);
+        let (mut tried, mut failed, mut written) = (0, BTreeSet::new(), Ok(()));
+        loop {
             let held = (tried == TRIES).then(|| self.changing.lock().unwrap_or_else(|e| e.into_inner()));
             read.closed.store(held.is_some(), Relaxed);
             let before = self.read();
-            let look = before.look().read(&read)?;
+            let look = before.look().at_most(ROUND, failed.clone()).read(&read)?;
             let change = held.unwrap_or_else(|| self.changing.lock().unwrap_or_else(|e| e.into_inner()));
-            if !Arc::ptr_eq(&before, &self.read()) { continue; }
+            if !Arc::ptr_eq(&before, &self.read()) { tried += 1; continue; }
+            tried = 0;
+            let left = look.left();
+            failed = look.failed();
             let mut next = before.as_ref().clone();
             next.turn += 1;
-            let note = next.take(look).unwrap_or(false).then(|| next.note());
+            let new = next.take(look).unwrap_or(false);
+            done += if left > 0 { ROUND } else { 0 };
+            // a round between is written down each time as much again is read:
+            // a stop loses no more than that, and the record is not written
+            // for every round
+            let keep = new && (left == 0 || done >= 2 * kept);
+            if keep { kept = done; }
+            let note = (keep || (left == 0 && kept < done)).then(|| next.note());
             *self.now.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
             // written down with no change kept waiting: a later note wins
             drop(change);
-            return note.map_or(Ok(()), Note::keep);
+            // a disk that takes it not keeps nothing from being shown
+            if let Some(n) = note { written = n.keep(); }
+            if left == 0 { if failed.is_empty() { self.whole.store(true, Relaxed); } return written; }
+            said.say(done, done + left);
         }
-        unreachable!("the last try is overtaken by nothing")
     }
 }
 
 // how often a refresh reads what changes meanwhile left to read
 const TRIES: usize = 2;
+// the entries read before they are shown
+const ROUND: usize = 256;
+
+// how far a refresh is, said until it ends, however it ends
+struct Said<'a>(&'a Mutex<Option<(usize, usize)>>);
+impl Said<'_> {
+    fn say(&self, done: usize, of: usize) { *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((done, of)); }
+}
+impl Drop for Said<'_> {
+    fn drop(&mut self) { *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None; }
+}
 
 // Storage, a listed file's bytes read once for as long as its stamp stays;
 // `closed`, the boxes are asked for nothing more

@@ -47,6 +47,7 @@ crate::photos: impl<'a> Sending<'a> :: pub fn new(d: &'a Device) -> Sending<'a>
 crate::photos: pub enum Bring
 crate::photos: pub enum Bring :: Big(PathBuf, Upload)
 crate::photos: pub enum Bring :: Whole(Upload)
+crate::photos: pub fn any_stored(device: &Device) -> bool
 crate::photos: pub fn app_origin(origin: &str) -> bool
 crate::photos: pub fn fit_size(dims: &str) -> Option<(u32, u32)>
 crate::photos: pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client)

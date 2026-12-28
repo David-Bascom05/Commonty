@@ -303,6 +303,8 @@ export function forgetMonths() { months.clear(); opens.clear(); }
 // the last answer to "open", by view: the grid is drawn from it at once
 // while the device answers again
 const opens = new Map();
+// what a library on its way to this device says of itself
+const coming = ({ done, of, first }) => (first ? "" : of ? `Getting your photos, ${done.toLocaleString()} of ${of.toLocaleString()}` : "Getting your photos");
 // what an "open" waits before the page says the device is busy
 const SLOW_OPEN = 1500;
 
@@ -776,7 +778,7 @@ export const photos = {
     let shown = "";
     const show = (o) => {
       if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
-      const key = JSON.stringify(o.summary);
+      const key = JSON.stringify([o.summary, o.summary.length ? 0 : o.reading]);
       if (key === shown) return;
       shown = key;
       if (o.first) {
@@ -787,7 +789,9 @@ export const photos = {
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
+      // one not read whole on this device yet never says it is empty
+      const none = o.reading ? coming(o.reading) : view === "trash" ? "Trash is empty" : "No photos yet";
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: none })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);
@@ -801,6 +805,14 @@ export const photos = {
     // failing, the page keeps what it shows and says so quietly; it asks
     // again while it is open
     let asking = 0, again = 0;
+    // the device is asked for the library, if nothing asked it yet, and drawn
+    // again as it comes
+    let asked = null, came = false;
+    const read = () => {
+      asked ??= invoke("photos", { action: { do: "refresh" } }).then(() => { if (!left) open(); }, (e) => console.info("photos: library", e)).then(() => setTimeout(() => { asked = null; }, 5000));
+      clearTimeout(again);
+      again = setTimeout(open, 1000);
+    };
     const open = () => {
       if (left) return;
       const n = ++asking;
@@ -808,9 +820,15 @@ export const photos = {
       invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
         clearTimeout(slow);
         if (n !== asking) return;
-        if (!/^Importing/.test(note.textContent)) note.textContent = "";
+        // nothing said at once: an account without photos answers in a moment
+        if (o.reading) o.reading.first = !came;
+        came = true;
+        if (!/^Importing/.test(note.textContent)) note.textContent = o.reading && o.summary.length ? coming(o.reading) : "";
+        // more of it came: its months are read again
+        if (o.reading && JSON.stringify(o.summary) !== JSON.stringify(summary)) forgetMonths();
         opens.set(view, o);
         show(o);
+        if (o.reading) read();
       }, (e) => {
         clearTimeout(slow);
         if (n !== asking) return;
