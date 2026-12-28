@@ -70,20 +70,22 @@ fn an_import_a_lock_stopped_goes_on_after_the_unlock() {
         std::fs::write(&last, [std::fs::read(&first).unwrap(), vec![3; 100]].concat()).unwrap();
         let mut d = that_knows(tmp.path(), KNOWN[0]);
         d.movies_import_picked(vec![first.clone(), stands.clone(), last], false).unwrap();
-        let at = d.clone();
-        let adds = std::thread::spawn(move || at.movies_import_run(&json!({ "titles": [{ "at": 0 }, { "at": 1 }, { "at": 2 }] })));
+        let bytes = [std::fs::read(&first).unwrap(), vec![2; 100]].concat();
+        std::thread::scope(|threads| {
+        let adds = threads.spawn(|| d.movies_import_run(&json!({ "titles": [{ "at": 0 }, { "at": 1 }, { "at": 2 }] })));
         until("the second film's turn", &|| d.movies_import_state()["current"] == "Slow Test (2023).mp4");
         d.lock(commonty_app_core::lock::Why::Asked);
         // its bytes come now, to an import that is over
-        let bytes = [std::fs::read(&first).unwrap(), vec![2; 100]].concat();
         while !adds.is_finished() {
             use std::os::unix::fs::OpenOptionsExt;
             if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(0o4000).open(&stands) { let _ = std::io::Write::write_all(&mut f, &bytes); }
             std::thread::sleep(Duration::from_millis(5));
         }
         let _ = adds.join().unwrap();
-        std::fs::remove_file(&stands).unwrap();
-        std::fs::write(&stands, &bytes).unwrap();
+        });
+        let whole = from.path().join("whole");
+        std::fs::write(&whole, &bytes).unwrap();
+        std::fs::rename(&whole, &stands).unwrap();
         if anew { drop(d); d = again(tmp.path()); }
         d.unlock(Some(PIN)).unwrap();
         let films = || d.movies(&json!({ "do": "open" })).unwrap()["films"].as_array().unwrap().len();
@@ -91,8 +93,35 @@ fn an_import_a_lock_stopped_goes_on_after_the_unlock() {
         let st = d.movies_import_state();
         assert_eq!((&st["errors"], &st["already"], &st["done"]), (&json!([]), &json!([]), &json!(2)), "{st}");
         assert_eq!(st["waiting"], false);
+        // said once, by the first page that opens
+        assert_eq!(st["unsaid"], true);
+        d.movies(&json!({ "do": "importSaid" })).unwrap();
+        assert_eq!(d.movies_import_state()["unsaid"], false);
         // nothing is left to go on with
         d.movies_resume();
         assert_eq!(d.movies_import_state()["done"], 2);
     }
+}
+
+// A file at which the app ended at every start is left out in the end, and
+// said; one that is no longer where it was, too
+#[test]
+fn an_import_does_not_try_one_file_for_ever() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tempfile::tempdir().unwrap();
+    let film = crate::e2e_no_wait::film(from.path());
+    let d = that_knows(tmp.path(), KNOWN[0]);
+    crate::movies::left_by_starts(&d, &[(&film, 5), (&from.path().join("Gone Test (2020).mp4"), 1)]);
+    assert_eq!(d.movies_import_state()["waiting"], true);
+    d.movies_resume();
+    let st = d.movies_import_state();
+    let errors = st["errors"].as_array().unwrap();
+    assert!(errors.len() == 2 && errors[0] == "Quiet Test (2024).mp4: not added in 5 tries; import it again", "{st}");
+    assert_eq!((&st["waiting"], &st["unsaid"]), (&json!(false), &json!(true)));
+    // four starts are not too many
+    crate::movies::left_by_starts(&d, &[(&film, 4)]);
+    d.movies_resume();
+    assert_eq!(d.movies_import_state()["errors"], json!([]));
+    assert_eq!(d.movies(&json!({ "do": "open" })).unwrap()["films"].as_array().unwrap().len(), 1);
 }

@@ -280,7 +280,7 @@ function load(page, here) {
     show(page, l);
     if (wantTitle) { const id = wantTitle; wantTitle = null; openTitle(id); }
     // an upload under way since the page was last open
-    ask({ do: "importState" }).then((s) => { if (s.running || s.waiting) followAdding(); }, () => {});
+    ask({ do: "importState" }).then((s) => { if (s.running || s.waiting || s.unsaid) followAdding(); }, () => {});
     refreshed(page, again, 0);
   }, (e) => {
     opened = true;
@@ -1550,6 +1550,7 @@ async function followAdding() {
       if (!s.running && s.waiting && !s.done && page && performance.now() < until) { await new Promise((ok) => setTimeout(ok, 1000)); continue; }
       if (!s.running) {
         if (s.errors?.length) fail(s.errors.join("\n"));
+        if (s.unsaid) ask({ do: "importSaid" }).catch(() => null); // said at the next opening then
         const said = importSaid(s);
         if (said) toast(said);
         if (page?.isConnected) load(page, spaceId());

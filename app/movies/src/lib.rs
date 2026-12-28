@@ -40,8 +40,7 @@ impl Service for Movies {
     }
     // behind the unlock, which waits for no upload
     fn after_unlock(&self, device: &Device) {
-        let d = device.clone();
-        std::thread::spawn(move || movies::MoviesExt::movies_resume(&d));
+        device.behind("movies", |s| movies::MoviesExt::movies_resume(s.device()));
     }
     fn boxes_changed(&self) {
         movies_convert::boxes_changed();
