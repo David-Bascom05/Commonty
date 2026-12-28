@@ -444,3 +444,6 @@ impl Drop for Showing {
 #[cfg(test)]
 #[path = "movies_cast_film_test.rs"]
 mod tests;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "movies_cast_film_real_test.rs"]
+mod real_tests;
