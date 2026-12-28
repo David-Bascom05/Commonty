@@ -337,6 +337,9 @@ impl Of {
     }
 }
 
+/// Which hosted things a device's networks have, by all the facts
+pub type Joins = Box<dyn Fn(&crate::records::Facts, &crate::records::Hosted) -> bool + Send + Sync>;
+
 /// What a node keeps: checked records only, on disk beside it.
 pub struct Keeper {
     signers: Signers,
@@ -350,6 +353,8 @@ pub struct Keeper {
     // what the disk keeps did not all read, and is not written over until it
     // does or is known to be damaged
     owed: std::sync::atomic::AtomicBool,
+    // `join_only`
+    joins: std::sync::OnceLock<Joins>,
     /// how many times what is held changed
     pub changes: std::sync::atomic::AtomicU64,
 }
@@ -446,6 +451,7 @@ impl Keeper {
     pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper {
         let k = Keeper {
             controller: strong(&signers.controller),
+            joins: Default::default(),
             names: strong(&signers.names),
             held: RwLock::new(Held {
                 log: Log {
@@ -1153,8 +1159,26 @@ impl Keeper {
         }
     }
 
+    /// The networks of the facts, without what `join_only` leaves out.
     pub fn networks(&self, now: u64) -> Vec<crate::rules::Network> {
-        crate::records::networks(&self.facts(now))
+        let mut f = self.facts(now);
+        if let Some(joins) = self.joins.get() {
+            let hosted = std::mem::take(&mut f.hosted);
+            f.hosted = hosted.into_iter().filter(|h| joins(&f, h)).collect();
+        }
+        crate::records::networks(&f)
+    }
+
+    /// From now on `networks` has only the hosted things `joins` says yes to
+    /// (a member's device, privnet.rs); said once. A box has them all.
+    pub fn join_only(&self, joins: Joins) {
+        let _ = self.joins.set(joins);
+        self.rule_changed();
+    }
+
+    /// What `join_only`'s rule says changed: the networks are made anew.
+    pub fn rule_changed(&self) {
+        self.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// How long the log held is, and how many records of each other kind.
@@ -1293,7 +1317,8 @@ impl Records for Keeper {
                 if log::is_removed(&h.log.st.names, &a.key) {
                     return None;
                 }
-                Some(Org { key: ch.create.whose, name: String::from_utf8_lossy(a.name.bytes()).into_owned(), access: ch.access })
+                let log::Kind::Organisation(founder) = a.kind else { return None };
+                Some(Org { key: ch.create.whose, founder, name: String::from_utf8_lossy(a.name.bytes()).into_owned(), access: ch.access })
             })
             .collect()
     }

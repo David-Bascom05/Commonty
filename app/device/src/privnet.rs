@@ -12,12 +12,14 @@
 //!   unprivileged; Android's VpnService, one interface for all of them.
 
 use commonty_network::addr::NetId;
+use commonty_accounts_core::access;
 use commonty_network::kept::{self, Keeper, Signers};
+use commonty_network::records::Org;
 use commonty_network::userspace::Stack;
 use commonty_network::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -103,8 +105,47 @@ pub struct ServerList {
     pub managers: Vec<[u8; 32]>,
 }
 
+/// Whose game servers this device joins the networks of, beside this person's
+/// own and those of the organisations they are a member of. An invitation from
+/// anybody else is asked about first (docs/design/games.md)
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LetIn {
+    /// a guest: each server came by a link they opened themselves
+    pub all: bool,
+    /// this person's friends
+    pub owners: BTreeSet<[u8; 32]>,
+    /// servers this person said yes to
+    pub things: BTreeSet<String>,
+}
+
+impl LetIn {
+    fn has(&self, owner: &[u8; 32], thing: &str) -> bool {
+        self.all || self.owners.contains(owner) || self.things.contains(thing)
+    }
+}
+
+#[derive(Default)]
+struct Gate {
+    me: Option<[u8; 32]>,
+    // None: not known yet in this sitting, which lets nobody else in
+    known: Option<LetIn>,
+}
+
+impl Gate {
+    fn has(&self, orgs: &[Org], owner: &[u8; 32], thing: &str) -> Option<bool> {
+        // an organisation adds whom it likes, so being in one is no yes to its
+        // servers; founding it is, for as long as they are in it
+        let founded = |me: &[u8; 32]| orgs.iter().any(|o| o.key == *owner && o.founder == *me && access::role_of(&o.access, me).is_some());
+        if self.me.is_some_and(|me| me == *owner || founded(&me)) {
+            return Some(true);
+        }
+        self.known.as_ref().map(|l| l.has(owner, thing))
+    }
+}
+
 #[derive(Default)]
 pub struct Privnet {
+    let_in: Arc<Mutex<Gate>>,
     // one_list
     lists: Mutex<()>,
     keeper: Mutex<Option<Arc<Keeper>>>,
@@ -148,7 +189,13 @@ impl Privnet {
         let mut k = self.keeper.lock().unwrap_or_else(|e| e.into_inner());
         if k.is_none() {
             let s = signers?;
-            *k = Some(Arc::new(Keeper::new(s, Some(dir.join(RECORDS_FILE)))));
+            let made = Arc::new(Keeper::new(s, Some(dir.join(RECORDS_FILE))));
+            let let_in = self.let_in.clone();
+            made.join_only(Box::new(move |f, h| {
+                h.kind != commonty_network::records::HostedKind::GameServer
+                    || let_in.lock().unwrap_or_else(|e| e.into_inner()).has(&f.orgs, &h.owner, &h.thing) == Some(true)
+            }));
+            *k = Some(made);
             let s = Settings::read(dir);
             // the saved forwards' ports, taken now
             for f in &s.forwards {
@@ -162,6 +209,41 @@ impl Privnet {
 
     pub fn held(&self) -> Option<Arc<Keeper>> {
         self.keeper.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whose servers are joined, from now on
+    pub fn let_in(&self, now: LetIn) {
+        let mut l = self.let_in.lock().unwrap_or_else(|e| e.into_inner());
+        if l.known.as_ref() != Some(&now) {
+            l.known = Some(now);
+            drop(l);
+            if let Some(k) = self.held() {
+                k.rule_changed();
+            }
+        }
+    }
+
+    /// Whose device this is: their own servers wait for nothing
+    pub fn mine(&self, me: [u8; 32]) {
+        let mut l = self.let_in.lock().unwrap_or_else(|e| e.into_inner());
+        if l.me != Some(me) {
+            l.me = Some(me);
+            drop(l);
+            if let Some(k) = self.held() {
+                k.rule_changed();
+            }
+        }
+    }
+
+    /// Whether `let_in` was said in this sitting
+    pub fn lets_known(&self) -> bool {
+        self.let_in.lock().unwrap_or_else(|e| e.into_inner()).known.is_some()
+    }
+
+    /// Whether `owner`'s server `thing` is joined, or its invitation is still
+    /// to be asked about, by the keeper's organisations. None: not known yet
+    pub fn lets(&self, orgs: &[Org], owner: &[u8; 32], thing: &str) -> Option<bool> {
+        self.let_in.lock().unwrap_or_else(|e| e.into_inner()).has(orgs, owner, thing)
     }
 
     /// A guests ledger this device was given (a step's answer, a read):
@@ -305,6 +387,7 @@ impl Privnet {
     /// On lock: the networks are left with the transport
     pub fn stop(&self) {
         self.run(None);
+        *self.let_in.lock().unwrap_or_else(|e| e.into_inner()) = Gate::default();
     }
 
     // binds a saved forward's port and holds it; one that cannot is down
