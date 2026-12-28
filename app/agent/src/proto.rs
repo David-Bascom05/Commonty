@@ -715,7 +715,7 @@ impl Risk {
             ),
             Risk::DeleteRef { repo, name } => format!("delete {name} in {repo}"),
             Risk::PrivateLosing { repo } => {
-                format!("make {repo} private, losing for good any Git LFS object or comment no box gives back")
+                format!("make {repo} private, losing for good every push, release, package, CI run, issue, pull request, comment and Git LFS object that no box gives back now")
             }
             Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
             Risk::Merge { repo, number: 0 } => format!("change the merge queue of {repo}"),

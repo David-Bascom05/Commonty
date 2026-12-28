@@ -147,7 +147,7 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils qemu-system-x86 qemu-utils
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 qpdf poppler-utils dosfstools ntfs-3g xfsprogs btrfs-progs cryptsetup-bin qemu-system-x86 qemu-utils
           save: "true"
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -279,6 +279,8 @@ jobs:
           COMMONTY_PDF_TOOLS: "1"
           # a computer's saves on real disks under QEMU, its box then lost: required here
           COMMONTY_QEMU_TEST: "1"
+          # each filesystem a backup reads, made and read by its own tools: required here
+          COMMONTY_BACKUP_TOOLS: require
         run: |
           export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
           NODE=$(command -v node)
@@ -635,7 +637,7 @@ jobs:
           cargo clippy --no-deps --target aarch64-linux-android --lib --keep-going \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
-            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-people -p commonty-app-games -p commonty-app-updater -- $DENY
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-people -p commonty-app-games -p commonty-app-backup -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:
           job: android
