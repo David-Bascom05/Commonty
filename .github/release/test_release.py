@@ -396,6 +396,15 @@ class Declaration(unittest.TestCase):
             workers.no_way_back("storage", storage, older, lambda url: {"boxes": [], "at": 1, "mark": "m", "sig": "s"})
         with self.assertRaisesRegex(workers.Refused, "could not be read"):
             workers.no_way_back("storage", storage, older, away)
+        # a live one that answers nothing: only its own code, read whole, lets
+        # it be replaced
+        main = storage["main_module"].encode()
+        workers.no_way_back("storage", storage, older, away, lambda: main + b" // 0.47")
+        for code_read in (lambda: main + b" " + code, lambda: b"", lambda: b"<html>", lambda: away("")):
+            with self.assertRaisesRegex(workers.Refused, "could not be read"):
+                workers.no_way_back("storage", storage, older, away, code_read)
+        with self.assertRaisesRegex(workers.Refused, "NOT DEPLOYED"):
+            workers.no_way_back("storage", storage, older, lambda url: {"sig": "s"}, lambda: main)
         # no other Worker is asked anything
         workers.no_way_back("mail", self.declared["workers"]["mail"], older, never)
 

@@ -164,6 +164,14 @@ class Cloudflare:
             raise Refused(f"{method} {path}: Cloudflare refused: {answer.get('errors')}")
         return answer.get("result")
 
+    def code(self, script):
+        """The modules `script` runs, as one multipart body"""
+        request = urllib.request.Request(f"{API}/accounts/{self.account}/workers/scripts/{script}")
+        request.add_header("Authorization", f"Bearer {self._token}")
+        request.add_header("User-Agent", "commonty-release-train")
+        with urllib.request.urlopen(request, timeout=60) as r:
+            return r.read()
+
     def ask_graphql(self, text):
         request = urllib.request.Request(f"{API}/graphql", data=json.dumps({"query": text}).encode(), method="POST")
         request.add_header("Authorization", f"Bearer {self._token}")
@@ -377,17 +385,26 @@ def answered(url):
         return json.load(r)
 
 
-def no_way_back(name, worker, files, ask=answered):
+def no_way_back(name, worker, files, ask=answered, running=None):
     """Refuses code from before something the live Worker already serves and
     those who hear it never go back from (`no_way_back` in fleet/workers.json).
     Code that has it passes without a question; other code only when the live
-    Worker is seen not to serve it yet, never on no answer"""
+    Worker is seen not to serve it yet. One that does not answer is judged by
+    the code it runs (`running`): without the rule's code it serves nothing of
+    it, and a broken Worker can be replaced"""
     for rule in worker.get("no_way_back", []):
         if any(rule["code"].encode() in data for _, data, _ in files):
             continue
         try:
             served = rule["field"] in ask(rule["url"])
         except (OSError, ValueError) as e:
+            try:
+                live = running() if running else b""
+            except (OSError, Refused):
+                live = b""
+            if worker["main_module"].encode() in live and rule["code"].encode() not in live:
+                print(f"{name}: the live one does not answer ({e}); the code it runs does not have {rule['code']!r} either")
+                continue
             raise Refused(f"{name}: this version lacks {rule['code']!r}, and whether the live one serves it could not be read ({e}); not deployed. {rule['why']}") from None
         if served:
             raise Refused(f"{name}: NOT DEPLOYED, there is no way back to this version. The live one serves {rule['code']!r} and this one does not. {rule['why']}")
@@ -402,7 +419,7 @@ def one(cf, name, worker, fleet, repo, mode, rev, build):
     have = deployed_digest(settings)
     needed = files is not None and have != d
     if needed and mode in ("deploy", "dry-run"):
-        no_way_back(name, worker, files)
+        no_way_back(name, worker, files, running=lambda: cf.code(script))
     if needed and mode in ("deploy", "dry-run"):
         newer = newer_deployed(repo, rev, settings)
         if newer:
