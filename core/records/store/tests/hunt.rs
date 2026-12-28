@@ -507,10 +507,54 @@ fn a_settled_checkpoint_whose_pages_are_none() {
     assert_eq!(read_by_a_new_device(Lie::Pages).as_deref(), Some("song"));
 }
 
+/// The same under the name the honest device's own copy goes by: it takes that
+/// for its copy only once the box gives it back whole
+#[test]
+fn a_settled_checkpoint_that_says_nothing_under_ones_own_name() {
+    assert_eq!(read_by_a_new_device(Lie::Own).as_deref(), Some("song"));
+}
+
+/// The name of a later checkpoint alone, with nothing under it, keeps no true
+/// one off the box
+#[test]
+fn a_later_checkpoint_by_name_alone() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut bad) = (open(&d.path().join("a"), 11), open(&d.path().join("bad"), 12));
+    add(&mut a, "song");
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut bad, &boxes, days(1));
+    }
+    // one has settled before, so that the next is offered at all
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..3 {
+        sync(&mut bad, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    let first = a.store().unwrap().replica.settled().expect("nothing settled").id();
+    let (theirs, log) = (keys(12), bad.store().unwrap().log());
+    let name = theirs.settled_name(1_000_000, &log);
+    place.put(&name, &theirs.seal_as(&name, b"nothing").unwrap()).unwrap();
+    add(&mut a, "another");
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..3 {
+        sync(&mut bad, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    let total: u64 = a.store().unwrap().replica.settled().expect("nothing settled").frontier.values().map(|h| h.count).sum();
+    assert_ne!(a.store().unwrap().replica.settled().unwrap().id(), first);
+    let mine = theirs.settled_name(total, &a.store().unwrap().log());
+    assert!(place.exists(&mine).unwrap(), "the settled checkpoint is on no box");
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Lie {
     None,
     Settled,
+    /// under the honest device's own name
+    Own,
     Pages,
 }
 
@@ -542,6 +586,12 @@ fn read_by_a_new_device(lie: Lie) -> Option<String> {
     let name = keys.settled_name(total, &log);
     if lie == Lie::Settled {
         place.put(&name, &keys.seal_as(&name, b"nothing").unwrap()).unwrap();
+    }
+    if lie == Lie::Own {
+        for log in [log, a.store().unwrap().log()] {
+            let name = keys.settled_name(total, &log);
+            place.put(&name, &keys.seal_as(&name, b"nothing").unwrap()).unwrap();
+        }
     }
     if lie == Lie::Pages {
         let mut store = a.store().unwrap();
@@ -1591,4 +1641,81 @@ impl PieceStore for Unanswered {
         Ok(true)
     }
     commonty_storage::no_retention!();
+}
+
+/// A listed member puts on the box a checkpoint of its own making, and the link
+/// that vouches for it: it names that member alone, and claims a floor over the
+/// others. They go on showing what they confirmed, and writing
+#[test]
+fn a_member_who_vouches_for_its_own_making() {
+    use commonty_records::{checkpoint::Head, Batch, Checkpoint, Seal as _};
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b, mut h) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&d.path().join("h"), 13));
+    let (song, other) = (add(&mut a, "song"), add(&mut b, "other"));
+    add(&mut h, "of h");
+    for _ in 0..2 {
+        for db in [&mut a, &mut b, &mut h] {
+            sync(db, &boxes, days(1));
+        }
+    }
+    let shows = |db: &Db| [song, other].map(|id| db.text(&T, id, A));
+    let well = [Some("song".to_string()), Some("other".to_string())];
+    assert_eq!((shows(&a), shows(&b)), (well.clone(), well.clone()));
+    {
+        let store = h.store().unwrap();
+        let (log, keys) = (store.log(), keys(13));
+        let head = store.replica.applied()[&log];
+        let floor = store.replica.applied().keys().filter(|l| **l != log).map(|l| (*l, 1_000_000)).collect();
+        let cp = Checkpoint { access: 0, after: None, frontier: [(log, Head { ..head })].into(), floor, root: Vec::new() };
+        let plain = Batch { log, n: head.count, num: store.replica.top() + 1, prev: head.last, seen: Vec::new(), ack: Some(cp.id()), ops: Vec::new() }.encode();
+        let mut w = Writer::default();
+        w.varint(1);
+        w.raw(&log);
+        w.varint(head.count);
+        w.bytes(&keys.seal(&log, head.count, &plain));
+        w.raw(&cp.manifest());
+        let name = keys.settled_name(head.count, &log);
+        place.put(&name, &keys.seal_as(&name, &w.0).unwrap()).unwrap();
+        let link = store.chain().next(commonty_records_store::chain::Change::Vouch { id: cp.id(), writers: vec![log] });
+        let name = keys.link_name(link.number);
+        place.put(&name, &keys.seal_as(&name, &link.encode()).unwrap()).unwrap();
+    }
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        for db in [&mut a, &mut b] {
+            said.push(db.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string()));
+            let _ = db.refresh();
+        }
+    }
+    let writes = [&mut a, &mut b].map(|db| db.edit(&T, |e| e.put(song, A, "song")).map_err(|e| e.to_string()));
+    let mut new = open(&d.path().join("new"), 14);
+    let _ = new.syncer().unwrap().sync_at(&boxes, days(1));
+    let _ = new.refresh();
+    assert_eq!((shows(&a), shows(&b), &writes), (well.clone(), well, &[Ok(()), Ok(())]), "a new device: {:?}; the syncs: {said:?}", shows(&new));
+}
+
+/// One file that is no checkpoint, in the folder for them, before the first has
+/// settled: one is offered all the same, or nothing is ever cleaned up
+#[test]
+fn a_stray_name_before_the_first_checkpoint() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+    add(&mut a, "song");
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    let name = keys(12).settled_name(1, &[9; 16]);
+    place.put(&name, b"nothing").unwrap();
+    for _ in 0..4 {
+        for db in [&mut a, &mut b] {
+            db.checkpoint(&boxes).unwrap();
+            sync(db, &boxes, days(1));
+        }
+    }
+    assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
 }
