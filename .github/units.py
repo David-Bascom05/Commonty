@@ -43,6 +43,8 @@ WALKED = {
     # casting: the player's TV button
     "commonty-shared-cast": ["movies"],
     "commonty-app-updater": ["shell"],
+    # nothing in the window uses it yet: its page brings a section of its own
+    "commonty-app-backup": ["shell"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of
