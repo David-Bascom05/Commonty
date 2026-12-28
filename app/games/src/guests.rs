@@ -42,7 +42,7 @@ pub trait GuestsExt {
     fn me(&self) -> Result<Arc<dyn DeviceKey>, String>;
     fn guest_step(&self, account: &Key, act: &Act) -> Result<(), String>;
     fn ledger_read(&self, account: &Key);
-    fn ledger_taken(&self, users: &Users, ledger: &Value);
+    fn ledger_taken(&self, ledger: &Value);
     fn guest_invite(&self, account: &Key, thing: &str) -> Result<Value, String>;
     fn guest_open(&self, account: &Key, link: &str) -> Result<Value, String>;
     fn display_name(&self, account: &Key) -> String;
@@ -96,7 +96,7 @@ impl GuestsExt for Device {
         let users = self.users()?;
         let me = self.me()?;
         let ledger = users.guest_step(account, &Speak(me.as_ref()), act).map_err(plain)?;
-        self.ledger_taken(&users, &ledger);
+        self.ledger_taken(&ledger);
         Ok(())
     }
 
@@ -114,10 +114,10 @@ impl GuestsExt for Device {
     }
 
     // a ledger a step answered: kept, and offered to the box with the rest
-    fn ledger_taken(&self, users: &Users, ledger: &Value) {
+    fn ledger_taken(&self, ledger: &Value) {
         let _ = self.privnet_keeper();
         self.privnet.set_ledger(ledger, false);
-        self.feed.offer(self.privnet.offered(&users.records(), users.signed_head(), &users.access_held()));
+        self.offer_records();
     }
 
     // a member's link to a server they manage: the names log's guest invite
@@ -135,7 +135,7 @@ impl GuestsExt for Device {
         let names = Step::Names(Entry { signer: *account, seq: Users::next_names_seq(&st, account), action: Action::InviteGuest(token), at: 0 });
         users.submit(vec![users.signed(&names, &Speak(me.as_ref()))], json!({})).map_err(plain)?;
         let ledger = users.guest_step(account, &Speak(me.as_ref()), &Act::Invite { thing: thing.to_string(), token: hex::encode(token) }).map_err(plain)?;
-        self.ledger_taken(&users, &ledger);
+        self.ledger_taken(&ledger);
         Ok(json!({ "link": guest_link(&self.cfg.domain, &secret), "expires": now() + rules::INVITE_LIFE }))
     }
 
