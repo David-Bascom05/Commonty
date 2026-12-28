@@ -96,13 +96,16 @@ in
   services.openssh.enable = false;
   services.getty.autologinUser = null;
 
+  # its files on /home outlive the system disk (a rebuild), so its number is
+  # fixed: 999, what the images of 0.46 to 0.48 gave it by themselves
   users.users.container = {
     isSystemUser = true;
+    uid = 999;
     group = "container";
     home = "/home/container";
     createHome = true;
   };
-  users.groups.container = { };
+  users.groups.container.gid = 999;
   # the eggs' own paths
   systemd.tmpfiles.rules = [
     "d /home/container 0750 container container -"

@@ -499,6 +499,8 @@ pub struct Page {
     pub start: String,
     pub end: String,
     pub count: u64,
+    // how many kinds of things the apps of everybody in the record know
+    pub knows: u8,
 }
 
 impl Reply {
@@ -633,6 +635,10 @@ pub struct Service {
     opaque: Option<Vec<u8>>,
     // each account's mail key, as one of its ways published it
     pub(crate) mail_keys: BTreeMap<Key, crate::mailside::MailKey>,
+    // how many kinds of things each device's app knows, and the day it last
+    // said so, by account and way (`kinds_known`): an app from before it said
+    // so counts as the first four
+    pub(crate) kinds: BTreeMap<(Key, Key), (u8, u64)>,
     // the names table must be published again (mailside.rs); the last seq
     pub(crate) dir_dirty: bool,
     pub(crate) dir_seq: u64,
@@ -726,6 +732,7 @@ impl Service {
             next_event: 0,
             opaque: None,
             mail_keys: BTreeMap::new(),
+            kinds: BTreeMap::new(),
             dir_dirty: false,
             dir_seq: 0,
             dir_next_at: 0,
@@ -867,6 +874,59 @@ impl Service {
         Some(r)
     }
 
+    // A record read by one of its people (checked by `read`): the app says how
+    // many kinds it knows, kept per device, written when it changes and once a
+    // week. The answer carries the least any app of the record's people knows,
+    // of those that still speak for them and read a record in the last 30 days
+    // (and the week a row may be old); somebody never heard of counts as an old app
+    fn kinds_known(&mut self, mut reply: Reply, body: &[u8], now: u64) -> Reply {
+        use commonty_accounts_core::access::{Who, NAMED, SERVICES};
+        #[derive(Deserialize)]
+        struct Said {
+            record: String,
+            account: String,
+            by: String,
+            #[serde(default)]
+            knows: Option<u8>,
+        }
+        let Ok(said) = serde_json::from_slice::<Said>(body) else { return reply };
+        let (Ok(record), Ok(account), Ok(by)) = (hex32(&said.record), hex32(&said.account), hex32(&said.by)) else { return reply };
+        let first = NAMED as u8;
+        let (knows, day) = (said.knows.unwrap_or(first).clamp(first, SERVICES as u8), now / 86400);
+        if self.kinds.get(&(account, by)).is_none_or(|(k, d)| *k != knows || day >= d + 7) {
+            self.kinds.insert((account, by), (knows, day));
+            reply.writes.put.insert(format!("z:{}:{}", hex::encode(account), hex::encode(by)), format!("{knows}:{day}"));
+        }
+        // a device not heard from for that long has no say, and its row goes
+        let old: Vec<Key> = self.kinds.range((account, [0; 32])..=(account, [255; 32])).filter(|(_, (_, d))| d + 37 < day).map(|((_, b), _)| *b).collect();
+        for b in old {
+            self.kinds.remove(&(account, b));
+            reply.writes.delete.push(format!("z:{}:{}", hex::encode(account), hex::encode(b)));
+        }
+        let Some(held) = self.access.held(&record) else { return reply };
+        let people = held.access.org.members.iter().map(|m| m.key).chain(held.access.grants.iter().filter_map(|g| match g.who {
+            Who::Person(p) => Some(p),
+            _ => None,
+        }));
+        let least = people
+            .map(|p| {
+                let rows = self.kinds.range((p, [0; 32])..=(p, [255; 32]));
+                rows.filter(|((_, by), (_, d))| d + 37 >= day && signin::speaker_ok(&self.state.signin, &self.state.names, &p, by)).map(|(_, (k, _))| *k).min().unwrap_or(first)
+            })
+            .min()
+            .unwrap_or(first);
+        if let Some(p) = reply.page.as_mut() {
+            p.knows = least;
+        }
+        if let Ok(mut v) = serde_json::from_str::<Value>(&reply.body) {
+            if v.is_object() {
+                v["knows"] = least.into();
+                reply.body = v.to_string();
+            }
+        }
+        reply
+    }
+
     // a stored value read because an answer asked for it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
         self.content.supply(key, value.clone());
@@ -964,6 +1024,10 @@ impl Service {
                 s.opaque = Some(b64(&v).map_err(|_| bad())?);
             } else if let Some(key) = k.strip_prefix("x:") {
                 s.mail_keys.insert(hex32(key).map_err(|_| bad())?, serde_json::from_str(&v).map_err(|_| bad())?);
+            } else if let Some(key) = k.strip_prefix("z:") {
+                let (account, by) = key.split_once(':').ok_or_else(bad)?;
+                let (knows, day) = v.split_once(':').ok_or_else(bad)?;
+                s.kinds.insert((hex32(account).map_err(|_| bad())?, hex32(by).map_err(|_| bad())?), (knows.parse().map_err(|_| bad())?, day.parse().map_err(|_| bad())?));
             } else if k == "s:dir" {
                 s.dir_dirty = v == "1";
             } else if k == "s:dirseq" {
@@ -1998,6 +2062,8 @@ impl Service {
         self.reg_seq.remove(account);
         self.guesses.remove(account);
         self.mail_keys.remove(account);
+        self.kinds.retain(|(a, _), _| a != account);
+        w.delete_prefix.push(format!("z:{hexed}:"));
         self.logins.retain(|_, l| l.account != *account);
         for p in ["m:", "f:", "v:", "n:", "b:", "w:", "t:", "p:", "c:", "r:", "g:", "x:"] {
             w.delete.push(format!("{p}{hexed}"));
@@ -2419,6 +2485,8 @@ impl Service {
                 // the Worker's time: a device dates its access changes no later
                 "now": now,
                 "count": self.len(),
+                // how many kinds of shared things this service takes
+                "kinds": commonty_accounts_core::access::SERVICES,
                 "head": hex::encode(self.head),
             })),
             "log" if method == "GET" => {
@@ -2473,7 +2541,10 @@ impl Service {
                 if let Some(r) = self.record_needed(body) {
                     return r;
                 }
-                got(self.access.read(&self.owner, &self.state, &self.held(), body, now))
+                match self.access.read(&self.owner, &self.state, &self.held(), body, now) {
+                    Ok(reply) => self.kinds_known(reply, body, now),
+                    Err(e) => got(Err(e)),
+                }
             }
             _ => {
                 if let Some(r) = rest.strip_prefix("content/").filter(|_| post && crate::orgs::ROUTES) {

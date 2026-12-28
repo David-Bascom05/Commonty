@@ -21,6 +21,11 @@ pub const NOTICE_CONTEXT: &str = "commonty mail worker v1\n";
 pub const NAMES_CONTEXT: &str = "commonty mail names v1\n";
 // a notice to an address not confirmed yet is asked again this often
 pub const RETRY_SECS: u64 = 10 * 60;
+// a names table the mail Worker did not take is sent again this soon, and
+// more and more slowly the longer none was taken, to REPUBLISH_SECS: mail from
+// outside waits while the table there is old, and a long outage costs no more
+// requests than a day without one
+pub const TABLE_RETRY_SECS: u64 = 60;
 // and given up after this long
 pub const GIVE_UP: u64 = 14 * 24 * 60 * 60;
 // the names table is signed again this often, so its age bounds how stale
@@ -400,7 +405,10 @@ impl Service {
                 } else if status == 409 {
                     self.dir_seq = seq;
                 } else {
-                    self.dir_next_at = now.saturating_add(RETRY_SECS);
+                    // by the time of the last one taken, which is stored: the
+                    // same after the Durable Object left memory in between
+                    let late = now.saturating_sub(self.dir_published_at.saturating_add(REPUBLISH_SECS));
+                    self.dir_next_at = now.saturating_add(late.clamp(TABLE_RETRY_SECS, REPUBLISH_SECS));
                     self.dir_refused = Some(status);
                 }
                 w.put.insert("s:dirseq".into(), self.dir_seq.to_string());
@@ -432,13 +440,10 @@ impl Service {
     // when the alarm should ring next, if anything waits
     pub fn next_mail_at(&self) -> Option<u64> {
         self.mail.as_ref()?;
-        let republish = self.dir_published_at.saturating_add(REPUBLISH_SECS);
-        let next = self.outbox.values().map(|e| e.next_at).min().map_or(republish, |n| n.min(republish));
-        let next = Some(next);
-        if self.dir_dirty {
-            return Some(next.map_or(self.dir_next_at, |n| n.min(self.dir_next_at)));
-        }
-        next
+        // a table that waits to be sent again waits for that alone: its
+        // republishing time is past, and would ring every second
+        let table = if self.dir_dirty { self.dir_next_at } else { self.dir_published_at.saturating_add(REPUBLISH_SECS) };
+        Some(self.outbox.values().map(|e| e.next_at).fold(table, u64::min))
     }
 
     // the mail Worker refused the last table (its status), for the status page
