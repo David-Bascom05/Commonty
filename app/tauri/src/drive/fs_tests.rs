@@ -838,7 +838,7 @@ fn threat_a_save_in_a_space_survives_a_quit() {
     // the app is started again: nothing staged, the save only on the disk
     let restart = || {
         *w.fs.stage.lock().unwrap() = Stage::new();
-        w.fs.drop_unused_scratches();
+        drop(w.fs.take_unused());
         w.with_space(Some(Rung::Write));
         let left = Mutex::new(commonty_storage::staging::items(&dev).unwrap());
         super::linux::stage_space_leftovers(&w.fs, &left, &dev, |n| w.c.staged_for_space(n).map_err(|e| e.to_string()));
@@ -1604,4 +1604,70 @@ fn a_move_out_of_a_view_only_space_is_a_copy() {
     assert_eq!(w.space.bytes(&Spot::own("plan.txt")), Some(&b"the plan"[..]), "copied into one's own files");
     assert_eq!(w.space.bytes(&Spot::space(ACME, "plan.txt")), Some(&b"the plan"[..]), "the space keeps its file");
     assert_eq!(w.names(acme), ["plan.txt"]);
+}
+
+// A clean-up on other threads, as the worker's runs on every turn
+fn cleaning(w: &World, run: impl FnOnce()) {
+    struct Stop(Arc<AtomicBool>, Vec<std::thread::JoinHandle<()>>);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+            for t in self.1.drain(..) {
+                let ended = t.join();
+                assert!(ended.is_ok() || std::thread::panicking());
+            }
+        }
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let threads = (0..3).map(|_| {
+        let (fs, dev, stop) = (w.fs.clone(), w.dir.path().join("dev"), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                drop_staged(&fs, &dev);
+                // the writer gets its turn at the locks too
+                std::thread::sleep(Duration::from_micros(20));
+            }
+        })
+    });
+    let _stop = Stop(stop.clone(), threads.collect());
+    run();
+}
+
+// A file's bytes count as being written before the clean-up can see them
+#[test]
+fn threat_a_file_being_written_is_never_taken_by_a_cleanup() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    cleaning(&w, || {
+        for i in 0..1000 {
+            let (name, bytes) = (format!("new {i}.txt"), format!("written {i}"));
+            w.write_new(&["Files"], &name, bytes.as_bytes());
+            assert_eq!(w.read_all(&["Files", &name]).unwrap(), bytes.as_bytes(), "round {i}");
+        }
+    });
+}
+
+fn space_save(dev: &std::path::Path, path: &str, bytes: &[u8]) -> String {
+    let mut st = commonty_storage::staging::stage(dev, &commonty_storage::staging::space_name(ACME, path), None, T0).unwrap();
+    std::io::Write::write_all(&mut st, bytes).unwrap();
+    st.finish().unwrap()
+}
+
+// Nor does it take a save read back after a restart, or its sealed copy
+#[test]
+fn threat_a_save_read_back_is_never_taken_by_a_cleanup() {
+    let w = world();
+    w.with_space(Some(Rung::Write));
+    let dev = w.dir.path().join("dev");
+    let body = data(64 << 10, 41);
+    cleaning(&w, || {
+        for i in 0..500 {
+            let path = format!("{i}.jpg");
+            let item = space_save(&dev, &path, &body[..1024]);
+            let named = commonty_storage::staging::space_name(ACME, &path);
+            w.fs.take_in(Spot::space(ACME, &path), None, &mut &body[..], (item.clone(), named)).unwrap();
+            assert!(w.read_all(&["Files", "Acme", &path]).unwrap() == body, "round {i}: the save read back was taken");
+            assert!(dev.join(commonty_storage::staging::STAGING).join(&item).exists(), "round {i}: its sealed copy went");
+        }
+    });
 }

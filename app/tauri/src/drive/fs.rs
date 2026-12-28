@@ -653,9 +653,12 @@ impl Fs {
         })
     }
 
+    // a scratch, counted as being written from before the clean-up can see it
+    // until its maker lets go (`writing(false)`): staged by then, or not needed
     fn new_scratch(&self, below: Option<Arc<dyn Below>>) -> Res<Arc<Scratch>> {
         let id = StageId(self.next.fetch_add(1, Ordering::SeqCst));
         let s = Scratch::new(&self.scratch_dir, id, below).map_err(|_| Errno::EIO)?;
+        s.writing(true);
         lock(&self.scratches).insert(id, s.clone());
         Ok(s)
     }
@@ -701,10 +704,10 @@ impl Fs {
             };
             if let Err(e) = wrote {
                 stage.unhold(&spot, now);
+                s.writing(false);
                 return Err(errno(e));
             }
         }
-        s.writing(true);
         h.wrote.store(true, Ordering::SeqCst);
         *body = HBody::Scratch(s.clone());
         *lock(&h.memo) = None;
@@ -716,6 +719,12 @@ impl Fs {
     /// which goes once it has landed. Folders not listed yet are made
     pub(crate) fn take_in(&self, spot: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, durable: (String, String)) -> Result<(), String> {
         let s = self.new_scratch(None).map_err(|e| format!("{e:?}"))?;
+        let taken = self.take_into(&s, spot, base, from, durable);
+        s.writing(false);
+        taken
+    }
+
+    fn take_into(&self, s: &Scratch, spot: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, durable: (String, String)) -> Result<(), String> {
         let mut buf = vec![0; 1 << 16];
         let mut at = 0;
         loop {
@@ -1205,10 +1214,15 @@ impl Fs {
         out
     }
 
-    /// Every staged file's bytes still waited on or written now; the rest go
-    pub fn drop_unused_scratches(&self) {
-        let staged = lock(&self.stage).stage_ids();
-        lock(&self.scratches).retain(|id, s| staged.contains(id) || s.writers() > 0);
+    /// The scratches no change waits on and nothing writes now, taken out:
+    /// looked at and taken in one hold of the stage and of them, so none
+    /// staged meanwhile is among them
+    pub fn take_unused(&self) -> Vec<Arc<Scratch>> {
+        let stage = lock(&self.stage);
+        let staged = stage.stage_ids();
+        let mut all = lock(&self.scratches);
+        let going: Vec<StageId> = all.iter().filter(|(id, s)| !staged.contains(id) && s.writers() == 0).map(|(id, _)| *id).collect();
+        going.iter().filter_map(|id| all.remove(id)).collect()
     }
 
     /// This device was removed from the account: everything kept of the

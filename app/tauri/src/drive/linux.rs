@@ -909,14 +909,11 @@ pub(crate) fn keep_staged(fs: &Fs, storage: &Path, now: u64) {
 
 /// Scratches committed: they and their staged saves go
 pub(crate) fn drop_staged(fs: &Fs, storage: &Path) {
-    let staged = lock(&fs.stage).stage_ids();
-    let going: Vec<_> = lock(&fs.scratches).values().filter(|s| !staged.contains(&s.id) && s.writers() == 0).cloned().collect();
-    for s in going {
+    for s in fs.take_unused() {
         if let Some((name, _)) = s.durable() {
             let _ = std::fs::remove_file(storage.join(commonty_storage::staging::STAGING).join(name));
         }
     }
-    fs.drop_unused_scratches();
 }
 
 fn plan_len(src: &Source) -> usize {
