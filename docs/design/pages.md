@@ -552,8 +552,12 @@ keeps Owner.
 - `/board`, `/calendar`, `/gallery`, `/list` and `/timeline` put a database
   into the page with that view first, and with the column it stands on.
 - Which view was open last is remembered on the device.
+- Rows are ticked in the window alone (`ticked.js`): what is done with them goes
+  out as one change, and Undo takes it back as one.
 - What a view says of one column is a part of its own too: `wide/<column>` (its
-  width), `hide/<column>` and `sum/<column>` (what is worked out under it), and
+  width), `hide/<column>`, `sum/<column>` (what is worked out under it) and
+  `wrap/<column>` (its words over several lines). `freeze` is the last column that
+  stays in sight, never more than leaves the others room, and none on a phone.
   `order` is the columns as it has them, with those it does not name behind.
   The name stays first and is never hidden (`layout.js`). A part that is not
   known stays as it is.
@@ -1304,7 +1308,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 145 are the same, 36 differ, 116 are missing. A pull request that closes
+297 lines: 153 are the same, 36 differ, 108 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1600,7 +1604,7 @@ then the rest from the top.
 | Linked view of an existing one | same |  |
 | Several sources in one database | missing |  |
 | Row is a page: beside, in the middle, full | differs | beside or full, not in the middle |
-| Next and previous row in the row beside | missing |  |
+| Next and previous row in the row beside | same |  |
 | Templates for new rows | missing |  |
 | Duplicate, with or without the rows | differs | always with the rows |
 | Lock | differs | locks the rows as well |
@@ -1652,16 +1656,16 @@ then the rest from the top.
 | Edit in the cell, arrows and Enter between cells | same |  |
 | Column's width, order and hiding by the head | same |  |
 | Rows dragged | same |  |
-| Rows ticked, and changed all at once | missing |  |
-| Wrap the text of a column | missing |  |
-| Freeze up to a column | missing |  |
-| New column left or right of this one | missing | always at the end |
-| Duplicate a column | missing |  |
-| Filter and sort from the column's menu | differs | only sort |
+| Rows ticked, and changed all at once | same |  |
+| Wrap the text of a column | same |  |
+| Freeze up to a column | same |  |
+| New column left or right of this one | same |  |
+| Duplicate a column | same |  |
+| Filter and sort from the column's menu | same |  |
 | Sums: all, filled, empty, sum, average, smallest, largest, earliest, latest | same |  |
-| Sums: unique, percent, median, range | missing |  |
+| Sums: unique, percent, median, range | same |  |
 | Row's menu: open, delete | same |  |
-| Row's menu: duplicate, copy link, move to, comment, change a property | missing |  |
+| Row's menu: duplicate, copy link, move to, comment, change a property | differs | Without move to another table and comment: the row's page has its comments |
 
 ### Properties
 

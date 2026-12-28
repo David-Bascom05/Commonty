@@ -246,6 +246,30 @@
 .pages-screen .pmain .dbtable th:first-child .dbsort, .pages-screen .pinset .dbtable th:first-child .dbsort { padding-left: 44px; }
 .pages-screen .pthen .dbtable th:first-child .dbsort { padding-left: 12px; }
 @media (hover: none) { .pages-screen .dbgrip { opacity: 1; } }
+/* the box that ticks a row stands before its handle; while any is ticked all show */
+.pages-screen .dbtable tr > :first-child:has(> .dbtick) { padding-left: 30px; }
+.pages-screen .dbtable .dbtick { position: absolute; left: 8px; top: 9px; margin: 0; opacity: 0; }
+.pages-screen .dbtable tr:hover > * > .dbtick, .pages-screen .dbtable .dbtick:focus-within, .pages-screen .ticking .dbtable .dbtick { opacity: 1; }
+.pages-screen .dbtable tr.ticked > td, .pages-screen .dbtable tr.ticked > td:first-child { background: var(--picked); }
+.pages-screen .dbbar { position: relative; }
+.pages-screen .dbticked { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; gap: 4px 8px; overflow-x: auto; background: var(--paper); }
+.pages-screen .dbticked[hidden] { display: none; }
+.pages-screen .dbticked > * { flex: none; }
+/* columns that stay in sight beside the first */
+.pages-screen .dbtable tr > .held { position: sticky; left: var(--left); z-index: 1; background: var(--paper); }
+.pages-screen .dbtable th.held { background: var(--panel); }
+.pages-screen .dbtable tr.painted > td.held { background: var(--behind); }
+.pages-screen .dbtable tr.ticked > td.held { background: var(--picked); }
+/* a column whose words go on in the next line */
+.pages-screen .dbtable td.wraps { min-width: 160px; white-space: normal; vertical-align: top; }
+.pages-screen .dbtable td.wraps textarea { display: block; box-sizing: border-box; width: 100%; min-width: 0; min-height: 36px; padding: 8px 12px; border: 0; outline: 0; resize: none; overflow: hidden; background: transparent; font: inherit; line-height: 20px; color: var(--ink); overflow-wrap: anywhere; }
+.pages-screen .dbtable td.wraps textarea:focus { background: var(--panel); outline: 2px solid var(--accent); outline-offset: -2px; }
+.pages-screen .dbtable td.wraps .dbname { align-items: flex-start; }
+.pages-screen .dbtable td.wraps .dbname textarea { flex: 1; }
+.pages-screen .dbtable td.wraps .dbname .dbgrip + textarea { padding-left: 4px; }
+.pages-screen .dbtable td.wraps .dbtags { white-space: normal; }
+.pages-screen .dbmixed { font-size: var(--t-sm); color: var(--ink-3); }
+.pages-screen .dbchangego { display: flex; gap: 8px; margin-top: 4px; }
 .pages-screen .cpanel { width: 320px; flex-shrink: 0; padding: 20px 16px 96px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; background: var(--paper); }
 .pages-screen .chead { display: flex; align-items: center; justify-content: space-between; }
 .pages-screen .chead h2 { font-size: 16px; font-weight: 700; }
@@ -401,6 +425,9 @@
 @media (max-width: 720px) {
   .pages-screen .dbtable tr > :first-child, .pages-screen .dbtable tr > .sized:first-child { width: auto; min-width: 160px; max-width: 160px; }
   .pages-screen .dbtable .dbname input:not([type="checkbox"]) { min-width: 0; padding-right: 4px; }
+  .pages-screen :not(.ticking) > .dbscroll .dbtick { display: none; }
+  .pages-screen .dbtable tr > :first-child:has(> .dbtick) { padding-left: 0; }
+  .pages-screen .ticking .dbtable tr > :first-child:has(> .dbtick) { padding-left: 30px; }
   .pages-screen .calgrid { grid-template-columns: minmax(0, 1fr); }
   .pages-screen .calh, .pages-screen .calrow.gap, .pages-screen .month .calday.out { display: none; }
   .pages-screen .cal.week .calday { min-height: 44px; }
@@ -490,7 +517,7 @@
 .pages-screen .pthen .txt:empty::after { content: "\200b"; } /* an empty line is as high as it was */
 .pages-screen .pthenbare { visibility: hidden; }
 .pages-screen .pthen .pinset .pititle { margin-bottom: 10px; }
-.pages-screen .pthen .dbval { min-height: 36px; color: var(--ink); }
+.pages-screen .pthen .dbval { min-height: 36px; color: var(--ink); overflow-wrap: anywhere; }
 .pages-screen .pthen .dbnext, .pages-screen .pthen .dbname c-iconbutton { display: none; }
 .pages-screen .hcopy { position: absolute; left: -9999px; }
 .pages-screen .hsaid { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

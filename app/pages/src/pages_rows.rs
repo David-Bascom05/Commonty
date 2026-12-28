@@ -257,6 +257,34 @@ mod tests {
     }
 
     #[test]
+    fn a_row_is_copied_with_its_cells_and_its_page() {
+        let mut p = Pages::new([7; 32]);
+        let db = costs(&mut p);
+        let page = open(&mut p, &db, "r1");
+        let b = act(&mut p, json!({ "do": "read", "page": page }))["blocks"][0]["id"].clone();
+        act(&mut p, json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": b, "text": "from the shop" }] }));
+        let inner = act(&mut p, json!({ "do": "add_page", "section": "private", "parent": page }))["id"].as_str().unwrap().to_string();
+        let new = act(&mut p, json!({ "do": "duplicate", "page": db, "row": "r1" }))["id"].as_str().unwrap().to_string();
+        let rows = act(&mut p, json!({ "do": "db_read", "page": db }))["rows"].as_array().unwrap().clone();
+        assert_eq!(rows.iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["r1", &new, "r2"]);
+        assert_eq!(rows[0]["cells"], rows[1]["cells"]);
+        // its page is one of its own, with what is in it
+        let its = open(&mut p, &db, &new);
+        let r = act(&mut p, json!({ "do": "read", "page": its }));
+        assert_eq!((&r["title"], &r["blocks"][0]["text"], &r["row"]["db"]), (&json!("Tiles"), &json!("from the shop"), &json!(db)));
+        let tree = act(&mut p, json!({ "do": "open" }))["tree"].as_array().unwrap().clone();
+        assert!(tree.iter().any(|n| n["parent"] == its.as_str() && n["id"] != inner.as_str()));
+        let b = r["blocks"][0]["id"].clone();
+        act(&mut p, json!({ "do": "edit", "page": its, "edits": [{ "do": "set_text", "block": b, "text": "other" }] }));
+        assert_eq!(act(&mut p, json!({ "do": "read", "page": page }))["blocks"][0]["text"], "from the shop");
+        // one that has no page yet gets none; one that is not there is not copied
+        let second = act(&mut p, json!({ "do": "duplicate", "page": db, "row": "r2" }))["id"].as_str().unwrap().to_string();
+        assert_eq!(listed(&mut p, &page_of(&db, &second)), Value::Null);
+        assert!(p.handle(&json!({ "do": "duplicate", "page": db, "row": "gone" })).is_err());
+        assert!(p.handle(&json!({ "do": "duplicate", "page": page, "row": "r1" })).is_err());
+    }
+
+    #[test]
     fn one_row_opened_on_two_devices_is_one_page() {
         let mut a = Pages::new([7; 32]);
         let db = costs(&mut a);

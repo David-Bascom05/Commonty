@@ -67,7 +67,7 @@ export function given(filters, columns) {
 }
 
 const choice = (el, label, list, value, put) => { const s = el("c-select", { label, bare: true, size: "small", options: list.map(([v, t]) => ({ value: v, label: t })), value }); s.addEventListener("change", () => put(s.value)); return s; };
-const start = (c) => ({ prop: c.id, how: howsOf(kindOf(c))[0][0], value: null });
+export const start = (c) => ({ prop: c.id, how: howsOf(kindOf(c))[0][0], value: null });
 // the parts of one condition: its column, how, and the value. set(f): it is this now, drawn again
 // where the parts are others; done(): only its value changed
 function parts(f, { el, columns, options, set, done }) {

@@ -32,6 +32,7 @@ On a Mac use Command where it says Ctrl.
 | Ctrl + A, twice | Chooses every line |
 | Ctrl + Shift + up or down | Moves the line |
 | Ctrl + D | Copies the line |
+| Ctrl + Shift + J and Ctrl + Shift + K | The next and the previous row, in a row opened beside its table |
 | / | Block list on an empty line |
 | Enter | New line, or ends an empty list |
 | Backspace at the start | Back to plain text, or joins the line above |

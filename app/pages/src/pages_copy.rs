@@ -51,6 +51,34 @@ impl Pages {
     /// page is not stored twice: the copy names the same one (pages_files.rs)
     pub(super) fn duplicate(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?;
+        match a["row"].as_str() { Some(row) => self.duplicate_row(page, row), None => self.copy_of(page, None) }
+    }
+
+    /// A row again right behind it, with all its cells, and its page where it has one
+    fn duplicate_row(&mut self, db: &str, row: &str) -> Result<Value, String> {
+        let id = unhex(db).ok_or("not a page")?;
+        let mut new = [0u8; 16];
+        getrandom::getrandom(&mut new).map_err(err)?;
+        let new = hex(&new);
+        self.find(db).filter(|(_, n)| n.kind == "database").ok_or("not a database")?;
+        let d = self.page_doc(db)?;
+        let order = d.order();
+        if !order.iter().any(|r| r == row) { return Err("no such row".into()); }
+        if order.len() >= db::MAX_ROWS { return Err("that database is full".into()); }
+        let cells = d.rows().remove(row).unwrap_or_default();
+        // its page first: a row is never without the words of the one it is a copy of
+        let page = rows::page_of(db, row);
+        if self.find(&page).is_some() { self.copy_of(&page, Some(&rows::page_of(db, &new)))?; }
+        let d = self.page_doc(db)?;
+        d.add_row(&new, usize::MAX).map_err(err)?;
+        for (prop, v) in &cells { d.set_cell(&new, prop, v).map_err(err)?; }
+        d.place_row(&new, Some(row)).map_err(err)?;
+        self.touched.push(id);
+        Ok(json!({ "id": new }))
+    }
+
+    // `row`: the page is a row's, and its copy is the page of this name
+    fn copy_of(&mut self, page: &str, row: Option<&str>) -> Result<Value, String> {
         let (section, node, parent) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).ok_or("no such page")?;
         let over = parent.as_ref().and_then(|p| self.find(p)).map(|(_, n)| n);
         let beside = match &over { Some(n) => n.children.clone(), None => self.sidebar(&section)?.pages() };
@@ -64,6 +92,7 @@ impl Pages {
         for (n, up) in &all {
             let mut id = [0u8; 16];
             getrandom::getrandom(&mut id).map_err(err)?;
+            if let (None, Some(r)) = (up, row) { id = unhex(r).ok_or("not a page")?; }
             // a row's page is the page of the copy's row
             if let (rows::ROW, Some(db)) = (n.kind.as_str(), up.map(|i| &all[i].0.page)) {
                 let row = self.page_doc(db)?.order().into_iter().find(|r| rows::page_of(db, r) == n.page);
@@ -87,6 +116,7 @@ impl Pages {
         for ((n, up), id) in all.iter().zip(&ids) {
             let (under, place, title) = match up {
                 Some(i) => (Some(made[*i].clone()), usize::MAX, n.title.clone()),
+                None if row.is_some() => (over.as_ref().map(|o| o.id.clone()), usize::MAX, n.title.clone()),
                 None => (over.as_ref().map(|o| o.id.clone()), at, format!("{} (copy)", n.title).trim().to_string()),
             };
             let new = sb.add_page(under.as_deref(), place, &hex(id), &title, &n.kind).map_err(err)?;

@@ -15,7 +15,14 @@ Enter and the arrow keys go from cell to cell. Cells copied from a spreadsheet c
 
 A column can hold text, a number, one choice or several, a date, a checkbox, people, files, a web address, a formula, or links to the rows of another table. Files put in a cell are kept with the table.
 
-To move a row, draw it by the handle at its left end. Click the handle for more.
+To move a row, draw it by the handle at its left end. Click the handle for more: **Duplicate**, **Change a column**, **Copy link** and **Delete**.
+
+## Change several rows at once
+
+1. Point at a row and tick the box at its left end. With Shift, the next box ticks every row between the two. The box beside **Name** ticks all.
+2. In the bar above the rows, choose **Change** to give them all one value in a column, **Duplicate** or **Delete**. Each can be taken back with **Undo**.
+
+Esc unticks them.
 
 ## Change the columns
 
@@ -24,7 +31,11 @@ Click a column's name for what can be done with it. **Colours** gives each choic
 - Draw a column's name onto another one to move it there.
 - Draw the right edge of its name to make it wider or narrower.
 - **Hide in this view** takes it out of sight. To bring it back, click the open tab and choose **Columns shown**.
-- **Count or sum** puts a total, an average or a count under the column.
+- **Count or sum** puts a total, an average, a count or a percentage under the column.
+- **Wrap text** shows long text in full, over several lines.
+- **Freeze up to here** keeps the columns up to this one in sight while the others scroll.
+
+**New column left**, **New column right** and **Duplicate** make a column beside this one, in every tab.
 
 ## Show it in another page
 

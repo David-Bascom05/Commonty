@@ -201,14 +201,17 @@ mod tests {
         let all = drawn();
         edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": all }])).unwrap();
         let got = view(&mut p, &db, Value::Null)["views"][0].clone();
-        for (k, v) in all.as_object().unwrap() { assert_eq!(&got[k], v, "{k}"); }
+        for (k, v) in all.as_object().unwrap() { assert_eq!(part(&got, k), v, "{k}"); }
         for bad in [json!({ "by": 1 }), json!({ "noempty": "yes" }), json!({ "week": "0" }), json!({ "lanes": "a" }), json!({ "shut": [1] }), json!({ "paint": [{ "prop": "s", "how": "is" }] }), json!({ "card": "x".repeat(65) })] {
             assert!(edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": bad }])).is_err(), "{bad}");
         }
     }
 
+    // `wrap/name` is read as the name in `wrap`
+    fn part<'a>(view: &'a Value, k: &str) -> &'a Value { k.split('/').fold(view, |v, k| &v[k]) }
+
     fn drawn() -> Value {
-        json!({ "by": "week", "week": 0, "span": "week", "scale": "year", "until": "none", "open": "full", "card": "cover", "size": "large", "noempty": true, "beside": true, "lanes": ["done", ""], "shut": ["todo"],
+        json!({ "by": "week", "week": 0, "span": "week", "scale": "year", "until": "none", "open": "full", "card": "cover", "size": "large", "noempty": true, "beside": true, "freeze": "s", "wrap/name": true, "lanes": ["done", ""], "shut": ["todo"],
             "paint": [{ "prop": "s", "how": "is", "value": "done", "tone": "green" }], "filter": [{ "prop": "name", "how": "any", "value": 1, "of": [{ "prop": "s", "how": "is", "value": "done" }] }] })
     }
 
@@ -224,7 +227,7 @@ mod tests {
             p.pull(&m).unwrap();
             let db = p.all_nodes().into_iter().find(|(_, n, _)| n.kind == "database").unwrap().1.page.clone();
             let r = view(&mut p, &db, Value::Null);
-            for (k, v) in drawn().as_object().unwrap() { assert_eq!(&r["views"][0][k], v, "{k}"); }
+            for (k, v) in drawn().as_object().unwrap() { assert_eq!(part(&r["views"][0], k), v, "{k}"); }
             assert_eq!((names(&r), &r["views"][0]["sort"]), (vec!["Tiles"], &sort));
             edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": { "filter": null } }])).unwrap();
             assert!(names(&view(&mut p, &db, Value::Null)).contains(&"Older"), "the row it added");
