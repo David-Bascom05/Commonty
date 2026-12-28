@@ -76,6 +76,8 @@ struct Live {
     notice: Option<(u64, String)>,
     /// the meeting being recorded, recognised or kept for another try: its notes and its text have this id
     meeting: Option<String>,
+    /// the settings and words the last recording began with
+    with: Option<(commonty_voice::settings::Account, commonty_voice::settings::Device, commonty_voice::vocab::Vocabulary)>,
     /// see `Own::turn`
     turn: Arc<std::sync::Mutex<()>>,
     /// how often `expire_daily` was begun
@@ -125,8 +127,8 @@ impl<'a> Own<'a> {
 }
 
 impl Files for Own<'_> {
-    fn get(&self, path: &str) -> Option<Vec<u8>> {
-        self.saves.read(path).ok().flatten().map(|t| t.bytes)
+    fn get(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.saves.read(path)?.map(|t| t.bytes))
     }
 
     fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -135,7 +137,7 @@ impl Files for Own<'_> {
             return Err(format!("not Dictation's: {path}"));
         }
         // typed on what is there, so another device's text is kept beside, never overwritten
-        let on = self.saves.read(path).ok().flatten().map(|t| t.stamp);
+        let on = self.saves.read(path)?.map(|t| t.stamp);
         self.saves.save_now(path, bytes, on).map(|_| ()).map_err(|e| e.to_string())
     }
 
@@ -151,7 +153,8 @@ impl Files for Own<'_> {
     fn remove(&self, path: &str) -> Result<(), String> {
         let turn = self.turn();
         let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
-        match self.saves.read(path).ok().flatten() {
+        // one that cannot be read now is still there: said, never taken for deleted
+        match self.saves.read(path)? {
             Some(t) => self.saves.remove(path, t.stamp).map_err(|e| e.to_string()),
             None => Ok(()),
         }
@@ -321,7 +324,7 @@ fn model_state(device: &Device) -> Result<Value, String> {
     // the large Whisper is shown only where the person's language needs it, the small one only until a better one is here
     let own = Own::new(device);
     let id = device_id(device)?;
-    let languages = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") }.current().1.languages;
+    let languages = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") }.current()?.1.languages;
     let wants_whisper = models::needs_whisper(&languages);
     let hears = models::hears(&store, &languages);
     let shown = |r: &Role| match r {
@@ -458,7 +461,9 @@ fn left_over(device: &Device, own: &Own, me: &str) -> Vec<(String, Notes)> {
         if current.as_deref() == Some(id) {
             continue;
         }
-        if own.get(&format!("{}{id}.json", commonty_voice::api::LIBRARY)).is_some() {
+        // not known now: neither offered nor removed
+        let Ok(saved) = own.get(&format!("{}{id}.json", commonty_voice::api::LIBRARY)) else { continue };
+        if saved.is_some() {
             let _ = own.remove(&path);
             continue;
         }
@@ -489,12 +494,13 @@ fn keep_left_over(device: &Device, api: &Api, own: &Own, id: &str) -> Result<Val
 /// Begins a recording, whoever asks for it, and sees to it that it ends where nothing more is kept
 fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&str>) -> Result<u64, String> {
     let rec = recorder(device)?;
-    let (_, settings, vocab) = api.current();
+    let with = api.current()?;
+    let (_, settings, vocab) = with.clone();
     // what to expect, for the words shown while the person speaks
     rec.hint(settings.languages, vocab.context(400));
     let run = rec.start(kind, microphone)?;
     let meeting = (kind == Kind::Meeting).then(|| new_id(api.device));
-    let _ = sitting(device)?.memory(|l: &mut Live| (l.meeting, l.notice) = (meeting, None));
+    let _ = sitting(device)?.memory(|l: &mut Live| (l.meeting, l.notice, l.with) = (meeting, None, Some(with)));
     // never the recorder itself: a lock drops it, and the microphone with it
     let watched = Arc::downgrade(&rec);
     let id = api.device.to_string();
@@ -620,7 +626,9 @@ fn expire_daily(sitting: &Sitting) {
 
 /// `as_heard`: no model touches the text (a session that cannot say which app has the keyboard)
 fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_heard: bool, take: Take) -> Result<Value, String> {
-    let (mut account, settings, vocab) = api.current();
+    // what is being said is not lost for settings that cannot be read now: those it began with
+    let began = || sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.with.clone())).flatten();
+    let (mut account, settings, vocab) = api.current().or_else(|e| began().ok_or(e))?;
     if as_heard {
         account.clean_up = false;
     }
@@ -663,7 +671,11 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
         Finished::Dictation(d) if talk => Ok(json!({ "text": d.outcome.text })),
         Finished::Dictation(d) => {
             let kept = match &d.record {
-                Some(r) => keep(device, api, r)?,
+                // the words go where they were meant all the same
+                Some(r) => keep(device, api, r).unwrap_or_else(|e| {
+                    notice(device, format!("What you said was not kept in your history: {e}."));
+                    false
+                }),
                 None => false,
             };
             // the text goes out now; the clean-up model, if it has something to do, runs behind it and what it makes of the text
@@ -731,7 +743,7 @@ fn transcribe_file(device: &Device, api: &Api, id: &str, path: &str, decode: Dec
     let file_id = commonty_voice::recording::id_of(path);
     let claim_path = commonty_voice::claims::claim_path(&file_id);
     let own = Own::new(device);
-    let existing = own.get(&claim_path).and_then(|b| serde_json::from_slice::<commonty_voice::claims::Claim>(&b).ok());
+    let existing = own.get(&claim_path)?.and_then(|b| serde_json::from_slice::<commonty_voice::claims::Claim>(&b).ok());
     if commonty_voice::claims::decide(existing.as_ref(), id, now()) == commonty_voice::claims::Decision::Leave {
         return Err("Another of your devices is already on it".into());
     }
@@ -743,7 +755,7 @@ fn transcribe_file(device: &Device, api: &Api, id: &str, path: &str, decode: Dec
         }
         let ext = path.rsplit_once('.').map_or("", |x| x.1);
         let pcm = decode(ext, total, read).ok_or("This computer cannot decode that file safely")?;
-        let (_, settings, vocab) = api.current();
+        let (_, settings, vocab) = api.current()?;
         let t = recorder(device)?.transcribe(&models_dir(device), &pcm, &settings, &vocab, still)?;
         // the transcript is derived from the recording, which stays: a file beside it, not a save
         let name = commonty_voice::transcript::transcript_name(path);
@@ -772,12 +784,12 @@ fn auto_pass(sitting: &Sitting, decode: Decode) {
     let Ok(id) = device_id(device) else { return };
     let own = Own::new(device);
     let api = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") };
-    let (account, _, _) = api.current();
+    let Ok((account, _, _)) = api.current() else { return };
     let listing: Vec<(String, u64)> = device
         .with_client(|c| Ok(c.list().into_iter().filter(|l| !l.conflict).map(|l| (l.path.clone(), l.time)).collect()))
         .unwrap_or_default();
     let (media, existing) = commonty_voice::recording::from_listing(&listing);
-    let claim_of = |file: &str| own.get(&commonty_voice::claims::claim_path(file)).and_then(|b| serde_json::from_slice::<commonty_voice::claims::Claim>(&b).ok());
+    let claim_of = |file: &str| own.get(&commonty_voice::claims::claim_path(file)).ok().flatten().and_then(|b| serde_json::from_slice::<commonty_voice::claims::Claim>(&b).ok());
     let todo = commonty_voice::recording::plan(&account.recordings, &media, &existing, &claim_of, &id, now(), false);
     if let Some(m) = todo.first() {
         if let Err(e) = transcribe_file(device, &api, &id, &m.path, decode, &|| working(sitting)) {
@@ -869,7 +881,7 @@ impl DictationExt for Device {
         }
         let id = device_id(self)?;
         let api = Api { files: &Own::new(self), now: now(), device: &id, mac: cfg!(target_os = "macos") };
-        let (_, settings, vocab) = api.current();
+        let (_, settings, vocab) = api.current()?;
         recorder(self)?.transcribe(&models_dir(self), pcm, &settings, &vocab, still)
     }
 
@@ -887,13 +899,13 @@ impl DictationExt for Device {
             Some("start") => {
                 let kind = if action["mode"] == "meeting" { Kind::Meeting } else { Kind::Dictation };
                 can_hear(self)?;
-                begin_recording(self, &api, kind, api.current().1.microphone.as_deref())?;
+                begin_recording(self, &api, kind, api.current()?.1.microphone.as_deref())?;
                 Ok(json!({ "recording": true }))
             }
             // spoken into a message of another app (AI, Monty)
             Some("talk") => {
                 can_hear(self)?;
-                let run = begin_recording(self, &api, Kind::Dictation, api.current().1.microphone.as_deref())?;
+                let run = begin_recording(self, &api, Kind::Dictation, api.current()?.1.microphone.as_deref())?;
                 sitting(self)?.memory(|l: &mut Live| l.talk = Some((run, std::time::Instant::now()))).ok_or(NOT_RECORDING)?;
                 Ok(json!({ "run": run }))
             }

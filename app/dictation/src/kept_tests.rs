@@ -50,7 +50,7 @@ fn nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_th
     for name in &kept {
         assert!(keeper(name).is_some(), "{name}");
         assert_eq!(commonty_app_core::names::find(name, |n| (n == name).then(|| name.clone())), None, "found by no name in Files or its search");
-        let bytes = Own::new(&d).get(name).unwrap();
+        let bytes = Own::new(&d).get(name).unwrap().unwrap();
         d.with_client_mut(|c| c.put(name, &bytes).map(drop).map_err(|e| e.to_string())).unwrap();
     }
     let seen: BTreeSet<String> = d.personal_things().unwrap().into_iter().map(|t| shown(&t.name)).collect();
@@ -343,7 +343,7 @@ fn a_meetings_notes_go_only_when_the_meeting_is_saved_and_what_is_left_over_is_o
     let list = meetings(&d);
     assert_eq!((list["entries"].as_array().unwrap().len(), &list["left"]), (1, &json!([])));
     let own = Own::new(&d);
-    assert!(own.list(LIVE).iter().all(|p| own.get(p).is_none()), "and gone after it");
+    assert!(own.list(LIVE).iter().all(|p| own.get(p) == Ok(None)), "and gone after it");
 
     // a lock in the middle of the next one, and then other recordings
     begin_as(&d, Kind::Meeting);
@@ -588,5 +588,40 @@ fn what_is_due_goes_at_an_unlock_and_after_the_next_dictation() {
     d.unlock(Some(PIN)).unwrap();
     hooks::after_unlock(&d);
     until("the new one alone again", || left() == 1);
+    d.lock(commonty_app_core::lock::Why::Asked);
+}
+
+#[test]
+fn a_dictation_that_cannot_be_read_now_is_not_said_to_be_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    keep_everything(&d);
+    let id = device_id(&d).unwrap();
+    let own = Own::new(&d);
+    let api = Api { files: &own, now: now(), device: &id, mac: false };
+    // every save waiting here, as it is while the disk gives none of them
+    let mut files = vec![];
+    let mut folders = vec![tmp.path().to_path_buf()];
+    while let Some(f) = folders.pop() {
+        for e in std::fs::read_dir(f).unwrap().flatten() {
+            if e.path().is_dir() { folders.push(e.path()) } else if e.path().parent().unwrap().ends_with("saves") { files.push(e.path()) }
+        }
+    }
+    let allow = |mode| files.iter().for_each(|f| std::fs::set_permissions(f, std::fs::Permissions::from_mode(mode)).unwrap());
+    assert!(!files.is_empty());
+    allow(0o000);
+    if std::fs::read(&files[0]).is_ok() {
+        return allow(0o600); // root reads anything
+    }
+    for act in [json!({ "do": "deleteHistory", "id": "d1" }), json!({ "do": "clearHistory" }), json!({ "do": "remove", "id": "n1" }), json!({ "do": "setVocabulary", "vocabulary": { "words": [], "corrections": [] } })] {
+        assert!(api.run(&act).is_err(), "{act}");
+    }
+    allow(0o600);
+    assert_eq!(api.run(&json!({ "do": "state" })).unwrap()["counts"]["history"], 1);
+    api.run(&json!({ "do": "deleteHistory", "id": "d1" })).unwrap();
+    assert_eq!(api.run(&json!({ "do": "state" })).unwrap()["counts"]["history"], 0);
     d.lock(commonty_app_core::lock::Why::Asked);
 }

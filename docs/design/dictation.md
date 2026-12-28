@@ -378,6 +378,15 @@ memory for "Try again" until the next recording or a lock.
   on Windows, `org.nspasteboard.ConcealedType` on macOS,
   `x-kde-passwordManagerHint: secret` on KDE), pasted, and the previous
   clipboard put back after 500 ms.
+- Nothing is typed while Ctrl, Alt, Shift or Super is held: a letter typed
+  then is a shortcut, and in a terminal Ctrl+M and Ctrl+J are Return. A tap
+  ends when its second press is let go, the text waits for the keys (two
+  seconds at most; after that it is in the history and typed nowhere), and
+  on X11 the server is asked again before every key. The RemoteDesktop
+  portal does not say which keys are held, so until something does
+  (`ConnectToEIS`, not tried), nothing is typed on Wayland and the desktop
+  is not asked to allow it: what is said is in the history.
+- A tab in the text is typed as a space.
 - Keysym typing of CJK on Wayland: the RemoteDesktop portal and the
   virtual keyboard both take any Unicode keysym; the portal maps it with a
   temporary keymap. Where an app drops them (some XWayland apps), the
@@ -945,13 +954,15 @@ session is on the laptop's list).
    "Dictate: hold to talk" with the keys Dictation proposed. The person accepts, changes the keys or cancels. What they
    chose is what Dictation then shows: *"Your desktop set the shortcut as Ctrl+Super+D."* The keys are changed afterwards
    in the desktop's own keyboard settings, not in Dictation.
-3. **The keyboard's question**, straight after, and before anything is said: *"Your desktop is asking whether Dictation may
-   type for you. Answer its question to go on."* The desktop's dialog asks to allow Commonty to control the keyboard. Dictation
-   asks for the answer to be kept, and keeps the token the desktop gives back (in the member's saves, for this device), so
-   the next start does not ask again. Nothing is asked while the person is speaking.
-4. **Using it.** Hold the shortcut (or tap it to start and tap again to stop), speak, let go: the text is typed where the
-   cursor is. A Wayland desktop does not say which app has the keyboard, so it is typed as heard (no clean-up model, no
-   line break) and "never dictate into this app" cannot be applied: it is on the Record page's list of what Wayland cannot do.
+3. **Using it.** Hold the shortcut (or tap it to start and tap again to stop), speak, let go. For now nothing is typed on
+   Wayland and the desktop is not asked to allow it: it does not say when the shortcut's keys are let go (Typing into other
+   apps). What was said is in the history and on the Record page, which say so.
+
+   Once it does: *"Your desktop is asking whether Dictation may type for you. Answer its question to go on."*, straight after
+   the shortcut's question and before anything is said. Dictation keeps the token the desktop gives back (in the member's
+   saves, for this device), so the next start does not ask again. A Wayland desktop does not say which app has the keyboard,
+   so the text is typed as heard (no clean-up model, no line break) and "never dictate into this app" cannot be applied: it is
+   on the Record page's list of what Wayland cannot do.
 
 If the desktop refuses (each message is shown beside the shortcut in Settings and on the Record page; the Record button
 works in every case):

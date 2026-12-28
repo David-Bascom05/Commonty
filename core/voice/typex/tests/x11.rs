@@ -173,6 +173,41 @@ fn characters_the_layout_has_no_key_for_are_typed_by_a_key_lent_for_a_moment() {
 }
 
 #[test]
+fn nothing_is_typed_while_ctrl_is_held() {
+    let (name, _server, _xev, rx) = rig();
+    let mut t = Typer::open(Some(&name)).unwrap();
+    // the person's hand, apart from what types
+    let mut hand = Typer::open(Some(&name)).unwrap();
+    pointer_in(&mut t, &rx);
+    assert!(!t.keys_held());
+    let plan = [Action::Text("mj".into())];
+    // Ctrl+m and Ctrl+j are Return in a terminal
+    for key in [0xffe3, 0xffe9, 0xffe1, 0xffeb] {
+        hand.hold(key, true).unwrap();
+        assert!(t.keys_held(), "{key:#x}");
+        assert_eq!(t.type_plan(&plan), Err(Error::KeysHeld));
+        hand.hold(key, false).unwrap();
+        assert!(!t.keys_held(), "{key:#x}");
+    }
+    t.type_plan(&plan).unwrap();
+    // the state xev saw with each press of a letter: never one with a modifier
+    let (mut state, mut typed) = (String::new(), Vec::new());
+    while typed.len() < 2 {
+        let line = rx.recv_timeout(Duration::from_secs(5)).expect("both letters arrive");
+        if let Some(rest) = line.split("state ").nth(1) {
+            state = rest.split(',').next().unwrap().to_string();
+        }
+        if line.contains("(keysym 0x6d,") || line.contains("(keysym 0x6a,") {
+            typed.push(state.clone());
+            // its release is told the same way
+            while !rx.recv_timeout(Duration::from_secs(5)).unwrap().starts_with("KeyRelease") {}
+            while !rx.recv_timeout(Duration::from_secs(5)).unwrap().contains("keysym 0x") {}
+        }
+    }
+    assert_eq!(typed, ["0x0", "0x0"]);
+}
+
+#[test]
 fn no_display_is_told_so() {
     assert_eq!(Typer::open(Some(":59999")).err(), Some(Error::NoDisplay));
 }

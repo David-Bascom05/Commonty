@@ -29,7 +29,8 @@ fn model() -> PathBuf {
     let mut body = Vec::new();
     ureq::get(URL).call().expect("model download").into_body().into_reader().read_to_end(&mut body).unwrap();
     assert_eq!(hex(&body), SHA256, "the downloaded model is not the pinned file");
-    let tmp = path.with_extension("part");
+    // the tests run side by side: each its own, or one takes the file another still writes
+    let tmp = path.with_extension(format!("part-{:?}", std::thread::current().id()));
     std::fs::write(&tmp, &body).unwrap();
     std::fs::rename(&tmp, &path).unwrap();
     path

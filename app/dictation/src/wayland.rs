@@ -15,6 +15,12 @@ use commonty_voice::pipeline::Mode;
 use commonty_voice::typing::{self, Action};
 use commonty_voice_portal::{bind, keyboard, register, Edge, Error as PortalError, Keyboard};
 
+/// Whether this desktop says which keys are held down. No portal's keyboard session does so far (its `ConnectToEIS` may: not tried), and
+/// a letter typed while the shortcut's Ctrl is still down is a shortcut, in a terminal even a Return. So nothing is typed, the
+/// desktop is not asked to allow it, and what is said is in the history.
+const SAYS_KEYS_HELD: bool = false;
+const NOT_TYPED: &str = "Your desktop does not tell Dictation when the shortcut's keys are let go, so what you say is kept in your history and shown on the Record page, not typed.";
+
 /// "Ctrl+Alt+Space" as the portal writes a trigger: "CTRL+ALT+space".
 pub fn trigger(chord: &str) -> String {
     let parts: Vec<&str> = chord.split('+').map(str::trim).collect();
@@ -55,6 +61,11 @@ impl Platform for Portal {
 
     fn as_heard(&self) -> bool {
         true
+    }
+
+    // typing says why not (`SAYS_KEYS_HELD`)
+    fn keys_held(&mut self) -> bool {
+        false
     }
 
     fn type_text(&mut self, text: &str, _mode: Mode) -> Result<(), TypeError> {
@@ -101,8 +112,8 @@ fn until_changed(sitting: &Sitting, id: &str, chord: &str) -> bool {
     while working(sitting) {
         std::thread::sleep(std::time::Duration::from_secs(2));
         let own = Own::new(sitting.device());
-        let now_chord = Api { files: &own, now: now(), device: id, mac: false }.current().1.hotkey;
-        if now_chord != chord {
+        let now_chord = Api { files: &own, now: now(), device: id, mac: false }.current().map(|c| c.1.hotkey);
+        if now_chord.is_ok_and(|c| c != chord) {
             return true;
         }
     }
@@ -115,7 +126,11 @@ fn run(sitting: &Sitting) {
     while working(sitting) {
         let chord = {
             let own = Own::new(device);
-            Api { files: &own, now: now(), device: &id, mac: false }.current().1.hotkey
+            Api { files: &own, now: now(), device: &id, mac: false }.current().map(|c| c.1.hotkey)
+        };
+        let Ok(chord) = chord else {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            continue;
         };
         // who the app is, then the questions: the shortcut's, then the keyboard's, one after the other and before
         // the first dictation, so that nothing is asked while the person is speaking
@@ -136,18 +151,22 @@ fn run(sitting: &Sitting) {
         if sitting.memory(|l: &mut Live| l.closers.push(Box::new(closer))).is_none() {
             return;
         }
-        hotkey_state(device, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.");
         let own = Own::new(device);
-        let restore = own.get(&token_path(&id)).and_then(|b| String::from_utf8(b).ok());
-        let keyboard = match keyboard(None, restore.as_deref()) {
-            Ok((kb, kcloser, next)) => {
+        let restore = own.get(&token_path(&id)).ok().flatten().and_then(|b| String::from_utf8(b).ok());
+        let asked = SAYS_KEYS_HELD.then(|| {
+            hotkey_state(device, "Your desktop is asking whether Dictation may type for you. Answer its question to go on.");
+            keyboard(None, restore.as_deref())
+        });
+        let keyboard = match asked {
+            None => Err(NOT_TYPED.to_string()),
+            Some(Ok((kb, kcloser, next))) => {
                 let _ = sitting.memory(|l: &mut Live| l.closers.push(Box::new(kcloser)));
                 if let Some(t) = next.filter(|t| Some(t) != restore.as_ref()) {
                     let _ = own.put(&token_path(&id), t.as_bytes());
                 }
                 Ok(kb)
             }
-            Err(e) => Err(typing_refused(&e)),
+            Some(Err(e)) => Err(typing_refused(&e)),
         };
         // the shortcut works either way; if the keyboard was refused, say so now and again with each dictation
         hotkey_state(device, match &keyboard {

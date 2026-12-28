@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -198,16 +199,21 @@ pub struct Worker {
     mouth: Mutex<Option<Mouth>>,
     /// the processes ended for not answering, for the tests and the log
     ended: Mutex<Vec<u32>>,
-    /// set once a process has failed to answer: the next ones are told to use the processor (the graphics card may be what failed)
+    /// set once a process has failed to answer, or a request only the processor could do: the next ones are told to use the
+    /// processor (the graphics card may be what failed)
     processor_only: std::sync::atomic::AtomicBool,
+    /// the request that runs was given up (`hurry`): what it says then is no reason for another try
+    given_up: std::sync::atomic::AtomicBool,
 }
 
 /// How many times a request is tried: once, and once more on a new process.
 const TRIES: usize = 2;
+/// How long a process that may use the graphics card has to load its models: a driver that hangs there is left for the processor
+const WITH_CARD: Duration = Duration::from_secs(90);
 
 impl Worker {
     pub fn new(command: Arc<dyn Fn() -> Command + Send + Sync>, init: Init) -> Worker {
-        Worker { command, init, deadline: Arc::new(default_deadline), start: Duration::from_secs(300), live: Mutex::new(None), mouth: Mutex::new(None), ended: Mutex::new(Vec::new()), processor_only: std::sync::atomic::AtomicBool::new(false) }
+        Worker { command, init, deadline: Arc::new(default_deadline), start: Duration::from_secs(300), live: Mutex::new(None), mouth: Mutex::new(None), ended: Mutex::new(Vec::new()), processor_only: Default::default(), given_up: Default::default() }
     }
 
     pub fn with_deadlines(mut self, start: Duration, deadline: Arc<dyn Fn(&Job) -> Duration + Send + Sync>) -> Worker {
@@ -243,7 +249,8 @@ impl Worker {
 
     fn spawn(&self) -> Result<Live, Error> {
         let mut command = (self.command)();
-        if self.processor_only.load(std::sync::atomic::Ordering::Relaxed) {
+        let processor = self.processor_only.load(Relaxed);
+        if processor {
             command.env("COMMONTY_ENGINE_CPU", "1");
         }
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| Error::Engine(format!("the engine process did not start: {e}")))?;
@@ -264,12 +271,13 @@ impl Worker {
         if send(&mut stdin, &Ask::Init(self.init.clone())).is_err() {
             let _ = child.kill();
             let _ = child.wait();
+            self.processor_only.store(true, Relaxed);
             return Err(Error::Engine("the engine process did not take its start-up".into()));
         }
         let stdin = Arc::new(Mutex::new(stdin));
         *self.mouth.lock().unwrap_or_else(|e| e.into_inner()) = Some(stdin.clone());
         let live = Live { child, stdin, answers };
-        match live.answers.recv_timeout(self.start) {
+        match live.answers.recv_timeout(if processor { self.start } else { self.start.min(WITH_CARD) }) {
             Ok(Answer::Ready) => Ok(live),
             Ok(Answer::Failed(why)) => {
                 live.end();
@@ -278,6 +286,8 @@ impl Worker {
             _ => {
                 let pid = live.end();
                 self.ended.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
+                // it died or hung while it loaded, which a driver can do as well
+                self.processor_only.store(true, Relaxed);
                 Err(Error::Engine(format!("the engine process {pid} did not load its models")))
             }
         }
@@ -346,20 +356,36 @@ impl Backend for Worker {
 
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error> {
         let mut last = Error::Engine("the engine did not answer".into());
+        // the model said no, with the graphics card: said again if the processor cannot either
+        let mut refused = false;
+        self.given_up.store(false, Relaxed);
         for attempt in 1..=TRIES {
             let mut slot = self.live.lock().unwrap_or_else(|e| e.into_inner());
             if slot.is_none() {
                 match self.spawn() {
                     Ok(l) => *slot = Some(l),
                     Err(e) => {
-                        last = e;
+                        if !refused {
+                            last = e;
+                        }
                         continue;
                     }
                 }
             }
             let live = slot.as_mut().expect("just set");
             match self.once(live, job) {
+                // the card may be what refused (its memory is full): once more without it
+                Ok((_, Err(e))) if attempt < TRIES && !self.processor_only.load(Relaxed) && !self.given_up.load(Relaxed) => {
+                    slot.take().map(Live::end);
+                    self.processor_only.store(true, Relaxed);
+                    (refused, last) = (true, e);
+                }
                 Ok((events, result)) => {
+                    if refused && result.is_err() {
+                        // not the card's doing: the next process may use it again
+                        slot.take().map(Live::end);
+                        self.processor_only.store(false, Relaxed);
+                    }
                     // the events are given once the request is whole, so a request that is tried again
                     // gives none of the first try's
                     for e in events {
@@ -373,7 +399,7 @@ impl Backend for Worker {
                     let pid = slot.take().map(Live::end).unwrap_or(0);
                     self.ended.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
                     // whatever failed, the next process goes without the graphics card: slower, and certain
-                    self.processor_only.store(true, std::sync::atomic::Ordering::Relaxed);
+                    self.processor_only.store(true, Relaxed);
                     eprintln!("dictation: engine process {pid} did not answer (try {attempt} of {TRIES}); ended it, the recording is kept");
                     last = Error::Engine(format!("the engine process {pid} did not answer"));
                 }
@@ -383,6 +409,7 @@ impl Backend for Worker {
     }
 
     fn hurry(&self) {
+        self.given_up.store(true, Relaxed);
         self.say(&Ask::Hurry);
     }
 

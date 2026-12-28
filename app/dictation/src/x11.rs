@@ -35,10 +35,16 @@ impl Platform for X {
         self.typer.as_ref().and_then(|t| t.active_app())
     }
 
+    fn keys_held(&mut self) -> bool {
+        // no display: typing says why
+        self.typer.as_ref().is_some_and(|t| t.keys_held())
+    }
+
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
         let t = self.typer.as_mut().ok_or_else(|| TypeError::Refused("there is no X display to type into".into()))?;
         t.type_plan(&typing::plan(text, mode)).map_err(|e| match e {
             XError::NoKey(_) => TypeError::Unsuitable,
+            XError::KeysHeld => TypeError::Refused(format!("{e}: what you said is in your history")),
             other => TypeError::Refused(other.to_string()),
         })
     }
@@ -57,7 +63,11 @@ fn run(sitting: &Sitting) {
     let mut dictator = Dictator::default();
     while working(sitting) {
         let chord = Own::new(device);
-        let settings = Api { files: &chord, now: now(), device: &id, mac: false }.current().1;
+        let Ok((_, settings, _)) = Api { files: &chord, now: now(), device: &id, mac: false }.current() else {
+            // not readable now: the shortcut that is held stays
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        };
         if held.as_ref().map(|h| h.0.as_str()) != Some(settings.hotkey.as_str()) {
             held = Hotkey::grab(None, &settings.hotkey).ok().map(|h| (settings.hotkey.clone(), h));
             if held.is_none() {

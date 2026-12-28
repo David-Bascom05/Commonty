@@ -41,6 +41,9 @@ impl Backend for Stand {
                         }
                         return Ok(Done { usage: Default::default(), finish: Finish::Stopped });
                     }
+                    // the card's memory is full
+                    Ok("card") if std::env::var_os("COMMONTY_ENGINE_CPU").is_none() => return Err(Error::Engine("out of memory".into())),
+                    Ok("card") => {}
                     Ok("fail") => return Err(Error::Engine("the model refused".into())),
                     _ => loop {
                         std::thread::sleep(Duration::from_secs(3600));
@@ -69,5 +72,13 @@ impl Backend for Stand {
 
 
 fn main() {
+    // goes wrong while it loads, as a graphics driver can: only where the card may be used
+    if std::env::var_os("COMMONTY_ENGINE_CPU").is_none() {
+        match std::env::var("COMMONTY_TEST_START").as_deref() {
+            Ok("exit") => std::process::exit(9),
+            Ok("hang") => std::thread::sleep(Duration::from_secs(3600)),
+            _ => {}
+        }
+    }
     std::process::exit(serve(std::io::stdin(), std::io::stdout().lock(), |_| Ok(Arc::new(Stand::default()) as Arc<dyn Backend>)));
 }

@@ -115,13 +115,36 @@ fn a_worker_that_dies_is_started_again() {
 }
 
 #[test]
-fn a_model_that_says_no_is_not_asked_again_on_a_new_process() {
+fn a_process_that_dies_or_hangs_while_it_loads_is_started_again_on_the_processor() {
+    for how in ["exit", "hang"] {
+        let start: Arc<dyn Fn() -> Command + Send + Sync> = Arc::new(move || {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_commonty-voice-stand-in"));
+            c.env("COMMONTY_TEST_START", how);
+            c
+        });
+        let w = Worker::new(start, Init { dir: String::new(), brain: false }).with_deadlines(Duration::from_millis(1500), Arc::new(|_| Duration::from_secs(10)));
+        assert_eq!(heard(&w, 4000).unwrap(), ["heard 4000 on the processor"], "{how}");
+        assert_eq!(heard(&w, 2000).unwrap(), ["heard 2000 on the processor"], "{how}: and stays there");
+        assert_eq!(w.ended().len(), 1, "{how}: one process went wrong, once");
+    }
+}
+
+#[test]
+fn what_the_card_refuses_is_asked_once_more_on_the_processor_and_stays_there() {
+    let w = worker(&fresh("card"), 99, "card");
+    assert_eq!(heard(&w, 4000).unwrap(), ["heard 4000 on the processor"]);
+    assert_eq!(heard(&w, 2000).unwrap(), ["heard 2000 on the processor"]);
+}
+
+#[test]
+fn a_model_that_says_no_on_the_processor_too_is_asked_no_more_and_the_card_is_not_blamed() {
     let count = fresh("fail");
-    let w = worker(&count, 1, "fail");
+    let w = worker(&count, 2, "fail");
     let e = heard(&w, 4000).unwrap_err().to_string();
     assert!(e.contains("the model refused"), "{e}");
-    assert!(w.ended().is_empty(), "nothing hung, nothing ended");
-    assert_eq!(std::fs::metadata(&count).unwrap().len(), 1, "it was asked once");
+    assert!(w.ended().is_empty(), "nothing hung");
+    assert_eq!(std::fs::metadata(&count).unwrap().len(), 2, "asked twice, once without the card");
+    assert_eq!(heard(&w, 2000).unwrap(), ["heard 2000"], "the next may use the card again");
 }
 
 #[test]
@@ -190,7 +213,7 @@ fn the_recording_is_kept_too_when_the_engine_does_not_start_or_cannot_load_its_m
     // the engine itself, where its model is not
     let ends: Arc<dyn Fn() -> Command + Send + Sync> = Arc::new(|| Command::new(env!("CARGO_BIN_EXE_commonty-voice-worker")));
     let init = || Init { dir: "/nonexistent/models".into(), brain: false };
-    for (what, engines) in [("no program", given(Worker::new(gone, init()))), ("no model", given(Worker::new(ends, init()))), ("the model says no", given(worker(&fresh("no"), 2, "fail")))] {
+    for (what, engines) in [("no program", given(Worker::new(gone, init()))), ("no model", given(Worker::new(ends, init()))), ("the model says no", given(worker(&fresh("no"), 99, "fail")))] {
         for kind in [Kind::Dictation, Kind::Meeting] {
             let engines = Engines { ears: engines.ears.clone(), brain: None, vad: None, warm: None };
             let r = Recorder::with_engines(Arc::new(Script(vec![0.5; 16_000])), engines);

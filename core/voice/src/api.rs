@@ -13,7 +13,8 @@ use crate::settings::{Account, DIR, Device, app_key};
 use crate::vocab::Vocabulary;
 
 pub trait Files {
-    fn get(&self, path: &str) -> Option<Vec<u8>>;
+    /// None: nothing is there. What is there and cannot be read now is an error, never "nothing"
+    fn get(&self, path: &str) -> Result<Option<Vec<u8>>, String>;
     fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
     /// Puts `bytes` in the place of `was`: not where the file is gone or says something else by now, and then false
     fn replace(&self, path: &str, was: &[u8], bytes: &[u8]) -> Result<bool, String>;
@@ -45,27 +46,28 @@ fn folder_ok(f: &str) -> bool {
     f.len() <= 200 && f.split('/').all(|p| !(p == "." || p == "..") && !p.contains('\\') && !p.chars().any(char::is_control))
 }
 
-fn read<T: DeserializeOwned>(files: &dyn Files, path: &str) -> Option<T> {
-    serde_json::from_slice(&files.get(path)?).ok()
+// None: nothing there, or nothing that can be made sense of. An error: it cannot be read now
+fn read<T: DeserializeOwned>(files: &dyn Files, path: &str) -> Result<Option<T>, String> {
+    Ok(files.get(path)?.and_then(|b| serde_json::from_slice(&b).ok()))
 }
 
 impl Api<'_> {
-    fn account(&self) -> Account {
-        read(self.files, &format!("{DIR}/account")).unwrap_or_default()
+    fn account(&self) -> Result<Account, String> {
+        Ok(read(self.files, &format!("{DIR}/account"))?.unwrap_or_default())
     }
 
-    fn device_settings(&self) -> Device {
-        read(self.files, &format!("{DIR}/device-{}", self.device)).unwrap_or_else(|| Device::defaults(self.mac))
+    fn device_settings(&self) -> Result<Device, String> {
+        Ok(read(self.files, &format!("{DIR}/device-{}", self.device))?.unwrap_or_else(|| Device::defaults(self.mac)))
     }
 
-    fn vocabulary(&self) -> Vocabulary {
-        read(self.files, &format!("{DIR}/vocabulary")).unwrap_or_default()
+    fn vocabulary(&self) -> Result<Vocabulary, String> {
+        Ok(read(self.files, &format!("{DIR}/vocabulary"))?.unwrap_or_default())
     }
 
     fn library(&self) -> Library {
         let mut l = Library::new();
         for p in self.files.list(LIBRARY) {
-            if let Some(e) = read::<Entry>(self.files, &p) {
+            if let Ok(Some(e)) = read::<Entry>(self.files, &p) {
                 // a file's name is its id; a mismatch is not ours
                 if p.strip_prefix(LIBRARY).and_then(|n| n.strip_suffix(".json")) == Some(e.id.as_str()) {
                     l.put(e);
@@ -78,11 +80,10 @@ impl Api<'_> {
     // what is due is not shown, also before `expire` has come to it
     fn history(&self) -> Vec<Record> {
         let keeping = self.keeping();
-        self.files.list(HISTORY).iter().filter_map(|p| read::<Record>(self.files, p)).filter(|r| keeping.is_none_or(|k| !r.expired(self.now, k))).collect()
+        self.files.list(HISTORY).iter().filter_map(|p| read::<Record>(self.files, p).ok().flatten()).filter(|r| keeping.is_none_or(|k| !r.expired(self.now, k))).collect()
     }
 
-    fn apps(&self) -> Vec<Value> {
-        let account = self.account();
+    fn apps(&self, account: &Account) -> Vec<Value> {
         let mut names: Vec<String> = self.history().into_iter().filter_map(|r| r.app).chain(account.line_breaks.keys().cloned()).filter(|a| !crate::settings::is_terminal(a)).collect();
         // as the system wrote it last, before the key it is kept under
         names.sort_by_cached_key(|n| app_key(n));
@@ -94,9 +95,9 @@ impl Api<'_> {
     fn keeping(&self) -> Option<Retention> {
         let path = format!("{DIR}/account");
         match self.files.get(&path) {
-            Some(b) => serde_json::from_slice::<Account>(&b).ok().map(|a| a.history),
-            None if self.files.list(&path).contains(&path) => None,
-            None => Some(Account::default().history),
+            Ok(Some(b)) => serde_json::from_slice::<Account>(&b).ok().map(|a| a.history),
+            Ok(None) if !self.files.list(&path).contains(&path) => Some(Account::default().history),
+            _ => None,
         }
     }
 
@@ -104,18 +105,22 @@ impl Api<'_> {
         self.files.put(path, &serde_json::to_vec(v).map_err(|e| e.to_string())?)
     }
 
-    /// What a recording runs with: the account's settings, this device's, the vocabulary.
-    pub fn current(&self) -> (Account, Device, Vocabulary) {
-        (self.account(), self.device_settings(), self.vocabulary())
+    /// What a recording runs with: the account's settings, this device's, the vocabulary. One that cannot be read now is an error:
+    /// what a person never chose (an app that is never heard, a history that is off) is not put in its place
+    pub fn current(&self) -> Result<(Account, Device, Vocabulary), String> {
+        Ok((self.account()?, self.device_settings()?, self.vocabulary()?))
     }
 
-    /// Keeps a finished dictation in history. False: the person keeps none, by now.
+    /// Keeps a finished dictation in history. False: the person keeps none, by now. An error: whether they do cannot be read now,
+    /// and then nothing is kept
     pub fn keep_dictation(&self, r: &Record) -> Result<bool, String> {
         if !id_ok(&r.id) {
             return Err("not a dictation id".into());
         }
-        if self.keeping() == Some(Retention::Off) {
-            return Ok(false);
+        match self.keeping() {
+            None => return Err("Dictation's settings can't be read now".into()),
+            Some(Retention::Off) => return Ok(false),
+            Some(_) => {}
         }
         self.put(&r.path(), r)?;
         Ok(true)
@@ -135,7 +140,7 @@ impl Api<'_> {
     pub fn expire(&self) {
         let Some(keep) = self.keeping() else { return };
         for path in self.files.list(HISTORY) {
-            if read::<Record>(self.files, &path).is_some_and(|r| r.expired(self.now, keep)) {
+            if read::<Record>(self.files, &path).ok().flatten().is_some_and(|r| r.expired(self.now, keep)) {
                 let _ = self.files.remove(&path);
             }
         }
@@ -153,14 +158,17 @@ impl Api<'_> {
 
     pub fn run(&self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
-            Some("state") => Ok(json!({
-                "account": self.account(),
-                "device": self.device_settings(),
-                "vocabulary": self.vocabulary(),
-                // the apps dictated into lately, and whether a line break goes into each; terminals never take one
-                "apps": self.apps(),
-                "counts": { "history": self.history().len(), "library": self.library().len() },
-            })),
+            Some("state") => {
+                let (account, device, vocabulary) = self.current()?;
+                Ok(json!({
+                    // the apps dictated into lately, and whether a line break goes into each; terminals never take one
+                    "apps": self.apps(&account),
+                    "account": account,
+                    "device": device,
+                    "vocabulary": vocabulary,
+                    "counts": { "history": self.history().len(), "library": self.library().len() },
+                }))
+            }
             Some("setAccount") => {
                 let mut a: Account = serde_json::from_value(action["account"].clone()).map_err(|_| "those settings")?;
                 if a.modes.len() > 500 || a.modes.iter().any(|m| m.app.len() > 100 || m.app.chars().any(char::is_control)) {
@@ -171,6 +179,8 @@ impl Api<'_> {
                 }
                 a.join_line_breaks();
                 a.edited = self.now;
+                // the page may show what is not theirs while the real ones cannot be read: those are not written over
+                self.account()?;
                 self.put(&format!("{DIR}/account"), &a)?;
                 // a shorter keeping time takes effect now
                 self.expire();
@@ -187,6 +197,7 @@ impl Api<'_> {
                 if d.hotkey.len() > 60 || d.command_hotkey.len() > 60 || d.hotkey.chars().any(char::is_control) || d.command_hotkey.chars().any(char::is_control) {
                     return Err("not a shortcut".into());
                 }
+                self.device_settings()?;
                 self.put(&format!("{DIR}/device-{}", self.device), &d)?;
                 Ok(json!({ "device": d }))
             }
@@ -196,7 +207,7 @@ impl Api<'_> {
                     return Err("too many words".into());
                 }
                 // the later edit of each entry wins, so two devices keep both
-                let merged = self.vocabulary().merge(&v);
+                let merged = self.vocabulary()?.merge(&v);
                 self.put(&format!("{DIR}/vocabulary"), &merged)?;
                 Ok(json!({ "vocabulary": merged }))
             }
@@ -250,14 +261,15 @@ impl Api<'_> {
                 if !id_ok(&e.id) || !folder_ok(&e.folder) || e.title.chars().count() > MOST_TITLE || e.text.len() > MOST_TEXT {
                     return Err("that entry is not allowed".into());
                 }
-                let before = self.library().get(&e.id).cloned();
+                let path = format!("{LIBRARY}{}.json", e.id);
+                let before = read::<Entry>(self.files, &path)?;
                 e.created = before.as_ref().map_or(self.now, |b| b.created);
                 e.edited = self.now;
                 if let Some(b) = &before {
                     // what an entry is does not change
                     e.kind = b.kind;
                 }
-                self.put(&format!("{LIBRARY}{}.json", e.id), &e)?;
+                self.put(&path, &e)?;
                 Ok(json!({ "entry": e }))
             }
             Some("remove") => {
@@ -279,11 +291,15 @@ pub mod tests {
     use std::sync::Mutex;
 
     #[derive(Default)]
-    pub struct Mem(pub Mutex<BTreeMap<String, Vec<u8>>>);
+    pub struct Mem(pub Mutex<BTreeMap<String, Vec<u8>>>, pub Mutex<Vec<String>>);
 
     impl Files for Mem {
-        fn get(&self, p: &str) -> Option<Vec<u8>> {
-            self.0.lock().unwrap().get(p).cloned()
+        fn get(&self, p: &str) -> Result<Option<Vec<u8>>, String> {
+            // these cannot be read now
+            if self.1.lock().unwrap().iter().any(|x| x == p) {
+                return Err("busy".into());
+            }
+            Ok(self.0.lock().unwrap().get(p).cloned())
         }
         fn put(&self, p: &str, b: &[u8]) -> Result<(), String> {
             self.0.lock().unwrap().insert(p.into(), b.to_vec());
@@ -312,6 +328,32 @@ pub mod tests {
 
     fn entry(id: &str, kind: &str, folder: &str, title: &str, text: &str) -> Value {
         json!({ "do": "put", "entry": { "id": id, "kind": kind, "folder": folder, "title": title, "text": text, "created": 1, "edited": 1 } })
+    }
+
+    #[test]
+    fn what_cannot_be_read_now_is_not_taken_for_nothing_and_is_not_written_over() {
+        let m = Mem::default();
+        let a = api(&m, 100);
+        let s = a.run(&json!({ "do": "state" })).unwrap();
+        let mut acct = s["account"].clone();
+        acct["history"] = json!("off");
+        a.run(&json!({ "do": "setAccount", "account": acct })).unwrap();
+        a.run(&json!({ "do": "setDevice", "device": s["device"] })).unwrap();
+        let words = json!({ "words": [{ "text": "Siobhan", "edited": 1, "deleted": false }], "corrections": [] });
+        a.run(&json!({ "do": "setVocabulary", "vocabulary": words })).unwrap();
+        a.run(&entry("n1", "dictation", "", "t", "x")).unwrap();
+        let before = m.0.lock().unwrap().clone();
+        *m.1.lock().unwrap() = before.keys().cloned().collect();
+        let r = Record { id: "r1".into(), text: "hello".into(), raw: "hello".into(), lang: None, mode: Mode::Raw, app: None, device: "ab12".into(), at: 100 };
+        assert!(a.current().is_err() && a.run(&json!({ "do": "state" })).is_err());
+        assert!(a.keep_dictation(&r).is_err(), "the person may keep none");
+        for act in [json!({ "do": "setAccount", "account": s["account"] }), json!({ "do": "setDevice", "device": s["device"] }), json!({ "do": "setVocabulary", "vocabulary": { "words": [], "corrections": [] } }), entry("n1", "dictation", "", "t", "y")] {
+            assert!(a.run(&act).is_err(), "{act}");
+        }
+        a.expire();
+        assert_eq!(*m.0.lock().unwrap(), before, "nothing written, nothing deleted");
+        m.1.lock().unwrap().clear();
+        assert!(!a.keep_dictation(&r).unwrap());
     }
 
     #[test]
@@ -472,7 +514,7 @@ pub mod tests {
         assert!(e.text.starts_with("# Standup"));
         let listed = a.run(&json!({ "do": "library", "folder": "", "kinds": ["meeting"] })).unwrap();
         assert_eq!(listed["entries"][0]["id"], "m9");
-        let (acct, dev, voc) = a.current();
+        let (acct, dev, voc) = a.current().unwrap();
         assert!(acct.clean_up && dev.hotkey == "Ctrl+Alt+Space" && voc.words.is_empty());
     }
 

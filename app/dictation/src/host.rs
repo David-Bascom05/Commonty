@@ -10,6 +10,8 @@ use commonty_voice::settings::Account;
 pub(crate) trait Platform {
     /// The app that has the keyboard; None where the system does not say
     fn active_app(&mut self) -> Option<String>;
+    /// Whether Ctrl, Alt, Shift or Super is held down now
+    fn keys_held(&mut self) -> bool;
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError>;
     fn paste_text(&mut self, text: &str) -> Result<(), String>;
     /// A system that cannot say which app has the keyboard: what is said is typed as heard,
@@ -34,12 +36,12 @@ impl<P: Platform> Hosted<'_, P> {
 }
 
 impl<P: Platform> Host for Hosted<'_, P> {
-    fn account(&self) -> Account {
-        self.with_api(|a| a.current().0)
+    fn account(&self) -> Result<Account, String> {
+        self.with_api(|a| a.current()).map(|c| c.0)
     }
 
     fn microphone(&self) -> Option<String> {
-        self.with_api(|a| a.current().1.microphone)
+        self.with_api(|a| a.current()).ok().and_then(|c| c.1.microphone)
     }
 
     fn active_app(&mut self) -> Option<String> {
@@ -63,6 +65,10 @@ impl<P: Platform> Host for Hosted<'_, P> {
             return Err("locked".into());
         }
         Ok(done["text"].as_str().unwrap_or("").to_string())
+    }
+
+    fn keys_held(&mut self) -> bool {
+        self.platform.keys_held()
     }
 
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {

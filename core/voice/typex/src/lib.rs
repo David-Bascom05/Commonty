@@ -45,8 +45,9 @@ fn libxtst() -> Result<&'static Library, Error> {
 }
 
 const SHIFT_L: c_ulong = 0xffe1;
+/// Shift, Control, Alt, Super and the level keys, in the state the server gives; not Caps Lock (2) and Num Lock (16)
+const MODIFIERS: c_uint = 1 | 4 | 8 | 0x20 | 0x40 | 0x80;
 const RETURN: c_ulong = 0xff0d;
-const TAB: c_ulong = 0xff09;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -58,6 +59,8 @@ pub enum Error {
     NoXTest,
     /// a character the keyboard has no key for: the clipboard's job
     NoKey(char),
+    /// Ctrl, Alt, Shift or Super went down while it was typed: the rest is not
+    KeysHeld,
 }
 
 impl std::fmt::Display for Error {
@@ -67,6 +70,7 @@ impl std::fmt::Display for Error {
             Error::NoDisplay => write!(f, "there is no X display to type into"),
             Error::NoXTest => write!(f, "this X server has no XTest extension"),
             Error::NoKey(c) => write!(f, "no key types {c:?}"),
+            Error::KeysHeld => write!(f, "Ctrl, Alt, Shift or Super was held down, so not all of it was typed"),
         }
     }
 }
@@ -152,6 +156,38 @@ impl Typer {
                 f(self.dpy, 0);
             }
         }
+    }
+
+    /// Whether a modifier is down now, whoever holds it: a key typed then is a shortcut. Caps Lock and Num Lock are none. Yes, too,
+    /// where the server does not say
+    pub fn keys_held(&self) -> bool {
+        let _x = xlock();
+        self.mods_down()
+    }
+
+    fn mods_down(&self) -> bool {
+        // SAFETY: the display is live; each call takes what its signature says.
+        unsafe {
+            type Window = c_ulong;
+            let (Ok(root_of), Ok(ask)) = (
+                self.x11.get::<unsafe extern "C" fn(Display) -> Window>(b"XDefaultRootWindow\0"),
+                self.x11.get::<unsafe extern "C" fn(Display, Window, *mut Window, *mut Window, *mut c_int, *mut c_int, *mut c_int, *mut c_int, *mut c_uint) -> c_int>(b"XQueryPointer\0"),
+            ) else {
+                return true;
+            };
+            let (mut r, mut child, mut a, mut b, mut c, mut d, mut mask) = (0, 0, 0, 0, 0, 0, 0);
+            ask(self.dpy, root_of(self.dpy), &mut r, &mut child, &mut a, &mut b, &mut c, &mut d, &mut mask);
+            mask & MODIFIERS != 0
+        }
+    }
+
+    /// Presses a key or lets it go (the tests hold one down this way).
+    pub fn hold(&mut self, keysym: c_ulong, down: bool) -> Result<(), Error> {
+        let _x = xlock();
+        let kc = self.keycode(keysym).map_err(|_| Error::NoKey('?'))?;
+        self.fake(kc, down);
+        self.flush();
+        Ok(())
     }
 
     /// Moves the pointer (for a test window; typing goes where the focus or the pointer is).
@@ -253,6 +289,10 @@ impl Typer {
     }
 
     fn key(&self, keysym: c_ulong, c: char, lent: &mut Lent) -> Result<(), Error> {
+        // before every key, not once: the person's hands are on the keyboard
+        if self.mods_down() {
+            return Err(Error::KeysHeld);
+        }
         let Ok(kc) = self.keycode(keysym) else { return self.remapped(keysym, c, lent) };
         // a symbol on the shifted level of its key needs Shift held
         let shift = self.level(kc, 0) != keysym && self.level(kc, 1) == keysym;
@@ -369,7 +409,7 @@ impl Typer {
         // no control character is ever pressed as a key
         for a in plan {
             if let Action::Text(t) = a {
-                if let Some(c) = t.chars().find(|c| c.is_control() && *c != '\t') {
+                if let Some(c) = t.chars().find(|c| c.is_control()) {
                     return Err(Error::NoKey(c));
                 }
             }
@@ -387,7 +427,7 @@ impl Typer {
                 Action::Text(t) => {
                     for c in t.chars() {
                         // Latin-1 characters are their own keysyms, the rest 0x01000000 and their code point
-                        let sym = if c == '\t' { TAB } else if (c as u32) < 0x100 { c as c_ulong } else { 0x0100_0000 + c as c_ulong };
+                        let sym = if (c as u32) < 0x100 { c as c_ulong } else { 0x0100_0000 + c as c_ulong };
                         self.key(sym, c, lent)?;
                     }
                 }
