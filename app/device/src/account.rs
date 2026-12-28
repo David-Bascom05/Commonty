@@ -903,9 +903,8 @@ impl Device {
     /// the old install touched until that succeeds. A new device key under
     /// the new PIN and new storage are made beside the old ones; signed in,
     /// they take the old ones' place, what was saved while locked comes
-    /// along, and the old device key is cut off at the boxes and its removal
-    /// asked at the users service. Nothing here resets or wipes the device
-    /// without a sign-in
+    /// along. The device's old entry stays in Devices, for the person to
+    /// remove. Nothing here resets or wipes the device without a sign-in
     fn sign_in_again(&self, way: &SignIn) -> Result<Step, String> {
         use std::sync::atomic::Ordering;
         let b = self.bound().ok_or("this device is already signed in")?;
@@ -995,17 +994,14 @@ impl Device {
     // signed in on the new key and storage: they take the old ones' place
     pub(crate) fn again_taken(&self, p: &Option<Zeroizing<String>>, mut step: Step) -> Result<Step, String> {
         use std::sync::atomic::Ordering;
-        // read before anything changes: without it the old key would stay
-        let old_key = commonty_storage::kept::read(&self.dir.join(crate::device::DEVICE_PUBLIC))
-            .map_err(|e| format!("this device's old key cannot be read now: {e}"))?
-            .and_then(|h| hex_key(String::from_utf8_lossy(&h).trim()).ok());
         let name = crate::again::key_name(&self.dir).map_err(|e| e.to_string())?;
-        let new_key = HeldKey::load_named(self.store.as_ref(), name, pin(p))?.public();
+        // it opens, before anything changes
+        HeldKey::load_named(self.store.as_ref(), name, pin(p))?;
         // the new storage's client goes; the device is opened again from
         // where it will live, under the new key
         self.lock(commonty_app_core::lock::Why::Asked);
         // from here on the next start goes on with it, wherever this stops
-        let before = crate::again::taking(&self.dir, name, &new_key, old_key).map_err(|e| e.to_string())?;
+        let before = crate::again::taking(&self.dir, name).map_err(|e| e.to_string())?;
         if let Err(e) = crate::devkey::promote(self.store.as_ref(), &self.dir, name, pin(p)) {
             let _ = crate::again::not_taken(&self.dir, before);
             return Err(e);
@@ -1020,42 +1016,11 @@ impl Device {
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
         // what an unlock does behind Home: the boxes reached, a sync
         self.after_unlock();
-        if let Err(e) = self.old_keys_out() {
-            step.pending = Some(format!("This device's old key is still in your account ({e}). Commonty tries again when you unlock."));
-        }
         if let Err(e) = moved {
             eprintln!("saves made while locked wait in {}: {e}", self.dir.join(crate::device::AGAIN).display());
             step.pending.get_or_insert_with(|| "Some files saved while locked are not in your storage yet. Commonty tries again when it starts.".into());
         }
         Ok(step)
-    }
-
-    // The keys this device had open nothing now: cut off at the boxes, their
-    // removal asked at the users service (it waits as any device's does).
-    // Behind every unlock until it is done
-    pub(crate) fn old_keys_out(&self) -> Result<(), String> {
-        let _one = self.old_keys.lock().unwrap_or_else(|e| e.into_inner());
-        let old = crate::again::old_keys(&self.dir).map_err(|e| e.to_string())?;
-        if old.is_empty() {
-            return Ok(());
-        }
-        let me = self.with_client(|c| Ok(c.device_key()))?;
-        let account = self.account_key()?;
-        for key in old.into_iter().filter(|k| *k != me.public()) {
-            self.with_client_mut(|c| {
-                let id = c.account().devices().iter().find(|d| d.sign == key).map(|d| format!("{:x}", d.id));
-                id.map_or(Ok(()), |id| c.revoke(&id).map(|_| ()).map_err(|e| e.to_string()))
-            })?;
-            let users = self.users()?;
-            let state = self.fresh_state()?;
-            let there = state.signin.accounts.iter().find(|a| a.account == account);
-            // out of it already, or asked before this was cut short
-            let asked = there.is_some_and(|a| !a.ways.iter().any(|w| w.key == key) || commonty_accounts_core::signin::pending_of(&a.pending, &key).is_some());
-            if !asked {
-                raced(|| users.remove_way(&account, &Speak(me.as_ref()), &key))?;
-            }
-        }
-        crate::again::old_keys_out(&self.dir).map_err(|e| e.to_string())
     }
 
     // The new storage is in place under the new key: what the device kept as
