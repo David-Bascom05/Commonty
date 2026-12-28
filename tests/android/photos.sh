@@ -1,61 +1,47 @@
-# shellcheck shell=bash disable=SC2154 # adb, pkg: walk.sh's; button, says, expect and the rest: signin.sh's and after.sh's
+# shellcheck shell=bash disable=SC2154 # adb, pkg: walk.sh's; button, says, open_photos and the rest: signin.sh's and after.sh's
 # New photos sent while Commonty is locked (docs/design/add-key.md): a real
-# phone, signed up for real, and a real box on this machine. The backup is
-# turned on as a person does it, the app locks with the phone and its process
-# ends, a photo is taken, and Android's job sends it: it lies at the box,
-# sealed, before the app is opened again. The next unlock files it into the
-# library. Sourced by after.sh, with the app unlocked on Home
+# phone, signed up for real, with its backup on (after.sh), and a real box on
+# this machine. The app locks with the phone and its process ends, a photo is
+# taken, and Android's job sends it: it lies at the box, sealed, before the
+# app is opened again. The next unlock files it into the library and clears it
+# from the box. Sourced by after.sh, with the app unlocked on Home
 
-shot() { # a photo into the camera's folder, as the camera puts one there
-  $adb push "$1" "/sdcard/DCIM/Camera/$2" >&2
-  $adb shell content call --uri content://media --method scan_volume --arg external_primary >&2
-}
-# what lies in the box's folder under the account's drops
-drops() { find box -type f -path '*drops*' | grep -c 'header' || true; }
-dropped() { [ "$(drops)" -ge 1 ]; }
-none_dropped() { [ "$(find box -type f -path '*drops*' | wc -l)" = 0 ]; }
-job() { $adb shell cmd jobscheduler run -f $pkg 42; }
-armed() { local d; d=$($adb shell dumpsys jobscheduler "$pkg"); grep -q "PhotosJob" <<<"$d"; }
-stuck() { dump >&2; log | tail -60 >&2; $adb logcat -d -v brief | grep -iE "photos|jni|Commonty" | tail -40 >&2; find box -path '*drops*' >&2; $adb shell dumpsys jobscheduler $pkg | head -80 >&2; exit 1; }
-
-$adb shell mkdir -p /sdcard/DCIM/Camera
-$adb exec-out screencap -p > first.png
-shot first.png first.png
-for p in READ_MEDIA_IMAGES READ_MEDIA_VIDEO ACCESS_MEDIA_LOCATION; do $adb shell pm grant $pkg android.permission.$p; done
-button 'Photos'
-expect "Backup and Trash" "Photos open" 60 || stuck
-button 'Backup and Trash'
-expect "Back up new photos and videos" "the backup's page" 30 || stuck
-touch_at ToggleButton "Back up new photos and videos" || touch_at Switch "Back up new photos and videos" || stuck
-expect "in Photos" "the backup turned on" 60 || stuck
-# the emulator's network may count as a metered one
-if says "go up on Wi-Fi"; then touch_at ToggleButton "Only on Wi-Fi"; fi
-expect "All 1 are in Photos" "the unlocked phone sent the first" 120 || stuck
-most=60 until_ok "the jobs armed" armed || stuck
-none_dropped || { say "photos: the unlocked app sent as a locked one"; stuck; }
-
-# locked with the phone, and its process gone
-$adb shell input keyevent KEYCODE_SLEEP
-most=60 until_ok "locked with the phone" no_service || stuck
-$adb shell run-as $pkg kill "$($adb shell pidof $pkg | tr -d '\r')"
+at_box() { find box -type f -path "*$1*"; }
+granted() { [ -n "$(at_box /adders/)" ]; }
+dropped() { local d; d=$(at_box /drops/); grep -q '/header$' <<<"$d"; }
+none_dropped() { [ -z "$(at_box /drops/)" ]; }
+jobs_of() { $adb shell dumpsys jobscheduler | grep "JOB #.*PhotosJob"; }
+armed() { local d; d=$(jobs_of) || true; grep -q "/42: " <<<"$d"; }
 away() { ! $adb shell pidof $pkg; }
-most=30 until_ok "the app's process gone" away || stuck
-dd if=/dev/zero bs=1 count=1 2>/dev/null | cat first.png - > second.png
-shot second.png second.png
-$adb logcat -c
-job >&2
-most=120 until_ok "a photo at the box while locked" dropped || stuck
-away || { say "photos: the app itself ran"; stuck; }
-say "photos: one photo sent while locked, the app not running"
-if grep -rqF "second.png" box; then say "photos: its name lies open at the box"; exit 1; fi
+stuck() {
+  say "photos: $1"; dump >&2; find box -type f >&2; cat box.log >&2; jobs_of >&2 || true
+  $adb logcat -d -v brief | grep -iE "photos|PhotosJob|AndroidRuntime" | tail -60 >&2; exit 1
+}
 
-# the next unlock files it in and clears it from the box
+most=120 until_ok "the box holding the phone's add key" granted || stuck "no add key at the box"
+none_dropped || stuck "the unlocked app sent as a locked one does"
+
+$adb shell input keyevent KEYCODE_SLEEP
+most=60 until_ok "locked with the phone" no_service || stuck "not locked"
+most=30 until_ok "Android's job waiting" armed || stuck "no job"
+$adb shell run-as $pkg kill -9 "$($adb shell pidof $pkg | tr -d '\r')" >&2 || true
+most=30 until_ok "the app's process gone" away || stuck "the app still runs"
+
+photo_on_phone DCIM/Camera walk-locked.png
+$adb shell content call --uri content://media --method scan_volume --arg external_primary >&2
+most=60 until_ok "the photo in the gallery" in_gallery walk-locked.png
+# now, not within the hour
+$adb shell cmd jobscheduler run -f $pkg 42 >&2 || true
+most=120 until_ok "a photo at the box while locked" dropped || stuck "nothing sent"
+away || stuck "the app itself ran"
+if grep -rqF "walk-locked" box; then stuck "its name can be read at the box"; fi
+say "photos: a photo sent while locked, the app not running"
+
 unlock_phone
 open_app
 unlock_app "after a photo was sent while locked"
-most=240 until_ok "filed in and cleared from the box" none_dropped || stuck
-button 'Photos'
-expect "Backup and Trash" "Photos open" 60 || stuck
-button 'Backup and Trash'
-expect "All 2 are in Photos" "both in the library" 120 || stuck
+most=240 until_ok "filed in and cleared from the box" none_dropped || stuck "not filed in"
+most=60 until_ok "Photos opened" open_photos || stuck "Photos did not open"
+five() { says '"5 photos"'; }
+most=60 until_ok "five photos in the library" five || stuck "not in the library"
 say "photos: filed into the library at the unlock"
