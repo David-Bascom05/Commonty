@@ -24,6 +24,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 mod helper;
+#[cfg(any(test, target_os = "android"))]
+mod keyboard;
 #[cfg(not(target_os = "android"))]
 mod host;
 mod mic;
@@ -278,7 +280,21 @@ fn can_hear(device: &Device) -> Result<(), String> {
 
 /// The same for a dictation, which another of the member's devices may recognise when they allowed it and one offers to
 fn heard_somewhere(device: &Device) -> Result<(), String> {
-    can_hear(device).or_else(|e| if helper::ready(device) { Ok(()) } else { Err(e) })
+    can_hear(device).or_else(|e| match helper::ready(device) {
+        true => Ok(()),
+        false if cfg!(target_os = "android") => Err("One of your computers hears what you say on this phone. In Dictation's settings, turn on \"Help my other devices\" there and \"Let my other devices hear me\" here".into()),
+        false => Err(e),
+    })
+}
+
+/// The same where the question whether another device may hear cannot be asked: the window asks it, before anything is recorded
+fn someone_hears(device: &Device) -> Result<(), String> {
+    if can_hear(device).is_err() {
+        if let Some(name) = helper::unasked(device) {
+            return Err(format!("This device has no speech model. Open Dictation and press Record: it asks once whether {name} may hear you instead."));
+        }
+    }
+    heard_somewhere(device)
 }
 
 /// The recorder of this sitting, made when first asked for, and never while Dictation is off: what still ran when it
@@ -475,6 +491,9 @@ fn keep_left_over(device: &Device, api: &Api, own: &Own, id: &str) -> Result<Val
 
 /// Begins a recording, whoever asks for it, and sees to it that it ends where nothing more is kept
 fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&str>) -> Result<u64, String> {
+    // Android asks the person, once
+    #[cfg(target_os = "android")]
+    commonty_app_device::android::microphone()?;
     let rec = recorder(device)?;
     let (_, settings, vocab) = api.current();
     // what to expect, for the words shown while the person speaks
@@ -547,6 +566,9 @@ enum Take {
     Run(u64),
     /// this one, spoken into a message of another app: its words go there and nowhere else
     Talk(u64),
+    /// the same, and not even kept in memory for another try: a field that asks that nothing be kept
+    #[cfg(any(test, target_os = "android"))]
+    Secret(u64),
     /// the one the engine could not recognise, once more
     Kept,
 }
@@ -596,11 +618,17 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     if matches!(take, Take::Kept) && !rec.has_kept() {
         return Err("There is no recording to try again".into());
     }
-    let talk = matches!(take, Take::Talk(_));
+    #[cfg(any(test, target_os = "android"))]
+    let secret = matches!(take, Take::Secret(_));
+    #[cfg(not(any(test, target_os = "android")))]
+    let secret = false;
+    let talk = secret || matches!(take, Take::Talk(_));
     let dir = models_dir(device);
     let done = match take {
         Take::Any => rec.stop(&dir, &ctx),
         Take::Run(run) | Take::Talk(run) => rec.stop_run(run, &dir, &ctx),
+        #[cfg(any(test, target_os = "android"))]
+        Take::Secret(run) => rec.stop_run(run, &dir, &ctx),
         Take::Kept => rec.retry(&dir, &ctx),
     };
     // the meeting is over, unless it is kept for another try
@@ -609,6 +637,9 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
         Ok(d) => d,
         Err(e) if e == NOT_RECORDING => return Err(e),
         Err(e) => {
+            if secret {
+                rec.cancel();
+            }
             let kept = rec.has_kept();
             if !kept {
                 let _ = over();
@@ -672,6 +703,23 @@ fn in_pieces(device: &Device, path: &str, most: u64) -> Result<(u64, Read), Stri
         commonty_app_device::plans::read(s.device(), &path, at, len.min(size - at))
     });
     Ok((size, read))
+}
+
+/// The recording that goes on, if one does. `asker`: the recording whose page or keyboard asks, which keeps it by asking; the
+/// recorder's bar asks too, for any
+fn level(device: &Device, asker: Option<u64>) -> Result<Value, String> {
+    let r = recorder(device)?;
+    let run = r.run();
+    let mine = run.is_some() && asker == run;
+    let talk = sitting(device)?.memory(|l: &mut Live| {
+        let t = l.talk.as_mut().filter(|t| Some(t.0) == run);
+        let is = t.is_some();
+        if let Some(t) = t.filter(|_| mine) {
+            t.1 = std::time::Instant::now();
+        }
+        is
+    }).unwrap_or(false);
+    Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "run": run, "talk": talk, "heard": r.heard(), "heardBy": heard_by(device) }))
 }
 
 /// The other device the last recording went to, as the window is told
@@ -784,9 +832,9 @@ fn begin(device: &Device) {
     shortcut(device, mac::run);
     #[cfg(windows)]
     shortcut(device, windows::run);
-    // a phone has no shortcut
+    // a phone has no shortcut: its keyboard finds the device here
     #[cfg(target_os = "android")]
-    let _ = device;
+    keyboard::bridge::reachable(device);
 }
 
 /// Turned off: no helper, no shortcut, a recording under way thrown away with its audio, and the models let go
@@ -918,23 +966,12 @@ impl DictationExt for Device {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
                 let (state, notice, trigger, said) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone(), l.said)).unwrap_or_default();
                 let notice = notice.filter(|(until, _)| now() < *until).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "heardBy": heard_by(self) }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger, "said": said, "heardBy": heard_by(self), "phone": cfg!(target_os = "android") }))
             }
-            Some("level") => {
-                let r = recorder(self)?;
-                let run = r.run();
-                // only the page that began it, which names it, keeps it: the recorder's bar asks too, for any
-                let mine = run.is_some() && action["run"].as_u64() == run;
-                let talk = sitting(self)?.memory(|l: &mut Live| {
-                    let t = l.talk.as_mut().filter(|t| Some(t.0) == run);
-                    let is = t.is_some();
-                    if let Some(t) = t.filter(|_| mine) {
-                        t.1 = std::time::Instant::now();
-                    }
-                    is
-                }).unwrap_or(false);
-                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "run": run, "talk": talk, "heard": r.heard(), "heardBy": heard_by(self) }))
-            }
+            Some("level") => level(self, action["run"].as_u64()),
+            // where the phone's keyboards are turned on
+            #[cfg(target_os = "android")]
+            Some("keyboard") => commonty_app_device::android::keyboard_settings().map(|()| json!({ "ok": true })),
             _ => api.run(action),
         }
     }

@@ -87,6 +87,16 @@ pub fn scan(prompt: &str) -> Result<String, String> {
     call("scan", prompt)?["text"].as_str().map(str::to_string).ok_or_else(|| "nothing was scanned".into())
 }
 
+/// The microphone, asked of the person the first time
+pub fn microphone() -> Result<(), String> {
+    call("microphone", "").map(|_| ())
+}
+
+/// Android's screen where its keyboards are turned on
+pub fn keyboard_settings() -> Result<(), String> {
+    call("keyboardSettings", "").map(|_| ())
+}
+
 /// Android's screen for setting a screen lock
 pub fn lock_settings() -> Result<(), String> {
     call("lockSettings", "").map(|_| ())

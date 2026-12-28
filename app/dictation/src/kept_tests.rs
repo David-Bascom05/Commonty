@@ -763,3 +763,105 @@ fn what_is_spoken_into_a_message_goes_there_and_nowhere_else() {
     begin_as(&d, Kind::Dictation);
     assert_eq!(level()["talk"], json!(false));
 }
+
+// what the phone's keyboard asks (keyboard.rs), for an ordinary field, one that asks that nothing be kept, and a password's
+const PLAIN: (i64, i64) = (0x1, 0);
+const PRIVATE: (i64, i64) = (0x1, 0x0100_0000);
+const SECRET: (i64, i64) = (0x81, 0);
+fn keys(d: &Device, what: &str, field: (i64, i64), run: Option<u64>, before: &str) -> Value {
+    keyboard::keyboard(d, &json!({ "do": what, "run": run, "field": { "type": field.0, "options": field.1, "app": "Chat", "before": before } }))
+}
+// a file of the speech model's name and size, with nothing in it: the engines here do not read it
+fn with_model(d: &Device) {
+    Store::new(&models_dir(d)).unwrap();
+    for w in models::files(Role::Ears) {
+        std::fs::File::create(models_dir(d).join(&w.file.sha256)).unwrap().set_len(w.file.size).unwrap();
+    }
+}
+fn texts(d: &Device) -> Vec<String> {
+    ask(d, json!({ "do": "history", "query": "" })).unwrap()["records"].as_array().unwrap().iter().map(|r| r["text"].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn the_voice_keyboard_writes_into_the_field_and_keeps_only_what_the_field_allows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 2, Arc::new(Hears(|| {})));
+    with_model(&d);
+    let open = hears(&d, 2, Arc::new(Hears(|| {})));
+    // a password: no microphone, whatever the keyboard does
+    for what in ["look", "begin"] {
+        assert_eq!(keys(&d, what, SECRET, None, ""), json!({ "say": "Not in a password field", "open": false }));
+    }
+    assert!(!open.load(Ordering::SeqCst));
+    // a field that asks that nothing be kept
+    let begin = |f| keys(&d, "begin", f, None, "")["run"].as_u64().unwrap();
+    assert_eq!(keys(&d, "end", PRIVATE, Some(begin(PRIVATE)), ""), json!({ "text": "Good morning." }));
+    assert_eq!(texts(&d), Vec::<String>::new());
+    // an ordinary one, after a word and after a space
+    assert_eq!(keys(&d, "end", PLAIN, Some(begin(PLAIN)), "o"), json!({ "text": " Good morning." }));
+    assert_eq!(texts(&d), ["Good morning."]);
+    assert_eq!(keys(&d, "end", PLAIN, Some(begin(PLAIN)), " "), json!({ "text": "Good morning." }));
+    // dropped with its field: the microphone closes, and nothing of it is anywhere
+    let run = begin(PLAIN);
+    assert_eq!(keys(&d, "drop", PLAIN, Some(run), ""), json!({ "ok": true }));
+    assert!(!open.load(Ordering::SeqCst));
+    assert_eq!(keys(&d, "end", PLAIN, Some(run), "")["say"], NOT_RECORDING);
+    assert_eq!(texts(&d).len(), 2);
+    // an app never dictated into
+    let mut account = ask(&d, json!({ "do": "state" })).unwrap()["account"].clone();
+    account["modes"] = json!([{ "app": "Chat", "mode": "raw", "never": true }]);
+    ask(&d, json!({ "do": "setAccount", "account": account })).unwrap();
+    assert_eq!(keys(&d, "begin", PLAIN, None, "")["say"], "Dictation is off in this app");
+}
+
+#[test]
+fn the_voice_keyboard_does_nothing_while_locked_or_turned_off_and_ends_when_it_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 2, Arc::new(Hears(|| {})));
+    with_model(&d);
+    let open = hears(&d, 2, Arc::new(Hears(|| {})));
+    // killed by the phone: nobody asks after the recording any more
+    let run = keys(&d, "begin", PLAIN, None, "")["run"].as_u64().unwrap();
+    assert_eq!(keys(&d, "level", PLAIN, Some(run), "")["run"], run);
+    sitting(&d).unwrap().memory(|l: &mut Live| l.talk = Some((run, std::time::Instant::now() - LEFT_ALONE))).unwrap();
+    until("dropped", || !open.load(Ordering::SeqCst));
+    assert_eq!(texts(&d), Vec::<String>::new());
+    let run = keys(&d, "begin", PLAIN, None, "")["run"].as_u64().unwrap();
+    turn(&d, false);
+    assert_eq!(keys(&d, "begin", PLAIN, None, ""), json!({ "say": OFF, "open": true }));
+    turn(&d, true);
+    d.lock(commonty_app_core::lock::Why::Asked);
+    for what in ["look", "begin", "level", "end", "drop"] {
+        assert_eq!(keys(&d, what, PLAIN, Some(run), "")["say"], "Commonty is locked", "{what}");
+    }
+    assert!(!open.load(Ordering::SeqCst));
+}
+
+#[test]
+fn what_could_not_be_recognised_in_a_field_that_wants_nothing_kept_is_not_kept_for_another_try() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = hearing(tmp.path(), 2, Arc::new(Hears(|| {})));
+    with_model(&d);
+    // no model and no engine: as where it cannot be loaded
+    let rec = Recorder::new(Arc::new(Gives(2, Default::default())));
+    sitting(&d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
+    for (field, kept) in [(PRIVATE, false), (PLAIN, true)] {
+        let run = keys(&d, "begin", field, None, "")["run"].as_u64().unwrap();
+        let said = keys(&d, "end", field, Some(run), "");
+        assert_eq!(said["say"].as_str().unwrap().contains("Try again"), kept, "{said}");
+        assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["kept"], kept);
+    }
+}
+
+#[test]
+fn a_phone_without_a_speech_model_is_heard_by_the_persons_computer_and_told_which() {
+    let t = three();
+    let rec = Recorder::new(Arc::new(Gives(2, Default::default())));
+    rec.use_helper(t.remote.clone());
+    sitting(&t.asks).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
+    assert_eq!(keys(&t.asks, "look", PLAIN, None, ""), json!({ "ok": true }));
+    let run = keys(&t.asks, "begin", PLAIN, None, "")["run"].as_u64().unwrap();
+    let said = keys(&t.asks, "end", PLAIN, Some(run), "");
+    assert!(!said["text"].as_str().unwrap_or("").is_empty(), "{said}");
+    assert!(!t.heard[0].lock().unwrap().is_empty(), "the first computer heard it");
+}

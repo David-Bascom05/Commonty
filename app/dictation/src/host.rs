@@ -47,13 +47,7 @@ impl<P: Platform> Host for Hosted<'_, P> {
     }
 
     fn start(&mut self, microphone: Option<&str>) -> Result<u64, String> {
-        if can_hear(self.device).is_err() {
-            // the window asks that question, before anything is recorded for another device
-            if let Some(name) = helper::unasked(self.device) {
-                return Err(format!("This device has no speech model. Open Dictation and press Record: it asks once whether {name} may hear you instead."));
-            }
-        }
-        heard_somewhere(self.device)?;
+        someone_hears(self.device)?;
         self.with_api(|a| begin_recording(self.device, a, Kind::Dictation, microphone))
     }
 

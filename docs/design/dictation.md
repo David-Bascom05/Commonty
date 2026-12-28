@@ -396,34 +396,42 @@ memory for "Try again" until the next recording or a lock.
 
 ## Android voice input
 
-- An input method in the APK, "Commonty Voice" (`InputMethodService`,
-  declared with one subtype whose mode is `voice`). Most keyboards (Gboard,
-  SwiftKey, FUTO, AOSP) show their microphone key for the voice input
-  method the person picked in the system's settings, and switch to it with
-  `switchInputMethod`; ours dictates and switches back with
-  `switchToPreviousInputMethod` when done. It can also be the only
-  keyboard, with a small row of keys (space, backspace, enter, switch).
-- The screen: a large microphone button (hold or tap), the partial text,
-  the language, Clean or Raw, and the keyboard switch. Text goes in with
-  `InputConnection.setComposingText` while speaking and `commitText` at the
-  end, so the app shows it in place.
-- A `RecognitionService` too, so apps that use Android's speech
-  recogniser get ours when the person picks it in Settings, Voice input.
+- An input method in the APK, "Commonty Voice" (`VoiceKeyboard.kt`, an
+  `InputMethodService` with one subtype whose mode is `voice`), turned on
+  from Dictation settings on the phone. Most keyboards (Gboard, SwiftKey,
+  FUTO, AOSP) show their microphone key for a voice input method and
+  switch to it; its keyboard key goes back with
+  `switchToPreviousInputMethod`, after writing what was said. It has a
+  small row of keys (that one, space, delete, enter), so it can also be
+  the only keyboard.
+- The screen: a large microphone button, held or tapped as the shortcut
+  is, and one line that says what goes on, with "Heard by" and the
+  computer's name. The words so far stand in the field while the person
+  speaks (`setComposingText`) and the final text takes their place
+  (`commitText`). Language and Clean up are those of Dictation settings.
+- The keyboard shows and types; what it may do is decided in Rust
+  (`app/dictation/src/keyboard.rs`, `core/voice/src/field.rs`), tested
+  without a phone. Its one native call is `Voice.ask`.
+- Android's question for the microphone needs an activity, so the first
+  tap opens one with nothing else on it (`VoicePermission`).
 - No foreground service: the input method is on screen while it listens,
   which is what Android's while-in-use microphone rule asks. The
-  microphone is released when the input view hides.
+  recording is thrown away when the keyboard or its field goes, and by
+  the app when the keyboard has not asked after it for five seconds.
 - Password fields (`TYPE_TEXT_VARIATION_PASSWORD` and the web and number
-  password variations) and `IME_FLAG_NO_PERSONALIZED_LEARNING` fields: the
-  microphone button is disabled; nothing is kept in history from a field
-  with that flag.
-- Locked app: dictation needs no keys to recognise, so it works while
-  Commonty is locked; vocabulary is read from the device's sealed copy
-  (opened with the device key, not the member's PIN) and history entries
-  made while locked are sealed to the account's public key, as files saved
-  while locked are (app.md).
-- On a phone that is too slow for the chosen model, the input method sends
-  the audio to the member's computer (Offloading), and says so in the pill
-  with the computer's name.
+  password variations): no microphone. From a field with
+  `IME_FLAG_NO_PERSONALIZED_LEARNING` nothing is kept: not in history,
+  and not in memory for another try when it was not recognised.
+- An app the account says never for is refused by the name the phone
+  shows for it.
+- The APK has no engine: the member's computer hears the phone
+  (Offloading). Sending it there needs the device's keys, so while
+  Commonty is locked the keyboard says so, with a button that opens it.
+- Not yet: an engine on the phone, and with it dictation while locked
+  (it needs no keys to recognise; vocabulary from the device's sealed
+  copy, history sealed to the account's public key as files saved while
+  locked are, app.md); a `RecognitionService`, for apps that use
+  Android's speech recogniser; and all of this tried on a real phone.
 
 ## Clean-up and commands
 
@@ -1183,6 +1191,4 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   (`COMMONTY_JITTER_US`, `COMMONTY_JITTER_SEED`) to look for a race.
 
 Not yet: the little floating window (a second window: the app's audit allows
-one; David to decide), Android's input method and recognition service in the
-APK, with the rule for what a field allows (Kotlin and the engine for the NDK: this machine has no Android SDK, so
-nothing of it could be built or run here), GPU runs.
+one; David to decide), an engine on Android and a recognition service (Android voice input), GPU runs.

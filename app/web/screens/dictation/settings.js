@@ -21,7 +21,7 @@ const LANGS = [["", "Detect"], ["en", "English"], ["zh", "Chinese"], ["es", "Spa
   ["he", "Hebrew (Whisper)"], ["uk", "Ukrainian (Whisper)"], ["bn", "Bengali (Whisper)"], ["ur", "Urdu (Whisper)"], ["sw", "Swahili (Whisper)"], ["ta", "Tamil (Whisper)"]];
 
 export const dictationSettings = appSettings({ app: "dictation", label: "Dictation", load: async () => {
-  const s = await ask({ do: "state" });
+  const [s, { phone }] = await Promise.all([ask({ do: "state" }), ask({ do: "status" })]);
   const a = s.account;
   const d = s.device;
   const v = s.vocabulary;
@@ -79,16 +79,18 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
         end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) }),
       el("c-row", { icon: "film", title: "Subtitles for Movies", meta: "Made on your devices, only for videos without any",
         end: toggle("Subtitles for Movies", a.subtitles_for_movies, (on) => saveAccount({ subtitles_for_movies: on })) })),
-    block("This device", keyNote, el("div", { className: "card rows" },
+    block("This device", keyNote, el("div", { className: "card rows" }, ...(phone ? [
+      el("c-row", { icon: "mic", title: "Commonty Voice", meta: "A keyboard you speak into, in any app",
+        action: "Turn on", onclick: () => ask({ do: "keyboard" }).catch(fail) })] : [
       el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
         end: field("Shortcut", { value: d.hotkey, maxlength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) }),
       el("c-row", { icon: "key", title: "Command shortcut", meta: "Say what to do with the selected text",
-        end: field("Command shortcut", { value: d.command_hotkey, maxlength: 60, onchange: (e) => saveDevice({ command_hotkey: e.target.value.trim() }) }) }),
+        end: field("Command shortcut", { value: d.command_hotkey, maxlength: 60, onchange: (e) => saveDevice({ command_hotkey: e.target.value.trim() }) }) })]),
       el("c-row", { icon: "globe", title: "Language",
         end: select("Language", LANGS, d.languages.length === 1 ? d.languages[0] : "", (x) => saveDevice({ languages: x ? [x] : [] })) }),
       el("c-row", { icon: "laptop", title: "Let my other devices hear me", meta: "When this one has no speech model. Each time says which device it was",
         end: toggle("Let my other devices hear me", d.others === true, (on) => saveDevice({ others: on })) }),
-      el("c-row", { icon: "laptop", title: "Help my other devices", meta: "Recognises what they send here, and keeps none of it",
+      phone ? null : el("c-row", { icon: "laptop", title: "Help my other devices", meta: "Recognises what they send here, and keeps none of it",
         end: toggle("Help my other devices", d.helper, (on) => saveDevice({ helper: on })) }))),
     block("Words and corrections", words, el("div", { className: "card rows" },
       el("c-row", { icon: "plus", title: "Add a word", end: word, action: "Add", onclick: addWord }),
