@@ -151,6 +151,7 @@ crate::context: impl Context
 crate::context: impl Context :: pub fn valid(&self) -> bool
 crate::context: pub fn context(repo: &Repo, workflow: &Workflow, event: &Event, run: &Run) -> Context
 crate::context: pub fn github(repo: &Repo, workflow: &Workflow, event: &Event, run: &Run) -> Value
+crate::context: pub fn roots(context: &Context, source: &[u8]) -> crate::expr::Contexts
 crate::cron: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Cron
 crate::cron: impl Cron
 crate::cron: impl Cron :: pub fn fires(&self, unix: u64) -> bool
@@ -292,6 +293,8 @@ crate::graph: impl Conclusion
 crate::graph: impl Conclusion :: pub fn word(self) -> &'static str
 crate::graph: impl Graph
 crate::graph: impl Graph :: pub fn advance(&self, progress: &mut Progress, base: &Contexts) -> Result<Vec<Ready>, String>
+crate::graph: impl Graph :: pub fn again(&self, progress: &Progress) -> Result<Progress, String>
+crate::graph: impl Graph :: pub fn computed(&self, job: &str) -> bool
 crate::graph: impl Graph :: pub fn conclusion(&self, progress: &Progress) -> Result<Option<Conclusion>, String>
 crate::graph: impl Graph :: pub fn concurrency(&self, base: &Contexts) -> Result<Option<Concurrency>, String>
 crate::graph: impl Graph :: pub fn counts(&self, job: &str) -> bool
@@ -589,6 +592,7 @@ crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::warrant: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Warrant :: pub workflows: BTreeMap<String, String>
 crate::warrant: impl Warrant
 crate::warrant: impl Warrant :: pub fn counts(&self, r: &Record, counted: &dyn Fn(&[u8; 32]) -> bool) -> bool
+crate::warrant: impl Warrant :: pub fn job(&self, workflow: &str, job: &str) -> Option<&Job>
 crate::warrant: impl Warrant :: pub fn may_start(&self, s: &Start, counts: &dyn Fn(&[u8; 32]) -> bool) -> Result<(), String>
 crate::warrant: impl Warrant :: pub fn may_try_again(&self, workflow: &str, job: &str) -> bool
 crate::warrant: impl Warrant :: pub fn shape_ok(&self) -> bool

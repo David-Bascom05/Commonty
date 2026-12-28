@@ -48,6 +48,9 @@ pub struct Pack {
     pub standing: bool,
     pub flows: Vec<Flow>,
     pub actions: Option<Lock>,
+    /// the environments whose jobs wait until a device lets them in, in
+    /// lower case
+    pub waits: BTreeSet<String>,
     /// None for a public run: a box reads its source from the repository
     pub source: Option<Source>,
     /// what the run's state, log and results are sealed with; None when they
@@ -277,6 +280,7 @@ mod tests {
             standing: false,
             flows: vec![flow()],
             actions: None,
+            waits: [].into(),
             source: (!public).then(|| Source { digest: digest(b"bundle"), length: 6, key: [3; 32] }),
             key: (!public).then_some([4; 32]),
         }

@@ -9,6 +9,7 @@ pub mod runas;
 pub mod guest;
 #[cfg(unix)]
 pub mod host;
+pub mod runner;
 pub mod transport;
 pub mod vm;
 
