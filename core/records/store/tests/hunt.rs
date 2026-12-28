@@ -2734,44 +2734,71 @@ fn a_full_disk_leaves_what_was_taken_to_read() {
 
 /// The disk filled up in the middle of a page, and has room again while the app
 /// is still open: the pages written after that half are there when it is
-/// opened again
+/// opened again. The write really fails: this test runs itself once more under
+/// a limit on how long a file may get, and lifts it later
+#[cfg(target_os = "linux")]
 #[test]
 fn pages_written_after_half_a_page_are_kept() {
-    use std::io::Write as _;
+    const INSIDE: &str = "HUNT_HALF_A_PAGE";
+    if std::env::var_os(INSIDE).is_none() {
+        // a write over the limit fails, where the signal is not heard
+        let out = std::process::Command::new("sh")
+            .args(["-c", "trap '' XFSZ; exec \"$0\" --exact pages_written_after_half_a_page_are_kept --nocapture"])
+            .arg(std::env::current_exe().unwrap())
+            .env(INSIDE, "1")
+            .output()
+            .unwrap();
+        let said = [out.stdout, out.stderr].concat();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&said));
+        return;
+    }
+    let limit = |to: &str| {
+        let done = std::process::Command::new("prlimit").args([format!("--pid={}", std::process::id()), format!("--fsize={to}:")]).status();
+        assert!(done.unwrap().success(), "no limit set");
+    };
     let d = tempfile::TempDir::new().unwrap();
     let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let home = d.path().join("a");
     let mut a = open(&home, 11);
-    for i in 0..60 {
-        add(&mut a, &format!("note {i} {}", "n".repeat(1500)));
+    let mut taken = 0;
+    let mut write = |a: &mut Db| {
+        let done = a.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, &format!("note {taken} {}", "n".repeat(1500)));
+        });
+        taken += usize::from(done.is_ok());
+    };
+    for _ in 0..60 {
+        write(&mut a);
     }
-    sync(&mut a, &boxes, days(1));
-    // opens the file of the pages, and as a write leaves it that found no more
-    // room: a length, a name, and less than that
-    let _ = a.store().unwrap().replica.page(&[1; 32]);
-    let mut file = fs::OpenOptions::new().append(true).create(true).open(home.join("pages")).unwrap();
-    file.write_all(&[&12_000u32.to_le_bytes()[..], &[1; 32], &[2; 1700]].concat()).unwrap();
-    let half = file.metadata().unwrap().len();
-    drop(file);
-    for i in 0..60 {
-        add(&mut a, &format!("later {i} {}", "n".repeat(1500)));
-    }
-    sync(&mut a, &boxes, days(1));
     a.checkpoint(&boxes).unwrap();
     sync(&mut a, &boxes, days(1));
-    assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
-    assert!(fs::metadata(home.join("pages")).unwrap().len() > half, "no page came after it");
+    let long = || fs::metadata(home.join("pages")).unwrap().len();
+    let full = long() + 1700;
+    for _ in 0..20 {
+        write(&mut a);
+    }
+    limit(&full.to_string());
+    // pages are written for a checkpoint
+    let _ = a.checkpoint(&boxes);
+    assert!(long() <= full, "no limit");
+    limit("unlimited");
+    for _ in 0..60 {
+        write(&mut a);
+    }
+    a.checkpoint(&boxes).unwrap();
+    sync(&mut a, &boxes, days(1));
+    assert!(long() > full, "no page came after it");
     drop(a);
     let again = Db::open(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default());
     // the read copy shows them at once; the store itself is what counts
-    let shown = again.and_then(|a| a.store().map(|_| a.list(&T, 200).len())).map_err(|e| e.to_string());
+    let shown = again.and_then(|a| a.store().map(|_| a.list(&T, 900).len())).map_err(|e| e.to_string());
     if shown.is_err() {
-        let (back, how) = Db::recover(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
-        let first = back.list(&T, 200).len();
-        let mut back = back;
+        let (mut back, how) = Db::recover(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+        let first = back.list(&T, 900).len();
         sync(&mut back, &boxes, days(1));
-        panic!("of 120 notes: {shown:?}; recovered {first}, after a sync {}, {how:?}", back.list(&T, 200).len());
+        panic!("of {taken} notes: {shown:?}; recovered {first}, after a sync {}, {how:?}", back.list(&T, 900).len());
     }
-    assert_eq!(shown, Ok(120));
+    assert_eq!(shown, Ok(taken));
 }
