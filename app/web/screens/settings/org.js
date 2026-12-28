@@ -266,8 +266,8 @@ function personPage(v, key) {
   let wanted = null;
   const setRole = async () => {
     try {
-      const now = await act(v.id, { do: "setRole", person: p.key, role: wanted, pin: status.needsPin ? take("again") : null });
-      toast(now.invited?.some((i) => i.key === p.key) ? `${p.username} is invited` : `${p.username} is ${wanted === "admin" ? "an" : "a"} ${wanted}`);
+      await act(v.id, { do: "setRole", person: p.key, role: wanted, pin: status.needsPin ? take("again") : null });
+      toast(views.get(v.id)?.invited?.some((i) => i.key === p.key) ? `${p.username} is invited` : `${p.username} is ${wanted === "admin" ? "an" : "a"} ${wanted}`);
     } catch (err) { fail(err); }
     go("settings", { ...tab, person: p.key });
   };
@@ -519,8 +519,8 @@ const orgAdd = {
           go("settings", { ...tab, person: who.key });
         } else {
           const { name } = await username.pick();
-          const now = await act(v.id, { do: "add", username: name, ...chosen, pin: status.needsPin ? take("again") : null });
-          toast(now.invited?.some((i) => i.username === name) ? `${name} is invited` : `${name} added`);
+          await act(v.id, { do: "add", username: name, ...chosen, pin: status.needsPin ? take("again") : null });
+          toast(views.get(v.id)?.invited?.some((i) => i.username === name) ? `${name} is invited` : `${name} added`);
           go("settings", tab);
         }
       }, username, ...wh.parts, pinField(), el("c-button", { label: who ? "Save" : "Add", type: "submit", full: true })));
