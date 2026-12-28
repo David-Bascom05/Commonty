@@ -1756,3 +1756,54 @@ fn a_new_device_joins_where_one_link_is_lost() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A page of the settled checkpoint goes bad on the box, so a new device has
+/// read nothing yet. From it the person removes a lost phone: what that phone
+/// wrote, and everyone shows, stays
+#[test]
+fn a_writer_removed_by_a_device_that_has_not_read_all() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut phone) = (open(&d.path().join("a"), 11), open(&d.path().join("phone"), 12));
+    for i in 0..1500 {
+        add(&mut phone, &format!("note number {i} with a longer name"));
+    }
+    for _ in 0..2 {
+        sync(&mut phone, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..3 {
+        sync(&mut phone, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
+    let late = add(&mut phone, "written since");
+    sync(&mut phone, &boxes, days(1));
+    sync(&mut a, &boxes, days(1));
+    let shows = |db: &Db| (db.list(&T, 5000).len(), db.text(&T, late, A));
+    let well = (1501, Some("written since".to_string()));
+    assert_eq!(shows(&a), well);
+    let page = {
+        let store = a.store().unwrap();
+        let cp = store.replica.settled().unwrap().clone();
+        store.replica.page_names(&cp).unwrap().into_iter().next().unwrap()
+    };
+    let name = keys(11).page_name(&page);
+    let mut bytes = place.get(&name).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    place.delete(&name).unwrap();
+    place.put(&name, &bytes).unwrap();
+    let new = open(&d.path().join("new"), 13);
+    let _ = new.syncer().unwrap().sync_at(&boxes, days(1));
+    let lost = phone.store().unwrap().log();
+    let said = new.store().unwrap().remove(&boxes, lost).map_err(|e| e.to_string());
+    for _ in 0..3 {
+        sync(&mut a, &boxes, days(9));
+        let _ = new.syncer().unwrap().sync_at(&boxes, days(9));
+    }
+    let cut = a.store().unwrap().chain().access.cut(&lost);
+    assert_eq!(shows(&a), well, "the new device removed it: {said:?}, its log ends at {cut:?}");
+}
