@@ -132,8 +132,9 @@ pub struct LinkWorld {
     pub _one: MutexGuard<'static, ()>,
 }
 
+/// What the app's sender does too: sent, and the other devices told.
 pub fn sync(d: &Device) {
-    d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    d.with_client_mut(|c| c.sync().and_then(|_| c.send_catalog(c.writes().now().count)).map(|_| ()).map_err(|e| e.to_string())).unwrap();
 }
 
 /// A person with two devices, two boxes and the door's own program.

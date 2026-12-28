@@ -10,7 +10,7 @@ fn link(id: &str, app: &Value, from: &Value, state: &str) -> Value {
     let title = if app == "photos" { "Grandma 90" } else if app == "passwords" { "Bank" } else { first.rsplit('/').next().unwrap_or_default() };
     json!({ "id": id, "app": app, "from": from, "title": title, "files": 3, "size": 20_400_000, "made": 1_797_000_000,
         "address": "https://links.example.org/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh", "until": 0, "password": null, "adds": true,
-        "added": { "count": 4, "folder": format!("Added by link/{}", first.rsplit('/').next().unwrap_or_default()), "full": false, "most": 20_000_000_000u64, "failed": null },
+        "added": { "count": 4, "broken": 1, "folder": format!("Added by link/{}", first.rsplit('/').next().unwrap_or_default()), "full": false, "most": 20_000_000_000u64, "failed": null },
         "state": state, "opens": true, "holds": true, "sent": 3_000_000, "of": 20_400_000, "failed": null })
 }
 
