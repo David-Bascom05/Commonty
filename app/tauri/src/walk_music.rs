@@ -380,9 +380,10 @@ pub fn music(action: &Value) -> Result<Value, String> {
             Ok(status())
         }
         "queued" => Ok(PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.0.iter().filter_map(|id| Some((id.clone(), look(id)?))).collect::<serde_json::Map<_, _>>()).unwrap_or_default().into()),
+        "foldersView" => Ok(json!({ "folders": [{ "at": 0, "name": "Bandcamp" }, { "at": 1, "name": "CDs" }], "last": 1_797_000_000, "lastSent": 12, "running": false, "done": 12, "total": 12, "failed": [] })),
         "prefs" => {
             if let Some(on) = action["lookups"].as_bool() { LOOKUPS.store(on, Ordering::SeqCst); }
-            Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "songs": SONGS.len(), "trash": 3 }))
+            Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "folders": true, "songs": SONGS.len(), "trash": 3 }))
         }
         _ => Err("no such action".into()),
     }

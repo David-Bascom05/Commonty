@@ -5,8 +5,9 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail, take } from "../../app.js";
+import { invoke, fail, take, when } from "../../app.js";
 import { appSettings, section, block, toggle } from "../appsettings.js";
+import { watched } from "../../shared/take/watched.js";
 
 const ask = (action, pin) => invoke("music", { action, pin: pin ?? null });
 
@@ -16,6 +17,9 @@ export const musicSettings = appSettings({ app: "music", label: "Music", load: a
   return [
     section("Import", el("c-row", { icon: "music", title: "Make a small copy of each song", meta: "A smaller Ogg Opus copy for phones and mobile data; the original is always kept",
       end: toggle("Make a small copy of each song", p.smallCopies !== false, (on) => save("smallCopies", on)) })),
+    p.folders ? foldersSection() : null,
+    section("Playing", el("c-row", { icon: "music", title: "Play the original on mobile data", meta: "Off, the small copy of a song plays where the network is metered",
+      end: toggle("Play the original on mobile data", p.originalOnData === true, (on) => save("originalOnData", on)) })),
     section("Look-ups", el("c-row", { icon: "globe", title: "Look up lyrics and covers", meta: "Asks LRCLIB, MusicBrainz and the Cover Art Archive with a song's or album's names; off, nothing is asked",
       end: toggle("Look up lyrics and covers", p.lookups === true, (on) => save("lookups", on)) })),
     section("In your library", el("c-row", { icon: "folder", title: "Songs", meta: `${p.songs} song${p.songs === 1 ? "" : "s"}${p.trash ? `, ${p.trash} in Trash` : ""}` })),
@@ -23,7 +27,22 @@ export const musicSettings = appSettings({ app: "music", label: "Music", load: a
   ];
 } });
 
+let leave = () => {};
+musicSettings.leave = () => leave();
+
 export const screens = { musicSettings };
+
+// this computer's folders whose new songs come in by themselves (music_folders.rs)
+function foldersSection() {
+  const does = { view: "foldersView", add: "foldersAdd", remove: "foldersRemove", now: "foldersNow" };
+  const folders = watched({ look: "mu-watched", when, fail,
+    button: (text, onclick, { ariaLabel }) => el("button", { type: "button", className: "link-back", text, onclick, ariaLabel }),
+    stopping: (name) => `Stop watching ${name}`, words: { going: "Adding", missed: "not added", now: "Look now" },
+    ask: (what, more) => ask({ do: does[what], ...more }) });
+  leave = folders.leave;
+  folders.start();
+  return block("Folders whose new songs are added", el("div", { className: "mu-watched" }, ...folders.parts));
+}
 
 // The Subsonic server (music.md, The in-app Subsonic server): off until the
 // person turns it on with the device PIN, on this computer only

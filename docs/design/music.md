@@ -412,7 +412,7 @@ Risks:
  |    Music screen   -- the window                               |
  |    player         -- decode (Symphonia, libopus), output      |
  |        |              (cpal), queue, gapless, lock-time play  |
- |        +-- media controls: Media3 / MPRIS / SMTC / Now Playing|
+ |        +-- media controls: MediaSession, MPRIS, SMTC, macOS   |
  |        +-- outputs: this device, Cast, UPnP/Sonos (LAN URL),  |
  |        |            other Commonty devices (iroh), Sendspin   |
  |    library        -- core/music/store over the storage client |
@@ -427,7 +427,7 @@ Risks:
 Crates: `core/music/core` (pure rules: tags, grouping, rights, matching,
 history, the Subsonic answers' shapes), `core/music/store` (the library in
 storage), `core/music/play` (the player), `core/music/subsonic` (the
-server), with platform pieces (Media3 service, media keys, audio output
+server), with platform pieces (the media service, media keys, audio output
 quirks) in `app/`.
 
 ## The library
@@ -580,6 +580,9 @@ the tracks most likely next, downloads and the smart cache.
   the system whether the network is metered (Android's
   `ConnectivityManager`, Windows' cost, NetworkManager's metered flag on
   Linux, macOS' constrained path).
+  It is asked when something is pressed and while Music is looked at, at most
+  every 10 seconds, and counts from the next song opened. Not asked on a Mac
+  yet: there the original plays.
 - Boxes do not convert (David, 2026-12-20). The importing device makes an
   Opus copy, about 128 kbit/s VBR, 48 kHz, stored beside the original,
   both sealed. Not made when the original is already lossy at 160 kbit/s
@@ -626,10 +629,10 @@ one's keys.
 
 ## Media controls, the car and Bluetooth
 
-- Android: a Media3 `MediaLibraryService` in the app (a Tauri plugin in
-  Kotlin, a `mediaPlayback` foreground service while playing), its player a
-  thin `SimpleBasePlayer` forwarding to the Rust player. The notification,
-  the lock screen and Bluetooth (AVRCP) controls come with the session.
+- Android: the system's own `MediaSession` and `MediaStyle` notification, in
+  Kotlin in the app, with a `mediaPlayback` foreground service while playing,
+  passing each press to the Rust player; no Media3 (David, 2026-12-26). The
+  lock screen and Bluetooth (AVRCP) controls come with the session.
   Its browse tree (recent, playlists, albums, artists, podcasts, radio)
   serves Android Auto; it reads only the device's sealed index, and
   answers "Unlock Commonty on the phone" while locked beyond the queue.
@@ -682,6 +685,8 @@ As Movies' TMDB, from the device only:
   computer; on a phone, the person's choice (the small copy by default).
 - A size cap per device (default a tenth of the free space); Settings,
   Music shows what each download takes.
+- The button waits for the offline mode every app gets, and uses that
+  (Gaps, 6).
 - The smart cache, inside its own cap (default 2 GB on a phone): the
   queue's next tracks, the most played of the last month, the newest
   additions to playlists the person plays, and the next episodes of
@@ -1045,7 +1050,7 @@ only typed is not.
 - About 45 endpoints, XML and JSON, tested against the spec's OpenAPI
   files; the mapping is in Assessments, 1. `jukeboxControl` drives the
   output picker and multi-room groups.
-- On Android it lives in the Media3 service while playing and in the
+- On Android it lives in the media service while playing and in the
   app's foreground service otherwise (not `dataSync`, capped at six hours
   a day).
 
@@ -1208,8 +1213,8 @@ step comes, and the build stops there until he answers.
 - **cpal** (Apache-2.0): audio output on every system (ALSA/PipeWire,
   WASAPI, CoreAudio, AAudio). Unavoidable short of four backends of our
   own.
-- **androidx.media3** (Apache-2.0, Kotlin): media session, notification,
-  Bluetooth and Android Auto. Unavoidable on Android.
+- **androidx.media3** was approved and is not used: Android's own session
+  and notification are enough (David, 2026-12-26).
 - Later, each for David's approval when its step comes: `sendspin` (MIT
   or Apache-2.0) or our
   own implementation of the spec, with `snow` (Noise, Apache-2.0 or MIT,
@@ -1252,9 +1257,137 @@ first:
    and sharing playlists as lists.
 3. Out of the device: casting (Cast, UPnP, Sonos and DLNA); multi-room
    between Commonty devices, then Sendspin and Snapcast speakers (their
-   libraries to David first); media controls (Media3 and Android Auto,
+   libraries to David first); media controls (MediaSession and Android Auto,
    MPRIS, SMTC, Now Playing); CD ripping (optional; its libraries to David
    first).
+
+## Gaps
+
+What Music lacks beside Navidrome, Plexamp and Spotify, in the order it is
+built (David, 2026-12-26). Each says what it does, how it is built, the
+shared part it stands on, and its state. The state is changed in the pull
+request that changes it: **not begun**, **waiting** (for what), **open** (a
+pull request), **in main**.
+
+1. **Search that finds what it suggests.**
+   - Does: a press on a suggestion always finds it, and what is typed is
+     looked for in every source, each shown as it answers.
+   - How: The catalogue, Search. Built in `app/music/src/catalogue` and
+     Music's page.
+   - Stands on: nothing outside Music.
+   - State: built (#1639).
+2. **The phone's controls, and the car.**
+   - Does: play, pause, next, previous and seek on the lock screen, in the
+     notification and on headphones; the music plays on after the lock. After
+     that, the car's screen.
+   - How: Android's own `MediaSession` and `MediaStyle` notification, with a
+     foreground service of the `mediaPlayback` type while something plays; in
+     Kotlin in the app, passing each press to the Rust player. No Media3 and
+     no other library. Locked it works within the queue kept whole on the
+     phone (Playing while locked) and shows that queue's title, artist and
+     cover, nothing more. The car: Android's own `MediaBrowserService` over
+     the same session, as far as it goes without a library or a store
+     account; Android Auto lists it with its developer setting on.
+   - Stands on: the app's Kotlin beside its other services
+     (`app/android`), and `OfflineFile` in the store.
+   - State: not begun. First a test on the emulator: whether Android stops
+     the music after the lock today, which is only known from reading the
+     code.
+3. **A family's library.**
+   - Does: an organisation has a music library, played and added to by its
+     members; playlists, stars and history stay each person's own.
+   - How: as Movies' family library and with no sharing of Music's own: the
+     organisation's shared namespace "music", one for each access record, its
+     thing derived from the record, started once by a member who may write
+     (`Op::Open`).
+     - The access record needs Music as a service of its own, whose key set
+       comes by `Open`, so that every record made before folds as it did. An
+       app that does not know a service refuses it: it says that a newer
+       Commonty is needed, and never takes it for one it knows. That
+       refusal is in the apps people have before the first record holds
+       Music.
+     - Read plays; a guest has it only where it is given. Write adds songs,
+       edits their tags, lyrics and pictures, and puts them in Trash. Only an
+       Owner empties Trash. That is Movies' rule; the finer setting in Rights
+       in a shared library (who adds, who edits, who deletes) comes on top of
+       it and can only take away.
+     - People outside the organisation: by the links every app shares. A
+       playlist goes out as a list only (Sharing outside Commonty).
+   - Stands on: organisations and the access record (accounts.md), shared
+     content (shared-content.md), the shared part for links.
+   - State: not begun. It goes in switched on as soon as its own tests are
+     green, and waits for nothing underneath that does not change what it
+     calls (David, 2026-12-26).
+4. **Playing one's own library: crossfade, equalizer, sleep timer.**
+   - Does: one song fades into the next over a time the person sets; an album
+     played in its order stays gapless and never fades. An equalizer with a
+     few presets and the person's own bands. A sleep timer: after some
+     minutes, at the end of the song, or at the end of the album.
+   - How: in the player (`core/music/play`), on the decoded samples, before
+     the volume. The crossfade mixes the end of the stream that plays with
+     the next one, which is open by then. The equalizer is a row of
+     second-order filters, written here, and lowers the whole by as much as
+     its highest band raises, so that nothing clips. The timer is the
+     player's own, so it holds with the window closed or the phone locked.
+     A speaker sent the file itself (Casting) gets neither fade nor
+     equalizer, and the setting says so.
+   - Where: Music's settings, full width; the timer also in the player. The
+     equalizer and the crossfade are kept on this device, as its speakers or
+     headphones are its own.
+   - Stands on: nothing outside Music; no new library.
+   - State: not begun.
+5. **Adding songs from a phone.**
+   - Does: "Add music" on a phone picks songs, or a folder with all in it, in
+     the system's dialog.
+   - How: the phone gives each file's name and address; Import opens one
+     after another by its descriptor and reads it by range, as a file on a
+     computer. No copy is made on the phone's storage.
+   - Stands on: the apps' shared picked files (`app/shared/take`, `picked.rs`)
+     and the phone's picker (`app/device`, `Phone.kt`), as Photos and Mail.
+   - State: built, a whole folder too. Not yet tried on a phone.
+6. **Download.**
+   - Does: a song, an album or a playlist kept on the device, to play without
+     a network; what is kept and its size in Music's settings.
+   - How: the general offline mode every app gets. Music says which files
+     belong to what was chosen; keeping, sizes, caps and removal are the
+     mode's. Nothing of Music's own is built for it.
+   - Stands on: the general offline mode.
+   - State: waiting for that mode to be in main. The store can keep files
+     already (`download_start` and what follows); whether the mode takes that
+     over or uses it is settled when it is there.
+7. **A watched folder** on a computer.
+   - Does: songs put into a folder the person chose are added by themselves.
+     It goes one way: a file deleted there stays in Music.
+   - How: looked through after each unlock and every few minutes; a file still
+     being written waits, and what was taken is remembered, sealed on this
+     device (`music_folders.rs`). A file whose very bytes are a song in the
+     library already is not added again; one deleted in Music does not come
+     back. The folders are chosen in Music's settings.
+   - Stands on: the apps' shared watcher (`app/shared/take`, `watched.rs`,
+     `app/web/shared/take/watched.js`), as Photos' backup.
+   - State: built.
+8. **Chromecast.**
+   - Does: plays on a Google Cast speaker or TV, chosen where the other
+     speakers are.
+   - How: Movies' own Cast part (`movies_cast.rs`, `movies_cast_auth.rs`:
+     finding, framing, the device check with its pinned roots, playing) in a
+     shared place both use, not a copy. Music gives it a song's address on
+     the home network, as it does for Sonos (`music_cast_serve.rs`), and the
+     container the speaker can play (Casting).
+   - Stands on: that shared part.
+   - State: waiting. The shared part is written, `app/shared/cast` in the
+     draft #1694, and Music begins when that is in main. Music's own to
+     write: serving the song, what is loaded again, paired TVs kept sealed,
+     and the end of the cast at a lock.
+9. **Media keys on computers.**
+   - Does: a keyboard's or headphones' keys control the player while another
+     window has the focus, and the system's own media panel shows the song.
+     Today they work only in Commonty's window.
+   - How: MPRIS over D-Bus on Linux (`zbus`), the System Media Transport
+     Controls on Windows (`windows`), Now Playing on a Mac (`objc2`), each
+     written here. Locked, as on the phone.
+   - Stands on: those three, which the app has already; no new library.
+   - State: not begun.
 
 ## Built and not yet
 
@@ -1338,6 +1471,6 @@ Not yet, and what each waits for:
   moves Movies' code and is Movies' owner's call, so it is not done here.
 - **Multi-room** between Commonty devices, then Sendspin and Snapcast: the
   last two need David's OK on libraries.
-- **Media controls** need a library each way (MPRIS over D-Bus, SMTC,
-  Now Playing, Media3): David's OK first.
+- **Media controls** are built on the systems' own interfaces, without a
+  library (Gaps, 2 and 9).
 - **CD ripping**: its library needs David's OK first.

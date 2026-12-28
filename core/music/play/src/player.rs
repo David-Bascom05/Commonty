@@ -1077,16 +1077,20 @@ impl Player {
     /// The setting "original on mobile data".
     pub fn set_original_on_data(&self, on: bool) -> Result<(), Refused> {
         let mut g = self.unlocked()?;
-        g.original_on_data = on;
-        g.drop_next();
+        if g.original_on_data != on {
+            g.original_on_data = on;
+            g.drop_next();
+        }
         Ok(())
     }
 
     /// The system's network changed; tracks opened from now follow it.
     pub fn set_network(&self, network: Network) {
         let mut g = self.inner();
-        g.network = network;
-        g.drop_next();
+        if g.network != network {
+            g.network = network;
+            g.drop_next();
+        }
     }
 
     pub fn status(&self) -> Status {
