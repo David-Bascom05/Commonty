@@ -218,7 +218,7 @@ await step("of two devices' versions one is made: each part chosen, passkeys and
   const box = `document.querySelector(".pw-choose")`;
   await p.until(`${box}?.checkVisibility()`, "the question");
   const said = await p.run(`${box}.innerText`);
-  for (const w of ["Password", "Username", "ana@new", "From phone", "bank.example", "Only in the other one", "key.txt"]) assert.ok(said.includes(w), w);
+  for (const w of ["Password", "Username", "ana@new", "From phone", "bank.example", "As it is now", "Only from phone", "key.txt"]) assert.ok(said.includes(w), w);
   assert.ok(!said.includes("from the phone") && !said.includes("correct horse"), "a password is hidden until asked for");
   const tick = (words) => p.run(`[...document.querySelectorAll(".pw-choose c-check")].find((x) => x.textContent.includes(${JSON.stringify(words)})).querySelector("input").click()`);
   await tick("Show what is hidden");
