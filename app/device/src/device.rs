@@ -918,7 +918,7 @@ impl Device {
         self.tick();
         // a lock that comes during the slow work below wins over this unlock
         let ticket = {
-            let mut inner = self.inner();
+            let inner = self.inner();
             if inner.again == Again::TakesOver {
                 return Err(SET_UP_AGAIN.into());
             }
