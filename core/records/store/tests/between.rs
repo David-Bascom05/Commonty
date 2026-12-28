@@ -77,7 +77,7 @@ impl PieceStore for Line<'_> {
             // each name once
             Ok(held) if held == bytes => Ok(()),
             Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
-            Err(_) => self.to.put(name, bytes),
+            Err(_) => self.to.put(name, bytes).inspect(|()| STOOD.with(|s| { s.borrow_mut().insert(bytes.to_vec()); })),
         })
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
@@ -169,6 +169,9 @@ struct Device {
     /// what it must show, and all it ever wrote
     shows: BTreeSet<String>,
     wrote: BTreeSet<String>,
+    /// what it showed once all its batches had stood on a box: it is there in
+    /// the end, though the folder was put back since
+    sent: BTreeSet<String>,
     counted: u64,
     /// what its own page says, rewritten again and again, each time with more;
     /// or something later, where the folder was put back since
@@ -259,6 +262,12 @@ struct World<'a> {
     /// one is made a guest and a writer again, and whether it is one now
     guest: Option<u8>,
     reads: Cell<bool>,
+    /// syncs find the first box away and the second there, one in four
+    away: bool,
+    /// the clock of all; in some histories weeks go by between syncs, and who
+    /// is silent too long is taken off the list
+    now: Cell<u64>,
+    days: bool,
     /// the keys change in this one, and which are the newest
     changes: bool,
     keys: Cell<u64>,
@@ -368,6 +377,7 @@ impl World<'_> {
                     d.keys = self.keys.get();
                     self.tell(deep, format!("{i} has the keys {}", d.keys));
                 }
+                DID.with(|t| t.borrow_mut()[5] += 1);
                 self.tell(deep, format!("{i} opens again"));
                 drop(d.db.take());
                 d.db = Some(open(&d.home, d.who, d.keys, &self.left));
@@ -386,6 +396,7 @@ impl World<'_> {
                 self.tell(deep, format!("{i} is put back from the {}copy", ["", "second "][from]));
                 drop(d.db.take());
                 copy_dir(&d.home.with_extension(COPY[from]), &d.home);
+                DID.with(|t| t.borrow_mut()[4] += 1);
                 let was = d.copied[from].clone().unwrap();
                 (d.shows, d.page, d.deleted, d.line, d.known) = (was.shows, was.page, was.deleted, was.line, was.known);
                 let ever = d.ever.clone();
@@ -401,6 +412,12 @@ impl World<'_> {
                 let cut = if holds { u64::MAX } else { cut };
                 let others = if deep < 2 && rng.below(2) == 0 { 1 + rng.below(6) } else { 0 };
                 let offers = what >= 90;
+                if self.days && deep == 0 && id % 5 == 0 {
+                    let days = 1 + id / 5 % 60;
+                    self.now.set(self.now.get() + days * 24 * 3600 * 1000);
+                    DID.with(|t| t.borrow_mut()[6] += days);
+                    self.tell(deep, format!("{days} days go by"));
+                }
                 let line = Line {
                     to: self.place,
                     calls: Cell::new(0),
@@ -413,6 +430,15 @@ impl World<'_> {
                     }) }))),
                     cut,
                 };
+                // now and then the first box is away from the start, and the second not
+                let cut = if self.away && !holds && id % 4 == 0 { 0 } else { cut };
+                let line = Line { cut, ..line };
+                DID.with(|t| {
+                    let mut t = t.borrow_mut();
+                    t[0] += 1;
+                    t[1] += u64::from(cut != u64::MAX);
+                    t[2] += u64::from(others > 0);
+                });
                 self.tell(deep, format!("{i} {} (others at {then}: {others}, cut at {cut})", if offers { "offers" } else { "syncs" }));
                 // the second box may be out of reach, from the start or from some call on
                 let cut = if self.second.is_some() && rng.below(3) == 0 { rng.below(50).saturating_sub(15) } else { u64::MAX };
@@ -420,14 +446,19 @@ impl World<'_> {
                 let other = self.second.map(|to| Line { to, calls: Cell::new(0), then: (0, RefCell::new(None)), cut });
                 let boxes: Vec<&dyn PieceStore> = [&line as &dyn PieceStore].into_iter().chain(other.iter().map(|o| o as &dyn PieceStore)).collect();
                 if self.second.is_some() {
+                    DID.with(|t| t.borrow_mut()[3] += u64::from(cut != u64::MAX));
                     self.tell(deep, format!("the second box is cut at {cut}"));
                 }
                 let said = match offers {
                     true => d.db().checkpoint(&boxes),
-                    false => d.db().syncer().and_then(|s| s.sync_at(&boxes, NOW)),
+                    false => d.db().syncer().and_then(|s| s.sync_at(&boxes, self.now.get())),
                 };
                 if let Some(e) = self.wrong.take() {
                     std::panic::resume_unwind(e);
+                }
+                if !d.gone && !d.guest && stood(d.db()) {
+                    let shows = d.shows.clone();
+                    d.sent.extend(shows);
                 }
                 self.tell(deep, format!("{i} done after {} calls: {:?}", line.calls.get(), said.err().map(|e| e.to_string())));
                 d.db().refresh().unwrap();
@@ -442,6 +473,7 @@ fn env(name: &str, or: u64) -> u64 {
 }
 
 fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
+    STOOD.with(|s| s.borrow_mut().clear());
     let d = tempfile::TempDir::new().unwrap();
     let place = DirStore::create_local(&d.path().join("box")).unwrap();
     let second = (env("BETWEEN_BOXES", 1 + seed % 2) == 2).then(|| DirStore::create_local(&d.path().join("second")).unwrap());
@@ -453,13 +485,13 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     let devices = (0..n)
         .map(|i| {
             let (home, who) = (d.path().join(i.to_string()), 11 + i as u8);
-            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, guest: guest == Some(who), keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, apart: BTreeSet::new(), pages: BTreeSet::new(), deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), line: 0, known: BTreeSet::new(), copied: [None, None] })
+            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, guest: guest == Some(who), keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), sent: BTreeSet::new(), counted: 0, page: 0, later: false, apart: BTreeSet::new(), pages: BTreeSet::new(), deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), line: 0, known: BTreeSet::new(), copied: [None, None] })
         })
         .collect();
     let two = env("BETWEEN_COPIES", 1 + u64::from(seed % 3 == 0)) == 2;
     let copies = rng.below(3) == 0 || two;
     let leaves = env("BETWEEN_LEAVE", u64::from(rng.below(3) == 0)) == 1;
-    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), two, step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, guest, reads: Cell::new(false), changes, keys: Cell::new(0) };
+    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), two, step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, guest, reads: Cell::new(false), now: Cell::new(NOW), days: env("BETWEEN_DAYS", 0) == 1, away: second.is_some() && env("BETWEEN_AWAY", u64::from(seed % 4 == 3)) == 1, changes, keys: Cell::new(0) };
     let run = std::panic::AssertUnwindSafe(|| {
         for _ in 0..env("BETWEEN_STEPS", 25) {
             world.act(0, rng.below(u64::MAX));
@@ -491,7 +523,7 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
                 let mut d = d.borrow_mut();
                 let line = Line { to: &place, calls: Cell::new(0), then: (0, RefCell::new(None)), cut: u64::MAX };
                 let boxes: Vec<&dyn PieceStore> = [&line as &dyn PieceStore].into_iter().chain(second.iter().map(|o| o as &dyn PieceStore)).collect();
-                if let Err(e) = d.db().syncer().unwrap().sync_at(&boxes, NOW) {
+                if let Err(e) = d.db().syncer().unwrap().sync_at(&boxes, world.now.get()) {
                     said.push(format!("round {round} device {i}: {e}"));
                 }
                 d.db().refresh().unwrap();
@@ -500,7 +532,7 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
         }
         // but for what one is asked about: that is not made again before it is answered
         let asked: BTreeSet<Vec<u8>> = here().flat_map(|(_, d)| d.borrow_mut().db().unsent()).filter_map(|u| u.value).collect();
-        let must: BTreeSet<String> = here().flat_map(|(_, d)| d.borrow().shows.clone()).filter(|n| !asked.contains(n.as_bytes())).collect();
+        let must: BTreeSet<String> = here().flat_map(|(_, d)| { let d = d.borrow(); d.shows.iter().chain(d.sent.difference(&d.ever)).cloned().collect::<Vec<_>>() }).filter(|n| !asked.contains(n.as_bytes())).collect();
         let may: BTreeSet<String> = world.devices.iter().flat_map(|d| d.borrow().wrote.clone()).collect();
         let counted: u64 = world.devices.iter().map(|d| d.borrow().counted).sum();
         let first = texts(here().next().unwrap().1.borrow_mut().db());
@@ -538,7 +570,20 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     world.steps.take()
 }
 
+/// Whether each batch of its own it holds has stood on a box
+fn stood(db: &Db) -> bool {
+    let store = db.store().unwrap();
+    let log = store.replica.log;
+    let all = STOOD.with(|s| store.replica.batches().filter(|x| x.0 == log).all(|x| s.borrow().contains(x.2)));
+    all
+}
+
 thread_local! {
+    /// syncs, those the first box broke off, those others acted in, those the
+    /// second box broke off, folders put back, reopenings, days gone by
+    static DID: RefCell<[u64; 7]> = const { RefCell::new([0; 7]) };
+    /// every object put on a box in this history
+    static STOOD: RefCell<BTreeSet<Vec<u8>>> = const { RefCell::new(BTreeSet::new()) };
     /// the steps of the last history that went wrong
     static STEPS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
@@ -600,6 +645,7 @@ fn others_act_in_the_middle_of_a_sync() {
     // and one that once counted a play twice: a later self of the folder had sent
     // it, and only a batch past a gap still told so
     let known = [4014670];
+    let all = Mutex::new([0u64; 8]);
     let wrong: Mutex<BTreeMap<String, (u64, u64, String)>> = Mutex::default();
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
@@ -613,9 +659,15 @@ fn others_act_in_the_middle_of_a_sync() {
                 if let Some((kind, said)) = goes_wrong(seed, &Less::default()) {
                     wrong.lock().unwrap().entry(kind).or_insert((0, seed, said)).0 += 1;
                 }
+                let mut all = all.lock().unwrap();
+                let one = DID.take();
+                (0..one.len()).for_each(|i| all[i] += one[i]);
+                all[7] += 1;
             });
         }
     });
+    let t = all.into_inner().unwrap();
+    println!("histories {} syncs {} broken off {} others acted in {} second box broken off {} folders put back {} reopened {} days {}", t[7], t[0], t[1], t[2], t[3], t[4], t[5], t[6]);
     let wrong = wrong.into_inner().unwrap();
     assert!(wrong.is_empty(), "(times, seed, what): {wrong:#?}");
 }

@@ -4415,3 +4415,74 @@ fn what_two_selves_of_a_folder_sent_to_a_box_each_is_all_there() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// Two boxes. A folder put back from a copy counts a play, is copied again, and
+/// syncs while the first box is away, then with both. That second copy is put
+/// back. The play was sent and is counted: it counts once
+#[test]
+fn a_play_sent_to_the_second_box_is_counted_once_as_the_folder_is_put_back_again() {
+    let song = [77; 16];
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+        let boxes: [&dyn PieceStore; 2] = [&place, &second];
+        let (at, kept, again) = (d.path().join("c"), d.path().join("kept"), d.path().join("again"));
+        let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&at, 13));
+        add(&mut a, "of a");
+        sync(&mut a, &boxes, days(1));
+        if on(0) {
+            sync(&mut c, &boxes, days(1));
+        }
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open(&at, 13);
+        add(&mut c, "one");
+        sync(&mut c, &boxes, days(1));
+        if on(1) {
+            let _ = a.checkpoint(&boxes);
+        }
+        drop(c);
+        let back = |from: &std::path::Path| {
+            fs::remove_dir_all(&at).unwrap();
+            copy_dir(from, &at);
+            open(&at, 13)
+        };
+        let mut c = back(&kept);
+        c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        drop(c);
+        copy_dir(&at, &again);
+        let mut c = open(&at, 13);
+        let _ = c.syncer().unwrap().sync_at(&[&Going(&place, 0.into()), &second], days(1));
+        if on(2) {
+            sync(&mut a, &boxes, days(1));
+        }
+        sync(&mut c, &boxes, days(1));
+        if on(3) {
+            sync(&mut a, &boxes, days(1));
+        }
+        c.refresh().unwrap();
+        if c.total(&T, song, PLAYS) != 1 {
+            wrong.push(format!("way {way:05b}: {} before it is put back", c.total(&T, song, PLAYS)));
+        }
+        drop(c);
+        let mut c = back(&again);
+        if on(4) {
+            add(&mut c, "two");
+        }
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            for db in [&mut c, &mut a] {
+                said.extend(db.syncer().unwrap().sync_at(&boxes, days(1)).err().map(|e| e.to_string()));
+                db.refresh().unwrap();
+            }
+        }
+        let counts = [&c, &a].map(|db| db.total(&T, song, PLAYS));
+        if counts.iter().any(|n| *n > 1) || counts[0] != counts[1] || counts[0] == 0 && c.unsent().is_empty() {
+            wrong.push(format!("way {way:05b}: counts {counts:?}, asks about {}; {said:?}", c.unsent().len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
