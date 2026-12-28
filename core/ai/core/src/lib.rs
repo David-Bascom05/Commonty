@@ -22,5 +22,6 @@ pub mod openai;
 pub mod provenance;
 pub mod provider;
 pub mod route;
+pub mod search;
 
 pub use commonty_ai_runtime as runtime;

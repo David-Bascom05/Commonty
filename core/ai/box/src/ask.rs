@@ -51,7 +51,7 @@ pub fn job(ask: &[u8], temperature: f32, top_p: f32) -> Result<Job, &'static str
     // what is chosen is always the likeliest
     let (temperature, top_p) = if shape.is_some() { (0.0, 1.0) } else { (temperature, top_p) };
     let max_output = most.unwrap_or(MOST_OUTPUT).clamp(1, MOST_OUTPUT);
-    Ok(Job::Generate { messages, tools: vec![], limits: Limits { max_output, temperature: Some(temperature), top_p: Some(top_p), seed: None, level: None }, slot: keep.then_some(0), shape, start })
+    Ok(Job::Generate { messages, tools: vec![], limits: Limits { max_output, temperature: Some(temperature), top_p: Some(top_p), seed: None, level: None, search: false }, slot: keep.then_some(0), shape, start })
 }
 
 #[cfg(test)]

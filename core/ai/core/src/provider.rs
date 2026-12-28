@@ -6,7 +6,7 @@
 //! header, never in an address; the HTTP client the app gives (`Http`)
 //! follows no redirects; and no error text, provenance or record carries it.
 use commonty_ai_runtime::backend::{Done, Event, Finish, Flow, Job, Level, Message, Part, Role, Tool, ToolCall, Usage};
-use crate::oai;
+use crate::{oai, search};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -65,6 +65,16 @@ pub fn provider(id: &str) -> Option<&'static Provider> {
     PROVIDERS.iter().find(|p| p.id == id)
 }
 
+/// How `levels` are said to OpenAI's Responses, which a search is asked of
+fn levels_searching(provider: &str, model: &str, level: Level) -> Vec<Value> {
+    match (provider, level) {
+        // the least is not taken with a search by every model
+        ("openai", Level::Quick) => vec![json!({ "reasoning": { "effort": "low" } })],
+        ("openai", Level::Thorough) => vec![json!({ "reasoning": { "effort": "high" } })],
+        _ => levels(provider, model, level),
+    }
+}
+
 /// Whether a chat at `p` can be Quick or Thorough: the person's own server is asked as it is
 pub fn has_levels(p: &Provider) -> bool {
     !levels(p.id, "", Level::Quick).is_empty()
@@ -99,6 +109,8 @@ static TOOK: Mutex<Option<Took>> = Mutex::new(None);
 
 /// Anthropic's API version, sent with every request
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
+/// How often one answer may pause and go on
+const MOST_TURNS: usize = 4;
 /// Error text kept from a provider's answer
 const MOST_ERROR: usize = 2000;
 
@@ -315,6 +327,12 @@ pub struct AnthropicStream {
     pub finish: Option<Finish>,
     pub done: bool,
     pub id: Option<String>,
+    cited: search::Cited,
+    /// kept where it may pause to be sent back (a search)
+    whole: Option<search::Whole>,
+    paused: bool,
+    /// the words of the turns before
+    before: u32,
 }
 
 impl AnthropicStream {
@@ -324,11 +342,16 @@ impl AnthropicStream {
         }
         let Some(data) = line.strip_prefix("data:") else { return Ok(vec![]) };
         let v: Value = serde_json::from_str(data.trim()).map_err(|e| format!("a streamed answer that is not JSON: {e}"))?;
+        if let Some(w) = &mut self.whole {
+            w.see(&v, line.len())?;
+        }
         let mut out = vec![];
         match v["type"].as_str().unwrap_or("") {
             "message_start" => {
                 self.id = v["message"]["id"].as_str().map(|s| s.chars().take(128).collect());
-                self.usage.prompt = v["message"]["usage"]["input_tokens"].as_u64().unwrap_or(0) as u32;
+                // one that paused and goes on is one answer
+                self.usage.prompt += v["message"]["usage"]["input_tokens"].as_u64().unwrap_or(0) as u32;
+                self.before = self.usage.output;
             }
             "content_block_start" => {
                 let i = v["index"].as_u64().unwrap_or(0) as usize;
@@ -343,6 +366,8 @@ impl AnthropicStream {
                     self.blocks[i] = (b["id"].as_str().unwrap_or("").chars().take(128).collect(), b["name"].as_str().unwrap_or("").chars().take(256).collect(), String::new(), true);
                 } else if b["type"] == "thinking" || b["type"] == "redacted_thinking" {
                     out.push(Event::Thinking);
+                } else if b["type"] == "server_tool_use" {
+                    out.push(Event::Searching);
                 } else if let Some(t) = b["text"].as_str().filter(|t| !t.is_empty()) {
                     out.push(Event::Text { text: t.into() });
                 }
@@ -356,6 +381,7 @@ impl AnthropicStream {
                             out.push(Event::Text { text: t.into() });
                         }
                     }
+                    "citations_delta" => out.extend(self.cited.add(&d["citation"])),
                     "input_json_delta" => {
                         let b = self.blocks.get_mut(i).ok_or("a delta for no block")?;
                         b.2.push_str(d["partial_json"].as_str().unwrap_or(""));
@@ -367,6 +393,7 @@ impl AnthropicStream {
                 }
             }
             "content_block_stop" => {
+                out.extend(self.cited.end());
                 let i = v["index"].as_u64().unwrap_or(0) as usize;
                 if let Some(b) = self.blocks.get_mut(i).filter(|b| b.3) {
                     b.3 = false;
@@ -376,8 +403,9 @@ impl AnthropicStream {
             }
             "message_delta" => {
                 if let Some(n) = v["usage"]["output_tokens"].as_u64() {
-                    self.usage.output = n as u32;
+                    self.usage.output = self.before + n as u32;
                 }
+                self.paused = v["delta"]["stop_reason"] == "pause_turn";
                 self.finish = v["delta"]["stop_reason"].as_str().map(|r| match r {
                     "max_tokens" => Finish::Length,
                     "tool_use" => Finish::ToolCalls,
@@ -392,13 +420,21 @@ impl AnthropicStream {
     }
 }
 
-/// The request for a chat job, with `also` in it (`levels`)
-fn chat_request(key: &Key, model: &str, job: &Job, also: Option<&Value>) -> Result<Request, String> {
+/// The request for a chat job, with `also` in it (`levels`); `went`: the turns that paused
+fn chat_request(key: &Key, model: &str, job: &Job, also: Option<&Value>, went: &[Value]) -> Result<Request, String> {
     let p = provider(&key.provider).ok_or("not a provider")?;
     let Job::Generate { messages, tools, limits, .. } = job else { return Err("providers run chats here".into()) };
     let base = base_of(key)?;
     let (url, mut body) = match p.shape {
-        Shape::Anthropic => (format!("{base}/messages"), anthropic_body(model, messages, tools, limits.max_output)),
+        Shape::Anthropic => {
+            let mut body = anthropic_body(model, messages, tools, limits.max_output);
+            if limits.search {
+                search::anthropic(&mut body);
+            }
+            body["messages"].as_array_mut().into_iter().for_each(|m| m.extend_from_slice(went));
+            (format!("{base}/messages"), body)
+        }
+        Shape::OpenAi if limits.search && search::has(p.id) => (format!("{base}/responses"), search::responses_body(model, messages, limits)?),
         Shape::OpenAi => {
             // the Anthropic API takes no sampling settings; others do, and nothing here sets them
             let mut l = *limits;
@@ -446,62 +482,81 @@ fn refusal(status: u16, body: &str, key: &Key) -> String {
 /// Runs a chat job at a provider; the answer's request id comes back with it
 pub fn run(http: &dyn Http, key: &Key, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Option<String>), String> {
     let p = provider(&key.provider).ok_or("not a provider")?;
-    let level = match job {
-        Job::Generate { limits, .. } => limits.level,
-        _ => None,
+    let (level, searches) = match job {
+        Job::Generate { limits, .. } => (limits.level, limits.search && search::has(p.id)),
+        _ => (None, false),
     };
-    let of = level.map(|l| (p.id.to_string(), model.to_string(), l));
-    let ways = level.map(|l| levels(p.id, model, l)).unwrap_or_default();
+    let of = level.map(|l| (format!("{}{}", p.id, if searches { " searching" } else { "" }), model.to_string(), l));
+    let ways = level.map(|l| if searches { levels_searching(p.id, model, l) } else { levels(p.id, model, l) }).unwrap_or_default();
     let took = || TOOK.lock().unwrap_or_else(|e| e.into_inner());
     let first = of.as_ref().and_then(|of| took().as_ref()?.get(of).copied()).unwrap_or(0);
     let mut way = first;
-    let (status, mut body) = loop {
-        let (status, body) = http.send(&chat_request(key, model, job, ways.get(way))?).map_err(|e| scrub(&e, key))?;
-        // it may be the level it does not take: asked with the next, and without one at last
-        if matches!(status, 400 | 422) && way < ways.len() {
-            way += 1;
-            continue;
-        }
-        break (status, body);
-    };
-    if let Some(of) = of.filter(|_| status == 200 && way != first) {
-        took().get_or_insert_default().insert(of, way);
-    }
-    if status != 200 {
-        let mut text = String::new();
-        let _ = body.take(64 * 1024).read_to_string(&mut text);
-        return Err(refusal(status, &text, key));
-    }
-    let mut line = String::new();
+    let mut went: Vec<Value> = vec![];
     let mut a = AnthropicStream::default();
     let mut o = oai::Stream::default();
+    let mut r = search::Responses::default();
     loop {
-        line.clear();
-        match body.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(e) => return Err(scrub(&e.to_string(), key)),
+        a.whole = (searches && p.shape == Shape::Anthropic).then(Default::default);
+        let (status, mut body) = loop {
+            let (status, body) = http.send(&chat_request(key, model, job, ways.get(way), &went)?).map_err(|e| scrub(&e, key))?;
+            // it may be the level it does not take: asked with the next, and without one at last
+            if matches!(status, 400 | 422) && way < ways.len() {
+                way += 1;
+                continue;
+            }
+            break (status, body);
+        };
+        if let Some(of) = of.as_ref().filter(|_| status == 200 && way != first) {
+            took().get_or_insert_default().insert(of.clone(), way);
         }
-        let l = line.trim_end();
-        let events = match p.shape {
-            Shape::Anthropic => a.line(l),
-            Shape::OpenAi => o.line(l),
+        if status != 200 {
+            let mut text = String::new();
+            let _ = body.take(64 * 1024).read_to_string(&mut text);
+            return Err(refusal(status, &text, key));
         }
-        .map_err(|e| scrub(&e, key))?;
-        for e in events {
-            if out(e) == Flow::Stop {
-                let (usage, id) = if p.shape == Shape::Anthropic { (a.usage, a.id.clone()) } else { (o.usage, o.id.clone()) };
-                return Ok((Done { usage, finish: Finish::Stopped }, id));
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match body.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e) => return Err(scrub(&e.to_string(), key)),
+            }
+            let l = line.trim_end();
+            let events = match p.shape {
+                Shape::Anthropic => a.line(l),
+                Shape::OpenAi if searches => r.line(l),
+                Shape::OpenAi => o.line(l),
+            }
+            .map_err(|e| scrub(&e, key))?;
+            for e in events {
+                if out(e) == Flow::Stop {
+                    let (usage, id) = match p.shape {
+                        Shape::Anthropic => (a.usage, a.id),
+                        Shape::OpenAi if searches => (r.usage, r.id),
+                        Shape::OpenAi => (o.usage, o.id),
+                    };
+                    return Ok((Done { usage, finish: Finish::Stopped }, id));
+                }
+            }
+            if a.done || o.done || r.done {
+                break;
             }
         }
-        if a.done || o.done {
-            break;
+        // a long search pauses: sent back as it is, it goes on
+        match a.whole.take().filter(|_| a.paused && went.len() < MOST_TURNS) {
+            Some(w) => went.push(w.message()),
+            None => break,
         }
+        (a.done, a.paused) = (false, false);
+        a.blocks.clear();
     }
-    Ok(match p.shape {
-        Shape::Anthropic => (Done { usage: a.usage, finish: a.finish.unwrap_or(Finish::Stop) }, a.id),
-        Shape::OpenAi => (Done { usage: o.usage, finish: o.finish.unwrap_or(Finish::Stop) }, o.id),
-    })
+    let (usage, finish, id) = match p.shape {
+        Shape::Anthropic => (a.usage, a.finish, a.id),
+        Shape::OpenAi if searches => (r.usage, r.finish, r.id),
+        Shape::OpenAi => (o.usage, o.finish, o.id),
+    };
+    Ok((Done { usage, finish: finish.unwrap_or(Finish::Stop) }, id))
 }
 
 use std::io::Read;
@@ -553,7 +608,7 @@ pub(crate) mod tests {
     #[test]
     fn anthropic_gets_its_shape_its_header_and_the_key_only_in_a_header() {
         let k = key("anthropic");
-        let r = chat_request(&k, "claude-opus-5-5", &job(), None).unwrap();
+        let r = chat_request(&k, "claude-opus-5-5", &job(), None, &[]).unwrap();
         assert_eq!(r.url, "https://api.anthropic.com/v1/messages");
         assert!(!r.url.contains(&k.secret));
         assert!(r.headers.contains(&("x-api-key".into(), k.secret.clone())));
@@ -566,13 +621,13 @@ pub(crate) mod tests {
 
     #[test]
     fn openai_compatible_rows_get_bearer_and_their_base() {
-        let r = chat_request(&key("zai"), "glm-5", &job(), None).unwrap();
+        let r = chat_request(&key("zai"), "glm-5", &job(), None, &[]).unwrap();
         assert_eq!(r.url, "https://api.z.ai/api/paas/v4/chat/completions");
         assert!(r.headers.iter().any(|(k, v)| k == "authorization" && v.starts_with("Bearer ")));
         let mut c = key("custom");
-        assert!(chat_request(&c, "m", &job(), None).is_err());
+        assert!(chat_request(&c, "m", &job(), None, &[]).is_err());
         c.base = Some("http://192.168.1.20:8080/v1/".into());
-        assert_eq!(chat_request(&c, "m", &job(), None).unwrap().url, "http://192.168.1.20:8080/v1/chat/completions");
+        assert_eq!(chat_request(&c, "m", &job(), None, &[]).unwrap().url, "http://192.168.1.20:8080/v1/chat/completions");
     }
 
     #[test]
@@ -640,6 +695,58 @@ pub(crate) mod tests {
                     assert!(!e.contains(&k.secret[..4]) && e.chars().count() <= MOST_ERROR + 40, "{shape} {status} {before}: {}", &e[e.len().saturating_sub(40)..]);
                 }
             }
+        }
+    }
+
+    /// Answers one body after another
+    struct Turns(Mutex<Vec<String>>, Mutex<Vec<(String, Value)>>);
+
+    impl Http for Turns {
+        fn send(&self, r: &Request) -> Result<(u16, Box<dyn BufRead + Send>), String> {
+            self.1.lock().unwrap().push((r.url.clone(), serde_json::from_slice(r.body.as_ref().unwrap()).unwrap()));
+            Ok((200, Box::new(std::io::Cursor::new(self.0.lock().unwrap().remove(0).into_bytes()))))
+        }
+    }
+
+    #[test]
+    fn a_search_that_pauses_goes_on_from_what_it_found_and_cites_each_page_once() {
+        let turn = |all: Vec<Value>| all.iter().map(|v| format!("data: {v}\n")).collect::<String>();
+        let found = json!([{ "type": "web_search_result", "url": "https://a.example/1", "title": "One", "encrypted_content": "SEALED" }]);
+        let cite = json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "citations_delta", "citation": { "type": "web_search_result_location", "url": "https://a.example/1", "title": "One", "cited_text": "x", "encrypted_index": "E" } } });
+        let first = turn(vec![
+            json!({ "type": "message_start", "message": { "id": "m1", "usage": { "input_tokens": 10 } } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "server_tool_use", "id": "s1", "name": "web_search", "input": {} } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": "{\"query\":" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": "\"news\"}" } }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "web_search_tool_result", "tool_use_id": "s1", "content": found } }),
+            json!({ "type": "content_block_stop", "index": 1 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "pause_turn" }, "usage": { "output_tokens": 5 } }),
+            json!({ "type": "message_stop" }),
+        ]);
+        let words = |text: &str| json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } });
+        let second = turn(vec![
+            json!({ "type": "message_start", "message": { "id": "m2", "usage": { "input_tokens": 20 } } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
+            words("It rains."), cite.clone(), cite,
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 7 } }),
+            json!({ "type": "message_stop" }),
+        ]);
+        let http = Turns(Mutex::new(vec![first, second]), Mutex::default());
+        let job = |search| Job::Generate { messages: vec![Message::text(Role::User, "news?")], tools: vec![], limits: Limits { search, ..Default::default() }, slot: None, shape: None, start: false };
+        let mut ev = vec![];
+        let (done, _) = run(&http, &key("anthropic"), "m", &job(true), &mut |e| { ev.push(e); Flow::Go }).unwrap();
+        assert_eq!(ev, [Event::Searching, Event::Text { text: "It rains.".into() }, Event::Source { url: "https://a.example/1".into(), title: "One".into() }, Event::Text { text: " [1](https://a.example/1)".into() }]);
+        assert_eq!((done.usage, done.finish), (Usage { prompt: 30, output: 12 }, Finish::Stop));
+        let sent = http.1.lock().unwrap();
+        assert_eq!(sent[0].1["tools"], json!([{ "type": "web_search_20250305", "name": "web_search", "max_uses": 5 }]));
+        assert_eq!(sent[1].1["messages"][1], json!({ "role": "assistant", "content": [{ "type": "server_tool_use", "id": "s1", "name": "web_search", "input": { "query": "news" } }, { "type": "web_search_tool_result", "tool_use_id": "s1", "content": found }] }));
+        // not asked for, or not one that can: as before
+        for (who, search, at) in [("anthropic", false, "/messages"), ("openai", false, "/chat/completions"), ("openai", true, "/responses"), ("gemini", true, "/chat/completions")] {
+            let r = chat_request(&key(who), "m", &job(search), None, &[]).unwrap();
+            let b: Value = serde_json::from_slice(r.body.as_ref().unwrap()).unwrap();
+            assert!(r.url.ends_with(at) && b.get("tools").is_some() == (search && who == "openai"), "{who} {search}: {}", r.url);
         }
     }
 

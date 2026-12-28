@@ -76,7 +76,7 @@ export async function openChat(id) {
     // the words since are in its events; never fewer than are shown
     const text = words(w);
     const at = ai.live.get(w.id);
-    if (!at || at.text.length < text.length) ai.live.set(w.id, { since: w.at * 1000, ...at, chat: id, id: w.id, parent: w.parent, text });
+    if (!at || at.text.length < text.length) ai.live.set(w.id, { since: w.at * 1000, sources: w.sources, ...at, chat: id, id: w.id, parent: w.parent, text });
     records.delete(w.id);
     leaf = w.parent;
   }
@@ -115,6 +115,9 @@ window.addEventListener("commonty-ai", ({ detail: d }) => {
   at.text = d.whole ?? at.text + (d.text ?? "");
   at.far = d.far ?? at.far;
   at.thinking ||= Boolean(d.thinking);
+  // until its next words
+  at.searching = Boolean(d.searching) || (Boolean(at.searching) && !d.text);
+  if (d.source) at.sources = [...(at.sources ?? []), d.source];
   ai.live.set(d.id, at);
   ai.draw?.("words", at);
 });
