@@ -1550,7 +1550,7 @@ mod tests {
         for during in [false, true] {
             let tmp = tempfile::tempdir().unwrap();
             let (a, b) = two_devices(tmp.path());
-            let (id, file) = with_a_deed(&a, &b);
+            let (id, _) = with_a_deed(&a, &b);
             let mut screen = Vault::load(&a).unwrap();
             let mut here = Sitting(&a, BTreeMap::new(), None);
             here.sync();
