@@ -59,8 +59,10 @@ pub(crate) trait Backend: Send + Sync {
     /// Whether the network is there: asked once a read failed.
     fn up(&self) -> bool { true }
     /// Another library whose songs are in the queue too, and what reads it.
-    fn other(&self, _space: &str) -> Option<(Arc<RwLock<Music>>, Arc<dyn Backend>)> { None }
+    fn other(&self, _space: &str) -> Option<Other> { None }
 }
+/// A library, and what reads its songs.
+pub(crate) type Other = (Arc<RwLock<Music>>, Arc<dyn Backend>);
 
 struct Bytes {
     backend: Arc<dyn Backend>,
@@ -160,7 +162,7 @@ impl Backend for DeviceBackend {
         let device = self.app.state::<Device>();
         device.unlocked_here().is_err() || crate::music_remote::up_of(&device)()
     }
-    fn other(&self, space: &str) -> Option<(Arc<RwLock<Music>>, Arc<dyn Backend>)> {
+    fn other(&self, space: &str) -> Option<Other> {
         use tauri::Manager;
         let lib = opened_in(&self.app.state::<Device>(), space).ok()?.lib;
         Some((lib.clone(), Arc::new(DeviceBackend { app: self.app.clone(), lib, space: space.into() })))
