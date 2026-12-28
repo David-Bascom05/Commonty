@@ -885,6 +885,12 @@ the backup engine, the sign-in and the transport already.
   so none is erased or written.
 - An encrypted partition on a held disk is opened with cryptsetup through a loop
   device over its place, made from the same opening (`container.rs`).
+- A VM test (`tests/backup/whole-disk.py`) has root and a kernel with LVM and
+  encrypted partitions: a mount, swap, an open encrypted partition and an LVM
+  volume each keep a disk from being written, and nothing on a held one can be
+  mounted. Then a small system with a boot partition, an encrypted partition and
+  LVM is saved and put back onto a larger, used disk while its source stays
+  attached, and a second machine starts by UEFI from that disk alone.
 - Just before erasing, the engine reads the disk's identity again and
   compares; a disk that changed since, or is not the one named, is not
   erased. Checked again, it gets a new permit, which replaces the old.

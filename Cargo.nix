@@ -413,6 +413,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-backup-testing" = rec {
+      packageId = "commonty-backup-testing";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-backup-testing";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-buckets" = rec {
       packageId = "commonty-buckets";
       build = internal.buildRustCrateWithFeatures {
@@ -8588,6 +8598,26 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-backup-testing" = rec {
+        crateName = "commonty-backup-testing";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-backup-disk";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/backup/testing; };
+        dependencies = [
+          {
+            name = "commonty-backup";
+            packageId = "commonty-backup";
           }
         ];
 

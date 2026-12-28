@@ -903,6 +903,9 @@ in
   # permit (docs/design/device-backups.md)
   backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
 
+  # a disk in use is never written over, and one that was put back starts by UEFI
+  backup-whole-disk = vm "backup" "whole-disk" { timeout = 1200; };
+
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
   # the users Worker as Cloudflare runs it: the wasm builds
