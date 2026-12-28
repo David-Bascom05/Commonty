@@ -28,6 +28,10 @@ an error, and what cannot be read is never written over.
 `.github/unread.py` counts the places that do not do so yet; the count only
 falls.
 
+What deletes for good is on a list, `.github/tests/test_deletes.py`, each
+function with why it may; one that starts by itself, with what it must know
+first.
+
 ### Marks
 
 A signed record proves who made it, not that it is the newest. So whoever takes
