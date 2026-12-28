@@ -615,12 +615,24 @@ function repoPage(p, host, root, active, fill) {
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
   root.append(head, main);
+  // what is found is written into the heading once, before the next paint: each
+  // writing makes all its tabs again
+  const found = { counts: {} };
+  let due = false;
+  const heading = () => {
+    if (due) return;
+    due = true;
+    requestAnimationFrame(() => {
+      due = false;
+      const { counts, repo } = found;
+      head.update({ tabs: head.tabs.map((t) => ({ ...t, count: counts[t.key] })), ...(repo && { about: repo.description ?? "", public: repo.public }) });
+      if (repo?.forkOf) head.querySelector(".name").after(el("p", { className: "forked" }, "Forked from ", link(to.repo(...repo.forkOf.split("/")), { text: repo.forkOf })));
+    });
+  };
   // how many are open, on their tabs, on every page of the repository
   if (!host.web) {
     for (const [kind, key] of [["issue", "issues"], ["pull", "pulls"]]) {
-      host.data.issues(p.owner, p.repo, kind, "open").then((found) => {
-        head.update({ tabs: head.tabs.map((t) => (t.key === key ? { ...t, count: found.open } : t)) });
-      }).catch(() => {});
+      host.data.issues(p.owner, p.repo, kind, "open").then((all) => { found.counts[key] = all.open; heading(); }).catch(() => {});
     }
   }
   host.data.repo(p.owner, p.repo).then((r) => {
@@ -629,11 +641,8 @@ function repoPage(p, host, root, active, fill) {
       const at = canonical(location.pathname + location.search, p, r.name);
       if (at) { (host.redirect ?? host.go)(at); return; }
     }
-    head.update({ about: r.description ?? "", public: r.public });
-    if (r.forkOf && !head.querySelector(".forked")) {
-      const [fo, fr] = r.forkOf.split("/");
-      head.querySelector(".name")?.after(el("p", { className: "forked" }, "Forked from ", link(to.repo(fo, fr), { text: r.forkOf })));
-    }
+    found.repo = r;
+    heading();
     const ref = p.ref || r.defaultBranch;
     main.replaceChildren();
     if (r.saving) main.append(el("div", { className: "saving" }, el("c-badge", { text: "Saving to your boxes", tone: "amber", icon: "clock" })));
