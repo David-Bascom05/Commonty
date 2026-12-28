@@ -29,7 +29,7 @@ why() {
     $adb shell top -b -n 1 -m 12 2>/dev/null
     $adb shell 'cat /proc/meminfo | head -5' 2>/dev/null
     # the screens started and closed lately, by whom, and what the app's page said
-    $adb logcat -d -v time -s ActivityTaskManager:I ActivityManager:W chromium:I Console:I 2>/dev/null | tail -40
+    $adb logcat -d -v time -s ActivityTaskManager:I ActivityManager:W chromium:I Tauri/Console:E Console:I 2>/dev/null | tail -40
     $adb shell dumpsys activity activities 2>/dev/null | grep -E "topResumedActivity|Hist  #" | head -8
   } | sed 's/^/  why: /' >&2 || true
 }
