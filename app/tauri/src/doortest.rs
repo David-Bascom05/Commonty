@@ -352,6 +352,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "unrelate", "workload",
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
+        ("ai", &[
+            "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm",
+            "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
+        ]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
@@ -438,6 +442,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("about", ""),
         repo("rulesetSave", r#","set":{"name":"main","tags":false,"enforcement":"active","include":[],"exclude":[],"rules":[],"bypass":[]}"#),
         repo("rulesetDelete", r#","name":"main""#),
+        repo("star", r#","on":true"#),
         repo("fork", r#","owner":"bo""#),
     ]);
     git.extend([
@@ -464,6 +469,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             r#"{"do":"notifications"}"#,
             r#"{"do":"activity"}"#,
             r#"{"do":"notificationsRead","upto":1}"#,
+            r#"{"do":"stars","show":true}"#,
             r#"{"do":"libraryUpdate","name":"a"}"#,
             r#"{"do":"librarySave","definition":"x"}"#,
             r#"{"do":"libraryChange","name":"a","change":{}}"#,

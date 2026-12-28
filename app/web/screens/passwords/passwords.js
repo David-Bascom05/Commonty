@@ -10,7 +10,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail, toast, go, take, isOpen } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
-import { passwordsSettings } from "./settings.js";
+import { passwordsSettings, setUpApps } from "./settings.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
 import "../../kit/sidenav.js";
@@ -603,7 +603,7 @@ function firstView(page) {
     el("c-button", { label: a.button, full: true, onclick: () => {
       if (a.key === "add") { startEditing(fresh(1)); redraw(page); }
       else if (a.key === "import") go("passwordsSettings", { page: "import" });
-      else ask({ do: "setUp" }).then(() => go("passwordsSettings", { page: "apps" })).catch(fail);
+      else setUpApps(() => go("passwordsSettings", { page: "apps" })).catch(fail);
     } }));
   return el("div", { className: "pw-first" }, el("h1", { text: f.title }), el("p", { className: "pw-lead", text: f.lead }),
     el("div", { className: "pw-three" }, ...f.actions.map(card)),
