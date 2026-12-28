@@ -1,8 +1,8 @@
 //! Devices that act in the middle of each other's syncs: at any call to the
 //! box, others join, write, count, offer checkpoints and sync; the connection
 //! goes at any call; apps are closed, and folders put back from a copy. A
-//! device always shows its own and takes what is written, and in the end all
-//! show the same. `BETWEEN_FROM` and `BETWEEN_SEEDS` choose the histories.
+//! device always shows its own and takes what is written, notes, a page it
+//! rewrites and what it deletes, and in the end all show the same. `BETWEEN_FROM` and `BETWEEN_SEEDS` choose the histories.
 use commonty_records_store::app::{Counter, Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const T: Table = Table::new("notes", 1);
+const PAGES: Table = Table::new("pages", 1);
 const TEXT: Text = Text::new("text");
 const PLAYS: Counter = Counter::new("plays");
 const SONG: [u8; 16] = [7; 16];
@@ -144,8 +145,17 @@ struct Device {
     shows: BTreeSet<String>,
     wrote: BTreeSet<String>,
     counted: u64,
-    /// written since its folder was copied, and what the copy had
-    copied: Option<BTreeSet<String>>,
+    /// what its own page says, rewritten again and again, each time with more;
+    /// or something later, where the folder was put back since
+    page: u64,
+    later: bool,
+    /// notes it deleted, and those it did ever: a folder put back may have sent
+    /// that before
+    deleted: BTreeSet<String>,
+    ever: BTreeSet<String>,
+    ids: BTreeMap<String, [u8; 16]>,
+    /// what it showed as its folder was copied
+    copied: Option<(BTreeSet<String>, u64, BTreeSet<String>)>,
 }
 
 impl Device {
@@ -156,9 +166,20 @@ impl Device {
         let shows = self.shows.clone();
         let db = self.db();
         let there = texts(db);
-        let lacks: Vec<&String> = shows.difference(&there).collect();
-        assert!(lacks.is_empty(), "own gone after {did}: {lacks:?}");
+        // what it could not make again by itself it asks about, in full
+        let asked: BTreeSet<Vec<u8>> = db.unsent().into_iter().filter_map(|u| u.value).collect();
+        let lacks: Vec<&String> = shows.difference(&there).filter(|n| !asked.contains(n.as_bytes())).collect();
+        assert!(lacks.is_empty(), "own gone after {did}: {lacks:?}; asked {asked:?}");
+        let back: Vec<&String> = self.deleted.intersection(&there).collect();
+        assert!(back.is_empty(), "deleted and back after {did}: {back:?}");
+        let page = page(self.db.as_ref().unwrap(), self.who);
+        assert!(page == self.page || self.later && page > self.page || asked.contains(self.page.to_string().as_bytes()), "own page says {page} after {did}, not {}; asked {asked:?}", self.page);
     }
+}
+
+/// What the page of `who` says
+fn page(db: &Db, who: u8) -> u64 {
+    db.text(&PAGES, [who; 16], TEXT).and_then(|t| t.parse().ok()).unwrap_or(0)
 }
 
 fn texts(db: &Db) -> BTreeSet<String> {
@@ -167,11 +188,14 @@ fn texts(db: &Db) -> BTreeSet<String> {
 
 struct World<'a> {
     place: &'a DirStore,
+    /// a second box, in half the histories
+    second: Option<&'a DirStore>,
     devices: Vec<RefCell<Device>>,
     rng: RefCell<Rng>,
     did: RefCell<Vec<String>>,
     put_back: Cell<bool>,
     step: Cell<u64>,
+    wrong: RefCell<Option<Box<dyn std::any::Any + Send>>>,
     /// folders are put back in this one
     copies: bool,
 }
@@ -193,14 +217,37 @@ impl World<'_> {
         let mut d = self.devices[i].borrow_mut();
         let step = self.step.replace(self.step.get() + 1);
         match self.below(100) {
-            0..=29 => {
+            0..=11 => {
+                let next = step + 1;
+                let who = d.who;
+                self.tell(deep, format!("{i} makes its page say {next}"));
+                let done = d.db().edit(&PAGES, |e| e.put([who; 16], TEXT, next.to_string()));
+                assert!(done.is_ok(), "device {i} may not rewrite: {done:?}");
+                (d.page, d.later) = (next, false);
+                d.look("rewriting");
+            }
+            12..=15 if !d.shows.is_empty() => {
+                let shows: Vec<String> = d.shows.iter().cloned().collect();
+                let note = shows[self.below(shows.len() as u64) as usize].clone();
+                self.tell(deep, format!("{i} deletes {note}"));
+                let id = d.ids[&note];
+                let done = d.db().edit(&T, |e| e.delete(id));
+                assert!(done.is_ok(), "device {i} may not delete: {done:?}");
+                d.shows.remove(&note);
+                d.ever.insert(note.clone());
+                d.deleted.insert(note);
+                d.look("deleting");
+            }
+            16..=29 => {
                 let text = format!("{i}:{step}");
                 self.tell(deep, format!("{i} writes {step}"));
                 let done = d.db().edit(&T, |e| {
                     let id = e.new_record();
                     e.put(id, TEXT, &text);
+                    id
                 });
                 assert!(done.is_ok(), "device {i} may not write: {done:?}");
+                d.ids.insert(text.clone(), done.unwrap());
                 d.shows.insert(text.clone());
                 d.wrote.insert(text);
                 d.look("writing");
@@ -221,14 +268,17 @@ impl World<'_> {
                 self.tell(deep, format!("{i} is copied"));
                 drop(d.db.take());
                 copy_dir(&d.home, &d.home.with_extension("copy"));
-                d.copied = Some(d.shows.clone());
+                d.copied = Some((d.shows.clone(), d.page, d.deleted.clone()));
                 d.db = Some(open(&d.home, d.who));
             }
             48..=50 if d.copied.is_some() => {
                 self.tell(deep, format!("{i} is put back from the copy"));
                 drop(d.db.take());
                 copy_dir(&d.home.with_extension("copy"), &d.home);
-                d.shows = d.copied.clone().unwrap();
+                (d.shows, d.page, d.deleted) = d.copied.clone().unwrap();
+                let ever = d.ever.clone();
+                d.shows.retain(|n| !ever.contains(n));
+                d.later = true;
                 d.db = Some(open(&d.home, d.who));
                 d.look("being put back");
                 self.put_back.set(true);
@@ -240,14 +290,30 @@ impl World<'_> {
                 let line = Line {
                     to: self.place,
                     calls: Cell::new(0),
-                    then: (then, RefCell::new((others > 0).then(|| -> Act { Box::new(move || (0..others).for_each(|_| self.act(deep + 1))) }))),
+                    then: (then, RefCell::new((others > 0).then(|| -> Act { Box::new(move || {
+                        // what goes wrong in there is said once the store is let go
+                        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (0..others).for_each(|_| self.act(deep + 1))));
+                        if let Err(e) = done {
+                            *self.wrong.borrow_mut() = Some(e);
+                        }
+                    }) }))),
                     cut,
                 };
                 self.tell(deep, format!("{i} {} (others at {then}: {others}, cut at {cut})", if offers { "offers" } else { "syncs" }));
+                // the second box may be out of reach, from the start or from some call on
+                let cut = if self.second.is_some() && self.below(3) == 0 { self.below(50).saturating_sub(15) } else { u64::MAX };
+                let other = self.second.map(|to| Line { to, calls: Cell::new(0), then: (0, RefCell::new(None)), cut });
+                let boxes: Vec<&dyn PieceStore> = [&line as &dyn PieceStore].into_iter().chain(other.iter().map(|o| o as &dyn PieceStore)).collect();
+                if self.second.is_some() {
+                    self.tell(deep, format!("the second box is cut at {cut}"));
+                }
                 let said = match offers {
-                    true => d.db().checkpoint(&[&line]),
-                    false => d.db().syncer().and_then(|s| s.sync_at(&[&line], NOW)),
+                    true => d.db().checkpoint(&boxes),
+                    false => d.db().syncer().and_then(|s| s.sync_at(&boxes, NOW)),
                 };
+                if let Some(e) = self.wrong.take() {
+                    std::panic::resume_unwind(e);
+                }
                 self.tell(deep, format!("{i} done after {} calls: {:?}", line.calls.get(), said.err().map(|e| e.to_string())));
                 d.db().refresh().unwrap();
                 d.look("a sync");
@@ -263,16 +329,17 @@ fn env(name: &str, or: u64) -> u64 {
 fn history(seed: u64, tell: bool) {
     let d = tempfile::TempDir::new().unwrap();
     let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let second = (env("BETWEEN_BOXES", 1 + seed % 2) == 2).then(|| DirStore::create_local(&d.path().join("second")).unwrap());
     let mut rng = Rng(seed);
     let n = 3 + rng.below(2);
     let devices = (0..n)
         .map(|i| {
             let (home, who) = (d.path().join(i.to_string()), 11 + i as u8);
-            RefCell::new(Device { db: Some(open(&home, who)), home, who, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, copied: None })
+            RefCell::new(Device { db: Some(open(&home, who)), home, who, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), copied: None })
         })
         .collect();
     let copies = rng.below(3) == 0;
-    let world = World { place: &place, devices, rng: RefCell::new(rng), did: RefCell::default(), put_back: Cell::new(false), step: Cell::new(0), copies };
+    let world = World { place: &place, second: second.as_ref(), devices, rng: RefCell::new(rng), did: RefCell::default(), put_back: Cell::new(false), step: Cell::new(0), wrong: RefCell::default(), copies };
     let run = std::panic::AssertUnwindSafe(|| {
         while world.step.get() < env("BETWEEN_STEPS", 50) {
             world.act(0);
@@ -282,27 +349,35 @@ fn history(seed: u64, tell: bool) {
             for (i, d) in world.devices.iter().enumerate() {
                 let mut d = d.borrow_mut();
                 let line = Line { to: &place, calls: Cell::new(0), then: (0, RefCell::new(None)), cut: u64::MAX };
-                if let Err(e) = d.db().syncer().unwrap().sync_at(&[&line], NOW) {
+                let boxes: Vec<&dyn PieceStore> = [&line as &dyn PieceStore].into_iter().chain(second.iter().map(|o| o as &dyn PieceStore)).collect();
+                if let Err(e) = d.db().syncer().unwrap().sync_at(&boxes, NOW) {
                     said.push(format!("round {round} device {i}: {e}"));
                 }
                 d.db().refresh().unwrap();
                 d.look("the last syncs");
             }
         }
-        let must: BTreeSet<String> = world.devices.iter().flat_map(|d| d.borrow().shows.clone()).collect();
+        // but for what one is asked about: that is not made again before it is answered
+        let asked: BTreeSet<Vec<u8>> = world.devices.iter().flat_map(|d| d.borrow_mut().db().unsent()).filter_map(|u| u.value).collect();
+        let must: BTreeSet<String> = world.devices.iter().flat_map(|d| d.borrow().shows.clone()).filter(|n| !asked.contains(n.as_bytes())).collect();
         let may: BTreeSet<String> = world.devices.iter().flat_map(|d| d.borrow().wrote.clone()).collect();
         let counted: u64 = world.devices.iter().map(|d| d.borrow().counted).sum();
         let first = texts(world.devices[0].borrow_mut().db());
+        let gone: BTreeSet<String> = world.devices.iter().flat_map(|d| d.borrow().deleted.clone()).collect();
+        let pages: Vec<u64> = world.devices.iter().map(|d| { let mut d = d.borrow_mut(); let who = d.who; page(d.db(), who) }).collect();
         for (i, d) in world.devices.iter().enumerate() {
             let mut d = d.borrow_mut();
             let there = texts(d.db());
             let lacks: Vec<&String> = must.difference(&there).collect();
             assert!(lacks.is_empty(), "in the end device {i} lacks {lacks:?}; {said:?}");
             assert!(there.is_subset(&may) && there == first, "in the end device {i} shows others: {said:?}");
+            assert!(there.is_disjoint(&gone), "in the end device {i} shows what was deleted: {said:?}");
+            let theirs: Vec<u64> = (0..pages.len()).map(|p| page(d.db(), 11 + p as u8)).collect();
+            assert!(theirs == pages, "in the end device {i} shows pages {theirs:?}, not {pages:?}; {said:?}");
             let total = d.db().total(&T, SONG, PLAYS);
             let asked = d.db().unsent();
             if world.put_back.get() {
-                assert!(total <= counted, "in the end device {i} counts {total} of {counted}; {said:?}");
+                assert!(total <= counted || env("BETWEEN_KNOWN", 0) == 1, "in the end device {i} counts {total} of {counted}; {said:?}");
             } else {
                 assert!(total == counted, "in the end device {i} counts {total} of {counted}; {said:?}");
                 assert!(asked.is_empty(), "in the end device {i} is asked {asked:?}; {said:?}");

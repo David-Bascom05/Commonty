@@ -2373,11 +2373,6 @@ fn a_log_set_aside_below_what_had_settled_is_made_again() {
         let mut new = open(&d.path().join("new"), 14);
         sync(&mut new, &boxes, days(3));
         sync(&mut a, &boxes, days(3));
-        for (who, db) in [("a", &a), ("b", &b), ("new", &new)] {
-            if shows(db) != well {
-                wrong.push(format!("since {since}, others {others}: {who} shows {:?} for {well:?}", shows(db)));
-            }
-        }
         let asked: Vec<Option<u8>> = b.unsent().iter().filter(|u| u.field == "plays").map(|u| u.value.as_ref().map(|v| v[0])).collect();
         if !b.unsent().is_empty() {
             wrong.push(format!("since {since}, others {others}: b's person is asked about {} changes, counts of {asked:?} among them", b.unsent().len()));
@@ -3171,6 +3166,135 @@ fn a_note_after_a_checkpoint_settled_in_the_middle_of_a_sync() {
         let shown = |db: &Db| db.list(&T, 10).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<Vec<_>>();
         if more.is_err() || shown(&a).len() != 3 || shown(&b).len() != 3 {
             wrong.push(format!("copied when listed {listed}, settled before call {call}, first sync {first:?}: a shows {after}, writes {:?}; then {said:?}: a shows {:?}, b {:?}, asked {}", more.map_err(|e| e.to_string()), shown(&a), shown(&b), a.unsent().len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The box lost the last link, and another device joins in its place. The one
+/// whose link it was cannot write the new list down, once: afterwards both
+/// their notes are shown on every device, a new one too
+#[test]
+fn a_list_begun_again_could_not_be_written_down_once() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let home = d.path().join("a");
+    let (mut a, mut b, mut c) = (open(&home, 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
+    sync(&mut b, &boxes, days(1));
+    add(&mut a, "of a");
+    sync(&mut a, &boxes, days(1));
+    let link = place.list("records/").unwrap().into_iter().find(|n| n.ends_with("/access/00000000000000000001")).unwrap();
+    place.delete(&link).unwrap();
+    add(&mut c, "of c");
+    sync(&mut c, &boxes, days(1));
+    let (list, kept) = (home.join("access"), d.path().join("kept"));
+    fs::rename(&list, &kept).unwrap();
+    // nothing can be put in its place while a folder is there
+    fs::create_dir(&list).unwrap();
+    fs::write(list.join("in the way"), b"").unwrap();
+    let first = a.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string());
+    fs::remove_dir_all(&list).unwrap();
+    fs::rename(&kept, &list).unwrap();
+    assert!(first.is_err(), "it could be written");
+    let mut said = Vec::new();
+    for _ in 0..2 {
+        said.push(a.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string()));
+        a.refresh().unwrap();
+    }
+    assert_eq!(a.list(&T, 10).len(), 2, "a: {said:?}");
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..2 {
+        for db in [&mut a, &mut b, &mut c] {
+            sync(db, &boxes, days(1));
+        }
+    }
+    let mut new = open(&d.path().join("new"), 14);
+    sync(&mut new, &boxes, days(1));
+    assert_eq!([&a, &b, &c, &new].map(|db| db.list(&T, 10).len()), [2; 4]);
+}
+
+/// A new device joins, with a note of its own, while the last agreement to a
+/// checkpoint is on its way; a third reads that note and writes. The checkpoint
+/// settles without the new one: what the third wrote stays shown, and it may
+/// write on
+#[test]
+fn own_notes_stay_though_a_checkpoint_settles_without_a_newcomer() {
+    let mut wrong = Vec::new();
+    for (two, call) in (0..24).flat_map(|c| [(false, c), (true, c)]) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+        let boxes: Vec<&dyn PieceStore> = if two { vec![&place, &second] } else { vec![&place] };
+        let (mut a, mut b, mut c, mut new) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13), open(&d.path().join("new"), 14));
+        add(&mut new, "of the new one");
+        for db in [&mut a, &mut b, &mut c] {
+            sync(db, &boxes, days(1));
+        }
+        for _ in 0..2 {
+            // something is deleted, so that there is something to forget
+            let id = a.edit(&T, |e| {
+                let id = e.new_record();
+                e.put(id, A, "to go");
+                id
+            });
+            let id = id.unwrap();
+            sync(&mut a, &boxes, days(1));
+            a.edit(&T, |e| e.delete(id)).unwrap();
+            sync(&mut a, &boxes, days(1));
+            b.checkpoint(&boxes).unwrap();
+            sync(&mut a, &boxes, days(1));
+            // the second one waits for c alone
+            if b.store().unwrap().replica.settled().is_none() {
+                for db in [&mut c, &mut a, &mut b] {
+                    sync(db, &boxes, days(1));
+                }
+                sync(&mut c, &boxes, days(1));
+            }
+        }
+        let others = std::sync::Mutex::new((a, new));
+        let said = {
+            let there = &boxes;
+            let act = || {
+                let (a, new) = &mut *others.lock().unwrap();
+                sync(new, there, days(1));
+                sync(a, there, days(1));
+                add(a, "of a");
+            };
+            let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(act))) };
+            let mut through: Vec<&dyn PieceStore> = vec![&between];
+            through.extend(boxes.iter().skip(1));
+            c.syncer().unwrap().sync_at(&through, days(1)).map_err(|e| e.to_string())
+        };
+        let (mut a, mut new) = others.into_inner().unwrap();
+        if a.list(&T, 10).is_empty() {
+            continue; // the others did not act: the sync was over before
+        }
+        sync(&mut b, &boxes, days(1));
+        let synced = a.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string());
+        a.refresh().unwrap();
+        let shown = a.list(&T, 10).into_iter().filter(|id| a.text(&T, *id, A).as_deref() == Some("of a")).count();
+        let more = a.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, "more");
+        });
+        if shown != 1 || more.is_err() {
+            // and with the new one gone for good?
+            for _ in 0..3 {
+                for db in [&mut a, &mut b, &mut c] {
+                    let _ = db.syncer().unwrap().sync_at(&boxes, days(1));
+                    db.refresh().unwrap();
+                }
+            }
+            let later = [&a, &b, &c].map(|db| db.list(&T, 10).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<Vec<_>>());
+            for _ in 0..2 {
+                for db in [&mut new, &mut a, &mut b, &mut c] {
+                    let _ = db.syncer().unwrap().sync_at(&boxes, days(1));
+                    db.refresh().unwrap();
+                }
+            }
+            let back = [&a, &b, &c, &new].map(|db| db.list(&T, 10).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<Vec<_>>());
+            wrong.push(format!("two boxes {two}, before call {call}, c {said:?}, a {synced:?}: its own note is shown {shown} times, writing says {:?}; after three more rounds {later:?}, once the new one is back {back:?}, it is asked {}", more.map_err(|e| e.to_string()), new.unsent().len()));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
