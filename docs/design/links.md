@@ -139,16 +139,27 @@ off until chosen, and a password holds for adding too.
   and the content to it with a key made for that one file. So neither a box nor
   another visitor can read what was added, and the page says that only whoever
   made the link sees it.
+- The public half goes out only when the private one is on the boxes and the
+  account's other devices are told of it. Until then the link is said to be
+  changing, and opens as it did. So a device that is lost takes no key with it
+  that something was sealed to.
 - **What is added is not shown through the link.** The owner puts it in the
   shared folder if others should see it. Otherwise a link would be a place for
   anyone to hand anything to anyone.
 - It waits at the door, whole files only, apart from everything else the door
   has. The next device of the member's that is awake fetches it, stores it as a
-  new file under `Added by link/<the link's name>/`, and only then tells the
-  door to drop it. A name that is taken gets a number.
+  new file under `Added by link/<the link's name>/`. A name that is taken gets
+  a number.
+- The door is told to drop it only when the file is on the boxes and the other
+  devices are told of it. A device that is lost before that loses nothing: the
+  next one takes the file from the door, after a day if the lost one had
+  already told of it.
 - Of the name only the last part is used, made safe. Nothing else a stranger
   sends decides where a file goes.
-- What opens with no key is dropped, but only when the device knows what the
+- A file that did not come whole, or opens with no key, is not stored. The link
+  and its options say how many there were, on every device, and the door drops
+  them once that is kept.
+- What opens with no key is let go of only when the device knows what the
   index in force knows: the key may be another device's and still on its
   way. Until then this device leaves the file to the others.
 - Whoever is refused hears why: the box lets what they still send run out, kept
@@ -339,6 +350,8 @@ Tests are in `core/links/tests` (`door.rs`, `seal.rs`),
 | The page sends the key or a name | it asks only for its own files and for sealed parts by the id | `tests/links/page.mjs`, all along |
 | Readers who are slow on purpose | what a stranger holds open is counted; a device's part of the door is its own | `strangers_who_send_slowly_keep_no_device_out` |
 | What is added overwrites something, climbs out of its folder, or is seen by another visitor | a new file, the last part of a name made safe, and never in the link's list | `what_others_add_through_a_link_comes_to_a_folder_of_its_own`, `a_strangers_name_for_a_file_is_only_ever_a_name` |
+| A device is lost with the only copy of what was added, or of the key to it | the door drops a file, and a link gives out a key, only once the boxes have it | `the_box_keeps_what_was_added_until_it_would_outlive_this_device`, `what_a_lost_device_had_fetched_comes_to_another`, `a_link_takes_files_only_once_its_key_would_outlive_this_device` |
+| A file that was added is altered or cut, and nobody hears of it | the link's options say how many did not arrive whole | `a_file_that_did_not_come_whole_is_told_of` |
 | Another visitor or a box reads or alters what is added | sealed to the owner, each piece at its place | `what_is_added_opens_for_the_owner_of_that_link_and_nobody_else`, `what_was_added_and_altered_moved_or_cut_does_not_open` |
 | A file is lost as another device's key is not here yet | it waits | `a_file_sealed_to_a_key_that_is_not_here_yet_waits_for_it` |
 | Adding fills the box or the owner's storage | the limits above | `nobody_fills_a_boxs_disk_through_a_link`, `only_a_link_that_says_so_takes_files_and_only_while_it_holds`, and that it stops when full in `what_others_add_through_a_link_comes_to_a_folder_of_its_own` |

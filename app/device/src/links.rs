@@ -264,6 +264,9 @@ struct Looking {
     answers: Option<(Instant, bool)>,
     /// Why what was added through a link is not here yet.
     stuck: BTreeMap<String, String>,
+    /// What was written and must be sent before something else is done: the
+    /// storage's count of writes as it was first asked for, and when that was.
+    written: BTreeMap<String, (u64, Instant)>,
     /// What was added and opened with none of so many keys, and when.
     closed: BTreeMap<String, (usize, Instant)>,
 }
@@ -789,7 +792,7 @@ impl Device {
         let names: BTreeSet<&str> = wants.iter().map(|w| w.name.as_str()).collect();
         let left: Vec<One> = shown.items.iter().filter(|i| !asked.contains_key(i.version.as_str()) && !names.contains(i.name.as_str())).cloned().collect();
         let renamed = shown.items.iter().any(|i| asked.get(i.version.as_str()).is_some_and(|w| w.name != i.name));
-        let adds = self.link_adds(seen, id, r)?;
+        let adds = self.link_adds_now(s, seen, id, r, shown.adds.as_ref())?;
         let chosen = shown.password == r.password && shown.adds == adds && shown.ordered.as_ref().is_some_and(|e| e.until == r.until);
         let same = missing.is_empty() && left.is_empty() && !renamed && shown.coming == 0 && shown.title == title && !wants.is_empty();
         let ordered = shown.parts.as_ref().zip(shown.ordered.as_ref()).is_some_and(|(p, e)| hex::encode(digest(&p.bytes())) == e.parts);
@@ -871,7 +874,7 @@ impl Device {
             let group: Vec<&Want> = missing.drain(..most).collect();
             // what the person changes meanwhile does not wait for the rest
             let mut meanwhile = |r: &Record, shown: &mut Shown| match &shown.ordered {
-                Some(_) if shown.password != r.password || shown.adds != self.link_adds(&self.links_seen()?, id, r)? => show(shown, &new),
+                Some(_) if shown.password != r.password || shown.adds != self.link_adds_now(s, &self.links_seen()?, id, r, shown.adds.as_ref())? => show(shown, &new),
                 Some(e) if e.until != r.until => self.link_ordered(s, id, r, shown),
                 _ => Ok(()),
             };
@@ -1064,7 +1067,7 @@ impl Device {
         }
         let Some((_, keys)) = &*keys else { return Err("no keys".into()) };
         (shown.password, shown.lock) = (r.password.clone(), keys.lock().map(hex::encode));
-        shown.adds = self.link_adds(&self.links_seen()?, job.id, r)?;
+        shown.adds = self.link_adds_now(job.s, &self.links_seen()?, job.id, r, shown.adds.as_ref())?;
         let item = |o: &One| Item {
             name: o.name.clone(),
             parts: o.more.iter().map(|(k, s)| (k.clone(), s.clone())).chain([(WHOLE.to_string(), o.sealed.clone())]).collect(),
