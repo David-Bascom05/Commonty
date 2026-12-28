@@ -58,8 +58,9 @@ Walls hit so far:
 ## Runs on the box
 
 Decided by David in conversation, 2026-12-26: a run has no link to the app. Once
-it is started it runs on the box, and the app is just how you see it. Not
-built. Where another section says that a device
+it is started it runs on the box, and the app is just how you see it. Built so
+far: the warrant and its rules (`core/ci/core/src/warrant.rs`,
+`core/ci/workflow/src/warrant.rs`), which nothing uses yet. Where another section says that a device
 sends the next job, collects a result or runs a schedule, this one replaces it
 once it is built.
 
@@ -172,20 +173,23 @@ Nothing here delays a push or asks anyone to try again.
 
 ### Proofs and tests
 
-To prove in Lean, on the code that decides (`commonty_ci_core`): what the box
-starts is within the warrant; a record counts only within its warrant; private
-code starts only on an own box; an older pack, order or attempt never replaces
-a newer one; an ended or removed signer's warrant starts nothing. The graph
+Proved in Lean, on the code that decides (`commonty_ci_core::warrant`): what
+the box starts is within the warrant (`start_within_warrant`); a record counts
+only within its warrant (`record_within_warrant`); private code starts only on
+an own box (`private_starts_at_home`); an older pack or order never replaces a
+newer one (`only_newer_replaces`); an ended or removed signer's warrant starts
+nothing (`start_within_warrant`, `removed_signer_starts_nothing`). The graph
 itself (`graph.rs`) moves from the device to the box unchanged and stays
 tested, not proved.
 
-| Threat | Test (to be written with each part) |
+| Threat | Test (each written with its part) |
 | --- | --- |
+| A box changes its warrant, or has one of no shape | `a_changed_warrant_starts_nothing`, `a_warrant_of_no_shape_starts_nothing` (there now) |
 | The app is needed after all | `a_run_ends_with_every_device_off` (VM: jobs in order, a matrix, artifacts, a retry) |
-| A pack or order from a removed device, or another account | `only_the_owners_devices_are_heard` |
+| A pack or order from a removed device, or another account | `only_the_owners_devices_are_heard` (the warrant: there now) |
 | An old pack, or an order sent twice | `an_older_pack_or_order_is_refused` |
 | A job's output changes the next job's rights | `an_output_never_widens_a_warrant` |
-| A box writes more than it may | `a_record_past_its_warrant_counts_for_nobody` |
+| A box writes more than it may | `a_record_past_its_warrant_counts_for_nobody` (there now) |
 | Another's box makes a release | `anothers_box_writes_results_only` |
 | Private code leaves the owner's boxes | `kept_home` (Lean, there now); `a_private_pack_is_sealed_to_own_boxes` |
 | Power cut at any moment | `a_run_goes_on_after_a_cut`, at every write of the run's state |
