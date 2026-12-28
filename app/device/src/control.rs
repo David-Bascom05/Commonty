@@ -634,7 +634,8 @@ impl Device {
         let secret = self.admin_secret(false)?;
         let mine = secret.as_ref().map(|s| hex::encode(s.public_key().as_bytes()));
         let v = self.admin_order("boxes", vec![], BTreeMap::new())?;
-        let count = self.users()?.count();
+        let users = self.users()?;
+        let mut judge = ownership::Judge::new(&users, &st, &fleet);
         let admins: Vec<String> = serde_json::from_value(v["admins"].clone()).unwrap_or_default();
         let published: Vec<ownership::AdminKey> = serde_json::from_value(v["admin_keys"].clone()).unwrap_or_default();
         // sealed only to keys the names log backs, and only when the
@@ -649,7 +650,9 @@ impl Device {
                 .and_then(|s| ownership::open(&sealed, s))
                 .and_then(|r| {
                     let box_key = commonty_accounts::users::hex32(&key)?;
-                    r.check_current(&st, count, &fleet, &box_key).map(|account| (r, account))
+                    // where the controller took it, not where the log is today
+                    let at = b["names_count"].as_u64().ok_or("the control service does not say when the box was added")?;
+                    judge.owner(&r, &box_key, at).map(|account| (r, account))
                 });
             let (owner, problem) = match &opened {
                 Ok((_, account)) => (name_of(&st, account), None),
