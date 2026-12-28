@@ -1735,6 +1735,10 @@ job-report    box key      payload: JobReport -> kept for the owner (a
   job sent to its own box. The box signs a check only when the assignment
   names what it ran: the signed Input's commit, workflow, job and event,
   and the repository it bundled.
+- While a job runs, the box's agent asks its own executor every 3 seconds
+  whether it has ended (`v2runtime::wait`), so its results go up then and not
+  with the agent's next report, up to two minutes later. That costs the
+  controller at most one round of the agent's a job.
 - A pull request from someone without Write, or from a fork, is dispatched
   with `runs: wait` and no secrets, and is submitted only once someone with
   Write approved that revision (Who may trigger). The owner's app folds the
