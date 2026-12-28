@@ -122,7 +122,8 @@ Three of these are changes, not what the code did already:
   still asks those two things by its own. So a node carries both keys
   (`rules::Node`): `carrier`, for packets, and `device`, for everything else.
   A box that holds nothing of the member lets the device key dial by the
-  second, and refuses its packets.
+  second, and refuses its packets
+  (`after_the_change_over_packets_count_from_the_network_key_alone`).
 - The records come over the feed, which refuses a network key. They get a
   protocol of their own, `commonty/net-records/1`: the box sends the owner's
   account chain and the records of the networks that key is on, then each
