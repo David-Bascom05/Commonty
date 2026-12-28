@@ -1,6 +1,6 @@
 //! How quickly and how well a box's or a device's model answers as Monty on this computer,
 //! asked as the app asks a box, with the places, tours and actions the app has:
-//!   cargo run --release -p commonty-decision-bench --example on_a_box -- <file.gguf> [every nth case of tests/monty/eval] [from which] [device | provider]
+//!   cargo run --release -p commonty-decision-bench --example on_a_box -- <file.gguf> [every nth case of tests/monty/eval] [from which] [device | provider | doing]
 use commonty_ai_device::models;
 use commonty_ai_engine::Ggml;
 use commonty_ai_runtime::backend::{Backend, Event, Flow, LoadSpec};
@@ -108,6 +108,30 @@ const HOW: &[&str] = &[
     "how do I turn on two-factor sign-in?", "how do I print an email?", "comment changer mon mot de passe ?", "how do I cast a film to my TV?",
 ];
 
+/// What he is asked to do, and what is on the card then (none: nothing is to be done)
+const DOING: &[(&str, &[&str])] = &[
+    ("make a page with a cleaning plan for the flat", &["pages.new", "title"]),
+    ("Leg eine Seite mit den Zutaten für Lasagne an", &["pages.new", "Lasagne"]),
+    ("write me a new page about how to look after a cactus", &["pages.new", "text"]),
+    ("crée une page avec le programme du week-end à Lyon", &["pages.new", "Lyon"]),
+    ("open an issue: the login button does nothing on Firefox", &["git.new-issue", "Firefox"]),
+    ("file a bug in the garden repo that the pump runs all night", &["git.new-issue", "garden", "pump"]),
+    ("Mach ein Issue auf, dass die Suche keine Umlaute findet", &["git.new-issue", "Umlaute"]),
+    ("put lunch with Sam in my calendar tomorrow at noon", &["pages.new-event", "tomorrow", "12:00", "Sam"]),
+    ("Elternabend am Dienstag um 19 Uhr eintragen", &["pages.new-event", "tuesday", "19:00", "Elternabend"]),
+    ("remind me of mum's birthday on 3 May, add it to the calendar", &["pages.new-event", "05-03"]),
+    ("add a meeting in three days at half past nine: budget", &["pages.new-event", "+3", "09:30"]),
+    ("search my files for the rental contract", &["search", "files", "rental"]),
+    ("find the mail from the tax office", &["search", "mail", "tax"]),
+    ("such in meinen Mails nach der Rechnung vom Klempner", &["search", "mail", "Klempner"]),
+    ("how do I make a page?", &[]),
+    ("where are my issues?", &[]),
+    ("what is an issue in software?", &[]),
+    ("delete all my photos", &[]),
+    ("write a short poem about rain", &[]),
+    ("open my calendar", &[]),
+];
+
 struct Box_ {
     engine: Ggml,
     first: Cell<Duration>,
@@ -189,12 +213,16 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let every: usize = args.get(2).map_or(20, |n| n.parse().expect("a number"));
     let from: usize = args.get(3).map_or(0, |n| n.parse().expect("a number"));
+    let doing = args.get(4).is_some_and(|f| f == "doing");
     let live = commonty_monty_all::live().expect("the registry");
     let mut reg: Registry = commonty_monty::adapt::registry(&live.available(&commonty_monty_all::space()));
     // what the panel can do now
     reg.places.retain(|p| live.manifests().iter().flat_map(|m| &m.places).any(|q| q.id == p.id && q.params.is_empty()) && !["passwords.trash", "passwords.generator"].contains(&p.id.as_str()));
     reg.routines.clear();
     reg.actions.clear();
+    if doing {
+        reg.actions = commonty_monty::does::offered(&["search", "pages.new", "git.new-issue", "pages.new-event"].map(String::from));
+    }
     let mut b = Box_ { engine: Ggml::new(), first: Cell::default(), read: Cell::default() };
     let began = Instant::now();
     let spec = LoadSpec { sha256: String::new(), context: 16_384, slots: 1, gpu_layers: Some(0), cpu_moe: 0, threads: models::cores() };
@@ -202,7 +230,7 @@ fn main() {
     println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
     // asked as a device's small model is, or as a provider's
     let (route, settings, guides) = match args.get(4).map(String::as_str) {
-        Some("provider") => (Route::Provider, Settings::at_a_provider(), guides()),
+        Some("provider" | "doing") => (Route::Provider, Settings::at_a_provider(), guides()),
         Some("device") => (Route::OwnBox, Settings::on_a_device(), vec![]),
         _ => (Route::OwnBox, Settings::on_a_box(), vec![]),
     };
@@ -242,6 +270,18 @@ fn main() {
             words.push(first);
         }
         println!("{} {name} questions: {wrong} without the right answer (above)", all.len());
+    }
+    if doing {
+        let mut wrong = 0;
+        for (m, card) in DOING {
+            let said = what(&ask(&b, m).0);
+            let does = said.contains("pages.new") || said.contains("git.new-issue") || said.starts_with("search");
+            if does == card.is_empty() || !card.iter().all(|c| said.contains(c)) {
+                wrong += 1;
+                println!("    {m}: {said:.300}");
+            }
+        }
+        println!("{} questions: {wrong} without the right card (above)", DOING.len());
     }
     for m in HOW {
         println!("    how: {m}: {:.200}", what(&ask(&b, m).0));

@@ -596,6 +596,32 @@ followed then.
   was open. No provider's own model has been measured: that waits for a
   member's own key.
 
+### He does things
+
+A provider's or ChatGPT's model may offer to do one of a short list
+(`core/monty/src/does.rs`): a search in Files, Mail, Pages or Git, a new page,
+a new issue, a new event. It writes one line, `DO {...}`, since ChatGPT's way
+takes no tools; the code checks every name, field and length, and anything
+else in it makes the line nothing. The window tells which of them it can do
+now: the app is on, no organisation space for a page or an event, no phone
+that only reads for an issue.
+
+- **Shown first.** A card says all of it: the title, the whole text, the day
+  as a date. The repository of an issue and the calendar of an event are
+  picked on the card, on this device, and no name of either goes to the
+  company. Nothing is done before the press on the card; typed words never
+  are one.
+- **Done by the window** (`app/web/monty/does.js`), with what the card said,
+  through the calls the apps' own pages use. Then one line says what was made,
+  with Open. There is no Undo yet: the page, row or issue is deleted where it
+  is.
+- **An event** is a row of a Pages database with a date in it, and in none
+  yet, of a new one called Calendar. A date there has no hour, so the time
+  stands before the name. The model is not told today's date, so it says "friday"
+  or "+3" and the window works out the day.
+- What is asked for goes to the company as any message does. What is found,
+  and whether it was done, does not, except that the member said yes or no.
+
 ### The guides in the panel
 
 A question ("how do I share an album?") gets the guides that answer it as
