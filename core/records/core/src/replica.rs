@@ -359,6 +359,20 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
     }
 
+    /// Whether this log's batch `n` from a box can be one written after those
+    /// here: it names the one before it. True where that one is not here, or
+    /// where it cannot be read
+    pub fn goes_on(&self, n: u64, sealed: &[u8]) -> bool {
+        let Some(before) = n.checked_sub(1) else { return true };
+        let Some(batch) = self.seal.open(&self.log, n, sealed).as_deref().and_then(Batch::decode) else { return true };
+        let settled = self.base.checkpoint.frontier.get(&self.log).filter(|h| h.count == n);
+        match (self.held.get(&(self.log, before)), settled) {
+            (Some(held), _) => held.iter().any(|h| h.hash == batch.prev),
+            (None, Some(h)) => h.last == batch.prev,
+            (None, None) => true,
+        }
+    }
+
     /// What this log had added to a counter before its batch `before`
     fn own_total(&self, op: &Op, before: u64) -> u64 {
         let same = |o: &&Op| o.kind == Kind::Counter && o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member;
@@ -1512,10 +1526,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         // self's. That one went on from the copy this folder was put back from:
         // by the device's clock, what was counted here until then is in it, and
         // what was counted since is not
-        let gone = !folded && count(&now.base.checkpoint.frontier, &self.log) > first;
+        // By what is there: joined into fewer, it has other numbers than here
+        let gone = !folded && count(&now.base.checkpoint.frontier, &self.log) > from;
         let until = |key: &Key| {
             let cells = now.cells();
-            let shown = cells.get(key).filter(|_| gone)?.last().filter(|v| v.at.log == self.log && v.at.n >= first)?.time;
+            let shown = cells.get(key).filter(|_| gone)?.last().filter(|v| v.at.log == self.log && (v.at.n, v.at.index) >= along.to)?.time;
             Some((shown, self.held.range((self.log, first)..=(self.log, u64::MAX)).rev().find_map(|((_, n), v)| {
                 let h = v.iter().find(|h| h.own)?;
                 let ops = self.ops(&self.log, *n, h);

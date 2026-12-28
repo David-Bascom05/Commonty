@@ -155,7 +155,7 @@ counts are under a checkpoint, takes what it counted until the last of those as 
 them. Had its clock been set back meanwhile, such a count is lost.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
 `own_total`, `along`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
-**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81, 87, 88, 92 (twice), 22, 41 (another's overwritten).
+**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81, 87, 88, 92, 94, 95, 99 (twice), 22, 41 (another's overwritten).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
@@ -248,7 +248,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`, `shut_since`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98. **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does. And where a checkpoint
 settles without a device that joined just then, and that device leaves the account before
@@ -384,7 +384,7 @@ and fails only for its own disk, a change too large, a missing key or a table a 
 app has taken over.
 Rests on *Members*. Code: `syncing.rs`, `next`, `keep_writing`. Today: tested
 (`nowait.rs`, `one_fault.rs`: each call to a box goes wrong in turn; `between.rs`:
-others act at any call). **Was false**: 3, 5, 21, 26, 32, 71, 75, 79, 82, 84, 85, 86, 91.
+others act at any call). **Was false**: 3, 5, 21, 26, 32, 71, 75, 79, 82, 84, 85, 86, 91, 97.
 
 **H2. Every sync ends, and enough syncs bring everything over.**
 Exactly: with boxes that answer or fail, `sync` ends after a number of calls bounded by
@@ -406,7 +406,7 @@ would.**
 Exactly: after `edit`, `refresh` or opening, every read through `Db` equals the same read
 made over the store's cells.
 Rests on *Disk*, *Crypto*. Code: `view.rs`, `app.rs` `follow`, `copy`; `changed_since`.
-Today: tested (`view.rs` against the obvious way). **Was false**: 10, 43, 76, 90. Where a page of the copy
+Today: tested (`view.rs` against the obvious way). **Was false**: 10, 43, 76, 90, 96. Where a page of the copy
 turns out bad, what is read comes from the store. **Was false**: 30.
 
 **I2. A read copy that does not belong to the journal beside it is never shown.**
@@ -543,6 +543,12 @@ Each was red before its mend.
 | 91 | H1 | The same, where the checkpoint over what they stand on was under keys it had not been given yet: it refused every write |
 | 92 | C3 | A play before a copy was made and one after went up joined into one, and a checkpoint settled over them. The folder put back, its play from before the copy was counted twice |
 | 93 | E1 | A device's earlier log was closed and all of it counted. Then a checkpoint settled among devices that had not heard of that log, for want of the new keys: a page in it was gone for everyone, and nobody was asked |
+| 94 | C3 | The mend of 92 looked for the play under the number it has in the folder; joined into one, it has another there. It was counted twice still |
+| 95 | C3 | A folder put back synced where the first box was away: what it held was joined before it could be sent, and was then no longer told from what its later self had sent. A play was counted twice |
+| 96 | I1 | A checkpoint under keys a folder put back had not been given yet counted other batches of its own than those here. It took those that follow for its own next ones, and its own notes were not shown until it had the keys |
+| 97 | H1 | The same, where something was written before the first sync: every later write was refused |
+| 98 | E1 | The last links of the list were by a device since removed. A folder put back moved to a new log without them, so it took no checkpoint settled under them, and wrote its older note over the newer one |
+| 99 | C3 | A box held a batch of a folder's later self past a gap: that the play held here had been sent with it was not seen, and it was counted twice |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
