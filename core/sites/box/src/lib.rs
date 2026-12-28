@@ -4,6 +4,8 @@
 //! and tells the front door which boxes hold which site.
 
 pub mod awake;
+#[cfg(target_os = "linux")]
+pub mod channel;
 pub mod checks;
 pub mod forward;
 pub mod given;

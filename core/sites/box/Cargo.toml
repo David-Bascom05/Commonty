@@ -27,6 +27,10 @@ serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# O_PATH, to hold a VM's socket while it is looked at (channel.rs)
+libc = "0.2"
+
 [dev-dependencies]
 commonty-accounts-worker = { path = "../../accounts/worker", features = ["library"] }
 commonty-transport = { path = "../../transport" }

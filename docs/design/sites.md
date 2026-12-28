@@ -131,9 +131,16 @@ say so. The others need nothing.
   started again for 10 seconds. A deployment that is shown no more has a minute
   to finish its answers.
 
-**Open, for David:** how the box reaches a server in its VM. Cloud Hypervisor
-has no virtio-serial, and vsock as the VM's own Unix socket changes "a VM has no
-vsock device" (compute.md, VM engines). Nothing here depends on which.
+- **Reached** (`core/sites/box/src/channel.rs`; the box's program does not use it
+  yet) over the VM's own vsock, whose host side is a Unix socket (decided by
+  David 2026-12-28): the box opens no port. Each deployment's VM has a folder of
+  its own for it. The VM's user makes the socket there, the sites program's
+  group may connect, and nobody else can look inside. The box only ever
+  connects: the hypervisor hands a guest that connects outwards to a file beside
+  the socket, none is ever made, and the sites program could not make one. What
+  is in the folder is taken for a stranger's, so a link there is not followed. A
+  VM has 5 seconds to accept a connection; one lasts 15 minutes at most, and
+  carries 100 MB in and 1 GB out.
 
 Tried on small apps of all five kinds: the workflow's own steps, the archive
 unpacked elsewhere, the server started from it alone. First answers came within

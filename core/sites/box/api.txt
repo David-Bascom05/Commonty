@@ -1,4 +1,5 @@
 # commonty-sites-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "linux")] pub mod channel
 crate: pub fn service(label: &str) -> [u8; 32]
 crate: pub mod awake
 crate: pub mod checks
@@ -26,6 +27,23 @@ crate::awake: pub trait Machine: Send + Sync + 'static :: fn connect(&self, depl
 crate::awake: pub trait Machine: Send + Sync + 'static :: fn start(&self, deployment: &str) -> Doing<io::Result<()>>
 crate::awake: pub trait Machine: Send + Sync + 'static :: fn stop(&self, deployment: &str) -> Doing<()>
 crate::awake: pub type Doing<T> = Pin<Box<dyn Future<Output = T> + Send>>
+crate::channel: #[derive(Clone, Copy, Debug)] pub struct Limits
+crate::channel: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub accepts: Duration
+crate::channel: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub lasts: Duration
+crate::channel: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub sent: u64
+crate::channel: #[derive(Clone, Copy, Debug)] pub struct Limits :: pub taken: u64
+crate::channel: #[derive(Clone, Debug)] pub struct Channels
+crate::channel: impl AsyncRead for Held
+crate::channel: impl AsyncWrite for Held
+crate::channel: impl Channels
+crate::channel: impl Channels :: pub async fn connect(&self, deployment: &str) -> io::Result<Box<dyn Stream>>
+crate::channel: impl Channels :: pub fn folder(&self, deployment: &str) -> io::Result<PathBuf>
+crate::channel: impl Channels :: pub fn make(&self, deployment: &str, user: u32, group: u32) -> io::Result<PathBuf>
+crate::channel: impl Channels :: pub fn new(within: PathBuf, limits: Limits) -> Channels
+crate::channel: impl Default for Limits
+crate::channel: impl Held
+crate::channel: pub const PORT: u32
+crate::channel: pub const SOCKET: &str
 crate::checks: pub fn keep(all: &mut Vec<Seen>, new: Seen)
 crate::checks: pub fn look(shown: &Shown, label: &str, pick: u64, fetch: &dyn Fn(&str) -> Option<Got>, wait: &dyn Fn()) -> Option<String>
 crate::checks: pub fn run(shown: &Shown, domain: &str, doors: &Path)
