@@ -42,6 +42,7 @@ function systemRow(s, done, title = "Join through the system") {
     return row;
   }
   if (s.system) {
+    if (s.systemAnothers) row.update({ meta: "Another person on this computer uses this. Your networks are in the app" });
     row.update({ action: "Turn off" });
     row.onaction = async () => { try { await ask({ do: "system", on: false }); done(); } catch (e) { fail(e); } };
     return row;

@@ -514,7 +514,11 @@ impl Privnet {
                 json!({ "name": f.name, "port": f.port, "local": f.local, "state": state((f.local, Proto::Tcp)), "udp": state((f.local, Proto::Udp)) })
             })
             .collect();
-        json!({ "networks": nets, "forwards": forwards, "system": s.system, "systemOffered": system_offered() })
+        #[cfg(windows)]
+        let anothers = system::anothers();
+        #[cfg(not(windows))]
+        let anothers = false;
+        json!({ "networks": nets, "forwards": forwards, "system": s.system, "systemOffered": system_offered(), "systemAnothers": anothers })
     }
 }
 
@@ -767,9 +771,16 @@ mod system {
     // an administrator was asked for and did not say yes: asked again only
     // when the switch is turned on again
     static REFUSED: AtomicBool = AtomicBool::new(false);
+    static ANOTHERS: AtomicBool = AtomicBool::new(false);
+
+    /// Another person of this computer has the networks for every program
+    pub fn anothers() -> bool {
+        ANOTHERS.load(Ordering::SeqCst)
+    }
 
     pub fn ask_again() {
         REFUSED.store(false, Ordering::SeqCst);
+        ANOTHERS.store(false, Ordering::SeqCst);
     }
 
     pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)> {
@@ -783,6 +794,7 @@ mod system {
             match tokio::task::spawn_blocking(ask::set_up).await {
                 Ok(Ok(())) => r = ask::join(&plan).await,
                 e => {
+                    ANOTHERS.store(matches!(e, Ok(Err(ask::Not::Anothers))), Ordering::SeqCst);
                     REFUSED.store(true, Ordering::SeqCst);
                     eprintln!("network: not for every program: {e:?}");
                 }

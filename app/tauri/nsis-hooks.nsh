@@ -9,6 +9,6 @@
 ; with no adapter and not running
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
-    ExecWait '"$INSTDIR\commonty-network-adapter.exe" ask-remove'
+    ExecWait '"$INSTDIR\commonty-network-setup.exe" ask-remove'
   ${EndIf}
 !macroend

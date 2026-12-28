@@ -5798,6 +5798,11 @@ rec {
             path = "src/main.rs";
             requiredFeatures = [ ];
           }
+          {
+            name = "commonty-network-setup";
+            path = "src/setup/main.rs";
+            requiredFeatures = [ ];
+          }
         ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/network/adapter; };
         libName = "commonty_adapter";

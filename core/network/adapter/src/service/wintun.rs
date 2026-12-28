@@ -1,7 +1,8 @@
 //! WireGuard's Wintun, by the functions of its `wintun.h` and nothing else:
 //! an adapter whose packets this program takes and gives
-use super::{ip, setup};
+use super::ip;
 use commonty_adapter::pipe::wide;
+use commonty_adapter::place::{folder, is_the_driver, DLL};
 use commonty_adapter::{Plan, MTU};
 use sha2::{Digest, Sha256};
 use std::ffi::c_void;
@@ -14,10 +15,6 @@ use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
 
-/// wintun.dll of 0.14.1 for x86_64, as it lies in the zip that
-/// `core/network/adapter/wintun.sh` fetches
-pub const DLL_SHA256: &str = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce";
-pub const DLL: &str = "wintun.dll";
 const RING: u32 = 8 << 20;
 
 type Handle = *mut c_void;
@@ -50,18 +47,14 @@ struct Dll {
     send: SendPacket,
 }
 
-pub fn is_the_one(b: &[u8]) -> bool {
-    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>() == DLL_SHA256
-}
-
 fn dll() -> Result<&'static Dll, String> {
     static D: OnceLock<Result<Dll, String>> = OnceLock::new();
     D.get_or_init(load).as_ref().map_err(Clone::clone)
 }
 
 fn load() -> Result<Dll, String> {
-    let at = setup::folder()?.join(DLL);
-    if !std::fs::read(&at).is_ok_and(|b| is_the_one(&b)) {
+    let at = folder()?.join(DLL);
+    if !is_the_driver(&std::fs::read(&at).map_err(|e| format!("{DLL}: {e}"))?) {
         return Err("wintun.dll is not the one it should be".into());
     }
     let n = wide(&at);

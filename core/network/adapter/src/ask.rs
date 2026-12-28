@@ -1,6 +1,7 @@
 //! The app's side: a network's packets by the service, set up once with an
 //! administrator's word, which Windows asks for
 use crate::pipe::{self, connect, os, wide};
+use crate::place::{anothers, SERVICE};
 use crate::{Plan, OTHER_VERSION, READY};
 use std::io;
 use std::path::PathBuf;
@@ -16,8 +17,8 @@ use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject,
 use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-pub const SERVICE: &str = "CommontyNetwork";
-pub const PROGRAM: &str = "commonty-network-adapter.exe";
+/// What Windows asks an administrator about, beside the app
+pub const SETUP: &str = "commonty-network-setup.exe";
 
 #[derive(Debug)]
 pub enum Why {
@@ -97,10 +98,23 @@ async fn ask(plan: &Plan) -> io::Result<(NamedPipeClient, u8)> {
     Ok((s, said))
 }
 
-/// Sets the service up for this person: Windows asks for an administrator.
-/// Err when they said no
-pub fn set_up() -> Result<(), String> {
-    elevated(&format!("install {}", pipe::me().map_err(|e| e.to_string())?))
+/// Why it was not set up
+#[derive(Debug, PartialEq, Eq)]
+pub enum Not {
+    /// it is another person's of this computer; no administrator was asked
+    Anothers,
+    /// the administrator said no, or it failed
+    Done(String),
+}
+
+/// Sets the service up for this person: Windows asks for an administrator
+pub fn set_up() -> Result<(), Not> {
+    let who = pipe::me().map_err(|e| Not::Done(e.to_string()))?;
+    match anothers(&who) {
+        Ok(false) => elevated(&format!("install {who}")).map_err(Not::Done),
+        Ok(true) => Err(Not::Anothers),
+        Err(e) => Err(Not::Done(e.to_string())),
+    }
 }
 
 /// Takes it away again, if it is there
@@ -113,7 +127,7 @@ pub fn remove() -> Result<(), String> {
 
 // the program that lies beside this one
 fn program() -> io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name(PROGRAM))
+    Ok(std::env::current_exe()?.with_file_name(SETUP))
 }
 
 fn elevated(args: &str) -> Result<(), String> {
@@ -133,6 +147,6 @@ fn elevated(args: &str) -> Result<(), String> {
         let mut code = 1;
         let ended = WaitForSingleObject(i.hProcess, INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(i.hProcess, &mut code).is_ok();
         let _ = CloseHandle(i.hProcess);
-        if ended && code == 0 { Ok(()) } else { Err("the network service was not set up".into()) }
+        if ended && code == 0 { Ok(()) } else { Err("an administrator did not allow it, or it failed".into()) }
     }
 }

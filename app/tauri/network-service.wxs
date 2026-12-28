@@ -4,7 +4,7 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
     <CustomAction Id="RemoveNetworkService" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="ignore"
-      ExeCommand="&quot;[INSTALLDIR]commonty-network-adapter.exe&quot; remove-all" />
+      ExeCommand="&quot;[INSTALLDIR]commonty-network-setup.exe&quot; remove-all" />
     <InstallExecuteSequence>
       <Custom Action="RemoveNetworkService" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>

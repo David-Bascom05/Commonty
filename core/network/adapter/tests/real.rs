@@ -15,7 +15,7 @@ const ME4: Ipv4Addr = Ipv4Addr::new(100, 99, 1, 2);
 const PEER4: Ipv4Addr = Ipv4Addr::new(100, 99, 7, 7);
 
 fn program(args: &[&str]) {
-    assert!(Command::new(env!("CARGO_BIN_EXE_commonty-network-adapter")).args(args).status().unwrap().success(), "{args:?}");
+    assert!(Command::new(env!("CARGO_BIN_EXE_commonty-network-setup")).args(args).status().unwrap().success(), "{args:?}");
 }
 
 fn shell(what: &str) -> String {

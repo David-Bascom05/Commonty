@@ -34,3 +34,8 @@ windows = { version = "0.62", features = [
 [[bin]]
 name = "commonty-network-adapter"
 path = "src/main.rs"
+
+# what Windows asks an administrator about: it carries the other within itself
+[[bin]]
+name = "commonty-network-setup"
+path = "src/setup/main.rs"

@@ -45,10 +45,18 @@ adapter; the rule for names stays until its next start, and until then
 
 ## Who may ask
 
-The Windows account of each person it was set up for, by the pipe's
+The Windows account of the one person it was set up for, by the pipe's
 permissions, which Windows enforces: no other account on the computer, no
-other computer, no program Windows runs in a sandbox. Only accounts of people
-are taken at the set-up, never a group.
+other computer, no program Windows runs in a sandbox. Only the
+account of a person is taken at the set-up, never a group.
+
+**One person of a computer.** The adapters and the rule for names are the whole
+computer's. A second person who could ask as well could take the first one's
+range, or answer their `.internal` names. So the service is one person's: the
+first who sets it up. For anybody else the app says so, without asking for an
+administrator, and their networks stay in the app; the set-up itself refuses
+too. It is free again when that person removes the app, or their account is taken
+off the computer.
 
 The app checks the other end too: the pipe must belong to Windows' own system
 account. A program that took the name first gets nothing, and nobody who may
@@ -62,12 +70,16 @@ is to take the range or the `.internal` names of a network from this computer.
 
 ## The set-up
 
-`commonty-network-adapter.exe install <account>`, run by the app with
-Windows' own question. It copies itself and `wintun.dll` to
+`commonty-network-setup.exe install <account>`, run by the app with Windows'
+own question. It puts `commonty-network-adapter.exe` and `wintun.dll` in
 `C:\Program Files\Commonty Network`, which only administrators change, and
-registers the service, which the named accounts may start and nothing more.
-The driver is checked against its pinned fingerprint before it is copied and
-again before each use.
+registers the service, which the named account may start and nothing more.
+
+**Nothing is taken from the person's folder on trust after the yes.** The
+service and the licence are inside the set-up program (`build.rs`), so they
+are what was said yes to, whatever lies in the folder by then. The driver is
+not packed into ours; it is read once, checked against its pinned fingerprint,
+and what was checked is what is written. It is checked again before each use.
 
 The app itself lies in the person's own folder. So a program that already runs
 as them can put another file in place of ours **before** the question, and
@@ -110,10 +122,11 @@ the network works there by address, not by name.
 | another range, a default route or another DNS server is asked for | `only_a_nodes_own_addresses_can_be_asked_for`; `tests/real.rs` reads Windows' own routes |
 | a hello of another version, or a malformed one | `a_hello_says_the_plan_and_any_other_is_refused` |
 | packets put in as from the internet or this computer, or taken for elsewhere | `packets_are_between_this_computer_and_its_network_alone`; `tests/real.rs` |
+| a second person of the computer takes the first one's range or names | `it_is_set_up_for_one_person_and_taken_away_whole`; the pipe's permissions below |
+| other files put in the place of ours after the administrator's yes; another driver file | `replaced_after_the_yes`, in the same test: the program stopped at its first step, its files swapped |
 | another account uses the pipe; a program poses as the service | `the_pipe_is_for_its_people_and_only_the_service_has_its_ends` |
 | a group, or a text that adds permissions, given as the account | `only_people_are_let_in_and_nothing_else_gets_into_the_rights` |
-| something stays when the app ends, or after removal | `every_program_reaches_the_network_and_nothing_stays_after`, `it_is_set_up_and_taken_away_whole` |
-| another driver file | the pin in `wintun.sh`, at the set-up and at each load; no test puts a wrong one there |
+| something stays when the app ends, or after removal | `every_program_reaches_the_network_and_nothing_stays_after`, `it_is_set_up_for_one_person_and_taken_away_whole` |
 
 Tried on Linux with Wine: the set-up, the service's start and stop, its
 removal, and packets both ways at once. Wine keeps no permissions of a pipe

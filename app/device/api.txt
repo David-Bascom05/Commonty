@@ -680,6 +680,7 @@ crate::privnet: pub fn signers(owner: Option<[u8; 32]>, admins: &[String], names
 crate::privnet: pub fn system_offered() -> bool
 crate::privnet::system: pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<(String, Held)>
 crate::privnet::system: pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)>
+crate::privnet::system: pub fn anothers() -> bool
 crate::privnet::system: pub fn ask_again()
 crate::privnet::system: pub fn helper(args: &[String]) -> Result<(), String>
 crate::privnet::system: pub fn iface(id: &NetId) -> String

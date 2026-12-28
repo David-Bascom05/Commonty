@@ -92,7 +92,7 @@ fn owner(h: HANDLE) -> io::Result<String> {
     }
 }
 
-/// The service's side: one end after another, for the people it was set up for
+/// The service's side: one end after another, for the person it was set up for
 pub struct Door {
     name: String,
     rights: Rights,
@@ -101,8 +101,8 @@ pub struct Door {
 
 impl Door {
     /// Fails when another program has the name already
-    pub fn open(name: &str, people: &[String]) -> io::Result<Door> {
-        let rights = Rights::of(&pipe_rights(people))?;
+    pub fn open(name: &str, who: &str) -> io::Result<Door> {
+        let rights = Rights::of(&pipe_rights(who))?;
         let next = end(name, &rights, true)?;
         Ok(Door { name: name.into(), rights, next })
     }

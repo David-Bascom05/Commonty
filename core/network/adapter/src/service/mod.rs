@@ -1,13 +1,12 @@
-//! What runs as the system: it waits at its pipe for the people it was set up
+//! What runs as the system: it waits at its pipe for the person it was set up
 //! for, and gives each connection one adapter. It reads no file but its
 //! driver, opens no connection, and ends when nobody has asked for a while.
 mod ip;
 mod names;
-pub mod setup;
 mod wintun;
 
-use commonty_adapter::ask::SERVICE;
 use commonty_adapter::pipe::{hear, wide, Door, NAME};
+use commonty_adapter::place::{folder, whose, SERVICE};
 use commonty_adapter::{carry, Plan, READY, REFUSED};
 use std::io::Write;
 use std::sync::{Arc, OnceLock};
@@ -20,7 +19,7 @@ use windows::core::PWSTR;
 use windows::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, NO_ERROR};
 use windows::Win32::System::Services::*;
 
-/// networks at once, over everybody on this computer
+/// networks at once
 const MOST: usize = 32;
 const IDLE: Duration = Duration::from_secs(60);
 
@@ -33,7 +32,7 @@ fn stop() -> Arc<Notify> {
 /// A line in the service's own log, begun anew at each start
 fn log(what: &str) {
     static LOG: OnceLock<Option<std::fs::File>> = OnceLock::new();
-    let f = LOG.get_or_init(|| std::fs::File::create(setup::folder().ok()?.join("log.txt")).ok());
+    let f = LOG.get_or_init(|| std::fs::File::create(folder().ok()?.join("log.txt")).ok());
     if let Some(mut f) = f.as_ref() {
         let _ = writeln!(f, "{what}");
     }
@@ -83,11 +82,20 @@ unsafe extern "system" fn main(_: u32, _: *mut PWSTR) {
     say(SERVICE_STOPPED, if done.is_ok() { 0 } else { 1 });
 }
 
+/// The rule for names and the driver taken away, with the service stopped
+pub fn clean() -> Result<(), String> {
+    names::set(&[]);
+    if folder()?.join(commonty_adapter::place::DLL).exists() {
+        wintun::delete_driver();
+    }
+    Ok(())
+}
+
 async fn serve() -> Result<(), String> {
     // left by one that was killed
     names::set(&[]);
-    let people = setup::people()?;
-    let mut door = Door::open(NAME, &people).map_err(|e| format!("the pipe: {e}"))?;
+    let who = whose().map_err(|e| e.to_string())?.ok_or("it is set up for nobody")?;
+    let mut door = Door::open(NAME, &who).map_err(|e| format!("the pipe: {e}"))?;
     let ends = stop();
     let (room, mut all) = (Arc::new(Semaphore::new(MOST)), JoinSet::new());
     loop {

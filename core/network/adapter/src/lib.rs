@@ -1,6 +1,7 @@
 //! On Windows every program reaches the private networks through a network
 //! adapter, which only an administrator's program can make. That program is
-//! `commonty-network-adapter.exe`, a service of its own; the app, which has no
+//! `commonty-network-adapter.exe`, a service of its own, put there by
+//! `commonty-network-setup.exe`; the app, which has no
 //! such rights, asks it over a pipe and carries the packets itself
 //! (docs/design/network-windows.md).
 //!
@@ -17,6 +18,8 @@ use tokio::sync::mpsc;
 pub mod ask;
 #[cfg(windows)]
 pub mod pipe;
+#[cfg(windows)]
+pub mod place;
 
 /// Which program this is: the app asks for the set-up again when the one
 /// installed is another. Raised with every change to the service.
@@ -199,19 +202,19 @@ pub fn is_person(sid: &str) -> bool {
     })
 }
 
-/// Who may use the service's pipe: the people it was set up for, to read and
+/// Who may use the service's pipe: the person it was set up for, to read and
 /// write and no more. What they get leaves out making another end of the pipe
 /// (0x4), with which one of them could answer another in the service's place.
-pub fn pipe_rights(people: &[String]) -> String {
-    let each: String = people.iter().filter(|p| is_person(p)).map(|p| format!("(A;;0x12019b;;;{p})")).collect();
-    format!("D:P(A;;GA;;;SY){each}")
+pub fn pipe_rights(who: &str) -> String {
+    let theirs = if is_person(who) { format!("(A;;0x12019b;;;{who})") } else { String::new() };
+    format!("D:P(A;;GA;;;SY){theirs}")
 }
 
-/// Who may do what with the service: the same people may start it and ask
+/// Who may do what with the service: the same person may start it and ask
 /// whether it runs; the rest is the system's and administrators'
-pub fn service_rights(people: &[String]) -> String {
-    let each: String = people.iter().filter(|p| is_person(p)).map(|p| format!("(A;;LCRPRC;;;{p})")).collect();
-    format!("D:P(A;;GA;;;SY)(A;;GA;;;BA){each}")
+pub fn service_rights(who: &str) -> String {
+    let theirs = if is_person(who) { format!("(A;;LCRPRC;;;{who})") } else { String::new() };
+    format!("D:P(A;;GA;;;SY)(A;;GA;;;BA){theirs}")
 }
 
 #[cfg(test)]
@@ -333,8 +336,10 @@ mod tests {
         for no in ["", "S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-18", "S-1-5-21-1-2-3", "S-1-5-21-1-2-3-4-5", "S-1-5-21-1-2-3-4)(A;;GA;;;WD", "S-1-5-21-1-2-3-", "S-1-5-21-1-2-3-12345678901", "WD"] {
             assert!(!is_person(no), "{no}");
         }
-        let asked = [me.clone(), "S-1-1-0".into(), "S-1-5-21-1-2-3-4)(A;;GA;;;WD".into()];
-        assert_eq!(pipe_rights(&asked), format!("D:P(A;;GA;;;SY)(A;;0x12019b;;;{me})"));
-        assert_eq!(service_rights(&asked), format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRPRC;;;{me})"));
+        for no in ["S-1-1-0", "S-1-5-21-1-2-3-4)(A;;GA;;;WD"] {
+            assert_eq!((pipe_rights(no).as_str(), service_rights(no).as_str()), ("D:P(A;;GA;;;SY)", "D:P(A;;GA;;;SY)(A;;GA;;;BA)"));
+        }
+        assert_eq!(pipe_rights(&me), format!("D:P(A;;GA;;;SY)(A;;0x12019b;;;{me})"));
+        assert_eq!(service_rights(&me), format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRPRC;;;{me})"));
     }
 }
