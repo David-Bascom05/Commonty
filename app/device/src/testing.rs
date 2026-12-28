@@ -358,6 +358,24 @@ pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>) {
     (d, slow)
 }
 
+/// What the storage under `at` keeps of what the boxes have, gone, as on a
+/// device that has the list alone; how many files it was
+pub fn let_go(at: &Path) -> usize {
+    let of = |at: &Path| std::fs::read_dir(at).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+    of(at)
+        .into_iter()
+        .map(|path| match path.file_name().and_then(|n| n.to_str()) {
+            Some("cache" | "keep") => {
+                let kept: Vec<_> = of(&path).into_iter().filter(|f| f.file_name().is_some_and(|n| n.len() == 64)).collect();
+                kept.iter().for_each(|f| std::fs::remove_file(f).unwrap());
+                kept.len()
+            }
+            _ if path.is_dir() => let_go(&path),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// The place `with_slow_box` puts its box at
 pub const PLACE: u64 = 9;
 

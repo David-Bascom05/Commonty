@@ -27,6 +27,7 @@ pub mod kept;
 pub mod net;
 pub mod notify;
 pub mod online;
+pub mod openfiles;
 pub mod ownership;
 pub mod plans;
 pub mod played;
@@ -55,6 +56,8 @@ extern crate self as commonty_app_device;
 mod example_app;
 #[cfg(all(test, unix))]
 mod e2e_no_answer;
+#[cfg(all(test, unix))]
+mod e2e_no_wait;
 #[cfg(all(test, unix))]
 mod careless;
 #[cfg(test)]

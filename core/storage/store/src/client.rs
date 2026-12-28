@@ -2484,7 +2484,9 @@ impl Client {
     // under fresh keys into the open bundle and uploaded, and only then
     // the old bundles marked for cleanup, which deletes them once every
     // device has seen the mark. Old pieces stay until the new ones are on the
-    // boxes, as for repacking. Returns how many bundles were rewritten.
+    // boxes, as for repacking. Of a bundle marked lost (backup_lost) all that
+    // still opens goes along; what nobody can read stays where it is and stops
+    // nothing. Returns how many bundles were rewritten.
     pub fn reencrypt(&mut self) -> Result<usize, Error> {
         let cur = self.ring.current().0;
         let ids: Vec<Hash> = self
@@ -2508,10 +2510,20 @@ impl Client {
             let (_, here) = self.fate_of(&b, &live);
             moving.push((b.id, here));
         }
-        if moving.is_empty() {
+        // marked, and yet something names a chunk there
+        let marked: Vec<(Hash, Vec<Hash>)> = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Stored && b.gen < cur && self.cat.condemned.contains_key(&b.id))
+            .map(|b| (b.id, self.fate_of(b, &live).1))
+            .filter(|(_, here)| !here.is_empty())
+            .collect();
+        if moving.is_empty() && marked.is_empty() {
             return Ok(0);
         }
-        let done = self.move_chunks(&moving, true)?;
+        let mut done = self.move_chunks(&moving, true)?;
+        done.extend(self.move_what_opens(&marked)?);
         let live = self.live_chunks()?;
         let me = self.cat.device;
         for id in &done {
@@ -4688,6 +4700,17 @@ impl Client {
         self.cat.manifests.get(&v.content).is_some_and(|refs| refs.iter().all(|r| self.chunk_here(r)))
     }
 
+    /// The same of one version
+    pub fn version_here(&self, v: &Version) -> bool {
+        self.cat.manifests.get(&v.content).is_some_and(|refs| refs.iter().all(|r| self.chunk_here(r)))
+    }
+
+    // whether what it holds is still in the catalog: if not, a read of it asks
+    // no box
+    pub(crate) fn version_listed(&self, v: &Version) -> bool {
+        self.cat.manifests.contains_key(&v.content)
+    }
+
     // a chunk readable here with no box: kept, or in its bundle's cache
     fn chunk_here(&self, r: &ChunkRef) -> bool {
         if self.dir.join(KEEP).join(hex(&r.id)).exists() {
@@ -6298,6 +6321,13 @@ impl Client {
             }
         }
         self.find_coming();
+        // pins that have run out hold nothing, and every device hands them to
+        // the others. Looked for first: a catalog taken to be changed is
+        // another version
+        let now = self.now();
+        if self.cat.pins.values().any(|until| *until <= now) {
+            self.cat.pins.retain(|_, until| *until > now);
+        }
         self.attach_known_boxes();
         report.devices = theirs.len();
         // every box this device knows by now, those just learned included; one

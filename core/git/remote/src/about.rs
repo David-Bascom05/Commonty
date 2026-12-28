@@ -53,6 +53,7 @@ pub(crate) fn about(bare: &Path, kept: &Path, reference: Option<&str>, default_b
 pub(crate) fn count(bare: &Path, kept: &Path, reference: Option<&str>, default_branch: &str) -> Result<(), String> {
     // the copy stays while it is read
     let _use = crate::mirrors::using();
+    let held = crate::whole::held(kept)?;
     let (tip, file, before) = kept_count(bare, kept, reference, default_branch)?;
     let hex = tip.to_string();
     if before.as_ref().is_some_and(|c| c.tip == hex) {
@@ -64,8 +65,32 @@ pub(crate) fn count(bare: &Path, kept: &Path, reference: Option<&str>, default_b
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    // more came in meanwhile: this is not a count of it, and the next asks again
+    if crate::whole::held(kept)? != held {
+        return Ok(());
+    }
     let new = file.with_extension("new");
-    std::fs::write(&new, bytes).and_then(|()| std::fs::rename(&new, &file)).map_err(|e| format!("{}: {e}", file.display()))
+    std::fs::write(&new, bytes).and_then(|()| std::fs::rename(&new, &file)).map_err(|e| format!("{}: {e}", file.display()))?;
+    if crate::whole::held(kept)? != held {
+        std::fs::remove_file(&file).or_else(gone).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    Ok(())
+}
+
+fn gone(e: std::io::Error) -> std::io::Result<()> {
+    if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
+}
+
+/// Every count kept is made again
+pub(crate) fn forget(kept: &Path) -> Result<(), String> {
+    let said = |e: std::io::Error| format!("{}: {e}", kept.display());
+    for e in std::fs::read_dir(kept).map_err(said)? {
+        let e = e.map_err(said)?;
+        if e.file_name().to_str().is_some_and(|n| n.starts_with("about-") && n.ends_with(".json")) {
+            std::fs::remove_file(e.path()).or_else(gone).map_err(said)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1073,6 +1073,51 @@ fn re_encrypting_takes_the_backups_along() {
     assert_eq!(w.c.backup_list()[0].id, id);
 }
 
+// A bundle marked lost is not left under the old keys while anything in it can
+// still be read; what cannot be read keeps nothing else from moving
+#[test]
+fn re_encrypting_takes_what_can_be_read_of_a_lost_bundle() {
+    for here in [true, false] {
+        let mut w = world();
+        let (_, refs) = backup(&mut w.c, "laptop", &[noise(3_000_000, 14)]);
+        let (_d, mut phone) = other_device(&w, "phone");
+        phone.sync().unwrap();
+        w.c.sync().unwrap();
+        let bundle = w.c.cat.chunks[&refs[0].id].bundle;
+        harm(&w.boxes[0]);
+        harm(&w.boxes[1]);
+        // its own copy is away when it is marked, and back afterwards
+        let cached = w.c.dir().join("cache").join(commonty_storage::stripe::hex(&bundle));
+        let mut held = std::fs::read(&cached).unwrap();
+        std::fs::remove_file(&cached).unwrap();
+        assert!(w.c.backup_lost(&refs).unwrap() > 0);
+        assert!(refs.iter().all(|r| w.c.cat.chunks[&r.id].bundle == bundle));
+        if !here {
+            // but for one chunk
+            held[w.c.cat.chunks[&refs[0].id].offset as usize + 20] ^= 1;
+        }
+        std::fs::write(&cached, held).unwrap();
+        // and something whole beside it
+        tick(&mut w.c, 10);
+        let (_, whole) = backup(&mut w.c, "laptop", &[noise(400_000, 15)]);
+        w.c.sync().unwrap();
+        let gen = w.c.ring().current().0;
+        w.c.revoke("phone").unwrap();
+        w.c.reencrypt().unwrap();
+        let new = |w: &World, id: &[u8; 32]| w.c.cat.bundles[&w.c.cat.chunks[id].bundle].gen > gen;
+        assert!(whole.iter().all(|r| new(&w, &r.id)), "what is whole moves in any case");
+        assert!(refs.len() > 1 && refs[1..].iter().all(|r| new(&w, &r.id)), "what still opens");
+        assert_eq!(new(&w, &refs[0].id), here);
+        // what boxes that are away may still have is not passed over
+        if !here {
+            for b in &w.boxes[1..] {
+                b.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            assert!(w.c.reencrypt().is_err());
+        }
+    }
+}
+
 // A save told as failed is not there: a backup, a deletion and an undeletion
 #[test]
 fn what_is_told_as_failed_did_not_happen() {

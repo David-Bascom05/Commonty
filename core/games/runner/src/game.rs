@@ -3,7 +3,7 @@
 //! know when it is ready, take commands, and stop it the egg's way.
 use crate::confined::Folder;
 use crate::console::Console;
-use crate::{files, players};
+use crate::{files, ids, players, shipped};
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
 use commonty_games_core::state::Status;
@@ -92,7 +92,14 @@ impl Server {
             env.insert("WINEDEBUG".into(), "-all".into());
             env.insert("DISPLAY".into(), ":99".into());
         }
+        if let Some(i) = self.by_id() {
+            ids::variables(&self.folder, i, &mut env);
+        }
         env
+    }
+
+    fn by_id(&self) -> Option<&commonty_games_core::catalogue::ModIds> {
+        self.spec.game.mods.as_ref()?.ids.as_ref()
     }
 
     fn command(&self, script: &str) -> Command {
@@ -144,16 +151,23 @@ impl Server {
     const INSTALLED: &'static str = ".commonty-installed";
 
     /// The egg's install script, once, and again only when the owner asks
-    /// for updates on start. `chown`, `apt` and `apt-get` do nothing and
+    /// for updates on start or the mods it fetches changed. `chown`, `apt` and `apt-get` do nothing and
     /// `sudo` runs its command: the VM is the game's alone, already set up.
     pub fn install(&self) -> Result<(), String> {
-        if self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
+        let anew = match self.by_id() {
+            Some(i) => ids::refetch(&self.folder, i).map_err(|e| e.to_string())?,
+            None => false,
+        };
+        if !anew && self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
+            // the game runs next: what it makes is not a failed try's
+            shipped::play(&self.folder).map_err(|e| e.to_string())?;
             return Ok(());
         }
         self.say(Status::Installing);
         let script = self.spec.game.recipe.install.replace("\r\n", "\n").replace('\r', "\n");
         let stubs = "chown() { :; }; apt() { :; }; apt-get() { :; }; sudo() { \"$@\"; }\nexport -f chown apt apt-get sudo\n";
         self.console.push("== installing");
+        shipped::begin(&self.folder).map_err(|e| e.to_string())?;
         let mut child = self.command(&format!("{stubs}{script}")).stdin(Stdio::null()).spawn().map_err(|e| format!("the install could not start: {e}"))?;
         let readers = self.pipe_output(&mut child, None, None);
         let status = child.wait().map_err(|e| e.to_string())?;
@@ -163,12 +177,26 @@ impl Server {
         if !status.success() {
             return Err(format!("the install script failed ({status})"));
         }
+        shipped::end(&self.folder).map_err(|e| e.to_string())?;
         self.folder.write(Self::INSTALLED, b"").map_err(|e| e.to_string())?;
+        if let Some(i) = self.by_id() {
+            ids::fetched(&self.folder, i).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
     pub fn configure(&self) {
         let env = self.environment();
+        if let Some(i) = self.by_id() {
+            for p in ids::tell(&self.folder, i, &env) {
+                self.console.push(&format!("== mods {p}"));
+            }
+        }
+        if let Some(m) = self.spec.game.mods.as_ref().filter(|m| !m.tell.is_empty()) {
+            for p in ids::tell_names(&self.folder, &m.tell, &crate::mods::on(&self.folder, m), &env) {
+                self.console.push(&format!("== mods {p}"));
+            }
+        }
         for p in files::rewrite_all(&self.folder, &self.spec.game.recipe.files, &env) {
             self.console.push(&format!("== config {p}"));
         }
@@ -301,6 +329,14 @@ impl Server {
         *self.stopping.lock().unwrap()
     }
 
+    /// One that gave up may be started again, with all its tries
+    pub fn try_anew(&self) {
+        if matches!(self.status(), Status::Failed { .. }) {
+            let _ = std::fs::remove_file(self.layout.state.join("tries"));
+            self.say(Status::Stopped);
+        }
+    }
+
     /// A try that came to nothing; true while another is allowed.
     pub fn failed_try(&self, why: &str) -> bool {
         let path = self.layout.state.join("tries");
@@ -409,5 +445,44 @@ mod tests {
         let s = probe(dir.path(), "true", "exit 4", None, "^C");
         assert!(s.install().unwrap_err().contains("install script failed"));
         assert!(!dir.path().join("server/.commonty-installed").exists());
+    }
+
+    // an install that failed, one with nothing left to do, play, then a good
+    // one: what was made while playing is the world's
+    #[test]
+    fn what_was_made_while_playing_is_backed_up_after_a_failed_install() {
+        use crate::{confined::Folder, world};
+        let dir = tempfile::tempdir().unwrap();
+        let at = |update: bool, script: &str| {
+            let mut s = probe(dir.path(), "true", script, None, "^C");
+            s.spec.game.world.clear();
+            s.spec.game.mods = None;
+            s.spec.update_on_start = update;
+            s
+        };
+        at(false, "echo 1 > game.bin").install().unwrap();
+        assert!(at(true, "echo 2 > new.bin; exit 1").install().is_err());
+        // "update on start" turned off: nothing to install, and the game runs
+        let s = at(false, "exit 1");
+        s.install().unwrap();
+        s.folder.write("Saved/day.sav", b"played").unwrap();
+        s.folder.write("Saved/base/walls.sav", b"built").unwrap();
+        // and a good update after it, tried twice
+        assert!(at(true, "echo 3 > later.bin; exit 1").install().is_err());
+        let s = at(true, "echo 3 > last.bin");
+        s.install().unwrap();
+
+        let saves = Folder::open(&dir.path().join("saves")).unwrap();
+        world::save(&s.spec.game, &s.folder, &saves, 1).unwrap();
+        let other = Folder::open(&dir.path().join("other")).unwrap();
+        world::restore(&s.spec.game, &other, &saves, 1).unwrap();
+        for (path, bytes) in [("Saved/day.sav", "played"), ("Saved/base/walls.sav", "built")] {
+            assert!(other.exists(path), "{path} is in no backup");
+            assert_eq!(other.read(path).unwrap(), bytes.as_bytes());
+        }
+        // the install's own stays out, a retry's too
+        for path in ["game.bin", "later.bin", "last.bin"] {
+            assert!(!other.exists(path), "{path}");
+        }
     }
 }
