@@ -626,11 +626,29 @@ that turns up later is kept and does not count; the app shows it and asks.
 | The recovery key | the first device after it, from what the boxes hold |
 | Earlier than this, or by an older app | the next device that is unlocked and sees a device without a line |
 
-In the last two cases records in personal storage count, since they are in the
-account's own list. A public record counts when two boxes in different homes
-hold it, or this device already held it. For any other the person is asked
-once, with what it is and when it was seen. Where branches moved on since, the
+In the last two cases the line comes late, and takes the list this far: in
+personal storage, every record in the account's list once the device's last
+catalog is taken in from the boxes that have the link. A box refuses the
+device from the moment it has the link, so nothing in that list is younger. A
+catalog found on a box that did not have the link yet adds nothing to a line:
+its files go to the plain folder (Revoking). A public record counts when two
+boxes in different homes hold it, or this device already held it. For any
+other the person is asked once, with what it is and when it was seen. Where branches moved on since, the
 branch stays where it is and the older push is offered beside it.
+
+**Until there is a line.** Records of a device that left with no line yet are
+shown as waiting, not as gone: a repository, a branch or a release says "Signed
+by a device that left. Waiting for one of your devices to confirm it", with the
+device's name and the button that does so on a device that can. Only what the
+person turned down when asked is no longer shown.
+
+**Nothing is freed for not counting.** That a record does not count is no
+reason to delete, purge or write over anything. A cleaning, a move, a rename or
+a deletion that works from what counts stops while a record there does not, and
+says which. What is stored under a name and not under its hash (a secret, an
+environment, a repository) is not replaced by a new one of that name either:
+the person is asked first. A record turned down stays stored as well, until
+the person deletes the repository it is in.
 
 **What counts afterwards.** A record counts when its signer is listed now, or
 when a line by a listed device has its hash. Each app keeps its own rules for
@@ -640,8 +658,10 @@ it, "does this hash count for this device?", and each app asks that.
 
 **The four that use it.**
 
-- Git: branches, the repository's own record, releases, packages, CI runs,
-  checks, caches, secrets and environments. An organisation's repository
+- Git: branches, the repository's own record, issues, pull requests, reviews
+  and comments, releases, packages, CI runs, checks, caches, pinned actions,
+  secrets, environments and images. Comments are stored in batches, and a line
+  has the hash of each batch. An organisation's repository
   needs no line: its access record tells in order when a device had Write
   ([shared-content.md](shared-content.md)).
 - Pages: the edits and snapshots of a device that left, for a device that did
@@ -662,7 +682,12 @@ Both read only the folders they know, so they pass over the line and judge as
 they do today. For them the device that makes the line also stores the newest
 record of each public repository and branch once more, signed by itself: an
 ordinary next record. Releases and runs of a public repository are seen by
-other people once the boxes know the line. An older app that deletes or purges
+other people once the boxes know the line. In a private repository an older app shows less than there is, as before
+any line: a repository whose record that device signed is missing from its
+list, and a branch it pushed last stands where a listed device pushed it last,
+or is missing. Nothing is lost by that; the app shows all of it once updated. A
+push from it to such a branch is a push like one made apart: both stay, and an
+updated app shows them side by side. An older app that deletes or purges
 a repository takes the line in it along; the one in personal storage stays,
 and the next device puts the public one back where the repository still is.
 
@@ -672,6 +697,7 @@ and the next device puts the public one back where the repository still is.
 | A box adds such a record before a late line is made | two boxes in different homes, or the person is asked |
 | A box hides a record while the line is made | the other boxes and the device's own copy; found later, it is asked about |
 | A removed device makes its own line | lines by listed devices only |
+| A cleaning takes what does not count for rubbish | nothing is freed or written over for not counting; it stops and says which |
 | A box shows an older device list | as today: a reader keeps the newest list it saw |
 | A device that does not know of the removal yet takes a new record in | it does so until it has the link, as today; the line does not have the record |
 
