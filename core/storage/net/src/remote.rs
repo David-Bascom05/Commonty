@@ -809,6 +809,9 @@ impl PieceStore for RemoteStore {
     fn takes_later_kinds(&self) -> io::Result<bool> {
         self.can(commonty_storage::boxes::FEATURE_KINDS)
     }
+    fn takes_records(&self) -> io::Result<bool> {
+        self.can(commonty_storage::boxes::FEATURE_RECORDS)
+    }
 
     // a box that answers with its total after its free bytes (older ones do not)
     fn space(&self) -> io::Result<(u64, u64)> {
