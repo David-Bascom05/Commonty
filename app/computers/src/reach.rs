@@ -1,31 +1,25 @@
 //! What runs on a computer, opened from here (docs/design/compute.md, Opening
-//! what runs on a computer): one `commonty computer ssh <name>` for each
-//! computer, kept as ssh's shared connection. So the way there, what it asks
-//! in the window and its key are Open terminal's, and the box sees nothing
-//! new. What listens there is read over it, and a port is put on this
-//! device's own address (127.0.0.1) when the person opens it.
+//! what runs on a computer). One login says every few seconds what listens
+//! there; each port the person opens has a login of its own that carries that
+//! port and nothing else, to this device's own address (127.0.0.1). None is
+//! shared, so no other program can run anything on the computer through them.
 //!
-//! Nobody waits for ssh to end here: `look` says how far it is. The ways are
-//! the device's memory of the sitting: a lock drops them, which ends every
-//! ssh and closes what it had opened.
+//! The ways are the device's memory of the sitting: a lock drops them, which
+//! ends every ssh and closes what it had opened.
+use crate::keys::{end, why, Login, No};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
 
 /// ports shown of one computer, and opened, at most
 pub const MOST_PORTS: usize = 64;
-// what a computer may say, and how long it may take over it
+// what a computer may say at once
 const MOST_SAID: usize = 64 * 1024;
-const WAIT: Duration = Duration::from_secs(10);
 // the system's own: SSH, DNS and its kin
 const NOT_SHOWN: [u16; 3] = [22, 53, 5355];
 
@@ -86,166 +80,158 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// what listens, said again and again, each list ended by a dot
+const LISTS: &str = "ss -Hltnp >/dev/null && while ss -Hltnp; do echo .; sleep 3; done";
+
+/// What an ssh says, read without waiting
+struct Said {
+    from: UnixStream,
+    all: Vec<u8>,
+}
+
+impl Said {
+    fn new() -> Result<(Said, Stdio), String> {
+        let (from, into) = UnixStream::pair().map_err(|e| e.to_string())?;
+        from.set_nonblocking(true).map_err(|e| e.to_string())?;
+        Ok((Said { from, all: vec![] }, Stdio::from(OwnedFd::from(into))))
+    }
+
+    /// The newest list said to its end since the last look
+    fn whole(&mut self) -> Option<String> {
+        let mut b = [0u8; 4096];
+        let mut last = None;
+        while let Ok(n @ 1..) = self.from.read(&mut b) {
+            self.all.extend_from_slice(&b[..n]);
+            while let Some(e) = ended(&self.all) {
+                last = Some(String::from_utf8_lossy(&self.all[..e]).into_owned());
+                self.all.drain(..e + 2);
+            }
+            // more than any list: the rest of it is not kept
+            if self.all.len() > MOST_SAID {
+                self.all.clear();
+            }
+        }
+        last
+    }
+}
+
+// where the line that is a dot alone begins
+fn ended(b: &[u8]) -> Option<usize> {
+    if b.starts_with(b".\n") { Some(0) } else { b.windows(3).position(|w| w == b"\n.\n").map(|i| i + 1) }
+}
+
 #[derive(Default)]
 struct Seen {
     ports: Vec<Port>,
-    // there -> here
-    open: BTreeMap<u16, u16>,
+    // there -> here, and the ssh that holds it
+    open: BTreeMap<u16, (u16, Child)>,
+    over: bool,
 }
 
 /// The way to one computer
 pub struct Way {
+    // says what listens
     child: Mutex<Child>,
-    // only this user reaches it: the shared connection, and what ssh says
-    dir: PathBuf,
+    said: Mutex<Said>,
     seen: Mutex<Seen>,
+    // one port opened at a time: two presses open it once
+    opening: Mutex<()>,
 }
 
-/// How far a way is
-#[derive(Debug, PartialEq)]
-pub enum Is {
-    Connecting,
-    There,
-    /// over, with what ssh said last
-    Over(String),
+fn words(no: No) -> String {
+    match no {
+        No::NotLetIn => "it lets in none of your account's keys".into(),
+        No::Else(e) => e,
+    }
 }
 
 impl Way {
-    /// `ssh` is `commonty computer ssh <name>`: its own options follow
-    pub fn start(mut ssh: Command) -> Result<Way, String> {
-        let mut n = [0u8; 4];
-        getrandom::getrandom(&mut n).map_err(|e| e.to_string())?;
-        // short: a socket's whole path is at most 103 bytes on a Mac, ssh's
-        // own ending of 17 with it
-        let base = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
-        let dir = base.join(format!("commonty-w{}", hex::encode(n)));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let child = std::fs::File::create(dir.join("said")).and_then(|said| {
-            ssh.args(["-N", "-T", "-M", "-S"]).arg(dir.join("c"));
-            // whatever the person's own settings for ssh say: it ends with
-            // the app, asks nothing where nobody sees it, opens nothing by
-            // itself, and knows soon when the computer is gone
-            for o in ["ControlPersist=no", "BatchMode=yes", "ClearAllForwardings=yes", "ServerAliveInterval=5", "ServerAliveCountMax=3"] {
-                ssh.arg("-o").arg(o);
-            }
-            ssh.stdin(Stdio::null()).stdout(Stdio::null()).stderr(said).process_group(0).spawn()
-        });
-        match child {
-            Ok(child) => Ok(Way { child: Mutex::new(child), dir, seen: Mutex::default() }),
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&dir);
-                Err(format!("ssh: {e}"))
-            }
-        }
-    }
-
-    pub fn is(&self) -> Is {
-        match held(&self.child).try_wait() {
-            // ssh puts it there once it is let in
-            Ok(None) if self.dir.join("c").exists() => Is::There,
-            Ok(None) => Is::Connecting,
-            _ => Is::Over(self.said()),
-        }
-    }
-
-    // ssh's last words, or the command's
-    fn said(&self) -> String {
-        let mut b = Vec::new();
-        if let Ok(f) = std::fs::File::open(self.dir.join("said")) {
-            let _ = f.take(MOST_SAID as u64).read_to_end(&mut b);
-        }
-        last_words(&b).unwrap_or_else(|| "the connection ended".into())
-    }
-
-    /// One thing done over the shared connection, and what was said. `ssh`
-    /// is the system's; it never makes a connection of its own
-    fn over(&self, mut ssh: Command, what: &[&str]) -> Result<Vec<u8>, String> {
-        let (mut from, into) = UnixStream::pair().map_err(|e| e.to_string())?;
-        let err = into.try_clone().map_err(|e| e.to_string())?;
-        ssh.args(["-F", "/dev/null", "-o", "BatchMode=yes", "-o", "ProxyCommand=false", "-S"]).arg(self.dir.join("c")).args(what);
-        ssh.stdin(Stdio::null()).stdout(OwnedFd::from(into)).stderr(OwnedFd::from(err));
-        let mut child = ssh.spawn().map_err(|e| format!("ssh: {e}"))?;
-        // its copy of the other end goes, or the end is never read
-        drop(ssh);
-        let until = Instant::now() + WAIT;
-        let (mut all, mut b) = (Vec::new(), [0u8; 4096]);
-        let whole = loop {
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() || all.len() >= MOST_SAID || from.set_read_timeout(Some(left)).is_err() {
-                break false;
-            }
-            match from.read(&mut b) {
-                Ok(0) => break true,
-                Ok(n) => all.extend_from_slice(&b[..n]),
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => break false,
-            }
+    /// Back once the computer said what listens
+    pub fn start(login: Login) -> Result<Way, String> {
+        let (mut said, out) = Said::new()?;
+        let mut first = None;
+        let mut child = login.start(&[], Some(LISTS), out, &mut || {
+            first = said.whole();
+            first.is_some()
+        }).map_err(words)?;
+        let Some(first) = first else {
+            return Err(words(why(&mut child)));
         };
-        if !whole {
-            let _ = child.kill();
-        }
-        let ended = child.wait().map_err(|e| e.to_string())?;
-        match whole && ended.success() {
-            true => Ok(all),
-            false if !whole => Err("the computer does not answer".into()),
-            false => Err(last_words(&all).unwrap_or_else(|| "it did not work".into())),
-        }
+        let seen = Seen { ports: listening(&first), ..Seen::default() };
+        Ok(Way { child: Mutex::new(child), said: Mutex::new(said), seen: Mutex::new(seen), opening: Mutex::default() })
     }
 
-    /// What listens there now
-    pub fn look(&self, ssh: Command) -> Result<Vec<Port>, String> {
-        let said = self.over(ssh, &["computer", "ss -Hltnp"])?;
-        let ports = listening(&String::from_utf8_lossy(&said));
-        held(&self.seen).ports = ports.clone();
-        Ok(ports)
+    /// What listens there now, as the page shows it; an error once it is over
+    pub fn look(&self) -> Result<Value, String> {
+        {
+            let mut child = held(&self.child);
+            if !matches!(child.try_wait(), Ok(None)) {
+                return Err(words(why(&mut child)));
+            }
+        }
+        let new = held(&self.said).whole();
+        let mut seen = held(&self.seen);
+        if let Some(said) = new {
+            seen.ports = listening(&said);
+        }
+        // one whose ssh ended is no longer open
+        seen.open.retain(|_, (_, c)| matches!(c.try_wait(), Ok(None)));
+        let mut all: Vec<Value> = seen.ports.iter().map(|p| json!({ "port": p.port, "name": p.name, "here": seen.open.get(&p.port).map(|o| o.0) })).collect();
+        // opened by its number, and not listening now
+        all.extend(seen.open.iter().filter(|(p, _)| !seen.ports.iter().any(|s| s.port == **p)).map(|(p, o)| json!({ "port": p, "name": null, "here": o.0 })));
+        Ok(json!({ "ports": all }))
     }
 
     /// `port` there, on 127.0.0.1 here from now on: at the same number where
     /// it is free, as what runs there may name it in its own pages
-    pub fn open(&self, ssh: impl Fn() -> Command, port: u16) -> Result<u16, String> {
-        // one at a time: two presses open it once
-        let mut seen = held(&self.seen);
-        if let Some(here) = seen.open.get(&port) {
-            return Ok(*here);
-        }
-        if seen.open.len() >= MOST_PORTS {
-            return Err(format!("{MOST_PORTS} are open; disconnect first"));
-        }
-        let host = seen.ports.iter().find(|p| p.port == port).map_or("localhost", |p| &p.host).to_string();
-        let mut why = String::new();
+    pub fn open<'a>(&self, login: &dyn Fn() -> Login<'a>, port: u16) -> Result<u16, String> {
+        let _one = held(&self.opening);
+        let host = {
+            let mut seen = held(&self.seen);
+            seen.open.retain(|_, (_, c)| matches!(c.try_wait(), Ok(None)));
+            if let Some((here, _)) = seen.open.get(&port) {
+                return Ok(*here);
+            }
+            if seen.open.len() >= MOST_PORTS {
+                return Err(format!("{MOST_PORTS} are open; disconnect first"));
+            }
+            seen.ports.iter().find(|p| p.port == port).map_or("localhost", |p| &p.host).to_string()
+        };
+        let mut wrong = String::new();
         for want in [port, 0] {
             let Some(here) = free(want) else { continue };
-            match self.over(ssh(), &["-O", "forward", "-L", &format!("127.0.0.1:{here}:{host}:{port}"), "computer"]) {
-                Ok(_) => {
-                    seen.open.insert(port, here);
-                    return Ok(here);
-                }
-                Err(e) => why = e,
+            let (mut said, out) = Said::new()?;
+            let mut holds = false;
+            // no session there at all; ssh runs the local command once it holds
+            // the port here, and ends if it cannot
+            let carried = ["-N", "-o", "PermitLocalCommand=yes", "-o", "LocalCommand=echo .", "-L", &format!("127.0.0.1:{here}:{host}:{port}")].map(String::from);
+            let mut child = login().start(&carried, None, out, &mut || {
+                holds = said.whole().is_some();
+                holds
+            }).map_err(words)?;
+            if !holds {
+                wrong = words(why(&mut child));
+                continue;
             }
+            let mut seen = held(&self.seen);
+            if seen.over {
+                end(&mut child);
+                return Err("disconnected".into());
+            }
+            seen.open.insert(port, (here, child));
+            return Ok(here);
         }
-        Err(why)
+        Err(wrong)
     }
 
-    /// As the page shows it
-    pub fn shown(&self) -> Value {
-        let seen = held(&self.seen);
-        let mut all: Vec<Value> = seen.ports.iter().map(|p| json!({ "port": p.port, "name": p.name, "here": seen.open.get(&p.port) })).collect();
-        // opened by its number, and not listening now
-        all.extend(seen.open.iter().filter(|(p, _)| !seen.ports.iter().any(|s| s.port == **p)).map(|(p, here)| json!({ "port": p, "name": null, "here": here })));
-        json!({ "ports": all })
-    }
-
-    /// Ends ssh and all it started, which are one group, and with it every
-    /// port it had here. The child is asked first, held: its number is no
-    /// other program's until then
+    /// Ends every ssh, and with it every port it had here
     pub fn end(&self) {
-        let mut child = held(&self.child);
-        if matches!(child.try_wait(), Ok(None)) {
-            // SAFETY: a signal to the group the child leads
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-            let _ = child.wait();
+        let mut seen = held(&self.seen);
+        seen.over = true;
+        for (_, (_, mut c)) in std::mem::take(&mut seen.open) {
+            end(&mut c);
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
+        end(&mut held(&self.child));
     }
 }
 
@@ -253,13 +239,6 @@ impl Drop for Way {
     fn drop(&mut self) {
         self.end();
     }
-}
-
-// the last line said, without what the command says while it waits
-fn last_words(said: &[u8]) -> Option<String> {
-    let said = String::from_utf8_lossy(said);
-    let line = said.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.contains("Waiting for you"))?;
-    Some(line.trim_start_matches("commonty: ").chars().filter(|c| !c.is_control()).take(200).collect())
 }
 
 // a port nothing here listens at, on either of localhost's addresses: a
@@ -296,14 +275,9 @@ impl Ways {
         self.0.get(id).cloned()
     }
 
-    /// The way to `id`, started when there is none
-    pub fn to(&mut self, id: &str, start: impl FnOnce() -> Result<Way, String>) -> Result<Arc<Way>, String> {
-        if let Some(w) = self.0.get(id) {
-            return Ok(w.clone());
-        }
-        let w = Arc::new(start()?);
-        self.0.insert(id.into(), w.clone());
-        Ok(w)
+    /// The way to `id`: one made meanwhile stays, and this one ends
+    pub fn add(&mut self, id: &str, way: Way) -> Arc<Way> {
+        self.0.entry(id.into()).or_insert_with(|| Arc::new(way)).clone()
     }
 
     pub fn end(&mut self, id: &str) {
@@ -316,7 +290,11 @@ impl Ways {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::SigningKey;
     use std::io::Write;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn what_listens_is_read_from_ss() {
@@ -356,9 +334,29 @@ mod tests {
     }
 
     #[test]
-    fn why_it_ended_is_its_last_words() {
-        assert_eq!(last_words(b"commonty: Waiting for you in the Commonty app\n").as_deref(), None);
-        assert_eq!(last_words(b"a\ncommonty: dev is not on a network\n\n").as_deref(), Some("dev is not on a network"));
+    fn a_list_counts_once_it_was_said_whole() {
+        use std::io::Write;
+        let (from, mut to) = UnixStream::pair().unwrap();
+        from.set_nonblocking(true).unwrap();
+        let mut said = Said { from, all: vec![] };
+        let mut say = |b: &[u8]| to.write_all(b).unwrap();
+        assert_eq!(said.whole(), None);
+        say(b"one\ntwo");
+        assert_eq!(said.whole(), None);
+        say(b"\n.\nthree\n.\nfo");
+        assert_eq!(said.whole().as_deref(), Some("three\n"));
+        say(b"ur\n.");
+        assert_eq!(said.whole(), None);
+        say(b"\n.\n");
+        assert_eq!(said.whole().as_deref(), Some(""), "nothing listens now");
+        // a computer that never ends one fills nothing here
+        for _ in 0..40 {
+            say(&[b'x'; 4096]);
+            assert_eq!(said.whole(), None);
+        }
+        assert!(said.all.len() <= MOST_SAID);
+        say(b"\n.\nfive\n.\n");
+        assert_eq!(said.whole().as_deref(), Some("five\n"));
     }
 
     fn program(name: &str) -> Option<PathBuf> {
@@ -366,8 +364,7 @@ mod tests {
         std::env::split_paths(&path).chain(["/usr/sbin".into()]).map(|d| d.join(name)).find(|p| p.is_file())
     }
 
-    // a real ssh and a real ssh server in the computer's place, met by
-    // ProxyCommand as a computer is: what listens is found, opened at its own
+    // a real ssh and a real ssh server in the computer's place: what listens is found, opened at its own
     // number's neighbour (this is one machine), read and written, and a lock
     // ends all of it
     #[test]
@@ -378,10 +375,9 @@ mod tests {
         };
         let d = tempfile::tempdir().unwrap();
         let at = |f: &str| d.path().join(f).display().to_string();
-        for k in ["host", "me"] {
-            assert!(Command::new(&keygen).args(["-q", "-t", "ed25519", "-N", "", "-f", &at(k)]).status().unwrap().success());
-        }
-        std::fs::copy(at("me.pub"), at("keys")).unwrap();
+        assert!(Command::new(&keygen).args(["-q", "-t", "ed25519", "-N", "", "-f", &at("host")]).status().unwrap().success());
+        let keys = [SigningKey::from_bytes(&[1; 32])];
+        std::fs::write(at("keys"), crate::keys::line(&keys[0]) + "\n").unwrap();
         std::fs::write(at("sshd"), format!("HostKey {}\nAuthorizedKeysFile {}\nStrictModes no\nUsePAM no\nPidFile none\nSetEnv PATH={}:/usr/bin:/bin\n",
             at("host"), at("keys"), ss.parent().unwrap().display())).unwrap();
         // the website: says back what it was asked
@@ -397,32 +393,54 @@ mod tests {
             }
         });
         let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
-        let mut ssh = Command::new("ssh");
-        ssh.args(["-F", "/dev/null", "-i", &at("me"), "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", &format!("UserKnownHostsFile={}", at("known")),
-            "-o", &format!("ProxyCommand={} -i -f {}", sshd.display(), at("sshd")), &format!("{}@dev", user.trim())]);
+        let config = at("sshd");
+        let carry = |s: std::net::TcpStream| {
+            let s = OwnedFd::from(s);
+            let out = s.try_clone().unwrap();
+            let mut c = Command::new(&sshd).args(["-i", "-f", &config]).stdin(s).stdout(out).stderr(Stdio::null()).spawn().unwrap();
+            std::thread::spawn(move || c.wait());
+        };
+        let login = || Login { ssh: Command::new("ssh"), user: user.trim(), keys: &keys, carry: &carry };
+        // a key it does not let in
+        let other = [SigningKey::from_bytes(&[2; 32])];
+        assert!(Way::start(Login { keys: &other, ..login() }).err().unwrap().contains("none of your account's keys"));
         let mut ways = Ways::default();
-        let way = ways.to("a", || Way::start(ssh)).unwrap();
-        let until = Instant::now() + Duration::from_secs(20);
-        while way.is() == Is::Connecting && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(way.is(), Is::There);
-        assert!(way.look(Command::new("ssh")).unwrap().iter().any(|p| p.port == port), "{port} is found");
-        let here = way.open(|| Command::new("ssh"), port).unwrap();
+        let way = ways.add("a", Way::start(login()).unwrap());
+        let ports = |w: &Way| w.look().unwrap()["ports"].as_array().unwrap().clone();
+        assert!(ports(&way).iter().any(|p| p["port"] == port && p["here"].is_null()), "{port} is found");
+        let here = way.open(&login, port).unwrap();
         assert_ne!(here, port, "taken on this machine");
-        assert_eq!(way.open(|| Command::new("ssh"), port).unwrap(), here, "once");
-        assert!(way.shown()["ports"].as_array().unwrap().iter().any(|p| p["port"] == port && p["here"] == here));
+        assert_eq!(way.open(&login, port).unwrap(), here, "once");
+        assert!(ports(&way).iter().any(|p| p["port"] == port && p["here"] == here));
+        // what starts to listen later is found too
+        let later = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let _later = TcpListener::bind(("127.0.0.1", later)).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while !ports(&way).iter().any(|p| p["port"] == later) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(100));
+        }
         let mut c = std::net::TcpStream::connect(("127.0.0.1", here)).unwrap();
         c.write_all(b"hello").unwrap();
         let mut b = [0u8; 5];
         c.read_exact(&mut b).unwrap();
         assert_eq!(&b, b"hello");
-        let dir = way.dir.clone();
+        // no ssh of these shares its connection, and no key lies in a file
+        for c in [held(&way.child).id(), held(&way.seen).open[&port].1.id()] {
+            #[cfg(target_os = "linux")]
+            {
+                let line = String::from_utf8(std::fs::read(format!("/proc/{c}/cmdline")).unwrap()).unwrap();
+                assert!(line.contains("ControlMaster=no\0") && line.contains("ControlPath=none\0") && line.contains("IdentityFile=none\0"), "{line}");
+                let agent = line.split('\0').find_map(|a| a.strip_prefix("IdentityAgent=")).unwrap();
+                assert!(!PathBuf::from(agent).exists(), "the way to a signature is gone once it is let in");
+            }
+            assert!(c > 0);
+        }
         // what the device does with its memory at a lock, one still in use
         drop(ways);
-        assert!(matches!(way.is(), Is::Over(_)) && !dir.exists());
+        assert!(way.look().is_err());
         assert!(std::net::TcpStream::connect(("127.0.0.1", here)).is_err());
-        // and nothing is reached past it: ssh makes no connection of its own
-        assert!(way.look(Command::new("ssh")).is_err());
+        assert!(way.open(&login, port).is_err(), "one asked for before the lock is not opened after it");
+        assert!(std::net::TcpStream::connect(("127.0.0.1", here)).is_err());
     }
 }

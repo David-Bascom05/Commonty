@@ -274,6 +274,64 @@ pub fn told(d: &Device, sitting: &Sitting, username: &str, a: &Value) -> Result<
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl crate::keys::Door for Live<'_> {
+    fn stored(&self) -> Result<Vec<crate::keys::Kept>, String> {
+        match self.on()?.computer_keys()? {
+            (_, Some(e)) => Err(e),
+            (all, None) => Ok(all),
+        }
+    }
+    fn store(&self, key: &crate::keys::Kept) -> Result<(), String> {
+        self.on()?.computer_key_add(key)
+    }
+    fn sent(&self) -> bool {
+        self.waiting() == 0
+    }
+    fn gone(&self) -> Result<std::collections::BTreeSet<u64>, String> {
+        self.on()?.devices_gone()
+    }
+    fn own(&self) -> Result<ed25519_dalek::SigningKey, String> {
+        self.on()?.ssh_key()
+    }
+    fn now(&self) -> u64 {
+        now()
+    }
+    fn login(&self, id: &str, key: &ed25519_dalek::SigningKey, script: &str) -> Result<(), crate::keys::No> {
+        let door = self.on().and_then(|d| d.computer_door(id, &self.mine(id)?.name)).map_err(crate::keys::No::Else)?;
+        door.by(std::slice::from_ref(key)).run(script)
+    }
+}
+
+/// Computers that let in none of this device's keys, of which the account has
+/// none: tried once while unlocked
+#[derive(Default)]
+struct Closed(std::collections::BTreeSet<String>);
+impl OfSitting for Closed {
+    const APP: &'static str = "computers";
+}
+
+// a running computer's key, stored or changed where that is due (keys.rs);
+// whether to look again soon
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn key_looked(live: &Live, id: &str) -> bool {
+    use crate::keys::Look;
+    if live.sitting.memory(|c: &mut Closed| c.0.contains(id)) != Some(false) {
+        return false;
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::keys::look(live, id))).unwrap_or_else(|_| Err("it failed".into())) {
+        Ok(Look::Fine) => {}
+        Ok(Look::Later) => return true,
+        Ok(Look::Closed) => {
+            if live.on().and_then(|d| d.computer_keys()).is_ok_and(|(all, e)| e.is_none() && !all.iter().any(|k| k.of == id)) {
+                live.sitting.memory(|c: &mut Closed| c.0.insert(id.into()));
+            }
+        }
+        Err(e) => eprintln!("computers: the key of {id}: {e}"),
+    }
+    false
+}
+
 /// One computer's saves as the page shows them
 pub fn shown(all: &[(u64, String)], what: Option<&str>, step: &Step, error: Option<(&str, &str)>) -> Value {
     json!({ "saves": all.iter().map(|(at, save)| json!({ "at": at, "save": save })).collect::<Vec<_>>(), "doing": what, "step": step,
@@ -324,6 +382,10 @@ pub fn tick(d: &Device, daily: bool) {
             soon |= !fine;
             if fine && daily {
                 look("save", &|| saves::pass(&live, id).map(|_| true));
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if c["state"] == "running" && live.here() {
+                soon |= key_looked(&live, id);
             }
         }
         // a long pass is not followed by another at once
@@ -379,5 +441,33 @@ mod tests {
 
         // one that never was is said
         assert!(live.back(&[format!("{}x/packs/c", saves::FOLDER)]).is_err());
+    }
+    // a key stored on one device opens the computer from another of the
+    // account, and one that left is known to be gone
+    #[test]
+    fn a_computers_key_is_every_devices() {
+        use crate::keys;
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = testing::with_slow_box(&tmp.path().join("desktop"));
+        let mut other = testing::second(&d, &tmp.path().join("laptop"), &slow);
+        let sitting = d.this_sitting().unwrap();
+        let live = Live { sitting: &sitting, username: "ann" };
+        assert!(d.devices_gone().unwrap().is_empty());
+        let k = keys::made("0123456789abcdef", 5, d.devices_gone().unwrap()).unwrap();
+        d.computer_key_add(&k).unwrap();
+        while !live.hear().unwrap() {}
+        other.sync().unwrap();
+        let got = keys::read(&keys::path(&k), &other.get(&keys::path(&k)).unwrap()).unwrap();
+        assert!(got.key == k.key && got.of == k.of);
+        // offered first, this device's own after it, and signed with
+        let own = d.ssh_key().unwrap();
+        assert_eq!(d.computer_offers(&k.of).unwrap(), [k.key.clone(), own.clone()]);
+        assert_eq!(d.computer_offers("fedcba9876543210").unwrap(), [own]);
+        // no backup of a computer is made of it
+        assert!(saves::computers(&live).unwrap().is_empty());
+        // the laptop leaves
+        let laptop = d.with_client(|c| Ok(c.devices().into_iter().find(|d| !d.3).unwrap().0)).unwrap();
+        d.by("computers").with_client_lent(|c| c.retire(&format!("{laptop:x}")).map_err(|e| e.to_string())).unwrap();
+        assert_eq!(d.devices_gone().unwrap(), [laptop].into());
     }
 }

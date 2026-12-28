@@ -33,6 +33,8 @@ commonty computer ssh <name> uname -a
 
 The app asks before it lets `ssh` sign in.
 
+Every device of your account opens your computers. One you made with an earlier version opens on your other devices once the device you made it on has been on, with the computer running.
+
 ## If something goes wrong
 
 - It will not open: the computer must show as running. Commonty must be open and unlocked.

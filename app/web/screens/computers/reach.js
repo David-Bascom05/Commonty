@@ -9,7 +9,7 @@ import { invoke, fail, toast } from "../../app.js";
 
 const ask = (action) => invoke("computers", { action });
 const SECURE = [443, 8443];
-const address = (port, here) => `${SECURE.includes(port) ? "https" : "http"}://localhost:${here}`;
+const address = (port, here) => `${SECURE.includes(port) ? "https" : "http"}://127.0.0.1:${here}`;
 
 export function reachPopup(c) {
   let there = false, open = true, was = "", timer = 0;
@@ -23,7 +23,7 @@ export function reachPopup(c) {
   const copy = async (port) => {
     let here;
     try { ({ here } = await ask({ do: "reachOpen", id: c.id, port })); } catch (e) { fail(`Could not open it: ${e}`); return; }
-    try { await navigator.clipboard.writeText(`localhost:${here}`); toast(`Copied localhost:${here}`); } catch { fail("Could not copy"); }
+    try { await navigator.clipboard.writeText(`127.0.0.1:${here}`); toast(`Copied 127.0.0.1:${here}`); } catch { fail("Could not copy"); }
     look();
   };
   const typed = () => {
@@ -54,11 +54,11 @@ export function reachPopup(c) {
       return;
     }
     // closed before it was there: nobody waits for it
-    if (!open) { if (!v.ports) ask({ do: "reachEnd", id: c.id }).catch(fail); return; }
+    if (!open) { if (!there) ask({ do: "reachEnd", id: c.id }).catch(fail); return; }
     const now = JSON.stringify(v);
     if (now !== was) { was = now; draw(v); }
     clearTimeout(timer);
-    timer = setTimeout(look, v.ports ? 3000 : 1000);
+    timer = setTimeout(look, 3000);
   };
   import("../../kit/iconbutton.js").catch(fail); // read when first needed
   const p = popup({ title: `Open from ${c.name}`, className: "cp-reach-pop", body: el("div", {}, box, by),

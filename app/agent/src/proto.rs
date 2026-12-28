@@ -426,11 +426,15 @@ pub enum Request {
     /// nothing listens anywhere else, and it ends with the connection
     #[serde(rename = "computers.connect")]
     ComputersConnect { name: String },
-    /// this device's SSH public key, the one its computers let in
+    /// this device's SSH public key, and with a computer's name every public
+    /// key to try there
     #[serde(rename = "computers.key")]
-    ComputersKey,
-    /// a signature with that key over one SSH login (an ssh-agent's sign
-    /// request), hex; the app signs only a public-key login for its key
+    ComputersKey {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// a signature with one of those keys over one SSH login (an ssh-agent's
+    /// sign request), hex; the app signs only a public-key login for its key
     #[serde(rename = "computers.sign")]
     ComputersSign { data: String },
     /// the logins that fit a site, by title and user name, no secret; the
@@ -949,7 +953,7 @@ impl Request {
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
-            ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
+            ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey { .. } | ComputersSign { .. } => Service::Computers,
             PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsNewPasskey { .. } | PasswordsMakePasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
@@ -966,7 +970,7 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
+            | ComputersKey { .. } | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsPasskeys { .. } | PasswordsNewPasskey { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
@@ -1037,7 +1041,7 @@ impl Request {
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
             ComputersConnect { .. } => "computers.connect",
-            ComputersKey => "computers.key",
+            ComputersKey { .. } => "computers.key",
             ComputersSign { .. } => "computers.sign",
             PasswordsFits { .. } => "passwords.fits",
             PasswordsFill { .. } => "passwords.fill",
@@ -1396,7 +1400,7 @@ impl Request {
                 photo_ids(ids)
             }
             PhotosTrash { ids } => photo_ids(ids),
-            ComputersList | ComputersKey | PasswordsOpen => Ok(()),
+            ComputersList | ComputersKey { name: None } | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
             PasswordsFind { text, origin } => {
                 if text.trim().is_empty() || text.len() > 200 || text.chars().any(|c| hidden(c) || c.is_control()) {
@@ -1444,7 +1448,7 @@ impl Request {
                 }
                 id.as_deref().map_or(Ok(()), login_id)
             }
-            ComputersReach { name } | ComputersConnect { name } => {
+            ComputersReach { name } | ComputersConnect { name } | ComputersKey { name: Some(name) } => {
                 let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")
                     && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
                 if !ok {
@@ -1680,6 +1684,8 @@ mod tests {
     fn computers_requests_are_checked() {
         assert_eq!(p(json!({ "do": "computers.list" })).unwrap().service(), Service::Computers);
         assert!(p(json!({ "do": "computers.key" })).is_ok());
+        assert!(p(json!({ "do": "computers.key", "name": "dev" })).is_ok());
+        assert!(p(json!({ "do": "computers.key", "name": "-x y" })).is_err());
         assert!(p(json!({ "do": "computers.reach", "name": "dev-1" })).is_ok());
         assert!(p(json!({ "do": "computers.connect", "name": "dev-1" })).is_ok());
         for bad in ["Dev", "-dev", "a--b", "dev.alice", "", &"a".repeat(41)] {

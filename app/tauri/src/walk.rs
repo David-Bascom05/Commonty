@@ -3192,8 +3192,8 @@ fn desktop() -> Vec<Step> {
         // what listens on it: connecting, then a row for each, opened, one by
         // its number, one refused, and all of it let go of
         s("ComputerReach", "__w.click('.cp-connect button', 'Open website or program'); setTimeout(() => { window.__cpReach = document.querySelector('.cp-reach')?.textContent; }, 400)", "=window.__cpReach?.includes('Connecting') && [...document.querySelectorAll('.cp-reach c-row')].map((r) => r.querySelector('.title').textContent).join() === 'node,Port 5432'"),
-        s("ComputerReachOpen", "__w.click('.cp-reach c-row:last-child button', 'Open')", "=document.querySelector('.cp-reach c-row:last-child .meta')?.textContent === 'http://localhost:40123' && !document.querySelector('.c-toast.error')"),
-        s("ComputerReachTyped", "__w.type('.cp-reach-by input', '8443'); __w.click('.cp-reach-by button', 'Open')", "=document.querySelector('.cp-reach c-row:last-child .meta')?.textContent === 'https://localhost:8443'"),
+        s("ComputerReachOpen", "__w.click('.cp-reach c-row:last-child button', 'Open')", "=document.querySelector('.cp-reach c-row:last-child .meta')?.textContent === 'http://127.0.0.1:40123' && !document.querySelector('.c-toast.error')"),
+        s("ComputerReachTyped", "__w.type('.cp-reach-by input', '8443'); __w.click('.cp-reach-by button', 'Open')", "=document.querySelector('.cp-reach c-row:last-child .meta')?.textContent === 'https://127.0.0.1:8443'"),
         s("ComputerReachRefused", "__w.type('.cp-reach-by input', '1'); __w.click('.cp-reach-by button', 'Open')", "=document.querySelector('.c-toast.error:last-child')?.textContent.includes('nothing answers there')"),
         s("ComputerReachOver", "__w.click('.cp-reach-pop button', 'Disconnect')", "=!document.querySelector('.c-veil')"),
         // no terminal opened: said, never nothing

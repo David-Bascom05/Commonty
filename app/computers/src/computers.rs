@@ -381,37 +381,53 @@ fn program_here(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     c
 }
 
-/// What runs on a computer (reach.rs): `reach` starts the way there and says
-/// how far it is, then what listens; `reachOpen` puts one port on this
-/// device; `reachEnd` lets go of all of it
+/// What runs on a computer (reach.rs): `reach` makes the way there and says
+/// what listens; `reachOpen` puts one port on this device; `reachEnd` lets go
+/// of all of it
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn reached(sitting: &Sitting, action: &Value, id: &str, name: &str) -> Result<Value, String> {
-    use crate::reach::{Is, Way, Ways};
-    let ssh = || program_here("ssh");
+    use crate::reach::{Way, Ways};
     if action["do"] == "reachEnd" {
         sitting.memory(|w: &mut Ways| w.end(id));
         return Ok(json!({ "ended": true }));
     }
-    let way = if action["do"] == "reach" {
-        sitting.memory(|w: &mut Ways| w.to(id, || Way::start(command_here(name)?))).ok_or("locked")??
-    } else {
-        sitting.memory(|w: &mut Ways| w.of(id)).flatten().ok_or("not connected to it")?
-    };
-    match way.is() {
-        Is::Connecting => return Ok(json!({ "connecting": true })),
-        // the next ask starts again
-        Is::Over(why) => {
-            sitting.memory(|w: &mut Ways| w.end(id));
-            return Err(why);
-        }
-        Is::There => {}
-    }
+    let d = sitting.device();
+    let way = sitting.memory(|w: &mut Ways| w.of(id)).ok_or("locked")?;
     if action["do"] == "reachOpen" {
         let port = action["port"].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|p| *p > 0).ok_or("a port is a number up to 65535")?;
-        return Ok(json!({ "here": way.open(ssh, port)? }));
+        let way = way.ok_or("not connected to it")?;
+        let door = d.computer_door(id, name)?;
+        return Ok(json!({ "here": way.open(&|| door.login(), port)? }));
     }
-    way.look(ssh())?;
-    Ok(way.shown())
+    let way = match way {
+        Some(w) => w,
+        // a lock meanwhile drops it, which ends it
+        None => {
+            let new = Way::start(d.computer_door(id, name)?.login())?;
+            connected(&d.dir, &d.username()?, name, commonty_app_device::device::now());
+            sitting.memory(|w: &mut Ways| w.add(id, new)).ok_or("locked")?
+        }
+    };
+    // the next ask starts again
+    way.look().inspect_err(|_| { sitting.memory(|w: &mut Ways| w.end(id)); })
+}
+
+/// What a login to one computer from here takes
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub struct Door<'a> {
+    user: String,
+    keys: Vec<ed25519_dalek::SigningKey>,
+    carry: Box<dyn Fn(std::net::TcpStream) + 'a>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Door<'_> {
+    pub fn login(&self) -> crate::keys::Login<'_> {
+        self.by(&self.keys)
+    }
+    pub fn by<'a>(&'a self, keys: &'a [ed25519_dalek::SigningKey]) -> crate::keys::Login<'a> {
+        crate::keys::Login { ssh: program_here("ssh"), user: &self.user, keys, carry: &*self.carry }
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -547,6 +563,13 @@ pub trait ComputersExt {
     fn computer_made(&self, sitting: &Sitting, username: &str, action: &Value, disks: Option<(u64, u64)>) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
     fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>;
+    fn devices_gone(&self) -> Result<std::collections::BTreeSet<u64>, String>;
+    fn computer_id(&self, name: &str) -> Result<String, String>;
+    fn computer_keys(&self) -> Result<(Vec<crate::keys::Kept>, Option<String>), String>;
+    fn computer_key_add(&self, key: &crate::keys::Kept) -> Result<(), String>;
+    fn computer_offers(&self, id: &str) -> Result<Vec<ed25519_dalek::SigningKey>, String>;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn computer_door(&self, id: &str, name: &str) -> Result<Door<'_>, String>;
 }
 
 impl ComputersExt for Device {
@@ -633,6 +656,11 @@ impl ComputersExt for Device {
                 let list = self.computers_listed(sitting, &username)?.0;
                 let opened: serde_json::Map<String, Value> = computers_only(&list, &username).iter()
                     .filter_map(|c| Some((c["id"].as_str()?.to_string(), json!(all.get(&format!("{username}/{}", c["name"].as_str()?))?.last()?)))).collect();
+                // of one computer: the key of its own, once the account has one
+                if let Some(id) = action["id"].as_str() {
+                    let (all, _) = self.computer_keys()?;
+                    v["its"] = all.iter().any(|k| k.of == id).then(|| crate::keys::offered(&all, id, None).first().map(key_shown)).flatten().unwrap_or(Value::Null);
+                }
                 v["opened"] = json!(opened);
                 Ok(v)
             }
@@ -692,12 +720,14 @@ impl ComputersExt for Device {
     fn computer_made(&self, sitting: &Sitting, username: &str, action: &Value, disks: Option<(u64, u64)>) -> Result<Value, String> {
         let mut id = [0u8; 8];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
-        let public = openssh_public(&self.ssh_key()?.verifying_key().to_bytes());
-        let mut ask = ask(&hex::encode(id), username, &public, action)?;
+        // a key of its own, in the account's storage before there is a computer
+        let key = crate::keys::made(&hex::encode(id), commonty_app_device::device::now(), self.devices_gone()?)?;
+        let mut ask = ask(&hex::encode(id), username, &crate::keys::line(&key.key), action)?;
         if let Some((root, home)) = disks {
             ask["rootBytes"] = json!(root);
             ask["homeBytes"] = json!(home);
         }
+        self.computer_key_add(&key)?;
         let c = self.computer_call("computer-create", ask.to_string())?;
         LIST.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
         GAMES.with(|| sitting.stands(), |l| l.changed(username, commonty_app_device::device::now(), &c));
@@ -830,6 +860,72 @@ impl ComputersExt for Device {
         Ok((name, v))
     }
 
+    /// Every key to the account's computers in its storage, and why one of
+    /// them did not come
+    fn computer_keys(&self) -> Result<(Vec<crate::keys::Kept>, Option<String>), String> {
+        self.with_client(|c| {
+            let (mut out, mut wrong) = (vec![], None);
+            for l in c.list_under(crate::keys::FOLDER) {
+                match c.get(&l.name).map(Zeroizing::new) {
+                    Ok(b) => out.extend(crate::keys::read(&l.name, &b)),
+                    Err(e) => wrong = Some(format!("a key in your storage did not come: {e}")),
+                }
+            }
+            Ok((out, wrong))
+        })
+    }
+
+    fn computer_key_add(&self, key: &crate::keys::Kept) -> Result<(), String> {
+        self.by("computers").with_client_lent(|c| {
+            c.put(&crate::keys::path(key), &crate::keys::written(key)).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        })
+    }
+
+    fn devices_gone(&self) -> Result<std::collections::BTreeSet<u64>, String> {
+        self.with_client(|c| Ok(c.devices().into_iter().filter(|d| d.2).map(|d| d.0).collect()))
+    }
+
+    fn computer_offers(&self, id: &str) -> Result<Vec<ed25519_dalek::SigningKey>, String> {
+        let (all, wrong) = self.computer_keys()?;
+        if let Some(e) = wrong {
+            eprintln!("computers: {e}");
+        }
+        Ok(crate::keys::offered(&all, id, Some(&self.ssh_key()?)))
+    }
+
+    fn computer_id(&self, name: &str) -> Result<String, String> {
+        let list = self.computers(&json!({ "do": "list" }))?;
+        list["computers"].as_array().and_then(|l| l.iter().find(|c| c["name"] == name)).and_then(|c| c["id"].as_str()).map(String::from)
+            .ok_or_else(|| format!("{name}: no computer of yours by that name"))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn computer_door(&self, id: &str, name: &str) -> Result<Door<'_>, String> {
+        let (address, user) = self.computer_address(name)?;
+        let user = user.as_str().filter(|u| !u.is_empty() && !u.starts_with('-')).ok_or("the controller named no login")?.to_string();
+        let keys = self.computer_offers(id)?;
+        // in the app where it is on the network there, else through the system
+        let carry: Box<dyn Fn(std::net::TcpStream) + '_> = match self.privnet.reach(&address).zip(self.net.router()) {
+            Some(((stack, ip), (_, rt, _))) => Box::new(move |s| {
+                let (rt, stack) = (rt.clone(), stack.clone());
+                let Ok(into) = s.try_clone() else { return };
+                self.behind("computers", move |_| commonty_app_device::privnet::carry(&rt, &stack, (ip, 22).into(), Box::new(s), Box::new(crate::keys::Whole(into))));
+            }),
+            None => {
+                let st = self.privnet.status(self.net.router().map(|r| r.0).as_ref());
+                if !st["networks"].as_array().into_iter().flatten().any(|n| n["kind"] == "member" && n["joined"].get("system").is_some()) {
+                    return Err(format!("{name} is not on a network this device is on"));
+                }
+                Box::new(move |s| {
+                    let address = address.clone();
+                    self.behind("computers", move |_| crate::keys::between(s, &address));
+                })
+            }
+        };
+        Ok(Door { user, keys, carry })
+    }
+
     // one of the member's computers by name: its `.internal` address and login
     fn computer_address(&self, name: &str) -> Result<(String, Value), String> {
         let list = self.computers(&json!({ "do": "list" }))?;
@@ -851,7 +947,15 @@ impl ComputersExt for Device {
                 let v = self.computers(&json!({ "do": "list" }))?;
                 Ok(Reply::Json(v["computers"].clone()))
             }
-            Request::ComputersKey => Ok(Reply::Json(key_shown(&self.ssh_key()?))),
+            // every key to try at one, this device's own by itself
+            Request::ComputersKey { name } => {
+                let mut v = key_shown(&self.ssh_key()?);
+                if let Some(name) = name {
+                    let id = self.computer_id(&name)?;
+                    v["keys"] = self.computer_offers(&id)?.iter().map(|k| json!(hex::encode(k.verifying_key().to_bytes()))).collect();
+                }
+                Ok(Reply::Json(v))
+            }
             Request::ComputersReach { name } => {
                 let (address, user) = self.computer_address(&name)?;
                 // on the member's network through the system: by name;
@@ -872,7 +976,12 @@ impl ComputersExt for Device {
                 })))
             }
             Request::ComputersSign { data } => {
-                Ok(Reply::Json(login_signed(&data, &self.ssh_key()?)?))
+                let own = self.ssh_key()?;
+                if let Ok(v) = login_signed(&data, &own) {
+                    return Ok(Reply::Json(v));
+                }
+                self.computer_keys()?.0.iter().find_map(|k| login_signed(&data, &k.key).ok()).map(Reply::Json)
+                    .ok_or_else(|| "not a public-key login for a key to your computers".into())
             }
             _ => Err("not a computers request".into()),
         }

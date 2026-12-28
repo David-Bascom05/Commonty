@@ -1003,14 +1003,25 @@ fn ssh(name: &str, rest: &[String]) -> Result<(), String> {
     req.check()?;
     let mut client = Client::connect(Service::Computers)?;
     let reach = client.call(&req)?;
-    let key = client.call(&Request::ComputersKey)?;
-    let raw = key["raw"].as_str().ok_or("the app named no key")?;
-    let mut pk = [0u8; 32];
-    if raw.len() != 64 {
-        return Err("the app's key does not read".into());
+    let key = client.call(&Request::ComputersKey { name: Some(name.to_string()) })?;
+    // each to try there; an app from before names its own alone
+    let named: Vec<&str> = match key["keys"].as_array() {
+        Some(all) => all.iter().filter_map(|k| k.as_str()).collect(),
+        None => key["raw"].as_str().into_iter().collect(),
+    };
+    let mut pks = vec![];
+    for raw in named {
+        if raw.len() != 64 || !raw.is_ascii() {
+            return Err("the app's key does not read".into());
+        }
+        let mut pk = [0u8; 32];
+        for (i, b) in pk.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16).map_err(|_| "the app's key does not read")?;
+        }
+        pks.push(pk);
     }
-    for (i, b) in pk.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16).map_err(|_| "the app's key does not read")?;
+    if pks.is_empty() {
+        return Err("the app named no key".into());
     }
     let host = reach["host"].as_str().ok_or("the app named no address")?.to_string();
     let user = reach["user"].as_str().ok_or("the app named no login")?.to_string();
@@ -1031,7 +1042,7 @@ fn ssh(name: &str, rest: &[String]) -> Result<(), String> {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
-            let c = c.clone();
+            let (c, pks) = (c.clone(), pks.clone());
             std::thread::spawn(move || {
                 let mut sign = |data: &[u8]| -> Result<[u8; 64], String> {
                     let data: String = data.iter().map(|b| format!("{b:02x}")).collect();
@@ -1043,7 +1054,7 @@ fn ssh(name: &str, rest: &[String]) -> Result<(), String> {
                     }
                     Ok(sig)
                 };
-                commonty_agent::sshagent::serve(&mut conn, &pk, &mut sign);
+                commonty_agent::sshagent::serve(&mut conn, &pks, &mut sign);
             });
         }
     });

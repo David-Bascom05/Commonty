@@ -103,7 +103,7 @@ function accessTab() {
     const mine = known.filter((c) => !gone(c));
     return [terminal,
       section("Access key", rows(keyRow(v))),
-      mine.length ? el("section", { className: "sect cp-wide" }, el("h2", { text: "Computers" }), el("p", { className: "cp-quiet", text: "A computer lets in the key of the device it was made on." }),
+      mine.length ? el("section", { className: "sect cp-wide" }, el("h2", { text: "Computers" }), el("p", { className: "cp-quiet", text: "Each has a key of its own, and every device of your account opens it." }),
         rows(...mine.map((c) => el("c-row", { icon: "terminal", title: c.name, meta: opened(v.opened[c.id]), action2: "Settings",
           onaction2: () => go("computerSettings", { id: c.id, tab: "access" }) })))) : null];
   });
@@ -200,12 +200,12 @@ function generalTab(c) {
 
 function oneAccessTab(c) {
   const key = el("div", { className: "card rows" }, el("div", { className: "empty", text: "Loading…" }));
-  const run = () => ask({ do: "access" }).then((v) => key.replaceChildren(keyRow(v), value("clock", "Last opened from this device", v.opened[c.id] ? when(v.opened[c.id]) : "Not yet")))
+  const run = () => ask({ do: "access", id: c.id }).then((v) => key.replaceChildren(v.its ? copied("key", "This computer's SSH key", v.its.fingerprint, v.its.key) : keyRow(v), value("clock", "Last opened from this device", v.opened[c.id] ? when(v.opened[c.id]) : "Not yet")))
     .catch((e) => key.replaceChildren(says(el("div", { className: "empty" }), String(e))));
   run();
   return sections(
     section("Address", rows(copied("terminal", "SSH", sshLine(c)), copied("globe", "On your network", c.address), copied("person", "Login", c.user))),
-    section("Access key", key, el("p", { className: "cp-quiet cp-after", text: "It lets in the key of the device it was made on." })));
+    section("Access key", key, el("p", { className: "cp-quiet cp-after", text: "Every device of your account opens it. A computer made with an earlier version opens on your other devices once the one it was made on has been on." })));
 }
 
 export const computerSettings = {

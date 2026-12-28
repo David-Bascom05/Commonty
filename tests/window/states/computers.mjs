@@ -18,7 +18,7 @@ const APP = `(() => {
     computers: (a) => ({ known: null, list: { computers: window.__mode === "full" ? all : [], room: window.__mode === "full" ? room : {}, images: window.__mode === "full" ? images : images.slice(0, 1) },
       now: { running: true, since: now - 7200, cpu: 0.4, memory: { used: 3 * GB, total: 4 * GB }, system: { used: 5 * GB, total: 16 * GB }, home: { used: 30 * GB, total: 32 * GB },
         events: [{ what: "failed", why: "its box has no room for 4 GB more", at: now - 90 }, { what: "started", at: now - 7200 }] },
-      reach: window.__mode === "full" ? { ports: [{ port: 3000, name: "node", here: 3000 }, { port: 5432, name: null, here: null }, { port: 8080, name: "a-program-with-a-very-long-name-of-forty-1", here: 49152 }] } : { connecting: true },
+      reach: window.__mode === "full" ? { ports: [{ port: 3000, name: "node", here: 3000 }, { port: 5432, name: null, here: null }, { port: 8080, name: "a-program-with-a-very-long-name-of-forty-1", here: 49152 }] } : new Promise(() => {}),
       saves: window.__mode === "full" ? { saves: Array.from({ length: 40 }, (_, n) => ({ at: now - 3000 - n * 86400, save: String(n).padStart(16, "0") })), doing: "save", step: { what: "saving", done: 3, of: 8 }, bytes: 18 * GB, error: null }
         : { saves: [], doing: null, step: {}, error: "your storage has no room for its save: it takes 12.4 GB" },
       savesKept: { computers: window.__mode === "full" ? [{ id: "a", name: "dev", here: true, at: now - 3000, count: 40, bytes: 18 * GB, os: "nixos", cores: 2, memory: 4 },

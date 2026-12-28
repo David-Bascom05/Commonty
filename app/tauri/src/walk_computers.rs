@@ -62,7 +62,7 @@ fn view(m: &Made) -> Value {
 }
 
 /// the way to the one computer it reaches: since when, and what is open here
-static REACHED: Mutex<Option<(std::time::Instant, std::collections::BTreeMap<u64, u64>)>> = Mutex::new(None);
+static REACHED: Mutex<Option<std::collections::BTreeMap<u64, u64>>> = Mutex::new(None);
 /// this computer has no terminal program
 pub(crate) static NO_TERMINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -181,11 +181,12 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             commonty_app_computers::computers::terminal_told(action, |f| f(OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())),
         // a way there that takes a second, two programs, and any port but 1
         "reach" => {
-            let mut w = REACHED.lock().unwrap_or_else(|e| e.into_inner());
-            let (since, open) = w.get_or_insert_with(|| (std::time::Instant::now(), Default::default()));
-            if since.elapsed().as_secs() < 1 {
-                return Ok(json!({ "connecting": true }));
+            // the first login takes its time
+            if REACHED.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+                std::thread::sleep(std::time::Duration::from_secs(1));
             }
+            let mut w = REACHED.lock().unwrap_or_else(|e| e.into_inner());
+            let open = w.get_or_insert_with(Default::default);
             let mut ports = vec![(3000, Some("node")), (5432, None)];
             ports.extend(open.keys().filter(|p| ![3000, 5432].contains(*p)).map(|p| (*p, None)));
             Ok(json!({ "ports": ports.iter().map(|(p, n)| json!({ "port": p, "name": n, "here": open.get(p) })).collect::<Vec<_>>() }))
@@ -196,7 +197,7 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                 return Err("nothing answers there".into());
             }
             let mut w = REACHED.lock().unwrap_or_else(|e| e.into_inner());
-            let open = &mut w.as_mut().ok_or("not connected to it")?.1;
+            let open = &mut w.as_mut().ok_or("not connected to it")?;
             Ok(json!({ "here": *open.entry(port).or_insert(if port == 5432 { 40_123 } else { port }) }))
         }
         "reachEnd" => {
@@ -237,6 +238,9 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         "access" => {
             let mut v = commonty_app_computers::computers::key_shown(&ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
             v["opened"] = json!({ "0123456789abcdef": 1_797_092_800u64 });
+            if action["id"].is_string() {
+                v["its"] = commonty_app_computers::computers::key_shown(&ed25519_dalek::SigningKey::from_bytes(&[8; 32]));
+            }
             Ok(v)
         }
         "allowance" => {
