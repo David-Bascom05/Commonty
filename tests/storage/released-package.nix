@@ -1,12 +1,13 @@
 # The released storage programs as its boxes run them, from the release's own
-# binary cache, pinned by hash: never compiled here. Bump it with each release.
+# binary cache, pinned by hash: never compiled here. Moved by
+# .github/release/released.py.
 # An x86_64 release, so x86_64 only.
 { pkgs }:
 pkgs.stdenv.mkDerivation {
-  name = "commonty-storage-released-0.47";
+  name = "commonty-storage-released-0.48";
   src = pkgs.fetchurl {
-    url = "https://github.com/David-Bascom05/Commonty/releases/download/v0.47/sha256-0h9635nk834071q6kwazg4dsy46slvsbpv9sngll55m686bfh6lw.nar.zst";
-    sha256 = "3f3a3aeeff38c2dec7a4eaca725ae8fc5073db08eedd1eb01539cf585459e66f";
+    url = "https://github.com/David-Bascom05/Commonty/releases/download/v0.48/sha256-1c6p4mskl4dxfljswm2zrgrilla1w4hnks90mswyrwd5lpxya1j5.nar.zst";
+    sha256 = "44a54dcc98ea2bb1276d891cd041fc3d11d39ce070aab5fab7eef05b841006ff";
   };
   nativeBuildInputs = [
     pkgs.zstd

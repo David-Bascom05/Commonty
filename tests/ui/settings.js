@@ -78,12 +78,14 @@ const TESTS = {
       must(setting(title).textContent.includes("Not saved"), `${title} is not marked`);
     }
   },
-  async "comments that cannot be read now are the owner's to leave"() {
+  async "what cannot be read now is the owner's to leave, each kind named"() {
     const no = "stopped before anything was cleared: 1 of your boxes does not answer. Try again when every box answers, or go on without what is missing";
     const p = await page("access", { repo: { public: true }, setPublic: (repo, open, without) => { if (!without) throw new Error(no); } });
     await press("Make private");
     const popup = document.querySelector(".c-popup");
-    must(popup?.textContent.includes("gone for good"), `not asked: ${popup?.textContent}`);
+    for (const kind of ["gone for good", "pushes", "releases", "packages", "CI runs", "issues", "pull requests", "comments", "large files"]) {
+      must(popup?.textContent.includes(kind), `${kind} not named: ${popup?.textContent}`);
+    }
     await press("Cancel", popup);
     must(p.asked("setPublic").length === 1, "went on after Cancel");
     await press("Make private");

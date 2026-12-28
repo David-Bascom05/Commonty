@@ -187,6 +187,11 @@ source's address among `releaseCaches` stands for that release's files. During
 a trial, "a release can still be fetched" means that release's own
 `release.json`, never the index.
 
+**Every box release ends with its pin**, once the boxes have it:
+`python3 .github/release/released.py`, in a pull request of its own. It moves the
+release that the tests of mixed releases and of going back run beside main's code
+(`released` in `flake.nix`, its lock, and its storage programs).
+
 ### In two steps, with build provenance
 
 `commonty release --key <key> --yes --no-upload --out <dir>` builds and signs
