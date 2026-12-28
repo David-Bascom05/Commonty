@@ -35,10 +35,10 @@ pub struct Opened {
     pub id: Id,
     pub summary: Summary,
     pub origin: Origin,
-    // of one that is unverified: the member whose device it says signed it, when
-    // that signature is sound. The names table asked did not list the device
-    // for them, which a newer one may
-    pub claimed: Option<Key>,
+    // of one that is unverified: the member whose device it says signed it, and
+    // that device, when its signature is sound. The names table asked did not
+    // list the device for them, which a newer one may
+    pub claimed: Option<(Key, Key)>,
     pub raw: Vec<u8>,
 }
 
@@ -89,7 +89,7 @@ pub fn open_mail(
             if devices_of(&account).contains(&device) {
                 Origin::Member(account)
             } else {
-                claimed = Some(account);
+                claimed = Some((account, device));
                 Origin::Unverified
             }
         }

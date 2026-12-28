@@ -551,6 +551,7 @@ function drawList(from = 0) {
 
 // in Sent: one that did not reach someone outside, or waits to go to them
 function standsOut(e) {
+  if (e.label === "removed") return el("span", { className: "versions", text: "From a device since removed" });
   const all = outsideOf(e), back = all.filter(cameBack);
   if (back.length) return el("span", { className: "versions", text: `Not delivered to ${back.map((m) => m.to).join(", ")}` });
   return all.some((m) => m.state === "waiting") ? el("span", { className: "versions", text: "Waiting to send" }) : null;
@@ -902,7 +903,9 @@ function drawMessage() {
 
   const name = e.sent ? e.to : (e.member ? e.from : (e.from || e.fromAddress));
   const badges = [];
+  const removed = e.label === "removed";
   if (e.member) badges.push(el("c-badge", { text: "Member", tone: "green" }));
+  else if (removed) badges.push(el("c-badge", { text: "Removed device", tone: "amber" }));
   else if (!e.sent) {
     badges.push(el("c-badge", { text: "Outside", tone: "grey" }));
     if (e.label === "unchecked") badges.push(el("c-badge", { text: "Sender not checked yet", tone: "grey" }));
@@ -912,7 +915,7 @@ function drawMessage() {
   // to one, the whole address; to several, their names
   const whom = to.length + cc.length + bcc.length > 1
     ? [to.join(", "), cc.length && `Cc ${cc.join(", ")}`, bcc.length && `Bcc ${bcc.join(", ")}`].filter(Boolean).join(" · ") : full(e.to);
-  const route = `${e.sent ? full(status.username) : e.member ? full(e.from) : e.fromAddress} → ${whom}`;
+  const route = `${e.sent ? full(status.username) : e.member || removed ? full(e.from) : e.fromAddress} → ${whom}`;
   const before = (t) => idsOf(e).indexOf(t.entry.id) < idsOf(e).indexOf(e.id);
   const turns = m.conversation ?? [];
   const parts = [
@@ -927,6 +930,7 @@ function drawMessage() {
   ];
   // a display name dressed as another address: the real one, first
   if (e.spoofed) parts.push(el("c-notice", { tone: "warn", text: `Really from ${e.fromAddress}` }));
+  if (removed) parts.push(el("c-notice", { tone: "warn", text: "Sent from a device that has since been removed" }));
   // what became of it, for each outside whom it did not reach yet
   for (const o of outsideOf(e)) {
     const said = { waiting: `To ${o.to}: ${goesAt(o)}`, reported: `${o.to} marked it as spam` }[o.state] ?? `Not delivered to ${o.to}${o.why ? `: ${o.why}` : ""}`;

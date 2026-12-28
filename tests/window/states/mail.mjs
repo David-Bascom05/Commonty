@@ -14,7 +14,7 @@ const APP = `(() => {
   // the first is the newest of three
   const talk = ["41", "40", "1"], bob = { member: true, from: "bob", canReply: true };
   const older = [one("41", { sent: true, member: true, from: "ann", to: "bob" }), one("40", { ...bob, subject: "Re: About the boiler", read: false })];
-  const all = [one("1", { ...bob, read: false, conversation: talk, start: "It is loud again. <b>Could</b> you look at it on Tuesday, before the heating is due to go on" }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "" }), one("31", { fromAddress: "", label: "unchecked", subject: "From a new device" })];
+  const all = [one("1", { ...bob, read: false, conversation: talk, start: "It is loud again. <b>Could</b> you look at it on Tuesday, before the heating is due to go on" }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "" }), one("31", { fromAddress: "", label: "unchecked", subject: "From a new device" }), one("32", { from: "bob", fromAddress: "", label: "removed", canReply: true, subject: "From an old phone" })];
   const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
   const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
@@ -965,6 +965,11 @@ await look({
       await see(`document.querySelector('.msg[data-id="31"] .who')?.textContent === "Sender not checked yet"`, "the list does not say that a sender is not checked yet");
       await row("31");
       await see(`document.querySelector(".reader .names")?.textContent.includes("Sender not checked yet") && !document.querySelector(".reader .names").textContent.includes("Unverified")`, "a message does not say that its sender is not checked yet");
+      // so does mail from a device that was removed since
+      await mail();
+      await see(`document.querySelector('.msg[data-id="32"]')?.innerText.includes("From a device since removed")`, "the list does not mark mail from a removed device");
+      await row("32");
+      await see(`document.querySelector(".reader .names")?.textContent.includes("bobRemoved device") && document.querySelector(".reader")?.innerText.includes("Sent from a device that has since been removed") && !document.querySelector(".reader").innerText.includes("Unverified")`, "a message does not say that its device was removed");
       if (await p.run("innerWidth") > 700) {
         await press("Sent");
         await see(`!${line}.checkVisibility()`, "Sent says that mail does not open");

@@ -394,7 +394,7 @@ fn a_members_mail_by_a_device_the_list_lacks_says_whose_it_claims_to_be() {
     let known = open(&s, vec![device.verifying_key().to_bytes()]);
     assert_eq!((known.origin, known.claimed), (Origin::Member(bob), None));
     let o = open(&s, vec![]);
-    assert_eq!((o.origin, o.claimed), (Origin::Unverified, Some(bob)));
+    assert_eq!((o.origin, o.claimed), (Origin::Unverified, Some((bob, device.verifying_key().to_bytes()))));
     // for someone else: no newer list would make it this member's
     let other = seal_for_member(&pk, 0, &bob, &device, to("carol"), b"body").unwrap();
     assert_eq!(open(&other, vec![]).claimed, None);
