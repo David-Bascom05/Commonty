@@ -6,6 +6,7 @@
 import { el } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { toast } from "../../app.js";
+import * as here from "../../here.js";
 
 const byName = (a, b) => a.name.localeCompare(b.name);
 const MOST = 100; // letters of a name
@@ -72,7 +73,8 @@ export function playlists({ library, change, menu, show, trash, radio, queueing 
       { label: "Start radio", onpick: () => radio(song) },
       { label: "Add to a playlist…", onpick: () => addTo(button, [song]) },
       p ? { label: "Remove from this playlist", onpick: () => change({ op: "take", id: p.id, at, song }, edit(p.id, (x) => ({ tracks: x.tracks.filter((_, i) => i !== at) }))) } : null,
-      // a catalogue's song is nobody's to throw away
+      // a catalogue's song is not in storage to keep, and nobody's to throw away
+      song.includes("/") ? null : here.item([{ app: "music", id: `t/${song}`, title: library().songs.find((s) => s.id === song)?.title || "A song" }]),
       song.includes("/") ? null : { label: "Move to Trash", onpick: () => trash(song) }]),
     addTo,
   };
