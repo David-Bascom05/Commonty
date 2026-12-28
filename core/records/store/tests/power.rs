@@ -959,3 +959,11 @@ fn a_sync_to_the_disk_fails_and_then_the_power_goes() {
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert!(failed > 5 && told >= 10 * failed, "{failed} failed, {told} confirmed");
 }
+
+/// Written after a sync, and the journal then goes bad twice before the next:
+/// that sync brings all of it over
+#[test]
+fn a_journal_goes_bad_twice_before_a_sync() {
+    use Step::*;
+    short(true, &[Sync, Write, Write, Write, Write, Write, Write, Write, Write]);
+}

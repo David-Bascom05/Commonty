@@ -27,6 +27,14 @@ pub fn nothing_here(path: &str) -> bool {
     !path.starts_with("/v1/") && path != crate::held::PAGE_PATH
 }
 
+/// The answer to a box asking for the month's allowance key while the Worker
+/// has no seed to make one from: the object would say the same. `seed_bound`
+/// is read from the request's own environment and nothing is kept, so a seed
+/// set later is asked for from the next request on
+pub fn no_allowance_key(method: &str, path: &str, seed_bound: bool) -> Option<(u16, &'static str)> {
+    (method == "GET" && path == "/v1/allowance/key" && !seed_bound).then_some((503, r#"{"error":"no allowance key"}"#))
+}
+
 #[derive(Default)]
 pub struct Kept {
     answers: BTreeMap<String, (u64, String)>,

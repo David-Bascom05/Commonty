@@ -56,7 +56,7 @@ as one that holds less; only the unfinished end of a last write is cut. Recovery
 does without a damaged `state` or `access` as it does without a missing one.
 Rests on *Crypto*. Code: `disk.rs` `next`; `files.rs` `check`; `checkpoint.rs`.
 Today: tested, for every bit of a journal and a bad bit in each byte of the other
-files (`hunt.rs`, `damage.rs`). **Was false**: 29.
+files (`hunt.rs`, `damage.rs`). **Was false**: 29, 51.
 
 **A4. After a sync to disk has failed, nothing is confirmed that rests on what
 that sync was to keep.**
@@ -228,7 +228,7 @@ size on a box is bounded by a multiple of its live records and the changes of th
 last agreement and 90 days.
 Rests on nothing; one writer can hold it up for 180 days. Today: tested
 (`growth_levels_off`). Not a matter of loss, and last to be proved. **Was false**:
-20, 31, 33.
+20, 31, 33, 50.
 
 ## E. A device that comes back
 
@@ -238,7 +238,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32.
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51.
 
 **E2. A change made again is the same change.**
 Exactly: it has the value, the kind, the amount and the writer's time of the first,
@@ -288,7 +288,7 @@ changes and all it had applied, can go on writing, and never deletes on that mem
 word alone.
 Rests on *Crypto*. Code: `ready`, `settled`, `publish`, `read_chain`. Today: tested
 by a member in the simulator that keeps to no rule, and by `rules.rs` check by check.
-**Was false**: 3, 11, 14, 15, 16, 17, 21, 22. **Known and open**: a link by a member since removed, read by nobody
+**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49. **Known and open**: a link by a member since removed, read by nobody
 before, that removes someone still listed, blocks further changes of who may write.
 
 ## G. A box can delay, and nothing more
@@ -315,7 +315,9 @@ device speaks for stays as it is. **Was false**: 25, 28, 37, 38.
 Where a checkpoint had settled under the part of the list the box lost, a device that
 joined meanwhile takes it on the word of one that comes back: a link that names the
 checkpoint and all who could write then. It is taken only if each of them signed for it,
-one of them still writes, and whoever writes now and is not named has nothing under it.
+one of them still writes, and whoever writes now and is not named has nothing under it:
+neither changes it holds nor changes it says are forgotten. Nor may it state an order
+number past the bound every batch keeps to (tested).
 Proved on the code (`vouched_spec`, `vouched_did_settle`, `a_lie_names_no_writer_away`):
 such a checkpoint did settle, **if the link names all who could write then**. That is the
 word of the listed device that made the link, by *Members* and nothing else. If it leaves
@@ -458,6 +460,14 @@ Each was red before its mend.
 | 41 | C3, F4 | A member could write over what another had counted before it joined again |
 | 42 | A4 | Opened again after a failed sync, a store went on over what the disk never got |
 | 43 | I1 | A read copy that could not be replaced was added to, and then passed for the present one |
+| 44 | E1 | On a folder put back from an older copy, a change written before the next sync was lost where a checkpoint had settled over its number |
+| 45 | E1 | A sync that learned only midway that its own log was closed ended well, with changes past the end that nobody counted |
+| 46 | E1 | On a folder put back from an older copy, a change was lost where the others had meanwhile closed the log on batches the folder did not hold |
+| 47 | E1 | On a folder that came back older and damaged, what was written next stood below what the device had written before, and was not said |
+| 48 | E1 | A change that was sent, left out where the others closed the log, and lost here to a damaged journal was not made again, though the box still held it |
+| 49 | F4 | A member could vouch for a checkpoint of its own making that said the others' changes were forgotten, or stood above any number they could write |
+| 50 | D5 | One stray name beside the settled checkpoints, before the first, and none was ever offered |
+| 51 | E1, A3 | A large change of a store on no list yet, read back while its log was left, did not open and was taken for empty: gone without a word |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

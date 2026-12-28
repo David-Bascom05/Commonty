@@ -201,7 +201,7 @@ pub(crate) fn own(chain: &Chain, log: LogId) -> Access {
     access
 }
 
-fn get(b: &dyn PieceStore, name: &str) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn get(b: &dyn PieceStore, name: &str) -> io::Result<Option<Vec<u8>>> {
     match b.get(name) {
         Ok(v) => Ok(Some(v)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -249,7 +249,7 @@ impl Store {
     /// The keys told who signs each log, as the links held say, without
     /// opening the journal
     pub(crate) fn expect_writers(dir: &Path, keys: &Keys, log: LogId) -> Result<(), Error> {
-        keys.expect(&read_links(dir, keys)?.0, log);
+        keys.expect(&read_links(dir, keys)?.0, &[log]);
         Ok(())
     }
 
@@ -268,7 +268,7 @@ impl Store {
             }
         };
         let state = State::load(dir, &keys)?;
-        keys.expect(&chain, log);
+        keys.expect(&chain, &[log]);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
         let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, syncing: false, _lock: lock };
         let after = store.after();
@@ -352,7 +352,7 @@ impl Store {
         }
         self.links.push(plain);
         self.save_links()?;
-        self.keys.expect(&self.chain, self.replica.log);
+        self.keys.expect(&self.chain, &[self.replica.log]);
         self.keep_writing();
         self.replica.set_access(own(&self.chain, self.replica.log));
         Ok(())
@@ -369,7 +369,8 @@ impl Store {
 
     /// Changes written here that no box has yet: they are on this device only
     pub fn not_on_boxes(&self) -> usize {
-        let sent = self.sent();
+        // what a closed log holds past its end counts nowhere
+        let sent = self.sent().min(self.chain.access.cut(&self.replica.log).map_or(u64::MAX, |c| c.0));
         self.replica.batches().filter(|x| x.0 == self.replica.log && x.1 >= sent).map(|x| x.1).collect::<BTreeSet<_>>().len()
     }
 
@@ -626,6 +627,14 @@ impl Syncing<'_> {
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         self.short = false;
         self.sync_with(boxes, now)?;
+        // the list may have told only now that this log was closed: what it
+        // sent past that counts for nobody until it is made again
+        for _ in 0..2 {
+            if !self.set_aside_itself() {
+                break;
+            }
+            self.sync_with(boxes, now)?;
+        }
         // not after a box failed: what it has could not be asked for
         let mut since = None;
         if self.replica.waits() {
@@ -674,6 +683,27 @@ impl Syncing<'_> {
         }
         if let Some(from) = self.forked(&able)? {
             self.note_fork(from)?;
+            // what is under a checkpoint is no longer there to compare: it may
+            // part earlier than the batches show
+            for b in &able {
+                self.settled_apart(*b)?;
+            }
+        }
+        // closed on batches this folder does not hold: it was put back from an
+        // older copy, and what is here under their numbers counts nowhere yet
+        if let Some((count, last)) = self.chain.access.cut(&self.replica.log) {
+            if self.replica.own_ends_otherwise(count, &last, self.sent()) {
+                self.parted()?;
+            }
+        }
+        // on no box yet, where this device had another log before it: a folder
+        // recovered or put back, and the other may have gone on further than
+        // is held here. What was written since is made again beside that, not
+        // passed over for it
+        let me = self.keys.device.public();
+        let own = self.replica.batches().any(|x| x.0 == self.replica.log);
+        if first.is_some() && own && self.tried() == 0 && !self.chain.signers.contains_key(&self.replica.log) && self.chain.signers.values().any(|s| *s == me) {
+            self.note_fork(0)?;
         }
         let listed = self.listed();
         let links;
@@ -896,7 +926,7 @@ impl Syncing<'_> {
                 self.chain = ahead;
                 self.links = links;
                 self.save_links()?;
-                self.keys.expect(&self.chain, self.replica.log);
+                self.keys.expect(&self.chain, &[self.replica.log]);
                 self.keep_writing();
                 let access = own(&self.chain, self.replica.log);
                 self.replica.replace_access(access);
@@ -961,6 +991,38 @@ impl Syncing<'_> {
         Ok(at.into_iter().find(|(_, objects)| objects.len() > 1).map(|x| x.0))
     }
 
+    /// Whether a box's settled checkpoint counted other batches of this
+    /// device's log than those here: noted, to be made again in a new one
+    fn apart(&mut self, head: &[u8]) -> Result<bool, Error> {
+        let differs = self.replica.own_differs(head, self.sent());
+        if differs {
+            self.parted()?;
+        }
+        Ok(differs)
+    }
+
+    /// Others count other batches of this device's log than those here
+    fn parted(&mut self) -> Result<(), Error> {
+        let agreed = self.replica.settled().and_then(|c| c.frontier.get(&self.replica.log).map(|h| h.count)).unwrap_or(0);
+        // what of it was counted cannot be told: the person says for those
+        // that would add up twice
+        self.keep_local("uncounted", &[1])?;
+        self.note_fork(self.sent().min(agreed))
+    }
+
+    /// The same, asked of the latest checkpoint on `b` a listed writer put there
+    fn settled_apart(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let mut settled = self.settled(b)?;
+        while let Some((_, log, name)) = settled.pop() {
+            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            if self.chain.signers.get(&log) == Some(&signer) {
+                self.apart(&plain)?;
+                break;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         // the settled checkpoint first: the batches under it may be gone. Only
         // only those [`Store::settled`] believes
@@ -978,13 +1040,7 @@ impl Syncing<'_> {
             // one that counted other batches of this log than those here: a
             // copy of this device wrote them. Not taken up, or what was written
             // here would go with it
-            let sent = self.sent();
-            if self.replica.own_differs(&plain, sent) {
-                let agreed = self.replica.settled().and_then(|c| c.frontier.get(&self.replica.log).map(|h| h.count)).unwrap_or(0);
-                // what of it was counted cannot be told: the person says for
-                // those that would add up twice
-                self.keep_local("uncounted", &[1])?;
-                self.note_fork(sent.min(agreed))?;
+            if self.apart(&plain)? {
                 break;
             }
             if !self.replica.would_take(&plain) {
@@ -1071,7 +1127,8 @@ impl Syncing<'_> {
     /// here changed by it: the app writes on meanwhile
     fn fetch(&mut self, able: &[&dyn PieceStore]) -> Result<There, Error> {
         let mut there = There::default();
-        let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
+        // but for its own: which of them a box has says where the log parted
+        let held: BTreeSet<String> = self.replica.batches().filter(|x| x.0 != self.replica.log).map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
         for &b in able {
             let mut settled = self.settled(b)?;
             while let Some((_, log, name)) = settled.pop() {
@@ -1380,8 +1437,13 @@ impl Syncing<'_> {
         if self.replica.settled().is_none() {
             let dir = format!("{}settled/", self.keys.dir());
             for b in able {
-                if !self.away(|| names(*b, &dir))?.is_empty() {
-                    return Ok(false);
+                for name in self.away(|| names(*b, &dir))? {
+                    let Some(bytes) = self.away(|| get(*b, &name))? else { continue };
+                    let unknown = crate::envelope::read(&name, &bytes).is_some_and(|e| !self.keys.has(e.generation));
+                    // a stray file is none
+                    if unknown || self.keys.open_as(&name, &bytes).is_some_and(|(plain, _)| self.replica.is_checkpoint(&plain)) {
+                        return Ok(false);
+                    }
                 }
             }
         }

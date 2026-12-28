@@ -231,6 +231,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         (!checkpoint.root.is_empty()).then(|| (checkpoint.root, self.seal.list_keys(), self.pages.clone()))
     }
 
+    /// Whether what a box holds as a settled checkpoint reads as one, that of an
+    /// empty store too
+    pub fn is_checkpoint(&self, head: &[u8]) -> bool {
+        read_acks(head).is_some_and(|(_, manifest)| Checkpoint::decode_manifest(manifest).is_some())
+    }
+
     /// The names of the pages of a checkpoint held here
     pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>> {
         checkpoint::page_names(&checkpoint.root, &self.seal.list_keys(), &*self.pages, None)
@@ -275,11 +281,17 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// to be on a box, the rest were never sent
     pub fn own_differs(&self, head: &[u8], sent: u64) -> bool {
         let Some(cp) = read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)) else { return false };
-        let Some(theirs) = cp.frontier.get(&self.log).filter(|h| h.count > 0) else { return false };
-        match self.held.get(&(self.log, theirs.count - 1)) {
-            Some(mine) => mine.iter().all(|h| h.hash != theirs.last),
+        cp.frontier.get(&self.log).is_some_and(|h| self.own_ends_otherwise(h.count, &h.last, sent))
+    }
+
+    /// The same, of anything that says how many batches of this log count and
+    /// what the last of them is: the link that closed it does
+    pub fn own_ends_otherwise(&self, count: u64, last: &Hash, sent: u64) -> bool {
+        let Some(at) = count.checked_sub(1) else { return false };
+        match self.held.get(&(self.log, at)) {
+            Some(mine) => mine.iter().all(|h| h.hash != *last),
             // it counts past the end of what is here, over numbers not yet sent
-            None => sent < theirs.count && self.held.range((self.log, sent)..(self.log, theirs.count)).next().is_some(),
+            None => sent < count && self.held.range((self.log, sent)..(self.log, count)).next().is_some(),
         }
     }
 
@@ -333,7 +345,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             .into_iter()
             .map(|log| {
                 let named = then.contains(log);
-                Word { then: named, now: self.access.upto(log) == u64::MAX, agreed: named && self.said(base, log), covered: count(&base.checkpoint.frontier, log) }
+                // what it says is forgotten of a writer it decides over as much
+                // as what it says it holds
+                let forgotten = base.checkpoint.floor.get(log).copied().unwrap_or(0);
+                Word { then: named, now: self.access.upto(log) == u64::MAX, agreed: named && self.said(base, log), covered: count(&base.checkpoint.frontier, log).max(forgotten) }
             })
             .collect();
         // nor may it hide what a writer since removed wrote and this device
@@ -343,7 +358,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             let floor = base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
             count(&self.fold.applied, log) > covered && self.chosen(log, covered).is_none_or(|h| !self.saw_all(&h.batch, floor))
         };
-        rules::vouched(&words) && !self.access.removed().any(|(log, _)| hides(log))
+        // no number in it is past what all it counts allows a batch: nobody
+        // could write above it
+        let counted = base.checkpoint.frontier.values().fold(0, |sum: u64, h| sum.saturating_add(h.count));
+        let most = rules::most_num(counted.saturating_sub(1), &[], self.closed());
+        let numbered = base.checkpoint.frontier.values().all(|h| h.num <= most);
+        numbered && rules::vouched(&words) && !self.access.removed().any(|(log, _)| hides(log))
     }
 
     /// The settled checkpoint and the agreements to it, to keep on the boxes
@@ -425,6 +445,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             }
         }
         Some(out)
+    }
+
+    /// Holds a batch of this log's own again that its journal lost, for one that
+    /// reads a log only to make its changes again: nothing goes to the disk
+    pub fn take_back(&mut self, n: u64, sealed: &[u8]) {
+        if self.hold(self.log, n, sealed, true) {
+            self.refold();
+        }
     }
 
     /// Lets go of this log's batches from `n` on, for one that reads a log
@@ -538,8 +566,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         use std::borrow::Cow;
         match h.shed {
             false => Cow::Borrowed(&h.batch.ops),
-            // it opened when it was taken, under the same keys
-            true => Cow::Owned(self.seal.open(log, n, &h.sealed).as_deref().and_then(Batch::decode).map(|b| b.ops).unwrap_or_default()),
+            // it opened when it was taken, under the same keys. Where it does
+            // not, it is not taken for empty: nothing more is written
+            true => Cow::Owned(self.seal.open(log, n, &h.sealed).as_deref().and_then(Batch::decode).map(|b| b.ops).unwrap_or_else(|| {
+                self.failed.store(true, Ordering::Relaxed);
+                Vec::new()
+            })),
         }
     }
 
@@ -588,10 +620,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// An honest writer's number is one past one it saw, so it is always under
     /// this, whoever among those it saw stated a high one.
     fn most_num(&self, b: &Batch) -> u64 {
-        let forked = self.forks.keys().filter(|log| self.access.cut(log).is_none()).count();
-        let closed = self.access.removed().count() + forked;
         let seen: Vec<Need> = b.seen.iter().map(|(log, c)| Need { seen: *c, need: 0, upto: self.upto(log) }).collect();
-        rules::most_num(b.n, &seen, closed as u64)
+        rules::most_num(b.n, &seen, self.closed())
+    }
+
+    /// How many logs are at an end: removed, or two under one name
+    fn closed(&self) -> u64 {
+        let forked = self.forks.keys().filter(|log| self.access.cut(log).is_none()).count();
+        (self.access.removed().count() + forked) as u64
     }
 
     /// Whether `b`'s writer had seen all of `needs` that counts
@@ -856,6 +892,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     moved.insert((h.batch.n, index as u32), (n, ops.len() as u32));
                     ops.push(op);
                 }
+            }
+            if self.broken() {
+                return false;
             }
             let (first, last) = (&run[0].batch, &run[run.len() - 1].batch);
             let batch = Batch { log: self.log, n, num: first.num, prev, seen: first.seen.clone(), ack: last.ack, ops };
@@ -1175,14 +1214,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Own writes that do not count, for a device that must join again with a
     /// new log: from batch `from` on, those that may be written again as they
     /// are (`safe`), and the rest, for the person to choose (`unsure`).
-    /// `now` is the new log's store.
+    /// `now` is the new log's store. None where one of them cannot be read:
+    /// nothing may be taken for made again then.
     ///
     /// Safe: nobody changed the cell since it was written over, and its record
     /// still exists, or these writes are what creates it. A record that is
     /// gone may have been deleted and forgotten: so these writes create it
     /// only if they were made having seen all that has been forgotten since
     /// (another device may have made the same id, and deleted it).
-    pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>) {
+    pub fn unsent(&self, from: u64, now: &Self) -> Option<(Vec<Op>, Vec<Op>)> {
         let floor = &now.base.checkpoint.floor;
         let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
         let now = now.cells();
@@ -1215,7 +1255,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 }
             }
         }
-        (safe, unsure)
+        (!self.failed.load(Ordering::Relaxed)).then_some((safe, unsure))
     }
 }
 

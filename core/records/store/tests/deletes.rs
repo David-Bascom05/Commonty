@@ -391,3 +391,164 @@ fn the_person_is_told_when_a_box_holds_a_page_back() {
     sync(&mut c, &boxes, days(1));
     assert_eq!((c.list(&T, 5000).len(), c.withheld()), (1500, None));
 }
+
+/// A device long silent is closed by one that is then removed itself. The
+/// first reads that only in the middle of its next sync: what the sync says is
+/// done is read by the others, whatever becomes of this device's folder then
+#[test]
+fn a_sync_that_finds_its_own_log_closed_does_not_end_there() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let gone = Arc::new(AtomicBool::new(false));
+    let open = |name: &str, who: u8| {
+        let (gone, left) = (gone.clone(), keys(13).device.public());
+        let accepts = move |s: &[u8; 32]| if *s == left && gone.load(SeqCst) { Standing::Before } else { Standing::Now };
+        Db::open(&d.path().join(name), keys(who), Box::new(accepts), Indexes::default()).unwrap()
+    };
+    let (mut a, mut b, mut c) = (open("a", 11), open("b", 12), open("c", 13));
+    add(&mut a, "first");
+    for _ in 0..2 {
+        for db in [&mut a, &mut b, &mut c] {
+            sync(db, &boxes, days(1));
+        }
+    }
+    add(&mut b, "b is not silent");
+    sync(&mut b, &boxes, days(1));
+    sync(&mut c, &boxes, days(200));
+    gone.store(true, SeqCst);
+    add(&mut a, "late");
+    sync(&mut a, &boxes, days(1));
+    assert_eq!(a.not_on_boxes(), 0);
+    drop(a);
+    sync(&mut b, &boxes, days(1));
+    assert_eq!(b.list(&T, 10).len(), 3);
+}
+
+/// A folder comes back as it was before its first sync, after the others
+/// closed its log: what is written then is not taken for what they counted
+#[test]
+fn written_on_a_folder_put_back_after_its_log_was_closed() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let home = d.path().join("a");
+    drop(open(&home, 11));
+    let before: Vec<_> = fs::read_dir(&home).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_file()).map(|p| (p.clone(), fs::read(p).unwrap())).collect();
+    let (mut a, mut b) = (open(&home, 11), open(&d.path().join("b"), 12));
+    add(&mut a, "first");
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    drop(a);
+    sync(&mut b, &boxes, days(200));
+    // what a clean-up drops once all have agreed
+    for name in place.list("").unwrap().into_iter().filter(|n| n.contains("/l/")) {
+        place.held.delete(&name).unwrap();
+    }
+    fs::remove_dir_all(&home).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    for (path, bytes) in before {
+        fs::write(path, bytes).unwrap();
+    }
+    let mut a = open(&home, 11);
+    add(&mut a, "second");
+    sync(&mut a, &boxes, days(200));
+    sync(&mut b, &boxes, days(200));
+    let all: Vec<_> = b.list(&T, 10).into_iter().filter_map(|id| b.text(&T, id, A)).collect();
+    assert!(all.contains(&"second".to_string()), "{all:?}");
+}
+
+/// A folder comes back older and damaged: what its device then writes does not
+/// disappear under what it had written before, which it reads only later
+#[test]
+fn written_after_an_older_folder_was_recovered_is_not_passed_over() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let home = d.path().join("a");
+    let (mut a, mut b) = (open(&home, 11), open(&d.path().join("b"), 12));
+    let id = add(&mut a, "first");
+    sync(&mut a, &boxes, days(1));
+    drop(a);
+    let before: Vec<_> = fs::read_dir(&home).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_file()).map(|p| (p.clone(), fs::read(p).unwrap())).collect();
+    let mut a = open(&home, 11);
+    for n in 0..5 {
+        a.edit(&T, |e| e.put(id, A, format!("before {n}").as_str())).unwrap();
+        sync(&mut a, &boxes, days(1));
+    }
+    drop(a);
+    fs::remove_dir_all(&home).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    for (path, mut bytes) in before {
+        if path.file_name().unwrap().to_string_lossy().starts_with("journal-") {
+            let last = bytes.len() - 1;
+            bytes[last] ^= 1;
+        }
+        fs::write(path, bytes).unwrap();
+    }
+    let (mut a, _) = Db::recover(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+    let new = add(&mut a, "after");
+    a.edit(&T, |e| e.put(id, A, "after")).unwrap();
+    sync(&mut a, &boxes, days(1));
+    for _ in 0..2 {
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    assert_eq!(b.text(&T, new, A).as_deref(), Some("after"));
+    let shown = b.text(&T, id, A);
+    assert!(shown.as_deref() == Some("after") || !a.unsent().is_empty(), "{shown:?}");
+}
+
+/// Everything was deleted and forgotten: the checkpoint that says so is one, or
+/// a device that has not read it would begin a history of its own
+#[test]
+fn the_checkpoint_of_an_emptied_store_is_one() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut a = open(&d.path().join("a"), 11);
+    let id = add(&mut a, "gone");
+    sync(&mut a, &boxes, days(1));
+    a.edit(&T, |e| e.delete(id)).unwrap();
+    for _ in 0..4 {
+        a.checkpoint(&boxes).unwrap();
+        sync(&mut a, &boxes, days(1));
+    }
+    let settled: Vec<_> = place.list("").unwrap().into_iter().filter(|n| n.contains("/settled/")).collect();
+    assert!(!settled.is_empty());
+    for name in settled {
+        let (plain, _) = keys(11).open_as(&name, &place.get(&name).unwrap()).unwrap();
+        assert!(a.store().unwrap().replica.is_checkpoint(&plain));
+    }
+}
+
+/// Before its first sync a store takes one large change, then its journal goes
+/// bad twice: each recovery brings the change over, whole
+#[test]
+fn a_large_change_is_brought_over_by_a_store_on_no_list() {
+    let d = tempfile::TempDir::new().unwrap();
+    let home = d.path().join("a");
+    let mut a = open(&home, 11);
+    a.edit(&T, |e| {
+        for n in 0..40 {
+            let id = e.new_record();
+            e.put(id, A, format!("song {n}").as_str());
+        }
+    })
+    .unwrap();
+    for turn in 0..2 {
+        // what goes bad is a later one
+        add(&mut a, "later");
+        drop(a);
+        let journal = fs::read_dir(&home).unwrap().map(|f| f.unwrap().path()).find(|p| p.file_name().unwrap().to_string_lossy().starts_with("journal-")).unwrap();
+        let mut bytes = fs::read(&journal).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        fs::write(&journal, bytes).unwrap();
+        a = Db::recover(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap().0;
+        let songs = a.list(&T, 100).into_iter().filter_map(|id| a.text(&T, id, A)).filter(|t| t.starts_with("song")).count();
+        assert_eq!(songs, 40, "after recovery {turn}");
+    }
+}
