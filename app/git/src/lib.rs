@@ -7,6 +7,8 @@ mod e2e_git;
 #[cfg(all(test, unix))]
 mod e2e_first;
 #[cfg(all(test, unix))]
+mod e2e_front;
+#[cfg(all(test, unix))]
 mod e2e_keys;
 #[cfg(all(test, unix))]
 mod e2e_queue;
