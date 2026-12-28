@@ -634,6 +634,32 @@ tests["a search that finds nothing offers the apps' folders, and New is on every
   } finally { doing.list = list; device.photos = []; status.settings.filesApps = false; go("files"); }
 };
 
+// 10,000 files: sorting what was found held the window at each letter
+tests["a search in a large library sorts nothing at a letter, and finds in the same order"] = async () => {
+  const { files } = await import("/screens/files/files.js");
+  const get = Object.getOwnPropertyDescriptor(Intl.Collator.prototype, "compare");
+  let compared = 0;
+  Object.defineProperty(Intl.Collator.prototype, "compare", { ...get, get() { compared++; return get.get.call(this); } });
+  const field = () => document.querySelector("c-header .search input");
+  const type = (q) => { field().value = q; compared = 0; field().dispatchEvent(new Event("input", { bubbles: true })); return compared; };
+  try {
+    await fresh(Array.from({ length: 10_000 }, (_, i) => `d${i % 100}/${["note", "Lake", "élan"][i % 3]} ${(i * 7919) % 10_000}.txt`));
+    for (const how of [{ by: "name", down: false }, { by: "size", down: true }]) {
+      files.look(how);
+      await until("ready", () => { const n = type("lake"); return n === 0 || void type(""); });
+      await until("all found", () => names().length === 3333);
+      const by = new Intl.Collator(undefined, { numeric: true }).compare, last = (t) => t.name.split("/").pop();
+      const want = device.things.filter((t) => t.name.includes("Lake")).sort((a, b) => (how.by === "size" ? b.size - a.size : by(last(a), last(b))) || by(a.name, b.name)).map((t) => t.name);
+      check(`in the same order, by ${how.by}`, names().join() === want.join(), [names().slice(0, 5), want.slice(0, 5)]);
+      type("");
+    }
+    // changed meanwhile: what is new is found, and what went is not
+    device.things = device.things.slice(1).concat({ name: "d1/lake new.txt", size: 1, time: now });
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+    await until("the change", () => { type(""); type("lake new"); return names().join() === "d1/lake new.txt"; });
+  } finally { Object.defineProperty(Intl.Collator.prototype, "compare", get); type(""); files.look({ by: "name", down: false }); }
+};
+
 // in the grid there are no columns to press
 tests["the grid is sorted from a menu"] = async () => {
   const { go } = await import("/app.js"), { files } = await import("/screens/files/files.js");
