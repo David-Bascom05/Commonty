@@ -182,7 +182,8 @@ function composer(chatId, meta) {
   // each search is paid with the person's key: off until pressed, and then the chat's
   const seek = el("c-iconbutton", { icon: "globe", label: "Search the web, paid with your key", className: "ai-seek", hidden: true, pressed: Boolean(meta?.search), onclick: () => { seek.pressed = !seek.pressed; } });
   const elsewhere = () => { const p = where.pin(); return Boolean(p.provider || p.routes); };
-  const where = picker(meta, (pin) => { plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; seek.hidden = !providerOf(pin.provider)?.search; ahead(); });
+  const bar = el("div", { className: "ai-bar" });
+  const where = picker(meta, (pin) => { plan.hidden = pin.provider !== CHATGPT; pace.hidden = !providerOf(pin.provider)?.levels; seek.hidden = !providerOf(pin.provider)?.search; bar.classList.toggle("seeks", !seek.hidden); ahead(); });
   // A long text is read by this device's model as soon as it is there, not only once it is sent
   const LONG = 800;
   const read = { text: "", files: [], parent: null, refused: null, done: false, timer: 0 };
@@ -270,9 +271,8 @@ function composer(chatId, meta) {
   };
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   box.addEventListener("input", () => { grow(); kept.type(box.value); canSend(); ahead(); });
-  const wrap = el("div", { className: "ai-composer" }, attached, box, far, el("div", { className: "ai-bar" },
-    attach, seek, where.el, pace, el("span", { className: "grow" }),
-    act), fileIn);
+  const wrap = el("div", { className: "ai-composer" }, attached, box, far, bar, fileIn);
+  bar.append(attach, seek, where.el, pace, el("span", { className: "grow" }), act);
   const button = () => {
     where.refresh();
     ahead();
