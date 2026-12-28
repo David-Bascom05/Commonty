@@ -178,6 +178,78 @@ pub struct Download {
     pub done: bool,
 }
 
+/// Sends files to the library's storage with the library not held.
+pub struct Adder {
+    fp_key: [u8; 32],
+    // the originals the library holds, by fingerprint
+    prints: BTreeMap<String, String>,
+}
+
+/// A file sent: in storage, with no entry yet.
+pub struct Sent {
+    id: String,
+    content: String,
+    // its bytes are a copy that was in the library already
+    shares: bool,
+    print: String,
+    len: u64,
+    subtitles: Vec<(String, String)>,
+    texts: Vec<String>,
+}
+
+impl Adder {
+    /// The file's original (the same bytes are kept once) and its subtitles.
+    pub fn send(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: &Adding) -> Result<Sent, String> {
+        Movies::writable(b)?;
+        let io = |e: std::io::Error| format!("{}: {e}", a.name);
+        let (mut fp, mut hash, mut len) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64);
+        let mut r = open().map_err(io)?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = r.read(&mut buf).map_err(io)?;
+            if n == 0 { break; }
+            fp.update(&buf[..n]);
+            hash.update(&buf[..n]);
+            len += n as u64;
+        }
+        let print = fingerprint::text(&fp.finish());
+        let head = kept::stored_head(len, hash.finalize().as_bytes());
+        // the same bytes are kept once: only when the stored copy's own
+        // header (its length and hash, read back) says they are the same
+        let same = self.prints.get(&print).filter(|c| b.get_range(&original(c), 0, kept::HEAD as u64).is_ok_and(|h| h == head)).cloned();
+        let shares = same.is_some();
+        let content = match same {
+            Some(c) => c,
+            None => {
+                let c = random_id()?;
+                let mut body = std::io::Read::chain(std::io::Cursor::new(head), std::io::Read::take(open().map_err(io)?, len));
+                b.put_reader(&original(&c), &mut body)?;
+                c
+            }
+        };
+        let id = random_id()?;
+        // each subtitle its own object, before the entry naming it
+        let (mut subtitles, mut texts) = (Vec::new(), Vec::new());
+        for (n, (lang, text)) in a.subtitles.iter().enumerate().take(32) {
+            if text.len() > commonty_movies_core::subtitles::MOST_FILE { continue; }
+            b.put(&subtitle_name(&id, n), text.as_bytes())?;
+            subtitles.push((lang.clone(), subtitle_name(&id, n)));
+            texts.push(text.clone());
+        }
+        Ok(Sent { id, content, shares, print, len, subtitles, texts })
+    }
+}
+
+/// Add a file, holding the library only for the moment its entry is made: it
+/// is read, and films play, while the file goes up. Its video and title.
+pub fn add(lib: &std::sync::RwLock<Movies>, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, now: i64) -> Result<(String, String), String> {
+    loop {
+        let adder = lib.read().unwrap_or_else(|e| e.into_inner()).adder();
+        let sent = adder.send(b, open, &a)?;
+        if let Some(done) = lib.write().unwrap_or_else(|e| e.into_inner()).enter(b, sent, a.clone(), now)? { return Ok(done); }
+    }
+}
+
 /// A download's part: bytes of the video, sealed alone.
 pub const PART: u64 = 4 << 20;
 fn part_name(video: &str, i: u64) -> String { format!("movies/d/{video}-{i}") }
@@ -272,6 +344,7 @@ pub enum Range {
 }
 
 /// A file to add, as the Import screen settled it.
+#[derive(Clone)]
 pub struct Adding {
     pub name: String,
     pub size: u64,
@@ -512,57 +585,45 @@ impl Movies {
         Ok(id)
     }
 
-    /// Add one file, streamed: read once to fingerprint it, then, unless the
-    /// library already holds the same bytes, stored behind the kept header.
-    /// Its entry is written only after its bytes are.
-    pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, title: &str, now: i64) -> Result<String, String> {
+    /// What sending a file needs of the library: taken from it at once, so the
+    /// library is free while the file is read and goes up.
+    pub fn adder(&self) -> Adder {
+        let held: std::collections::BTreeSet<&str> = self.local.lib.videos.values().flat_map(|v| std::iter::once(&v.content).chain(&v.copy)).map(String::as_str).collect();
+        Adder { fp_key: self.fp_key, prints: self.local.prints.iter().filter(|(_, c)| held.contains(c.as_str())).map(|(p, c)| (p.clone(), c.clone())).collect() }
+    }
+
+    /// The entry of a file sent, and its title if it has none yet. `None`: the
+    /// stored copy it was to share left the library meanwhile, and may be
+    /// freed; it is sent again.
+    pub fn enter(&mut self, b: &dyn Blobs, sent: Sent, a: Adding, now: i64) -> Result<Option<(String, String)>, String> {
         Self::writable(b)?;
-        let t = self.local.lib.titles.get(title).ok_or("no such title")?.clone();
-        let io = |e: std::io::Error| format!("{}: {e}", a.name);
-        let (mut fp, mut hash, mut len) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64);
-        let mut r = open().map_err(io)?;
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
-            let n = r.read(&mut buf).map_err(io)?;
-            if n == 0 { break; }
-            fp.update(&buf[..n]);
-            hash.update(&buf[..n]);
-            len += n as u64;
-        }
-        let fp = fingerprint::text(&fp.finish());
-        let head = kept::stored_head(len, hash.finalize().as_bytes());
-        // the same bytes are kept once: only when the stored copy's own
-        // header (its length and hash, read back) says they are the same
-        let same = self.local.prints.get(&fp).filter(|c| self.local.lib.refers(c))
-            .filter(|c| b.get_range(&original(c), 0, kept::HEAD as u64).is_ok_and(|h| h == head)).cloned();
-        let content = match same {
-            Some(c) => c,
-            None => {
-                let c = random_id()?;
-                let mut body = std::io::Read::chain(std::io::Cursor::new(head), std::io::Read::take(open().map_err(io)?, len));
-                b.put_reader(&original(&c), &mut body)?;
-                c
-            }
-        };
-        let id = random_id()?;
-        // each subtitle its own object, before the entry naming it
-        let mut subtitles = Vec::new();
-        for (n, (lang, text)) in a.subtitles.iter().enumerate().take(32) {
-            if text.len() > commonty_movies_core::subtitles::MOST_FILE { continue; }
-            b.put(&subtitle_name(&id, n), text.as_bytes())?;
-            // kept on this device too: a subtitle is read while a sync or a
-            // slow box holds storage, and must not wait for it
-            let _ = self.disk.put(&subtitle_name(&id, n), text.as_bytes());
-            subtitles.push((lang.clone(), subtitle_name(&id, n)));
-        }
+        if sent.shares && !self.local.lib.refers(&sent.content) { return Ok(None); }
+        let title = self.title_for(b, a.kind, &a.title, a.year, now)?;
+        let id = self.enter_in(b, sent, a, &title, now)?;
+        Ok(Some((id, title)))
+    }
+
+    /// Add a file to a title: its original first (kept once, however often the
+    /// same bytes are added), then its entry.
+    pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, title: &str, now: i64) -> Result<String, String> {
+        if !self.local.lib.titles.contains_key(title) { return Err("no such title".into()); }
+        let sent = self.adder().send(b, open, &a)?;
+        self.enter_in(b, sent, a, title, now)
+    }
+
+    fn enter_in(&mut self, b: &dyn Blobs, sent: Sent, a: Adding, title: &str, now: i64) -> Result<String, String> {
+        let t = self.local.lib.titles.get(title).ok_or("no such title")?;
         let (season, episode) = if t.kind == Kind::Show { (Some(a.parsed.season.unwrap_or(1)), a.parsed.episode) } else { (None, None) };
-        let v = Video { id: id.clone(), content: content.clone(), name: a.name, size: len, duration_ms: a.duration_ms, container: a.container,
-            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, unread: a.unread, trashed: None, other: Default::default() };
-        self.put_new(b, &video_name(&id), &v)?;
-        self.local.lib.videos.insert(id.clone(), v);
-        self.local.prints.insert(fp, content);
+        // its subtitles are kept on this device too: one is read while a sync or
+        // a slow box holds storage, and must not wait for it
+        for ((_, name), text) in sent.subtitles.iter().zip(&sent.texts) { let _ = self.disk.put(name, text.as_bytes()); }
+        let v = Video { id: sent.id.clone(), content: sent.content.clone(), name: a.name, size: sent.len, duration_ms: a.duration_ms, container: a.container,
+            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles: sent.subtitles, unread: a.unread, trashed: None, other: Default::default() };
+        self.put_new(b, &video_name(&sent.id), &v)?;
+        self.local.lib.videos.insert(sent.id.clone(), v);
+        self.local.prints.insert(sent.print, sent.content);
         self.save()?;
-        Ok(id)
+        Ok(sent.id)
     }
 
     /// A title changed (renamed, matched, unmatched, a still, the file that

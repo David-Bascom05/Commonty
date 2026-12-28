@@ -704,8 +704,6 @@ impl MoviesExt for Device {
             note(&|st| st.current = file.clone());
             // each file its own session of a shared library, committed when it is in
             let res = self.with_movies(&space, true, |b, _| {
-                let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                let title = m.title_for(b, kind, &name, year, now)?;
                 let p = path.clone();
                 // each read counted on its title's cover as it goes up
                 let (sitting, at) = (s.clone(), name.clone());
@@ -729,9 +727,8 @@ impl MoviesExt for Device {
                 }
                 let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles, unread };
                 let ms = adding.duration_ms;
-                m.add_file(b, &opener, adding, &title, now)?;
-                let wants_still = m.library().titles.get(&title).is_some_and(|t| t.still.is_none());
-                drop(m);
+                let (_, title) = commonty_movies_store::add(&o.lib, b, &opener, adding, now)?;
+                let wants_still = o.lib.read().unwrap_or_else(|e| e.into_inner()).library().titles.get(&title).is_some_and(|t| t.still.is_none());
                 // a still from its own frames, for a title with no picture yet
                 // (a tenth of the way in, not past five minutes), where this
                 // computer can decode it, made with the library unlocked;
