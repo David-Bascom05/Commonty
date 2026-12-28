@@ -242,6 +242,25 @@ pub fn push_woken() -> bool {
     call("pushWoken", "").ok().and_then(|v| v["woken"].as_bool()).unwrap_or(false)
 }
 
+/// One of the shared notifications (notes.rs), its words behind the phone's lock
+pub fn note(note: &Value) {
+    if let Err(e) = call("note", &note.to_string()) {
+        eprintln!("notifications: not shown: {e}");
+    }
+}
+
+/// Those named by the keys in the list, taken away
+pub fn notes_taken(keys: &Value) {
+    if let Err(e) = call("notesTaken", &keys.to_string()) {
+        eprintln!("notifications: not taken away: {e}");
+    }
+}
+
+/// The key of the one pressed last (taken by asking)
+pub fn note_pressed() -> Option<String> {
+    call("notePressed", "").ok()?["key"].as_str().map(str::to_string)
+}
+
 /// "N new messages", nothing more: the lock screen may show it
 pub fn notify_mail(count: usize) {
     if let Err(e) = call("notifyMail", &count.to_string()) {

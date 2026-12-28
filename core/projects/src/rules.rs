@@ -27,6 +27,12 @@ pub fn issue_id(creator: &str, nonce: &str) -> String {
     made_id("commonty projects issue v1", &[creator, nonce])
 }
 
+/// A shared team's id, made as an issue's is: only the account it is made
+/// from is its founder
+pub fn team_id(founder: &str, nonce: &str) -> String {
+    made_id("commonty projects team v1", &[founder, nonce])
+}
+
 pub fn template_id(author: &str, nonce: &str) -> String {
     made_id("commonty projects template v1", &[author, nonce])
 }
