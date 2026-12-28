@@ -243,8 +243,9 @@ an Android TV emulator in `android-tv-vm` (`tests/android/tv.sh`), a run started
 - The app updating itself.
 
 Not yet, and needed before it is offered to people: a run on a real TV, an
-update on one with it. The app is built for 64-bit ARM alone, and a TV whose
-Android is 32-bit cannot install it. And later: films a TV cannot play as they
+update on one with it. A TV whose Android is 32-bit takes a package of its own
+(`android-tv-apk`, app/android.nix), built once a day and for each release,
+signed with a release, and offered on no page yet. And later: films a TV cannot play as they
 are stored; choosing single
 titles for a TV (it gets all); telling a TV of a box added later; a film stored
 before files had chunk keys of their own, which waits; the PIN; reaching a box through a relay.
