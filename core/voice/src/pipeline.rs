@@ -49,6 +49,8 @@ pub fn process(raw: &str, mode: Mode, vocab: &Vocabulary, cleaner: Option<Cleane
         Mode::Code => Outcome { text: corrected.replace(['\n', '\r'], " "), raw, command: None, note: None },
         Mode::Clean => {
             let (command, body) = match commands::leading(&corrected) {
+                // nothing here carries it out: its words are words
+                Some((c, _)) if c.instruction().is_none() || cleaner.is_none() => (Some(c), corrected.clone()),
                 Some((c, rest)) => (Some(c), rest),
                 None => (None, corrected.clone()),
             };
@@ -130,5 +132,13 @@ mod tests {
     fn translate_is_refused() {
         let o = process("translate this hello", Mode::Clean, &v(), None);
         assert_eq!(o.note, Some(Note::NoTranslation));
+    }
+
+    // the text goes out before any model (dictate_now): nothing carries a command out then, so its words are words
+    #[test]
+    fn with_no_model_to_do_it_a_command_is_typed_as_it_was_said() {
+        for said in ["Shorter is better.", "Translate it for me, please.", "As a list it looks fine."] {
+            assert_eq!(process(said, Mode::Clean, &Vocabulary::default(), None).text, said);
+        }
     }
 }

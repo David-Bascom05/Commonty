@@ -82,8 +82,6 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     block("This device", keyNote, el("div", { className: "card rows" },
       el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
         end: field("Shortcut", { value: d.hotkey, maxlength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) }),
-      el("c-row", { icon: "key", title: "Command shortcut", meta: "Say what to do with the selected text",
-        end: field("Command shortcut", { value: d.command_hotkey, maxlength: 60, onchange: (e) => saveDevice({ command_hotkey: e.target.value.trim() }) }) }),
       el("c-row", { icon: "globe", title: "Language",
         end: select("Language", LANGS, d.languages.length === 1 ? d.languages[0] : "", (x) => saveDevice({ languages: x ? [x] : [] })) }))),
     block("Words and corrections", words, el("div", { className: "card rows" },
