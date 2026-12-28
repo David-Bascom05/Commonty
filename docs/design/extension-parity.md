@@ -9,24 +9,22 @@ tried in it. How ours works: [extension.md](extension.md).
 
 Today. Each is in the tables below.
 
-1. **Offering a passkey under the field.** Making one and signing in with it
-   are built; one for a name above the site's own is the browser's still.
-2. **Choosing what is offered**, by kind. "Not on this site" is built.
-3. **Signing in by itself where the button is not plain.** Built, off until it
+1. **A passkey made for a name above the site's own**: the browser's still.
+2. **Signing in by itself where the button is not plain.** Built, off until it
    is turned on; ours needs a form with one button that can be meant.
-4. **A code put in without a press.** Theirs fills it after the login; ours
+3. **A code put in without a press.** Theirs fills it after the login; ours
    brings the menu to it, and a press fills it.
-5. **"Sign in with …" remembered.** A new field in a login.
-6. **An item seen and changed in the popup**: its notes, own fields, older
+4. **"Sign in with …" remembered.** A new field in a login.
+5. **An item seen and changed in the popup**: its notes, own fields, older
    passwords; a new one. Ours copies the three parts used daily and opens the
    app for the rest.
-7. **Easy-to-say passwords** from words.
-8. **The folder chosen when a login is saved.**
-9. **A code's QR picture** read from the page.
-10. **Warnings**: a saved password pasted on another site; weak and used twice.
-11. **The browser's own password saving turned off.** Another permission.
-12. **Cards and addresses typed in a form, saved.**
-13. **Without the app**, on Firefox, Safari and Windows: ours is Chromium's
+6. **Easy-to-say passwords** from words.
+7. **The folder chosen when a login is saved.**
+8. **A code's QR picture** read from the page.
+9. **Warnings**: a saved password pasted on another site; weak and used twice.
+10. **The browser's own password saving turned off.** Another permission.
+11. **Cards and addresses typed in a form, saved.**
+12. **Without the app**, on Firefox, Safari and Windows: ours is Chromium's
     browsers on Linux and Mac, with the app open.
 
 - **Ours today**: what the Passwords app and its server can already do.
@@ -42,7 +40,7 @@ Today. Each is in the tables below.
 | --- | --- | --- | --- | --- |
 | Offers matching logins under the field; arrows, Enter, typing narrows the list | **Built** | – | L | 1 |
 | Always needs a press; nothing is filled as a page loads | **Built** | – | S | 1 |
-| Two-step logins, shadow roots, pages that change | The finder (its form set passes); filling tried on a form put in later | Filling tried on the rest | M | 1 |
+| Two-step logins, shadow roots, pages that change | **Built**: tried on thirty pages of our own, shaped like real ones (`tests/extension/real.mjs`) | Trying on real sites | M | 1 |
 | Fill from the popup, a shortcut and the right-click menu | **Built** | – | S | 1 |
 | One-time codes with the login, also in split boxes and on the page after | **Built**, all kinds; on the page after, the menu comes up by itself and takes a press | Nothing but the press | M | 1 |
 | Cards and addresses, with lists for dates, states and countries; cards ask first | **Built**; both ask in Commonty's window every time. A state is found only as it is saved | – | M | 1 |
@@ -53,7 +51,7 @@ Today. Each is in the tables below.
 | Ask before filling, chosen per kind of item | Kept (`reprompt`) | The confirm window | S | 2 |
 | Open a site and fill it, in one press | **Built**, at the page it was saved for; https only | – | S | 2 |
 | Hide on this page, and take that back | **Built**, for a whole site | – | S | 2 |
-| Which kinds are offered; the prompt's place; other user names offered in sign-ups | No | Options | S | 2 |
+| Which kinds are offered; the prompt's place; other user names offered in sign-ups | **Built**: which kinds; the rest not | Options | S | 2 |
 | Favourites first in the list | Yes | Their order | S | 1 |
 | Drag a field from the popup onto a page | – | Drag, with the same site check | S | 3 |
 | Respects a site's mark not to offer; hidden when printing; "this page fills badly" | – | A mark, a print rule, a report without the page's text | S | 3 |
@@ -78,7 +76,7 @@ Today. Each is in the tables below.
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Signs in with a passkey; pick between several; or use the browser's own or a key | **Built**, in a question; not yet under the field | – | S | 1 |
+| Signs in with a passkey; pick between several; or use the browser's own or a key | **Built**, in a question and in the menu under the field | – | S | 1 |
 | Makes a passkey, new or in a login already there | **Built**, for the exact site | The list of domain endings, for a name above it | M | 1 |
 | Passkey first when a login has both; options for each | – | Options | S | 2 |
 | One passkey across a company's sites; newer kinds of key | No | Checking the site's published list | M | 3 |

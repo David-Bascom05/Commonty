@@ -1,0 +1,389 @@
+# What must be true so that no file is lost
+
+For device backups (device-backups.md), the Commonty folder
+(files-drive.md) and restores (storage.md, Emergency recovery). Each promise
+is said twice: as a person would say it, then exactly. Below it, what it
+rests on and what stands behind it today. Written 2026-12-26 from the code,
+not from the other pages.
+
+How far a promise is backed:
+
+- **Proved, code**: a theorem about the Rust itself (`proofs/code`), and the
+  running program calls that Rust.
+- **Proved, unused**: a theorem about Rust that the running program does not
+  call. It protects nobody until it does.
+- **Proved, model**: a theorem about a description of the system
+  (`proofs/model`). The code can still differ from the description.
+- **Tested**: a test fails when it is broken; the test is named.
+- **Nothing**.
+
+"On its branch" means not in main: backups on `device-backups-b7`, the
+writable folder on `files-drive-stage`, its simulator on
+`storage-sim-on-stage`.
+
+## What we assume
+
+These are not proved. If one is false, a file can be lost and no theorem here
+is wrong. Nothing else may be assumed without being added to this list.
+
+| | We assume | Used by |
+| --- | --- | --- |
+| A1 | **The cryptography does what it claims**: nobody forges a signature, no two contents share a fingerprint, only the key opens a seal | e, j, l |
+| A2 | **A disk keeps what a completed sync wrote**, through a power cut | a, d, j |
+| A3 | **No more pieces of one stripe are lost than its parity covers.** A box that lies or answers wrongly counts as a lost piece | e, i, j, l |
+| A4 | **The operating system tells us truly what a program did**: which file it opened, wrote, renamed, closed | a, b, c, e |
+| A5 | **The owner still has a device or the recovery key** | l |
+| A6 | **Random numbers do not repeat**: a new device's number and a new key are new | h, m |
+| A7 | **A clock is right to within a stated margin.** Only the promises that name a number of days may use this, and a wrong clock may make them keep longer, never shorter, wherever that can be arranged | i |
+| A8 | **A box that is up answers in the end.** Only for "in the end uploaded", never for "not lost" | k |
+
+A1 to A5 were asked for. A6 was already used silently by the proofs of
+syncing (`IdsUnique`). A7 is behind every "30 days". A8 is the only kind of
+assumption under which anything can be promised to *finish*.
+
+We also trust the tools: Lean's kernel, Charon and Aeneas (Rust to Lean), the
+Rust compiler, and a processor and memory that compute correctly.
+
+## Two words that carry the promises
+
+- **Saved** is said when the app shows "saved", when `fsync` answers in the
+  folder, or when the app's save call returns. A program that only closes its
+  file has not been told that it is safe from a power cut, on any system. After
+  a power cut such a file is the old one or the new one, whole; which of them is
+  not promised.
+- **Seen**: a version was seen when the person's program opened it, or when the
+  folder or screen that they acted on showed it. A version that arrived
+  after that was not seen, even if the newest list has it.
+
+## The promises
+
+### a. What was saved is there
+
+A save that was reported as done survives a crash at any moment, whole. You
+find the old file or the new one, never half of each and never an empty one.
+
+*Exactly:* for every save S reported done and every crash point after it, the
+state after reopening holds S's version with exactly its bytes. For a crash
+during a save, the file's newest version is the one before or the one after.
+
+- Rests on A2, A4.
+- Own files in storage: tested, a crash at every write step
+  (`a_crash_at_any_write_step_corrupts_nothing`, `a_crash_mid_append_loses_nothing_saved_before`),
+  a refused write (`failed_saves.rs`). A box: a power cut at every moment
+  (`powercut.rs`). Apps' texts: `a_kill_at_any_moment_loses_nothing_that_was_kept`.
+- The writable folder: tested on its branch, by the simulator's crashes. No
+  power-cut test of the sealed file that holds a change before it is stored.
+- Proved: nothing.
+
+### b. Nothing goes that you had not seen
+
+If another device saved a newer version, your save, rename or deletion never
+takes its place. Both are kept, side by side.
+
+*Exactly:* every change carries the version it was based on. If that is not
+the file's current version when the change is made, the current version is
+still listed afterwards, under its name or a conflict name.
+
+- Rests on A4.
+- A version once received is shown or in history whatever arrives after it:
+  proved, model (`keep_both`, `concurrent_saves_both_shown`).
+- The list shows every version that nothing replaced, each once: proved, code
+  (`index.listing_spec`).
+- That a change is based on the right version: tested for storage calls
+  (`a_save_on_an_old_version_is_a_conflict_never_an_overwrite`,
+  `an_edit_made_elsewhere_during_a_rename_is_kept`).
+- **The writable folder does not keep this yet.** About 1 in 10,000 fresh
+  simulated histories fails, probably because the stage takes the newest
+  *listed* version for the one that was *seen*. It does not ship before this
+  is mended.
+
+### c. A rename never loses a file
+
+At every moment the file is under its old name or its new one. That holds for
+folders, for files that swap names, and for a circle of names.
+
+*Exactly:* for a set of moves made as one change, every crash point leaves
+either all the old names or all the new ones, and every version listed before
+is listed after, under one of the two. Where a store can only move file by
+file (a shared space), each file on its own keeps this.
+
+- Rests on a, b.
+- Tested: `a_crash_at_any_step_of_a_rename_leaves_one_name`,
+  `a_folder_renames_in_one_commit`, `a_rename_told_as_failed_leaves_both_names_as_they_were`;
+  circles only in the simulator, on its branch.
+- Proved: nothing. There is no model of a rename.
+
+### d. Asked twice, done once
+
+When the answer to a call is lost and the call is made again, the result is
+the same as if it had been made once.
+
+*Exactly:* for every call c and state s, doing c, losing the answer, and doing
+c again gives the same listed files, with the same bytes, as doing c once. If
+someone else's change came between, that change is kept (b).
+
+- Rests on a, b.
+- Saves: tested (`the_same_save_given_twice_is_one_version`,
+  `a_file_made_again_after_it_was_deleted_is_there`).
+- Renames and deletions in the folder: tested by the simulator, on its branch.
+  One that was sent and not answered is forgotten at a restart: not built.
+- Proved: nothing.
+
+### e. A read is right, or it is an error
+
+You get the exact bytes of one version, or an error. Never zeros, never a
+mix, never another file's bytes. A folder that is locked, offline or not yet
+loaded never looks empty, because a sync tool would take that for a deletion.
+
+*Exactly:* a read that returns n bytes at offset o returns bytes o to o+n of
+one version's content, and for one open file always the same version. A
+listing is the complete list of one moment, or an error.
+
+- Rests on A1, A3, A4.
+- Whatever boxes send, a stripe that is accepted is the real one: proved, model
+  (`read_correct`, `read_verified`). An altered piece or chunk is refused:
+  tested (`one_box_bad_piece_falls_back`, `kept_chunk_tampered_is_refused`).
+- The folder to read: tested (`a_file_open_when_it_is_replaced_goes_on_as_it_was`,
+  `a_read_that_meets_the_lock_gives_nothing`,
+  `a_box_that_does_not_answer_holds_up_no_listing`).
+- Reading a file that is half changed here and half stored: on its branch,
+  tested. Windows' placeholders: nothing has been run on Windows here.
+
+### f. Making room removes no only copy
+
+When the device needs room it drops only what it can fetch again. Never a
+change not yet sent, a file you chose to keep here, or a file that is open.
+
+*Exactly:* the set to evict contains no file that is pinned, open or unsent,
+and every file in it has all its chunks Stored. This holds at the moment of
+removal, not only when the set was chosen.
+
+- Rests on A3, A4.
+- The choice is one pure function: tested (`eviction_respects_pins`), on its
+  branch. That nothing changes between the choice and the removal: nothing.
+- Proved: nothing. Main has no such cache: its folder writes nothing to disk.
+
+### g. Two files never become one
+
+Names that a system takes for the same (`Report.pdf` and `report.pdf`, two
+spellings of an accented letter, names Windows reserves, names cut short) stay
+two files.
+
+*Exactly:* in one folder the shown names are different under the system's own
+comparison, and each shown name leads back to the one stored name it stands
+for. A restore onto such a system keeps this too.
+
+- Rests on A4, for the system's comparison.
+- Shown names: tested, on its branch (`settle_is_reversible_on_every_system`,
+  `case_clashes_settle_in_stored_order`). Two gaps, found by reading: our
+  comparison is not Windows' own table (it uses lower case, NTFS upper case,
+  which differ for a few letters such as ς and σ), and Unicode's two forms are
+  not compared for macOS.
+- **Restores do not keep this**: on Windows, two files of a backup whose names
+  differ only in case would be written over each other. On its branch.
+- Conflict names: what one looks like is proved, code
+  (`index.conflict_name_spec`); that no two are alike is by construction
+  (`Client::named`), not proved.
+
+### h. All devices agree
+
+Devices that have received the same changes show the same files. Every change
+is shown, kept as a named conflict, or kept as an earlier version.
+
+*Exactly:* the list of files is a function of the set of changes received,
+whatever their order or repetition. Every version in the set is current, a
+conflict or history, until i lets it go.
+
+- Rests on A6, m.
+- Proved, model (`converge_view`, `keep_both_unless_purged`). Merging in
+  Rust: proved, unused (`index.merge_union`); the program merges with a faster
+  list (`pieces.rs`) that a test compares with the proved one.
+
+### i. Deleted is not gone, and cleanup takes nothing that is needed
+
+A deleted file or backup can be brought back for its stated time. Cleanup
+never removes a piece that a file, an earlier version, a backup or an upload
+still under way needs.
+
+*Exactly:* cleanup frees a chunk only if no kept version, no listed or recently
+deleted backup and no live upload on any device names it, at the moment of
+freeing. Something deleted at time t is kept at least until t plus the stated
+time, measured from when cleanup's own side first knew of the deletion. An
+upload that nothing touched for 14 days no longer counts as live, and must
+then be refused rather than committed with chunks missing.
+
+- Rests on A3; A7 for the times.
+- Files: proved, model (`GC.sweep_safe`). With backups: proved, model
+  (`BackupGC.sweep_safe`, `recently_deleted_restorable`), on its branch.
+- In the code, one step of it is proved and used: a bundle goes only if none of
+  the chunks *it is told are live* is in it (`gc.bundle_fate_delete_iff`).
+  Collecting those live chunks, waiting for the other devices, and checking
+  that moved chunks have arrived are not proved. `gc::deletable` and
+  `gc::live_set` are proved, unused.
+- What thinning keeps by its rule: proved, code (`history.thin_keeps`). What
+  that means for a deleted file has not been stated as a theorem.
+- Tested: `cleanup_keeps_chunks_of_every_backup` (random histories), on its
+  branch, with one clock for all devices.
+- **The backups branch breaks this in two ways the model leaves out** (below).
+- Cleanup of files runs only from the storage command today, never from the app,
+  so what a member deletes does not come free by itself.
+
+### j. A backup is whole, and a restore is exact
+
+A backup is listed only when all of it is stored. A restore gives back exactly
+the bytes that were saved. It writes only where you said. Damage is told.
+
+*Exactly:* a listed backup's chunk list equals the chunks its trees and images
+name, and each is Stored. A restore's output equals the source as it was read.
+Every path written is below the target after links are followed, and every disk
+written is the one whose identity was confirmed. Anything that could not be
+read or written is named in the result, and a result with such a name is not
+called complete.
+
+- Rests on A1, A2, A3.
+- All on its branch, and tested: `backup_not_listed_until_stored`,
+  `readback_detects_missing_piece`, `restore_refuses_altered_chunk`, each
+  filesystem restored and checked with its own tools (`filesystems.rs`).
+- Names that climb out are refused (`restore_never_escapes_target`). Links are
+  not: an empty file is written through a link that stands in its place (below).
+- `restore_refuses_unconfirmed_disk` is named in the design and does not exist
+  on that branch.
+- Putting a file back "where it was" replaces what is there now, which may be
+  in no backup. b asks for the present file to be kept beside it.
+- Proved: nothing. Whole computers on Windows: the reader of a live disk (VSS)
+  is not written, on any branch.
+
+### k. No room is said before "saved"
+
+A full disk, a full account or a service that refuses is told before a save is
+called done. After that, every change is uploaded in the end or shown as stuck.
+
+*Exactly:* two promises. (1) No save is reported done unless its bytes are on
+this device's disk. (2) Every saved change is at each moment Stored, waiting
+and shown as waiting, or refused and shown with the reason. If boxes with room
+stay reachable, waiting ends (A8).
+
+- (1) rests on A2. Tested: `a_save_told_as_failed_is_not_there`,
+  `a_full_or_failing_disk_loses_nothing_answered`.
+- (2) Tested in part, on its branch (waits grow, a message after five
+  minutes). A service with a budget of calls is not in the simulator.
+- Proved: nothing.
+
+### l. The recovery key alone brings everything back
+
+While the app says that protection is met, any one home can burn down with
+every device in it, and the recovery key alone brings back every file that was
+protected.
+
+*Exactly:* if protection is reported as met for a state, then for every home,
+the pieces, catalogs and sealed keys outside it are enough to rebuild that
+state from the recovery key. Changes shown as still waiting (k) are not in it.
+
+- Rests on A1, A3, A5.
+- Pieces survive the loss of a home: proved, code (`durable.survives_home_loss_spec`),
+  for one stripe, given true facts about where the pieces are.
+- The key reaches every key: proved, model (`recover_all`, `recovery_reaches_all`).
+- Tested with protection built in: `offline_export_needs_only_recovery_key_and_surviving_disks_and_never_mutates_sources`.
+- **Protection is off in releases** (`protection::ON`), so no release makes
+  this promise. The present sample check (`verify_recovery_sample`) opens files
+  with an unlocked device's keys, from recovery commits that an off build never
+  makes: "Test my recovery" cannot be a button on top of it.
+
+### m. No two devices are ever the same one
+
+A computer brought back from a backup, or copied, never goes on under the
+number of the one it came from. (Added: h is false without it.)
+
+*Exactly:* no two changes have the same id. A device whose stored state went
+back in time takes a new number before its first change.
+
+- Rests on A6.
+- Assumed by every proof of syncing. Whole-computer restores make it a daily
+  matter: the design drops the device's key from the image, so that the
+  restored machine signs in as a new device (`image_drops_device_key_file`).
+  With a key kept in the TPM and restored on the same machine: nothing.
+
+### n. Moving stored data loses none of it
+
+Repair, repacking and moving off a box remove the old copy only when the new
+one is complete. (Added: i speaks of what is unused; this is what is in use.)
+
+*Exactly:* no step of repair, repacking, a change of ratio or a move lowers the
+number of further losses a stripe survives, except a disk or box failing.
+
+- Rests on A2, A3.
+- Proved, model (`step_preserves_live`, `migration_safe`, `keeps_copy`).
+  Proved, code, for the choice of steps (`ratio.apply_safe`,
+  `repair.give_way_to_never_both`). Repacking's own check that a chunk has
+  arrived (`stored_elsewhere`): tested
+  (`a_bundle_written_anew_is_marked_once_the_new_one_is_stored`).
+
+### o. What cannot be read is left alone
+
+A file, list or note on the disk that this version cannot read, because it is
+damaged or newer, is an error. It is never taken for "nothing there", and never
+written over. (Added: it is how b, e and i fail in practice.)
+
+*Exactly:* reading stored state gives its value, "absent" only when the system
+says there is no such file, or an error; and no step that removes something
+goes on after an error.
+
+- Rests on A4.
+- Tested: `a_log_that_cannot_be_read_stops_the_opening_and_stays_as_it_is`,
+  `what_cannot_be_read_is_an_error_and_is_left_as_it_is`,
+  `an_unreadable_session_folder_is_an_error_not_no_sessions` (on its branch).
+
+## What was changed from the first list, and dropped
+
+- *a* said "reported done" without saying by whom; now it does.
+- *i* said "never" about uploads; an upload left for 14 days is the exception,
+  and refusing it is part of the promise.
+- *k* was two promises, one about safety and one about finishing. Only the
+  first can hold without A8.
+- *l* covered "everything"; a change that never left a burnt device is gone,
+  and the app must have shown it as waiting.
+- Dropped: a promise that a file which a program is still writing is kept at
+  each write. No system promises it, and keeping every half-written state would
+  fill history with broken files.
+- Not here: who may read what (storage.md, What is proved, 9 to 21), and a
+  person deleting for good on purpose, which asks for the name again.
+
+## Found while writing this, in work not yet released
+
+Each was shown by a small test on `device-backups-b7`, or is marked as read
+only. The tests come with the fixes.
+
+1. *(i)* The note of which chunks an upload holds is added to a file. After a
+   crash in the middle of one entry, reading stops at the torn entry for good:
+   the resumed upload's later entries are written behind it and never seen, so
+   cleanup frees the chunks and the backup can never be committed. The model
+   says "pins on disk survive a crash", which is where it differs.
+2. *(i)* "Recently deleted" counts its 30 days from the clock of the device that
+   deleted. A backup deleted on a device whose clock is 40 days behind is freed
+   at the next cleanup. The model has one clock.
+3. *(j)* Restoring an empty file onto a name where a link stands empties the file
+   that the link points to, outside the target. A file with content is refused
+   there, as it should be.
+4. *(g)* Read only: a restore on Windows writes `A.txt` and `a.txt` to one file.
+
+## The order of proving
+
+First what loses files: b, c, d, f, i, j. Then a and e. For each, the decision
+moves into a small function without clock, disk or network that Aeneas can
+translate (`proofs/code/SUBSET.md`); the running code calls that function and
+has no second copy of the decision. The function's theorem is what the model's
+step assumes, so the model's result carries over.
+
+| | The decision to move | Then proved |
+| --- | --- | --- |
+| i | which chunks are live; may this bundle go; is this deletion old enough; where does the note of an upload end | frees nothing live, for any clocks within A7 |
+| j | is this backup complete; may this path be written | listed means whole; below the target |
+| b, c, d | what a staged change becomes, given what was seen | no unseen version leaves the list; every file has a name; twice is once |
+| f | which files may go | none pinned, open or unsent |
+
+A theorem rests on Lean's three standard axioms only: no `sorry`, no added
+axiom; A1 to A8 appear as hypotheses with these names. CI refuses a proof whose
+Rust has changed (`proofs/code/check-source.py`). A proof that does not go
+through is taken for a bug first: the smallest history becomes a failing test,
+then the code is mended. A sentence on this page is changed only with a note
+under "What was changed".

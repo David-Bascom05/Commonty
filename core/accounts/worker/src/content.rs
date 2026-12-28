@@ -57,10 +57,7 @@ impl Namespace {
         if [&self.record, &self.thing].iter().any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
             return Err(bad());
         }
-        let service = match self.service.as_str() {
-            "files" => Service::Files, "git" => Service::Git, "photos" => Service::Photos, "movies" => Service::Movies,
-            _ => return Err(bad()),
-        };
+        let service = crate::orgs::service_from(&self.service).ok_or_else(bad)?;
         Ok((hex32(&self.record).map_err(Failure::Malformed)?, service, hex32(&self.thing).map_err(Failure::Malformed)?))
     }
     pub fn storage_key(&self) -> Result<String, Failure> {

@@ -53,6 +53,8 @@ export const USE = {
   mailIn: 20,
   // hours a box serves storage requests a day (backup, sync, repair)
   boxBusyHours: 12,
+  // times a member asks someone to be a friend a week
+  asks: 1,
   // git operations through git.<domain> a member a day, HTTP requests each
   gitOps: 10,
   gitRequests: 3,
@@ -96,6 +98,7 @@ export function rates() {
     // at once over the feed)
     netAsk: constant('core/control/worker/src/network.rs', /pub const ASK_EVERY: u64 = (\d+) \* 3600;/, 'the network placements ask') * 3600,
     guestsRead: constant('core/accounts/worker/src/guestbook.rs', /pub const READ_EVERY: u64 = (\d+);/, 'the guests ledger read'),
+    stampUnits: constant('core/accounts/worker/src/allowance.rs', /path: "stamp",[^}]*?\bunits: (\d+),/, 'the stamps of a batch'),
     // the box reads the users log at most this often
     usersLog: constant('core/storage/net/src/removed.rs', /pub const LOG_EVERY: u64 = (\d+);/, 'the users log floor'),
     usersKept: constant('core/accounts/worker/src/answers.rs', /pub const FRESH_SECS: u64 = (\d+);/, 'the users Worker\'s kept answers'),
@@ -221,6 +224,13 @@ export function sources(m, b, unit, r, use = USE) {
     // a challenge and the ask, signed afresh: nothing written (cost.rs)
     ['controller: box network placements', `${r.netAsk} s`, { ...zero, workers: 2 * b * DAY / r.netAsk, objects: 2 * b * DAY / r.netAsk, writes: r.rowsNet * b * DAY / r.netAsk }],
     ['users: guests ledger read by members\' devices', `${r.guestsRead} s`, { ...zero, workers: m * DAY / r.guestsRead, objects: m * DAY / r.guestsRead }],
+    // an ask: its stamp's check (and at worst the boxes list read again for
+    // it), a fifth of a batch of stamps; a box reads the month's key once
+    ['users: stamps for asking to be friends', `${use.asks} a member a week`, (() => {
+      const asks = m * use.asks / 7;
+      const n = asks * (2 + 1 / r.stampUnits) + b / 30;
+      return { ...zero, workers: n, objects: n, writes: asks * (1 + 1 / r.stampUnits) };
+    })()],
     ['controller: box owner refresh', `${r.ownerRefresh} s`, { ...zero, workers: b * DAY / r.ownerRefresh, objects: b * DAY / r.ownerRefresh, writes: (r.rowsClient + 1) * b * DAY / r.ownerRefresh / 2 }],
     // the members
     ['app: online check (users, storage, mail)', `${r.appOnline} s`, { ...zero, workers: 3 * appSeconds / r.appOnline }],
@@ -268,6 +278,7 @@ export const CAPS = {
   'controller: box job-take': 'REPORT_SECONDS, only on a hint in slow mode; scheduling.rs',
   'controller: box network placements': 'ASK_EVERY (network.rs); budget test',
   "users: guests ledger read by members' devices": 'READ_EVERY (guestbook.rs); budget test',
+  'users: stamps for asking to be friends': 'STAMP (allowance.rs): batches a month an account, checks an hour a box, one a minute only while an ask waits (people.rs EVERY); accounts tests/service.rs',
   'controller: box owner refresh': 'owner_checked (v2runtime.rs); budget test',
   'app: CI scan with a sync (controller, names log)': 'only with a sync (sync.rs SYNC_EVERY, SAFETY_EVERY; QUIET_EVERY while quiet); app sync tests',
   'feed: wakes for devices away': 'WAKE_EVERY a device, BOX_WAKES a box an hour (storage worker.js); storage worker.test',
