@@ -25,6 +25,8 @@ const APP = `(() => {
       people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits, waits: window.__waits }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
+      // mail to people outside is on once the check says so
+      outside: window.__outside ?? { on: false, stopped: null, most: 5, known: false, mails: [] },
       openedSize: { size: full() ? 48.3e6 : 0 },
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
@@ -725,6 +727,28 @@ await look({
       await see(`document.querySelector("#compose-to").value === "car" && !document.querySelector(".mail-names") && document.querySelector(".compose")`, "Esc does not put the names away alone");
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
+      // where mail to people outside can be sent: said once that it can be read on its way, then sent
+      await p.run(`window.__outside = { on: true, stopped: null, most: 2, known: false, mails: [] }`);
+      const sends = `[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`;
+      await p.run(sends);
+      await pause();
+      await p.run(`document.querySelector("#compose-to").value = "a@x.example b@x.example c@x.example"; ${sends}`);
+      await see(`document.querySelector(".compose").textContent.includes("at most 2 people outside")`, "too many outside are not refused at once");
+      await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; ${sends}`);
+      await see(`document.querySelector(".compose").textContent.includes("can be read on its way") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "the first mail to somebody outside goes without a word");
+      // the names changed: it is no longer said of them
+      await fillsTo("friend@elsewhere.exampl");
+      if (await p.run(`document.querySelector(".compose").innerText.includes("can be read on its way")`)) found.push("what was said of other names stays");
+      await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; ${sends}`);
+      await see(`document.querySelector(".compose .confirm button")?.checkVisibility()`, "the first mail to somebody outside is not asked about again");
+      await clicksIn(".compose .confirm", "Send");
+      await see(tells("Sending"), "a mail to somebody outside is not sent");
+      await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
+      await see(`document.querySelector("#compose-to")?.value === "friend@elsewhere.example"`, "a mail to somebody outside is not taken back");
+      await p.run(sends);
+      await see(tells("Sending"), "it is said a second time that such mail can be read");
+      await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
+      await see(`document.querySelector("#compose-to")?.value === "friend@elsewhere.example"`, "a mail to somebody outside is not taken back again");
       // several people: a name after a comma is offered too, one there already is not
       await fillsTo("bob, o");
       await see(listsNames("carol,jacob"), "To does not offer a second name");
@@ -769,6 +793,24 @@ await look({
       // (of this letter: one discarded before it may be going just now, its ten seconds over)
       if (await p.run(`window.__mail.some((a) => a.do === "draftRemove" && window.__mail.some((b) => b.do === "draftSave" && b.id === a.draft.id && b.text.body === "a long letter"))`)) found.push("a draft discarded is removed before its Undo has passed");
       await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Close"))?.click()`);
+      await pause();
+      // Sent says what became of a mail to people outside, and somebody outside is answered
+      await p.run(`window.__outside = { on: true, stopped: null, most: 5, known: true, mails: [
+        { entry: "3", at: Date.now() / 1000, to: "dan@elsewhere.example", state: "bounced", why: "550 no such user", when: null }, { entry: "3", at: Date.now() / 1000, to: "eve@elsewhere.example", state: "waiting", why: null, when: Math.floor(Date.now() / 1000) + 86400 }] }`);
+      await mail();
+      if (!await expect(list, "the list is not there")) return found;
+      await see(tells("Not delivered to dan@elsewhere.example"), "a mail that came back is not told");
+      await row("3");
+      await see(`document.querySelector(".reader")?.innerText.includes("Not delivered to dan@elsewhere.example: 550 no such user") && document.querySelector(".reader").innerText.includes("To eve@elsewhere.example: goes tomorrow")`, "a sent mail does not say how it stands outside");
+      await see(`document.querySelector('.msg[data-id="3"]').innerText.includes("Not delivered to dan@elsewhere.example")`, "the list does not mark a mail that came back");
+      await row("2");
+      await see(`document.querySelector(".msg.on")?.dataset.id === "2" && !document.querySelector(".reader").innerText.includes("cannot be answered") && [...document.querySelectorAll(".cmdbar button, .phone-acts button")].some((b) => b.checkVisibility() && b.textContent.trim() === "Reply" && !b.disabled)`, "somebody outside cannot be answered");
+      await p.run(`[...document.querySelectorAll(".cmdbar button, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply").click()`);
+      await see(`document.querySelector(".reader #compose-body")`, "an answer to somebody outside does not open");
+      await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value = "an answer"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await see(`window.__mail.some((a) => a.do === "draftSave" && a.text.body === "an answer" && a.text.answers === "2")`, "an answer does not say what it answers");
+      await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Discard"))?.click()`);
+      await p.run(`window.__outside = null`);
       await pause();
       // a list that stands stays when it cannot be read again; another folder never shows it as its own
       await mail();

@@ -334,8 +334,14 @@ fn shop_mail() -> String {
 // an own emoji of the walk's people
 const SUN: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAZ0lEQVR42u3XyxEAEAxFUZUoW506oAKfRCJveJmxvmdFpMQRTi25zU5I1BWjjZsgTuNHCKu4CmEdFyG84lsI7/gS8TfgVnyIIIAAAsIBvAkhAOHPMcRCArGSQSylEGs5xMcE4mv29HTJ9G2rDqsvfAAAAABJRU5ErkJggg==";
 
+fn sent_outside() -> Value {
+    let mut e = entry("s1", "david", "david@commonty.org", "dan@post.example", "The spare key", 2 * 3600, true, true, 0);
+    e["sent"] = json!(true);
+    e
+}
+
 fn opened(id: &str) -> Result<Value, String> {
-    let e = entries().into_iter().find(|e| e["id"] == id).ok_or("no such message")?;
+    let e = entries().into_iter().chain([sent_outside()]).find(|e| e["id"] == id).ok_or("no such message")?;
     let (text, html, mut links, blocked, files) = match id {
         "m1" => (
             "Hi!\n\nI put the whole album in Files, the lake ones came out really well :sun:\n\nWant to pick the best few for the frame?".to_string(),
@@ -800,6 +806,8 @@ fn mail(action: Value) -> Result<Value, String> {
             Ok(json!({ "changed": false, "warning": null }))
         }
         "people" => Ok(json!(["bob"])),
+        // a mail to somebody outside that came back, and one that waits its turn
+        "outside" => Ok(json!({ "on": true, "stopped": null, "most": 5, "known": false, "mails": [{ "entry": "s1", "at": now(), "to": "dan@post.example", "state": "bounced", "why": "550 no such user", "when": null }] })),
         "openedSize" => Ok(json!({ "size": if OPENED_CLEARED.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { 48_300_000 } })),
         "clearOpened" => {
             OPENED_CLEARED.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -808,6 +816,9 @@ fn mail(action: Value) -> Result<Value, String> {
         "list" => {
             let f = &action["filter"];
             let text = f["text"].as_str().unwrap_or_default().to_lowercase();
+            if f["sent"] == true && !world().empty {
+                return Ok(json!({ "next": null, "entries": [sent_outside()], "unread": 0, "labels": ["boxes"], "addresses": ["david"] }));
+            }
             let list: Vec<Value> = entries()
                 .into_iter()
                 .filter(|_| f["sent"] != true && f["spam"] != true)
@@ -1732,7 +1743,11 @@ fn desktop() -> Vec<Step> {
         // searched as it is typed, and the cursor stays where it is
         s("MailTyped", "(() => { const i = document.querySelector('c-header input'); i.focus(); i.value = 'weekend '; i.dispatchEvent(new Event('input', { bubbles: true })); window.__typed = i; })()", "=document.querySelector('.mail .list-head').innerText.includes('Results') && document.querySelector('.mail .msg') && window.__typed.isConnected && window.__typed.value === 'weekend '"),
         s("MailTypedEnd", "window.__typed.value = ''; window.__typed.dispatchEvent(new Event('input', { bubbles: true }))", "=document.querySelector('.mail .list-head').innerText.includes('Inbox') && document.querySelector('.mail .msg')"),
+        // Sent says that one did not reach somebody outside
+        s("MailCameBack", "__w.click('.folder', 'Sent'); setTimeout(() => __w.click('.mail .msg', 'The spare key'), 600)", "=document.querySelector('.reader')?.innerText.includes('Not delivered to dan@post.example: 550 no such user') && document.querySelector('.mail .msg .versions')"),
         s("MailCompose", "__w.click('.cmdbar .new button')", ".compose textarea"),
+        // to somebody outside: said once that such mail can be read on its way
+        s("MailOutside", "(() => { const t = document.querySelector('#compose-to'); t.value = 'dan@post.example'; t.dispatchEvent(new Event('input', { bubbles: true })); __w.click('.compose-bar .send button'); })()", "=document.querySelector('.compose').innerText.includes('can be read on its way') && document.querySelector('.compose .confirm button')"),
         // a name's first letter offers it (the pick in one step: a list closes when the window is left)
         s("MailTo", "(async () => { const t = document.querySelector('#compose-to'); t.focus(); t.value = 'b'; t.dispatchEvent(new Event('input', { bubbles: true })); for (let i = 0; i < 40 && !document.querySelector('.mail-names .name'); i++) await new Promise((r) => setTimeout(r, 50)); document.querySelector('.mail-names .name')?.click(); })()", "=document.querySelector('#compose-to')?.value === 'bob' && !document.querySelector('.mail-names')"),
         // the person's own emoji: offered first, put at the cursor, drawn under the text

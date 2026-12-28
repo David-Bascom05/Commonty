@@ -267,8 +267,51 @@ const PAGE = 100;
 // the list from the device at once, then new mail behind it
 async function load() {
   await read();
-  if (screen) takeIn();
+  if (screen) { takeIn(); lookOutside(); }
 }
+
+// mail to people outside: whether it can be sent, and how each that was sent
+// lately stands. Asked behind the screen; with no answer the last one stands
+let outward = { on: false, known: true, stopped: null, most: 5, mails: [] }, looking = null, lookAgain = null, warned = null; // who was told that such mail can be read
+const toldBack = new Set();
+const cameBack = (m) => ["refused", "bounced", "reported"].includes(m.state);
+const outsideOf = (e) => (e.sent ? outward.mails.filter((m) => m.entry === e.id) : []);
+function lookOutside() {
+  clearTimeout(lookAgain);
+  return looking ??= (async () => {
+    try {
+      const v = await mailDo({ do: "outside" });
+      if (!v?.mails) return;
+      v.known ||= warned === status.username;
+      const news = JSON.stringify(v) !== JSON.stringify(outward);
+      outward = v;
+      for (const m of v.mails.filter(cameBack)) {
+        const key = `${m.entry} ${m.to}`;
+        if (toldBack.has(key)) continue;
+        toldBack.add(key);
+        // one of longer ago was told then; it stands at the mail
+        if (Date.now() / 1000 - (m.at ?? 0) < 2 * 86400) toast(`Not delivered to ${m.to}`, "error", [["Open", () => go("mail", { open: m.entry })]]);
+      }
+      if (news && screen) {
+        if (view.folder === "sent") drawList();
+        if (screen.message && !writing) drawReader();
+      }
+      // one just handed over is on its way within the minute
+      if (v.mails.some((m) => m.state === "waiting" && (m.when ?? 0) * 1000 < Date.now() + 60000)) lookAgain = setTimeout(() => { if (screen) lookOutside(); }, 20000);
+    } catch { /* away: asked again at the next look */ } finally { looking = null; }
+  })();
+}
+// when one that waits is expected to go
+function goesAt(m) {
+  if (!m.when) return "waits";
+  const at = new Date(m.when * 1000);
+  if (at - Date.now() < 10 * 60000) return "is on its way";
+  const day = new Date();
+  if (at.toDateString() === day.toDateString()) return "goes later today";
+  day.setDate(day.getDate() + 1);
+  return at.toDateString() === day.toDateString() ? "goes tomorrow" : `goes on ${at.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}`;
+}
+const canAnswer = (m) => m.entry.canReply || (outward.on && !m.entry.sent && !m.entry.spam && m.answer?.to?.length > 0);
 
 async function read() {
   screen.show.hidden = view.folder === "drafts";
@@ -449,12 +492,20 @@ function drawList(from = 0) {
         el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, when(e.received))),
       el("span", { className: "below" }, el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }),
         el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))),
+      standsOut(e),
       e.start ? el("span", { className: "start", text: e.start }) : null);
     const took = held(row, e.id);
     row.dataset.id = e.id;
     return row;
   };
   if (!from || !moreRows(items, listed(from), make)) rows(items, listed(0), make);
+}
+
+// in Sent: one that did not reach someone outside, or waits to go to them
+function standsOut(e) {
+  const all = outsideOf(e), back = all.filter(cameBack);
+  if (back.length) return el("span", { className: "versions", text: `Not delivered to ${back.map((m) => m.to).join(", ")}` });
+  return all.some((m) => m.state === "waiting") ? el("span", { className: "versions", text: "Waiting to send" }) : null;
 }
 
 // the open message's row marked, and no other
@@ -795,8 +846,8 @@ function drawMessage() {
   screen.trash.lastChild.textContent = trashed(e) ? "Put back" : "Delete";
   screen.spam.lastChild.textContent = e.spam ? "Not spam" : "Spam";
   screen.read.lastChild.textContent = e.read ? "Mark unread" : "Mark read";
-  screen.reply.disabled = !e.canReply;
-  if (!e.canReply && m.noReply) screen.replyTip.dataset.tip = m.noReply;
+  screen.reply.disabled = !canAnswer(m);
+  if (!canAnswer(m) && m.noReply) screen.replyTip.dataset.tip = m.noReply;
 
   const name = e.sent ? e.to : (e.member ? e.from : (e.from || e.fromAddress));
   const badges = [];
@@ -824,6 +875,11 @@ function drawMessage() {
   ];
   // a display name dressed as another address: the real one, first
   if (e.spoofed) parts.push(el("c-notice", { tone: "warn", text: `Really from ${e.fromAddress}` }));
+  // what became of it, for each outside whom it did not reach yet
+  for (const o of outsideOf(e)) {
+    const said = { waiting: `To ${o.to}: ${goesAt(o)}`, reported: `${o.to} marked it as spam` }[o.state] ?? `Not delivered to ${o.to}${o.why ? `: ${o.why}` : ""}`;
+    if (o.state === "waiting" || cameBack(o)) parts.push(el("c-notice", { tone: o.state === "waiting" ? "wait" : "warn", text: said }));
+  }
   const tags = e.labels.filter((l) => !OWN.includes(l));
   parts.push(el("div", { className: "tags", hidden: !tags.length }, ...tags.map((t) => el("span", { className: "chip" }, el("span", { className: "name", text: t, title: t }),
     el("button", { type: "button", ariaLabel: `Remove label ${t}`, onclick: () => setLabel(t, false) }, icon("x")))))); // a chip's own remove, as in c-chips
@@ -838,11 +894,11 @@ function drawMessage() {
   if (m.blocked) notes.push(`${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded`);
   if (m.note) notes.push(m.note);
   // why Reply is off, said on the page and not only in the button's tip
-  if (!e.canReply && !e.sent && m.noReply) notes.push(m.noReply);
+  if (!canAnswer(m) && !e.sent && m.noReply) notes.push(m.noReply);
   if (notes.length) parts.push(el("span", { className: "quiet", text: notes.join(". ") }));
   parts.push(...turns.filter((t) => !before(t)).map((t) => turn(m, t)));
   const acts = el("div", { className: "phone-acts" },
-    e.canReply ? el("c-button", { label: "Reply", onclick: () => reply() }) : null,
+    canAnswer(m) ? el("c-button", { label: "Reply", onclick: () => reply() }) : null,
     trashed(e) ? el("c-button", { label: "Put back", variant: "secondary", onclick: () => throwAway(e) }) : null,
     !canArchive(e) ? null : el("c-button", { label: archived(e) ? "Move to inbox" : "Archive", variant: "secondary", onclick: () => putAway(e) }),
     withMenu(el("c-iconbutton", { variant: "edge", size: "large", label: "More" }), () => [
@@ -1141,11 +1197,11 @@ async function setLabel(label, on) {
 // what went to several is answered to its sender, or to `all` who see it
 function reply(all = false) {
   const e = screen?.message?.entry;
-  if (!e?.canReply) return;
+  if (!e || !canAnswer(screen.message)) return;
   const mine = screen, whom = (all && mine.message.answerAll) || mine.message.answer;
   const people = { to: whom.to.join(", "), cc: whom.cc.join(", "), bcc: whom.bcc.join(", ") };
   if (mine.answer?.id !== e.id) {
-    const w = writer({ ...people, subject: /^re:/iu.test(e.subject) ? e.subject : `Re: ${e.subject}` }, () => {
+    const w = writer({ ...people, answers: e.id, subject: /^re:/iu.test(e.subject) ? e.subject : `Re: ${e.subject}` }, () => {
       w.el.remove();
       if (mine.answer?.w === w) mine.answer = null;
       if (writing === w) writing = null;
@@ -1251,6 +1307,7 @@ function sendSoon(message) {
         if (undo === it.undo) undo = null;
         try {
           const sent = await mailDo(message);
+          lookOutside();
           // the alias passed on to somebody else since it was looked up, or not looked up yet
           if (!sent.ok) throw new Error(`${reaches(sent.aliases, "reaches")}: not sent`);
           if (sent.waits) { toast("Sends when you are online"); later(FIRST); } else toast(sent.notKept ? `Sent. The copy in Sent was not kept: ${sent.notKept}` : "Sent", sent.notKept ? "error" : "");
@@ -1379,8 +1436,10 @@ function writer(p, over, under = null) {
     let filesOf = null;
     // kept with the draft once it began to go: who has it already
     let begun = null;
+    // the message it answers
+    let answers = p.answers ?? null;
 
-    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf });
+    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf, answers });
     const blank = (t) => !t.to.trim() && !t.cc.trim() && !t.bcc.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
     // where the person is in it, to come back to
     const place = () => {
@@ -1422,6 +1481,8 @@ function writer(p, over, under = null) {
     };
     const changed = () => keeper.changed();
     for (const f of [to, cc, bcc, subject, body]) f.addEventListener("input", changed);
+    // what was said of the people before is not so of these
+    for (const f of [to, cc, bcc]) f.addEventListener("input", () => { if (!busy) problem.hidden = confirm.hidden = true; });
     body.addEventListener("input", drawOwn);
 
     const drawAttached = () => {
@@ -1455,7 +1516,7 @@ function writer(p, over, under = null) {
     // a text for those who have it not yet
     const rest = (t) => {
       const had = (t.begun?.had ?? []).map((h) => h.name), left = (names) => namesIn(names ?? "").filter((n) => !had.includes(n.toLowerCase().replace(`@${status.mailDomain}`, ""))).join(", ");
-      return { to: left(t.to), cc: left(t.cc), bcc: left(t.bcc), subject: t.subject, body: t.body, files: t.files, filesOf: t.filesOf ?? null };
+      return { to: left(t.to), cc: left(t.cc), bcc: left(t.bcc), subject: t.subject, body: t.body, files: t.files, filesOf: t.filesOf ?? null, answers: t.answers ?? null };
     };
     const asNew = async () => {
       try {
@@ -1508,6 +1569,7 @@ function writer(p, over, under = null) {
       stamp = d.stamp;
       begun = d.begun ?? null;
       filesOf = d.filesOf ?? null;
+      answers = d.answers ?? null;
       drawAttached();
       drawCopies(!copies[0].hidden);
       drawBegun();
@@ -1590,11 +1652,18 @@ function writer(p, over, under = null) {
     };
     send.addEventListener("click", () => {
       const all = [to, cc, bcc].flatMap((f) => namesIn(f.value));
-      if (!all.length) { say("Who is it to? A member's username."); to.focus(); return; }
+      if (!all.length) { say(outward.on ? "Who is it to? A member's username or an address." : "Who is it to? A member's username."); to.focus(); return; }
       if (all.length > 50) { say("A mail goes to at most 50 people."); to.focus(); return; }
-      // an outside address: said here, the mail service is not asked about it
       const outside = status.mailDomain ? all.filter((n) => n.includes("@") && n.toLowerCase().split("@").at(-1) !== status.mailDomain) : [];
-      if (outside.length) { say(`Mail can be sent to members only: ${outside.join(", ")} ${outside.length > 1 ? "are" : "is"} outside.`); to.focus(); return; }
+      if (outside.length && !outward.on) { say(`Mail can be sent to members only: ${outside.join(", ")} ${outside.length > 1 ? "are" : "is"} outside.`); to.focus(); lookOutside(); return; }
+      if (outside.length > outward.most) { say(`A mail goes to at most ${outward.most} people outside.`); to.focus(); return; }
+      // said once, before the first such mail
+      if (outside.length && !outward.known) {
+        say(`${outside.join(", ")} ${outside.length > 1 ? "are" : "is"} outside Commonty. Mail to other providers can be read on its way, and by them.`, "wait");
+        confirm.replaceChildren(el("c-button", { label: "Send", size: "tiny", onclick: () => { warned = status.username; outward.known = true; sendAs(); } }));
+        confirm.hidden = false;
+        return;
+      }
       sendAs();
     });
     const byKey = (ev) => {
