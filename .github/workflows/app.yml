@@ -525,6 +525,19 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           cargo test --no-fail-fast "${p[@]}"
+      # the private networks for every program of Windows, on this machine
+      # itself, which is thrown away after: the service set up, the official
+      # driver, packets and names both ways, and nothing of it left
+      - name: The networks' service on a real Windows
+        if: env.MODE == 'test' && runner.os == 'Windows' && contains(matrix.units, 'commonty-adapter')
+        timeout-minutes: 15
+        shell: bash
+        env:
+          COMMONTY_ADAPTER_REAL: '1'
+        run: |
+          cargo build -p commonty-adapter --bins
+          bash ../core/network/adapter/wintun.sh ../target/debug
+          cargo test -p commonty-adapter --test windows --test real -- --nocapture
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
