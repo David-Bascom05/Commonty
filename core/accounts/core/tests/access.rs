@@ -644,6 +644,43 @@ fn movies_keys_come_by_open() {
     assert!(!allows(&a, &c, &Where::Service(Service::Photos), Rung::Read));
 }
 
+// A kind this version has no name for is folded like Movies, change by change:
+// the same key sets at the same epochs, or every key after it would be another
+// one here than where the kind is known. Its section is not shown.
+#[test]
+fn a_kind_from_later_folds_like_one_known_and_is_not_shown() {
+    let (o, m, c) = (key(1), key(3), key(6));
+    let fold = |s: Service| {
+        let mut a = new_access(o, Kind::Family, 0);
+        let thing = Where::Thing(s, ALBUM);
+        for (who, op) in [
+            (o, Op::Add(m, Role::Member)),
+            (m, Op::Open(s)),
+            (o, grant(Who::Person(c), Rung::Read, thing)),
+            (o, grant(Who::Person(c), Rung::Read, Where::Service(Service::Files))),
+            (o, Op::Remove(m)),
+            (o, Op::Ungrant(Who::Person(c), thing)),
+            (o, grant(Who::Person(m), Rung::Write, Where::Service(Service::Git))),
+        ] {
+            run(&mut a, &who, op).unwrap();
+        }
+        a
+    };
+    let (known, later) = (fold(Service::Movies), fold(Service::Later(9)));
+    assert_eq!(known.next_epoch, later.next_epoch);
+    assert_eq!(known.keys.iter().map(|k| k.epoch).collect::<Vec<_>>(), later.keys.iter().map(|k| k.epoch).collect::<Vec<_>>());
+    for s in [Service::Files, Service::Git, Service::Photos] {
+        assert_eq!(epoch(&known, Where::Service(s)), epoch(&later, Where::Service(s)));
+    }
+    assert_eq!(epoch(&known, Where::Service(Service::Movies)), epoch(&later, Where::Service(Service::Later(9))));
+    // two kinds are never one: a grant in one says nothing of the other
+    let mut two = later.clone();
+    run(&mut two, &o, grant(Who::Person(c), Rung::Read, Where::Service(Service::Later(9)))).unwrap();
+    assert!(allows(&two, &c, &Where::Thing(Service::Later(9), ALBUM), Rung::Read));
+    assert!(!allows(&two, &c, &Where::Thing(Service::Later(10), ALBUM), Rung::Read));
+    assert_eq!(sections(&later, &o), vec![Service::Files, Service::Git, Service::Photos, Service::Movies]);
+}
+
 // Changes over many key sets look reach up from `reach_of`: it says at
 // every place what `rung_level` says.
 proptest! {
@@ -653,7 +690,7 @@ proptest! {
         grants in prop::collection::vec((0usize..4, 0u8..4, 0u8..4, any::<bool>(), 0usize..3), 1..40)
     ) {
         use commonty_accounts_core::access::{reach_level, reach_of};
-        let services = [Service::Files, Service::Git, Service::Photos, Service::Movies];
+        let services = [Service::Files, Service::Movies, Service::Later(4), Service::Later(15)];
         let rungs = [Rung::Read, Rung::Comment, Rung::Write];
         let id = |first: u8, last: u8| {
             let mut t = [7; 32];
