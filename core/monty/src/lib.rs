@@ -7,6 +7,7 @@ pub mod chat;
 pub mod codes;
 pub mod decide;
 pub mod decision;
+pub mod does;
 pub mod extras;
 pub mod connectors;
 pub mod corrections;

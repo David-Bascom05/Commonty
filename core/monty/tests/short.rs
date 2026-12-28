@@ -245,3 +245,43 @@ fn a_provider_is_not_told_what_was_said_to_another_before_it() {
     }
     assert!(seen[2].prompt.contains("second") && seen[2].prompt.contains("Far."));
 }
+
+#[test]
+fn what_a_provider_would_do_is_a_card_first_and_done_after_a_yes() {
+    use commonty_monty::actions::Choice;
+    use commonty_monty::session::Event;
+    let can: Vec<String> = ["search", "pages.new", "files.delete"].map(String::from).into();
+    let mut reg = registry();
+    reg.actions = commonty_monty::does::offered(&can);
+    assert_eq!(reg.actions.len(), 2, "only what is in the list");
+    let page = "Here it is.\nDO {\"do\":\"pages.new\",\"title\":\"Beach\",\"text\":\"- Towels\"}";
+    let b = Scripted::new([page, "DO {\"do\":\"files.delete\",\"file\":\"x\"}", page, "Yes."].map(|t| Ok(Generation { text: t.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })).into());
+    let (st, set, g) = (state(), Settings::at_a_provider(), guides());
+    let e = Env { backend: &b, route: Route::Provider, settings: &set, registry: &reg, guides: &g, state: &st, shortlist: &[], rules: &NoRules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now: 1, seed: 7, today: 1, roll: 1 };
+    let mut s = Session::new("c", "files", "files.home", 0);
+    let mut told = String::new();
+    let ev = s.send("a page for the beach", &e, &mut |w| {
+        told += w;
+        true
+    });
+    assert_eq!(told.trim_end(), "Here it is.");
+    let id = ev.iter().find_map(|v| if let Event::Ask { ask_id, action, args, .. } = v { assert_eq!((action.as_str(), args.len()), ("pages.new", 2)); Some(*ask_id) } else { None }).expect("a card");
+    assert!(!ev.iter().any(|v| matches!(v, Event::Execute { .. })));
+    assert!(matches!(&s.approve(id, Choice::Approve, &e)[..], [Event::Execute { action, .. }] if action == "pages.new"));
+    // once
+    assert!(!s.approve(id, Choice::Approve, &e).iter().any(|v| matches!(v, Event::Execute { .. })));
+    // not in the list: nothing, and none of it is told
+    let ev = s.send("delete x", &e, &mut |w| {
+        assert!(!w.contains("DO"));
+        true
+    });
+    assert!(!ev.iter().any(|v| matches!(v, Event::Ask { .. } | Event::Execute { .. })), "{ev:?}");
+    // a yes in words presses nothing, and a cancelled one is not done later
+    let ev = s.send("again", &e, &mut |_| true);
+    let id = ev.iter().find_map(|v| if let Event::Ask { ask_id, .. } = v { Some(*ask_id) } else { None }).unwrap();
+    assert!(!s.send("yes, do it", &e, &mut |_| true).iter().any(|v| matches!(v, Event::Execute { .. })));
+    assert!(!s.approve(id, Choice::Cancel, &e).iter().any(|v| matches!(v, Event::Execute { .. })));
+    assert!(b.seen.borrow()[0].prompt.contains("pages.new: ") && !b.seen.borrow()[0].prompt.contains("git.new-issue: "));
+    // his own box's form has none of it
+    assert!(!ask_with(Route::OwnBox, "hi", "x", &[], &mut |_| true).1.seen.borrow()[0].prompt.contains("DO {"));
+}
