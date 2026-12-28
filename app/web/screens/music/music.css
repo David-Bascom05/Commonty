@@ -125,6 +125,9 @@
 .mu-table td b, .mu-table td small { display: block; }
 .mu-table tbody tr { cursor: pointer; border-radius: 6px; }
 .mu-table tbody tr:hover { background: var(--mu-lift); }
+.mu-table tbody .mu-rest, .mu-table tbody .mu-rest:hover { background: none; cursor: default; }
+.mu-table .mu-rest td { padding: 0; }
+.mu-main:focus { outline: none; }
 .mu-table tr.now td b { color: var(--mu-amber); }
 .mu-table tr.now .n { color: var(--mu-amber); }
 
