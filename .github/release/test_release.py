@@ -399,6 +399,36 @@ class Declaration(unittest.TestCase):
         # no other Worker is asked anything
         workers.no_way_back("mail", self.declared["workers"]["mail"], older, never)
 
+    def test_an_older_commit_left_out_for_a_newer_one_is_a_failure_and_a_plain_copy_goes_back(self):
+        import subprocess
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as copy:
+            def git(*args):
+                return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q")
+            revs = []
+            for n in ("older", "newer"):
+                git("commit", "-q", "--allow-empty", "-m", n)
+                revs.append(git("rev-parse", "HEAD"))
+            older, newer = revs
+
+            def deploy(folder, rev, live):
+                settings = {"bindings": [{"type": "plain_text", "name": workers.DEPLOYED, "text": f"{live} other"}]}
+                cf = mock.Mock(**{"ask.return_value": {}})
+                with mock.patch.object(workers, "live_state", return_value=({}, settings)), \
+                        mock.patch.object(workers, "prepare", return_value=({"bindings": []}, [("w.js", b"", "js")], "digest")), \
+                        mock.patch.object(workers, "budget_hold", return_value=[]), \
+                        mock.patch.object(workers, "healthy", return_value=[]), \
+                        mock.patch.object(workers, "check", return_value=[]):
+                    return workers.one(cf, "w", {"script": "w", "bindings": []}, {}, folder, "deploy", rev, True), cf.upload.called
+
+            wrong, sent = deploy(repo, older, newer)
+            self.assertFalse(sent)
+            self.assertRegex(wrong[0], f"NOT DEPLOYED: {newer} is live")
+            self.assertEqual(deploy(repo, newer, older), ([], True))
+            self.assertEqual(deploy(copy, older, newer), ([], True))
+
     def test_fleet_lists_join_by_line(self):
         spec = {"type": "plain_text", "name": "K", "fleet": "adminKeys", "end": "\n"}
         sent, _ = workers.resolve(spec, {"adminKeys": ["a", "b"]}, REPO, None)

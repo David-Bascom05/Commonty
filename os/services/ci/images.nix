@@ -188,9 +188,9 @@ let
         unlink "$roots/hashes/$(basename "$1")" 2>/dev/null || true
         NIX_REMOTE=local nix-store --delete "$1" || true
       }
-      # images whose guest speaks another protocol than this host's go
-      jq --argjson g "$host" 'with_entries(select(.value.guest_protocol == $g))' "$catalog" > "$catalog.new"
-      put
+      # an image whose guest speaks another protocol than this host's stays
+      # listed until the next of its name is built; no host runs it (adapter.rs,
+      # ready_images)
       if [ "$pinned" != "$host" ]; then
         echo "the pinned images speak guest protocol $pinned, this host $host: none built"
         exit 0
@@ -223,7 +223,9 @@ let
           kept "$name" failed "the build failed"
           continue
         fi
-        if [ "$new" = "$old" ]; then
+        # built already, and listed
+        if [ "$new" = "$old" ] && jq -e --arg n "$name" --arg p "$new/" --argjson g "$pinned" \
+            'any(.[]; .name == $n and (.previous | not) and .guest_protocol == $g and (.path | startswith($p)))' "$catalog" >/dev/null; then
           say "$name" ready
           unlink "$roots/$name.next"
           continue
@@ -255,6 +257,11 @@ let
         put
         echo "$name: ready, $hash"
         say "$name" ready
+        # the same one, listed again: it replaces none
+        if [ "$new" = "$old" ]; then
+          unlink "$roots/$name.next"
+          continue
+        fi
         # the version before the previous one is named by nothing now
         if [ -L "$roots/$name.previous" ]; then
           before=$(readlink "$roots/$name.previous")
