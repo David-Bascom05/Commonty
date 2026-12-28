@@ -182,6 +182,12 @@ pub fn signed_by_its_device(s: &Signed, doc: &DocId) -> Result<(), Refusal> {
     vk.verify(&s.header.message(), &Signature::from_bytes(&s.sig)).map_err(|_| Refusal::BadSignature)
 }
 
+/// Signed by the device it names, with this body and no other
+pub fn is_signed(s: &Signed, doc: &DocId, body: &[u8]) -> bool {
+    signed_by_its_device(s, doc).is_ok() && s.header.body_len as usize == body.len()
+        && *blake3::keyed_hash(&blake3::derive_key("commonty pages body v1", doc), body).as_bytes() == s.header.body_hash
+}
+
 // `doc` and `kind` come from the receiver's own records of the document,
 // never from the header
 pub fn check(s: &Signed, doc: &DocId, kind: DocKind, body: &[u8], read: &Read, rec: &impl Record, ledger: &Ledger) -> Result<(), Refusal> {

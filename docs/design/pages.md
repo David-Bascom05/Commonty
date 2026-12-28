@@ -489,6 +489,23 @@ keeps Owner.
   device of the owner's wrote in it before it heard is taken over at its next
   sync. Taken back from everybody it stands among the private ones again, and
   stays where it is stored. A page inside a shared one has that one's people.
+- As built, a shared content stays small (`write_turn`, `covered`): its list of
+  objects has room for a few thousand (16 MiB), and every ten seconds of somebody's
+  typing is one. So a device makes a document whole after 20 of its own updates
+  (more for a large page, up to 200; 3 once the list holds 1,000), and takes out its
+  own updates and older snapshots that the new one covers, never anybody else's.
+  **Not after thirty days but in its next turn**, once that snapshot stands in the
+  list, was read back from the boxes, is what the device signed and, opened as a new
+  device opens it, has every change of the device's own. Nothing needs a longer
+  wait: a device that was away reads the snapshot in place of what went, one that
+  had begun to read an object that went finds the snapshot at its next look, and a
+  snapshot takes out only what its own writer wrote, so nobody's words rest on
+  another's. The last update stays, since a device that lost what it kept counts
+  on from it. What remains grows with the pages times the devices that wrote in
+  each (two objects for each), not with time.
+- Words that cannot go out are said in their page after a minute, at once when the
+  content is full: since when they are only on this device. They stay on its disk
+  and go out by themselves.
 - Writes are checked twice. A box takes a write only with a ticket
   (shared-content.md, rule 6). Every device takes an update to a page,
   database or sidebar document only from a signer with Write at the
