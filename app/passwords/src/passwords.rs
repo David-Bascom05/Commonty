@@ -380,9 +380,10 @@ fn was_named(c: &Client, file: &str, ask: bool) -> bool {
 }
 
 // Whether an entry saved here is not in storage yet, which cannot say then what
-// it names
+// it names. Any save counts that waits or cannot be read now: it may be one
 fn entry_waits(d: &Device) -> Result<bool, String> {
-    Ok(!d.saves("passwords").here(&format!("{FOLDER}items/"))?.is_empty())
+    let s = d.saves("passwords");
+    Ok(!s.here(&format!("{FOLDER}items/"))?.is_empty() || s.waits())
 }
 
 fn drop_unnamed(c: &mut Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>, waits: &dyn Fn() -> Result<bool, String>) -> Result<(), String> {
@@ -1691,6 +1692,54 @@ mod tests {
     #[cfg(unix)]
     fn in_storage(d: &Device) {
         d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+    }
+
+    // The entry put back waits here, and cannot be read just then: its file
+    // damaged or not to be opened, known before or not, or the folder itself
+    #[test]
+    fn an_attachment_stays_while_a_save_that_waits_cannot_be_read() {
+        for (case, folder_too, known) in [("its file", false, true), ("its file, not read yet", false, false), ("the folder", true, false), ("damaged", false, false)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, b) = two_devices(tmp.path());
+            let (id, file) = with_a_deed(&a, &b);
+            let mut here = Sitting(&a, BTreeMap::new(), None);
+            here.sync();
+            let name = format!("items/{id}.json");
+            let entry = a.get(&name).unwrap();
+            Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+            // noted, and the next look may let it go
+            here.sync();
+            let d = here.device().clone();
+            here.2 = Some(Instant::now());
+            assert!(!entry_waits(&d).unwrap() && a.get(&file).is_ok(), "{case}");
+            let saves = d.storage_dir().join(commonty_app_device::saves::FOLDER);
+            let of = |at: &Path| std::fs::read_dir(at).unwrap().map(|e| e.unwrap().path()).collect::<BTreeSet<_>>();
+            let away = tmp.path().join("away");
+            let mut what = saves.clone();
+            commonty_app_device::testing::with_a_sync_out(&d, || {
+                let before: BTreeMap<_, _> = of(&saves).into_iter().map(|p| (p.clone(), std::fs::read(p).unwrap())).collect();
+                a.put(&name, &entry).unwrap();
+                if !folder_too {
+                    what = of(&saves).into_iter().find(|p| before.get(p) != Some(&std::fs::read(p).unwrap())).unwrap();
+                }
+                std::fs::rename(&what, &away).unwrap();
+                match case {
+                    "the folder" | "damaged" => std::fs::write(&what, b"").unwrap(),
+                    _ => std::fs::create_dir(&what).unwrap(),
+                }
+                if !known {
+                    commonty_app_device::saves::folder(&d.storage_dir()).look_again();
+                }
+            });
+            assert!(entry_waits(&d).unwrap(), "{case}");
+            here.look().unwrap_err();
+            assert_eq!(d.with_client(|c| Ok(c.list_under(&format!("{}{file}", super::FOLDER)).len())).unwrap(), 1, "{case}");
+            if what.is_dir() { std::fs::remove_dir(&what).unwrap() } else { std::fs::remove_file(&what).unwrap() }
+            std::fs::rename(&away, &what).unwrap();
+            commonty_app_device::saves::folder(&d.storage_dir()).look_again();
+            here.sync();
+            assert_eq!(Vault::load(&a).unwrap().attachment(&a, &id, &"ab".repeat(16)).unwrap().1, b"the deed", "{case}");
+        }
     }
 
     // In the app: a box that says nothing takes nothing, however often it is
