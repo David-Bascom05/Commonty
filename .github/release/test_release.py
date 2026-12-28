@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """The release train's rules: python3 -m unittest discover -s .github/release -p 'test_*.py'"""
+import email.message
+import http.client
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gate  # noqa: E402
@@ -396,8 +399,37 @@ class Declaration(unittest.TestCase):
             workers.no_way_back("storage", storage, older, lambda url: {"boxes": [], "at": 1, "mark": "m", "sig": "s"})
         with self.assertRaisesRegex(workers.Refused, "could not be read"):
             workers.no_way_back("storage", storage, older, away)
+        # a live one that answers nothing: only its own code, read whole, lets
+        # it be replaced
+        main = storage["main_module"].encode()
+        workers.no_way_back("storage", storage, older, away, lambda: main + b" // 0.47")
+        for code_read in (lambda: main + b" " + code, lambda: b"", lambda: b"<html>", lambda: away("")):
+            with self.assertRaisesRegex(workers.Refused, "could not be read"):
+                workers.no_way_back("storage", storage, older, away, code_read)
+        with self.assertRaisesRegex(workers.Refused, "NOT DEPLOYED"):
+            workers.no_way_back("storage", storage, older, lambda url: {"sig": "s"}, lambda: main)
         # no other Worker is asked anything
         workers.no_way_back("mail", self.declared["workers"]["mail"], older, never)
+
+    def test_the_code_a_worker_runs_counts_only_when_read_whole(self):
+        whole = b'--b1\r\nContent-Disposition: form-data; name="worker.js"\r\n\r\n// code\r\n--b1--\r\n'
+
+        def read(body, kind="multipart/form-data; boundary=b1"):
+            answer = mock.MagicMock()
+            answer.__enter__.return_value = answer
+            answer.headers = email.message.Message()
+            answer.headers["Content-Type"] = kind
+            answer.read = body if callable(body) else lambda: body
+            with mock.patch.object(workers.urllib.request, "urlopen", return_value=answer):
+                return workers.Cloudflare("a", "t").code("s")
+
+        def cut():
+            raise http.client.IncompleteRead(b"")
+
+        self.assertEqual(read(whole), whole)
+        for body, kind in ((whole[:-10], "multipart/form-data; boundary=b1"), (whole, "application/javascript"), (b"", "multipart/form-data; boundary=b1"), (cut, "multipart/form-data; boundary=b1")):
+            with self.assertRaisesRegex(workers.Refused, "not read whole"):
+                read(body, kind)
 
     def test_an_older_commit_left_out_for_a_newer_one_is_a_failure_and_a_plain_copy_goes_back(self):
         import subprocess

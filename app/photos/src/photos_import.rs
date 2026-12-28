@@ -61,7 +61,7 @@ pub struct Pending {
 const PENDING: &str = "import-pending";
 // how often the list is written while an import runs: a crash redoes at
 // most this much, and what is already in is known again (`already_in`)
-const PENDING_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+const PENDING_EVERY: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 20 });
 // files brought in together: their grid tiles and the library's record
 // written once for all of them
 const BATCH: usize = 8;
@@ -75,6 +75,11 @@ impl Pending {
         let m = std::fs::metadata(&f.path).ok()?;
         Some(Pending { path: f.path.clone(), size: m.len(), mtime: mtime(&m), hash: None, name: f.name.clone(), from: f.from.clone(), modified: f.modified,
             taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite, albums: f.albums.clone() })
+    }
+    // a file the person added by picking it
+    pub fn added(path: &std::path::Path) -> Option<Pending> {
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        Pending::of(&Found { path: path.into(), name, from: "added".into(), ..Default::default() })
     }
     fn upload(&self, bytes: Vec<u8>) -> Upload {
         Upload { name: self.name.clone(), bytes, from: Some(self.from.clone()), modified: self.modified,
@@ -288,6 +293,16 @@ impl PhotosImportExt for Device {
         let mut at = 0;
         let mut boxes_away = false;
         let mut full = false;
+        // the albums first, then the list without what came in: a stop between
+        // the two joins them again. False, and the list stays, when an album
+        // could not be written
+        let join = |albums: &mut BTreeMap<String, Vec<[u8; 32]>>| {
+            albums.retain(|name, ids| match self.photos_album_named_add(name, ids) {
+                Ok(()) => false,
+                Err(e) => { if s.now() { set(&|p| p.failed.push(format!("album {name}: {e}"))); } true }
+            });
+            albums.is_empty()
+        };
         while at < list.len() {
             // locked: it goes on after the next unlock
             if !s.now() || self.photos_unlocked().is_err() { return; }
@@ -349,18 +364,18 @@ impl PhotosImportExt for Device {
             if full { set(&|p| p.failed.push("This device's disk is full: the import goes on once there is room.".into())); }
             if boxes_away || full { break; }
             if written.elapsed() > PENDING_EVERY {
-                self.pending_write(&list.iter().filter(|p| p.size != u64::MAX).cloned().collect::<Vec<_>>());
+                if join(&mut albums) { self.pending_write(&list.iter().filter(|p| p.size != u64::MAX).cloned().collect::<Vec<_>>()); }
                 written = std::time::Instant::now();
             }
         }
         // what came in leaves the list; what is left waits
-        list.retain(|p| p.size != u64::MAX);
-        self.pending_write(&list);
-        let waiting = list.len();
         set(&|p| p.stage = "Albums".into());
-        for (name, ids) in albums {
-            if let Err(e) = self.photos_album_named_add(&name, &ids) { set(&|p| p.failed.push(format!("album {name}: {e}"))); }
+        let joined = join(&mut albums);
+        if joined {
+            list.retain(|p| p.size != u64::MAX);
+            self.pending_write(&list);
         }
+        let waiting = if joined { list.len() } else { self.photos_pending() };
         set(&|p| {
             p.running = false;
             p.waiting = waiting;
@@ -368,12 +383,32 @@ impl PhotosImportExt for Device {
         });
     }
 
-    // whether a listed file is in the library already (an import stopped
-    // after it was brought in, before the list was written)
+    // a listed file that is in the library already: one of its name and size,
+    // from the same source, holding the same bytes. One in Trash comes out of
+    // it: the person wants the photo they import
     fn already_in(&self, f: &Pending) -> Option<[u8; 32]> {
         let p = crate::photos::library_of(self).ok()?;
-        let lib = p.read();
-        lib.library().items.iter().find(|(_, i)| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken)).and_then(|(id, _)| commonty_photos_core::fingerprint::parse(id))
+        let like: Vec<([u8; 32], bool)> = {
+            let lib = p.read();
+            let mut like: Vec<_> = lib.library().items.values()
+                .filter(|i| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken))
+                .map(|i| (i.id, i.trashed.is_some())).collect();
+            like.sort_unstable_by_key(|(id, trashed)| (*trashed, *id));
+            like
+        };
+        if like.is_empty() { return None; }
+        let mut h = blake3::Hasher::new();
+        h.update_reader(std::fs::File::open(&f.path).ok()?).ok()?;
+        let (b, hash) = (crate::photos::Store(self), *h.finalize().as_bytes());
+        for (id, trashed) in like {
+            if p.read().made_from(&b, &id, &hash) != Ok(true) { continue; }
+            if trashed {
+                let out = p.write().change(&b, &id, commonty_app_device::device::now() as i64, |l| l.restore(&id));
+                if let Err(e) = out { eprintln!("photos: an imported photo is not out of Trash: {e}"); continue; }
+            }
+            return Some(id);
+        }
+        None
     }
 }
 

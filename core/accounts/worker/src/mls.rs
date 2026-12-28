@@ -121,13 +121,8 @@ pub fn place_bytes(at: &Where) -> Vec<u8> {
 }
 
 pub fn place_from(b: &[u8]) -> Option<Where> {
-    let svc = |i: u8| match i {
-        0 => Some(commonty_accounts_core::access::Service::Files),
-        1 => Some(commonty_accounts_core::access::Service::Git),
-        2 => Some(commonty_accounts_core::access::Service::Photos),
-        3 => Some(commonty_accounts_core::access::Service::Movies),
-        _ => None,
-    };
+    use commonty_accounts_core::access::{service_at, SERVICES};
+    let svc = |i: u8| ((i as usize) < SERVICES).then(|| service_at(i as usize));
     match b {
         [0] => Some(Where::Everything),
         [1, s] => Some(Where::Service(svc(*s)?)),
@@ -942,7 +937,7 @@ mod tests {
         for w in [Where::Service(Service::Git), Where::Thing(Service::Photos, [7; 32]), Where::Everything] {
             assert_eq!(place_from(&place_bytes(&w)), Some(w));
         }
-        assert_eq!(place_from(&[1, 9]), None);
+        assert_eq!(place_from(&[1, 16]), None);
         assert_eq!(place_from(&[2, 0, 1]), None);
         assert_ne!(group_id(&[1; 32], &Where::Service(Service::Git)), group_id(&[1; 32], &Where::Service(Service::Files)));
     }

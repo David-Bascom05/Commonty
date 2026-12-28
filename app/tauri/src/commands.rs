@@ -461,6 +461,11 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
 /// their state and their running are games.rs
 #[tauri::command(async)]
 pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    // the page a player installs a mod from
+    if action["do"] == "modPage" {
+        device.unlocked_here()?;
+        return if action["url"].as_str().is_some_and(|u| ["https://ficsit.app/mod/", "https://steamcommunity.com/sharedfiles/filedetails/?id=", "https://reforger.armaplatform.com/workshop/"].iter().any(|p| u.starts_with(p))) { open_site(&app, &action) } else { Err("not a mod's page".into()) };
+    }
     // a kept world saved where the person picks
     #[cfg(not(target_os = "android"))]
     if action["do"] == "download" {
@@ -472,6 +477,16 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
         let id = action["id"].as_str().unwrap_or_default();
         return crate::games::live().download(&crate::games::Live::new(&device), id, &action, &path);
+    }
+    // mods the person picks for a server
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "modPick" {
+        device.unlocked_here()?;
+        use tauri_plugin_dialog::DialogExt;
+        let d = app.dialog().file();
+        let picked = if action["folder"] == true { d.set_title("Add mod folders").blocking_pick_folders() } else { d.set_title("Add mods").blocking_pick_files() };
+        let paths = picked.unwrap_or_default().into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths);
     }
     // a world from another host, the zip the person picks
     #[cfg(not(target_os = "android"))]
@@ -487,7 +502,28 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     #[cfg(target_os = "android")]
     let _ = app;
-    crate::games::live().handle(std::sync::Arc::new(crate::games::Live::new(&device)), &action)
+    // the list goes without what blocked people invite this person to
+    let blocked = if action["do"] == "servers" { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
+    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device).without(blocked));
+    // shown to friends (games.md, Friends' servers): whom the owner takes off
+    // is not let in as a friend again, which is noted first; a deleted server
+    // is shown to nobody, nor is a new one of its name
+    let own = matches!(action["do"].as_str(), Some("revoke" | "delete" | "purge"))
+        .then(|| crate::games::live().own_name(&*src, action["id"].as_str().unwrap_or_default())).flatten();
+    let list = matches!(action["do"].as_str(), Some("invite" | "revoke" | "manager")).then(|| device.privnet.one_list());
+    if let (Some(name), Some("revoke")) = (&own, action["do"].as_str()) {
+        // they are taken off whatever becomes of the note: without it they
+        // still see the server, and are not let in, for they were let in once
+        if let Err(e) = device.server_kept_from(name, action["who"].as_str().unwrap_or_default()) {
+            eprintln!("games: a person taken off is still shown the server: {e}");
+        }
+    }
+    let out = crate::games::live().handle(src, &action)?;
+    drop(list);
+    if let Some(name) = own.filter(|_| action["do"] != "revoke" && out["unsaved"] != true) {
+        device.server_deleted(&name).map_err(|e| format!("The server is deleted, but friends are still shown it: {e}"))?;
+    }
+    Ok(out)
 })}
 
 /// Guests at game servers (docs/design/games.md, Guests): a link made,
@@ -702,7 +738,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             use tauri_plugin_dialog::DialogExt;
             device.photos_unlocked()?;
             let picked = app.dialog().file().set_title("Add photos").blocking_pick_files();
-            device.photos_add_picked(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(Picked::at).collect())
+            device.photos_add_paths(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
         }
         #[cfg(target_os = "android")]
         Some("add") => {
@@ -710,21 +746,30 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_unlocked()?;
             device.photos_add_picked(commonty_app_device::android::pick_files()?)
         }
+        // several at once: into a folder the person picks
+        #[cfg(not(target_os = "android"))]
+        Some("download") if action["ids"].is_array() => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let Some(to) = app.dialog().file().set_title("Save the photos").blocking_pick_folder() else { return Ok(serde_json::json!({ "saved": false })) };
+            let count = device.photos_download_start(&action, to.into_path().map_err(|e| e.to_string())?)?;
+            Ok(serde_json::json!({ "saved": true, "count": count }))
+        }
+        #[cfg(not(target_os = "android"))]
+        Some("downloadState") => device.photos_download_state(),
+        #[cfg(not(target_os = "android"))]
+        Some("downloadStop") => device.photos_download_stop(),
         // a photo as edited, or its original where that was picked, or a video
         // this window cannot play: saved where the person picks
-        #[cfg(not(target_os = "android"))]
-        Some("download") => {
-            use tauri_plugin_dialog::DialogExt;
+        Some("download") => match action["album"].as_str() {
             // a shared album's (photos_albums.rs) or the library's own
-            let (name, bytes) = match action["album"].as_str() {
-                Some(album) => device.shared_original(album, action["id"].as_str().unwrap_or_default())?,
-                None => device.photos_download(&action)?,
-            };
-            let Some(to) = app.dialog().file().set_title("Download").set_file_name(&name).blocking_save_file() else { return Ok(serde_json::json!({ "saved": false })) };
-            let to = to.into_path().map_err(|e| e.to_string())?;
-            commonty_app_core::files::replace_file(&to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| e.to_string()))?;
-            Ok(serde_json::json!({ "saved": true }))
-        }
+            Some(album) => {
+                let (name, bytes) = device.shared_original(album, action["id"].as_str().unwrap_or_default())?;
+                if cfg!(target_os = "android") && bytes.len() as u64 > commonty_app_photos::photos::MOST_ON_A_PHONE { return Err(commonty_app_photos::photos::TOO_LARGE_ON_A_PHONE.into()); }
+                crate::save::save(&app, &name, |f| crate::save::all(f, &bytes))
+            }
+            None => crate::save::save(&app, &device.photos_download_name(&action)?, |f| crate::save::all(f, &device.photos_download(&action)?.1)),
+        },
         // the hidden folder opens with the device's own check (photos.md)
         Some("openHidden") => device.photos_open_hidden(&pin),
         // and locked again as the person leaves it
@@ -769,6 +814,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             Ok(serde_json::json!({ "ok": true }))
         }
         Some("importState") => { device.photos_unlocked()?; Ok(device.photos_import_state()) }
+        Some("addedLater") => { device.photos_unlocked()?; Ok(device.photos_added_later()) }
         Some("importClear") => { device.photos_unlocked()?; Ok(device.photos_import_clear()) }
         #[cfg(not(target_os = "android"))]
         Some("importPick") => {
@@ -1135,6 +1181,12 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     device.passwords(&action)
 })}
 
+/// Friends (docs/design/people.md): asking, answering, links and who may ask
+#[tauri::command(async)]
+pub fn people(device: State<'_, Device>, action: commonty_app_people::Ask) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.people(&action)
+})}
+
 /// The private networks (docs/design/compute.md, Networking): what this
 /// device is on, forwards from this computer, and joining through the
 /// system once the person approves it
@@ -1176,6 +1228,7 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
             let (invited, managers) = (keys(&action["invited"])?, keys(&action["managers"])?);
             let account = device.account_key()?;
             let me = device.with_client(|c| Ok(c.device_key()))?;
+            let _one = p.one_list();
             p.sign_invites(&account, name, &invited, &managers, me.as_ref())?;
             Ok(serde_json::json!({ "ok": true }))
         }
@@ -1229,6 +1282,17 @@ mod registered {
         let mut seen = 0;
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
+            // a name put together at run time is one this scan cannot hold to
+            // the list: app.js alone passes a name on
+            let passes_on = ["invoke(name, args) {", "invoke(name, args).catch("];
+            for part in text.split("invoke(").skip(1).filter(|p| !p.starts_with('"')) {
+                assert!(
+                    f.ends_with("web/app.js") && passes_on.iter().any(|w| format!("invoke({part}").starts_with(w)),
+                    "{} invokes a command it does not name: invoke({}",
+                    f.display(),
+                    part.lines().next().unwrap_or_default()
+                );
+            }
             for part in text.split("invoke(\"").skip(1) {
                 let name = part.split('"').next().unwrap();
                 seen += 1;
@@ -1253,6 +1317,50 @@ mod isolation {
         want.sort();
         got.sort();
         assert_eq!(got, want);
+    }
+
+    // one list for every system: a command that only some have would be
+    // refused, or not found, on the others alone
+    #[test]
+    fn every_system_answers_the_same_commands() {
+        let lib = include_str!("lib.rs");
+        let list = &lib[lib.find("generate_handler![").unwrap()..];
+        let list = &list[..list.find("]);").unwrap()];
+        assert!(!list.contains("cfg"), "a command only some systems answer: {list}");
+    }
+
+    // Android's page fetches a large answer by a command of Tauri's own. The
+    // frame must let that one through: without it the phone's Photos stayed
+    // empty. Tauri names it, so this asks Tauri itself, on any system
+    #[test]
+    fn the_frame_allows_the_fetch_of_a_large_answer() {
+        use std::str::FromStr;
+        use tauri::ipc::{Channel, InvokeResponseBody, JavaScriptChannelId};
+        let js = include_str!("../../isolation/index.js");
+        let name = js.split("const largeAnswer = \"").nth(1).and_then(|r| r.split('"').next()).expect("the frame names the fetch");
+        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let page = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let answer = format!("[\"{}\"]", "a".repeat(8192));
+        let channel: Channel<InvokeResponseBody> = JavaScriptChannelId::from_str("__CHANNEL__:1").unwrap().channel_on(page.as_ref().clone());
+        channel.send(InvokeResponseBody::Json(answer.clone())).unwrap();
+        let mut headers = tauri::http::HeaderMap::new();
+        headers.insert("Tauri-Channel-Id", "0".parse().unwrap());
+        let got = tauri::test::get_ipc_response(
+            &page,
+            tauri::webview::InvokeRequest {
+                cmd: name.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+                body: Default::default(),
+                headers,
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        );
+        match got {
+            Ok(InvokeResponseBody::Json(v)) => assert_eq!(v, answer),
+            other => panic!("Tauri does not answer {name} with what waited: {other:?}"),
+        }
     }
 }
 

@@ -87,6 +87,14 @@ lost to a bug.
   first saw the mark, so a clock running ahead frees nothing early; a mark
   dated in the device's future means the clocks disagree, and that pass
   frees nothing.
+- Emptying Trash, the freeing pass and new thumbnails read what they need
+  first, with the library held by nobody, so no change waits for a box then.
+  A photo leaves Trash only if its entry and its months' packs were read as
+  they are now, asked again right before each is deleted; one that was not
+  stays, and the others go. An original is
+  freed only if every entry was read: one that changes while the pass runs
+  counts as last read in it, as an entry never refers to another original
+  than its own; one that was never read stops the freeing.
 - Emptied photos' thumbnails leave their packs at once.
 - Checked by tests (a forced fingerprint collision keeps both, deleting one
   of two duplicates keeps the other, a crash anywhere in freeing keeps every
@@ -96,6 +104,8 @@ lost to a bug.
 ## Backup
 
 Version one backs up from Android and from computers. iPhone comes later.
+Uploading while the phone's Commonty is locked is designed, not built
+([add-key.md](add-key.md)).
 
 - Android: the app watches the phone's photos and uploads new ones in the
   background, with the background service the app already has, while it is
@@ -113,8 +123,8 @@ Version one backs up from Android and from computers. iPhone comes later.
 - Computers: watched folders (a camera import folder, a phone plugged in),
   chosen in Photos' settings, looked through after each unlock and every
   five minutes while unlocked. A file still being written (changed in the
-  last minute) waits; a file touched but with the same bytes is not sent
-  again (`app/shared/take`, `app/photos/src/photos_backup.rs`).
+  last minute) waits; a file touched, renamed or moved but with the same
+  bytes is not sent again (`app/shared/take`, `app/photos/src/photos_backup.rs`).
 - Backup goes one way. Deleting a photo on the phone never deletes it from
   Commonty.
 - "Free up space" removes the phone's copies of photos already stored on at
@@ -123,6 +133,10 @@ Version one backs up from Android and from computers. iPhone comes later.
 
 ## Import
 
+Photos picked with "Add photos" on a computer are listed until they are in,
+sealed beside the library: what a lock or a stop left goes in after the next
+unlock, and the page then names what is missing (photos_adding.rs).
+
 Version one imports:
 
 - The old system's Ente library: its rescued originals and its database dump,
@@ -130,7 +144,9 @@ Version one imports:
 - Google Takeout: Takeout puts dates, places and descriptions in a JSON file
   beside each photo; the importer reads them and puts them back on the photo.
 - Overlapping exports share stored bytes where they are identical
-  (Duplicates); every photo imported stays in the library.
+  (Duplicates); every photo imported stays in the library. The same file
+  imported again, known by its name, size, source and bytes, gets no second
+  entry, and comes out of Trash if it was there.
 - Ente without its key: each file's title, dates and content hash come
   from the rescue's records, matched to the files by their bytes. With the
   owner's master key, typed into the import screen when the person wants
@@ -189,7 +205,11 @@ at the size it is shown. It is met by making loading and drawing fast:
   epoch key (storage.md, Key hierarchy). A device reads which photos each
   pack holds from its table alone, and a pack's pictures when the screen
   shows its month: the visible screen first, read ahead at most a screen.
-  One read per pack, however many tiles ask at once. They are decoded
+  One read per pack, however many tiles ask at once. A pack is added to as
+  storage has it, not as this device last saw it, and one two devices added
+  to apart is joined (`joined::pack`): the pictures of both are in it. A
+  photo whose grid picture is missing gets it again from its screen picture,
+  after an unlock (photos_mend.rs). They are decoded
   (`createImageBitmap`, by the page: the engine decodes with SIMD or hardware
   decoders) and kept decoded in memory around the viewport, drawn once into a
   canvas that keeps its pixels, with a prefetch window that grows with scroll
@@ -206,14 +226,24 @@ at the size it is shown. It is met by making loading and drawing fast:
     photos; the share of the screen's photos drawn over the drag's frames, 4
     cores, llvmpipe, 3 walks each): slowly 31 to 35 % before and 48 to 61 %
     since, fast 3 to 5 % and 14 to 28 %, one jump 41 to 52 % and 81 to 94 %.
-    PhotosBarFast and PhotosBarJump fail under 10 and 65 %; the slow drag's
-    share follows the machine's load too closely to have a limit.
+    PhotosBarJump fails under 65 %. In a drag the share follows the machine's
+    speed too closely to have a limit; PhotosBarFast fails when more than a
+    tenth of the photos passed are read one by one and not with their screen,
+    or when a picture that came is not drawn by the next frame.
   - Under them all, every photo in 16 colours (`commonty_photos_render::glance`,
     photos_glance.rs): 48 bytes a photo, a whole view of them in the page, so a
     place shows its photo's colours in the frame it comes on screen, before
     its month is read. The device makes them once from each pack of tiles,
     behind the window and never while it asks for a picture. A computer reads
-    the packs it never held for this, one at a time; a phone makes them only
+    the packs it never held for this, one at a time, and keeps them on its
+    disk, the newest months first, while they fill less than half of what
+    "Keep recently viewed" allows (`Photos::pack_ahead`): a month opened later
+    has its tiles here, and nothing looked at goes for them. Packs
+    are read from storage three at a time, the one asked for last first
+    (`turns.rs`): a drag through the years asks for every month it passes.
+    20,040 photos over a line of 50 Mbit/s and 40 ms, from a fast drag's stop
+    to its pictures: 6.5 s before and 0.07 s with the tiles kept; 6.8 s and
+    1.4 s on a computer that has none yet. A phone makes them only
     of what it looked at, so no data is spent on them, and a month never seen
     there comes as before. Kept sealed on the device (the local record
     `glances`), never in storage. The same drags: 98 to 100 % of the places
@@ -371,6 +401,11 @@ sealed `photos/state`, 17 MB for 20,000 photos) never makes anyone wait:
 - A photo's change writes that entry alone, at once, beside the record
   (`photos/state-since`), so a photo just hidden is hidden after a sudden
   stop too. The next whole record takes it in.
+- It says which fields its writer knew (`form`). An older version on the same
+  device writes it anew without a field it does not know (0.14 leaves out an
+  edit's filter) and with every stamp as it was: the entries that may have had
+  one are read from storage again at the next refresh. Until then an edit with
+  nothing in it shows by the record beside the entry (`photos/marks`).
 
 ## Map
 
@@ -403,7 +438,9 @@ way.
   (the walk holds both). Its library and style are loaded, and the planet
   looked for, once the grid has readied what it shows. The map itself starts
   out of sight as its button is come to. The land is drawn first and waits
-  for no names. The world built into the app always lies under the planet,
+  for no names, the photos next, then how many are in each and the names.
+  What draws each of these is built ahead, on a small map out of sight, a
+  part at a time and only while the person does nothing. The photos are grouped while the land is on its way. The world built into the app always lies under the planet,
   so a tile still on its way shows the world and never a gap; a planet found
   late is laid over what is drawn. Left, the map is kept out of the page
   with its view for five minutes, its stylesheet off; a lock lets it go and
@@ -488,6 +525,10 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   or Redo in the editor brings them.
   Two devices that save without having seen each other show the later, with
   the other kept the same way.
+- No change waits for a box: it is made on the entry this device last read,
+  kept here and shown at once. Where storage by then has another, that one
+  is joined into it now if it is on this device, else once it has come. So
+  Save asks about the edits this device has; the refresh brings them.
 - Crop has handles at the frame's corners and sides; the photo is dragged and
   zoomed (wheel, pinch, + and -) under it, the rest of it dimmed round the
   frame. Let go, the frame grows to fill the room in a fifth of a second. A
@@ -607,7 +648,13 @@ All three in version one:
 - An album's thing is made from its maker's account, so its name counts
   only as its maker or a member who may manage it wrote it.
 - A family library: a library in a family organisation's space, so everyone
-  in the family sees it.
+  in the family sees it. It is a shared album with a fixed thing made from the
+  organisation's record (`photos_albums.rs`, `family`), so every device finds
+  the same one and nobody has to make it; any organisation with Photos has one.
+  A photo in it stays its adder's own, as in an album, and is shown by month.
+  An app from before it lists it among the shared albums, as "Family
+  library". The device keeps the entries it has read, sealed, each with the
+  version of its file, and asks the boxes only for new and changed ones.
 - Links for people without Commonty: "anyone with the link can view", with
   one photo's file key, or the album's epoch key, in the part of the link
   that never reaches a server (after `#`), and optionally an expiry date and
@@ -621,6 +668,69 @@ All three in version one:
   (storage.md, Key hierarchy, Revoking).
 - Boxes do not learn who opens a shared album (shared-content.md, Who reads and writes). They
   can see that an album is busy, how much and when; hiding that is later.
+
+### A person's own albums
+
+An album has a name and its photos (`photos/a/<id>`), and beside them, in a
+file of its own (`photos/ad/<id>`), a description, the chosen cover and
+whether the person ordered it by hand: an app that does not know these
+rewrites the album and leaves them. Both are saved through core's saves:
+on the device when the change is made, with a sync running or no box in
+reach, and sent later. Two devices' changes are joined: a photo either added
+is in, one either took out is out. They are joined on the version the unsent
+change was made on, and a description, cover or order is joined field by
+field with what is stored. An album past a save's 1 MiB (about
+15,000 photos) is written as other files are, and waits for a sync.
+
+In the app (screens/photos): the plus in Albums makes one at once and opens
+its page; photos are picked by click, shift-click, drag, a day's circle or a
+held finger. In the timeline, selected photos go to an album from "Add to
+album", and a photo dragged with the mouse can be dropped on one. An album
+is ordered by date or by dragging. Delete can be undone. Sharing one from
+its page moves its photos into a new shared album of the family or
+organisation picked, and only then removes the person's own; its
+description, cover and order do not go with it. Photos with something
+blurred are shared whole, so the person is asked first; without a yes
+nothing more is shared and their own album stays (tests/web/albums.test.mjs).
+
+Download saves an album's photos, or those selected, into a folder the person
+picks: each as Download saves one alone, with its edits. One whose edits
+cannot be read or drawn is named as not saved, never saved without them
+(`photos_an_album_is_downloaded_with_its_edits`).
+
+Threats, each with its test:
+
+- A change lost because storage was busy or out of reach: made, named,
+  filled, ordered and deleted with the client away, then read again from a
+  closed library (`photos_albums_never_wait_for_a_sync_and_reach_the_other_device`).
+- A deleted album coming back from what storage still lists: the same test.
+- An album page deleting on what it last read: the device deletes a new
+  album left alone only if it is empty and untouched, and one that was shared
+  only if nothing would stay behind
+  (`photos_an_album_is_discarded_only_empty_and_untouched`,
+  `photos_an_album_is_given_up_only_if_nothing_would_stay_behind`; the page,
+  tests/web/albums.test.mjs).
+- A change refused because another device's newer one is beside this
+  device's unsent one: both are taken in
+  (`photos_an_album_changed_on_two_devices_is_never_refused`).
+- A change made here and not yet sent undone by the other device's older
+  text, or a removed photo coming back
+  (`a_rename_not_yet_sent_stays_when_the_other_device_adds_a_photo`,
+  `a_photo_removed_and_not_yet_sent_stays_out_when_the_other_device_adds_one`,
+  `a_cover_set_here_keeps_the_description_another_device_wrote_and_this_one_has_not_read`).
+- A very large album left unchangeable
+  (`an_album_past_what_one_save_holds_can_still_be_changed`), or an Undo lost
+  to a failed write (`an_undo_that_failed_can_be_tried_again`).
+- An older app rewriting an album dropping its description, cover or order
+  (`an_older_app_rewriting_an_album_leaves_its_details`, core/photos/store).
+- A box that does not answer holding up the library while originals are
+  downloaded: the library is held only to look each one up; what was not
+  saved is named, and a download can be stopped
+  (`photos_a_download_holds_nothing_up_and_says_what_it_did_not_save`).
+- A photo's name writing outside the folder an album is downloaded to, or
+  over a file there (names come from imports and other devices): only the
+  name's last part, always a new file, Windows' device names marked
+  (`a_saved_original_stays_in_the_folder_and_writes_over_nothing`).
 
 ## Programs and services (the Photos API)
 
@@ -686,6 +796,7 @@ with hosting and member VMs, compute.md):
   member sets (30 days by default), then it is gone. Trash can be emptied at
   any time.
 - Trash counts against storage until it is emptied.
+- A hidden photo in Trash shows in Hidden's own Trash, behind the same lock.
 
 ## Built on
 
@@ -773,9 +884,20 @@ Built:
   where it was left), PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
   same with nothing kept, each month's tiles read from the boxes),
   PhotosImportPaint (during an import), SettingsKeepNothing.
-- Not yet: links for people without Commonty.
+Not yet, set against what people have in other photo apps (2026-12-26):
 
-Not yet: everything from the library on.
+| Gap | Today | State |
+| --- | --- | --- |
+| A phone's new photos upload by themselves (Backup) | On a phone, photos are picked by hand. Only a computer watches folders. | Next |
+| The same while the app is locked | A locked device can seal a save for itself but reach no box: the key it signs in with is only there while it is unlocked. | Needs a key that can only add; its design is written and agreed first |
+| Free up space on the phone (Backup) | Nothing. Photos never deletes a phone's own copy. | After uploads; only for photos read back whole from storage |
+| A family library (Sharing) | Shared albums only: each is made and filled by hand. | After the phone |
+| Faces (Search) | Nothing. | After the family library |
+| Search by what is in a picture (Search) | Nothing. | With faces |
+| Search by date, place, album and camera in the window (Search, version one) | The map finds by place; there is no search field. | Not begun |
+| Links for people without Commonty (Sharing) | A photo or album is shared with members only. | The shared part for every app is being built (#1672); then Photos |
+| Edited pictures in shared albums (Sharing) | Members get the photo as it was taken; the person is asked first when something in it is blurred. | Open: it changes what others see |
+| iPhone | Nothing. | Later (Open) |
 
 ## What a device keeps
 

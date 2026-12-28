@@ -33,6 +33,7 @@ mod webdata;
 mod walk_org;
 mod walk_files;
 mod walk_games;
+mod walk_people;
 mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
@@ -136,6 +137,7 @@ fn handler() -> Handler {
         commands::git_save,
         commands::projects,
         commands::passwords,
+        commands::people,
         commands::explain,
         commands::files,
     ]);
@@ -261,7 +263,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, and Files, uploads.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -270,6 +272,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                 tauri::DragDropEvent::Drop { paths, .. } => {
                     let device = window.state::<Device>();
                     movies::dropped(&device, paths.clone());
+                    commonty_app_games::games_mods::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
                     device.upload_dropped(paths.clone());
                     "'dropped'"
@@ -296,6 +299,8 @@ const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     smoke::began();
+    // before a thread or a process of the window's begins
+    commonty_app_device::openfiles::raise();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
     commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);
@@ -519,6 +524,7 @@ pub fn run() {
                     #[cfg(target_os = "android")]
                     commonty_app_photos::photos_phone::send(&device);
                     device.photos_resume();
+                    device.photos_add_resume();
                     device.photos_file_in();
                 });
             }

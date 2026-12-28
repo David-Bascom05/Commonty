@@ -177,6 +177,11 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let i = image::load_from_memory(&bytes).unwrap().into_rgb8();
     assert!(name.ends_with("-edited.jpg") && i.dimensions() == (120, 120), "{name} {:?}", i.dimensions());
     assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "saved with its colours");
+    // it says when the photo was taken, so it sorts beside the original
+    assert_eq!(commonty_photos_core::exif::read(&bytes).taken, entry(&id)["taken"].as_i64());
+    for (what, name) in [("edited", &name), ("original", &laptop.photos_original(&serde_json::json!({ "id": id })).unwrap().0)] {
+        assert_eq!(&laptop.photos_download_name(&serde_json::json!({ "id": id, "what": what })).unwrap(), name);
+    }
     assert_eq!(down(serde_json::json!({ "id": id, "what": "edited" })).1, bytes);
     let original = laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
     assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original && original.1 != bytes);
@@ -192,6 +197,24 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": square })).unwrap()["edit"].is_null());
     assert!([plain("g"), plain("v/160x100"), plain("s"), plain("gs")] == taken[..4] && entry(&id)["edit"].is_null());
     assert!(down(serde_json::json!({ "id": id })) == original, "one without edits is its original");
+    // an older version left the filter out of the entry (0.14 does, whatever it
+    // writes it for): it shows all the same, by the record beside it
+    let mono = serde_json::json!({ "filter": { "name": "Mono", "strength": 1.0 } });
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": mono })).unwrap();
+    let at = format!("photos/e/{id}");
+    let mut poorer: serde_json::Value = serde_json::from_slice(&store.get(&at).unwrap()).unwrap();
+    poorer["edits"].as_object_mut().unwrap().remove("filter");
+    poorer["changed"] = (poorer["changed"].as_i64().unwrap() + 1).into();
+    store.put(&at, &serde_json::to_vec(&poorer).unwrap()).unwrap();
+    crate::photos::read_again(&laptop);
+    let named = format!("{id}.{}", entry(&id)["edit"]);
+    for kind in ["g", "v/160x100"] {
+        let i = image::load_from_memory(&pic(kind, &named).unwrap().0).unwrap().into_rgb8();
+        assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "{kind} is without its filter");
+    }
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["edits"]["filter"]["name"] == "Mono");
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": mono })).unwrap();
+    assert!(entry(&id)["edit"].is_null());
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());
@@ -277,6 +300,16 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(pic("d/0/0-0", &secret).is_err());
     laptop.photos_open_hidden(&pin()).unwrap();
     assert!(pic("d/0/0-0", &secret).is_err(), "nothing of it was kept");
+    ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
+    // in Trash it shows in Hidden's own Trash, only while Hidden is open, and
+    // comes back from there
+    let bin = || ask(serde_json::json!({ "do": "open", "view": "hiddenTrash" })).unwrap();
+    assert!(leaks(&bin()));
+    laptop.photos_close_hidden().unwrap();
+    assert!(!leaks(&bin()));
+    laptop.photos_open_hidden(&pin()).unwrap();
+    ask(serde_json::json!({ "do": "restore", "id": secret })).unwrap();
+    assert!(!leaks(&bin()) && leaks(&ask(serde_json::json!({ "do": "open", "view": "hidden" })).unwrap()));
     ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
     ask(serde_json::json!({ "do": "deep", "id": id })).unwrap();
     // the grid's glances: a view's, never Hidden's though it is open
@@ -847,6 +880,105 @@ fn photos_import_goes_on_once_the_disk_has_room() {
     assert_eq!((st["waiting"].as_u64(), st["failed"].as_u64()), (Some(0), Some(1)), "{st}");
     assert!(st["failures"].to_string().contains("IMG_8"), "a file that is gone is told: {st}");
     assert_eq!(laptop.photos(&serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 1);
+}
+
+// An import a lock stops half way, gone on with after the unlock, ends with
+// the albums it has when nothing stops it
+#[cfg(all(test, unix))]
+#[test]
+fn photos_an_import_stopped_half_way_keeps_its_albums() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    laptop.photos(&serde_json::json!({ "do": "session" })).unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let mut found: Vec<commonty_photos_import::plan::Found> = (0..9).map(|i| {
+        let path = src.path().join(format!("{i}.png"));
+        std::fs::write(&path, format!("photo {i}")).unwrap();
+        commonty_photos_import::plan::Found { name: format!("{i}.png"), path, from: "Imported from Google Takeout".into(), modified: 1_600_000_000 + i,
+            albums: if i < 4 { vec!["Trip".into(), "Best".into()] } else { vec!["Trip".into()] }, ..Default::default() }
+    }).collect();
+    // the ninth, first of the second batch, is read only once the device locked
+    let held = src.path().join("8.png");
+    std::fs::remove_file(&held).unwrap();
+    assert!(Command::new("mkfifo").arg(&held).status().unwrap().success());
+    found[8].path = held.clone();
+    std::thread::scope(|s| {
+        s.spawn(|| laptop.photos_import_run(found));
+        let open = std::fs::OpenOptions::new().write(true).open(&held).unwrap();
+        laptop.lock(Why::Asked);
+        drop(open);
+    });
+    std::fs::remove_file(&held).unwrap();
+    laptop.unlock(pin().as_ref().map(|s| s.as_str())).unwrap();
+    laptop.photos_resume();
+    let st = || laptop.photos_import_state();
+    while st()["running"] == true || st()["waiting"] != 0 { std::thread::sleep(std::time::Duration::from_millis(20)); }
+    let albums = laptop.photos(&serde_json::json!({ "do": "albums" })).unwrap();
+    let count = |name: &str| albums.as_array().unwrap().iter().find(|a| a["name"] == name).map(|a| a["count"].clone());
+    assert_eq!((count("Trip"), count("Best")), (Some(8.into()), Some(4.into())), "{albums}");
+    assert_eq!(st()["stage"], "Done");
+}
+
+// Imported again, a photo in Trash comes out of it, and another photo of the
+// same name and size, with no date to tell them apart, comes in too
+#[test]
+fn photos_an_import_brings_back_from_trash_and_tells_two_of_one_name_apart() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    let ask = |v: serde_json::Value| laptop.photos(&v).unwrap();
+    ask(serde_json::json!({ "do": "session" }));
+    let src = tempfile::tempdir().unwrap();
+    let import = |folder: &str, bytes: &[u8]| {
+        let path = src.path().join(folder).join("scan.png");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        laptop.photos_import_run(vec![commonty_photos_import::plan::Found { name: "scan.png".into(), path, from: "Imported from Ente".into(), modified: 1_600_000_000, ..Default::default() }]);
+        let st = laptop.photos_import_state();
+        assert_eq!((&st["stage"], &st["failed"]), (&"Done".into(), &0.into()), "{st}");
+    };
+    let shown = || -> Vec<String> {
+        ask(serde_json::json!({ "do": "summary" })).as_array().unwrap().iter()
+            .flat_map(|m| ask(serde_json::json!({ "do": "month", "month": m["month"] })).as_array().unwrap().clone())
+            .map(|i| i["id"].as_str().unwrap().to_string()).collect()
+    };
+    import("a", b"one page");
+    let one = shown();
+    assert_eq!(one.len(), 1);
+    import("a", b"one page");
+    assert_eq!(shown(), one, "the same photo again");
+    import("b", b"two page");
+    assert_eq!(shown().len(), 2, "another photo of the same name and size");
+    ask(serde_json::json!({ "do": "trash", "id": one[0] }));
+    assert_eq!(shown().len(), 1);
+    import("a", b"one page");
+    assert_eq!(shown().len(), 2);
+    assert!(shown().contains(&one[0]), "it is the one that was in Trash");
 }
 
 // A delete or a hide told as failed is not made, then or later, whichever

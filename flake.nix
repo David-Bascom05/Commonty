@@ -17,10 +17,14 @@
     # box release
     released.url = "github:David-Bascom05/Commonty/v0.47";
     released.flake = false;
+    # box release 0.48, the oldest whose game servers a test rebuilds
+    # (tests/games/games-rebuild-vm.nix): stays while such servers are about
+    games-made-by.url = "github:David-Bascom05/Commonty/v0.48";
+    games-made-by.flake = false;
     # the controller that is live, which must open the state this tree's writes
     # (tests/default.nix, control-way-back). Changed on each deploy of a
     # controller, to its commit
-    controller.url = "github:David-Bascom05/Commonty/548fba26c5bd74659d68faeebec4cd3f17a677f3";
+    controller.url = "github:David-Bascom05/Commonty/71a1e50461e81e890c4ba809a9145b48c363d2b1";
     controller.flake = false;
   };
 

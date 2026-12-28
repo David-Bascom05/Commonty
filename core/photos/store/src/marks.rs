@@ -106,7 +106,14 @@ fn by_content(r: &Recipe) -> Result<BTreeMap<String, Vec<Option<f32>>>, String> 
 /// One that cannot be read now is an error, never a solid mark.
 pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String> {
     // changed by nothing here: read so that what two devices saved apart is joined
-    let Some(bytes) = b.update(&name(&i.id), join, &mut |_| Ok(None))? else { return Ok(Edits { edits: i.edits.clone(), ..Edits::default() }) };
+    of(b.update(&name(&i.id), join, &mut |_| Ok(None))?, i)
+}
+
+/// The same from this device alone: a record that is not on it is none
+pub(crate) fn read_here(b: &dyn Blobs, i: &Item) -> Result<Edits, String> { of(b.update_here(&name(&i.id), join, &mut |_| Ok(None))?, i) }
+
+fn of(record: Option<Vec<u8>>, i: &Item) -> Result<Edits, String> {
+    let Some(bytes) = record else { return Ok(Edits { edits: i.edits.clone(), ..Edits::default() }) };
     let r: Record = serde_json::from_slice(&bytes).map_err(|_| "how solid this photo's marks are does not read")?;
     let kept = r.apart.clone();
     let apart = |shown: [&Option<Recipe>; 2]| kept.iter().filter(|r| !shown.contains(&&Some((*r).clone()))).cloned().collect();
@@ -127,8 +134,15 @@ pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String> {
     Ok(Edits { edits, made: r.made, apart })
 }
 
+/// When the latest edit was made that the record on this device knows of
+pub(crate) fn latest(b: &dyn Blobs, id: &[u8; 32]) -> Result<i64, String> {
+    let Some(bytes) = b.update_here(&name(id), join, &mut |_| Ok(None))? else { return Ok(i64::MIN) };
+    let r: Record = serde_json::from_slice(&bytes).map_err(|_| "how solid this photo's marks are does not read, so it is left as it is")?;
+    Ok(r.now.at.max(r.stored.map_or(i64::MIN, |s| s.at)))
+}
+
 fn change(b: &dyn Blobs, id: &[u8; 32], to: impl Fn(Option<Record>) -> Result<Option<Record>, String>) -> Result<(), String> {
-    b.update(&name(id), join, &mut |now| {
+    b.update_here(&name(id), join, &mut |now| {
         let r = now.map(|x| serde_json::from_slice(x).map_err(|_| "how solid this photo's marks are does not read, so it is left as it is")).transpose()?;
         to(r)?.map(|r| serde_json::to_vec(&r).map_err(|e| e.to_string())).transpose()
     })?;
@@ -171,7 +185,7 @@ pub(crate) fn take_back(b: &dyn Blobs, id: &[u8; 32], at: i64) -> Result<(), Str
 
 /// Two devices' copies: every mark either has, and the later one's edit, as
 /// the entry's is. The same whichever way round.
-fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     let read = |x: &[u8]| serde_json::from_slice::<Record>(x).ok();
     let was = base.and_then(read).unwrap_or_default();
     let (a, b) = (read(a)?, read(b)?);

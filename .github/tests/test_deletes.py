@@ -76,10 +76,13 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
-    "app/passwords/src/passwords.rs": {CARRIES: "delete delete_one"},
+    "app/passwords/src/passwords.rs": {
+        CARRIES: "delete delete_one",
+        "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
+    },
     "app/photos/src/photos_locked.rs": {OWN: "done_with"},
     "app/photos/src/photos_filing.rs": {OWN: "done_with"},
-    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
+    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},
@@ -108,6 +111,7 @@ MAY = {
         SPENT: "ack_one batch drop_stale_notices mailbox_put password_finish",
         CARRIES: "forget_account with_writes",
         "closed, not restored, and the log's time is past its last day": "expire_due",
+        "a word of a device not heard from for 37 days, by this service's clock; said again when it next reads": "kinds_known",
     },
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
@@ -143,7 +147,7 @@ MAY = {
     "core/feed/src/local.rs": {OWN: "listen"},
     "core/games/box/src/lib.rs": {OWN: "copy_pieces take_out"},
     "core/games/runner/src/confined.rs": {CARRIES: "remove", OWN: "create write"},
-    "core/games/runner/src/game.rs": {OWN: "start"},
+    "core/games/runner/src/game.rs": {OWN: "start", ASKED: "try_anew"},
     "core/games/runner/src/main.rs": {OWN: "main"},
     "core/games/runner/src/serve.rs": {SPENT: "take"},
     "core/games/runner/src/world.rs": {
@@ -177,7 +181,7 @@ MAY = {
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "move_to_with named_in pack_reached transfer_lfs",
-        ASKED: "delete rename",
+        ASKED: "delete rename_with",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
@@ -217,7 +221,7 @@ MAY = {
     "core/passwords/src/recent.rs": {ASKED: "drop_all"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
-        ASKED: "delete_folder delete_grant delete_send remove_attachment",
+        ASKED: "delete_folder delete_grant delete_send",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {

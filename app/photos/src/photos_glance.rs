@@ -12,7 +12,7 @@ use commonty_photos_store::{Blobs, Photos, Shared};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const RECORD: &str = "glances";
@@ -88,19 +88,23 @@ impl Glances {
         let mut made = 0;
         // the newest months first, as the grid shows them
         for (name, (stamp, ids)) in now.iter().rev() {
-            if held(&self.packs).as_ref().and_then(|p| p.get(name)).is_some_and(|p| p.stamp == *stamp && ids.iter().all(|id| p.of.contains_key(id))) { continue; }
+            let has = held(&self.packs).as_ref().and_then(|p| p.get(name)).is_some_and(|p| p.stamp == *stamp && ids.iter().all(|id| p.of.contains_key(id)));
+            // a computer has the tiles themselves here too, while there is room
+            let ahead = || { let l = lib(); reads && !l.pack_kept(name) && l.room_ahead() };
+            if has && !ahead() { continue; }
             while held(&self.asked).is_some_and(|t| t.elapsed() < QUIET) {
                 if !on() { return Ok(()); }
                 std::thread::sleep(QUIET / 3);
             }
             if !on() { return Ok(()); }
-            let here = lib().pack_held(name);
-            // a slow box holds up nobody
-            let bytes = match here {
+            // a slow box holds up nobody: this is the library as it was, held by none
+            let as_was = lib();
+            let bytes = match as_was.pack_held(name) {
                 Some(b) => b,
-                None if reads => match b.get(name) { Ok(b) => Arc::new(b), Err(_) => continue }, // asked again at the next pass
+                None if reads => match as_was.pack_ahead(b, name) { Ok(b) => b, Err(_) => continue }, // asked again at the next pass
                 None => continue,
             };
+            if has { continue; }
             let Ok(table) = pack::table(&bytes) else { continue };
             // a tile that does not read is grey, and not tried at every pass
             let of = table.into_iter().filter(|(id, _)| ids.contains(id))
@@ -124,7 +128,7 @@ impl Glances {
     /// count (32 bits each, little-endian), then for every photo in the
     /// grid's order whether there is one, and its colours. Never Hidden's.
     pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String> {
-        if view == View::Hidden { return Err("no such picture".into()); }
+        if matches!(view, View::Hidden | View::HiddenTrash) { return Err("no such picture".into()); }
         let all = lib.listed(view, false);
         let mut months: Vec<(u32, u32)> = Vec::new();
         for (m, _) in &all { match months.last_mut() { Some(l) if l.0 == *m => l.1 += 1, _ => months.push((*m, 1)) } }
@@ -216,7 +220,7 @@ mod tests {
         assert!(!read(&open(dir.path())).values().any(|k| k.of.contains_key(&ids[0])), "on the disk");
         g.make(&p, &b, true, || true).unwrap();
         assert!(!read(&open(dir.path())).values().any(|k| k.of.contains_key(&ids[0])), "nor made again");
-        assert!(g.view(&p.read(), View::Hidden).is_err());
+        for hidden in [View::Hidden, View::HiddenTrash] { assert!(g.view(&p.read(), hidden).is_err()); }
         // shown again, it has one again
         p.write().change(&b, &ids[0], T + 2, |l| l.hide(&ids[0], false)).unwrap();
         g.make(&p, &b, true, || true).unwrap();
@@ -244,6 +248,52 @@ mod tests {
         assert!(once > before && apart(&g.view(&two.read(), View::Timeline).unwrap()).1 == [true; 3]);
         g.make(&two, &b, true, || true).unwrap();
         assert_eq!(reads(), once);
+    }
+
+    #[test]
+    fn the_tiles_a_computer_read_are_there_when_a_month_is_opened_and_push_nothing_out() {
+        use commonty_photos_core::pack::Size;
+        let b = Mem::default();
+        let (_made, _, ids) = world(&b);
+        let reads = || b.1.load(Ordering::SeqCst);
+        // another device; `room`: its recent cache
+        let device = |room: u64| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut p = open(dir.path());
+            p.set_recent(room);
+            p.refresh(&b).unwrap();
+            (dir, Shared::new(p))
+        };
+        let (dir, p) = device(1 << 20);
+        // one that made its glances before tiles were kept has them now too
+        let g = Glances::default();
+        p.read().set_recent(0);
+        g.make(&p, &b, true, || true).unwrap();
+        p.read().set_recent(1 << 20);
+        g.make(&p, &b, true, || true).unwrap();
+        p.read().flush_kept(); // written behind the pass
+        let before = reads();
+        for id in &ids { p.read().image(&b, Size::Grid, id, false).unwrap(); }
+        g.make(&p, &b, true, || true).unwrap();
+        assert_eq!(reads(), before, "every tile was here");
+        let again = open(dir.path());
+        for id in &ids { again.image(&b, Size::Grid, id, false).unwrap(); }
+        assert_eq!(reads(), before, "and after a restart");
+        // half the cache taken: what was looked at stays, nothing is read ahead
+        let all = p.read().recent_bytes();
+        let (_dir, p) = device(1 << 20);
+        p.read().image(&b, Size::Grid, &ids[0], false).unwrap();
+        p.read().flush_kept();
+        let looked = p.read().recent_bytes();
+        assert!(looked > 0 && looked < all);
+        p.read().set_recent(2 * looked);
+        let g = Glances::default();
+        g.make(&p, &b, true, || true).unwrap();
+        p.read().flush_kept();
+        assert_eq!((p.read().recent_bytes(), apart(&g.view(&p.read(), View::Timeline).unwrap()).1), (looked, vec![true; 3]));
+        let before = reads();
+        g.make(&p, &b, true, || true).unwrap();
+        assert_eq!(reads(), before, "nor read again at every pass");
     }
 
     #[test]

@@ -14,13 +14,14 @@ middle() {
     sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' |
     awk '$3 > $1 && $4 > $2 { print int(($1 + $3) / 2), int(($2 + $4) / 2) }'
 }
-# tapped once it is on screen, scrolled to if it is further down
+# tapped once it is on screen, scrolled to if it is further down; not
+# scrolled before the page is there, where a swipe can land as a tap
 touch_at() {
   local end at
   end=$(( $(date +%s) + 60 ))
   until at=$(middle "$1" "$2" "${3:-1}") && [ -n "$at" ]; do
-    if [ "$(date +%s)" -ge "$end" ]; then say "sign-in: nothing to tap: $1 $2"; dump >&2; return 1; fi
-    $adb shell input swipe 540 1800 540 900 200
+    if [ "$(date +%s)" -ge "$end" ]; then say "sign-in: nothing to tap: $1 $2, in front: $(focus)"; dump >&2; log | tail -40 >&2; return 1; fi
+    if [ -n "$(middle Button '')" ]; then $adb shell input swipe 540 1800 540 900 200; fi
     sleep 0.5
   done
   # shellcheck disable=SC2086
@@ -93,3 +94,5 @@ most=60 until_ok "back on the first screen" closed
 # nothing of this left for the walk: the app as installed, the phone unlocked
 $adb shell locksettings clear --old 1111 >&2
 $adb shell pm clear $pkg >&2
+scanner_gone() { local a; a=$($adb shell dumpsys activity activities); ! grep -q 'Hist .*CaptureActivity' <<<"$a"; }
+most=30 until_ok "the scanner's screen gone" scanner_gone

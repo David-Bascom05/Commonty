@@ -66,7 +66,7 @@ const hiding = new Map();
 export function hiddenIn(space) { return space?.id ? hiding.get(space.id) ?? space.hidden ?? [] : []; }
 
 // The apps an organisation's space shows, which it may hide
-export const SPACE_APPS = ["files", "git", "movies"];
+export const SPACE_APPS = ["files", "git", "movies", "photos"];
 
 // on here: for the person and, in an organisation's space, there too
 export function appOn(key, space = currentSpace()) {
@@ -112,13 +112,18 @@ export async function setMine(key, on) {
 }
 
 
+// On Home beside the apps, and no app to turn off: Friends, once it works
+// (docs/design/people.md). After Games until the person puts it elsewhere
+export const friendsTile = { key: "friends", name: "Friends", icon: "team", tile: "friends-tile", screen: "friends" };
+const place = (a) => (a === friendsTile ? catalog.findIndex((x) => x.key === "games") + 0.5 : catalog.indexOf(a));
+
 // Home's order, the person's (dragged on Home, kept on every device): the
 // apps they arranged first, then the rest in the catalog's order
 let arranging = null;
 
 export function inHomeOrder(apps) {
   const keys = arranging ?? status?.settings?.homeOrder?.keys ?? [];
-  const at = (a) => { const i = keys.indexOf(a.key); return i < 0 ? keys.length + catalog.indexOf(a) : i; };
+  const at = (a) => { const i = keys.indexOf(a.key); return i < 0 ? keys.length + place(a) : i; };
   return [...apps].sort((a, b) => at(a) - at(b));
 }
 

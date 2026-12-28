@@ -19,7 +19,7 @@ export function phoneBackup({ ask, fail }) {
     el("c-toggle", { label, checked: on, onchange: (e) => change(e.detail) }));
   const how = (b) => {
     if (!b.total) return "";
-    if (b.there >= b.total) return `All ${b.total.toLocaleString()} are in Photos`;
+    if (b.there >= b.total) return "Everything is in Photos";
     const some = `${b.there.toLocaleString()} of ${b.total.toLocaleString()} are in Photos`;
     return b.waits === "wifi" ? `${some}. The rest go up on Wi-Fi` : b.waits === "charging" ? `${some}. The rest go up while the phone charges` : some;
   };
