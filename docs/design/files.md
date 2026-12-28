@@ -28,7 +28,7 @@ that shows, reads or writes the person's files goes through it.
 | a person's file is hidden as an app's | only a declared name is an app's | `a_file_an_earlier_version_put_in_an_apps_folder_is_the_persons` |
 | a person's file in a folder called `photos` is freed as Photos' own | the app lists its own names only | `an_app_lists_its_own_files_alone` |
 | an app's file is read, changed or deleted as a person's | a name finds only the person's | `an_apps_own_names_are_not_the_persons` |
-| an app writes a name it did not declare: it shows in Files | the app's own tests look at all it kept | `photos_answer_only_unlocked_and_hidden_ones_ask_again`, `movies_add_a_silent_video_list_and_play_it` |
+| an app writes a name it did not declare: it shows in Files | the app's own tests look at all it kept | `photos_answer_only_unlocked_and_hidden_ones_ask_again`, `movies_add_a_silent_video_list_and_play_it`, `nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_the_persons` |
 | two files show under one name | a name has one place | `every_name_comes_back_as_it_was_given` |
 
 ## Changes

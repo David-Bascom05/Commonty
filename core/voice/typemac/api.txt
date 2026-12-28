@@ -1,0 +1,20 @@
+# commonty-voice-typemac: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "macos")] pub use imp::*
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NeedsAccessibility
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NeedsInputMonitoring
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotAChord
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: SecureInput
+crate::imp: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Tap
+crate::imp: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge
+crate::imp: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Down
+crate::imp: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Up
+crate::imp: impl Clipboard for SystemClipboard
+crate::imp: impl std::error::Error for Error
+crate::imp: impl std::fmt::Display for Error
+crate::imp: pub fn active_app() -> Option<String>
+crate::imp: pub fn paste_keys() -> Result<(), Error>
+crate::imp: pub fn paste_text(text: &str, after: Duration) -> Result<(), Error>
+crate::imp: pub fn run(chord: &str, still: &dyn Fn() -> bool, mut on: impl FnMut(Edge)) -> Result<(), Error>
+crate::imp: pub fn type_plan(plan: &[Action]) -> Result<(), Error>
+crate::imp: pub struct SystemClipboard

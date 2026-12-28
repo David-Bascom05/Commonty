@@ -379,7 +379,11 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("movies", &[
             "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "convert", "convertStop",
             "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
-            "list", "trash", "trashed", "restore", "rename", "still",
+            "list", "trash", "trashed", "restore", "rename", "still", "makeSubtitles",
+        ]),
+        ("dictation", &[
+            "models", "pause", "download", "start", "stop", "others", "talk", "talked", "transcribe", "cancel", "note", "retry", "status", "level",
+            "state", "setAccount", "setDevice", "setVocabulary", "history", "deleteHistory", "clearHistory", "library", "keepNotes", "put", "remove",
         ]),
     ];
     for (command, dos) in by_do {

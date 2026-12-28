@@ -49,6 +49,7 @@
     "allow-git-keys",
     "allow-git-save",
     "allow-projects",
+    "allow-dictation",
     "allow-passwords",
     "allow-people",
     "allow-explain",

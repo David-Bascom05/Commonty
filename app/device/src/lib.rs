@@ -28,6 +28,7 @@ pub mod net;
 pub mod notify;
 pub mod online;
 pub mod openfiles;
+pub mod own;
 pub mod ownership;
 pub mod plans;
 pub mod played;

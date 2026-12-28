@@ -2,3 +2,6 @@
 # converted at checkout, on Windows either
 app/web/vendor/** -text
 core/photos/render/fonts/** -text
+# the speech engine's sources, pinned by core/ai/engine/vendor/FILES
+core/ai/engine/vendor/** -text
+core/ai/engine/patches/** -text

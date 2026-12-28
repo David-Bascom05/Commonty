@@ -8,15 +8,24 @@
 import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
-import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
+import { invoke, go, fail, size, when, status, settingsWrite, toast } from "../../app.js";
 import { kindOf, iconOf } from "./kinds.js";
-import { catalog } from "../../apps.js";
+import { catalog, mineOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as store from "./store.js";
 import { base, parent, join, within } from "./store.js";
 
 export { file } from "./view.js";
 export { filesSettings } from "./settings.js";
+
+// audio and video Dictation can transcribe (docs/design/dictation.md, Recordings in Files)
+const MEDIA = /\.(mp3|m4a|aac|wav|flac|ogg|opus|wma|amr|3gp|mp4|m4v|mov|mkv|webm|avi)$/i;
+const transcribes = (t) => !t.folder && MEDIA.test(t.name) && status.apps?.includes("dictation") && mineOn("dictation");
+// the transcript is written beside the recording, as `<name>.transcript.vtt`
+async function transcribe(t) {
+  toast("Transcribing…");
+  try { const r = await invoke("dictation", { action: { do: "transcribe", path: t.name } }); toast(`Transcript saved as ${base(r.name)}`); } catch (e) { fail(e); }
+}
 
 // what this screen is made of beside what every screen has, asked for as it opens
 const parts = () => Promise.all([import("../../kit/menu.js"), import("../../kit/sidebar.js")]);
@@ -181,6 +190,7 @@ export const files = {
     };
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
+      mine && l.length === 1 && !l[0].app && transcribes(l[0]) ? { label: "Transcribe", icon: "mic", onpick: () => transcribe(l[0]) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-",
         ...(arranges() ? [l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
           { label: "Move", icon: "folder", onpick: move }, "-"] : []),

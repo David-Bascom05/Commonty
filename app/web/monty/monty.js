@@ -33,7 +33,8 @@ const counts = {
 const part = (className, ...children) => el("span", { className, ariaHidden: "true" }, ...children);
 const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
 
-export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => []) {
+// `speak` makes the button that speaks into a field (screens/dictation/talk.js)
+export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], speak = () => null) {
   if (document.getElementById("monty")) return null;
   let st = empty();
   let open = false;
@@ -48,7 +49,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   const expand = el("button", { className: "m-x", type: "button", ariaLabel: "Open in the AI app", onclick: () => document.dispatchEvent(new CustomEvent("monty-expand", { detail: { chat: "monty" } })) }, icon("full"));
   const panel = el("div", { className: "m-panel", role: "dialog", ariaLabel: "Monty", hidden: true },
     el("div", { className: "m-head" }, el("h2", { text: "Monty" }), expand, stop), chipEl, log,
-    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); send(input.value); input.value = ""; } }, input, el("button", { className: "m-send", type: "submit", text: "Send" })));
+    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); send(input.value); input.value = ""; } }, input, speak(input), el("button", { className: "m-send", type: "submit", text: "Send" })));
   const root = el("div", { id: "monty" }, panel, arrow, btn);
   // the listeners on the window go with him at a lock
   const gone = new AbortController();
