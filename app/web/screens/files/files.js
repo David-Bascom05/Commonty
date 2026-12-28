@@ -9,7 +9,7 @@ import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
-import { kindOf, iconOf, isDrawn } from "./kinds.js";
+import { inOrder, kindOf, iconOf, isDrawn } from "./kinds.js";
 import { catalog, screenOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as store from "./store.js";
@@ -34,7 +34,7 @@ const noRoom = (f) => {
   if (!f.need) return disk ? "Paused: this computer is full" : "Paused: your storage is full";
   return `Paused: ${base(f.name)} is ${size(f.need)}, ${disk ? "this computer" : "your storage"} has ${size(f.free)} left`;
 };
-const order = new Intl.Collator(undefined, { numeric: true });
+const order = inOrder();
 // the entries directly in `folder` ("" for the top)
 function inside(things, folders, folder) {
   const pre = folder ? `${folder}/` : "";

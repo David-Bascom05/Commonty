@@ -1628,9 +1628,11 @@ const GIT_HOME_TIMED: &str = "(() => { window.__homeMs = -1; const t = performan
 const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })";
 
 // the sound that is heard is the file's: one tone (WALK_SOUND, 220 Hz) and
-// nothing beside it, for three seconds. A window hears its own sound from
-// 1.1 s on; one told to play before it is known is mostly heard from 2.2 s, or not at all
-const FILE_SOUND: &str = r#"window.__heard = { right: 0, wrong: [], c: new AudioContext() };
+// nothing beside it. WebKit on Linux may leave a second out of a sound that is
+// led through the page, as this listener does, and the person hears no gap: a
+// silence is no fault, another sound is, and seconds four to six have no gap.
+// That it starts at once is FILE_SOUND_TIME's, which nobody listens to
+const FILE_SOUND: &str = r#"window.__heard = { right: 0, silent: 0, wrong: [], gaps: [], c: new AudioContext() };
 import('./app.js').then(async (app) => {
   // listening already as the file is opened
   const c = window.__heard.c, on = c.createConstantSource(); on.offset.value = 0; on.connect(c.destination); on.start(); await c.resume();
@@ -1662,25 +1664,64 @@ import('./app.js').then(async (app) => {
         for (let i = k; again && i < k + 128; i++) again = t[i] === t[i - 128];
         if (again) late++; else for (let i = k; i < k + 128; i++) x.push(t[i]);
       }
+      // what sounds, between silences: a tone is never nought for 32 samples
+      const parts = []; let from = 0, gap = false;
+      for (let i = 0, none = 0; i <= x.length; i++) {
+        if (i < x.length && x[i] === 0) { none++; continue; }
+        if (none >= 32) { gap = true; parts.push(x.slice(from, i - none)); from = i; }
+        none = 0;
+        if (i === x.length) parts.push(x.slice(from, i));
+      }
+      if (gap) { h.silent++; if (a.currentTime > 4) h.gaps.push(a.currentTime.toFixed(2)); }
+      for (const y of parts) {
+      // cut off by a silence, a few periods tell the tone; fewer do not
+      if (y.length < 1024) continue;
       // the 220 Hz that fits best, and what is left without it
       let ss = 0, cc = 0, sc = 0, xs = 0, xc = 0, all = 0;
       const w = 2 * Math.PI * 220 / h.c.sampleRate;
-      x.forEach((v, i) => { const p = Math.sin(w * i), q = Math.cos(w * i); ss += p * p; cc += q * q; sc += p * q; xs += v * p; xc += v * q; all += v * v; });
+      y.forEach((v, i) => { const p = Math.sin(w * i), q = Math.cos(w * i); ss += p * p; cc += q * q; sc += p * q; xs += v * p; xc += v * q; all += v * v; });
       const d = ss * cc - sc * sc, p = (xs * cc - xc * sc) / d, q = (xc * ss - xs * sc) / d;
-      const loud = Math.hypot(p, q), beside = Math.sqrt(Math.max(0, all - p * xs - q * xc) / x.length);
+      const loud = Math.hypot(p, q), beside = Math.sqrt(Math.max(0, all - p * xs - q * xc) / y.length);
       h.late = Math.max(h.late ?? 0, late);
       if (loud > 0.01 && beside < loud / 20) { h.right++; h.first ??= a.currentTime; h.most = Math.max(h.most ?? 0, beside / loud); }
       // an edge as it begins is none
       else if (a.currentTime > h.first + 0.1) h.wrong.push(`220 Hz at ${loud.toFixed(4)} and ${beside.toFixed(4)} beside it at ${a.currentTime.toFixed(2)} s`);
+      }
     }
-    if (!(a?.currentTime > 3)) setTimeout(look, 40);
+    if (!(a?.currentTime > 6)) setTimeout(look, 40);
   };
   look();
 })"#;
 const FILE_HEARD: &str = r#"=(() => {
   const a = document.querySelector('.fv-box audio'), h = window.__heard;
-  if (a?.currentTime > 3 && h.first < 1.7 && h.late < 2 && !h.wrong.length) { window.__note = `heard from ${h.first.toFixed(2)} s, right ${h.right} times, at most ${(100 * h.most).toFixed(1)} % beside it, ${h.late} block late`; return true; }
-  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; ${h.late} blocks late; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
+  if (a?.currentTime > 6 && h.first < 4 && h.late < 2 && !h.wrong.length && !h.gaps.length) { window.__note = `heard from ${h.first.toFixed(2)} s, silent in ${h.silent} looks, right ${h.right} times, at most ${(100 * h.most).toFixed(1)} % beside it, ${h.late} block late`; return true; }
+  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; silent ${h.silent} times, after 4 s at ${h.gaps.slice(0, 3).join()}; ${h.late} blocks late; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
+})()"#;
+
+// the same sound with nobody listening in: it starts at once, at its
+// beginning, and keeps time for three seconds
+const FILE_SOUND_TIME: &str = r#"window.__heard.c.close(); window.__sound = {};
+import('./app.js').then((app) => {
+  app.go('files');
+  setTimeout(() => {
+    const t = window.__sound, began = performance.now();
+    app.go('file', { name: 'lullaby.m4a' });
+    const look = () => {
+      const a = document.querySelector('.fv-box audio[src]'), now = performance.now();
+      if (a?.currentTime > 0) {
+        t.wait ??= now - began; t.from ??= [now, a.currentTime];
+        t.off = Math.max(t.off ?? 0, Math.abs((now - t.from[0]) / 1000 - (a.currentTime - t.from[1])));
+        t.ran = a.currentTime - t.from[1];
+      }
+      if (!(t.ran > 3) && now - began < 20000) setTimeout(look, 40);
+    };
+    look();
+  }, 300);
+})"#;
+const FILE_TIMED: &str = r#"=(() => {
+  const t = window.__sound, said = `after ${Math.round(t?.wait)} ms, from ${t?.from?.[1].toFixed(2)} s, at most ${t?.off?.toFixed(2)} s off in ${t?.ran?.toFixed(1)} s`;
+  if (t?.ran > 3 && t.wait < 2000 && t.from[1] < 0.5 && t.off < 0.5) { window.__note = said; return true; }
+  throw new Error(said);
 })()"#;
 
 fn desktop() -> Vec<Step> {
@@ -2543,6 +2584,7 @@ fn desktop() -> Vec<Step> {
         s("FilePicture", "import('./app.js').then((a) => a.go('file', { name: 'lake.jpg' }))", "=document.querySelector('.fv-pic')?.naturalWidth > 1000"),
         s("FileVideo", "import('./app.js').then((a) => a.go('file', { name: 'swim race.mp4' }))", "=document.querySelector('.fv-video')?.videoWidth > 0 && document.querySelector('.fv-video').currentTime > 0"),
         s("FileSound", FILE_SOUND, FILE_HEARD),
+        s("FileSoundTime", FILE_SOUND_TIME, FILE_TIMED),
         s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
         // a PDF: its pages moved, turned, deleted, undone; not left without a word, and Save stays here
         s("FilePdf", "import('./app.js').then((a) => { a.go('files', { folder: 'Taxes 2026' }); setTimeout(() => document.querySelector('[data-id=\"Taxes 2026/lease.pdf\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 400); })", "=document.querySelectorAll('.pdfv-page').length === 4 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv').offsetWidth > innerWidth / 2"),
