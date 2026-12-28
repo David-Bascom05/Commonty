@@ -132,9 +132,36 @@ impl World {
         }
         assert_eq!(there(), self.sent.len(), "{what}: there twice");
     }
+    // the phone is through with them too, with no record of any left
+    fn settled(&self, what: &str) {
+        let began = std::time::Instant::now();
+        let records = || std::fs::read_dir(self.t.laptop.dir.join("photos/locked")).unwrap().flatten().filter(|f| f.file_name().len() == 32).count();
+        while records() > 0 {
+            assert!(began.elapsed() < std::time::Duration::from_secs(20), "{what}: the phone never settles it");
+            self.look();
+        }
+    }
+    // each upload still at the box: on the list of those filed in, in the
+    // library, and both its files read back from the box
+    fn left(&self) -> Vec<(bool, bool, String)> {
+        let d = &self.t.laptop;
+        let drops = d.with_client(|c| Ok(c.drops())).unwrap();
+        drops.waiting().iter().map(|w| {
+            let on_list = d.with_client(|c| c.filed(&w.adder).map(|f| f.items.contains_key(&w.item)).map_err(|e| e.to_string())).unwrap();
+            let kept = crate::photos::library_of(d).unwrap().read().kept_in(&crate::photos_filing::photo_id(w));
+            let back = kept.as_ref().map(|f| d.with_client(|c| c.read_back(f).map(|w| w.is_some()).map_err(|e| e.to_string())));
+            (on_list, kept.is_some(), format!("{back:?} may clear {:?}", d.with_client(|c| c.may_clear(&w.adder, &w.item).map(|l| l.is_some()).map_err(|e| e.to_string()))))
+        }).collect()
+    }
     // at the end, when each photo sent was cleared from the box too
     fn whole(&self) {
-        self.t.until(&self.t.laptop, "an upload is left at the box", || { self.look(); !self.t.store.list("drops/").unwrap().iter().any(|n| n.ends_with("/header")) });
+        let began = std::time::Instant::now();
+        while self.t.store.list("drops/").unwrap().iter().any(|n| n.ends_with("/header")) {
+            assert!(began.elapsed() < std::time::Duration::from_secs(20), "left at the box: {:?}, unsent {:?}, sending {}, its last error {:?}", self.left(),
+                self.t.laptop.with_client(|c| Ok((c.unsent(), c.waiting_uploads()))), self.t.laptop.uploading(), self.t.laptop.sender.status().error);
+            self.look();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         assert_eq!(count(&self.t.laptop) as usize, self.sent.len(), "there twice once cleared");
         let mut want: Vec<[u8; 32]> = self.sent.iter().map(|b| *blake3::hash(b).as_bytes()).collect();
         let mut got: Vec<[u8; 32]> = originals(&self.t.laptop).iter().map(|b| *blake3::hash(b).as_bytes()).collect();
@@ -159,6 +186,7 @@ fn at_every_point(w: &mut World, how: How, mut stopped: impl FnMut(&mut World, &
         let stop = Stop::new(at, how);
         stopped(w, &stop);
         w.all_there(&format!("{how:?} at {at}"));
+        w.settled(&format!("{how:?} at {at}"));
         if !stop.over() { eprintln!("{how:?}: {at} points in {:?}", began.elapsed()); return at; }
     }
     unreachable!()
@@ -220,7 +248,34 @@ fn photos_locked_at_any_moment_of_the_filing_is_in_the_library_once() {
         }
         filing.join().unwrap();
         w.t.laptop.unlock(Some(PIN)).unwrap();
+        // the app starts it at each unlock
+        let sending = w.t.laptop.clone();
+        std::thread::spawn(move || sending.upload_loop());
         w.all_there(&format!("locked {ms} ms into the filing"));
+    }
+    w.whole();
+}
+
+#[test]
+fn photos_whose_record_on_the_phone_is_damaged_or_gone_are_in_the_library_once() {
+    let mut w = World::new();
+    let all = usize::MAX;
+    for damaged in [true, false] {
+        for state in [true, false] {
+            // one sent whole and one half sent
+            for sent in [all, 9] {
+                w.taken(1);
+                w.locked(&Stop::new(sent, How::NoNetwork));
+                for f in std::fs::read_dir(w.t.laptop.dir.join("photos/locked")).unwrap().flatten() {
+                    if !f.path().is_file() || (f.file_name() == "state") != state { continue; }
+                    // as it reads too when the phone's key is gone
+                    if damaged { std::fs::write(f.path(), b"another key's").unwrap() } else { std::fs::remove_file(f.path()).unwrap() }
+                }
+                let what = format!("damaged {damaged}, state {state}, {sent} points");
+                w.all_there(&what);
+                w.settled(&what);
+            }
+        }
     }
     w.whole();
 }
