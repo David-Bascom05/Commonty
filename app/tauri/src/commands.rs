@@ -488,7 +488,6 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     let _ = app;
     // the list goes without what blocked people invite this person to; and
     // reading whom they blocked tells the networks whose servers are joined
-    let me = device.account_key()?;
     let blocked = if matches!(action["do"].as_str(), Some("servers" | "agree")) || !device.privnet.lets_known() { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
     let at = app.clone();
     let agrees = Box::new(move |thing: &str| at.state::<Device>().server_agreed(thing));
