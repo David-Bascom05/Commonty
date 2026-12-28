@@ -298,6 +298,11 @@ const tag = (col, v) => el("span", { className: `dbtag bg-${toneOf(col, v)}`, te
 const inStages = (col) => (isStatus(col) ? STAGES.flatMap(([k]) => (col.options ?? []).filter((o) => stageOf(col, o) === k)) : col.options ?? []);
 const plainTag = (text) => el("span", { className: "dbtag bg-grey", text });
 const linkedTo = (state, col, v) => (v ?? []).map((id) => (state.options?.[col.id] ?? []).find((o) => o.id === id)).filter(Boolean).map((o) => o.name || "Untitled");
+// what a column says of linked rows
+const summedUp = (col, v) => {
+  const one = (x) => (x == null ? "" : x.date != null ? dayOf(x) : typeof x === "number" ? x.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(x));
+  return Array.isArray(v) ? v.map(one).join(", ") : one(v) + (["share", "full", "bare"].includes(col.fn) && v != null ? "%" : "");
+};
 // a cell as it is seen where it is not written in; null where it has nothing
 function cellSeen(col, v, state) {
   if (v == null || v === "") return null;
@@ -364,19 +369,38 @@ function cellInput(page, col, row, state) {
     put = (v) => b.draw(v);
     return b;
   }
-  if (col.type === "rollup") return el("span", { className: "dbval", text: Array.isArray(cell) ? cell.join(", ") : cell == null ? "" : String(cell) });
+  if (col.type === "rollup") return el("span", { className: "dbval", text: summedUp(col, cell) });
   if (col.type === "relation") {
     // the other database's rows, any number of them chosen
-    const b = pickCell(col, row, (v) => linkedTo(state, col, v).map(plainTag), { many: true,
+    const there = () => (row.cells[col.id] ?? []).map((id) => (state.options?.[col.id] ?? []).find((o) => o.id === id)).filter(Boolean);
+    const openIt = (o) => openRow(col.target, { id: o.id, cells: { name: o.name } });
+    const go = el("c-iconbutton", { icon: "full", size: "small", label: "Open linked row", onclick: () => {
+      const l = there();
+      if (l.length === 1) openIt(l[0]);
+      else openMenu(go, { items: l.map((o) => ({ label: o.name || "Untitled", icon: "page", onpick: () => openIt(o) })) });
+    } });
+    const take = (id, on = true) => {
+      const v = [...(row.cells[col.id] ?? []).filter((x) => x !== id), ...(on ? [id] : [])];
+      // (where the other table shows it too)
+      save(v, linkedTo(state, col, v).join(", ")).then(() => { if (col.back) drawTables(col.target); });
+      show(v);
+      b.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const b = pickCell(col, row, (v) => linkedTo(state, col, v).map(plainTag), { many: true, take,
       items: () => (state.options?.[col.id] ?? []).map((o) => ({ value: o.id, label: o.name || "Untitled" })),
-      take: (id, on) => {
-        const v = [...(row.cells[col.id] ?? []).filter((x) => x !== id), ...(on ? [id] : [])];
-        save(v, linkedTo(state, col, v).join(", "));
-        b.draw(v);
-        b.dispatchEvent(new Event("change", { bubbles: true }));
+      // a row the other table has not: made there, and linked
+      onnew: async (text) => {
+        const name = text.trim().slice(0, 200), id = newId();
+        if (!name) return;
+        try { await dbEdit(col.target, [{ do: "add_row", row: id }, { do: "set_cell", row: id, prop: "name", value: name }]); } catch { return; } // `dbEdit` said why
+        ((state.options ??= {})[col.id] ??= []).push({ id, name });
+        drawTables(col.target);
+        take(id);
       } });
-    put = (v) => b.draw(v);
-    return b;
+    const show = (v) => { b.draw(v); go.hidden = !there().length; };
+    show(row.cells[col.id]);
+    put = show;
+    return el("span", { className: "dburl dbwhen dblinks" }, b, go);
   }
   if (col.type === "formula") return el("span", { className: "dbval", text: cell == null ? "" : String(cell?.date != null ? dayOf(cell) : cell) });
   if (col.type === "checkbox") {
@@ -1072,7 +1096,13 @@ async function changeOption(page, col, how, ...a) {
   if (how === "removed") toast(`"${a[0]}" is deleted from ${col.name}`, "", () => send(e.back).then(() => pages.changed(["pages"]), () => null)); // `dbEdit` said why
   return true;
 }
-const columnsOf = fields({ choice: changeOption, ask, fail, el, menu: openMenu, edit: dbEdit, toast, turn: turnColumn, tables: () => tree.filter((n) => n.kind === "database"),
+// the tables a table can link to: those that stand where it does, for whoever has the one has them
+const rootOf = (n) => { let x = n; for (let up; x?.parent && (up = tree.find((p) => p.id === x.parent));) x = up; return x; };
+function linkable(page) {
+  const at = tree.find((n) => n.id === page), root = rootOf(at);
+  return tree.filter((n) => n.kind === "database" && (!at || (n.section === at.section && (at.section !== "shared" || rootOf(n) === root))));
+}
+const columnsOf = fields({ choice: changeOption, ask, fail, el, menu: openMenu, edit: dbEdit, toast, turn: turnColumn, tables: linkable,
   popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)), picker: () => import("../../kit/picker.js").then((m) => m.picker) });
 
 const PRIVATE_SECTION = "private";

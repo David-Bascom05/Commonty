@@ -127,7 +127,7 @@ impl Pages {
 }
 
 /// What a column says of the rows it links
-pub(super) const WAYS: &[&str] = &["count", "sum", "min", "max", "list", "average", "median", "range", "filled", "empty", "unique", "ticked", "share"];
+pub(super) const WAYS: &[&str] = &["count", "sum", "min", "max", "list", "average", "median", "range", "filled", "empty", "unique", "ticked", "share", "kinds", "full", "bare"];
 pub(super) fn rolled(how: &str, found: &[&BTreeMap<String, Cell>], prop: &str) -> Cell {
     let bare = |c: &Cell| matches!(c, Cell::Empty) || matches!(c, Cell::Text(t) if t.is_empty()) || matches!(c, Cell::List(l) if l.is_empty());
     let vals: Vec<&Cell> = found.iter().filter_map(|r| r.get(prop)).filter(|c| !bare(c)).collect();
@@ -138,6 +138,8 @@ pub(super) fn rolled(how: &str, found: &[&BTreeMap<String, Cell>], prop: &str) -
     let some = |n: Option<f64>| n.map_or(Cell::Empty, Cell::Num);
     let ticked = vals.iter().filter(|c| matches!(c, Cell::Bool(true))).count();
     let n = nums.len();
+    let of = |k: usize| some((!found.is_empty()).then(|| (k as f64 * 1000.0 / found.len() as f64).round() / 10.0));
+    let unique = || { let mut all: Vec<String> = vec![]; for v in &vals { let t = formula::text_of(v); if !all.contains(&t) { all.push(t); } } all };
     match how {
         "count" => num(found.len()),
         "sum" => Cell::Num(nums.iter().sum()),
@@ -149,10 +151,13 @@ pub(super) fn rolled(how: &str, found: &[&BTreeMap<String, Cell>], prop: &str) -
         "range" => some((n > 0).then(|| nums[n - 1] - nums[0]).or(days.first().zip(days.last()).map(|(a, b)| (b - a) as f64 / 86_400_000.0))),
         "filled" => num(vals.len()),
         "empty" => num(found.len() - vals.len()),
-        "unique" => { let mut all: Vec<String> = vec![]; for v in &vals { let t = formula::text_of(v); if !all.contains(&t) { all.push(t); } } Cell::List(all.into_iter().map(Cell::Text).collect()) }
+        "unique" => Cell::List(unique().into_iter().map(Cell::Text).collect()),
+        "kinds" => num(unique().len()),
         "ticked" => num(ticked),
         // of a hundred
-        "share" => some((!found.is_empty()).then(|| (ticked as f64 * 1000.0 / found.len() as f64).round() / 10.0)),
+        "share" => of(ticked),
+        "full" => of(vals.len()),
+        "bare" => of(found.len() - vals.len()),
         _ => Cell::List(vals.iter().map(|v| Cell::Text(formula::text_of(v))).collect()),
     }
 }
@@ -259,6 +264,7 @@ mod tests {
         assert_eq!([of("average", "n"), of("median", "n"), of("range", "n"), of("filled", "n"), of("empty", "n")], [json!(2.5), json!(2.5), json!(3.0), json!(2.0), json!(1.0)]);
         assert_eq!([of("min", "d"), of("max", "d"), of("range", "d")], [json!({ "date": 86_400_000 }), json!({ "date": 9 * 86_400_000 }), json!(8.0)]);
         assert_eq!([of("ticked", "t"), of("share", "t"), of("unique", "w")], [json!(2.0), json!(66.7), json!(["Ann", "Bo"])]);
+        assert_eq!([of("kinds", "w"), of("full", "n"), of("bare", "n")], [json!(2.0), json!(66.7), json!(33.3)]);
         for how in WAYS { rolled(how, &[], "n"); }
     }
 }

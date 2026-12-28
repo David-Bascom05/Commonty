@@ -10,7 +10,9 @@ import { becomes } from "./turned.js";
 export const KINDS = [["text", "Text", "menu"], ["number", "Number", "all"], ["select", "Select", "label"], ["status", "Status", "ok"], ["choices", "Several choices", "label"], ["date", "Date", "clock"], ["checkbox", "Checkbox", "ok"],
   ["people", "Person", "person"], ["files", "Files", "file"], ["url", "Web address", "globe"], ["email", "Email", "mail"], ["phone", "Phone", "phone"],
   ["formula", "Formula", "code"], ["relation", "Link to another table", "link"], ["rollup", "Sum of linked rows", "team"]];
-const WAYS = [["count", "How many"], ["sum", "Sum"], ["min", "Smallest"], ["max", "Largest"], ["list", "List them"]];
+const WAYS = [["count", "How many"], ["sum", "Sum"], ["min", "Smallest"], ["max", "Largest"], ["average", "Average"], ["median", "Median"], ["range", "From smallest to largest"],
+  ["list", "List them"], ["unique", "List each once"], ["filled", "How many are filled in"], ["empty", "How many are empty"], ["kinds", "How many different ones"],
+  ["full", "Filled in, in percent"], ["bare", "Empty, in percent"], ["ticked", "How many are ticked"], ["share", "Ticked, in percent"]];
 
 const PROP = /prop\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g;
 // what the person writes: names; what is kept: ids. `missing`: a name no column has
@@ -43,7 +45,8 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
     const pick = (label, list, value, change) => { const s = el("c-select", { label, options: list.map(([v, t]) => ({ value: v, label: t })), value }); if (change) s.addEventListener("change", change); return s; };
     const more = [], links = columns.filter((c) => c.type === "relation");
     // what each kind keeps besides its name, as it stands in the panel
-    let read = () => ({});
+    // (`beside`: what is said with it and not kept in it)
+    let read = () => ({}), beside = () => ({});
     if (isStatus(col)) {
       const lists = STAGES.map(([k, label]) => [k, el("c-field", { label, lines: 3, value: (col.options ?? []).filter((o) => stageOf(col, o) === k).join("\n") })]);
       more.push(...lists.map(([, l]) => l));
@@ -86,11 +89,19 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
       };
     }
     if (col.type === "relation") {
-      const list = tables();
+      const list = tables(page);
       if (!list.length) { fail("There is no other table to link to yet"); return; }
-      const to = pick("Table", list.map((t) => [t.id, t.title || "Untitled"]), col.target ?? list[0].id);
-      more.push(to);
+      const named = (id) => list.find((t) => t.id === id)?.title || "Untitled";
+      // the column that leads back, where there is one
+      const back = col.back && await ask({ do: "db_read", page: col.target, inside: true }).then((d) => d.columns.find((c) => c.id === col.back && c.back === col.id && c.target === page), (e) => { fail(e); return null; });
+      const theirs = el("c-field", { label: "Its name there", value: back?.name ?? named(page), maxlength: 80 });
+      const both = el("c-tick", { checked: Boolean(back), label: "Show it in the other table too", onchange: () => say() }), words = el("span");
+      const to = pick("Table", list.map((t) => [t.id, t.title || "Untitled"]), col.target ?? list[0].id, () => say());
+      const say = () => { words.textContent = `Show it in ${named(to.value)} too`; theirs.hidden = !both.checked || Boolean(back && to.value === col.target); };
+      say();
+      more.push(to, el("label", { className: "dbboth" }, both, words), theirs);
       read = () => ({ target: to.value });
+      beside = () => (!both.checked ? (col.back ? { there: false } : {}) : back && to.value === col.target ? {} : { there: theirs.value.trim() || named(page), back: columnId() });
     }
     if (col.type === "rollup") {
       if (!links.length) { fail("Add a column that links to another table first"); return; }
@@ -114,7 +125,7 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
         const { id, ...was } = col;
         const def = { ...was, ...read(), about: about.value.trim() || undefined, name: name.value.trim() || KINDS.find(([k]) => k === madeAs(col))[1] };
         made = id ?? columnId();
-        await ask({ do: "db_edit", page, edits: [{ do: id ? "set_column" : "add_column", column: made, def }] });
+        await ask({ do: "db_edit", page, edits: [{ do: id ? "set_column" : "add_column", column: made, def, ...beside() }] });
       } catch (e) { wrong.failure = e; wrong.hidden = false; return; }
       p.close();
       done(made);

@@ -36,6 +36,8 @@ A **Date** can have a time, a last day and a reminder: point at the cell and pre
 
 The **Format** of a number can be money or a percentage: 0.5 is 50%. **Show as** draws it as a bar or a ring, full at the number under **Full at**.
 
+**Link to another table** puts rows of another table in a cell. Press the cell and tick them, or type a name that is not there yet to make that row. **Show it in the other table too** gives that table a column that leads back: a link made in one of them is in both. The button at the end of the cell opens the linked row. **Sum of linked rows** says something about them: their sum, average or latest day, how many are ticked, or a list.
+
 **Options** lists the choices of a column. Click one to give it another name or colour, move it or delete it. A new name goes to every row that has it. **Change the options** at the end of a cell's list leads there too.
 
 These are for the open tab only:

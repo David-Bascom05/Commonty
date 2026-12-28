@@ -612,8 +612,12 @@ keeps Owner.
   holds nothing back. A row made meanwhile has what they ask for, where that
   is one value, and stays in sight.
 - Relations hold page IDs, in any database and any boundary. A two-way
-  relation writes both sides; where the person cannot edit the other
-  side, only theirs. Rollups and relation cells are computed from the rows
+  relation is a column in each of the two tables, and each names the other
+  (`back`). A link is there while either side has it and is written on both, so
+  two devices that link at once lose none, and a version that knows one side
+  only keeps the other. Deleting one of the two columns takes both, putting it
+  back brings both. A table links to those that stand where it does (the same
+  space, or the same shared page): whoever has the one has the other. Rollups and relation cells are computed from the rows
   the device can open; a row it cannot open shows as "No access", never
   its title.
 - Formulas are our own small language: literals, `prop("Name")`,
@@ -1364,7 +1368,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 158 are the same, 38 differ, 101 are missing. A pull request that closes
+297 lines: 159 are the same, 37 differ, 101 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1741,8 +1745,8 @@ then the rest from the top.
 | Web address | same |  |
 | Email and phone | differs | the phone number is copied, not called |
 | Formula | differs | smaller: no let, ifs, style, links or people |
-| Link to another table | differs | one way, the other table shows nothing of it |
-| Sum of linked rows | differs | five ways of summing |
+| Link to another table | differs | no limit to a single row |
+| Sum of linked rows | same |  |
 | Made at, made by, changed at, changed by | missing |  |
 | Button | missing |  |
 | ID | missing |  |
