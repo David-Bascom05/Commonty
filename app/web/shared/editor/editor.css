@@ -172,3 +172,15 @@
 .eview blockquote > * { margin: 0; }
 .eview li.task li.task { margin-left: 0; }
 .eview li.task input:enabled { cursor: pointer; }
+/* a line of code: its language and Copy over its corner, and its colours (code.js) */
+.editor .blk.code { position: relative; }
+.editor .blk.code:has(> .codebar) .txt { padding-top: 36px; }
+.editor .codebar { position: absolute; top: 4px; left: 6px; right: 6px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+.editor .codebar > * { pointer-events: auto; }
+.editor .codelang { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-3); font: 500 var(--t-xs) var(--sans); cursor: pointer; }
+.editor .codelang:hover { background: var(--picked); }
+::highlight(code-comment) { color: var(--ink-4); }
+::highlight(code-string), ::highlight(code-added) { color: var(--accent); }
+::highlight(code-number) { color: var(--danger-ink); }
+::highlight(code-word) { color: var(--head); text-decoration: none; }
+::highlight(code-gone) { color: var(--danger-ink); }

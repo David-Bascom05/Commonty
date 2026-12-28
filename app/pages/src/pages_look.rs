@@ -121,7 +121,9 @@ mod tests {
             let l = look(&mut p, home["id"].as_str().unwrap());
             assert!(l["cover"]["file"].is_string(), "{l}");
             // and its first line, a picture, stands as it did
-            let b = p.handle(&json!({ "do": "read", "page": home["id"] })).unwrap()["blocks"][0].clone();
+            let l = p.handle(&json!({ "do": "read", "page": home["id"] })).unwrap()["blocks"].clone();
+            assert_eq!((&l[1]["type"], &l[1]["text"], &l[1]["language"]), (&json!("code"), &json!("let x = 1;"), &json!("rust")));
+            let b = l[0].clone();
             assert_eq!((&b["type"], &b["width"], &b["align"], &b["caption"], &b["alt"]), (&json!("file"), &json!(40), &json!("center"), &json!("The sea"), &json!("Waves")));
             assert_eq!((&l["cover"]["y"], &l["font"], &l["small"], &l["wide"], &l["lock"]), (&json!(30), &json!("serif"), &json!(true), &json!(true), &json!(true)));
         }
@@ -134,7 +136,8 @@ mod tests {
         let mut p = Pages::new(ma.device());
         let (home, b) = first(&mut p);
         edit(&mut p, &home, json!([{ "do": "set_title", "title": "Home" }, { "do": "set_type", "block": b, "type": "file" }, { "do": "set_prop", "block": b, "key": "name", "value": file_path(&home, "sea.jpg") },
-            { "do": "set_prop", "block": b, "key": "width", "value": 40 }, { "do": "set_prop", "block": b, "key": "align", "value": "center" }, { "do": "set_prop", "block": b, "key": "caption", "value": "The sea" }, { "do": "set_prop", "block": b, "key": "alt", "value": "Waves" }]));
+            { "do": "set_prop", "block": b, "key": "width", "value": 40 }, { "do": "set_prop", "block": b, "key": "align", "value": "center" }, { "do": "set_prop", "block": b, "key": "caption", "value": "The sea" }, { "do": "set_prop", "block": b, "key": "alt", "value": "Waves" },
+            { "do": "add_block", "after": b, "new": "code", "type": "code" }, { "do": "set_text", "block": "code", "text": "let x = 1;" }, { "do": "set_prop", "block": "code", "key": "language", "value": "rust" }]));
         for (k, v) in [("font", "serif"), ("small", "1"), ("wide", "1"), ("lock", "1")] { set(&mut p, &home, k, v); }
         set(&mut p, &home, "cover", &json!({ "file": file_path(&home, "sea.jpg").unwrap(), "y": 30 }).to_string());
         p.handle(&json!({ "do": "star", "page": home })).unwrap();

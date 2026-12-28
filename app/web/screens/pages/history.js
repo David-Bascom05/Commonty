@@ -3,7 +3,7 @@
 
 import { cut, marked, runsOf } from "../../shared/editor/marks.js";
 
-const same = (a, b) => ["type", "text", "checked", "name", "photo", "page", "title", "tone", "icon", "width", "align", "caption", "alt"].every((k) => (a[k] ?? "") === (b[k] ?? "")) && JSON.stringify([a.spans, a.table?.rows.map((r) => r.cells.map((c) => c.text))]) === JSON.stringify([b.spans, b.table?.rows.map((r) => r.cells.map((c) => c.text))]);
+const same = (a, b) => ["type", "text", "checked", "name", "photo", "page", "title", "tone", "icon", "width", "align", "caption", "alt", "language"].every((k) => (a[k] ?? "") === (b[k] ?? "")) && JSON.stringify([a.spans, a.table?.rows.map((r) => r.cells.map((c) => c.text))]) === JSON.stringify([b.spans, b.table?.rows.map((r) => r.cells.map((c) => c.text))]);
 
 // The lines of `now`, each with how it differs from `was`: "new", "changed", "gone"
 // (one of `was`, where it stood) or "". Without `was` nothing is said to differ

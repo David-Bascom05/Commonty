@@ -842,6 +842,8 @@ the document model in JavaScript).
   who does not see it). A value that is none of these is not shown. A version without
   them shows the picture in its own size and keeps them.
 - HTML has all four, a PDF all but `alt`, Markdown the caption.
+- A line of code has `language`, a short name as Markdown's fences have it. Its colours
+  are worked out in the window and lie over the text: nothing of them is stored.
 
 ## Files of a page
 
@@ -1390,7 +1392,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 164 are the same, 39 differ, 94 are missing. A pull request that closes
+297 lines: 165 are the same, 40 differ, 92 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1485,8 +1487,8 @@ then the rest from the top.
 | Columns by dragging | same |  |
 | Width of a column drawn by its edge | missing |  |
 | Code | same |  |
-| Language and colours of code, with a search | missing |  |
-| Copy, wrap and caption on code | missing |  |
+| Language and colours of code, with a search | same |  |
+| Copy, wrap and caption on code | differs | Copy, and lines always wrap; no caption |
 | Equation as a line | missing |  |
 | Equation in the text | missing |  |
 | Synced block | missing |  |

@@ -25,13 +25,14 @@ To start from ready-made lines, such as a week plan or meeting notes, type `/tem
 - Drag them all by one handle, or right click for their menu. Hold Alt while you drag to leave a copy behind.
 - Copy, cut and paste work on whole lines, also into another page. Delete takes them out.
 
-## Add dates, people, previews and buttons
+## Add dates, people, previews, code and buttons
 
 - For a date, type `@today`, `@friday` or `/today` and press Enter. Press the date to change its day or give it a time.
 - To be reminded, type `@remind` or `/remind` and press Enter, choose when, then **Set date**. The reminder shows while Commonty is open and unlocked.
 - To make a page and link to it, type `[[` and a new name, then press Enter.
 - To name someone from your organization or family, type `@` and their name.
 - To see what a web link leads to, open the menu of its line and choose **Show preview**. Commonty then asks that website, which sees your internet address, for its title and picture.
+- For code, type three backticks (```` ``` ````). Its language is chosen at its corner, which gives it colours, and **Copy the code** is beside it.
 - For a button that adds the same lines each time, type `/button` and press Enter. Give it a name and the lines, then **Save**.
 
 ## Add a photo

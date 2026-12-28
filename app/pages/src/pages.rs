@@ -699,7 +699,7 @@ impl Pages {
             };
             d.splice(&bid, 0, 0, b["text"].as_str().unwrap_or_default()).map_err(err)?;
             if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
-            for k in ["name", "size"] { if !b[k].is_null() { d.set_block_prop(&bid, k, &b[k]).map_err(err)?; } }
+            for k in ["name", "size", "language"] { if !b[k].is_null() { d.set_block_prop(&bid, k, &b[k]).map_err(err)?; } }
         }
         self.touched.push(id);
         Ok(())
@@ -1030,6 +1030,7 @@ impl Pages {
                 if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
+                if key == "language" && !of(pictures::a_language) { return Err("not a language".into()); }
                 if !pictures::fits(key, &e["value"]) { return Err("not how a picture stands".into()); }
                 if key == button::BUTTON && !of(button::may) { return Err("not a button's lines".into()); }
                 if key == web::PREVIEW && !of(web::may) { return Err("not what a page says".into()); }
@@ -1191,6 +1192,7 @@ mod db;
 mod kinds;
 #[path = "pages_stand.rs"]
 mod pictures;
+pub(crate) use pictures::a_language;
 #[path = "pages_form.rs"]
 mod form;
 #[path = "pages_both.rs"]
@@ -1336,6 +1338,7 @@ fn drawn_json(b: &Block) -> Value {
     if matches!(kind, "file" | "photo") {
         for k in pictures::LOOKS { if let Some(x) = b.props.get(*k).filter(|x| !x.is_null() && pictures::fits(k, x)) { v[*k] = x.clone(); } }
     }
+    if kind == "code" { if let Some(l) = b.props.get("language").and_then(|x| x.as_str()).filter(|l| pictures::a_language(l)) { v["language"] = json!(l); } }
     if kind == "callout" {
         for (k, ok) in [("icon", an_icon as fn(&str) -> bool), ("tone", |t| TONES.contains(&t))] {
             if let Some(x) = b.props.get(k).and_then(|x| x.as_str()).filter(|x| ok(x)) { v[k] = json!(x); }

@@ -169,12 +169,41 @@ export function editor(host) {
     delete row.dataset.id;
     return el("div", { className: "blk cardwords", dataset: { id: b.id } }, row, textEl(b, mirror));
   }
+  // code in its colours, and again as it changes, whoever changes it
+  function coloured(text, language) {
+    import("./code.js").then(({ colour, languageOf }) => {
+      let due = 0;
+      const look = () => { due ||= requestAnimationFrame(() => { due = 0; if (text.isConnected) colour(text, languageOf(language)); }); };
+      new MutationObserver(look).observe(text, { childList: true, characterData: true, subtree: true });
+      look();
+    }).catch(() => { /* it is read without */ });
+  }
+  // over a line of code: its language, and a copy of it
+  function codeBar(b, mirror) {
+    const name = el("span", { text: "Plain text" });
+    import("./code.js").then(({ LANGUAGES, languageOf }) => { name.textContent = LANGUAGES[languageOf(b.language)]?.label ?? (b.language || "Plain text"); }).catch(() => { /* as it is */ });
+    const pick = el("button", { type: "button", className: "codelang", ariaHasPopup: "dialog", onclick: () => Promise.all([import("./code.js"), import("../../kit/picker.js")]).then(([{ LANGUAGES }, { picker }]) => picker(pick, { label: "Language",
+      items: [{ value: "", label: "Plain text" }, ...Object.entries(LANGUAGES).map(([value, l]) => ({ value, label: l.label }))], onpick: (v) => {
+        const l = mirror.blocks.find((x) => x.id === b.id);
+        if (!l) return;
+        l.language = v || undefined;
+        send({ do: "set_prop", block: l.id, key: "language", value: v || null });
+        redraw(mirror, l.id, "end");
+      } })).catch(fail) }, name, icon("down", 12));
+    const copy = el("c-iconbutton", { icon: "copy", size: "small", label: "Copy the code", onclick: async () => {
+      try { await navigator.clipboard.writeText(mirror.blocks.find((x) => x.id === b.id)?.text ?? ""); } catch (e) { fail(e); return; }
+      copy.icon = "check";
+      setTimeout(() => { copy.icon = "copy"; }, 1500);
+    } });
+    return el("div", { className: "codebar" }, pick, copy);
+  }
   function textEl(b, mirror) {
     const kind = CARDS.includes(b.type) ? "text" : b.type;
     const text = el("div", { className: `txt ${kind}`, contentEditable: "plaintext-only", spellcheck: true,
       role: "textbox", ariaLabel: KINDS.find((k) => k.type === kind)?.label ?? "Text", ariaMultiline: "true",
       dataset: { placeholder: b.type === "text" ? host.hint ?? "Type / for commands" : "" } });
     paintText(text, b);
+    if (kind === "code" && b.language) coloured(text, b.language);
     text.addEventListener("input", () => onInput(b, text, mirror));
     text.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey) markKey(e, b, text);
@@ -247,7 +276,7 @@ export function editor(host) {
     }
     // (a heading's arrow stands right behind its words: a press behind both is one in the words)
     const head = /^h[123]$/.test(b.type);
-    return el("div", { className: `blk ${b.type}`, dataset: { id: b.id }, onmousedown: head ? (e) => { if (e.target === e.currentTarget) { e.preventDefault(); focusAt(b.id, "end"); } } : null }, mark, textEl(b, mirror), head ? foldEl(b, mirror) : null);
+    return el("div", { className: `blk ${b.type}`, dataset: { id: b.id }, onmousedown: head ? (e) => { if (e.target === e.currentTarget) { e.preventDefault(); focusAt(b.id, "end"); } } : null }, mark, textEl(b, mirror), head ? foldEl(b, mirror) : null, b.type === "code" && host.languages ? codeBar(b, mirror) : null);
   }
 
   // the headings, each a way to it

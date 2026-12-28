@@ -98,7 +98,7 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             "toc" => headings(blocks).iter().map(|(d, t)| format!("{}- {}", "  ".repeat(*d), one_line(t))).chain((!text.is_empty()).then(|| format!("\n{text}"))).collect::<Vec<_>>().join("\n"),
             "callout" => format!("{} {text}", s(b, "icon")).trim_start().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
             "quote" => text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
-            "code" => format!("```\n{}\n```", text.replace("```", "``\u{200b}`")),
+            "code" => format!("```{}\n{}\n```", b["language"].as_str().filter(|l| crate::pages::a_language(l)).unwrap_or_default(), text.replace("```", "``\u{200b}`")),
             // words another device wrote in the line it was made of
             "divider" if !text.is_empty() => format!("---\n\n{text}"),
             "divider" => "---".to_string(),
@@ -252,6 +252,9 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
     let mut blocks: Vec<Value> = vec![];
     let mut para = String::new();
     let mut fence: Option<String> = None;
+    // the language of the code read now, as its fence says
+    let mut language: Option<String> = None;
+    let coded = |code: String, language: Option<String>| { let mut b = json!({ "type": "code", "text": code.trim_end_matches('\n') }); if let Some(l) = language { b["language"] = json!(l); } b };
     let mut count = 0;
     let text = marks(text, "").0;
     let flush = |para: &mut String, blocks: &mut Vec<Value>| {
@@ -267,7 +270,7 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
         let line = line.trim_end_matches('\r');
         if let Some(code) = fence.as_mut() {
             if line.trim_start().starts_with("```") {
-                blocks.push(json!({ "type": "code", "text": std::mem::take(code).trim_end_matches('\n') }));
+                blocks.push(coded(std::mem::take(code), language.take()));
                 fence = None;
             } else {
                 code.push_str(line);
@@ -279,6 +282,7 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
         if t.starts_with("```") {
             flush(&mut para, &mut blocks);
             fence = Some(String::new());
+            language = line.trim_start().trim_start_matches('`').split([' ', ',', '{']).next().map(str::to_lowercase).filter(|l| crate::pages::a_language(l));
             continue;
         }
         if t.is_empty() {
@@ -311,7 +315,7 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
         }
     }
     if let Some(code) = fence {
-        blocks.push(json!({ "type": "code", "text": code.trim_end_matches('\n') }));
+        blocks.push(coded(code, language));
     }
     flush(&mut para, &mut blocks);
     Ok(named(title, short(blocks)))
@@ -655,6 +659,14 @@ mod tests {
         let html = export_html("T", &blocks);
         assert!(html.contains("<p>a <b><i>bold </i></b><a href=\"https://a.example/x?y=&quot;1\" rel=\"noreferrer noopener\">site</a><span style=\"color:#A83232\"> red &amp; </span>trap<code>x</code></p>"), "{html}");
         assert!(!html.contains("javascript") && !html.contains("onclick"));
+    }
+
+    #[test]
+    fn code_keeps_its_language() {
+        let (_, l) = import_markdown("```Rust,ignore\nlet x = 1;\n```\n```\nplain\n```\n```py\nopen").unwrap();
+        assert_eq!(l, [json!({ "type": "code", "text": "let x = 1;", "language": "rust" }), b("code", "plain"), json!({ "type": "code", "text": "open", "language": "py" })]);
+        assert!(export_markdown("t", &l).contains("```rust\nlet x = 1;\n```"));
+        assert!(export_markdown("t", &[json!({ "type": "code", "text": "x", "language": "a`b\n" })]).contains("```\nx\n```"));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 // How a picture stands in a page (docs/design/pages.md, Pictures): properties of its line,
-// each optional. A version without them shows the picture as it did and keeps them
+// each optional. A version without them shows the picture as it did and keeps them. And the
+// language of a line of code
 use super::*;
 
 /// In percent of the page's width
@@ -11,6 +12,9 @@ pub(super) const CAPTION: &str = "caption";
 /// What is on it, for who does not see it
 pub(super) const ALT: &str = "alt";
 pub(super) const LOOKS: &[&str] = &[WIDTH, ALIGN, CAPTION, ALT];
+
+/// A language of code by its short name; one that is not known here is kept
+pub(crate) fn a_language(l: &str) -> bool { !l.is_empty() && l.len() <= 40 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b"+#-_.".contains(&b)) }
 
 /// Whether a value is one of that property; any is, of another one
 pub(super) fn fits(key: &str, v: &Value) -> bool {
@@ -42,6 +46,10 @@ mod tests {
         for (k, v) in [("width", json!(9)), ("width", json!(101)), ("width", json!("40")), ("align", json!("top")), ("caption", json!("")), ("caption", json!("a\nb")), ("alt", json!("x".repeat(1_001)))] {
             assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": set(k, v.clone()) })).is_err(), "{k} {v}");
         }
+        edit(&mut p, &page, json!([{ "do": "set_type", "block": b, "type": "code" }, { "do": "set_prop", "block": b, "key": "language", "value": "rust" }]));
+        assert_eq!(read(&mut p, &page)["language"], "rust");
+        for l in ["a b", "", "x\n"] { assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": set("language", json!(l)) })).is_err(), "{l}"); }
+        edit(&mut p, &page, json!([{ "do": "set_type", "block": b, "type": "file" }]));
         edit(&mut p, &page, set("width", Value::Null));
         assert_eq!(read(&mut p, &page).get("width"), None);
     }
