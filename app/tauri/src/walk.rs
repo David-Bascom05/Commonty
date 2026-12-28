@@ -3833,6 +3833,8 @@ fn android() -> Vec<Step> {
         s("DocsFolders", "__w.click('.doc-list .leaf .name', 'Apps'); __w.click('.leaf[data-path=\"Apps/Files\"] .name'); __w.click('.doc-list .leaf .name', 'Start here')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Start here\"]').ariaExpanded === 'false'"),
         // the keyboard's own Enter opens the guide found, in the list's place
         s("DocsSearchKeys", "{ const i = document.querySelector('.doc-side input'); __w.type('.doc-side input', 'recovery key'); window.__first = document.querySelector('.doc-found').dataset.page; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }", "=document.querySelector('.doc-found.on')?.dataset.page === window.__first && document.querySelector('.docs-page.reading .doc-page h1')?.getBoundingClientRect().width > 0"),
+        // back through every guide opened, however many a phone's steps opened
+        s("DocsBack", "{ const back = setInterval(() => { const b = document.querySelector('.doc-side c-button button'); if (b) b.click(); else clearInterval(back); }, 100); }", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
     ];
     let theirs = desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail");
     steps.extend(theirs.map(|st| own.iter().find(|o| o.name == st.name).copied().unwrap_or(st)));
