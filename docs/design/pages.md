@@ -506,6 +506,19 @@ keeps Owner.
 - Words that cannot go out are said in their page after a minute, at once when the
   content is full: since when they are only on this device. They stay on its disk
   and go out by themselves.
+- A shared content's list has room for a few thousand objects. A folder that is
+  brought in is counted against it first: the person hears how much fits, brings in
+  that much or nothing, and what stayed out is listed.
+- Two devices of one person that share the same page in the same moment make two
+  shared contents of it. Each looks for the other's before it asks anybody in, and
+  both take the same one: the one with people first, then by its id. Where both
+  have people all the same, the page is listed once, a page's words go into both,
+  its people are those of both, and who is taken out is taken out of both. Nobody
+  is asked in anywhere by a device alone.
+- A photo of the person's Photos or a file of their Files gets a copy in the page
+  before it is shared. One that could not be copied, and a file still to be sent,
+  is said at the top of the page to those who may write there. It is not copied
+  later by itself: anybody who writes in the page could write the name of a file.
 - Writes are checked twice. A box takes a write only with a ticket
   (shared-content.md, rule 6). Every device takes an update to a page,
   database or sidebar document only from a signer with Write at the

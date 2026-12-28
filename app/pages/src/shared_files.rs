@@ -89,7 +89,7 @@ pub(crate) fn states(d: &Device, page: &str) -> Option<Result<States, String>> {
 pub(crate) fn loose(d: &Device, page: &str) -> Vec<Value> {
     d.this_sitting().and_then(|s| s.memory(|p: &mut Places| {
         let at = p.holding(page)?.clone();
-        let x = p.all.get(&at).filter(|x| x.has.may && (x.has.whose != Whose::Mine || x.has.people > 0))?;
+        let x = p.all.get_mut(&at).filter(|x| x.has.may && (x.has.whose != Whose::Mine || x.has.people > 0))?;
         Some(x.open.pages.loose(page).ok()?.into_iter().filter(|l| l["page"] == *page).collect())
     })).flatten().unwrap_or_default()
 }

@@ -48,7 +48,7 @@ Type in **Search pages** at the top and press Enter. Click a result to open it.
 
 The pages inside it are shared with it. The page moves to **Shared** in your list, and appears there for the other person too. To change what someone may do, or to choose **Remove**, open **Share** again.
 
-Pictures and files in the page go with it: whoever has the page can open and save them.
+Pictures and files in the page go with it: whoever has the page can open and save them. If one could not be copied, or is still to be sent, the page says at the top what the others do not see.
 
 ## Share pages with your family or organization
 
