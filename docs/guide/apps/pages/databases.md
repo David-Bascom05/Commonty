@@ -28,6 +28,8 @@ Esc unticks them.
 
 Click a column's name for what can be done with it. **Change** has its name, its kind's settings and a **Description**, which shows when you point at the name.
 
+**Turn into** makes it a column of another kind, with what is in it. What does not fit is left empty, and **Undo** brings it back.
+
 The **Format** of a number can be money or a percentage: 0.5 is 50%. **Show as** draws it as a bar or a ring, full at the number under **Full at**.
 
 **Colours** gives each choice of a column its own colour. These are for the open tab only:

@@ -25,6 +25,7 @@ import { columnId, fields } from "./fields.js";
 import { files, isOwn, ownName } from "./files.js";
 import { addressIn, filling, goes, joined, kindOf, namesOf, toneOf } from "./grid.js";
 import { dressed, mailIn, part, phoneIn, words as inWords } from "./numbers.js";
+import { turned } from "./turned.js";
 import { besideOf, heldOf, hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, wideOf } from "./layout.js";
 import { BY, canGroup, SCALES } from "./groups.js";
 import { TONES } from "../../shared/kit/tones.js";
@@ -1021,7 +1022,19 @@ async function newRow(page, redraw, cells) {
 
 const formsOf = views({ edit: dbEdit, openRow: (page, r) => openRow(page, r), newRow, menu: openMenu, seen: cellSeen, tag, src: (page, file) => ownOf(page).src(file), drop: dropRow });
 
-const columnsOf = fields({ ask, fail, el, menu: openMenu, edit: dbEdit, toast, tables: () => tree.filter((n) => n.kind === "database"),
+// a column becomes one of another kind, in every row there is
+async function turnColumn(page, col, start, label, done) {
+  const send = async (all) => { for (let i = 0; i < all.length; i += AT_ONCE) await dbEdit(page, all.slice(i, i + AT_ONCE)); };
+  let t;
+  try {
+    await saveCell();
+    t = turned(col, start, joined(await ask({ do: "db_read", page, inside: true })).rows);
+  } catch (e) { fail(e); return; }
+  try { await send(t.edits); } catch { done(); return; } // `dbEdit` said why
+  done();
+  toast(`${col.name} is now ${label}${t.left ? `. ${t.left === 1 ? "1 cell" : `${t.left} cells`} did not fit and ${t.left === 1 ? "is" : "are"} empty` : ""}`, "", () => send(t.back).then(done, () => null)); // `dbEdit` said why
+}
+const columnsOf = fields({ ask, fail, el, menu: openMenu, edit: dbEdit, toast, turn: turnColumn, tables: () => tree.filter((n) => n.kind === "database"),
   popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)), picker: () => import("../../kit/picker.js").then((m) => m.picker) });
 
 const PRIVATE_SECTION = "private";
