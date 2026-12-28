@@ -517,7 +517,7 @@ impl Viewer {
             let to = action["contents"].as_array().and_then(|a| a.iter().map(entry).collect::<Option<Vec<Entry>>>()).ok_or(Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| contents(&self.doc, &to, cancel));
             let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
-                Refused::Cannot(_) => Failure::Fixed("This PDF is signed. Changing its contents list would break the signature."),
+                Refused::Cannot(_) => Failure::Fixed("The contents list of this PDF is too long to be changed."),
                 e => e.into(),
             })?;
             return Viewer::of(new, cancel);
