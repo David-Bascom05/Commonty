@@ -598,38 +598,41 @@ site. A member can write lines of their own instead; the tab then leaves them.
 
 ## Switching it on
 
-Off now: `sites` in `fleet/fleet.json` is null and no box's facts name `sites`. In
-this order, each step after the one before:
+Off now: `sites` in `fleet/fleet.json` is null and no box's facts name `sites`. One
+box release is enough: it carries the code and the setting. In this order:
 
-1. Both hosting groups in main, `sites-whole`, `sites-speed` and `site-ci-vm`
-   green on that commit.
-2. The box release made from it, the first after 0.49 that holds both groups, on
-   the owner's boxes. Their CI images are built anew (guest protocol 5).
-3. The app's release from the same main, on the owner's devices.
-4. **David** makes a Cloudflare API token with two rights and no more: Account,
+1. The three hosting groups in main; `sites-whole`, `sites-speed`, `sites-back`,
+   `sites-old-controller` and `site-ci-vm` green on the commit of step 5.
+2. **David** makes a Cloudflare API token with two rights and no more: Account,
    Cloudflare Tunnel, Edit, for the account the joined boxes' tunnels are in;
    Zone, DNS, Edit, for the zone `commonty.org` alone. It serves the joined boxes'
    tunnels too, whose names are in that zone (`box-<20 hex>.commonty.org`).
-5. **David** gives it to the controller and nowhere else:
+3. **David** gives it to the controller and nowhere else:
    `npx wrangler secret put TUNNEL_TOKEN --name commonty-controller`
    It takes the place of the one there. **He does not revoke the old one**: the
    Workers, the controller among them, are deployed with it. Without it none could
    be updated or put back.
-6. `sites` in `fleet/fleet.json`:
+4. **David**, for the zone at Cloudflare: off is everything that rewrites a page on
+   its way (below), and he looks where the old `*.commonty.org` record leads.
+5. One commit: `sites` in `fleet/fleet.json`,
    `{ "domain": "commonty.org", "zone": "<the zone's id>", "ownerOnly": true, "boxes": [...], "doors": [] }`,
    and `"sites": {}` in the facts of the owner's boxes that are to hold sites.
    `boxes` lists their storage keys (`commonty-mail-box key` prints a box's);
    `doors` the control keys of those that are not pinned in the fleet.
-   **David**, for the zone at Cloudflare: off is everything that rewrites a page on
-   its way (below), and he looks where the old `*.commonty.org` record leads.
-7. The controller's deploy, which copies the object from the file: it makes the
-   tunnel, and no name leads anywhere yet.
-8. A box release and an app release with that file. The boxes' doors connect; the
-   Site tab appears for the owner.
-9. The first site, by the guide (`docs/guide/apps/git/site.md`) with
+6. The box release and the app's release from that commit, on the owner's boxes
+   and devices. The boxes' CI images are built anew (guest protocol 5).
+7. The controller from that commit. The release train deploys it minutes after the
+   commit is in main, so before the boxes have theirs, unless it is held. Either
+   order will do: it makes no tunnel until a box says it can be a door, which a box
+   does with step 6, and a box gets no key from a controller without the setting.
+   **Whichever of 6 and 7 comes second switches sites on.**
+8. The first site, by the guide (`docs/guide/apps/git/site.md`) with
    `docs/examples/site-page`, then `site-build`. Its record appears within a minute,
    and it is opened from a phone off the home's network.
-10. One box off, then on: the page stays. The site taken down: its record is gone.
+9. One box off, then on: the page stays. The site taken down: its record is gone.
+
+**Off again:** the sites taken down, so their records go; the tunnels deleted at
+Cloudflare; then a controller without the setting. No box release is needed.
 
 **What rewrites a page on its way.** A site is what was signed only if Cloudflare
 leaves its bytes alone, and a box that is checked by its answers would look like
