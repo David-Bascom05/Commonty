@@ -183,10 +183,12 @@ crate::import: pub fn read_pages(format: Format, mut page: impl FnMut(u32) -> Re
 crate::inbox: impl Workspace
 crate::inbox: impl Workspace :: pub fn alarms(&self, now: i64) -> Value
 crate::inbox: impl Workspace :: pub fn database_rows(&self, team: &str) -> Vec<Value>
+crate::inbox: impl Workspace :: pub fn due_on(&self, day: crate::date::Date, now: i64) -> Vec<(String, Say)>
 crate::inbox: impl Workspace :: pub fn load_personal(&mut self) -> Result<(), String>
 crate::inbox: impl Workspace :: pub fn merge_personal(&mut self) -> Result<(), String>
 crate::inbox: impl Workspace :: pub fn notice(&mut self)
 crate::inbox: impl Workspace :: pub fn sync_git(&mut self, now: i64)
+crate::inbox: impl Workspace :: pub fn to_say(&mut self, now: i64) -> Vec<Say>
 crate::links: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Event
 crate::links: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Event :: Merged
 crate::links: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Event :: Pushed
@@ -610,6 +612,12 @@ crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deseria
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub manual: bool
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub more: serde_json::Map<String, serde_json::Value>
 crate::notify: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sub :: pub on: bool
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub about: String
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub kind: NoteKind
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub place: serde_json::Value
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub text: String
+crate::notify: #[derive(Debug, Clone, PartialEq)] pub struct Say :: pub title: String
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Scope
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Scope :: Issue(String)
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Scope :: Project(String)
@@ -646,6 +654,8 @@ crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::notify: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Preview :: pub who: String
 crate::notify: #[derive(Default)] pub struct MemoryFile(pub Option<Vec<u8>>)
 crate::notify: impl Default for Personal
+crate::notify: impl NoteKind
+crate::notify: impl NoteKind :: pub fn word(self) -> &'static str
 crate::notify: impl Personal
 crate::notify: impl Personal :: pub fn auto_sub(&mut self, issue: &str, at: i64)
 crate::notify: impl Personal :: pub fn from_bytes(b: &[u8]) -> Result<Personal, String>
@@ -740,6 +750,7 @@ crate::rules: pub fn occurrence_id(template: &str, day: Date) -> String
 crate::rules: pub fn occurrence_writes(id: &str, t: &Template, day: Date, version: crate::store::Stamp) -> Vec<(Key, Value)>
 crate::rules: pub fn on_schedule(t: &Template, day: Date) -> bool
 crate::rules: pub fn shown_cycle(team: &Team, cycles: &[Cycle], issue: &Issue, today: Date) -> (Option<String>, bool)
+crate::rules: pub fn team_id(founder: &str, nonce: &str) -> String
 crate::rules: pub fn template_id(author: &str, nonce: &str) -> String
 crate::rules: pub fn to_archive(team: &Team, today: Date) -> Vec<(Key, Value)>
 crate::rules: pub fn wanted_cycles(team: &Team, today: Date) -> Vec<(Key, Value)>
@@ -855,6 +866,8 @@ crate::store: impl Entity
 crate::store: impl Key
 crate::store: impl Key :: pub fn new(entity: Entity, id: &str, field: &str) -> Key
 crate::store: impl Log for MemoryLog
+crate::store: impl Person
+crate::store: impl Person :: pub fn is(&self, word: &str) -> bool
 crate::store: impl Team
 crate::store: impl Team :: pub fn access(&self) -> &Arc<dyn Access>
 crate::store: impl Team :: pub fn activity(&self, id: &str) -> Vec<Activity>
@@ -862,6 +875,7 @@ crate::store: impl Team :: pub fn allowed(&self, c: &Change) -> bool
 crate::store: impl Team :: pub fn called(&self, n: u64) -> Vec<String>
 crate::store: impl Team :: pub fn changes(&self) -> &[Change]
 crate::store: impl Team :: pub fn comments(&self, issue: &str) -> Vec<Comment>
+crate::store: impl Team :: pub fn copy_of(&self, project: &str, given: &HashSet<String>) -> Vec<Change>
 crate::store: impl Team :: pub fn creator(&self, id: &str) -> Option<(String, u64)>
 crate::store: impl Team :: pub fn cycles(&self) -> Vec<Cycle>
 crate::store: impl Team :: pub fn deleted_issues(&self) -> Vec<Issue>
@@ -904,6 +918,7 @@ crate::store: impl Team :: pub fn updates(&self, project: &str) -> Vec<Update>
 crate::store: impl Team :: pub fn views(&self) -> Vec<View>
 crate::store: impl Team :: pub fn write(&mut self, device: &str, author: &str, position: u64, at: i64, writes: Vec<(Key, Value)>) -> Vec<Change>
 crate::store: impl Team :: pub fn yields(&self, id: &str) -> bool
+crate::store: pub const NOW: u64
 crate::store: pub const SKEW: i64
 crate::store: pub enum Inserted
 crate::store: pub enum Inserted :: Known
@@ -918,6 +933,7 @@ crate::store: pub trait Access: Send + Sync
 crate::store: pub trait Access: Send + Sync :: fn holds(&self, account: &str, device: &str) -> bool
 crate::store: pub trait Access: Send + Sync :: fn kind(&self, account: &str) -> Kind
 crate::store: pub trait Access: Send + Sync :: fn people(&self) -> Vec<Person>
+crate::store: pub trait Access: Send + Sync :: fn position(&self) -> u64
 crate::store: pub trait Access: Send + Sync :: fn rung(&self, account: &str, position: u64) -> Rung
 crate::store: pub trait BlockCheck: Send + Sync
 crate::store: pub trait BlockCheck: Send + Sync :: fn valid(&self, block: &crate::numbers::Block) -> bool
@@ -1027,6 +1043,7 @@ crate::workspace: impl Workspace :: pub fn new(me: &str, device: &str, access: A
 crate::workspace: impl Workspace :: pub fn new_team(&mut self, name: &str, prefix: &str, space: &str, now: i64) -> Result<String, String>
 crate::workspace: impl Workspace :: pub fn numbers_unsaid(&self) -> Vec<(String, u64)>
 crate::workspace: impl Workspace :: pub fn open_team(&mut self, id: &str, space: &str, log: Box<dyn Log>, now: i64) -> usize
+crate::workspace: impl Workspace :: pub fn open_team_as(&mut self, id: &str, space: &str, me: &str, access: Arc<dyn Access>, log: Box<dyn Log>, now: i64) -> usize
 crate::workspace: impl Workspace :: pub fn receive(&mut self, team: &str, changes: Vec<crate::store::Change>, now: i64) -> Result<(), String>
 crate::workspace: impl Workspace :: pub fn roadmap(&self, now: i64) -> Value
 crate::workspace: impl Workspace :: pub fn say_sent(&mut self, upto: &[(String, u64)], now: i64) -> Result<(), String>
@@ -1041,6 +1058,7 @@ crate::workspace: pub const MAX_TITLE: usize
 crate::workspace: pub fn branch_name(form: &str, prefix: &str, n: Option<u64>, title: &str) -> String
 crate::workspace: pub struct Entry
 crate::workspace: pub struct Entry :: pub keeper: Keeper
+crate::workspace: pub struct Entry :: pub me: String
 crate::workspace: pub struct Entry :: pub space: String
 crate::workspace: pub struct Entry :: pub team: Team
 crate::workspace: pub struct Workspace
@@ -1049,6 +1067,7 @@ crate::workspace: pub struct Workspace :: pub device: String
 crate::workspace: pub struct Workspace :: pub extras: State
 crate::workspace: pub struct Workspace :: pub git: Arc<dyn crate::links::GitView>
 crate::workspace: pub struct Workspace :: pub give_block: GiveBlock
+crate::workspace: pub struct Workspace :: pub in_space: InSpace
 crate::workspace: pub struct Workspace :: pub library: Arc<dyn crate::links::Library>
 crate::workspace: pub struct Workspace :: pub me: String
 crate::workspace: pub struct Workspace :: pub new_log: NewLog
@@ -1068,6 +1087,10 @@ crate::workspace::extras: impl Workspace :: pub fn import_bytes(&mut self, team:
 crate::workspace::extras: impl Workspace :: pub fn import_pages(&mut self, team: &str, format: Format, found: Found) -> Result<Value, String>
 crate::workspace::extras: impl Workspace :: pub fn open_money(&mut self, team: &str, log: Box<dyn Log>, access: Arc<dyn Access>, now: i64)
 crate::workspace::extras: impl Workspace :: pub fn report(&self, a: &Value, now: i64) -> Result<Report, String>
+crate::workspace::moved: impl Names
+crate::workspace::moved: impl Workspace
+crate::workspace::moved: impl Workspace :: pub fn holds(&self, team: &str) -> bool
+crate::workspace::moved: impl Workspace :: pub fn settle_moved(&mut self, now: i64)
 crate::zip: pub fn b64(data: &[u8]) -> String
 crate::zip: pub fn crc32(data: &[u8]) -> u32
 crate::zip: pub fn entries(zip: &[u8]) -> Option<Vec<(String, Vec<u8>)>>

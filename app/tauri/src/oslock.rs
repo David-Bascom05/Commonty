@@ -13,9 +13,11 @@ use crate::services::prelude::*;
 use std::sync::Arc;
 
 pub type OnLock = Arc<dyn Fn() + Send + Sync>;
+/// Told once the computer's lock is watched: from then on it locks the app
+pub type OnWatched = Box<dyn FnOnce() + Send>;
 
 #[cfg(target_os = "linux")]
-pub fn watch(on_lock: OnLock) {
+pub fn watch(on_lock: OnLock, watched: OnWatched) {
     use zbus::blocking::{Connection, Proxy};
     use zbus::zvariant::OwnedObjectPath;
 
@@ -46,6 +48,7 @@ pub fn watch(on_lock: OnLock) {
     };
 
     if let Some(path) = session {
+        watched();
         let (c, l, p) = (conn.clone(), on_lock.clone(), path.clone());
         spawn("lock-signal", Box::new(move || {
             let s = Proxy::new(&c, LOGIN1, p.as_str(), "org.freedesktop.login1.Session")?;
@@ -95,11 +98,11 @@ pub fn watch(on_lock: OnLock) {
 // a hidden window of its own thread: WTS session changes come to it, and
 // as a top-level window it also hears the computer suspending
 #[cfg(windows)]
-pub fn watch(on_lock: OnLock) {
+pub fn watch(on_lock: OnLock, watched: OnWatched) {
     std::thread::Builder::new()
         .name("lock-watch".into())
         .spawn(move || {
-            if let Err(e) = windows_watch(on_lock) {
+            if let Err(e) = windows_watch(on_lock, watched) {
                 eprintln!("the app will not lock with the computer: {e}");
             }
         })
@@ -122,7 +125,7 @@ pub fn windows_locking(msg: u32, wparam: usize) -> bool {
 }
 
 #[cfg(windows)]
-fn windows_watch(on_lock: OnLock) -> windows::core::Result<()> {
+fn windows_watch(on_lock: OnLock, watched: OnWatched) -> windows::core::Result<()> {
     use windows::core::w;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -171,6 +174,7 @@ fn windows_watch(on_lock: OnLock) -> windows::core::Result<()> {
             None,
         )?;
         WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION)?;
+        watched();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             DispatchMessageW(&msg);
@@ -182,7 +186,7 @@ fn windows_watch(on_lock: OnLock) -> windows::core::Result<()> {
 // Called from the app's setup, on the main thread: the observers run on the
 // main queue and are kept for the app's life
 #[cfg(target_os = "macos")]
-pub fn watch(on_lock: OnLock) {
+pub fn watch(on_lock: OnLock, watched: OnWatched) {
     use block2::RcBlock;
     use objc2_app_kit::{NSWorkspace, NSWorkspaceWillSleepNotification};
     use objc2_foundation::{
@@ -205,6 +209,7 @@ pub fn watch(on_lock: OnLock) {
         center.addObserverForName_object_queue_usingBlock(Some(&name), None, Some(&queue), &locked)
     };
     std::mem::forget(token);
+    watched();
 
     // sleep waits for the power manager's answer (below), not for this one:
     // it locks too where that could not be had
@@ -290,7 +295,7 @@ mod mac_sleep {
 pub const MAC_SCREEN_LOCKED: &str = "com.apple.screenIsLocked";
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-pub fn watch(_on_lock: OnLock) {}
+pub fn watch(_on_lock: OnLock, _watched: OnWatched) {}
 
 #[cfg(all(test, windows))]
 mod tests {
