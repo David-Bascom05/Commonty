@@ -315,11 +315,11 @@ theorem removed_signer_starts_nothing (f : warrant.StartFacts) (h : f.signer_cou
     simp [warrant.may_start]
 
 theorem record_within_warrant (f : warrant.RecordFacts) (h : warrant.record_counts f = ok true) :
-    f.signer_counted = true ∧ f.by_a_named_box = true ∧ f.same_source = true ∧ f.job_listed = true ∧
-    f.newest_attempt = true ∧
+    f.signer_counted = true ∧ f.by_a_named_box = true ∧ f.same_run = true ∧ f.same_source = true ∧
+    f.job_listed = true ∧ f.newest_attempt = true ∧
     (f.writes = true → f.write_listed = true ∧ f.own_box = true ∧ f.outsider = false) := by
-  rcases f with ⟨s, n, o, c, j, x, a, w, l⟩
-  cases s <;> cases n <;> cases o <;> cases c <;> cases j <;> cases x <;> cases a <;> cases w <;>
+  rcases f with ⟨s, n, o, r, c, j, x, a, w, l⟩
+  cases s <;> cases n <;> cases o <;> cases r <;> cases c <;> cases j <;> cases x <;> cases a <;> cases w <;>
     cases l <;> simp_all [warrant.record_counts]
 
 /-- An older pack or order, or the same one again, never replaces the one kept. -/

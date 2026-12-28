@@ -82,6 +82,8 @@ pub struct Record<'a> {
     /// the key its signature holds under
     pub by: &'a str,
     pub own_box: bool,
+    /// the run's number, as the record's signature covers it
+    pub number: &'a str,
     pub repository: &'a str,
     pub commit: &'a str,
     pub workflow: &'a str,
@@ -225,6 +227,7 @@ impl Warrant {
             signer_counted: self.shape_ok() && self.signed() && counted(&self.signer),
             by_a_named_box: self.boxes.contains(r.by),
             own_box: r.own_box,
+            same_run: r.number == self.number,
             same_source: self.same_source(r.repository, r.commit, r.workflow, r.workflow_digest),
             job_listed: job.is_some(),
             outsider: self.outsider,
@@ -388,7 +391,7 @@ mod tests {
         assert!(start(&w, &asked()).is_err());
         start(&w, &Asked { job: "test", secrets: set([]), own_box: false, ..asked() }).unwrap();
         let (by, commit, digest, release) = ("b".repeat(64), "a".repeat(40), "d".repeat(64), Write::Release("v1".into()));
-        let r = |write| Record { by: &by, own_box: true, repository: "ann/tool", commit: &commit, workflow: FLOW, workflow_digest: &digest, job: "ship", newest_attempt: true, write };
+        let r = |write| Record { by: &by, own_box: true, number: &w.number, repository: "ann/tool", commit: &commit, workflow: FLOW, workflow_digest: &digest, job: "ship", newest_attempt: true, write };
         assert!(w.counts(&r(None), &hers));
         assert!(!w.counts(&r(Some(&release)), &hers));
     }
@@ -398,13 +401,15 @@ mod tests {
         let w = warrant().sign(&device());
         let (by, other, commit, digest) = ("b".repeat(64), "c".repeat(64), "a".repeat(40), "d".repeat(64));
         let (v1, v2, push) = (Write::Release("v1".into()), Write::Release("v2".into()), Write::Push("main".into()));
-        let r = |job: &'static str, write| Record { by: &by, own_box: true, repository: "ann/tool", commit: &commit, workflow: FLOW, workflow_digest: &digest, job, newest_attempt: true, write };
+        let r = |job: &'static str, write| Record { by: &by, own_box: true, number: &w.number, repository: "ann/tool", commit: &commit, workflow: FLOW, workflow_digest: &digest, job, newest_attempt: true, write };
         assert!(w.counts(&r("ship", Some(&v1)), &hers) && w.counts(&r("test", None), &hers));
         assert!(!w.counts(&r("ship", Some(&v2)), &hers), "another tag");
         assert!(!w.counts(&r("ship", Some(&push)), &hers), "a push it may not make");
         assert!(!w.counts(&r("test", Some(&v1)), &hers), "another job's release");
         assert!(!w.counts(&Record { by: &other, ..r("ship", None) }, &hers), "a box it does not name");
         assert!(!w.counts(&Record { own_box: false, ..r("ship", Some(&v1)) }, &hers), "anothers box makes no release");
+        let again = Warrant { number: "1e".repeat(16), ..warrant() }.sign(&device());
+        assert!(!again.counts(&r("ship", Some(&v1)), &hers), "another run of the same commit");
         assert!(!w.counts(&Record { newest_attempt: false, ..r("ship", None) }, &hers), "an older attempt");
         assert!(!w.counts(&r("ship", None), &|_| false), "a device that never counted");
         assert!(w.may_try_again(FLOW, "test") && !w.may_try_again(FLOW, "ship") && !w.may_try_again(FLOW, "none"));

@@ -175,7 +175,7 @@ Nothing here delays a push or asks anyone to try again.
 
 Proved in Lean, on the code that decides (`commonty_ci_core::warrant`): what
 the box starts is within the warrant (`start_within_warrant`); a record counts
-only within its warrant (`record_within_warrant`); private code starts only on
+only within its warrant, for that very run (`record_within_warrant`); private code starts only on
 an own box (`private_starts_at_home`); an older pack or order never replaces a
 newer one (`only_newer_replaces`); an ended or removed signer's warrant starts
 nothing (`start_within_warrant`, `removed_signer_starts_nothing`). The graph

@@ -38,6 +38,9 @@ pub struct RecordFacts {
     /// signed by a box the warrant names
     pub by_a_named_box: bool,
     pub own_box: bool,
+    /// the warrant's own number is in it: another run of the same commit is
+    /// another run
+    pub same_run: bool,
     pub same_source: bool,
     pub job_listed: bool,
     pub outsider: bool,
@@ -52,7 +55,7 @@ pub struct RecordFacts {
 /// Whether a record a box signed counts for a reader
 pub fn record_counts(f: RecordFacts) -> bool {
     let write = !f.writes || (f.write_listed && f.own_box && !f.outsider);
-    f.signer_counted && f.by_a_named_box && f.same_source && f.job_listed && f.newest_attempt && write
+    f.signer_counted && f.by_a_named_box && f.same_run && f.same_source && f.job_listed && f.newest_attempt && write
 }
 
 /// A pack or an order takes the place of the one kept only when it is newer
@@ -98,13 +101,13 @@ mod tests {
     #[test]
     fn a_record_past_its_warrant_counts_for_nobody() {
         let good = RecordFacts {
-            signer_counted: true, by_a_named_box: true, own_box: true, same_source: true, job_listed: true,
+            signer_counted: true, by_a_named_box: true, own_box: true, same_run: true, same_source: true, job_listed: true,
             outsider: false, newest_attempt: true, writes: true, write_listed: true,
         };
         assert!(record_counts(good));
         for bad in [
             RecordFacts { signer_counted: false, ..good }, RecordFacts { by_a_named_box: false, ..good },
-            RecordFacts { own_box: false, ..good }, RecordFacts { same_source: false, ..good },
+            RecordFacts { own_box: false, ..good }, RecordFacts { same_run: false, ..good }, RecordFacts { same_source: false, ..good },
             RecordFacts { job_listed: false, ..good }, RecordFacts { outsider: true, ..good },
             RecordFacts { newest_attempt: false, ..good }, RecordFacts { write_listed: false, ..good },
         ] {
