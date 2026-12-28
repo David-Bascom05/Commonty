@@ -15,6 +15,13 @@ description: Send mail to one or several members.
 **Reply** on an open message answers its sender, **Reply all** everyone it names.
 **Forward** makes a new mail with its text and files. **Discard** throws the draft away.
 
+## Signature
+
+1. Open the menu at the top right and choose "Mail settings".
+2. Under **Signature**, click **Write**, type it and click **Save**.
+
+It stands under every new email and reply, where you can change or remove it. If you changed it on two devices at once, the later one is used, and the other is listed below it: click **Use** or **Delete**.
+
 ## If something goes wrong
 
 - It says the name is an alias: check the member it names, then click the button to send to them.
