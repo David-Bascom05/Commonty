@@ -31,7 +31,7 @@ import { BY, canGroup, SCALES } from "./groups.js";
 import { TONES } from "../../shared/kit/tones.js";
 import { groupedBy, datesOf, views } from "./views.js";
 import { atOf, whenOf, whenSeen } from "./when.js";
-import { placed, removed, renamed } from "./options.js";
+import * as choices from "./options.js";
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
@@ -1066,7 +1066,7 @@ async function changeOption(page, col, how, ...a) {
   try {
     await saveCell();
     const d = joined(await ask({ do: "db_read", page, inside: true }));
-    e = how === "renamed" ? renamed(col, d.rows, d.views, ...a) : how === "removed" ? removed(col, d.rows, ...a) : placed(col, ...a);
+    e = how === "renamed" ? choices.renamed(col, d.rows, d.views, ...a) : how === "removed" ? choices.removed(col, d.rows, ...a) : choices.placed(col, ...a);
   } catch (err) { fail(err); return false; }
   try { await send(e.edits); } catch { return true; } // `dbEdit` said why
   if (how === "removed") toast(`"${a[0]}" is deleted from ${col.name}`, "", () => send(e.back).then(() => pages.changed(["pages"]), () => null)); // `dbEdit` said why
