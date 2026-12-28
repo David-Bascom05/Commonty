@@ -158,7 +158,9 @@ mail and the app's settings are. It names:
 - one entry per folder (a root tree), or per partition of an image (its
   image streams and extent map, below);
 - its parent (the backup the change detection started from);
-- the exclusions used, and the checks it has passed (Checks).
+- the exclusions used, and the checks it has passed (Checks);
+- what was to be in it and is not, each with the reason (`left_out`): files
+  that could not be read, or changed each time they were read.
 
 ### Trees
 
@@ -1138,7 +1140,26 @@ through its `BackupStore` trait, with an in-memory store for tests):
   erase-permit test in Threats, and engine-level `restore_keeps_disk_and_partition_ids`,
   `restore_recreates_boot_entry`, `shrink_refused_for_xfs`.
 
-Not yet: folder backups and the Backups page, the readers of a
+Built (folder backups, `app/backup`, `commonty-app-backup`; no page yet, nothing
+in the window calls it):
+
+- `folders.rs`: the chosen folders scanned and read live, file by file. A file
+  that changed while it was read is read again, up to three times. One that is
+  as the parent backup has it (size and times) is not read, unless it was last
+  written while that backup ran or within 3 s before: then its times may hide a
+  change. What takes a file's name after the scan, a link or a pipe, is not
+  read. All that was chosen and is not in the backup is in its record.
+- `store.rs`: the engine's store over the storage client, which is lent for one
+  step at a time, a check included (a bundle at a time). A commit waits until
+  the app's uploader has brought the bundles to the boxes. A committed record is
+  never written again: each check of it is a file of its own under
+  `.commonty/backup-checks/<device>/<time>/`.
+- `place.rs`: where an entry was, for putting it back there.
+- Tests: `app/backup/tests/client.rs`, through the real storage client with
+  boxes in memory: back up twice, restore on another device; a stop; a box that
+  is away; damage.
+
+Not yet: the Backups page, the readers of a
 running system (VSS and the helper on Windows, the Linux helper), multi-device
 btrfs and LUKS inside an LVM volume (kept as non-zero blocks), the USB, phones
 (Build plan).
