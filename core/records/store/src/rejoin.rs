@@ -134,10 +134,13 @@ fn whole_or_aside(dir: &Path, keys: &Keys) -> Result<(), Error> {
 }
 
 /// The part of a counter that holds what an old log had counted as `was` from
-/// its batch `from` on, made again by `new`: under a name only `new` may write
+/// its batch `from` on, made again by `new`: under a name only `new` may write.
+/// One made again before keeps the rest of its name, so that it can be told
+/// wherever it went, through logs too that no box ever heard of
 fn part(was: &[u8], new: &LogId, from: u64) -> Vec<u8> {
-    let told = commonty_records::hash(&[&b"made again"[..], new, &from.to_le_bytes(), was].concat());
-    [&new[..], &told[..16]].concat()
+    let told = commonty_records::hash(&[&b"made again"[..], &from.to_le_bytes(), was].concat());
+    let origin = was.get(new.len()..).filter(|rest| rest.len() == 16).unwrap_or(&told[..16]);
+    [&new[..], origin].concat()
 }
 
 /// What this device last saw of each writer, and since when by its own clock

@@ -156,7 +156,7 @@ clock been set back meanwhile, such a count may be there twice. What it counted 
 then may be in them or not, so it asks.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
 `own_total`, `along`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
-**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81, 87, 88, 92, 94, 95, 99 (twice), 22, 41 (another's overwritten), 100 (lost).
+**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81, 87, 88, 92, 94, 95, 99, 102 (twice), 22, 41 (another's overwritten), 100 (lost).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
@@ -552,6 +552,7 @@ Each was red before its mend.
 | 99 | C3 | A box held a batch of a folder's later self past a gap: that the play held here had been sent with it was not seen, and it was counted twice |
 | 100 | C3 | The mend of 92 took a play for counted by its time alone. Of two copies of one folder, only the second knew of a play; a checkpoint settled over what the first had sent, the second was put back, and the play was gone without a word |
 | 101 | E1 | Two boxes, and two selves of one folder had each reached another of them. The log was closed where they part, as if each were there to make its own again: what the self before the copy was put back had sent was gone for everyone |
+| 102 | C3 | A play made again in a new log no box had heard of, and then in another, kept only that one's name for where it came from. Put back from a second copy, the folder did not know it again, and it was counted twice |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

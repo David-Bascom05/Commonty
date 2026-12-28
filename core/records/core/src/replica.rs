@@ -1484,12 +1484,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 match shown.next() {
                     None => {}
                     Some(first) if first && shown.all(|same| same) => (along.from, along.to) = (n + 1, (from, end)),
-                    Some(_) => {
-                        along.known = true;
-                        break;
-                    }
+                    Some(_) => break,
                 }
             }
+            // a checkpoint shows the last count of each log under it: how far that
+            // goes is told by its time ([`Replica::unsent`])
+            along.known = true;
             return along;
         }
         let counted = count(&now.fold.applied, &self.log);
