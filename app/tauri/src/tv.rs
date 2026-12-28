@@ -17,6 +17,24 @@ pub fn is_one() -> bool {
     crate::tvtest::on()
 }
 
+/// Where this can be a TV, which it is is known only once the app runs: the
+/// window waits for that (`window`), as its page is another
+pub fn may_be_one() -> bool {
+    cfg!(target_os = "android") || crate::tvtest::on()
+}
+
+/// The app's window, on `page` or the app's own. An Android window's page
+/// cannot be changed as the app starts: its address does not read yet, and
+/// the first page, still on its way, would come after the second
+pub fn window(app: &tauri::App, page: Option<&str>) -> tauri::Result<()> {
+    let mut config = app.config().app.windows.first().cloned().ok_or(tauri::Error::WindowNotFound)?;
+    if let Some(page) = page {
+        config.url = tauri::WebviewUrl::App(page.into());
+    }
+    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    Ok(())
+}
+
 /// Whether the app was started as a TV's
 pub fn on(app: &tauri::AppHandle) -> bool {
     app.try_state::<TvMovies>().is_some()
@@ -31,18 +49,14 @@ fn store(dir: &Path) -> Box<dyn commonty_app_keystore::KeyStore> {
     commonty_app_keystore::open(dir)
 }
 
-/// The TV's page in the window, and what it stands on. The page asks for each
+/// What the TV's page stands on. The page asks for each
 /// step (`TvMovies`), so nothing goes on behind it
 pub fn start(app: &tauri::App, dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let own = dir.join("tv");
     // where the users service is; never signed in, and no command reaches it
     let device = Device::open(dir);
     app.manage(TvMovies::new(OnTv::new(own.clone(), store(&own), Box::new(move || device.users()))));
-    if let Some(w) = app.get_webview_window("main") {
-        let mut url = w.url()?;
-        url.set_path("/tv.html");
-        w.navigate(url)?;
-    }
+    window(app, Some("tv.html"))?;
     // as on a phone, but never over a film (updater.rs)
     #[cfg(target_os = "android")]
     {

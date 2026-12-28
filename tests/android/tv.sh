@@ -34,7 +34,10 @@ screen_says() { local d; d=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null
 # a TV's own page, not the phone's sign-in: a test run knows no service, so
 # no code comes, and it says what it waits for
 most=120 until_ok "the first screen" screen_says "Waiting for a connection" || {
-  $adb logcat -d -v brief '*:W' | tail -80 >&2
+  # what the app itself said and how it ended, then the system around it
+  say "the app now: $($adb shell pidof "$pkg" || echo not running)"
+  $adb logcat -d -v time -b main,system,crash | grep -E "RustStdoutStderr|AndroidRuntime|DEBUG|libc +:|$pkg|chromium" | tail -120 | cut -c1-400 >&2 || true
+  $adb logcat -d -v brief '*:W' | grep -v IPCThreadState | tail -60 >&2
   $adb exec-out uiautomator dump /dev/tty >&2 || true
   exit 1
 }
