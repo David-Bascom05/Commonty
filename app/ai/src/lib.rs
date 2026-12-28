@@ -90,7 +90,7 @@ impl Writing {
             (r.bytes(), r.id.clone())
         };
         let name = chat::record_path(&self.chat, &id).ok_or("not a chat")?;
-        *on = Some(d.saves(APP).save_now(&name, &bytes, *on).map_err(|e| e.to_string())?);
+        *on = Some(d.saves(APP).save(&name, &bytes, *on).map_err(|e| e.to_string())?);
         Ok(())
     }
 }
@@ -306,7 +306,7 @@ fn change<T: Default>(
         };
         let mut v = loaded.for_write(T::default())?;
         to(&mut v);
-        match d.saves(APP).save_now(name, &write(&v).map_err(|e| e.to_string())?, on) {
+        match d.saves(APP).save(name, &write(&v).map_err(|e| e.to_string())?, on) {
             Ok(_) => return Ok(()),
             Err(NotSaved::Changed) => {}
             Err(e) => return Err(e.to_string()),
@@ -435,7 +435,7 @@ fn note_writing(d: &Device) {
         if !sitting.now() {
             return Ok(());
         }
-        d.saves(APP).save_now(&n, json!(all).to_string().as_bytes(), on).map(drop).map_err(|e| e.to_string())
+        d.saves(APP).save(&n, json!(all).to_string().as_bytes(), on).map(drop).map_err(|e| e.to_string())
     });
     if let Err(e) = kept {
         eprintln!("AI: {e}");
@@ -514,7 +514,7 @@ impl AiDevice for Device {
             });
         }
         let (_, on) = copies(self, path)?;
-        self.saves(APP).save_now(path, bytes, on).map(drop).map_err(|e| e.to_string())
+        self.saves(APP).save(path, bytes, on).map(drop).map_err(|e| e.to_string())
     }
 
     fn ai_settings(&self) -> Settings {
@@ -933,7 +933,7 @@ pub fn handle(d: &Device, action: &Value) -> Result<Value, String> {
             return Err("the message is too long".into());
         }
         let on = action["on"].as_str().map(str::parse).transpose()?;
-        let stamp = d.saves(APP).save_now(&name, text.as_bytes(), on).map_err(|e| e.to_string())?;
+        let stamp = d.saves(APP).save(&name, text.as_bytes(), on).map_err(|e| e.to_string())?;
         return Ok(json!({ "on": stamp.to_string() }));
     }
     if action["do"] == "drafted" {

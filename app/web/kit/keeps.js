@@ -4,9 +4,10 @@
 "use strict";
 
 // `read()` takes the text as it is now; `write(text)` saves it. Writes go
-// one at a time, in order; a text read is written though the screen is gone
-export function keeps(read, write, { pause = 300, most = 1000 } = {}) {
-  let timer = 0, since = 0, last = 0, chain = Promise.resolve();
+// one at a time, in order; a text read is written though the screen is gone.
+// `idle()` is called each time nothing is left to write
+export function keeps(read, write, { pause = 300, most = 1000, idle = () => {} } = {}) {
+  let timer = 0, since = 0, last = 0, out = 0, chain = Promise.resolve();
   const run = () => {
     clearTimeout(timer);
     timer = 0;
@@ -14,7 +15,8 @@ export function keeps(read, write, { pause = 300, most = 1000 } = {}) {
     since = 0;
     last = Date.now();
     const text = read();
-    chain = chain.then(() => write(text)).catch(() => {});
+    out++;
+    chain = chain.then(() => write(text)).catch(() => {}).then(() => { out--; if (!since && !out) idle(); });
     return chain;
   };
   return {
@@ -25,8 +27,8 @@ export function keeps(read, write, { pause = 300, most = 1000 } = {}) {
       timer = setTimeout(run, Math.max(last + most, Math.min(now + pause, since + most)) - now);
     },
     now: run,
-    // what was typed and is not written yet
-    get waiting() { return since > 0; },
+    // what was typed and is not written yet, or is being written
+    get waiting() { return since > 0 || out > 0; },
     // nothing more is written; what is being written is waited for
     stop() {
       clearTimeout(timer);

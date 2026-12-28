@@ -49,7 +49,7 @@ impl PersonalFile for You {
     }
 
     fn save(&mut self, bytes: Vec<u8>) -> Result<(), String> {
-        self.stamp = Some(self.saves.save_now(YOU, &bytes, self.stamp).map_err(|e| e.to_string())?);
+        self.stamp = Some(self.saves.save(YOU, &bytes, self.stamp).map_err(|e| e.to_string())?);
         for o in self.others.drain(..) {
             // one that stays is only read and merged once more
             if let Err(e) = self.saves.remove(YOU, o) {

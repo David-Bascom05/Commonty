@@ -3,7 +3,7 @@
 //! `projects/money/...` for the team's money), so no two devices ever write
 //! one name, and reads everybody's. Records can take its place behind
 //! `commonty_projects::store::Log`
-use commonty_app_device::saves::{Saves, Stamp as SaveStamp, MOST_BYTES};
+use commonty_app_device::saves::{Saves, Stamp as SaveStamp};
 use commonty_projects::store::{Change, Inserted, Log, MemoryLog, Stamp};
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// change costs to send
 const FULL: usize = 64 << 10;
 /// What is written at once (an import) fills a new file up to this
-const MOST: usize = MOST_BYTES - (64 << 10);
+const MOST: usize = (1 << 20) - (64 << 10);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name {
@@ -153,7 +153,7 @@ impl Log for SavedLog {
             let changes: Vec<Change> = self.part.iter().chain(&self.unkept[..take]).cloned().collect();
             let part = Part { v: 1, team: self.at.team.clone(), space: self.space.clone(), changes };
             let bytes = serde_json::to_vec(&part).map_err(|e| e.to_string())?;
-            self.stamp = Some(self.saves.save_now(&self.at.to_string(), &bytes, self.stamp).map_err(|e| e.to_string())?);
+            self.stamp = Some(self.saves.save(&self.at.to_string(), &bytes, self.stamp).map_err(|e| e.to_string())?);
             self.part = part.changes;
             self.size = size;
             self.unkept.drain(..take);

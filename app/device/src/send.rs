@@ -118,7 +118,7 @@ impl Device {
                 return;
             }
             // the apps' saves that are due go into storage first (saves.rs)
-            self.give_saves();
+            let saves_wait = self.give_saves();
             let Ok((writes, count, unsent, waiting, stored)) = self.with_client_mut_bg(|c| {
                 c.upload_elsewhere = true;
                 let writes = c.writes();
@@ -138,7 +138,7 @@ impl Device {
                 wait = 0;
                 self.reclaim_cache(&mut unsure, &mut kept);
                 self.look_a_while(&mut look, !unsure.is_empty(), || writes.now().count != count);
-                writes.wait(count, Duration::from_secs(5));
+                writes.wait(count, Duration::from_secs(if saves_wait { 1 } else { 5 }));
                 continue;
             }
             self.gather(&writes, not_before);

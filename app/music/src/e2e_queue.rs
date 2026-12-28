@@ -55,15 +55,15 @@ fn the_queue_changed_on_two_devices_ends_the_same_on_both() {
     };
     // one after the other: each takes the other's in
     let first = queue(&["a1", "a2"], 10);
-    crate::music_queue::write(&laptop, &first, false).unwrap();
+    crate::music_queue::write(&laptop, &first).unwrap();
     until_both(&first);
     let second = queue(&["b1"], 20);
-    crate::music_queue::write(&phone, &second, false).unwrap();
+    crate::music_queue::write(&phone, &second).unwrap();
     until_both(&second);
     // changed on both before either has the other's: both end with the later
     let on_laptop = queue(&["c1"], 40);
     let on_phone = queue(&["d1", "d2"], 30);
-    crate::music_queue::write(&laptop, &on_laptop, false).unwrap();
-    crate::music_queue::write(&phone, &on_phone, false).unwrap();
+    crate::music_queue::write(&laptop, &on_laptop).unwrap();
+    crate::music_queue::write(&phone, &on_phone).unwrap();
     until_both(&on_laptop);
 }
