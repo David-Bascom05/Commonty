@@ -364,7 +364,7 @@ in its place.
 
 | | What it does for a person | Stands on | State on 2026-12-26 |
 |---|---|---|---|
-| 1 | **Old mail comes along**: from a Google Takeout file or any mbox file | Files on this device, storage; the `zip` crate Games has | Next. Below |
+| 1 | **Old mail comes along**: from a Google Takeout file or any mbox file | Files on this device, storage; the `zip` crate Games has | Built, being landed. Below |
 | 2 | **Search in all mail**, whole and at once on every device | The texts each device keeps for its search (A large mailbox) | Works: words, phrases, `from:` and the rest, over everything but spam, which has its own. A device that has not read a message yet reads it from a box for a search, 300 a page. Missing: what attached files say, and dates (`before:`, `after:`). Text out of files comes from Files' search, being built |
 | 3 | **Folders of a person's own**: make, rename, delete, one within another; mail moved there by the menu, by dragging, several at once | Labels and the archive: a message in a folder is archived under the folder's name, so an older app shows it there; one small synced file says which labels are folders | Built, being landed. Labels stay beside them, without colours or an order of their own |
 | 3a | **Filters**: mail from here goes to that folder, gets that label, is marked read, is no spam | One synced file of its own; done once, on the device that takes the mail in | Built, being landed. Made from an open message too, with a look at the mail it takes |
