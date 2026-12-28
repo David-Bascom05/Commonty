@@ -3546,7 +3546,7 @@ fn desktop() -> Vec<Step> {
         s("PasswordsSearchNone", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('c-empty b')?.textContent === 'Nothing matches “zzzz”' && !!document.querySelector('c-empty c-button')"),
         s("PasswordsSearchClear", "__w.click('c-empty c-button')", "=!!document.querySelector('c-listitem') && !document.querySelector('c-empty')"),
         // a link to it that opens once, for someone without Commonty (links.md)
-        s("PasswordsLink", "document.querySelector('.pw-link button').click()", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.') && document.querySelector('.lk-popup .cf-label')?.textContent.includes('once') && !document.querySelector('.lk-popup').innerText.includes('Others may add')"),
+        s("PasswordsLink", "document.querySelector('.pw-link button').click()", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.') && document.querySelector('.lk-popup .cf-label')?.textContent.includes('once') && document.querySelector('.lk-popup').innerText.includes('while Passwords is locked') && !document.querySelector('.lk-popup').innerText.includes('Others may add')"),
         s("PasswordsLinkEnd", "__w.click('.c-popup-foot button', 'End link'); setTimeout(() => __w.click('.c-popup-foot button', 'End link'), 400)", "=!document.querySelector('.c-popup') && !!document.querySelector('.pw-ihead c-button')"),
         // edit in place, the generator beside the password: its panel holds a generated password, Use this
         // puts it in the field (20 characters), and Cancel leaves the item as it was

@@ -17,5 +17,8 @@ They see the name, user name, password and websites, or the text of a secure
 note. They don't see one-time codes, passkeys, your notes on a login or older
 passwords. If you change the login later, the link still shows what it was.
 
+Until the link is opened or has ended, it can also be opened from Files on your
+devices while Passwords is locked.
+
 Links in Files says when it was opened. If the person you sent it to says it
 had already ended, someone else opened it: change the password.

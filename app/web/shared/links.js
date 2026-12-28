@@ -87,6 +87,9 @@ export function options(link, changed) {
 
   adds.row.hidden = Boolean(l.times);
 
+  // said where it is made and where it is changed: the Passwords lock does not hold it (links.md, Passwords)
+  const outside = l.app === "passwords" ? el("p", { className: "lk-said", text: "Until this link is opened or has ended, it can also be opened from Files on your devices while Passwords is locked." }) : null;
+
   const save = el("c-button", { label: "Save", onclick: async () => {
     const password = locks.t.checked ? word.value.normalize("NFC") : null;
     if (password === "") { word.error = "Type a password, or turn it off"; return; }
@@ -110,7 +113,7 @@ export function options(link, changed) {
     } catch (e) { fail(e); save.disabled = false; }
   } });
   const end = el("c-button", { label: "End link", variant: "danger", onclick: () => { p.close(); endLink(l, changed); } });
-  const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, ends.row, locks.row, adds.row), foot: [end, save] });
+  const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, outside, ends.row, locks.row, adds.row), foot: [end, save] });
   const again = setInterval(async () => {
     if (!p.el.isConnected) { clearInterval(again); return; }
     try {

@@ -231,7 +231,7 @@ unless the person chooses another end.
 - It gives what the entry was when the link was made. Later changes do not
   reach it, and it opens while Passwords is closed. Its address and its sealed
   copy lie in the account's storage, outside the Passwords lock, until it was
-  opened, ended or is past its end.
+  opened, ended or is past its end. The window where the link is made says so.
 - Each link is for one person: "Copy a link" makes a new one each time.
 - The page first says that it opens once, and only its button opens it. A
   browser makes up a number for its opening and gets the content again with it
