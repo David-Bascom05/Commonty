@@ -988,6 +988,10 @@ Threats, and the test for each:
   release a draft again goes the other way and purges the files from the
   boxes. A power cut between leaves the old one or the new one, never neither.
   Drafts stay behind when a repository goes public.
+- No file goes while a record of the repository cannot be read, in either place:
+  it may be the only one that names it. Deleting a release or taking a file out
+  then changes nothing and says why; publishing and adding go on, and what was
+  left goes at a later change.
 - Addresses that stay, for a public repository: `/<owner>/<repo>/releases/
   download/<tag>/<file>`, and `/releases/latest/download/<file>` for the
   newest release that is neither a draft nor a pre-release (`/releases/latest`
