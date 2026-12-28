@@ -779,6 +779,9 @@ pub(crate) mod tests {
             while asked.load(Ordering::SeqCst) == 0 { std::thread::sleep(Duration::from_millis(1)); }
             assert!(sent.load(Ordering::SeqCst) >= (HEAD * BLOCK) as usize, "{}", sent.load(Ordering::SeqCst));
         });
+        // the next song's start is in the client before its server has counted the last piece it sent
+        let t = std::time::Instant::now();
+        while asked.load(Ordering::SeqCst) < (HEAD * BLOCK) as usize { assert!(t.elapsed().as_secs() < 20, "the next song's start never came whole: {}", asked.load(Ordering::SeqCst)); std::thread::sleep(Duration::from_millis(2)); } // it counts what it has sent
         assert!(asked.load(Ordering::SeqCst) >= (HEAD * BLOCK) as usize);
     }
 
