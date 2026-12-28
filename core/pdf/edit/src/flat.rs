@@ -42,16 +42,20 @@ fn placed(doc: &Document, form: &Dict, rect: [f64; 4]) -> [f64; 6] {
     [sx, 0.0, 0.0, sy, l - x0 * sx, b - y0 * sy]
 }
 
-struct Flat<'a> {
-    doc: &'a Document,
+pub(crate) struct Flat<'a> {
+    pub(crate) doc: &'a Document,
     form: Dict,
     layers: Layers,
-    out: Out,
+    pub(crate) out: Out,
 }
 
-impl Flat<'_> {
-    // what a field shows: its look, as an object of the file, and where; none for one that shows nothing
-    fn shown(&mut self, page: &Page, at: &Object, d: &Dict) -> Result<Option<(Object, [f64; 6])>, Refused> {
+impl<'a> Flat<'a> {
+    pub(crate) fn of(doc: &'a Document) -> Flat<'a> {
+        Flat { doc, form: acro(doc).unwrap_or_default(), layers: Layers::of(doc), out: Out { changed: BTreeMap::new(), next: doc.size() } }
+    }
+
+    // what a field or a mark shows: its look, as an object of the file, and where; none for one that shows nothing
+    pub(crate) fn shown(&mut self, page: &Page, at: &Object, d: &Dict) -> Result<Option<(Object, [f64; 6])>, Refused> {
         let doc = self.doc;
         let flags = doc.dict_get(d, "F").and_then(|f| f.as_i64()).unwrap_or(0);
         if flags & NONE_SEEN != 0 || self.layers.hides(doc, d.get(&key("OC"))) {
@@ -117,11 +121,13 @@ impl Flat<'_> {
 /// `doc` with its form drawn into the pages as it looks now, and nothing to fill in any more: no fields, no scripts of
 /// theirs, no signature. Written anew, so that no answer that is not to be seen stays in it. Read back
 pub fn flat(doc: &Document, cancel: &Cancel) -> Result<Document, Refused> {
-    let form = acro(doc).filter(|_| has_form(doc)).ok_or(Refused::Cannot("it has no form"))?;
+    if acro(doc).is_none() || !has_form(doc) {
+        return Err(Refused::Cannot("it has no form"));
+    }
     let (_, pages) = whole_tree(doc, cancel)?;
     let root = doc.root().ok_or(Refused::OtherFile)?;
     let mut clean = Clean::new(doc, cancel);
-    let mut f = Flat { doc, form, layers: Layers::of(doc), out: Out { changed: BTreeMap::new(), next: doc.size() } };
+    let mut f = Flat::of(doc);
     let mut open: Option<Object> = None;
     for (n, page) in pages.iter().enumerate() {
         cancel.check()?;

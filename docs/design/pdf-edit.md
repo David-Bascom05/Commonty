@@ -102,6 +102,9 @@ empty pages made for it is. A copy is a page of its own; the contents list goes 
 at all is drawn on it. If it has a scan and no words, dust and paper that is not white do not count: the page is looked at in squares of 16 points, and none
 may be darker than the paper by more than a speck makes it. Blank pages are only picked, never deleted unasked.
 
+Several pages on a sheet (`sheets.rs`: 2, 4, 6, 9 or a booklet) are a copy on the paper of the first page, held the way the pages come out largest. Each page
+is drawn whole, with its marks and answers, upright and in the middle of its place. Links, comments' signs, the contents list and the form stay behind.
+
 Attached files (`attached.rs`) are those of the PDF's own list and those pinned to a page, each once. One is saved into Files beside the PDF, under a name
 made safe, never opened from the viewer. Taken out, the PDF is written anew and read back, and its bytes are no longer in it; a signed PDF refuses that.
 
@@ -344,7 +347,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | What may be done with it limited (no printing) | yes | yes | not planned: other programs need not obey it |
 | Made smaller | yes | yes | same |
 | Print | yes | ? | same, not on Android |
-| Several pages on a sheet, booklet | in Print | yes | missing |
+| Several pages on a sheet, booklet | in Print | yes | same, as a copy to print (`sheets.rs`) |
 | Attachments seen, put in, taken out | yes | yes | same, up to 50 MB each (`attached.rs`) |
 | Pages as pictures, pictures as a PDF | yes | yes | same, PNG and JPEG (`album.rs`) |
 | Blank pages found and taken out | ? | yes | same: they are picked, the person deletes them (`blank.rs`) |
@@ -353,7 +356,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | To and from Word, Excel | yes | yes | not here: belongs to the documents app |
 | Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
 
-What is missing and needs no library, most used first: several pages on a sheet, pictures of a page moved.
+What is missing and needs no library, most used first: pictures of a page moved.
 
 ## What it does not do
 

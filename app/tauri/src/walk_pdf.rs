@@ -224,6 +224,12 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         viewer.made_flat(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "name": "lease (form fixed).pdf", "signed": false }));
     }
+    if action["do"] == "sheets" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let made = viewer.made_sheets(action["each"].as_u64().and_then(commonty_shared_pdf::Sheets::each).ok_or("no such sheet")?, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        let pages = Viewer::open(made, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?.info().sizes();
+        return Ok(json!({ "name": format!("lease (booklet, {} sides).pdf", pages.as_array().map_or(0, Vec::len)), "signed": false }));
+    }
     if action["do"] == "album" {
         commonty_shared_pdf::of_pictures([Ok(("beach.png".into(), beach()?))], &commonty_pdf::Cancel::new())?;
         return Ok(json!({ "name": "Taxes 2026/lease.pdf" }));

@@ -130,6 +130,14 @@ To clear out the empty sides of a scan, choose **Pick blank pages**. Look at wha
 - Pictures into a PDF: in Files, pick the JPEG or PNG pictures, right-click one and choose **Make a PDF**. Each becomes a page, in the order of the list.
 - Pages into pictures: open the PDF, then choose **More** and **Save pages as pictures**. Say which pages, choose **PNG** or **JPEG**, then **Save**. The pictures are saved beside the PDF.
 
+## Print several pages on a sheet
+
+1. Open the PDF, then choose **More** and **Several pages on a sheet**.
+2. Choose how many pages go on a sheet, or **Booklet**.
+3. Choose **Save**, then open the copy and print it. It is saved beside the PDF.
+
+Print a booklet on both sides of the paper, turned on the short edge. Then fold the sheets in the middle.
+
 ## Files attached to a PDF
 
 A PDF can carry other files inside it. Open it, then choose **More** and **Attached files**.

@@ -33,10 +33,12 @@ mod redact;
 mod retype;
 mod rewrap;
 mod rewrite;
+mod sheets;
 mod running;
 mod totals;
 mod write;
 
+pub use sheets::{sheets, Sheets};
 pub use arrange::{may_save, save, Arrangement, Placed};
 pub use contents::{contents, Entry, To, DEEPEST, MOST_LINES, MOST_TITLE};
 pub use details::{bared, details, tell, Details, MOST_SAID};

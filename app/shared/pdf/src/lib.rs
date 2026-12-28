@@ -19,7 +19,8 @@ use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
 use commonty_pdf::image::jpeg_of;
-use commonty_pdf_edit::{attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+pub use commonty_pdf_edit::Sheets;
+use commonty_pdf_edit::{sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -60,6 +61,8 @@ pub enum Failure {
     Page(usize, &'static str),
     /// the form on a page (from 0) cannot be made part of it: why
     Form(usize, &'static str),
+    /// a page (from 0) that cannot be put on a sheet: why
+    Sheet(usize, &'static str),
 }
 
 impl From<Refused> for Failure {
@@ -96,6 +99,7 @@ impl std::fmt::Display for Failure {
             Failure::Fixed(why) => write!(f, "{why}"),
             Failure::Page(n, why) => write!(f, "Page {} cannot be redacted yet: {why}.", n + 1),
             Failure::Form(n, why) => write!(f, "The form on page {} cannot be fixed: {why}.", n + 1),
+            Failure::Sheet(n, why) => write!(f, "Page {} cannot be put on a sheet: {why}.", n + 1),
         }
     }
 }
@@ -763,6 +767,15 @@ impl Viewer {
     pub fn made_bare(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure> {
         let make = std::panic::AssertUnwindSafe(|| bared(&self.doc, cancel).map(|d| d.data().to_vec()));
         Ok(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??)
+    }
+
+    /// A copy with several pages on a sheet, or as a booklet, for a printer
+    pub fn made_sheets(&self, how: Sheets, cancel: &Cancel) -> Result<Vec<u8>, Failure> {
+        let make = std::panic::AssertUnwindSafe(|| sheets(&self.doc, how, cancel).map(|d| d.data().to_vec()));
+        std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::CannotOn(page, why) => Failure::Sheet(page, why),
+            e => e.into(),
+        })
     }
 
     /// A copy with its form made part of the pages: the answers seen as they are, and no field left

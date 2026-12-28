@@ -51,7 +51,7 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "addable" {
         return addable(device, action);
     }
-    if action["do"] == "bared" || action["do"] == "flat" {
+    if ["bared", "flat", "sheets"].iter().any(|a| action["do"] == *a) {
         return copied(device, action);
     }
     if action["do"] == "album" {
@@ -239,7 +239,7 @@ fn attachment(device: &Device, action: &Value) -> Result<Value, String> {
 }
 
 /// The actions that write a file: what they wrote is synced soon
-pub const WRITES: [&str; 13] = ["save", "redacted", "extract", "bared", "flat", "album", "asPicture", "lock", "unlocked", "lighter", "attach", "detach", "attachment"];
+pub const WRITES: [&str; 14] = ["sheets", "save", "redacted", "extract", "bared", "flat", "album", "asPicture", "lock", "unlocked", "lighter", "attach", "detach", "attachment"];
 
 fn is_picture(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, end)| PICTURES.iter().any(|p| end.eq_ignore_ascii_case(p)))
@@ -305,14 +305,21 @@ fn own_files(device: &Device, action: &Value, endings: &[&str]) -> Result<Value,
     Ok(json!(names))
 }
 
-/// A copy beside the original: without what its pages do not show ("bared"), or with its form made part of them ("flat")
+/// A copy beside the original: without what its pages do not show ("bared"), with its form made part of them ("flat"), or with `"each"` pages on a sheet ("sheets"; 0: a booklet)
 fn copied(device: &Device, action: &Value) -> Result<Value, String> {
     let (_, viewer, kept) = own(device, action)?;
     let cancel = commonty_pdf::Cancel::new();
-    let (bytes, what) = if action["do"] == "flat" { (viewer.made_flat(&cancel), "form fixed") } else { (viewer.made_bare(&cancel), "no hidden information") };
+    let (bytes, what) = match action["do"].as_str() {
+        Some("flat") => (viewer.made_flat(&cancel), "form fixed".to_string()),
+        Some("sheets") => {
+            let how = action["each"].as_u64().and_then(commonty_shared_pdf::Sheets::each).ok_or("no such sheet")?;
+            (viewer.made_sheets(how, &cancel), if let commonty_shared_pdf::Sheets::Of(n) = how { format!("{n} on a sheet") } else { "booklet".into() })
+        }
+        _ => (viewer.made_bare(&cancel), "no hidden information".into()),
+    };
     let bytes = bytes.map_err(|e| e.to_string())?;
     let name = device.by("pdf").with_client_mut(|c| {
-        let name = beside(c, &kept.name, what);
+        let name = beside(c, &kept.name, &what);
         c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
         Ok(name)
     })?;
@@ -696,6 +703,22 @@ mod tests {
         let d = commonty_pdf::Document::open(f.to_vec(), commonty_pdf::Limits::default(), &commonty_pdf::Cancel::new()).unwrap();
         let c = commonty_pdf::Cancel::new();
         d.pages(&c).unwrap().iter().any(|p| d.page_text(p, &c).unwrap().plain().contains(what)) || f.windows(what.len()).any(|w| w == what.as_bytes())
+    }
+
+    #[test]
+    fn a_copy_has_several_pages_on_a_sheet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let id = json!(open_file(&d, N.into()).unwrap());
+        let pages = |s: &Value| handle(&d, &json!({ "do": "info", "session": s })).unwrap()["pages"].as_array().unwrap().len();
+        let all = pages(&id);
+        for (each, name, sheets) in [(2, "lease (2 on a sheet).pdf", all.div_ceil(2)), (0, "lease (booklet).pdf", all.next_multiple_of(4) / 2)] {
+            assert_eq!(handle(&d, &json!({ "do": "sheets", "session": id, "each": each })).unwrap(), json!({ "name": name, "signed": false }));
+            assert_eq!(pages(&json!(open_file(&d, format!("Taxes/{name}")).unwrap())), sheets);
+        }
+        for bad in [json!(3), json!(-1), json!("2"), Value::Null] {
+            assert!(handle(&d, &json!({ "do": "sheets", "session": id, "each": bad })).is_err());
+        }
     }
 
     #[test]
