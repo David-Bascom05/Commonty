@@ -782,7 +782,14 @@ is one to choose there; Settings, Passwords has a row that opens that setting.
 - **Not held off:** an app put on the phone from outside its store under the name
   of one the person has a login for, while the real one is not there. Android
   lets no two apps have one name.
-- Not yet: saving what was typed, one-time codes, passkeys.
+- **Keeping what was typed:** the system asks "Save to Commonty?" once a form
+  is sent, and Commonty sees what was typed only after a yes. A new login is
+  kept at once. A new password for one that is there, or a website's login typed
+  into its app, is asked about first; the password before stays with the entry.
+  A login that asks for the PIN is never compared, so it is changed in Commonty
+  alone. While Commonty is locked nothing is kept, and it says so. What was
+  typed stays in Commonty's own process, and goes when it locks.
+- Not yet: one-time codes, passkeys, "not on this site".
 
 ### Passwords made
 

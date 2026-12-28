@@ -651,6 +651,41 @@ fn a_phones_app_gets_its_own_login() {
     assert_eq!(fill()["ask"]["what"], "pin", "once");
 }
 
+// typed into an app: a new login, a website's that is the same, a new password
+#[test]
+fn a_login_typed_into_an_app_is_kept_once() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let act = |what: &str, app: &str, user: &str, password: &str, id: Option<&str>| api.screen(&json!({ "do": what, "app": app, "user": user, "password": password, "name": "Shop", "id": id }));
+    let all = || api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().clone();
+    let web = |name: &str, more: Value| {
+        let mut item = json!({ "type": 1, "name": name, "login": { "username": "ana", "password": name, "uris": [{ "uri": "https://web.example" }] } });
+        item.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        api.screen(&json!({ "do": "save", "item": item })).unwrap();
+    };
+    web("pw-web", json!({}));
+    web("pw-pin", json!({ "reprompt": 1 }));
+    assert_eq!(act("known", "org.shop.App", "ana", "pw-new", None).unwrap()["state"], "new");
+    act("keep", "org.shop.App", "ana", "pw-new", None).unwrap();
+    assert_eq!((all().len(), act("known", "org.shop.App", "ana", "pw-new", None).unwrap()["state"].clone()), (3, json!("same")));
+    // the website's own login, in its app: the same one, now for both
+    assert_eq!(act("known", "org.web.App", "ANA", "pw-web", None).unwrap(), json!({ "state": "elsewhere", "name": "pw-web" }));
+    act("keep", "org.web.App", "ana", "pw-web", None).unwrap();
+    let r = all().into_iter().find(|r| r["name"] == "pw-web").unwrap();
+    assert_eq!((all().len(), r["login"]["uris"].as_array().unwrap().iter().map(|u| u["uri"].clone()).collect::<Vec<_>>()), (3, vec![json!("https://web.example"), json!("androidapp://org.web.App")]));
+    // a guess at one that asks for its PIN says nothing of it, nor does a site ever hear of another's
+    assert_eq!(act("known", "org.pin.App", "ana", "pw-pin", None).unwrap(), json!({ "state": "new" }));
+    let v = api.screen(&json!({ "do": "known", "origin": "https://other.example", "user": "ana", "password": "pw-web" })).unwrap();
+    assert_eq!(v, json!({ "state": "new" }));
+    // a new password for it, the one before kept with it
+    let v = act("known", "org.shop.App", "ana", "pw-newer", None).unwrap();
+    let id = v["logins"][0]["id"].as_str().unwrap().to_string();
+    act("keep", "org.shop.App", "ana", "pw-newer", Some(&id)).unwrap();
+    let r = all().into_iter().find(|r| r["id"] == id.as_str()).unwrap();
+    assert_eq!((&r["login"]["password"], &r["passwordHistory"][0]["password"], all().len()), (&json!("pw-newer"), &json!("pw-new"), 3));
+}
+
 #[test]
 fn a_browser_gets_one_sites_login_and_a_rush_is_stopped() {
     let d = device();

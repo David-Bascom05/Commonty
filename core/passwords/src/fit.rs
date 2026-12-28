@@ -341,6 +341,24 @@ pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value {
     crate::import::login(name, &page.address(), user.trim(), password, "", "")
 }
 
+/// The one login of the vault that is this person's with this very password,
+/// kept for something else, now for the app `page` too: typed into an app, a
+/// website's login is that login, not a second one. None where it is not one
+/// alone, or asks for the PIN, which nothing outside the app compares or changes
+pub fn joined<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Option<Value> {
+    if !page.app || user.trim().is_empty() || password.is_empty() {
+        return None;
+    }
+    let mut same = items.filter(|r| {
+        r["type"] == 1 && r["deletedDate"].is_null() && !asks(r) && r["login"]["password"] == password && r["login"]["username"].as_str().is_some_and(|u| u.eq_ignore_ascii_case(user.trim()))
+    });
+    let mut r = same.next().filter(|_| same.next().is_none())?.clone();
+    let mut uris = r["login"]["uris"].as_array().cloned().unwrap_or_default();
+    uris.push(json!({ "uri": page.address(), "match": null }));
+    r["login"]["uris"] = uris.into();
+    Some(r)
+}
+
 /// A login with its new password; the one before goes on top of its older
 /// ones, so a change made in a browser never loses one
 pub fn changed(r: &Value, page: &Site, user: &str, password: &str, now: &str) -> Result<Value, String> {
