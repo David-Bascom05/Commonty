@@ -42,7 +42,7 @@ fn a_season_follows_and_with_watched_ones_going_the_next_come() {
     let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
     let (show, e1) = add(&mut m, &b, "Dark S01E01.mp4");
     let season = Kept::Season(show.clone(), 1);
-    assert_eq!(ids(&m, &season), [e1.clone()]);
+    assert_eq!(ids(&m, &season), std::slice::from_ref(&e1));
     let e2 = add(&mut m, &b, "Dark S01E02.mp4").1;
     let n1 = add(&mut m, &b, "Dark S02E01.mp4").1;
     let n2 = add(&mut m, &b, "Dark S02E02.mp4").1;
@@ -66,7 +66,7 @@ fn a_film_in_trash_is_not_kept_and_is_again_once_put_back() {
     let (dir, b) = (tempfile::tempdir().unwrap(), Mem::default());
     let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
     let (film, v) = add(&mut m, &b, "Alien (1979).mp4");
-    assert_eq!(ids(&m, &Kept::Film(film.clone())), [v.clone()]);
+    assert_eq!(ids(&m, &Kept::Film(film.clone())), std::slice::from_ref(&v));
     m.trash(&b, &film, 200).unwrap();
     assert!(m.kept_videos(&Kept::Film(film.clone())).is_none() && m.kept_videos(&Kept::Video(v.clone())).is_none());
     m.restore(&b, &film).unwrap();
