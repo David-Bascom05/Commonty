@@ -7,7 +7,7 @@ import { el, icon } from "../../kit/dom.js";
 import "../../kit/field.js";
 import "../../kit/select.js";
 import "../../kit/pin.js";
-import { named } from "./people.js";
+import { named, notCopied } from "./people.js";
 
 const MAY = [{ value: "write", label: "Can edit" }, { value: "read", label: "Can view" }];
 
@@ -48,6 +48,7 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
       draw();
       then?.();
       done(now, words);
+      if (now.left?.length) fail(notCopied(now.left));
     } catch (e) {
       say.textContent = String(e?.message ?? e);
       say.hidden = false;

@@ -423,6 +423,7 @@ pub(crate) fn add(s: &Sitting, a: &Value, out: &mut Value) {
         let gone = s.memory(|o: &mut Docs| o.0.as_mut().and_then(|o| o.pages.handle(&json!({ "do": "deleted", "section": PRIVATE })).ok())).flatten();
         if let Some(l) = gone.as_ref().and_then(|g| g["pages"].as_array()) { out["deleted"][PRIVATE] = json!(l.iter().filter(|n| !mine(n)).count()); }
     }
+    let mut shown: BTreeSet<String> = BTreeSet::new();
     s.memory(|p: &mut Places| for place in p.all.values_mut().filter(|p| !p.left) {
         let at = place.section().to_string();
         if what == "deleted" && a["section"].as_str().unwrap_or(PRIVATE) != at { continue; }
@@ -432,6 +433,8 @@ pub(crate) fn add(s: &Sitting, a: &Value, out: &mut Value) {
         let mut more = r[list].take();
         // the pages with words that are only on this device
         let here = if place.stuck.as_ref().is_some_and(Stuck::shows) { place.open.pages.with_unsent(&waiting(&place.open.dir).unwrap_or_default()) } else { BTreeSet::new() };
+        // a page in two of them (`late`) is shown from the first, as `holding` has it
+        if what != "deleted" { if let Some(l) = more.as_array_mut() { l.retain(|n| n["id"].as_str().is_none_or(|x| !shown.contains(x))); shown.extend(l.iter().filter_map(|n| n["id"].as_str().map(String::from))); } }
         for n in more.as_array_mut().into_iter().flatten() {
             n["section"] = json!(at);
             if !place.has.may { n["reads"] = json!(true); }
@@ -647,7 +650,11 @@ fn share(d: &Device, s: &Sitting, a: &Value) -> Result<Value, String> {
         Some((_, Whose::Space)) => return Err("This page is its space's: everyone there has it".into()),
         Some((_, Whose::Theirs)) => return Err("Only the person who shares this page can ask others in".into()),
         None if a["do"] == "unshare" => return Err("This page is shared with nobody".into()),
-        None => apart(d, s, page)?,
+        None => {
+            // another device of this person's may have shared it a moment ago: then it is that one
+            discover(d, s)?;
+            match held(s)? { Some((ns, Whose::Mine)) => ns, Some(_) => return Err("This page is shared already".into()), None => apart(d, s, page)? }
+        }
     };
     // nobody is asked in to a page that is not there yet
     sync_one(d, s, &ns.thing)?;
@@ -699,9 +706,27 @@ fn apart(d: &Device, s: &Sitting, page: &str) -> Result<Namespace, String> {
 
 // What another device of this person's wrote in a page before it heard that the page is
 // shared now: taken over, so no word stays behind
+//
+// Two devices that shared one page in the same moment made two copies of it, each with its
+// own people: what is written in one is written in the other too, and one is shown (`add`)
 fn late(d: &Device, s: &Sitting) {
-    let there = s.memory(|p: &mut Places| p.all.iter().filter(|(_, x)| x.has.whose == Whose::Mine).map(|(t, x)| (t.clone(), x.open.pages.versions())).collect::<Vec<_>>());
-    for (at, versions) in there.into_iter().flatten() {
+    let there = s.memory(|p: &mut Places| p.all.iter().filter(|(_, x)| x.has.whose == Whose::Mine).map(|(t, x)| (t.clone(), x.open.pages.versions())).collect::<Vec<_>>()).unwrap_or_default();
+    for (at, versions) in &there {
+        let twice = there.iter().filter(|(t, v)| t != at && v.iter().any(|(id, _)| versions.iter().any(|x| x.0 == *id))).map(|x| x.0.clone()).collect::<Vec<_>>();
+        if twice.is_empty() { continue; }
+        let new = s.memory(|p: &mut Places| {
+            let from: Vec<_> = twice.iter().filter_map(|t| p.all.get(t)).map(|x| (x.open.pages.later_than(versions), x.open.pages.files_in(versions.iter().map(|(id, _)| id)))).collect();
+            let Some(x) = p.all.get_mut(at) else { return Ok(false) };
+            let mut any = false;
+            for (late, files) in from {
+                if x.open.pages.take_late(late)? { any = true; x.want(files.into_iter().collect())?; }
+            }
+            if any { x.open.pages.save(&mut Disk { dir: &x.open.dir, seal: x.open.seal, device: x.open.device }, true)?; }
+            Ok::<_, String>(any)
+        });
+        match new { Some(Ok(true)) => tell(d), Some(Err(e)) => eprintln!("pages: two copies of one shared page, left for the next sync: {e}"), _ => {} }
+    }
+    for (at, versions) in there {
         let Some((late, files)) = s.memory(|o: &mut Docs| o.0.as_ref().map(|o| (o.pages.later_than(&versions), o.pages.files_in(versions.iter().map(|(id, _)| id))))).flatten() else { return };
         let new = s.memory(|p: &mut Places| p.all.get_mut(&at).map(|x| {
             let o = &mut x.open;
@@ -745,6 +770,31 @@ pub(crate) fn all(d: &Device) -> Result<(), String> {
 /// One of them, now
 #[cfg(all(test, unix))]
 pub(crate) fn one(d: &Device, at: &str) -> Result<bool, String> { sync_one(d, &d.this_sitting().ok_or("locked")?, at) }
+/// As a device that has not heard of one's shared pages, each still among one's own
+#[cfg(all(test, unix))]
+pub(crate) fn forget(d: &Device) {
+    let s = d.this_sitting().unwrap();
+    let dirs = s.memory(|p: &mut Places| std::mem::take(&mut p.all).into_values().map(|x| x.open.dir.clone()).collect::<Vec<_>>()).unwrap();
+    for x in dirs { let _ = std::fs::remove_dir_all(x); }
+}
+/// The page into shared content of its own, whatever other devices did
+#[cfg(all(test, unix))]
+pub(crate) fn apart_now(d: &Device, page: &str) -> Namespace { apart(d, &d.this_sitting().unwrap(), page).unwrap() }
+
+/// The shared contents one page is in
+#[cfg(all(test, unix))]
+pub(crate) fn copies(d: &Device, page: &str) -> Vec<String> {
+    d.this_sitting().unwrap().memory(|p: &mut Places| p.all.iter().filter(|(_, x)| x.open.pages.holds(page)).map(|x| x.0.clone()).collect()).unwrap()
+}
+/// What each of them says the page is
+#[cfg(all(test, unix))]
+pub(crate) fn said(d: &Device, page: &str) -> Vec<String> {
+    d.this_sitting().unwrap().memory(|p: &mut Places| p.all.values_mut().filter(|x| x.open.pages.holds(page)).map(|x| x.open.pages.handle(&json!({ "do": "read", "page": page })).unwrap().to_string()).collect()).unwrap()
+}
+/// What each sync does first
+#[cfg(all(test, unix))]
+pub(crate) fn both(d: &Device) { late(d, &d.this_sitting().unwrap()); }
+
 /// Whether anything answers this device
 #[cfg(all(test, unix))]
 pub(crate) fn reach(d: &Device, on: bool) { d.this_sitting().unwrap().memory(|p: &mut Places| p.out_of_reach = !on); }
