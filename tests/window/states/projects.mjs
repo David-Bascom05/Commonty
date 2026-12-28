@@ -120,13 +120,39 @@ async function board(p, mode) {
     const moved = o.takeRecords().flatMap((m) => [...m.addedNodes, ...m.removedNodes]).filter((n) => n.nodeType === 1 && (n.matches(".pj-row, .pj-card") || n.querySelector(".pj-row, .pj-card"))).length;
     if (moved) said.push(moved + " parts with issues made or moved to go from the list to the board");
     return said; })()`);
+  // a card dropped in another column is there in the list too, at once: not
+  // only when the app has answered
+  const dropped = await p.run(`(() => { const go = (t) => [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click();
+    const d = new DataTransfer(), at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true, clientY: 0 }));
+    const card = document.querySelector('.pj-cell-col[data-key="s3"] .pj-card'), id = card.dataset.id;
+    at(card, "dragstart"); at(document.querySelector('.pj-cell-col[data-key="s2"]'), "drop");
+    go("List");
+    const names = [...document.querySelectorAll(".pj-list:not(.away) .pj-group")].map((g) => [g.dataset.g, g.querySelector(".name").textContent]);
+    const inList = [...document.querySelectorAll('.pj-list:not(.away) .pj-row[data-id="' + id + '"]')].map((r) => names.find((n) => n[0] === r.dataset.g)[1]).join();
+    go("Board");
+    return inList === "Todo" ? [] : ["a card dropped in Todo stands in the list under " + inList]; })()`);
+  // and a row dragged in the list is in its column of the board, at once
+  const moved = await p.run(`(() => { const go = (t) => [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click();
+    const d = new DataTransfer(), at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true, clientY: 0 }));
+    const where = (id) => [...document.querySelectorAll('.pj-board:not(.away) .pj-card[data-id="' + id + '"]')].map((c) => c.closest(".pj-cell-col").dataset.key).join();
+    const count = (name) => Number([...document.querySelectorAll(".pj-board:not(.away) .pj-colhead")].find((h) => h.querySelector(".name").textContent === name).querySelector(".n").textContent);
+    const had = [count("Todo"), count("Done")], todo = [...document.querySelectorAll('.pj-board:not(.away) .pj-cell-col[data-key="s2"] .pj-card')].map((c) => c.dataset.id);
+    go("List");
+    const group = (name) => [...document.querySelectorAll(".pj-list:not(.away) .pj-group")].find((g) => g.querySelector(".name").textContent === name);
+    const row = [...document.querySelectorAll('.pj-list:not(.away) .pj-row[data-g="' + group("Todo").dataset.g + '"]')].find((r) => todo.includes(r.dataset.id)), id = row.dataset.id;
+    at(row, "dragstart"); at(group("Done"), "drop");
+    go("Board");
+    const said = [];
+    if (where(id) !== "s4") said.push("a row dropped in Done stands on the board under " + where(id));
+    if (count("Todo") !== had[0] - 1 || count("Done") !== had[1] + 1) said.push("the board's columns do not count a row dropped in the list");
+    return said; })()`);
   const whole = await p.run(`(async () => { const $ = (q) => document.querySelector(q), said = [];
     if ([...document.querySelectorAll(".pj-colhead .name")].some((n) => n.textContent === "Triage")) said.push("the board has an empty Triage");
     if (innerWidth > 1000 && $(".pj-cell-col").getBoundingClientRect().bottom < innerHeight - 60) said.push("the board's columns end before the window does");
     $(".pj-colhead .pj-add").click(); await new Promise((r) => setTimeout(r, 300));
     if (!$(".pj-create [data-prop=Status]")?.ariaLabel.includes("Backlog")) said.push("a column's + makes no issue in it");
     $(".c-popup-x").click(); await new Promise((r) => setTimeout(r, 200)); return said; })()`);
-  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...whole];
+  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...dropped, ...moved, ...whole];
 }
 // a team with nothing in it yet: each part of it says so
 async function bare(p) {
