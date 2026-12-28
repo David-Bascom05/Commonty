@@ -1804,6 +1804,11 @@ fn removed_unread(bad: &str, how: &str) -> Result<(), String> {
             Some(if bad == "the last batch" { since.swap_remove(2) } else { since.swap_remove(0) })
         }
     };
+    if bad.contains("stray") {
+        let like = place.list(&dir).unwrap().pop().unwrap();
+        let rest = like[dir.len()..].split_once('-').unwrap().1;
+        place.put(&format!("{dir}{}-{rest}", "9".repeat(18)), b"no batch at all").unwrap();
+    }
     if let Some(name) = name {
         let mut bytes = place.get(&name).unwrap();
         let middle = bytes.len() / 2;
@@ -1825,6 +1830,13 @@ fn removed_unread(bad: &str, how: &str) -> Result<(), String> {
             // on the last day the new device is the first to come by
             add(&mut a, "a is not silent");
             sync(&mut a, &boxes, days(day.min(170)));
+            said.push(new.syncer().unwrap().sync_at(&boxes, days(day)).map_err(|e| e.to_string()));
+        }
+    }
+    if bad.contains("stray") {
+        // a puts the bad batch right, and is away then; the new one waits
+        for day in [2, 3, 100, 190] {
+            sync(&mut a, &boxes, days(day.min(3)));
             said.push(new.syncer().unwrap().sync_at(&boxes, days(day)).map_err(|e| e.to_string()));
         }
     }
@@ -2141,4 +2153,70 @@ fn one_who_left_sets_nobodys_log_aside() {
 fn a_removal_left_over_from_one_who_left_is_not_said_again() {
     use commonty_records_store::chain::Change;
     assert_eq!(said_by_one_who_left(|log| Change::Remove { log, count: 0, last: [0; 32] }, true), None);
+}
+
+/// Of a phone off the account, a batch is lost for good, or a stray file lies
+/// where its batches are: how far its log counts on the other device, by day
+fn waited_for(stray: bool) -> (Vec<(u64, Option<u64>)>, usize) {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let off = SigningKey::from_bytes(&[12; 32]).verifying_key().to_bytes();
+    let gone = left.clone();
+    let accepts = move |s: &[u8; 32]| if *s == off && gone.load(std::sync::atomic::Ordering::SeqCst) { Standing::Before } else { Standing::Now };
+    let mut a = Db::open(&d.path().join("a"), keys(11), Box::new(accepts), Indexes::default()).unwrap();
+    let mut phone = open(&d.path().join("phone"), 12);
+    add(&mut a, "of a");
+    add(&mut phone, "first");
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut phone, &boxes, days(1));
+    }
+    sync(&mut a, &boxes, days(1));
+    let log = phone.store().unwrap().log();
+    let dir = keys(12).log_dir(&log);
+    let before = place.list(&dir).unwrap();
+    if stray {
+        let like = before.iter().max().unwrap();
+        let (at, rest) = like[dir.len()..].split_once('-').unwrap();
+        place.put(&format!("{dir}{}-{rest}", "9".repeat(at.len().min(18))), b"no batch at all").unwrap();
+    } else {
+        add(&mut phone, "lost for good");
+        sync(&mut phone, &boxes, days(1));
+        let hole: Vec<String> = place.list(&dir).unwrap().into_iter().filter(|n| !before.contains(n)).collect();
+        add(&mut phone, "after it");
+        sync(&mut phone, &boxes, days(1));
+        hole.iter().for_each(|n| place.delete(n).unwrap());
+    }
+    drop(phone);
+    left.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut cuts = Vec::new();
+    for day in [2, 3, 100, 170, 190, 191] {
+        sync(&mut a, &boxes, days(day));
+        cuts.push((day, a.store().unwrap().chain().access.cut(&log).map(|c| c.0)));
+    }
+    let shown = a.list(&T, 10).len();
+    (cuts, shown)
+}
+
+/// What nobody has any more is waited for half a year, and not for ever
+#[test]
+fn a_batch_lost_for_good_holds_a_removal_up_for_half_a_year() {
+    let (cuts, shown) = waited_for(false);
+    assert!(cuts[3].1.is_none() && cuts[5].1.is_some() && shown == 2, "by day {cuts:?}, {shown} shown");
+}
+
+/// A stray file is no batch, and is waited for by nobody
+#[test]
+fn a_stray_file_holds_no_removal_up() {
+    let (cuts, shown) = waited_for(true);
+    assert!(cuts[1].1.is_some() && shown == 2, "by day {cuts:?}, {shown} shown");
+}
+
+/// A stray file lies where the phone's batches are, and one of these went bad.
+/// Another device puts that right: what the phone wrote stays
+#[test]
+fn a_stray_file_beside_a_batch_put_right_loses_nothing() {
+    assert_eq!(removed_unread("a batch, and a stray file", "off the account"), Ok(()));
 }
