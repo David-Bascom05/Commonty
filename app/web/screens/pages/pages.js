@@ -1048,7 +1048,8 @@ async function historyBar(page) {
   document.querySelector(".cpanel")?.remove();
   const { history } = await import("./past.js");
   past = history(page, { ask, fail, live, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
-    put: (words) => { go("pages", { page }); toast(words, "", () => turnBack("undo")); } });
+    table: tree.find((n) => n.id === page)?.kind === "database",
+    put: (words, undo) => { go("pages", { page }); toast(words, "", undo ? () => undo().then(() => go("pages", { page }), fail) : () => turnBack("undo")); } });
   document.querySelector(".pages-screen").append(past.panel);
 }
 const pastShown = () => Boolean(past?.panel.isConnected && past.past());
@@ -1120,7 +1121,7 @@ function menuOf(page, spaces, aside = false) {
     words && { label: "Undo", icon: "undo", run: () => turnBack("undo", at()) },
     words && { label: "Redo", icon: "redo", run: () => turnBack("redo", at()) },
     words && !aside && { label: "Comments", icon: "comment", run: () => commentsPanel().catch(fail) },
-    words && !aside && { label: "History", icon: "clock", run: () => historyBar(page) },
+    !aside && { label: "History", icon: "clock", run: () => historyBar(page) },
     !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },

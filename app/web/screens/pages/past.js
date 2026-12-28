@@ -1,6 +1,8 @@
 // The page's past, in a bar beside it: when it changed, on what device, and what.
 // A time chosen there is shown in the page's own place, whole, with what was new
-// then marked; it can be put back or copied from. Closed, the page is as it was left
+// then marked; it can be put back or copied from. Closed, the page is as it was left.
+// What was written into its title, or a table's cells, stands between them, each with
+// its own way back: also what gave way to another device's
 "use strict";
 
 import { el } from "../../kit/dom.js";
@@ -10,8 +12,8 @@ import "../../kit/toggle.js";
 import { changes, clock, dayName, days, said, seen } from "./history.js";
 
 // live: the page's own element; draw(lines): (a promise of) one for the lines of another time;
-// put(): the page was put back; gone(): the bar is closed. Gives { shut, past }
-export function history(page, { ask, fail, live, draw, put, gone, copied }) {
+// put(words, undo): the page was put back; table: it is one, without lines of its own; gone(): the bar is closed. Gives { shut, past }
+export function history(page, { ask, fail, live, draw, put, gone, copied, table = false }) {
   const scroll = document.getElementById("view");
   // where the person was: the cursor and the place
   const had = document.activeElement, range = live.contains(had) && getSelection().rangeCount ? getSelection().getRangeAt(0).cloneRange() : null;
@@ -45,7 +47,7 @@ export function history(page, { ask, fail, live, draw, put, gone, copied }) {
   const foot = el("div", { className: "hfoot", hidden: true }, back, copy);
   const panel = el("aside", { className: "cpanel phist", ariaLabel: "History" },
     el("div", { className: "chead" }, el("h2", { text: "History" }), el("c-iconbutton", { icon: "x", size: "small", label: "Close history", onclick: () => shut() })),
-    el("label", { className: "hmarks" }, el("span", { text: "Show what changed" }), show), list, foot);
+    table ? null : el("label", { className: "hmarks" }, el("span", { text: "Show what changed" }), show), list, foot);
 
   const today = () => {
     if (!shown) return;
@@ -68,7 +70,7 @@ export function history(page, { ask, fail, live, draw, put, gone, copied }) {
   // null: the page now
   const pick = (i) => {
     chosen = i;
-    for (const b of list.querySelectorAll(".hitem")) b.ariaPressed = String(b.dataset.at === String(i ?? "now"));
+    for (const b of list.querySelectorAll("button.hitem")) b.ariaPressed = String(b.dataset.at === String(i ?? "now"));
     foot.hidden = i === null;
     back.disabled = i === 0;
     if (i === null) today(); else drawn(i, true);
@@ -91,7 +93,7 @@ export function history(page, { ask, fail, live, draw, put, gone, copied }) {
   };
   document.addEventListener("keydown", keys);
   list.addEventListener("keydown", (e) => {
-    const all = [...list.querySelectorAll(".hitem")], to = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    const all = [...list.querySelectorAll("button.hitem")], to = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     const next = to && all[all.indexOf(document.activeElement) + to];
     if (to) e.preventDefault();
     if (next) { next.focus(); next.click(); }
@@ -106,12 +108,26 @@ export function history(page, { ask, fail, live, draw, put, gone, copied }) {
   } });
   const row = (i, name, who) => el("button", { type: "button", className: "hitem", ariaPressed: String(i === null), dataset: { at: String(i ?? "now") }, onclick: () => pick(i) }, // a time is picked by its whole row
     el("b", { text: name }), who ? el("span", { className: "hwho", text: who }) : null, i === null ? null : el("span", { className: "hwhat" }));
+  // a title or a cell as it was written
+  const wrote = (w) => el("div", { className: "hitem hwrote" }, el("b", { text: clock(w.at) }), el("span", { className: "hwho", text: w.mine ? "This device" : "Another device" }),
+    el("span", { className: "hwhat", text: `${w.row === null ? "" : `${w.row || "Untitled"}, `}${w.column}: ${w.text || "empty"}` }),
+    w.lost ? el("span", { className: "hwhat hlost", text: "Changed on two devices at once. The later one was kept" }) : null,
+    w.now ? null : el("c-iconbutton", { icon: "undo", size: "small", label: `Put back ${w.text || "empty"}`, onclick: () => putBack(w) }));
+  async function putBack(w) {
+    const again = (x) => ask({ do: "history_put_back", page, of: w.of, title: w.title, peer: x.peer, counter: x.counter });
+    let was;
+    try { ({ was } = await again(w)); } catch (e) { fail(e); return; }
+    shut(false);
+    put(`${w.column} is as it was: ${dayName(w.at)}, ${clock(w.at)}`, was && (() => again(was)));
+  }
   ask({ do: "history", page }).then((r) => {
     if (!open) return;
-    versions = r.versions;
-    list.replaceChildren(row(null, "The page now"), ...days(versions, dayName).flatMap(({ day, list: of }) => [el("h3", { text: day }), ...of.map(({ v, i }) => row(i, clock(v.at), v.mine ? "This device" : "Another device"))]));
-    for (const b of list.querySelectorAll(".hwhat")) look.observe(b.parentElement);
-    list.querySelector(".hitem").focus({ preventScroll: true });
+    versions = table ? [] : r.versions;
+    const all = [...versions.map((v, i) => ({ at: v.at, draw: () => row(i, clock(v.at), v.mine ? "This device" : "Another device") })), ...r.written.map((w) => ({ at: w.at, draw: () => wrote(w) }))].sort((a, b) => b.at - a.at);
+    list.replaceChildren(...(table ? [] : [row(null, "The page now")]), ...days(all, dayName).flatMap(({ day, list: of }) => [el("h3", { text: day }), ...of.map(({ v }) => v.draw())]));
+    if (!list.children.length) list.append(el("p", { className: "hwhat", text: "Nothing has changed yet" }));
+    for (const b of list.querySelectorAll("button .hwhat")) look.observe(b.parentElement);
+    (list.querySelector("button.hitem") ?? panel.querySelector("c-iconbutton")).focus({ preventScroll: true });
   }, (e) => { fail(e); shut(); });
   return { panel, shut, past: () => Boolean(shown) };
 }

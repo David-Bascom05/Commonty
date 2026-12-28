@@ -817,7 +817,16 @@ the document model in JavaScript).
   what comes from elsewhere.
 - Restore is an edit like any other: the times after it stay in the list, and
   Undo gives them back. Copy takes the whole page as it was, with its looks.
-- The title and the icon are those of today: a page's past has its lines only.
+- Of two texts written into one cell or title on two devices at once, the merge
+  engine keeps the one with more changes behind it. Once both are here the app
+  puts the later one there (`Doc::settle`), as an edit with the time of that text,
+  so that a third device's is weighed by when it was written. Every device comes
+  to the same one. Nothing is stored for it but that edit.
+- Every text a cell or title had is in the engine's own history. The bar lists
+  them between the times (`pages_written.rs`): a row's page has the row's cells, a
+  table those of all its rows and its title, any other page its title. What gave
+  way says so. Each can be put back, which is an edit and can be undone.
+- A page shown as it was has today's title and icon: its past has its lines only.
   A database that stood in the page is shown as a table with today's rows, for
   they have their own past and Restore does not change them.
 
