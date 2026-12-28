@@ -105,6 +105,7 @@ crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: 
 crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub newest_attempt: bool
 crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub outsider: bool
 crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub own_box: bool
+crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub same_run: bool
 crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub same_source: bool
 crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub signer_counted: bool
 crate::warrant: #[derive(Clone, Copy, PartialEq, Eq)] pub struct RecordFacts :: pub write_listed: bool

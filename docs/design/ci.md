@@ -118,6 +118,10 @@ Private code runs only on the owner's own boxes, public code on any box.
   from the account's chain in the storage it already has. A removed device's
   packs and orders stop counting; the device that removes it leaves the
   standing packs again.
+  When a warrant was made is that device's own word, so a removed one could
+  date it back. Before anything counts a box's records by a warrant, whether
+  its signer counted then rests on what the account itself keeps of a device
+  that leaves, never on the warrant's time.
 - **No Cloudflare** in a private run without secrets: the box finds the pack in
   its own storage.
 - **Who can read a private run**: the run's key is kept with the repository's,

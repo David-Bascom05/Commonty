@@ -604,6 +604,7 @@ crate::warrant: pub struct Record<'a> :: pub by: &'a str
 crate::warrant: pub struct Record<'a> :: pub commit: &'a str
 crate::warrant: pub struct Record<'a> :: pub job: &'a str
 crate::warrant: pub struct Record<'a> :: pub newest_attempt: bool
+crate::warrant: pub struct Record<'a> :: pub number: &'a str
 crate::warrant: pub struct Record<'a> :: pub own_box: bool
 crate::warrant: pub struct Record<'a> :: pub repository: &'a str
 crate::warrant: pub struct Record<'a> :: pub workflow: &'a str

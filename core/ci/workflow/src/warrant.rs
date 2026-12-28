@@ -220,7 +220,8 @@ impl Warrant {
     }
 
     /// Whether a box's record counts. `counted`: the signer was such a
-    /// device when it made the warrant
+    /// device when it made the warrant, by what the account keeps of a device
+    /// that left: `issued` is the signer's own word and proves nothing
     pub fn counts(&self, r: &Record, counted: &dyn Fn(&[u8; 32]) -> bool) -> bool {
         let job = self.job(r.workflow, r.job);
         record_counts(RecordFacts {

@@ -174,12 +174,13 @@ structure warrant.StartFacts where
   secrets_listed : Bool
 
 /-- [commonty_ci_core::warrant::RecordFacts]
-    Source: 'core/ci/core/src/warrant.rs', lines 35:0-50:1
+    Source: 'core/ci/core/src/warrant.rs', lines 35:0-53:1
     Visibility: public -/
 structure warrant.RecordFacts where
   signer_counted : Bool
   by_a_named_box : Bool
   own_box : Bool
+  same_run : Bool
   same_source : Bool
   job_listed : Bool
   outsider : Bool

@@ -1451,16 +1451,19 @@ def warrant.RecordFacts.Insts.CoreCmpPartialEqRecordFacts.eq
     then
       if self.own_box = other.own_box
       then
-        if self.same_source = other.same_source
+        if self.same_run = other.same_run
         then
-          if self.job_listed = other.job_listed
+          if self.same_source = other.same_source
           then
-            if self.outsider = other.outsider
+            if self.job_listed = other.job_listed
             then
-              if self.newest_attempt = other.newest_attempt
+              if self.outsider = other.outsider
               then
-                if self.writes = other.writes
-                then ok (self.write_listed = other.write_listed)
+                if self.newest_attempt = other.newest_attempt
+                then
+                  if self.writes = other.writes
+                  then ok (self.write_listed = other.write_listed)
+                  else ok false
                 else ok false
               else ok false
             else ok false
@@ -1504,7 +1507,7 @@ def warrant.RecordFacts.Insts.CoreCmpEq : core.cmp.Eq warrant.RecordFacts := {
 }
 
 /-- [commonty_ci_core::warrant::record_counts]:
-    Source: 'core/ci/core/src/warrant.rs', lines 53:0-56:1
+    Source: 'core/ci/core/src/warrant.rs', lines 56:0-59:1
     Visibility: public -/
 def warrant.record_counts (f : warrant.RecordFacts) : Result Bool := do
   let write ←
@@ -1520,25 +1523,28 @@ def warrant.record_counts (f : warrant.RecordFacts) : Result Bool := do
   then
     if f.by_a_named_box
     then
-      if f.same_source
+      if f.same_run
       then
-        if f.job_listed
-        then if f.newest_attempt
-             then ok write
-             else ok false
+        if f.same_source
+        then
+          if f.job_listed
+          then if f.newest_attempt
+               then ok write
+               else ok false
+          else ok false
         else ok false
       else ok false
     else ok false
   else ok false
 
 /-- [commonty_ci_core::warrant::replaces]:
-    Source: 'core/ci/core/src/warrant.rs', lines 59:0-61:1
+    Source: 'core/ci/core/src/warrant.rs', lines 62:0-64:1
     Visibility: public -/
 def warrant.replaces (kept : Std.U64) (offered : Std.U64) : Result Bool := do
   ok (offered > kept)
 
 /-- [commonty_ci_core::warrant::box_may_try_again]:
-    Source: 'core/ci/core/src/warrant.rs', lines 65:0-67:1
+    Source: 'core/ci/core/src/warrant.rs', lines 68:0-70:1
     Visibility: public -/
 def warrant.box_may_try_again
   (wants_secret : Bool) (may_write : Bool) : Result Bool := do
