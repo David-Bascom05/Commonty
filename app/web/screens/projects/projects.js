@@ -55,7 +55,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); saidMany = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); saidMany = null; stopped = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -227,6 +227,7 @@ export const screens = {
 // page itself is drawn now)
 function moveTo(p, saved = null) {
   forgetNamed();
+  stopped = null;
   const was = place;
   place = p;
   takeShape(p);
@@ -237,6 +238,7 @@ function moveTo(p, saved = null) {
   draw();
   // back from an issue: at its row, where the list was
   if (was.kind === "issue" && shownRows.includes(was.id)) { cursor = shownRows.indexOf(was.id); markCursor(); }
+  else if (was.kind === "issue") { stopAt(was.id); stopped = was.id; }
   // and from a project or a cycle, at it
   if (was.kind === "project") stopAt(was.project);
   if (p.kind === "cycles" && was.scope?.startsWith("cycle:")) stopAt(was.scope.slice(6));
@@ -325,6 +327,8 @@ function putAway(node, away) {
   if (!away) node.inert = false;
 }
 document.addEventListener("keydown", (e) => {
+  // before a menu or a popup, which keep their keys: Find is a press away from everywhere
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k" && root?.isConnected) { e.preventDefault(); e.stopPropagation(); commandMenu(); return; }
   if (e.key === "Tab") for (const n of root?.querySelectorAll(".pj-list.away, .pj-board.away") ?? []) n.inert = true;
 }, true);
 
@@ -1154,7 +1158,20 @@ function inView(r) {
 function targets() {
   if (place.kind === "issue") return [place.id];
   if (selected.size) return [...selected];
-  return shownRows[cursor] ? [shownRows[cursor]] : [];
+  if (shownRows[cursor]) return [shownRows[cursor]];
+  // a day's issue, or a name beside the Gantt chart
+  const on = document.activeElement === document.body ? stopNow() : document.activeElement?.closest(STOPS);
+  return on?.matches(".pj-day-issue, .pj-gt-name") && root.contains(on) ? [stopId(on)] : [];
+}
+
+// one property of what a key acts on; an issue whose row no list here has is read first
+async function setByKey(name) {
+  const ids = targets(), at = place;
+  if (ids.length === 1 && !shownRow(ids[0])) {
+    try { const v = await ask({ do: "issue", id: ids[0] }); issues.set(ids[0], v); metas.set(v.team.id, v.team); } catch (e) { fail(e); return; }
+    if (place !== at || !root?.isConnected) return;
+  }
+  pickSymbol(name, ids);
 }
 
 const typing = (e) => {
@@ -1165,7 +1182,6 @@ const typing = (e) => {
 function onKey(e) {
   // a key a popup took is not the page's too: Esc in one leaves the page
   if (!root?.isConnected || e.defaultPrevented) return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); commandMenu(); return; }
   if (document.querySelector(".c-veil, .c-menu, .c-picker, .c-popover")) return;
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
@@ -1173,8 +1189,11 @@ function onKey(e) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
   if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); stepRow(e.key === "ArrowUp" ? -1 : 1); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const k = e.key;
-  // projects, initiatives' projects and cycles: up and down go from one to the next
+  // Caps Lock turns no key into another: with it on, Shift alone makes a capital
+  const k = e.key.length === 1 && e.getModifierState?.("CapsLock") ? (e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase()) : e.key;
+  // the inbox: the next one, opened beside it
+  if (["ArrowDown", "ArrowUp"].includes(k) && !e.shiftKey && (place.kind === "inbox" || besideInbox()) && [...root.querySelectorAll(".pj-note-row")].some((n) => n.getClientRects().length)) { e.preventDefault(); onward(k === "ArrowDown" ? 1 : -1); return; }
+  // projects, initiatives' projects, cycles, a calendar's and a chart's issues: up and down go from one to the next
   if (["ArrowDown", "ArrowUp", "j", "k"].includes(k) && !shownRows.length && stepAmong(k === "ArrowDown" || k === "j" ? 1 : -1)) { e.preventDefault(); return; }
   // the list's own keys: with no list they scroll, and Enter presses what it is on
   if (["ArrowDown", "ArrowUp", "Enter", "x", "X"].includes(k) && !shownRows.length) return;
@@ -1191,8 +1210,8 @@ function onKey(e) {
     c: () => createIssue(), j: () => onward(1), k: () => onward(-1), ArrowDown: () => step(1), ArrowUp: () => step(-1),
     x: () => { if (shownRows[cursor]) { toggle(shownRows[cursor], false); markCursor(); } }, X: () => shownRows[cursor] && toggle(shownRows[cursor], true),
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
-    a: () => pickSymbol("Assignee", targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickSymbol("Status", targets()),
-    p: () => pickSymbol("Priority", targets()), l: () => pickSymbol("Labels", targets()), e: () => pickSymbol("Estimate", targets()), D: () => pickSymbol("Due date", targets()),
+    a: () => setByKey("Assignee"), i: () => setField(targets(), "assignee", home?.me), s: () => setByKey("Status"),
+    p: () => setByKey("Priority"), l: () => setByKey("Labels"), e: () => setByKey("Estimate"), D: () => setByKey("Due date"),
     m: () => addRelation(rowOf(targets()[0])), P: () => pickParent(rowOf(targets()[0])),
     f: () => root.querySelector(".pj-filter") && filterMenu(shape()), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
     ...(besideInbox() ? { u: () => inbox.does("unread"), h: () => inbox.does("snooze"), Backspace: () => inbox.does("archive") } : {}), "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
@@ -1241,13 +1260,16 @@ function stepAcross(d) {
 
 // the projects or cycles of a page without issues, the roadmap's names too, each a button of its own:
 // Enter opens the one the keyboard is at
-const STOPS = ".pj-project-row > .name, .pj-cycle, .pj-tl-name";
+const STOPS = ".pj-project-row > .name, .pj-cycle, .pj-tl-name, .pj-day-issue";
 const stopId = (e) => e?.closest("[data-id]")?.dataset.id;
+let stopped = null; // the last one it was at: a menu closed or the page drawn again, it goes on from there
+const stopNow = () => (stopped ? [...root.querySelectorAll(STOPS)].find((e) => stopId(e) === stopped) ?? null : null);
 function stepAmong(d) {
-  const all = [...root.querySelectorAll(`.pj-main :is(${STOPS})`)], row = document.activeElement?.closest(".pj-project-row"), at = all.indexOf(row?.querySelector(".name") ?? document.activeElement);
+  const all = [...root.querySelectorAll(`.pj-main :is(${STOPS})`)], row = document.activeElement?.closest(".pj-project-row"), on = row?.querySelector(".name") ?? document.activeElement, at = all.indexOf(all.includes(on) ? on : stopNow());
   if (!all.length) return false;
   const to = all[at < 0 ? 0 : Math.max(0, Math.min(all.length - 1, at + d))];
   to.focus({ preventScroll: true });
+  stopped = stopId(to) ?? null;
   to.scrollIntoView({ block: "nearest" });
   return true;
 }
@@ -1293,7 +1315,7 @@ function backTo() {
 }
 
 const KEYS = [
-  ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
@@ -2275,8 +2297,13 @@ function openSearch(text) {
   if (!document.querySelector(".c-veil")) find(text ?? "", true);
 }
 
+// Ctrl K: Find, in place of a menu that is open; pressed again, gone. A popup
+// being filled in stays
 function commandMenu() {
-  if (!document.querySelector(".c-veil")) find("", false);
+  const over = document.querySelector(".c-veil");
+  if (over) { if (over.querySelector(".pj-find")) over.querySelector(".c-popup-x").click(); return; }
+  if (!document.querySelector(".c-menu, .c-picker, .c-popover")) { find("", false); return; }
+  import("../../kit/layer.js").then((m) => { m.closeAll(); if (root?.isConnected) find("", false); }, fail);
 }
 
 const PROPERTY_ICON = { Status: "status-started", Priority: "priority-high", Assignee: "person", Labels: "label", Estimate: "estimate", "Due date": "calendar", Cycle: "cycle", Project: "repo", Milestone: "milestone" };

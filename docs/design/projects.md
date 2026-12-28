@@ -72,6 +72,11 @@ His answers to the design's questions, the same day:
   device holds, within one frame on a laptop. Nothing waits on the network.
 - Keyboard-first: every action has a key, and the command menu reaches all
   of them.
+- The same keys act wherever issues are: a list, a board, a calendar, the Gantt
+  chart, the inbox and an issue's own page. Caps Lock changes none of them. Esc
+  goes one step back: the menu, the popup, the picked issues, the page. Ctrl+K
+  opens Find also over a menu and from a text, and closes it again; it never
+  takes away a popup being filled in.
 - A change on one device shows on a teammate's board within a second on one
   network and two across homes (feed.md, What it must show).
 - Works offline for weeks, creating issues included, and merges without

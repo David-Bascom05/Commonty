@@ -334,7 +334,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 
 @media (max-width: 1400px) { .pj-page.picking .pj-row :is(.labels, .cycle, .estimate) { display: none; } }
 
-@media (min-width: 861px) and (max-width: 1000px) { .pj-page.picking { grid-template-columns: 248px minmax(0, 1fr) 220px; } .pj-page.picking .pj-filter:placeholder-shown:not(:focus) { width: 0; min-width: 0; flex: 0 0 0; padding: 0; border: 0; margin-left: calc(-1 * var(--s3)); } .pj-page.picking .pj-bar > .pj-seg { margin-left: auto; } }
+@media (min-width: 861px) and (max-width: 1000px) { .pj-page.picking { grid-template-columns: 248px minmax(0, 1fr) 220px; } .pj-page.picking .pj-filter:placeholder-shown:not(:focus) { flex: none; width: 32px; min-width: 0; height: 32px; padding: 0; background: var(--paper) url(../../kit/icons/search.svg) center / 16px no-repeat; cursor: pointer; } .pj-page.picking .pj-filter:not(:focus)::placeholder { color: transparent; } .pj-page.picking .pj-bar { column-gap: var(--s2); } .pj-page.picking .pj-bar > .pj-seg { margin-left: auto; } }
 /* the picked issues under the list, which ends above them; on a phone, where
    the whole page scrolls, a sheet over its end */
 @media (min-width: 721px) and (max-width: 860px) {
