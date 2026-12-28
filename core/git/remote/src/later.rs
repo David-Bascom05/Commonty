@@ -83,8 +83,7 @@ fn read(dir: &Path) -> Result<All, String> {
 }
 
 fn change<T>(dir: &Path, f: impl FnOnce(&mut All) -> T) -> Result<T, String> {
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = crate::device::alone();
     let before = read(dir)?;
     let mut all = before.clone();
     let r = f(&mut all);
