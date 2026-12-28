@@ -579,12 +579,24 @@ fn guests_craft() -> Value {
 }
 
 /// The private network's switch, off until someone turns it on
+/// The private network while locked, as the walk has it: off until a step has it on, told or not, and
+/// waiting for a box that has not updated
+pub static STAYS: AtomicBool = AtomicBool::new(false);
+pub static TOLD: AtomicBool = AtomicBool::new(true);
+pub static WAITS: AtomicBool = AtomicBool::new(false);
+
 pub fn network(action: &Value) -> Result<Value, String> {
     static ON: AtomicBool = AtomicBool::new(false);
-    if action["do"] == "system" {
-        ON.store(action["on"] == true, Ordering::SeqCst);
+    match action["do"].as_str() {
+        Some("system") => ON.store(action["on"] == true, Ordering::SeqCst),
+        Some("stays") => STAYS.store(action["on"] == true, Ordering::SeqCst),
+        Some("staysTold") => TOLD.store(true, Ordering::SeqCst),
+        _ => {}
     }
-    Ok(json!({ "networks": [], "forwards": [], "system": ON.load(Ordering::SeqCst), "systemOffered": true }))
+    let (stays, waits) = (STAYS.load(Ordering::SeqCst), WAITS.load(Ordering::SeqCst));
+    let forwards = if stays && !waits { vec![json!({ "name": "db.david.internal", "port": 5432, "local": 40001, "stays": true })] } else { vec![] };
+    Ok(json!({ "networks": [], "forwards": forwards, "system": ON.load(Ordering::SeqCst), "systemOffered": true,
+        "locked": { "offered": true, "on": stays, "started": stays && !waits, "waits": if waits { vec!["attic"] } else { vec![] }, "why": null, "untilRestart": false } }))
 }
 
 pub fn games(action: &Value) -> Result<Value, String> {

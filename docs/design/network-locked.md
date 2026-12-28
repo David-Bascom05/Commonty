@@ -1,9 +1,10 @@
 # The private network while Commonty is locked
 
 A second reader agreed to it on 2026-12-28. Built, not released: the boxes'
-side (Releases, 1), and of the app's the numbers, the sealed key for Linux and
-Android, and the service on Linux. Nothing starts the service yet, so nothing
-changes for anybody.
+side (Releases, 1), and the app's on Linux: it starts the service by itself
+once everyone knows the record (The change-over). Android has the sealed key
+and no service yet; Windows and Mac have neither. A device without the service
+signs the record without a network key, so that it holds nobody else up.
 What it adds to: [compute.md](compute.md), Networking.
 
 David expects the network to stay up when Commonty is closed or locked, as
@@ -184,6 +185,19 @@ carriers, or when a sender has to choose.
   and carries everything itself again. While Commonty is locked it cannot do
   that, and the device does not reach that one box or device until the next
   unlock.
+- **Which boxes are asked**: those the networks' own rule would have carry one
+  of the person's nodes, or the server they join, once this device has a
+  network key. A box that has only an organisation's things is not asked, and
+  holds nobody up.
+- **Turned off meanwhile**: the switch wins over a change-over under way. A
+  service that came up after it was turned off is ended, and the app carries
+  everything as before.
+- **The interface** passes from the app to the service, since only one program
+  can hold it: the app lets go of it with the network, and the service tries
+  each second until it is free.
+- **A device whose own mark is far ahead**, signed while its clock was wrong,
+  drops that mark itself and counts again from what its boxes accepted. It may
+  do so for its own record only, never for another device's.
 - **What is waited for is said**: the switch in Devices reads "Starts when Old
   phone has updated". A device that never will is removed there.
 
@@ -247,6 +261,15 @@ or not, so nothing changes hands at a lock.
   (checked by the kernel's word on the peer). It can ask: the state; a forward
   added or ended; a connection to a name and port, which the app's own SSH
   uses and which ends with the app's side of it, so at a lock; end. It cannot ask for the key.
+- **How it is started, on Linux.** The unlocked app starts it at the
+  change-over, as a scope of the person's systemd session (`systemd-run --user
+  --scope`), so it outlives the app and ends at the logout. No unit file is
+  installed: after a restart of the computer the app, which starts at login
+  and stays locked, starts it again where hardware kept the key
+  (`Drive::begin`). A person who turned the app's own start at login off has
+  the network back when they open Commonty. Without systemd there is no
+  service, and the network ends at a lock as before. A service of another
+  release than the app's is started anew by the app's next sync.
 - Linux: from login to logout. Making the interface asks through polkit once
   after each start of the computer, as today. The service cannot ask, since it
   starts no program: the unlocked app does, and the service opens the interface
@@ -368,12 +391,16 @@ chain, so it does not wait.
 | a removed device's key, while its sign-in still waits its day | its device is not in the chain | refused when it dials, and an open connection with a running transfer ends |
 | the laptop off while it is removed, then back | the others hold the newer chain | the same, with the laptop stopped first |
 | a device's clock runs a year ahead, then is set right | numbers count from what a box accepted | `a_number_comes_from_the_clock_and_from_what_a_box_accepted_never_from_a_wrong_clock`, `one_signed_ahead_is_outdone_when_the_clock_gets_there` |
+| the network is turned off while it changes over | the switch is looked at before and after the service starts | `turned_off_while_it_changes_over_it_is_off` |
+| what the switch says is damaged on the disk | off, until the person turns it on; the damaged file is kept beside | `it_is_on_until_turned_off_and_what_cannot_be_read_is_left_alone` |
+| a change-over that fails half way: a box not told, no service | all as it was: the device key carries, the forwards are the app's again | `a_change_over_that_does_not_work_leaves_all_as_it_was_and_the_switch_ends_it_at_once` |
+| the app keeps the interface, and the service never has it | the interface goes with its network | `an_interface_is_let_go_with_its_network` |
 | a box names a number the device never signed, or one far ahead | only this device's own record counts, a day ahead at most | the first of those two |
 | the locked service does not hear of a removal, or forgets it | it asks every box, checks the chain itself, keeps the newest on disk | `a_removed_device_is_refused_whichever_box_is_silent_and_after_a_restart`, `damaged_files_start_nothing_and_no_older_ones_are_taken_for_them` |
 | an old record said again, after the switch was turned off or the key replaced | the mark on disk | `an_old_network_key_never_comes_back`: refused, also after a restart, and after the newer one has ended |
 | a laptop kept locked for good, never reported | the record's end | off every node after 30 days, open connections too |
 | a record that would last for ever | number and end checked against the clock | one from the future, and one with a longer life, refused |
-| an older box or device during the change-over | the app carries with the device key | a network of old and new nodes: all reach each other before, during and after, and again when one box goes back |
+| an older box or device during the change-over | the app carries with the device key | a network of old and new nodes: all reach each other before, during and after, and again when one box goes back; the app and its service: `the_networks_change_over_when_all_have_updated_stay_through_a_lock_and_come_back` |
 | a record signed by another device, another account, or without the network key's own word | both signatures | each refused, nothing changed |
 | a locked device's record shown to a relay by another key, after its removal, or after a newer one | the chain, the record's own word, the highest number seen | `a_relay_carries_a_network_key_while_its_device_is_listed_and_no_newer_is_known` |
 | a network key claimed that is a device's, a box's or another device's | refused | each |

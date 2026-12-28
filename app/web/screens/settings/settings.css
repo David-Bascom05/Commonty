@@ -103,3 +103,7 @@
 .settings .meta .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--link); cursor: pointer; }
 /* takes no room while it is empty, and its sections stand apart as the tab's do */
 .home-devices { display: contents; }
+.network-stays:empty { display: none; }
+.network-told { display: flex; flex-direction: column; gap: 16px; }
+/* read to its last word on a phone too */
+.network-stays c-row .title .text, .network-told c-row .title .text { white-space: normal; overflow-wrap: anywhere; }

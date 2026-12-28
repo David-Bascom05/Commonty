@@ -514,6 +514,18 @@ export function lockCard({ id, state, unlock, below = [], action = "Unlock", ico
     f);
 }
 
+// what a lock leaves on (docs/design/network-locked.md). Turning it off only
+// takes away, so it needs no PIN
+function networkOn() {
+  const line = el("div", { className: "network-on" }, icon("globe"), "Private network on",
+    el("button", { type: "button", className: "link", text: "Turn off", onclick: async (e) => {
+      e.target.disabled = true;
+      try { await invoke("network_off"); await refresh(); line.remove(); }
+      catch (err) { e.target.disabled = false; toast(err); }
+    } }));
+  return line;
+}
+
 export const locked = {
   frame: "locked",
   render() {
@@ -528,6 +540,7 @@ export const locked = {
       below: [
         ended.length ? el("c-notice", { tone: "warn", text: `Commonty closed itself because ${ended.join(" and ")} did not finish locking. Your changes are kept.` }) : null,
         forgot,
+        status?.networkStays ? networkOn() : null,
       ],
       unlock: async (pin) => {
         try {

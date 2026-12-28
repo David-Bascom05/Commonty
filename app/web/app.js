@@ -30,6 +30,7 @@ import * as computerScreens from "./screens/computers/computers.js";
 import * as nasScreens from "./screens/nas/nas.js";
 import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
+import { tellNetworkStays } from "./screens/settings/network-stays.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
@@ -180,6 +181,7 @@ export function go(name, params = {}, sure = false) {
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
       placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
       name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space, friends: asks,
+      lockLabel: lockSays = lockWords(),
       appSettings: screen.settings ? `${screen.service} settings` : "" });
   } else if (header.monty) header.monty = "";
   renderBanner();
@@ -244,6 +246,10 @@ onApps(() => {
   if (["home", "search"].includes(current.name) || !screenOn(current.screen.service)) go(current.name, current.params);
 });
 
+// the menu's Lock says what it leaves on (docs/design/network-locked.md)
+let lockSays = "";
+const lockWords = () => (status?.networkStays ? "Lock. Your private network stays on." : "Lock");
+
 // where the device's state says the person must be
 let opened = false; // since what was said was last cleared
 function settle() {
@@ -285,6 +291,11 @@ function settle() {
     if (current?.name !== "closedAccount") go("closedAccount");
   } else if (at !== "app" || current?.name === "closedAccount") {
     go("home");
+  }
+  if (isOpen() && current?.screen.frame === "app") {
+    // the network came up, or ended, on the page that is there
+    if (lockSays !== lockWords()) header.update({ lockLabel: lockSays = lockWords() });
+    tellNetworkStays();
   }
 }
 

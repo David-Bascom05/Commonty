@@ -179,6 +179,11 @@ fn adding(state: &str) -> Value {
     }, "done": state == "added" })
 }
 
+// the private network is on and its service has it
+fn network_up() -> bool {
+    crate::walk_games::STAYS.load(Ordering::SeqCst) && !crate::walk_games::WAITS.load(Ordering::SeqCst)
+}
+
 fn status_now() -> Value {
     let w = world();
     let ways = |w: &World| {
@@ -212,6 +217,8 @@ fn status_now() -> Value {
         "updateReady": w.update_ready.then_some("0.2"),
         "offline": w.offline && w.unlocked,
         "clockWrong": w.clock_wrong && w.unlocked,
+        "networkStays": w.set_up && network_up(),
+        "networkTell": w.unlocked && network_up() && !crate::walk_games::TOLD.load(Ordering::SeqCst),
         "canScan": w.camera,
         "gitReadOnly": cfg!(target_os = "android"),
         "filesFolder": { "path": "/home/you/Commonty", "mounted": false, "problem": "no-fuse" },
@@ -438,7 +445,7 @@ pub(crate) fn signed_in() {
 fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
-        "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
+        "status" | "unlock" | "lock" | "leave" | "network_off" | "activity" | "set_setting" => true,
         "list_things" | "open_thing" | "files" | "open_pdf" | "open_mail_pdf" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
@@ -482,6 +489,10 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "activity" | "leave" => Ok(Value::Null),
+        "network_off" => {
+            crate::walk_games::STAYS.store(false, Ordering::SeqCst);
+            Ok(Value::Null)
+        }
         "sign_in" => sign_in(args["way"].clone()),
         "manage" => manage(args["action"].clone()),
         "mail" => mail(args["action"].clone()),
@@ -1362,6 +1373,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         // whether this device has the whole copy
         if let Some(repo) = value["gitWhole"].as_str() {
             return Ok(json!({ "whole": !walk_git()?.local().cold(repo) }));
+        }
+        for (name, of) in [("networkStays", &crate::walk_games::STAYS), ("networkTold", &crate::walk_games::TOLD), ("networkWaits", &crate::walk_games::WAITS)] {
+            if let Some(v) = value[name].as_bool() {
+                of.store(v, Ordering::SeqCst);
+            }
         }
         if let Some(wrong) = value["clockWrong"].as_bool() {
             w.clock_wrong = wrong;
@@ -2755,6 +2771,10 @@ fn desktop() -> Vec<Step> {
         s("FriendsKeyThere", "__w.world({ friendsNoKey: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } })))", "=document.querySelector('.friends [data-part=friends]') && !document.querySelector('.friends c-notice')"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
         s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
+        // the private network while locked: waiting for a box, on with what stays open, then off
+        s("NetworkStaysWaits", "__w.world({ networkStays: true, networkWaits: true }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'account' }))", "=document.querySelector('.network-stays .meta')?.textContent === 'Starts when attic has updated' && document.querySelector('.network-stays [role=switch]').ariaChecked === 'true'"),
+        s("NetworkStaysOn", "__w.world({ networkWaits: false }).then(() => import('./app.js')).then((m) => m.go('settings', { tab: 'account' }))", "=[...document.querySelectorAll('.network-stays .meta')].some((m) => m.textContent === 'Stays open while locked') && [...document.querySelectorAll('.network-stays .title .text')].some((t) => t.textContent === '127.0.0.1:40001 to db.david.internal, port 5432')"),
+        s("NetworkStaysOff", "document.querySelector('.network-stays [role=switch]').click()", "=document.querySelector('.network-stays .meta')?.textContent === 'It ends when Commonty locks' && document.querySelectorAll('.network-stays c-row').length === 1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidenav [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),
         s("StateToast", "__w.click('c-row .act', 'Make admin')", ".c-toast"),
@@ -3877,6 +3897,12 @@ fn desktop() -> Vec<Step> {
           "=document.querySelector('.home-page .apps') && ![...document.querySelectorAll('.home-page .app > span:last-child')].some((a) => a.textContent === 'Mail')"),
         s("AccountLearnt", "__w.world({ noAccount: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-account')))",
           "=[...document.querySelectorAll('.home-page .app > span:last-child')].some((a) => a.textContent === 'Mail')"),
+        // told once that the private network stays on, then said by the menu and the lock screen
+        s("NetworkTold", "__w.world({ networkStays: true, networkTold: false }).then(() => import('./app.js')).then((m) => m.refresh())", "=__w.popped('Private network') && document.querySelector('.network-told [role=switch]')?.ariaChecked === 'true'"),
+        s("NetworkToldOnce", "document.querySelector('.c-popup-x').click(); setTimeout(() => import('./app.js').then((m) => m.refresh()).then(() => { __w.click('c-header .me'); window.__again = 1; }), 300)", "=window.__again && !document.querySelector('.c-popup') && [...document.querySelectorAll('c-header [role=menuitem]')].some((i) => i.textContent === 'Lock. Your private network stays on.')"),
+        s("LockedNetworkOn", "__w.click('c-header [role=menuitem]', 'Lock')", ".locked .network-on"),
+        s("LockedNetworkOff", "__w.click('.locked .network-on .link')", "=!!document.querySelector('.locked c-pin#pin') && !document.querySelector('.network-on')"),
+        s("UnlockAfterNetwork", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", ".home-page .apps"),
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailSearchOlder", "import('./app.js').then((m) => m.go('mail', { query: 'older' }))", ".mail .msg"),

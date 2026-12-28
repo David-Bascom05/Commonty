@@ -12,6 +12,7 @@ import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
 import { homeDevices } from "./home-devices.js";
+import { networkStays } from "./network-stays.js";
 import { nasSection } from "../nas/nas.js";
 import { programsTab } from "./programs.js";
 import { montyTab } from "./monty.js";
@@ -69,7 +70,8 @@ function account() {
     el("div", { className: "me-line" },
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
-    section("Devices", rows(...ways),
+    // the private network's switch right under this device
+    section("Devices", rows(...ways.flatMap((row, i) => (a.ways[i]?.thisDevice ? [row, networkStays()] : [row]))),
       el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "devices.add-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
