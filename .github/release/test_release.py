@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """The release train's rules: python3 -m unittest discover -s .github/release -p 'test_*.py'"""
+import email.message
+import http.client
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gate  # noqa: E402
@@ -407,6 +410,26 @@ class Declaration(unittest.TestCase):
             workers.no_way_back("storage", storage, older, lambda url: {"sig": "s"}, lambda: main)
         # no other Worker is asked anything
         workers.no_way_back("mail", self.declared["workers"]["mail"], older, never)
+
+    def test_the_code_a_worker_runs_counts_only_when_read_whole(self):
+        whole = b'--b1\r\nContent-Disposition: form-data; name="worker.js"\r\n\r\n// code\r\n--b1--\r\n'
+
+        def read(body, kind="multipart/form-data; boundary=b1"):
+            answer = mock.MagicMock()
+            answer.__enter__.return_value = answer
+            answer.headers = email.message.Message()
+            answer.headers["Content-Type"] = kind
+            answer.read = body if callable(body) else lambda: body
+            with mock.patch.object(workers.urllib.request, "urlopen", return_value=answer):
+                return workers.Cloudflare("a", "t").code("s")
+
+        def cut():
+            raise http.client.IncompleteRead(b"")
+
+        self.assertEqual(read(whole), whole)
+        for body, kind in ((whole[:-10], "multipart/form-data; boundary=b1"), (whole, "application/javascript"), (b"", "multipart/form-data; boundary=b1"), (cut, "multipart/form-data; boundary=b1")):
+            with self.assertRaisesRegex(workers.Refused, "not read whole"):
+                read(body, kind)
 
     def test_an_older_commit_left_out_for_a_newer_one_is_a_failure_and_a_plain_copy_goes_back(self):
         import subprocess

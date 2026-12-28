@@ -19,6 +19,7 @@ header only, never onto a command line or into the output.
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import subprocess
@@ -165,12 +166,18 @@ class Cloudflare:
         return answer.get("result")
 
     def code(self, script):
-        """The modules `script` runs, as one multipart body"""
+        """The modules `script` runs, as one multipart body; refused unless whole"""
         request = urllib.request.Request(f"{API}/accounts/{self.account}/workers/scripts/{script}")
         request.add_header("Authorization", f"Bearer {self._token}")
         request.add_header("User-Agent", "commonty-release-train")
-        with urllib.request.urlopen(request, timeout=60) as r:
-            return r.read()
+        try:
+            with urllib.request.urlopen(request, timeout=60) as r:
+                boundary, body = r.headers.get_param("boundary"), r.read()
+        except http.client.HTTPException as e:
+            raise Refused(f"{script}: its code was not read whole ({e})") from None
+        if not boundary or not body.rstrip().endswith(f"--{boundary}--".encode()):
+            raise Refused(f"{script}: its code was not read whole")
+        return body
 
     def ask_graphql(self, text):
         request = urllib.request.Request(f"{API}/graphql", data=json.dumps({"query": text}).encode(), method="POST")
