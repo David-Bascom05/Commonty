@@ -14,7 +14,7 @@ crate: #[derive(Debug, Clone, Serialize)] pub struct Status :: pub waiting: Vec<
 crate: impl Handler for Shared
 crate: impl Passwords
 crate: impl Passwords :: pub fn api(&self) -> Option<&Arc<Api>>
-crate: impl Passwords :: pub fn approve(&self, id: &str, minutes: u32, check: impl FnOnce() -> Result<Option<Vec<u8>>, String>, keep: impl FnOnce(&[u8]) -> Result<(), String>) -> Result<(), String>
+crate: impl Passwords :: pub fn approve(&self, id: &str, minutes: u32, check: impl FnOnce() -> Result<Option<Vec<u8>>, String>, keep: impl FnOnce(&[u8]) -> Result<(), String>) -> Result<bool, String>
 crate: impl Passwords :: pub fn attach(&self, host: Arc<dyn Host>)
 crate: impl Passwords :: pub fn authority_pem(&self) -> Option<String>
 crate: impl Passwords :: pub fn close(&self)
@@ -29,7 +29,7 @@ crate: impl Passwords :: pub fn status(&self) -> Status
 crate: impl Passwords :: pub fn stop(&self)
 crate: impl Passwords :: pub fn synced(&self)
 crate: impl Passwords :: pub fn trust(&self) -> Result<Status, String>
-crate: impl Passwords :: pub fn unlock(&self, minutes: u32, check: impl FnOnce() -> Result<Option<Vec<u8>>, String>, keep: impl FnOnce(&[u8]) -> Result<(), String>) -> Result<(), String>
+crate: impl Passwords :: pub fn unlock(&self, minutes: u32, check: impl FnOnce() -> Result<Option<Vec<u8>>, String>, keep: impl FnOnce(&[u8]) -> Result<(), String>) -> Result<bool, String>
 crate: impl Passwords :: pub fn unlocked(&self)
 crate: pub const DEFAULT_STAY_OPEN: u32
 crate: pub const KEY_NAME: &str

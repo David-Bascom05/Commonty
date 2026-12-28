@@ -25,7 +25,7 @@ import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js"
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
 import { within } from "../../kit/within.js";
-import { lockCancel, escCancels } from "./settings.js";
+import { lockCancel, escCancels, sayRenewed } from "./settings.js";
 
 const ask = (action) => invoke("passwords", { action });
 
@@ -708,8 +708,9 @@ function unlockOver(page, first = false) {
     action: first ? "Set up" : "Unlock",
     below: [cancel],
     unlock: async (pin) => {
-      await ask({ do: first ? "start" : "unlock", pin });
+      const s = await ask({ do: first ? "start" : "unlock", pin });
       veil.remove();
+      sayRenewed(s);
       await load(page);
     },
   }));

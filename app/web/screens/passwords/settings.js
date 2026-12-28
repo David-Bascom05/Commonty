@@ -57,6 +57,14 @@ const trustWords = (t) => ({
 const STAY = [[60, "1 hour"], [15, "15 minutes"], [240, "4 hours"], [0, "Until Commonty locks"]];
 
 // a lock card's way out: its Cancel, and Esc
+// this device's keys for the Bitwarden apps were made anew at an unlock: every entry is there, and what
+// was kept under the old ones is said. It stays until it is read
+export function sayRenewed(s) {
+  if (!s?.renewed) return;
+  const n = s.renewed.unfinished;
+  const lost = n ? ` ${n === 1 ? "One unfinished entry" : `${n} unfinished entries`} on this device could not be opened and ${n === 1 ? "is" : "are"} gone.` : "";
+  toast(`Your passwords were opened anew on this device. Sign in again in the Bitwarden apps here.${lost}`, { ms: 30000 });
+}
 export const lockCancel = (onclick) => el("c-button", { label: "Cancel", variant: "secondary", full: true, onclick });
 export function escCancels(veil, cancel) {
   const esc = (e) => {
@@ -82,8 +90,9 @@ function pinStep({ id, app }) {
     state: `Passwords · Bitwarden ${app}`,
     below: [cancel],
     unlock: async (pin) => {
-      await ask({ do: "approve", id, pin });
+      const s = await ask({ do: "approve", id, pin });
       veil.remove();
+      sayRenewed(s);
       toast(`Bitwarden ${app} signed in`);
     },
   }));

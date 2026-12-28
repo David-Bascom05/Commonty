@@ -263,6 +263,12 @@ impl Api {
         self.inner().open.as_ref().is_some_and(|o| o.vault.items.values().any(|r| r["deletedDate"].is_string()))
     }
 
+    /// The keys it is open with, to be kept again where the kept ones cannot be read
+    pub(crate) fn key_bytes(&self) -> Option<Vec<u8>> {
+        self.expire();
+        self.inner().open.as_ref().map(|o| o.keys.to_bytes().to_vec())
+    }
+
     pub fn is_open(&self) -> bool {
         self.expire();
         self.inner().open.is_some()

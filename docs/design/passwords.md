@@ -384,6 +384,13 @@ The PIN step:
   Argon2id, as the Linux fallback does, since the Mac app has no Secure
   Enclave). With
   no PIN step, the server cannot make the token answer.
+- Where the device's PIN is right and does not open them, they are made anew
+  and kept under it, and the window says so: the entries are in the member's
+  storage and need none of them, the Bitwarden apps here sign in again, and
+  unfinished entries sealed under the old ones are gone. The key store is
+  never asked for the old ones again, as it would count each time as a wrong
+  PIN. While Passwords is open, the keys it is open with are kept again
+  instead, and nothing is lost.
 - The Passwords screen asks the same way when first opened: Commonty's own
   lock card (the person, a lock marked "Passwords", the device PIN, Unlock,
   Cancel) as a popup over the page, never a lock page of its own (David's
