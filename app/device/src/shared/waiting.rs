@@ -133,16 +133,21 @@ impl Device {
         // renamed here: there under the name it had, until it is sent
         if !left.is_empty() && thing.is_some() {
             let was = self.space_listed(&record)?.into_iter().find(|(t, n)| Some(t.as_str()) == thing && n != name && names::shown_as(&left, thing, None, n).0 == name);
-            if let Some(v) = was.and_then(|(_, n)| self.shared_view(&n, thing).ok()) {
+            if let Some(v) = was.and_then(|(_, n)| self.space_sent_view(&record, &n, thing).ok()) {
                 return Ok(commonty_app_core::commands::View { name: name.into(), ..v });
             }
         }
-        self.shared_view(name, thing)
+        self.space_sent_view(&record, name, thing)
     }
 
     /// The files of the space's list as it is kept here: the item, the name
     pub(super) fn space_listed(&self, record: &str) -> Result<Vec<(String, String)>, String> {
         Ok(self.space_last(record)?.map(|l| l.files.into_iter().map(|f| (f.0, f.1)).collect()).unwrap_or_default())
+    }
+
+    /// Whether the kept list has this very version of the file
+    pub(super) fn space_has(&self, record: &str, thing: &str, name: &str, mark: &Key) -> Result<bool, String> {
+        Ok(self.space_last(record)?.is_some_and(|l| l.files.iter().zip(&l.marks).any(|(f, m)| f.0 == thing && f.1 == name && m.as_ref() == Some(mark))))
     }
 
     /// Files of one item have other names on the boxes now
@@ -326,6 +331,9 @@ impl Device {
             let last = self.space_read_once(record)?;
             let _one = listing();
             if turn != self.space_turn(record) { continue; }
+            // what was opened here and is not there, or not as it was, goes
+            let there = last.files.iter().zip(&last.marks).filter_map(|(f, m)| Some((f.0.as_str(), f.1.as_str(), (*m)?))).collect();
+            self.opened_only(record, &there);
             if self.space_last(record)?.is_none_or(|b| (&b.files, &b.marks, &b.labels) != (&last.files, &last.marks, &last.labels)) {
                 self.space_keep(&last)?;
             }
@@ -374,6 +382,9 @@ impl Device {
                 if let Err(e) = atomic_write(&self.dir.join(LISTS), SPACES, &sealed, None) {
                     eprintln!("shared: the list of spaces is not kept: {e}");
                 }
+                if let Some(spaces) = now["spaces"].as_array() {
+                    self.opened_drop(|c| !spaces.iter().any(|s| s["id"].as_str() == Some(c.record.as_str())));
+                }
                 Ok(now)
             }
             Err(e) if Users::unreachable(&e) => {
@@ -409,7 +420,7 @@ impl Device {
     }
 
     // one reading of a space at a time, and the page told only of a change
-    fn space_read_behind(&self, record: &str) {
+    pub(super) fn space_read_behind(&self, record: &str) {
         let Some(s) = self.this_sitting() else { return };
         if s.memory(|n: &mut Seen| n.reading.insert(record.to_string())) != Some(true) {
             return;
@@ -419,6 +430,7 @@ impl Device {
             let files = |d: &Device| d.space_last(&record).ok().flatten().map(|l| (l.files, l.labels));
             let before = files(&d);
             if d.space_read(&record).is_err() && d.space_left(&record) {
+                d.opened_drop(|c| c.record == record);
                 if let Err(e) = space_file(&record).and_then(|f| std::fs::remove_file(d.dir.join(LISTS).join(f)).map_err(|e| e.to_string())) {
                     eprintln!("shared: a space's list is not removed: {e}");
                 }
@@ -432,7 +444,7 @@ impl Device {
 
     // whether the users service says, now, that this account is in no such
     // space. No answer is not that
-    fn space_left(&self, record: &str) -> bool {
+    pub(super) fn space_left(&self, record: &str) -> bool {
         let mine = || {
             let key = self.with_client(|c| Ok(c.device_key()))?;
             self.users()?.access_mine(&self.account_key()?, &Way(key), now())
