@@ -155,6 +155,7 @@ impl Generate for Mine<'_> {
             By::Own { sure: true } => self.failed(OnBox(self.sitting).generate(r, said), "Your box can't answer now"),
             // none is known: there is nobody to speak of
             By::Own { sure: false } => OnBox(self.sitting).generate(r, said),
+            By::Unread => self.failed(Err(GenerateError::Unavailable), by::UNREAD),
             By::Provider(pin, _) => {
                 let s = self.sitting;
                 written(s, |out| by::ask_away(s.device(), pin, &far(r), out), r, said).or_else(|(e, line)| match line {

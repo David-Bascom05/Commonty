@@ -43,13 +43,19 @@ crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By
 crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Device(Option<String>)
 crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Own { sure: bool }
 crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Provider(Limit, String)
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Unread
 crate::by: impl By
 crate::by: impl By :: pub fn away(&self) -> bool
 crate::by: impl By :: pub fn id(&self) -> String
 crate::by: impl By :: pub fn name(&self) -> String
 crate::by: impl By :: pub fn view(&self) -> Value
+crate::by: pub const CHOICE: &str
+crate::by: pub const UNREAD: &str
 crate::by: pub fn ask_away(d: &Device, pin: &Limit, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
 crate::by: pub fn by(d: &Device) -> By
+crate::by: pub fn choice(d: &Device) -> Loaded<Option<Limit>>
+crate::by: pub fn choice_view(d: &Device) -> Value
+crate::by: pub fn choose(d: &Device, pin: Option<Limit>) -> Result<(), String>
 crate::by: pub fn chosen(v: &Value) -> Result<Option<Limit>, String>
 crate::chatgpt: impl Kept
 crate::chatgpt: impl OfSitting for Now
