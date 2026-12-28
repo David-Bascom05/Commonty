@@ -133,6 +133,7 @@ fn service_label(s: Service) -> &'static str {
         Service::Git => "Git",
         Service::Photos => "Photos",
         Service::Movies => "Movies",
+        Service::Later(_) => "An app this version does not know",
     }
 }
 
@@ -143,6 +144,7 @@ fn thing_word(s: Service) -> &'static str {
         Service::Git => "Repository",
         Service::Photos => "Album",
         Service::Movies => "Library",
+        Service::Later(_) => "Item",
     }
 }
 
@@ -152,6 +154,15 @@ fn place(at: &Where, title: &str) -> (Option<Service>, String, String) {
         Where::Service(s) => (Some(*s), service_label(*s).into(), format!("All of {title}'s {}", service_label(*s))),
         // services do not name their things to the record: a short id
         Where::Thing(s, t) => (Some(*s), format!("{} {}", thing_word(*s), &hex::encode(t)[..8]), thing_word(*s).into()),
+    }
+}
+
+// a grant this version can show: one of a kind it has no name for counts in the
+// record like the rest (access.rs, `Later`), and is left out of the page
+fn shown(at: &Where) -> bool {
+    match at {
+        Where::Everything => true,
+        Where::Service(s) | Where::Thing(s, _) => !matches!(s, Service::Later(_)),
     }
 }
 
@@ -275,7 +286,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
             let grants: Vec<Value> = a
                 .grants
                 .iter()
-                .filter(|g| matches!(g.who, AWho::Person(p) if p == k))
+                .filter(|g| matches!(g.who, AWho::Person(p) if p == k) && shown(&g.at))
                 .map(|g| grant_view(a, me, g, &title))
                 .collect();
             let roles: Vec<Value> = ROLES
@@ -309,7 +320,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
             let grants: Vec<Value> = a
                 .grants
                 .iter()
-                .filter(|g| matches!(g.who, AWho::Team(x) if x == t.id))
+                .filter(|g| matches!(g.who, AWho::Team(x) if x == t.id) && shown(&g.at))
                 .map(|g| grant_view(a, me, g, &title))
                 .collect();
             teams.push(json!({
@@ -325,7 +336,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
     }
     // the things the record knows of, for a grant on one of them
     let mut things: Vec<Value> = Vec::new();
-    for at in a.grants.iter().map(|g| g.at).chain(a.keys.iter().map(|k| k.at)) {
+    for at in a.grants.iter().map(|g| g.at).chain(a.keys.iter().map(|k| k.at)).filter(shown) {
         if let Where::Thing(s, _) = at {
             let j = where_json(&at);
             if !things.iter().any(|t| t["at"] == j) {
