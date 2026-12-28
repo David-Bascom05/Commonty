@@ -567,6 +567,15 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - Files are fetched to a device when first opened (phones do not keep every
   attachment), the same as other storage files; the record lists the id,
   name and size under `commontyAttachments`, which an app cannot set.
+- An attachment taken off, or its entry deleted for good, is gone for the
+  person at once; its file goes later, as another device may have put the entry
+  back or changed it meanwhile. It goes after a sync of this sitting that began
+  when no version of the entry named it any more, in which every box answered
+  and every other device's catalog was read, and if then no version of any
+  entry names it, conflict copies and Trash included. An entry that cannot be
+  read counts as naming it. Otherwise it stays until the next sync, and nobody
+  is told. A device that was away the whole time and put the entry back without
+  having told any box cannot be known of.
 - Limit: 500 MB a file, Bitwarden's own. An app's upload and download are
   streamed, never held whole. The loopback server reads the head, admits it,
   and only for a signed-in sender's attachment upload keeps the body in a file
