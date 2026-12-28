@@ -165,6 +165,10 @@ struct Device {
     /// or something later, where the folder was put back since
     page: u64,
     later: bool,
+    /// what a later self of this folder wrote there: made apart from what is
+    /// written since the folder was put back, the higher stamp shows
+    apart: BTreeSet<u64>,
+    pages: BTreeSet<u64>,
     /// notes it deleted, and those it did ever: a folder put back may have sent
     /// that before
     deleted: BTreeSet<String>,
@@ -192,7 +196,7 @@ impl Device {
         let back: Vec<&String> = self.deleted.intersection(&there).collect();
         assert!(back.is_empty(), "deleted and back after {did}: {back:?}");
         let page = page(self.db.as_ref().unwrap(), self.who);
-        assert!(page == self.page || self.later && page > self.page || asked.contains(self.page.to_string().as_bytes()), "own page says {page} after {did}, not {}; asked {asked:?}", self.page);
+        assert!(page == self.page || self.later && page > self.page || self.apart.contains(&page) || asked.contains(self.page.to_string().as_bytes()), "own page says {page} after {did}, not {}; asked {asked:?}", self.page);
     }
 }
 
@@ -258,9 +262,15 @@ impl World<'_> {
                 let next = step + 1;
                 let who = d.who;
                 self.tell(deep, format!("{i} makes its page say {next}"));
+                // what it shows now is replaced by this one, for good
+                let was = page(d.db(), who);
+                if d.apart.contains(&was) {
+                    d.apart.retain(|p| *p > was);
+                }
                 let done = d.db().edit(&PAGES, |e| e.put([who; 16], TEXT, next.to_string()));
                 assert!(done.is_ok() || d.gone, "device {i} may not rewrite: {done:?}");
                 (d.page, d.later) = (next, false);
+                d.pages.insert(next);
                 d.look("rewriting");
             }
             12..=15 if !d.shows.is_empty() => {
@@ -337,6 +347,7 @@ impl World<'_> {
                 let ever = d.ever.clone();
                 d.shows.retain(|n| !ever.contains(n));
                 d.later = true;
+                d.apart = d.pages.iter().copied().filter(|p| *p > d.page).collect();
                 d.db = Some(open(&d.home, d.who, d.keys, &self.left));
                 d.look("being put back");
                 self.put_back.set(true);
@@ -398,7 +409,7 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     let devices = (0..n)
         .map(|i| {
             let (home, who) = (d.path().join(i.to_string()), 11 + i as u8);
-            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), copied: None })
+            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, apart: BTreeSet::new(), pages: BTreeSet::new(), deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), copied: None })
         })
         .collect();
     let copies = rng.below(3) == 0;
