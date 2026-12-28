@@ -211,6 +211,16 @@ fn scenarios(set: &mut Set) {
     set.name("hand-over-after-ten", &over, true);
     let more = append(&over, &Draft { recovery: 2, ..link(101, 12, &[101, 102]) }, None);
     set.name("device-link-after-that", &more, true);
+
+    // a branch carrying the protection mark, and the root's chain from a
+    // checkpoint past it: the two have no common start to read the mark on
+    let marked = append(&base, &Draft { protected: true, sealed_prev: false, ..link(101, 0, &[101, 102]) }, None);
+    set.name("marked-branch", &marked, true);
+    let ours = append(&base, &Draft { sealed_prev: false, ..link(OWNER, 0, &[101, 103]) }, None);
+    let short = checkpoint(&mut Rng(0), &ours).compacted();
+    set.name("from-a-checkpoint-past-it", &short, true);
+    assert!(!short.protected() && short.replaces(&marked));
+    set.pair(&short, &marked);
 }
 
 struct Rng(u64);
