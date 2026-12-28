@@ -31,7 +31,7 @@ const APP = `(() => {
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve(status());
-    if (["my_boxes", "control", "admin", "monty", "agent", ...(args?.action?.do === "read" ? ["org"] : []), "storage_usage", "manage"].includes(name)) {
+    if (["my_boxes", "control", "admin", "monty", "agent", "org", "storage_usage", "manage"].includes(name)) {
       if (window.__mode === "refused") return Promise.reject("the disk does not answer");
       if (window.__mode === "waiting") return new Promise(() => {});
     }
@@ -55,18 +55,19 @@ const FORMS = ["addPasskey", "addKey", "password", "replaceRecovery", "askRecove
 await look({
   app: APP,
   views: [
+    tab("apps", { full: [["Your apps", true]] }),
     tab("account", { full: [["Signing in", true], ["YubiKey", true], ["Removals waiting", true]], empty: [["Set", true], ["Removals waiting", false]] }),
     tab("admin", { full: [["sam@example.com", true], ["Added by bo", true], ["Your key to see whose each box is", true]], empty: [["No boxes have joined yet", true]], refused: [["the disk does not answer", true]] }),
-    tab("storage", { full: [["Protection", true], ["1 file is not on your boxes", true]], empty: [["Uploads", true], ["Protection", true], ["Shared storage protection", true]] }),
+    tab("storage", { full: [["Protection", true], ["1 file is not on your boxes", true]], empty: [["Uploads", true], ["Protection", true], ["Shared storage protection", true]], refused: [["the disk does not answer", true]] }),
     tab("hardware", { full: [["Boxes you added to the fleet", true], ["cabin", true], ["Pause", true], ["Claim ticket for an install stick", true]], empty: [["No boxes yet", true], ["You have added no boxes to the fleet yet", true]], refused: [["the disk does not answer", true]] }),
     tab("monty", { full: [["Delete all", true]], empty: [["Nothing yet", true], ["Delete all", false]], refused: [["the disk does not answer", true], ["Nothing yet", false]], waiting: [["Nothing yet", false], ["Delete all", false]] }),
     ["montyDelete", "settings", { tab: "monty" }, "document.querySelector('.page .sect-head c-button button')?.click()", { full: [["Delete everything?", true], ["Cancel", true]] }],
     ...FORMS.map((f) => form(f)),
     tab("device", { full: [["Device key", true], ["the TPM", false]] }),
-    form("whatsNew", { full: [["Settings", true], ["What's new", true]] }),
-    form("licences", { full: [["Settings", true], ["Notices", true]] }),
-    form("bugReport", { full: [["Settings", true], ["Commonty 0.14.0", true]] }),
-    tab("orgs", { full: [["New family", true], ["New organisation", true]], empty: [["New family", true]] }),
+    form("whatsNew", { full: [["What's new", true]] }),
+    form("licences", { full: [["Notices", true]] }),
+    form("bugReport", { full: [["Commonty 0.14.0", true]] }),
+    tab("orgs", { full: [["New family", true], ["New organisation", true]], empty: [["New family", true]], refused: [["the disk does not answer", true], ["Try again", true], ["New family", false]], waiting: [["Loading", true], ["New family", false]] }),
     ["org", "settings", { tab: "orgs", org: "o" }, "", { full: [["The bakery on the corner", true], ["Everyone in", true], ["When someone leaves", false], ["Loading", false]], refused: [["the disk does not answer", true]], waiting: [["Loading", true]] }],
     ["person", "settings", { tab: "orgs", org: "o", person: "2" }, "", { full: [["a-baker-with-a-long-username", true], ["Role", true]], refused: [["the disk does not answer", true]] }],
     tab("developer", { full: [["This computer", true], ["kitty", true], ["Stop", true], ["Claim ticket", false]], empty: [["No program has used Commonty yet", true]], refused: [["the disk does not answer", true]] }),
@@ -79,6 +80,11 @@ await look({
       await p.run(`import("./app.js").then((m) => { m.go("${screen}", ${JSON.stringify(params)}); })`);
       await p.until("document.querySelector('.flow .card-in')", screen);
       for (const w of await p.run(TOUCH)) found.push(`${screen}: ${w}`);
+      // one way back, and it leads to Settings: the page's own, on a phone the header's arrow
+      const own = await p.run("[...document.querySelectorAll('.flow .back-link')].filter((e) => e.checkVisibility()).length");
+      if (own !== (width < 720 ? 0 : 1)) found.push(`${screen}: ${own} links back`);
+      await p.run(width < 720 ? "window.__back()" : "document.querySelector('.flow .back-link').click()");
+      await p.until("document.querySelector('c-settings')", `${screen}: Settings again`);
     }
     // every licence that is shipped can be picked, and shows its words
     const shipped = (await readdir(join(process.argv[2], "licences"))).sort().join();
