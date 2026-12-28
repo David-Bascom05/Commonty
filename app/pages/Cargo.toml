@@ -22,6 +22,8 @@ commonty-storage = { path = "../../core/storage/store" }
 # what a web link leads to, asked for when the person says so (preview.rs), and its
 # picture made anew: the decoders are the ones core/pdf uses
 commonty-web = { path = "../../core/web" }
+# an object's hash, as storage says it (pages_boxes.rs)
+blake3 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 png = { version = "0.18", default-features = false }
 base64 = "0.22"
@@ -34,6 +36,8 @@ zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
 commonty-app-keystore = { path = "../keystore" }
+commonty-storage-net = { path = "../../core/storage/net" }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 ed25519-dalek = "2"
 tempfile = "3"
 # tests are built given no pinned address (signin.rs)

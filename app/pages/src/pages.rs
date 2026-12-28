@@ -1458,7 +1458,7 @@ pub(crate) mod tests {
         // what a listed device writes down when another leaves
         fn line_of(&self, d: DeviceKey) -> (DeviceKey, HashSet<Vec<u8>>) {
             let files = self.w.files.borrow();
-            (d, sync_::records_of(&d, files.keys().map(String::as_str)).into_iter().map(|p| files[p].clone()).collect())
+            (d, files.iter().filter(|(p, _)| parse_object(p) == Some(d)).map(|(_, b)| b.clone()).collect())
         }
     }
     impl Objects for Mem {

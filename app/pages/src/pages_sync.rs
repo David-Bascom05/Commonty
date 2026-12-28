@@ -159,12 +159,6 @@ pub(super) enum Put {
 }
 
 // ".commonty/pages/<doc>/u/<device>/<seq>" (or `/s/`) taken apart
-/// Of all files the account lists, those of Pages that `device` signed: what a line says
-/// of it when it leaves. By their names alone, so Pages need not have been opened
-pub fn records_of<'a>(device: &DeviceKey, files: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
-    files.filter(|p| parse_path(p).is_some_and(|f| f.2 == *device)).collect()
-}
-
 pub(super) fn parse_path(path: &str) -> Option<(DocId, Put, DeviceKey, u64)> {
     let rest = path.strip_prefix(ROOT)?;
     let mut it = rest.split('/');

@@ -120,6 +120,12 @@ impl Objects for Boxes<'_> {
     fn device(&self) -> [u8; 32] {
         self.client.device_key().public()
     }
+    fn counts(&self, device: &[u8; 32], object: &[u8]) -> bool {
+        self.client.left_counts(device, blake3::hash(object).as_bytes())
+    }
+    fn lines(&self) -> u64 {
+        self.client.left_lines() as u64
+    }
     fn chain(&self) -> Chain {
         let a = self.client.account();
         Chain { start: a.start, links: a.links.iter().map(|l| l.devices.iter().map(|d| d.sign).collect()).collect() }
@@ -167,6 +173,12 @@ impl Objects for Fetched<'_> {
     }
     fn device(&self) -> [u8; 32] {
         self.boxes.device()
+    }
+    fn counts(&self, device: &[u8; 32], object: &[u8]) -> bool {
+        self.boxes.counts(device, object)
+    }
+    fn lines(&self) -> u64 {
+        self.boxes.lines()
     }
     fn chain(&self) -> Chain {
         self.boxes.chain()
