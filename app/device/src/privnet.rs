@@ -255,7 +255,8 @@ impl Privnet {
 
     /// What this device offers its box: its users log, its organisations'
     /// access records, the guests ledger it holds, the invite lists it (`me`)
-    /// signed, those of before the app was last closed among them
+    /// signed, those of before the app was last closed among them, the access
+    /// records as well (`Device::hand_over`)
     pub fn offered(&self, me: &[u8; 32], log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>> {
         let mut out = kept::log_pages(log);
         // the head the Worker signed: boxes count the log only up to one, and
@@ -270,8 +271,11 @@ impl Privnet {
         let signed = self.invites.lock().unwrap_or_else(|e| e.into_inner());
         out.extend(signed.values().cloned());
         let me = hex::encode(me);
-        out.extend(self.held().map(|k| k.all()).unwrap_or_default().into_iter().filter(|r| {
-            !signed.values().any(|s| s == r) && matches!(kept::Rec::decode(r), Some(kept::Rec::Invites { by, .. }) if by == me)
+        let read: std::collections::BTreeSet<String> = access.iter().map(|(id, _)| hex::encode(id)).collect();
+        out.extend(self.held().map(|k| k.all()).unwrap_or_default().into_iter().filter(|r| match kept::Rec::decode(r) {
+            Some(kept::Rec::Invites { by, .. }) => by == me && !signed.values().any(|s| s == r),
+            Some(kept::Rec::Access { id, .. }) => !read.contains(&id),
+            _ => false,
         }));
         out
     }
