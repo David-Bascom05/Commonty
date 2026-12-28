@@ -5,6 +5,7 @@
 
 import { kindOf, toneOf } from "./grid.js";
 import { FORMATS, SHOWN } from "./numbers.js";
+import { becomes } from "./turned.js";
 
 export const KINDS = [["text", "Text", "menu"], ["number", "Number", "all"], ["select", "Select", "label"], ["choices", "Several choices", "label"], ["date", "Date", "clock"], ["checkbox", "Checkbox", "ok"],
   ["people", "Person", "person"], ["files", "Files", "file"], ["url", "Web address", "globe"], ["email", "Email", "mail"], ["phone", "Phone", "phone"],
@@ -33,8 +34,8 @@ const LATER = ["choices", "people", "files", "url", "email", "phone"];
 // a new column of a kind
 export const startOf = (kind) => (LATER.includes(kind) ? { type: "text", as: kind } : { type: kind });
 
-// ask: the `pages` command; tables(): [{ id, title }] there are; edit(page, edits)
-export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toast }) {
+// turn(page, col, start, done): one that becomes another kind. ask: the `pages` command; tables(): [{ id, title }] there are; edit(page, edits)
+export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toast, turn }) {
   // the panel of a new column (`col` without an id) or of one that is there
   async function panel(anchor, page, col, columns, done) { // done(id): it is there
     const name = el("c-field", { label: "Name", value: col.name ?? "", maxlength: 80 });
@@ -134,6 +135,7 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
     // sorted: null, "up" or "down"; filter: one on it; more: what else can be done with it in this view
     change: (anchor, page, col, columns, { sorted, sort, filter, done, more = [] }) => menu(anchor(), [
       ...(col.id === "name" || col.unknown ? [] : [{ label: "Change", icon: "pen", onpick: () => panel(anchor, page, col, columns, done) },
+        ...(becomes(col).length ? [{ label: "Turn into", icon: "swap", onpick: () => menu(anchor(), KINDS.filter(([k]) => becomes(col).includes(k)).map(([k, label, icon]) => ({ label, icon, onpick: () => turn(page, col, startOf(k), label, done) })), { label: `Turn ${col.name} into` }) }] : []),
         ...(["select", "choices"].includes(kindOf(col)) ? [{ label: "Colours", icon: "tone", onpick: () => colours(anchor, page, col, done) }] : []), "-"]),
       { label: "Sort up", hint: "A to Z", checked: sorted === "up", onpick: () => sort(sorted === "up" ? null : "up") },
       { label: "Sort down", hint: "Z to A", checked: sorted === "down", onpick: () => sort(sorted === "down" ? null : "down") },
