@@ -1110,6 +1110,44 @@ fn a_published_table_is_not_sent_again_after_a_restart() {
     assert_eq!(again[0].target, Target::Publish(2));
 }
 
+// The mail Worker takes outside mail only on a table of the last 15 minutes:
+// one publish that fails is made good long before, and until it is due the
+// alarm does not ring for it
+#[test]
+fn a_table_not_taken_is_sent_again_after_a_minute_and_never_oftener_than_one_that_is() {
+    use commonty_accounts_worker::mailside::{MailSide, Target, REPUBLISH_SECS};
+    let side = || MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() };
+    let mut w = World::new();
+    w.s.set_mail(Some(side()));
+    owner_in(&mut w);
+    let taken = w.now;
+    let first = w.s.mail_due(taken, taken, &mut OsRng);
+    let writes = w.s.mail_answered(first[0].target, 200, taken);
+    w.store.0.extend(writes.put);
+    // every alarm of an outage: what it sends, and when the next one rings;
+    // the Durable Object leaves memory before each
+    let (mut at, mut sent, mut rang) = (taken + REPUBLISH_SECS, vec![], 0);
+    while at < taken + 3600 {
+        rang += 1;
+        w.s = w.restarted();
+        w.s.set_mail(Some(side()));
+        for r in w.s.mail_due(at, at, &mut OsRng) {
+            assert_eq!(r.target, Target::Publish(2));
+            sent.push(at - taken);
+            w.s.mail_answered(r.target, 0, at);
+        }
+        at = w.s.next_mail_at().unwrap().max(at + 1);
+    }
+    assert_eq!(sent[..6], [300, 360, 420, 540, 780, 1080]);
+    assert_eq!((sent.len(), rang), (14, 14));
+    // taken again: the next one that fails begins with a minute
+    w.s.mail_answered(Target::Publish(2), 200, at);
+    assert_eq!(w.s.next_mail_at(), Some(at + REPUBLISH_SECS));
+    w.s.mail_due(at + REPUBLISH_SECS, at, &mut OsRng);
+    w.s.mail_answered(Target::Publish(3), 503, at + REPUBLISH_SECS);
+    assert_eq!(w.s.next_mail_at(), Some(at + REPUBLISH_SECS + 60));
+}
+
 // a password registration, signed by way `by`: the upload, the export key, the credential id
 type Registered = (Vec<u8>, [u8; 64], String);
 
