@@ -587,6 +587,12 @@ pub enum Mail {
     OpenedSize,
     /// and let go: they are read from a box again
     ClearOpened,
+    /// old mail from files the person picks in the system's own dialog
+    /// (mbox, or a zip of Google Takeout's), brought in behind the window
+    BringOld,
+    /// how far that is
+    OldState,
+    StopOld,
     /// one that waits to be sent does not go while its discard can be undone
     DraftHold { id: String, held: bool },
     /// the mails that wait because the mail service gave no answer, but for

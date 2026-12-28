@@ -8,6 +8,7 @@ crate: pub mod emoji
 crate: pub mod files
 crate: pub mod git
 crate: pub mod lock
+crate: pub mod mbox
 crate: pub mod message
 crate: pub mod names
 crate: pub mod org
@@ -179,6 +180,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Aliases
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Attach { files: Vec<DraftFile> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: AttachDropped { files: Vec<DraftFile> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: BringOld
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: CheckSend { to: String, cc: String, bcc: String, subject: String, body: String, confirm: BTreeMap<String, String>, files: Vec<DraftFile>, draft: Option<DraftRef> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: ClearOpened
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftHold { id: String, held: bool }
@@ -199,6 +201,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Mark { id: String, read: Option<bool>, spam: Option<bool> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: MarkAll { ids: Vec<String>, read: Option<bool>, spam: Option<bool>, archived: Option<bool>, trashed: Option<bool> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Move { moves: Vec<MailMove> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: OldState
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Open { id: String, quietly: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: OpenLink { id: String, index: usize }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: OpenedSize
@@ -212,6 +215,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Save { id: String, index: usize }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Send { to: String, cc: String, bcc: String, subject: String, body: String, confirm: BTreeMap<String, String>, files: Vec<DraftFile>, draft: Option<DraftRef> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SendWaiting { but: Vec<String> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: StopOld
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SwitchAlias { name: String, on: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: TakeIn
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage
@@ -632,6 +636,29 @@ crate::lock: pub const DEFAULT_IDLE_MINUTES: u64
 crate::lock: pub const OFF_SCREEN_MOST: u64
 crate::lock: pub fn in_front(answer: Result<&serde_json::Value, &str>) -> bool
 crate::lock: pub fn phone_locked(answer: Result<&serde_json::Value, &str>) -> bool
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Marks
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Marks :: pub deleted: bool
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Marks :: pub labels: Option<Vec<String>>
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Marks :: pub unread: bool
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Place
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Place :: pub inbox: bool
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Place :: pub labels: Vec<String>
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Place :: pub left_out: bool
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Place :: pub sent: bool
+crate::mbox: #[derive(Debug, Default, PartialEq, Eq)] pub struct Place :: pub unread: bool
+crate::mbox: #[derive(Debug, PartialEq, Eq)] pub struct Old
+crate::mbox: #[derive(Debug, PartialEq, Eq)] pub struct Old :: pub marks: Marks
+crate::mbox: #[derive(Debug, PartialEq, Eq)] pub struct Old :: pub raw: Option<Vec<u8>>
+crate::mbox: #[derive(Debug, PartialEq, Eq)] pub struct Old :: pub received: Option<u64>
+crate::mbox: impl<R: BufRead> Iterator for Mbox<R>
+crate::mbox: impl<R: BufRead> Mbox<R>
+crate::mbox: impl<R: BufRead> Mbox<R> :: pub fn new(from: R) -> Self
+crate::mbox: pub const LARGEST: usize
+crate::mbox: pub const STAR: &str
+crate::mbox: pub fn is_mbox(start: &[u8]) -> bool
+crate::mbox: pub fn place(marks: &Marks, file: Option<&str>) -> Place
+crate::mbox: pub fn written(raw: &[u8]) -> Option<u64>
+crate::mbox: pub struct Mbox<R>
 crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Called
 crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Called :: pub after: Vec<String>
 crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Called :: pub id: String

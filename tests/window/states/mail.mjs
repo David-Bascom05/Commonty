@@ -33,6 +33,9 @@ const APP = `(() => {
       ruleRemove: a.do === "ruleRemove" && (window.__rules = window.__rules.filter((r) => r.id !== a.id), { ok: true }),
       ruleLook: a.do === "ruleLook" && { count: a.rule.from === "bob" ? 1234 : 0, unsure: a.rule.words ? 3 : 0, entries: a.rule.from === "bob" ? all.slice(0, 5) : [] },
       ruleRun: { count: 1234 },
+      oldState: window.__old ?? { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, error: full() ? "All mail Including Spam and Trash.mbox is not an mbox file" : null },
+      bringOld: a.do === "bringOld" && (window.__old = { running: true, noRoom: false, percent: 12, new: 3400, had: 0, leftOut: 12, notRead: 0, stopped: false, error: null }),
+      stopOld: a.do === "stopOld" && (window.__old = { ...window.__old, running: false, stopped: true }, { ok: true }),
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered",
@@ -94,7 +97,7 @@ await look({
     ["message", "mail", { open: "2" }],
     ["compose", "compose", { to: "bob", subject: "Re: About the boiler" }],
     ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
-    ["settings", "mailSettings", {}, "", { full: [["48.3 MB, to read without a connection", true], ["Mark read, Never in Spam", true]], empty: [["None on this device", true], ["No filters yet", true]], refused: [[why, true]] }],
+    ["settings", "mailSettings", {}, "", { full: [["48.3 MB, to read without a connection", true], ["Mark read, Never in Spam", true], ["is not an mbox file", true]], empty: [["None on this device", true], ["From Google Takeout, or any .mbox file", true], ["No filters yet", true]], refused: [[why, true]] }],
     ["drafts", "mail", {}, PRESS("Drafts"), { full: [["Half a letter", true], ["a draft cannot be read now", true]], empty: [["No drafts", true]], refused: [["No drafts", false], [why, true], ["Try again", true]], waiting: [["No drafts", false]] }],
   ],
   script: FRAME_SCRIPT_HASH,
@@ -293,7 +296,15 @@ await look({
       await see(listed(1), "a filter is not deleted");
       await undoes();
       await see(listed(2), "Undo does not bring a filter back");
-      await p.run(`[...document.querySelectorAll(".aset c-row button")].find((b) => b.textContent === "Change").click()`);
+      // old mail out of a file, and stopped
+      const press1 = (name) => p.run(`[...document.querySelectorAll(".aset c-row button")].find((b) => b.textContent === "${name}").click()`);
+      await press1("Choose files");
+      await see(`document.querySelector(".aset").innerText.includes("12% read, 3,400 added, 12 from Spam, Trash and Drafts left out")`, "old mail does not say how far it is");
+      await p.run(`window.__old = { ...window.__old, percent: 40, noRoom: true }`);
+      await see(`document.querySelector(".aset").innerText.includes("Waiting for room on this device, 3,400 added")`, "old mail stands still on the screen");
+      await press1("Stop");
+      await see(`document.querySelector(".aset").innerText.includes("Stopped: 3,400 added")`, "old mail does not stop");
+      await press1("Change");
       await see(`document.querySelector(".filter-form input")?.value === "@a-shop-with-a-long-name.example.org" && document.querySelector(".filter-count")?.textContent === "No email here matches. 3 emails not on this device may match too"`, "a filter is not opened as it is");
       await p.run(`document.querySelector(".c-popup-x").click()`);
       await p.run(`import("./app.js").then((m) => m.go("mail"))`);

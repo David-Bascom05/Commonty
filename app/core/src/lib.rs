@@ -11,6 +11,8 @@ pub mod files;
 pub mod git;
 pub mod lock;
 pub mod message;
+/// Old mail out of an mbox file
+pub mod mbox;
 pub mod names;
 pub mod org;
 pub mod phrases;

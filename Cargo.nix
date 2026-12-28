@@ -7473,6 +7473,12 @@ rec {
             features = [ "serde" ];
           }
           {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
+          }
+          {
             name = "zstd";
             packageId = "zstd";
             usesDefaultFeatures = false;

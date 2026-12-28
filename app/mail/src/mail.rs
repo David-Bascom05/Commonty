@@ -28,7 +28,7 @@ use commonty_app_core::spam;
 use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
-use crate::opened;
+use crate::{old, opened};
 use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
 use crate::words;
@@ -297,6 +297,8 @@ pub trait MailExt {
     #[cfg(target_os = "android")]
     fn leave_push_address(&self, subscription: Option<Value>, notify: Option<String>) -> Result<(), String>;
     fn addresses(&self, account: &Key) -> Vec<String>;
+    /// Old mail from these files (old.rs), behind the window: how far it is
+    fn bring_old(&self, files: Vec<std::path::PathBuf>) -> Result<Value, String>;
     fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>;
     fn take_in_mail(&self) -> Result<usize, String>;
     fn mark(&self, ids: &[String], marks: &Marks) -> Result<Vec<String>, String>;
@@ -353,6 +355,10 @@ impl MailExt for Device {
             Answer::Bytes(_) => return Err("the mail service answered something else".into()),
         }
         std::fs::write(&file, serde_json::to_vec(&want).unwrap_or_default()).map_err(|e| e.to_string())
+    }
+
+    fn bring_old(&self, files: Vec<std::path::PathBuf>) -> Result<Value, String> {
+        old::start(self, files).map(|s| json!(s))
     }
 
     fn addresses(&self, account: &Key) -> Vec<String> {
@@ -796,6 +802,12 @@ impl MailExt for Device {
             Mail::OpenedSize => json!({ "size": opened::size(self)? }),
             Mail::ClearOpened => {
                 opened::clear(self)?;
+                json!({ "ok": true })
+            }
+            Mail::BringOld => return Err("choosing files is not built on this system".into()),
+            Mail::OldState => json!(old::state(self)),
+            Mail::StopOld => {
+                old::stop(self);
                 json!({ "ok": true })
             }
             Mail::SendWaiting { but } => send::send_waiting(self, but)?,

@@ -43,6 +43,7 @@ crate::mail: pub trait MailExt :: fn alias_call(&self, key: Arc<dyn DeviceKey>, 
 crate::mail: pub trait MailExt :: fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>
 crate::mail: pub trait MailExt :: fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>
+crate::mail: pub trait MailExt :: fn bring_old(&self, files: Vec<std::path::PathBuf>) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String>
 crate::mail: pub trait MailExt :: fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>
 crate::mail: pub trait MailExt :: fn look(&self, id: &str, index: usize, from: usize) -> Result<Value, String>
@@ -55,6 +56,10 @@ crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, 
 crate::mail: pub trait MailExt :: fn take_in_mail(&self) -> Result<usize, String>
 crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>
 crate::mail: pub use crate::words::WORDS
+crate::old: impl From<String> for End
+crate::old: impl OfSitting for Bringing
+crate::old: impl<'a> New<'a>
+crate::old: impl<R: Read> Read for Counted<R>
 crate::opened: impl OfSitting for Opened
 crate::opened: impl Shelf
 crate::outside: impl OfSitting for Found

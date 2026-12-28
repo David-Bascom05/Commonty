@@ -838,6 +838,15 @@ fn mail(action: Value) -> Result<Value, String> {
             let found: Vec<Value> = entries().into_iter().filter(|e| e["from"].as_str().unwrap_or_default().to_lowercase() == from).collect();
             Ok(json!({ "count": found.len(), "unsure": 0, "entries": found }))
         }
+        // (half read, and then done)
+        "bringOld" | "oldState" | "stopOld" => {
+            static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            if action["do"] == "bringOld" {
+                ASKED.store(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            let n = ASKED.fetch_add(u64::from(ASKED.load(std::sync::atomic::Ordering::SeqCst) > 0), std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({ "running": n == 1 || n == 2, "noRoom": false, "percent": if n > 2 { 100 } else { n * 50 }, "new": n.min(3) * 400, "had": 0, "leftOut": 0, "notRead": 0, "stopped": false, "error": null }))
+        }
         "ruleRun" => Ok(json!({ "count": 1 })),
         "openedSize" => Ok(json!({ "size": if OPENED_CLEARED.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { 48_300_000 } })),
         "clearOpened" => {
@@ -1813,6 +1822,7 @@ fn desktop() -> Vec<Step> {
         s("MailSettings", "__w.menu('Mail settings')", "=document.querySelector('.aset[data-app=mail] .aset-head h1')?.textContent === 'Mail settings' && [...document.querySelectorAll('.aset c-row .meta')].at(-1)?.textContent.startsWith('48.3 MB')"),
         s("MailFilter", "__w.click('.aset c-row button', 'New filter'); setTimeout(() => { const f = document.querySelector('.filter-form input'); f.value = 'Maria'; f.dispatchEvent(new Event('input', { bubbles: true })); const w = [...document.querySelectorAll('.filter-form select')].at(-1); w.value = 'f:House'; w.dispatchEvent(new Event('change', { bubbles: true })); }, 500)", "=/match/.test(document.querySelector('.filter-count')?.textContent ?? '') && [...document.querySelectorAll('.filter-form select')].at(-1).value === 'f:House'"),
         s("MailFilterSaved", "__w.click('.c-popup-foot button', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.aset c-row .meta')?.textContent === 'Move to House'"),
+        s("MailOld", "__w.click('.aset c-row button', 'Choose files')", "=[...document.querySelectorAll('.aset c-row .meta')].some((m) => m.textContent === 'Done: 1,200 added')"),
         s("MailSettingsClear", "__w.click('.aset c-row button', 'Clear')", "=[...document.querySelectorAll('.aset c-row')].at(-1).querySelector('.meta')?.textContent === 'None on this device' && [...document.querySelectorAll('.aset c-row button')].at(-1).disabled"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
