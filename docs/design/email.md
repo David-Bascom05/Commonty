@@ -431,8 +431,14 @@ hash. A device that has never read the list shows it empty, with the same line.
   as it came; their boxes take it as any other.
 - The sender's device signs the message, its summary, the address and the
   recipient's key: the recipient's app shows it as from that member's
-  username only when a device the names table lists for them signed it for
-  this very recipient, else as unverified.
+  username only when a device the names table lists for them, or listed until
+  it was removed, signed it for this very recipient, else as unverified. (The
+  mail service takes nothing from a removed device, so what it signed was sent
+  before.) A device the list last seen does not have is looked for in a newer
+  one first; while the users service does not answer, the mail stays on the
+  boxes and is shown as "Sender not checked yet", and is judged later.
+- Mail that does not open on a device stays on the boxes, and the inbox says
+  how many, with details to copy: ids, sizes and keys' numbers, no contents.
 
 ## Notices to members' own inboxes
 

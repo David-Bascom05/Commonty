@@ -1760,13 +1760,13 @@ impl Device {
                         Some(n) => c.revoke(&n).map(Some).map_err(|e| e.to_string()),
                         None => Ok(None),
                     }
-                })?;
-                // the generation moved: the account's mail key with it
-                let _ = self.with_client(|c| {
-                    self.publish_mail_key(c);
-                    Ok(())
                 });
-                if let Some(r) = report {
+                // The users service dropped the mail key if that device had
+                // published it, and the generation moved if the boxes took the
+                // removal: published whether they did or not, or nobody could
+                // write to this member until an unlock
+                self.mail_key_moved();
+                if let Some(r) = report? {
                     if !r.pending.is_empty() {
                         eprintln!("the revoke waits for {} boxes; each sync pushes it", r.pending.len());
                     }
@@ -1942,6 +1942,7 @@ impl Device {
                         return Err("no removal of that way waits any more".into());
                     }
                     raced(|| users.remove_way(&account, &Speak(root.signer()), &key))?;
+                    self.mail_key_moved();
                 } else {
                     raced(|| users.cancel_removal(&account, &Speak(root.signer()), &key))?;
                 }

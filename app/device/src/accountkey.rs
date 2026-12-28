@@ -13,7 +13,8 @@ impl Device {
     }
 
     /// The account's mail key, published for the mail Worker's names table
-    /// when the generation moved (at unlock, after a revoke)
+    /// when the generation moved (at unlock, after a revoke). What fails is
+    /// tried again after each sync
     pub fn publish_mail_key(&self, c: &Client) {
         // a guest has no mail (games.md, Guests)
         if self.bound().is_some_and(|b| b.guest) {
@@ -27,8 +28,26 @@ impl Device {
         let r = self
             .users()
             .and_then(|u| u.publish_mail_key(&account, &crate::signin::Speak(me.as_ref()), gen, &keys.mail_public()));
+        self.mail_key_due.store(r.is_err(), std::sync::atomic::Ordering::SeqCst);
         if let Err(e) = r {
             eprintln!("the mail key, not published: {e}");
+        }
+    }
+
+    /// After a removal: published now, or else after the next sync
+    pub(crate) fn mail_key_moved(&self) {
+        self.mail_key_due.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.with_client(|c| {
+            self.publish_mail_key(c);
+            Ok(())
+        });
+    }
+
+    pub(crate) fn publish_mail_key_due(&self) {
+        if self.mail_key_due.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Ok(c) = self.read_copy() {
+                self.publish_mail_key(&c);
+            }
         }
     }
 
