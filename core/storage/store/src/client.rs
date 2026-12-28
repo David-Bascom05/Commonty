@@ -6336,6 +6336,13 @@ impl Client {
                 }
             }
         }
+        // pins that have run out hold nothing, and every device hands them to
+        // the others. Looked for first: a catalog taken to be changed is
+        // another version
+        let now = self.now();
+        if self.cat.pins.values().any(|until| *until <= now) {
+            self.cat.pins.retain(|_, until| *until > now);
+        }
         self.refresh_views();
         self.attach_known_boxes();
         report.devices = theirs.len();
