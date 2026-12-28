@@ -46,7 +46,7 @@ export function arrangePages(host, { ask, sizes, start = 0, picture, onSaved, on
   const every = button("Pick all", pickAll);
   const turns = [button("Turn left", () => turn(3)), button("Turn right", () => turn(1))];
   const deletes = button("Delete", remove);
-  const adds = button("Add PDF", () => choosePdf(ask, added));
+  const adds = button("Add PDF or picture", () => choosePdf(ask, added));
   const twice = button("Duplicate", duplicate);
   const empties = button("Add blank page", addBlank);
   const finds = button("Pick blank pages", pickBlank);

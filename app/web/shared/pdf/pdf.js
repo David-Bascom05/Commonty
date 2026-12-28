@@ -44,6 +44,7 @@ import { chooseOther } from "./add.js";
 import { comparePdfs } from "./compare.js";
 import { pdfContents } from "./contents.js";
 import { pdfDetails } from "./details.js";
+import { pagesAsPictures } from "./pictures.js";
 import { splitPdf } from "./split.js";
 import { pageNumbers, pageWatermark } from "./running.js";
 import { pdfRedact } from "./redact.js";
@@ -119,6 +120,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const wholes = !arrange ? [] : [
     { label: "Compare", icon: "copy", open: () => openCompare() },
     { label: "Split into several PDFs", icon: "fork", many: true, open: () => openSplit() },
+    { label: "Save pages as pictures", icon: "photos", open: () => pagesAsPictures({ ask, count: sizes.length, at: spot(40).i, onDone: (says) => { if (!closed) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); } }) },
     { label: "Change the contents list", icon: "list", open: () => openContents() },
     { label: "Page numbers", icon: "text", open: () => openRuns("numbers") },
     { label: "Watermark", icon: "stamp", open: () => openRuns("watermark") },

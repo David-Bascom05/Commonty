@@ -16,6 +16,7 @@ crate: impl From<commonty_pdf::Error> for Refused
 crate: impl fmt::Display for Refused
 crate: impl std::error::Error for Refused
 crate: pub mod lines
+crate: pub use album::
 crate: pub use arrange::
 crate: pub use blank::
 crate: pub use contents::
@@ -34,6 +35,8 @@ crate: pub use retype::
 crate: pub use rewrite::may_delete
 crate: pub use running::
 crate: pub use totals::
+crate::album: pub const MOST_ALBUM: usize
+crate::album: pub fn album(photos: &[Photo], cancel: &Cancel) -> Result<Document, Refused>
 crate::anew: #[derive(Default)] pub struct Used(Dict)
 crate::anew: impl Used
 crate::anew: impl Used :: pub fn dict(self) -> Dict

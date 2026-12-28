@@ -5,7 +5,7 @@
 //   chooseOther(ask, onadd): a PDF to hold this one against, an earlier version of this one too
 //
 // - ask(action): the viewer's way to the `pdf` command
-// - onadd: for a PDF { name, session, pages, signed }: it is open, under a session of its own;
+// - onadd: for a PDF, or a picture as a page, { name, session, pages, signed }: it is open, under a session of its own;
 //   for a picture { picture, w, h }: which one it is until the PDF is saved, and its size in dots
 "use strict";
 
@@ -15,7 +15,7 @@ import "../../kit/row.js";
 import { rows } from "../../kit/rows.js";
 
 export function choosePdf(ask, onadd) {
-  return choose({ title: "Add a PDF", search: "Search your PDFs", none: "No PDF by that name", names: () => ask({ do: "addable" }),
+  return choose({ title: "Add a PDF or a picture", search: "Search your PDFs and pictures", none: "No PDF or picture by that name", names: () => ask({ do: "addable", pictures: true }),
     add: (name) => ask({ do: "add", name }), onadd,
     // closed meanwhile: it is not wanted any more
     late: (got) => { ask({ do: "close", session: got.session }).catch(() => {}); } }); // it goes at a lock anyway

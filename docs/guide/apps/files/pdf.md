@@ -125,6 +125,11 @@ To have a page twice, click it and choose **Duplicate**. **Add blank page** puts
 
 To clear out the empty sides of a scan, choose **Pick blank pages**. Look at what was picked, click any page you want to keep, then choose **Delete**.
 
+## Turn pictures into a PDF, or pages into pictures
+
+- Pictures into a PDF: in Files, pick the JPEG or PNG pictures, right-click one and choose **Make a PDF**. Each becomes a page, in the order of the list.
+- Pages into pictures: open the PDF, then choose **More** and **Save pages as pictures**. Say which pages, choose **PNG** or **JPEG**, then **Save**. The pictures are saved beside the PDF.
+
 ## Crop pages
 
 1. Choose **Crop** in the bar.
@@ -137,7 +142,7 @@ What lies outside is hidden, not taken out: anyone can bring it back. To take so
 ## Put PDFs together
 
 1. Open the first PDF and choose **Pages**.
-2. Choose **Add PDF**, then **Add** beside the PDF you want. Its pages come after the page you picked last, or at the end.
+2. Choose **Add PDF or picture**, then **Add** beside the one you want. Its pages come after the page you picked last, or at the end.
 3. Move, turn or delete pages as you like, and add more PDFs.
 4. Choose **Save**.
 

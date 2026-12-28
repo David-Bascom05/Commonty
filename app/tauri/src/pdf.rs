@@ -54,6 +54,12 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "bared" || action["do"] == "flat" {
         return copied(device, action);
     }
+    if action["do"] == "album" {
+        return album(device, action);
+    }
+    if action["do"] == "asPicture" {
+        return as_picture(device, action);
+    }
     if action["do"] == "past" {
         return past(device, action);
     }
@@ -181,13 +187,56 @@ fn guests(device: &Device, action: &Value) -> Result<Guests, String> {
     sessions(device, |s| s.guests(action))?.map_err(|e| e.to_string())
 }
 
-/// The person's own PDFs, whose pages can be put into one of them
+/// The person's own PDFs, whose pages can be put into one of them; with `"pictures"`, those too, each a page
 fn addable(device: &Device, action: &Value) -> Result<Value, String> {
-    own_files(device, action, &["pdf"])
+    let all = [&["pdf"][..], if action["pictures"] == true { &PICTURES } else { &[] }].concat();
+    own_files(device, action, &all)
+}
+
+fn is_picture(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, end)| PICTURES.iter().any(|p| end.eq_ignore_ascii_case(p)))
+}
+
+/// Some of the person's own pictures (`"names"`) as a new PDF beside the first, a page each
+fn album(device: &Device, action: &Value) -> Result<Value, String> {
+    let names: Vec<String> = serde_json::from_value(action["names"].clone()).map_err(|_| "no such file")?;
+    let first = names.first().ok_or("no such file")?.clone();
+    let there: std::collections::HashSet<String> = device.things()?.into_iter().filter(|t| t.namespace.is_none() && !t.name.starts_with(".commonty/")).map(|t| t.name).collect();
+    if names.len() > MOST_PICTURES {
+        return Err(format!("Up to {MOST_PICTURES} pictures at a time."));
+    }
+    if names.iter().any(|n| !is_picture(n) || !there.contains(n)) {
+        return Err("no such file".into());
+    }
+    let files = names.iter().map(|n| Ok((last(n).to_string(), device.get_file(n)?)));
+    let bytes = commonty_shared_pdf::of_pictures(files, &commonty_pdf::Cancel::new())?;
+    let name = device.by("pdf").with_client_mut(|c| {
+        let stem = first.rsplit_once('.').map_or(&first[..], |(s, _)| s);
+        let name = (1u32..).map(|n| if n == 1 { format!("{stem}.pdf") } else { format!("{stem} ({n}).pdf") }).find(|n| c.versions_of(n).is_empty()).unwrap_or_default();
+        c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
+        Ok(name)
+    })?;
+    Ok(json!({ "name": name }))
+}
+
+/// A page as a picture beside the PDF
+fn as_picture(device: &Device, action: &Value) -> Result<Value, String> {
+    let (_, viewer, kept) = own(device, action)?;
+    let page = action["page"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("no page")?;
+    let jpeg = action["jpeg"] == true;
+    let bytes = viewer.as_picture(page, action["dots"].as_f64().ok_or("no size")?, jpeg, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let name = device.by("pdf").with_client_mut(|c| {
+        let name = beside_as(c, &kept.name, &format!("page {}", page + 1), if jpeg { ".jpg" } else { ".png" });
+        c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
+        Ok(name)
+    })?;
+    Ok(json!({ "name": last(&name) }))
 }
 
 /// The endings of the pictures that can be put on a page
 pub const PICTURES: [&str; 3] = ["jpg", "jpeg", "png"];
+// made into one PDF at a time
+const MOST_PICTURES: usize = 500;
 
 /// A picture for a page of an open PDF of the person's own, held until it is saved
 pub fn picture(device: &Device, action: &Value, file: &[u8]) -> Result<Value, String> {
@@ -247,10 +296,14 @@ fn add(device: &Device, action: &Value) -> Result<Value, String> {
         (kept.name.clone(), c.read_version(&v).map_err(|e| e.to_string())?)
     } else {
         let name = action["name"].as_str().ok_or("no such file")?;
-        if !addable(device, action)?.as_array().is_some_and(|all| all.iter().any(|n| n == name)) {
+        let mut list = action.clone();
+        list["pictures"] = json!(action["read"] != true);
+        if !addable(device, &list)?.as_array().is_some_and(|all| all.iter().any(|n| n == name)) {
             return Err("no such file".into());
         }
-        (name.to_string(), device.get_file(name)?)
+        let file = device.get_file(name)?;
+        // a picture is a PDF of one page
+        (name.to_string(), if is_picture(name) { commonty_shared_pdf::of_pictures([Ok((last(name).to_string(), file))], &commonty_pdf::Cancel::new())? } else { file })
     };
     let read = action["read"] == true;
     let cannot = |e: String| format!("“{}” cannot be {}: {e}", last(&name), if read { "compared" } else { "added" });
@@ -371,10 +424,15 @@ fn password(device: &Device, action: &Value) -> Result<Value, String> {
 
 /// "Taxes/lease (redacted).pdf" for "Taxes/lease.pdf": a name no file has or ever had
 fn beside(c: &Client, name: &str, what: &str) -> String {
+    beside_as(c, name, what, "")
+}
+// `as_a`: another ending than the file has
+fn beside_as(c: &Client, name: &str, what: &str, as_a: &str) -> String {
     let (stem, end) = match name.char_indices().rev().nth(3) {
         Some((i, _)) if name[i..].eq_ignore_ascii_case(".pdf") => name.split_at(i),
         _ => (name, ".pdf"),
     };
+    let end = if as_a.is_empty() { end } else { as_a };
     (1u32..).map(|n| if n == 1 { format!("{stem} ({what}){end}") } else { format!("{stem} ({what}, {n}){end}") }).find(|n| c.versions_of(n).is_empty()).unwrap_or_default()
 }
 
@@ -589,6 +647,47 @@ mod tests {
         let d = commonty_pdf::Document::open(f.to_vec(), commonty_pdf::Limits::default(), &commonty_pdf::Cancel::new()).unwrap();
         let c = commonty_pdf::Cancel::new();
         d.pages(&c).unwrap().iter().any(|p| d.page_text(p, &c).unwrap().plain().contains(what)) || f.windows(what.len()).any(|w| w == what.as_bytes())
+    }
+
+    #[test]
+    fn pictures_become_a_pdf_and_pages_become_pictures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let png = commonty_pdf::raster::Bitmap::new(30, 20, 1000).unwrap().to_png().unwrap();
+        d.save_file("Holiday/Beach.PNG", &png).unwrap();
+        d.save_file("torn.jpg", b"no picture").unwrap();
+        let make = |names: Value| handle(&d, &json!({ "do": "album", "names": names }));
+        assert_eq!(make(json!(["Holiday/Beach.PNG", "Holiday/Beach.PNG"])).unwrap(), json!({ "name": "Holiday/Beach.pdf" }));
+        assert_eq!(make(json!(["Holiday/Beach.PNG"])).unwrap(), json!({ "name": "Holiday/Beach (2).pdf" }));
+        let made = open_file(&d, "Holiday/Beach.pdf".into()).unwrap();
+        assert_eq!(handle(&d, &json!({ "do": "info", "session": made })).unwrap()["pages"].as_array().unwrap().len(), 2);
+        assert!(make(json!(["torn.jpg"])).unwrap_err().starts_with("“torn.jpg”: "));
+        for bad in [json!([]), json!([N]), json!(["gone.png"]), json!(["../Holiday/Beach.PNG"]), json!("Holiday/Beach.PNG"), json!([1])] {
+            assert!(make(bad).is_err());
+        }
+        // a page as a picture beside it, as large as asked
+        let id = json!(open_file(&d, N.into()).unwrap());
+        let ask = |a: Value| { let mut a = a; a["session"] = id.clone(); handle(&d, &a) };
+        let page = |more: Value| { let mut a = json!({ "do": "asPicture", "page": 1, "dots": 144 }); a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); ask(a) };
+        assert_eq!(page(json!({})).unwrap(), json!({ "name": "lease (page 2).png" }));
+        assert_eq!(page(json!({ "jpeg": true })).unwrap(), json!({ "name": "lease (page 2).jpg" }));
+        assert_eq!(page(json!({})).unwrap(), json!({ "name": "lease (page 2, 2).png" }));
+        let size = |n: &str| { let p = commonty_pdf::photo::raw(&d.get_file(n).unwrap(), 1 << 26).unwrap(); (p.width, p.height) };
+        let want = { let p = &ask(json!({ "do": "info" })).unwrap()["pages"][1]; (p["w"].as_f64().unwrap() * 2.0, p["h"].as_f64().unwrap() * 2.0) };
+        for n in ["Taxes/lease (page 2).png", "Taxes/lease (page 2).jpg"] {
+            let (w, h) = size(n);
+            assert!((w as f64 - want.0).abs() < 2.0 && (h as f64 - want.1).abs() < 2.0, "{w} {h} {want:?}");
+        }
+        for bad in [json!({ "page": 9 }), json!({ "dots": 1 }), json!({ "dots": 1e9 }), json!({ "dots": "x" }), json!({ "page": -1 })] {
+            assert!(page(bad).is_err());
+        }
+        // and a picture among the pages of a PDF
+        let names = ask(json!({ "do": "addable", "pictures": true })).unwrap().to_string();
+        assert!(names.contains("Beach.PNG") && !ask(json!({ "do": "addable" })).unwrap().to_string().contains("Beach.PNG"));
+        let got = ask(json!({ "do": "add", "name": "Holiday/Beach.PNG" })).unwrap();
+        assert_eq!(got["pages"].as_array().unwrap().len(), 1);
+        assert!(ask(json!({ "do": "add", "name": "torn.jpg" })).is_err());
+        assert!(ask(json!({ "do": "add", "read": true, "name": "Holiday/Beach.PNG" })).is_err());
     }
 
     #[test]
