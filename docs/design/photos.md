@@ -121,7 +121,9 @@ Version one imports:
 - Google Takeout: Takeout puts dates, places and descriptions in a JSON file
   beside each photo; the importer reads them and puts them back on the photo.
 - Overlapping exports share stored bytes where they are identical
-  (Duplicates); every photo imported stays in the library.
+  (Duplicates); every photo imported stays in the library. The same file
+  imported again, known by its name, size, source and bytes, gets no second
+  entry, and comes out of Trash if it was there.
 - Ente without its key: each file's title, dates and content hash come
   from the rescue's records, matched to the files by their bytes. With the
   owner's master key, typed into the import screen when the person wants

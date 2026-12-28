@@ -377,12 +377,32 @@ impl PhotosImportExt for Device {
         });
     }
 
-    // whether a listed file is in the library already (an import stopped
-    // after it was brought in, before the list was written)
+    // a listed file that is in the library already: one of its name and size,
+    // from the same source, holding the same bytes. One in Trash comes out of
+    // it: the person wants the photo they import
     fn already_in(&self, f: &Pending) -> Option<[u8; 32]> {
         let p = crate::photos::library_of(self).ok()?;
-        let lib = p.read();
-        lib.library().items.iter().find(|(_, i)| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken)).and_then(|(id, _)| commonty_photos_core::fingerprint::parse(id))
+        let like: Vec<([u8; 32], bool)> = {
+            let lib = p.read();
+            let mut like: Vec<_> = lib.library().items.values()
+                .filter(|i| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken))
+                .map(|i| (i.id, i.trashed.is_some())).collect();
+            like.sort_unstable_by_key(|(id, trashed)| (*trashed, *id));
+            like
+        };
+        if like.is_empty() { return None; }
+        let mut h = blake3::Hasher::new();
+        h.update_reader(std::fs::File::open(&f.path).ok()?).ok()?;
+        let (b, hash) = (crate::photos::Store(self), *h.finalize().as_bytes());
+        for (id, trashed) in like {
+            if p.read().made_from(&b, &id, &hash) != Ok(true) { continue; }
+            if trashed {
+                let out = p.write().change(&b, &id, commonty_app_device::device::now() as i64, |l| l.restore(&id));
+                if let Err(e) = out { eprintln!("photos: an imported photo is not out of Trash: {e}"); continue; }
+            }
+            return Some(id);
+        }
+        None
     }
 }
 
