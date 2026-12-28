@@ -379,6 +379,78 @@ impl World {
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
     }
+
+    /// A workflow pushed to `main` and started, as far as its first failure:
+    /// `build` passed, `test (linux)` failed with a long log, and
+    /// `test (mac)` and `docs` wait for a box. Its commit
+    pub fn push_run(&self, repo: &str) -> Result<String, String> {
+        self.push_file(repo, "main", RUN_WORKFLOW, RUN)?;
+        let _ = self.run(Action::Refresh { repo: Some(repo.into()) })?;
+        let said = self.run(Action::Commits { repo: repo.into(), reference: None, path: None, limit: Some(1), after: None })?;
+        let commit = said["commits"][0]["id"].as_str().ok_or("no commit")?.to_string();
+        self.run(Action::RunAgain { repo: repo.into(), commit: commit.clone(), workflow: RUN_WORKFLOW.into(), all: true })?;
+        self.job_done(repo, "build", true, &step("Build", "success", "make", "Compiling garden\n"))?;
+        let lines: String = (1..=900).map(|i| if i == 700 { "row 700: beans are late\n".into() } else { format!("row {i}: ok\n") }).collect();
+        let log = step("Set up", "success", "make deps", "Beans fetched\n") + &step("Test", "failure", "make test", &lines);
+        self.job_done(repo, "test (linux)", false, &log)?;
+        Ok(commit)
+    }
+
+    /// A queued job of `repo` done as a box would have: its log and record
+    /// stored, and what waited for it queued
+    pub fn job_done(&self, repo: &str, name: &str, passed: bool, log: &str) -> Result<(), String> {
+        use commonty_ci_workflow::graph::Conclusion;
+        let queue = commonty_git::dispatch::Queue::at(&self.root.join("git"));
+        let spec = queue.list().into_iter().find(|s| s.repo == repo && s.name.as_deref().unwrap_or(&s.job_name) == name).ok_or_else(|| format!("no queued job {name}"))?;
+        queue.take(&spec.job)?;
+        let now = commonty_git::repo::now();
+        let path = self.root.join("job.log");
+        std::fs::write(&path, log).map_err(|e| e.to_string())?;
+        let run = commonty_git::ci::Run {
+            run: spec.job[..32].to_string(),
+            commit: spec.commit.clone(),
+            workflow: spec.workflow.clone(),
+            job: name.into(),
+            conclusion: if passed { "success" } else { "failure" }.into(),
+            started: now.max(spec.queued),
+            finished: now.max(spec.queued) + 80,
+        };
+        let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+        let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
+        let files = [commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path }];
+        commonty_git::ci::store(&mut c, repo, run, &files, &[], &fresh)?;
+        // and its check, signed by the box this device assigned it to
+        let (device, runner) = (c.device_key(), ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
+        let signed = commonty_ci_workflow::checks::Assignment {
+            repository: format!("{}/{repo}", self.username),
+            commit: spec.commit.clone(),
+            workflow: spec.workflow.clone(),
+            name: name.into(),
+            run_id: spec.run_id,
+            attempt: 1,
+            runner: runner.verifying_key().as_bytes().iter().map(|b| format!("{b:02x}")).collect(),
+            issued: now,
+            assigner: String::new(),
+            sig: String::new(),
+        }
+        .sign_with(device.public(), &|m| device.sign(m))?;
+        let conclusion = if passed { commonty_ci_workflow::checks::Conclusion::Success } else { commonty_ci_workflow::checks::Conclusion::Failure };
+        let check = commonty_ci_workflow::checks::Check { assignment: signed, event: spec.event.clone(), conclusion, started: now, finished: now + 80, sig: String::new() }.sign(&runner)?;
+        commonty_git::checks::store(&mut c, repo, &check, &fresh)?;
+        let conclusion = if passed { Conclusion::Success } else { Conclusion::Failure };
+        queue.runs().report(&spec, conclusion, Default::default(), &queue, now)?;
+        Ok(())
+    }
+}
+
+const RUN_WORKFLOW: &str = ".commonty/workflows/garden.yml";
+const RUN: &str = "name: Garden\non: push\njobs:\n  build:\n    runs-on: nixos\n    steps: [{run: make}]\n  test:\n    needs: build\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [linux, mac]\n    runs-on: nixos\n    steps: [{run: make test}]\n  docs:\n    runs-on: nixos\n    steps: [{run: make docs}]\n  deploy:\n    needs: [build, test, docs]\n    runs-on: nixos\n    steps: [{run: make deploy}]\n";
+
+// a step as the box's engine reports it
+fn step(name: &str, conclusion: &str, command: &str, said: &str) -> String {
+    let code = i32::from(conclusion != "success");
+    let output = format!("Exit code: {code}\nCommand: {command}\n\nStandard Output:\n{said}");
+    format!("{}\n", serde_json::json!({ "type": "step_finished", "step": name, "conclusion": conclusion, "exit_code": code, "duration_ms": 4200, "command": command, "output": output }))
 }
 
 // a 3D part: a block, and with `post` a smaller one on it, up to that height

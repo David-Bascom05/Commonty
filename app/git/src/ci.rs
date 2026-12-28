@@ -26,6 +26,7 @@ pub trait CiExt {
     fn ask_runner_owners(&self);
     fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>;
     fn stop_private_job(&self, job: &str) -> Result<(), String>;
+    fn sent_jobs(&self) -> Result<BTreeMap<String, u64>, String>;
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String>;
     fn ci_tick(&self, scan: bool) -> Result<(), String>;
 }
@@ -39,6 +40,9 @@ impl CiExt for Device {
     }
     fn stop_private_job(&self, job: &str) -> Result<(), String> {
         Ci(self).stop_private_job(job)
+    }
+    fn sent_jobs(&self) -> Result<BTreeMap<String, u64>, String> {
+        Ci(self).sent()
     }
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String> {
         Ci(self).collect_private_jobs()
@@ -159,6 +163,14 @@ impl Ci<'_> {
             workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None,
         })?;
         Ok(job)
+    }
+
+    /// When each queued job this device sent left it, by its id in the queue
+    pub fn sent(&self) -> Result<BTreeMap<String, u64>, String> {
+        let private = self.pending()?.into_iter().filter_map(|p| Some((p.spec?.job, p.sent)));
+        // a public one from when a box had it
+        let public = self.public_pending()?.into_iter().filter(|p| p.sent > 0).map(|p| (p.spec.job, p.sent));
+        Ok(private.chain(public).collect())
     }
 
     /// Stops a job sent by hand: its box ends it and nothing it made is
