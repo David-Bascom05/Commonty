@@ -1,8 +1,7 @@
 import { Kit, el, icon, prop } from "./dom.js";
 
 // variant: primary (default), secondary, quiet, danger; size: small, tiny;
-// full: as wide as its place; busy: at work, and not to be pressed;
-// its aria-label is said in place of the label
+// full: as wide as its place; busy: at work, and not to be pressed
 class Button extends Kit {
   build() {
     if (this._label === undefined && !this.hasAttribute("label")) this._label = this.textContent.trim();
@@ -15,7 +14,7 @@ class Button extends Kit {
     const i = this.opt("icon");
     if (this._busy) b.append(el("span", { className: "c-spin" })); else if (i) b.append(icon(i));
     b.append(el("span", { text: this.opt("label", "") }));
-    if (this.ariaLabel) b.ariaLabel = this.ariaLabel;
+    if (this.ariaLabel) b.ariaLabel = this.ariaLabel; // said in place of the label
     this.textContent = "";
     this.append(b);
     this.button = b;
