@@ -10,7 +10,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail, toast, go, take, isOpen } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
-import { passwordsSettings } from "./settings.js";
+import { passwordsSettings, setUpApps } from "./settings.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
 import "../../kit/sidenav.js";
@@ -101,8 +101,14 @@ function generate(length = 20, symbols = true) {
   return [...r].map((x) => a[x % a.length]).join("");
 }
 
+// a secret by the app, which takes it off the clipboard again after a while (copying.rs); a user name
+// or a link, and all of it on a phone, by the page
+const PLAIN = ["Username", "Link"];
 async function copy(text, what) {
-  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
+  try {
+    if (PLAIN.includes(what) || !(await ask({ do: "copy", text }))?.copied) await navigator.clipboard.writeText(text);
+    toast(`${what} copied`);
+  }
   catch { toast(`${what} could not be copied`, "error"); }
 }
 
@@ -548,7 +554,7 @@ function firstView(page) {
     el("c-button", { label: a.button, full: true, onclick: () => {
       if (a.key === "add") { startEditing(fresh(1)); redraw(page); }
       else if (a.key === "import") go("passwordsSettings", { page: "import" });
-      else ask({ do: "setUp" }).then(() => go("passwordsSettings", { page: "apps" })).catch(fail);
+      else setUpApps(() => go("passwordsSettings", { page: "apps" })).catch(fail);
     } }));
   return el("div", { className: "pw-first" }, el("h1", { text: f.title }), el("p", { className: "pw-lead", text: f.lead }),
     el("div", { className: "pw-three" }, ...f.actions.map(card)),

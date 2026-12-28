@@ -6,10 +6,11 @@ import test, { mock } from "node:test";
 
 const node = (props = {}, ...children) => ({ ...props, children, style: {}, dataset: {}, isConnected: true, clientWidth: 900, clientHeight: 600,
   append(...c) { for (const x of c) x.isConnected = true; }, remove() { this.isConnected = false; }, replaceChildren() {}, addEventListener() {} });
-let removed = 0;
+let removed = 0, idle = null, contexts = 0;
+const made = [];
 class Map {
-  constructor() { this.canvas = node(); }
-  on() {} once() {} off() {} stop() {} redraw() {} resize() {}
+  constructor(options) { this.canvas = node(); made.push(options); }
+  on() {} once(what, then) { if (what === "idle") idle = then; } off() {} stop() {} redraw() {} resize() {}
   getCanvas() { return this.canvas; }
   getSource() { return { setData() {} }; }
   remove() { removed++; }
@@ -24,7 +25,7 @@ globalThis.page = {
   go() {}, fail: (e) => { throw e; }, ready: async () => {}, side: () => node(), tileBase: () => "", land: (s) => s, layers: () => ({ over: [], words: [] }),
 };
 globalThis.window = globalThis;
-globalThis.document = { head: { appendChild: (x) => x }, body: node(), querySelector: () => node() };
+globalThis.document = { createElement: () => ({ getContext() { contexts++; return null; } }), head: { appendChild: (x) => x }, body: node(), querySelector: () => node() };
 globalThis.getComputedStyle = () => ({ paddingLeft: "0", paddingRight: "0" });
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.requestAnimationFrame = () => 0;
@@ -62,5 +63,30 @@ test("the map in the page is never let go, however it was opened; out of it, aft
   photoMap.render(); await settled();
   mock.timers.tick(HOUR);
   assert.equal(removed, 2);
+  mock.timers.reset();
+});
+
+test("the graphics card is started while Photos has nothing to do, once, and never beside a map", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  arrive();
+  const { readyMap, forgetMap } = await import(`data:text/javascript,${encodeURIComponent(code)}#warm`);
+  made.length = removed = contexts = 0;
+  readyMap(); await settled();
+  assert.equal(contexts, 1);
+  assert.equal(made.length, 0, "both parts in one go hold the page up");
+  mock.timers.tick(50); await settled();
+  assert.ok(made.length === 1 && made[0].interactive === false && made[0].container.style.width === "64px");
+  idle();
+  assert.ok(removed === 1 && !made[0].container.isConnected, "the small one is taken away once drawn");
+  // after a lock too the card is still started
+  forgetMap(); readyMap(); mock.timers.tick(50); await settled();
+  assert.equal(contexts, 1);
+  // the pointer came between the two parts: the map itself is made, alone
+  const other = await import(`data:text/javascript,${encodeURIComponent(code)}#between`);
+  made.length = 0;
+  other.readyMap(); await settled();
+  other.mapSoon(); await settled();
+  mock.timers.tick(50); await settled();
+  assert.ok(made.length === 1 && made[0].interactive === undefined, `${made.length} made`);
   mock.timers.reset();
 });
