@@ -115,7 +115,8 @@ impl Drive {
             Ok(None) => State::default(),
             Ok(Some(b)) => serde_json::from_slice(&b).unwrap_or_else(|_| {
                 eprintln!("network key: its state is damaged, kept beside: {:?}", kept::set_aside(&f, &b));
-                State::default()
+                // it may have said off
+                State { on: false, ..State::default() }
             }),
             Err(e) => return eprintln!("network key: its state is not read: {e}"),
         };
@@ -292,11 +293,11 @@ mod tests {
         let again = Drive::default();
         again.open(dir.path());
         assert!(!again.state().unwrap().on);
-        // damaged: kept beside, and begun anew
+        // damaged: kept beside, begun anew, and off, as it may have said
         std::fs::write(dir.path().join(FILE), b"{\"on").unwrap();
         let anew = Drive::default();
         anew.open(dir.path());
-        assert_eq!(anew.state(), Some(State::default()));
+        assert_eq!(anew.state(), Some(State { on: false, ..State::default() }));
         assert!(std::fs::read_dir(dir.path()).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().contains("unreadable")));
         // not to be read: nothing is done, nothing written over
         std::fs::remove_file(dir.path().join(FILE)).ok();
