@@ -12,7 +12,7 @@ Your original is never changed, so you can always go back to it.
 1. Open the photo and click **Edit**.
 2. Under **Crop**, drag a corner or a side of the frame. Drag the photo to move it under the frame, or scroll to zoom it.
    - Pick a shape, such as **Square** or **16:9**, to keep the frame to it. **Turn the frame on its side** swaps wide and tall.
-   - Click **Turn left**, **Turn right** or **Mirror**. To straighten the photo, drag the dial beside **Angle** or type the degrees.
+   - Click **Turn left**, **Turn right** or **Mirror**. To straighten the photo, drag the dial beside **Straighten** or type the degrees.
    - The numbers beside the shapes are the size in pixels.
 3. Under **Adjust**, pick **Brightness**, **Contrast**, **Warmth** or **Saturation**, then move its slider.
 4. Under **Filters**, pick one of the small pictures of your photo, then set its **Strength**. **None** takes it away.
