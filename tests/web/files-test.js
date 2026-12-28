@@ -147,6 +147,33 @@ const tests = {
       await until("the drop", () => device.asked.some((a) => a.do === "dropped"));
     } finally { doing.list = list; }
   },
+  async "the side list stands still from one entry to the next, and New with it"() {
+    await fresh(["a.txt"]);
+    const { go } = await import("/app.js");
+    const entry = (label) => all(".fs c-sidebar button").find((b) => b.textContent.trim() === label);
+    const at = () => ["My files", "Recent", "Starred", "Trash"].map((l) => Math.round(entry(l).getBoundingClientRect().top)).join();
+    const was = at();
+    for (const view of ["starred", "recent", "trash", "mine"]) {
+      go("files", { view });
+      await until(view, () => entry(view === "mine" ? "My files" : view[0].toUpperCase() + view.slice(1)).matches("[aria-selected=true], [aria-current], .on"));
+      check(`the list under ${view}`, at() === was && !document.querySelector(".fs c-sidebar c-button button").disabled, [was, at()]);
+    }
+  },
+  async "Move here is clear of Monty, with his hat too"() {
+    await fresh(["a.txt", "In/b.txt"]);
+    const { files } = await import("/screens/files/files.js"), root = document.documentElement;
+    const had = root.className;
+    try {
+      files.pick(["a.txt"]);
+      document.querySelector(".fs-top [aria-label=Move]").click();
+      await until("the panel", () => document.querySelector(".fs-dirs"));
+      for (const [hat, room] of [[false, 84], [true, 104]]) {
+        root.classList.add("monty-out"); root.classList.toggle("monty-hat", hat);
+        const b = document.querySelector(".fs-pane > c-button:last-child").getBoundingClientRect();
+        check(hat ? "with his hat" : "without it", b.height > 0 && innerHeight - b.bottom >= room, innerHeight - b.bottom);
+      }
+    } finally { root.className = had; document.querySelector(".fs-pane header [aria-label=Close]").click(); }
+  },
   async "New opens its menu though the page is drawn again meanwhile"() {
     await fresh(["a.txt"]);
     const { files } = await import("/screens/files/files.js");
