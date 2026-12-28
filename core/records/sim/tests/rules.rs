@@ -1,8 +1,9 @@
 //! Each rule of the core that a writer who does not keep to it could break,
 //! told directly: with the rule out of the code, its test fails.
 use commonty_records::codec::{Reader, Writer};
+use commonty_records::checkpoint::Head;
 use commonty_records::replica::set;
-use commonty_records::{hash, Access, Batch, Hash, Kind, LogId, Op, PageStore as _, Replica, Seal};
+use commonty_records::{hash, Access, Batch, Checkpoint, Hash, Kind, LogId, Op, PageStore as _, Replica, Seal};
 use commonty_records_sim::io::{MemDisk, SimSeal};
 
 type Device = Replica<MemDisk, SimSeal>;
@@ -715,4 +716,46 @@ fn a_checkpoint_is_vouched_for_by_all_who_could_write() {
     // nobody who agreed writes now
     assert!(!took(Some(&[A, B, H]), &[C]));
     assert!(!took(Some(&[]), &[A, C]));
+}
+
+/// What A shows of its own and of B's, and whether it still writes, after the
+/// listed member H vouches for a checkpoint of its own making, which names H
+/// alone and covers nothing of anyone else
+fn after_a_word_of_ones_own(floor: &[(LogId, u64)], num: u64) -> (bool, [Option<String>; 3], bool) {
+    let mut acc = access(&[A, B, H]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    put(&mut a, "f", "of a");
+    put(&mut b, "g", "of b");
+    exchange(&mut a, &mut b);
+    let mut h = Liar::new(H);
+    h.say(1, &[], None, Vec::new(), &mut [&mut a, &mut b]);
+    let frontier = [(H, Head { count: 1, last: h.prev, num })].into();
+    let cp = Checkpoint { access: 0, after: None, frontier, floor: floor.iter().copied().collect(), root: Vec::new() };
+    let plain = Batch { log: H, n: 1, num: 2, prev: h.prev, seen: Vec::new(), ack: Some(cp.id()), ops: Vec::new() }.encode();
+    let mut head = Writer::default();
+    head.varint(1);
+    head.raw(&H);
+    head.varint(1);
+    head.bytes(&SimSeal.seal(&H, 1, &plain));
+    head.raw(&cp.manifest());
+    acc.vouch(cp.id(), vec![H]);
+    a.set_access(acc.clone());
+    b.set_access(acc);
+    let taken = a.start_from_head(&head.0, |_| None);
+    let wrote = a.write(vec![op("h", "later")], 0).is_ok();
+    exchange(&mut a, &mut b);
+    (taken, ["f", "g", "h"].map(|f| value(&a, f)), wrote)
+}
+
+/// One listed member's word takes nothing another confirmed, and stops nobody
+#[test]
+fn a_member_who_vouches_for_its_own_making_takes_no_ones_changes() {
+    let mut wrong = Vec::new();
+    for (what, floor, num) in [("only itself", vec![], 1), ("a floor over others", vec![(A, 1000), (B, 1000)], 1), ("the highest number", vec![], u64::MAX)] {
+        let (taken, shown, wrote) = after_a_word_of_ones_own(&floor, num);
+        if shown != ["of a", "of b", "later"].map(|v| Some(v.to_string())) || !wrote {
+            wrong.push(format!("{what}: taken {taken}, shown {shown:?}, writes {wrote}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
