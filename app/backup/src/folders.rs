@@ -490,7 +490,12 @@ pub fn back_up<S: Sink>(store: &mut S, device: &str, time: u64, scanned: &Scan, 
     // before anything is read: the next backup goes by it
     let started = scanned.began;
     let index = match parent {
-        Some(p) => ParentIndex::read(store, p)?,
+        // one that cannot be read, damaged or its box away, keeps no later
+        // backup from being made: every file is read then
+        Some(p) => ParentIndex::read(store, p).unwrap_or_else(|e| {
+            eprintln!("backups: every file is read, as the backup before cannot be: {e}");
+            ParentIndex::default()
+        }),
         None => ParentIndex::default(),
     };
     progress.set_phase(1);

@@ -204,7 +204,7 @@ fn a_check_tells_damage_from_a_box_that_is_away_and_every_device_sees_it() {
 
     for b in &w.boxes {
         for n in b.list("pieces/").unwrap() {
-            b.tamper(&n, 300);
+            b.delete(&n).unwrap();
         }
     }
     let rb = read_back(&s, &ids).unwrap();
@@ -214,6 +214,44 @@ fn a_check_tells_damage_from_a_box_that_is_away_and_every_device_sees_it() {
     assert!(again.is_damaged());
     // the commit's own, and both of these
     assert_eq!(again.checks.len(), 3);
+
+    // this device still had a copy of what was lost: it goes up again, and
+    // the next check finds the backup whole
+    w.c.lock().unwrap().flush().unwrap();
+    let rb = read_back(&s, &ids).unwrap();
+    assert!(rb.bad.is_empty() && rb.unknown.is_empty());
+    assert!(record_check(&mut s, &mut snap, CheckKind::Full, &rb, 700).unwrap());
+    assert!(!load(&s, "laptop", "100").unwrap().is_damaged());
+}
+
+// All of a backup is gone from the boxes and from here. The next one is made
+// all the same, reads every file though none changed, and is whole
+#[test]
+fn the_next_backup_sends_again_what_the_boxes_lost() {
+    let w = world();
+    home(&w);
+    let mut s = store(&w.c);
+    let mut one = backup(&w, &mut s, 100, None).snapshot;
+    let ids = chunks_to_read(&s, &one, ReadBackPlan::Full, None).unwrap();
+    for b in &w.boxes {
+        for n in b.list("pieces/").unwrap() {
+            b.delete(&n).unwrap();
+        }
+    }
+    for f in std::fs::read_dir(w.dir.path().join("dev/cache")).unwrap() {
+        std::fs::remove_file(f.unwrap().path()).unwrap();
+    }
+    let rb = read_back(&s, &ids).unwrap();
+    assert_eq!(rb.bad.len(), ids.len());
+    // its record is gone with the rest: the check is told to storage all the same
+    let _ = record_check(&mut s, &mut one, CheckKind::Full, &rb, 600);
+    let next = backup(&w, &mut s, 700, Some(&one)).snapshot;
+    assert!(next.left_out.is_empty());
+    let to = w.dir.path().join("to");
+    std::fs::create_dir(&to).unwrap();
+    let r = restore_backup(&store(&w.c), "laptop", "700", &to).unwrap();
+    assert!(r.whole(), "{r:?}");
+    same(&w.dir.path().join("home"), &to.join("home"));
 }
 
 #[test]

@@ -301,10 +301,11 @@ impl BackupStore for ClientStore {
         Ok(ids.iter().map(|id| got.get(id).copied().unwrap_or(ChunkCheck::Missing)).collect())
     }
 
-    fn forget(&mut self, _id: &ChunkId) -> Result<()> {
-        // the backup is marked damaged by its check; storage drops a chunk
-        // whose pieces are gone when it repairs
-        Ok(())
+    // storage looks for itself, and only then stops counting on it
+    fn forget(&mut self, id: &ChunkId) -> Result<()> {
+        let Some(len) = self.len_of(id)? else { return Ok(()) };
+        let r = StoreRef { id: *id, len: len as u64 };
+        self.with(move |c| c.backup_lost(&[r]).map(drop))
     }
 }
 

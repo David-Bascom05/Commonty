@@ -403,8 +403,7 @@ test that failed:
 - *(j)* A box that was away marked a backup damaged for good; saving a check
   could undo what another device had written of the backup.
 
-Of backups of folders, all but the last mended. Tests that failed: for the second
-and third; that a folder cannot be listed to its end no test provokes:
+Of backups of folders, all mended. Tests that failed: for all but the first; that a folder cannot be listed to its end no test provokes:
 
 - *(j)* What could not be listed, and links that could not be read, were left
   out with nothing said, and no backup's record named what it lacks.
@@ -412,10 +411,12 @@ and third; that a folder cannot be listed to its end no test provokes:
   times, was taken as unchanged by every later backup.
 - *(j)* A link that took a file's name after the scan was followed, and a pipe
   held the backup up for ever.
-- *(j)* **Open.** A chunk that no box has whole any more is found damaged and
-  told, but the next backup does not send it again, though its bytes are on the
-  disk: storage still lists the chunk, and takes it as there. It needs a way to
-  say "this one is lost" in storage.
+- *(j)* A chunk that no box had whole any more was found and told, but the next
+  backup did not send it again, though its bytes were on the disk: storage still
+  listed it, and took it as there. Storage now stops counting on the bundle it
+  sat in (`backup_lost`), once it has read it back itself with every box
+  answering. What the device still has a copy of goes up again at once, the rest
+  with the next backup that has the bytes. Nothing is deleted by it.
 
 ## The order of proving
 
