@@ -65,6 +65,15 @@ impl HeldKey {
         HeldKey::load_named(store, name, pin)
     }
 
+    /// The key `make` left under `name`. Never another in its place: a storage
+    /// is sealed to that one
+    pub(crate) fn made(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<HeldKey, String> {
+        match store.get(name, pin) {
+            Ok(None) => Err("no new key was made for this device".into()),
+            _ => HeldKey::load_named(store, name, pin),
+        }
+    }
+
     pub fn load_named(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<HeldKey, String> {
         let got = match store.get(name, pin) {
             Err(commonty_app_keystore::Error::Gone) => return Err(KEY_GONE.into()),
@@ -610,7 +619,7 @@ mod tests {
         let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         as_it_was(&store, OLD);
         std::fs::create_dir_all(dir.path().join(crate::device::AGAIN)).unwrap();
-        crate::again::taking(dir.path(), DEVICE_KEY_AGAIN, &FileDeviceKey::from_secret(KEY).public(), None).unwrap();
+        crate::again::taking(dir.path(), DEVICE_KEY_AGAIN).unwrap();
         one_pin(&store, dir.path(), OLD).unwrap();
         assert!(opens(&store, DEVICE_KEY_AGAIN, EARLIER));
         crate::again::taken(dir.path()).unwrap();

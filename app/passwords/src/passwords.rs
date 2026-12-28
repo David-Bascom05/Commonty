@@ -722,12 +722,15 @@ impl PasswordsExt for Device {
                 self.change_settings(|s| s.passwords = true)?;
                 p.start_if_set_up();
                 follow(p);
-                let opened = self.passwords_unlock(&said).inspect_err(|_| {
+                let opened = self.passwords_unlock(&said);
+                // nor is it on while the person is asked about what is kept here: their answer turns it on
+                let on = matches!(opened, Ok(Opened::AsItWas | Opened::Renewed(_)));
+                if !on {
                     let _ = self.change_settings(|s| s.passwords = false);
                     p.stop();
                     follow(p);
-                })?;
-                with(view(p, true)?, opened)
+                }
+                with(view(p, on)?, opened?)
             }
             Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("open Passwords first".into()),
             Some("setUp") => {
