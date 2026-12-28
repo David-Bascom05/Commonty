@@ -1,5 +1,5 @@
 use commonty_voice::keys::{self, mac, Chord, Key};
-use commonty_voice::typing::{Action, Clipboard};
+use commonty_voice::typing::{Action, Clipboard, paste_through};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSWorkspace};
 use objc2_foundation::NSString;
 use std::ffi::c_void;
@@ -227,7 +227,8 @@ pub fn type_plan(plan: &[Action]) -> Result<(), Error> {
 /// The name of the app in front, as the person knows it ("KeePassXC"); never a window's title.
 pub fn active_app() -> Option<String> {
     let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
-    app.localizedName().map(|n| n.to_string())
+    let (id, shown) = (app.bundleIdentifier().map(|i| i.to_string()), app.localizedName().map(|n| n.to_string()));
+    commonty_voice::settings::mac_app(id.as_deref(), shown.as_deref())
 }
 
 /// The general pasteboard, for the paste fallback: text in and out, the text placed marked
@@ -251,14 +252,8 @@ impl Clipboard for SystemClipboard {
         pb.setString_forType(&NSString::from_str(""), &mark);
     }
 
-    fn restore(&mut self, was: Option<String>) {
-        let pb = NSPasteboard::generalPasteboard();
-        pb.clearContents();
-        if let Some(t) = was {
-            // SAFETY: as above.
-            let ty = unsafe { NSPasteboardTypeString };
-            pb.setString_forType(&NSString::from_str(&t), ty);
-        }
+    fn clear(&mut self) {
+        NSPasteboard::generalPasteboard().clearContents();
     }
 }
 
@@ -280,11 +275,11 @@ pub fn paste_keys() -> Result<(), Error> {
 
 /// Types through the clipboard: the previous text is put back after `after`.
 pub fn paste_text(text: &str, after: Duration) -> Result<(), Error> {
-    let mut c = SystemClipboard;
-    let was = c.get();
-    c.set_concealed(text);
-    let r = paste_keys();
-    std::thread::sleep(after);
-    c.restore(was);
+    let mut r = Ok(());
+    paste_through(&mut SystemClipboard, text, || {
+        r = paste_keys();
+        std::thread::sleep(after);
+        r.is_ok()
+    });
     r
 }

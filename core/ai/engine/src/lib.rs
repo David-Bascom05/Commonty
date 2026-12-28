@@ -9,7 +9,7 @@ pub use backend::Ggml;
 use std::hash::{DefaultHasher, Hasher};
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong, c_uint, c_ulonglong, c_void};
 use std::path::Path;
-use std::sync::atomic::AtomicI32;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 #[repr(C)]
 struct Raw {
@@ -35,7 +35,7 @@ macro_rules! native {
 native! {
     fn ce_whisper_open(path: *const c_char, use_gpu: c_int) -> *mut Raw;
     fn ce_whisper_close(w: *mut Raw);
-    fn ce_whisper_run(w: *mut Raw, pcm: *const c_float, n: c_int, lang: *const c_char, threads: c_int, narrow: c_int) -> c_int;
+    fn ce_whisper_run(w: *mut Raw, pcm: *const c_float, n: c_int, lang: *const c_char, threads: c_int, narrow: c_int, hurry: *const c_int) -> c_int;
     fn ce_whisper_segments(w: *mut Raw) -> c_int;
     fn ce_whisper_t0(w: *mut Raw, i: c_int) -> c_longlong;
     fn ce_whisper_t1(w: *mut Raw, i: c_int) -> c_longlong;
@@ -137,6 +137,11 @@ impl Whisper {
     /// Recognises 16 kHz mono samples in [-1, 1]. `language` is a code
     /// ("en", "zh") or `None` to detect it. Never translates.
     pub fn transcribe(&mut self, pcm: &[f32], language: Option<&str>, threads: usize) -> Result<Recognised, Error> {
+        self.transcribe_while(pcm, language, threads, &AtomicI32::new(0))?.ok_or(Error::Engine)
+    }
+
+    /// The same, given up as soon as `hurry` is set: None.
+    pub fn transcribe_while(&mut self, pcm: &[f32], language: Option<&str>, threads: usize, hurry: &AtomicI32) -> Result<Option<Recognised>, Error> {
         if pcm.is_empty() || pcm.len() > MAX_SAMPLES {
             return Err(Error::Audio);
         }
@@ -150,16 +155,19 @@ impl Whisper {
         let lp = lang.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
         // the short way first (a window as long as the speech), and the whole window if what it said looks wrong
         let seconds = pcm.len() as f32 / 16_000.0;
-        let mut recognised = self.pass(pcm, lp, threads, true)?;
-        if seconds < 25.0 && looks_wrong(&recognised, seconds) {
-            recognised = self.pass(pcm, lp, threads, false)?;
+        let first = self.pass(pcm, lp, threads, true, hurry)?;
+        if seconds < 25.0 && first.as_ref().is_some_and(|r| looks_wrong(r, seconds)) {
+            return self.pass(pcm, lp, threads, false, hurry);
         }
-        Ok(recognised)
+        Ok(first)
     }
 
-    fn pass(&mut self, pcm: &[f32], lp: *const c_char, threads: usize, narrow: bool) -> Result<Recognised, Error> {
-        // SAFETY: pcm is valid for its length; raw is live while self is.
-        let rc = unsafe { ce_whisper_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, lp, threads.clamp(1, 64) as c_int, narrow as c_int) };
+    fn pass(&mut self, pcm: &[f32], lp: *const c_char, threads: usize, narrow: bool, hurry: &AtomicI32) -> Result<Option<Recognised>, Error> {
+        // SAFETY: pcm is valid for its length, and `hurry` for the call; raw is live while self is.
+        let rc = unsafe { ce_whisper_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, lp, threads.clamp(1, 64) as c_int, narrow as c_int, hurry.as_ptr()) };
+        if hurry.load(Relaxed) != 0 {
+            return Ok(None);
+        }
         if rc != 0 {
             return Err(Error::Engine);
         }
@@ -179,7 +187,7 @@ impl Whisper {
             }
             let l = ce_whisper_lang(self.raw);
             let language = if l.is_null() { String::new() } else { CStr::from_ptr(l).to_string_lossy().into_owned() };
-            Ok(Recognised { language, segments })
+            Ok(Some(Recognised { language, segments }))
         }
     }
 }

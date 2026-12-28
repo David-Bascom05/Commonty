@@ -38,8 +38,9 @@ void ce_whisper_close(ce_whisper * w) {
 }
 
 // Recognises 16 kHz mono f32 samples. `lang` is a code or "auto" (null is
-// auto); never translates. Returns 0 on success.
-int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, int threads, int narrow) {
+// auto); never translates. Returns 0 on success, and gives up when another
+// thread sets `hurry` (null: never).
+int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, int threads, int narrow, const int * hurry) {
     if (!w || !pcm || n <= 0) return -1;
     whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.print_progress = false;
@@ -69,6 +70,10 @@ int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, 
     p.language = (lang && std::strcmp(lang, "auto") != 0) ? lang : "auto";
     // whisper.cpp's detect_language means "say the language and stop, recognise nothing": the language "auto" is what asks it to guess and go on
     p.detect_language = false;
+    if (hurry) {
+        p.abort_callback = [](void * h) { return *(const volatile int *) h != 0; };
+        p.abort_callback_user_data = const_cast<int *>(hurry);
+    }
     return whisper_full(w->ctx, p, pcm, n);
 }
 

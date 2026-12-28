@@ -21,7 +21,6 @@ crate: impl Recorder :: pub fn heard(&self) -> String
 crate: impl Recorder :: pub fn hint(&self, languages: Vec<String>, context: Vec<String>)
 crate: impl Recorder :: pub fn is_full(&self, run: u64) -> bool
 crate: impl Recorder :: pub fn level(&self) -> f32
-crate: impl Recorder :: pub fn models_changed(&self)
 crate: impl Recorder :: pub fn new(source: Arc<dyn Source>) -> Recorder
 crate: impl Recorder :: pub fn recording(&self) -> Option<(Kind, f32)>
 crate: impl Recorder :: pub fn retry(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
@@ -52,9 +51,9 @@ crate: pub struct Context<'a> :: pub title: &'a str
 crate: pub struct Context<'a> :: pub vocab: &'a Vocabulary
 crate: pub struct Ears
 crate: pub struct Engines
+crate: pub struct Engines :: pub anew: Option<Anew>
 crate: pub struct Engines :: pub brain: Option<Arc<dyn Backend>>
 crate: pub struct Engines :: pub ears: Arc<dyn Backend>
-crate: pub struct Engines :: pub small: bool
 crate: pub struct Engines :: pub vad: Option<Mutex<Vad>>
 crate: pub struct Engines :: pub warm: Option<Arc<dyn Fn() + Send + Sync>>
 crate: pub struct Pair
@@ -64,11 +63,12 @@ crate: pub trait Capture: Send
 crate: pub trait Capture: Send :: fn level(&self) -> f32
 crate: pub trait Source: Send + Sync
 crate: pub trait Source: Send + Sync :: fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String>
+crate: pub type Anew = Arc<dyn Fn(&[String]) -> bool + Send + Sync>
 crate: pub type Sink = Box<dyn FnMut(&[f32]) + Send>
 crate::live: impl Backend for Rest<'_>
 crate::live: impl Hearing
 crate::live: impl Hearing :: pub fn begin(buf: Arc<Mutex<AudioBuffer>>, engines: Arc<Mutex<Option<Arc<Engines>>>>, heard: Arc<Mutex<String>>, hint: (Vec<String>, Vec<String>)) -> Hearing
-crate::live: impl Hearing :: pub fn finish<'a>(mut self, ears: &'a dyn Backend, small: bool, pcm: &[f32]) -> Rest<'a>
+crate::live: impl Hearing :: pub fn finish<'a>(mut self, ears: &'a dyn Backend, pcm: &[f32]) -> Rest<'a>
 crate::live: impl Hearing :: pub fn over(&self, ears: Option<&dyn Backend>)
 crate::live: impl Sentences
 crate::live: impl State

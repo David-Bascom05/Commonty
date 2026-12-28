@@ -128,7 +128,8 @@ impl Dictator {
     fn finish<H: Host>(&mut self, h: &mut H) {
         let app = self.target.take();
         let Some(run) = self.run.take() else { return };
-        let mode = h.account().mode_for(app.as_deref()).unwrap_or(Mode::Raw);
+        let account = h.account();
+        let mode = account.mode_for(app.as_deref()).unwrap_or(Mode::Raw);
         let text = match h.finish(run, app.as_deref()) {
             Ok(t) => t,
             Err(e) => {
@@ -144,13 +145,18 @@ impl Dictator {
             h.note("The keyboard moved to another app: what you said is in your history");
             return;
         }
+        // typed or pasted, a line break goes in only where it cannot run or send what stands there
+        let text = if account.takes_lines(app.as_deref()) { text } else { crate::typing::on_one_line(&text) };
+        if text.is_empty() {
+            return;
+        }
         match h.type_text(&text, mode) {
             Ok(()) => {}
             Err(TypeError::Refused(why)) => h.note(&why),
             Err(TypeError::Unsuitable) => {
-                // the clipboard, for the text only a paste can carry; never into a terminal
-                if mode == Mode::Code {
-                    h.note("That text cannot be typed into a terminal key by key");
+                // the clipboard, for the text only a paste can carry; never into a terminal, or what may be one
+                if mode == Mode::Code || app.is_none() {
+                    h.note("That text cannot be typed here key by key");
                 } else if let Err(e) = h.paste_text(&text) {
                     h.note(&e);
                 }
@@ -259,6 +265,24 @@ mod tests {
         let mut t = Fake { app: vec![app("Konsole")], said: "ls".into(), ..Default::default() };
         press_release(&mut t);
         assert_eq!(t.typed, [("ls".to_string(), Mode::Code)]);
+    }
+
+    #[test]
+    fn a_line_break_goes_only_where_it_can_neither_run_nor_send_what_stands_there() {
+        for at in ["Gnome-terminal", "org.gnome.Ptyxis", "WindowsTerminal", "idea64", "jetbrains-idea", "Code", "Slack", "Firefox", "an app nobody knows", "?", "thunderbird"] {
+            let at = (at != "?").then(|| at.to_string());
+            let lines = at.as_deref() == Some("thunderbird");
+            let text = if lines { "sudo reboot\nnow" } else { "sudo reboot now" };
+            let mut f = Fake { app: vec![at.clone()], said: "sudo reboot\nnow".into(), ..Default::default() };
+            press_release(&mut f);
+            assert_eq!(f.typed[0].0, text, "{at:?}");
+            assert_eq!(crate::typing::plan(&f.typed[0].0, f.typed[0].1).contains(&crate::typing::Action::Return), lines, "{at:?}");
+            // pasted: the same, and into a terminal or an unknown window nothing
+            let mut p = Fake { app: vec![at.clone()], said: "sudo reboot\nnow".into(), type_result: Some(TypeError::Unsuitable), ..Default::default() };
+            press_release(&mut p);
+            let never = at.as_deref().is_none_or(crate::settings::is_terminal);
+            assert_eq!(p.pasted, if never { vec![] } else { vec![text.to_string()] }, "{at:?}");
+        }
     }
 
     #[test]

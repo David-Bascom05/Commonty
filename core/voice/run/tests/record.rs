@@ -76,7 +76,7 @@ impl Source for Script {
 fn recorder(closed: &Arc<AtomicBool>) -> Recorder {
     let ears = Ggml::new();
     ears.load(&LoadSpec { sha256: "t".into(), context: 0, slots: 1, gpu_layers: Some(0), cpu_moe: 0, threads: 4 }, &model(), None).unwrap();
-    Recorder::with_engines(Arc::new(Script { pcm: jfk(), closed: closed.clone() }), Engines { ears: Arc::new(ears), brain: None, vad: None, warm: None, small: false })
+    Recorder::with_engines(Arc::new(Script { pcm: jfk(), closed: closed.clone() }), Engines { ears: Arc::new(ears), brain: None, vad: None, warm: None, anew: None })
 }
 
 fn ctx<'a>(account: &'a Account, device: &'a Device, vocab: &'a Vocabulary) -> Context<'a> {
@@ -242,7 +242,7 @@ impl Source for Live {
 fn the_words_so_far_come_while_a_dictation_is_spoken_and_are_gone_when_it_ends() {
     let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
     let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(50)));
-    let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, small: false });
+    let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, anew: None });
     r.start(Kind::Dictation, None).unwrap();
     assert_eq!(r.heard(), "", "nothing yet");
     // a second and a half is the least that is asked for, and a pass comes every second
@@ -320,7 +320,7 @@ fn the_small_model_is_asked_where_the_person_stops_and_in_short_pieces() {
     }
     let all = Arc::new(AtomicBool::new(false));
     let ears = Arc::new(Talking::default());
-    let r = Recorder::with_engines(Arc::new(Fast(pcm, all.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, small: true });
+    let r = Recorder::with_engines(Arc::new(Fast(pcm, all.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, anew: Some(Arc::new(|_| true)) });
     let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
     r.start(Kind::Dictation, None).unwrap();
     while !all.load(Ordering::SeqCst) {
@@ -346,7 +346,7 @@ fn what_was_said_is_written_down_while_it_is_spoken_and_only_the_last_stretch_is
     }
     let (whole, all) = (pcm.len(), Arc::new(AtomicBool::new(false)));
     let ears = Arc::new(Talking::default());
-    let r = Recorder::with_engines(Arc::new(Fast(pcm, all.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, small: false });
+    let r = Recorder::with_engines(Arc::new(Fast(pcm, all.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, anew: None });
     let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
     r.start(Kind::Dictation, None).unwrap();
     while !all.load(Ordering::SeqCst) {
@@ -370,7 +370,7 @@ fn what_was_heard_with_other_words_to_expect_is_heard_again() {
     for (languages, again) in [(vec![], 0), (vec!["de".to_string()], 1)] {
         let all = Arc::new(AtomicBool::new(false));
         let ears = Arc::new(Talking::default());
-        let r = Recorder::with_engines(Arc::new(Fast(pcm.clone(), all.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, small: false });
+        let r = Recorder::with_engines(Arc::new(Fast(pcm.clone(), all.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, anew: None });
         r.hint(languages, v.context(400));
         r.start(Kind::Dictation, None).unwrap();
         let began = std::time::Instant::now();
@@ -423,7 +423,7 @@ impl commonty_ai_runtime::backend::Backend for Endless {
 fn a_recording_thrown_away_or_locked_ends_the_pass_that_runs_and_leaves_nothing_in_the_engine() {
     for lock in [false, true] {
         let ears = Arc::new(Endless::default());
-        let r = Recorder::with_engines(Arc::new(Fast(vec![0.1; 48_000], Default::default())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, small: false });
+        let r = Recorder::with_engines(Arc::new(Fast(vec![0.1; 48_000], Default::default())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, anew: None });
         r.start(Kind::Dictation, None).unwrap();
         let began = std::time::Instant::now();
         while !ears.begun.load(Ordering::SeqCst) {
@@ -441,7 +441,7 @@ fn a_recording_thrown_away_or_locked_ends_the_pass_that_runs_and_leaves_nothing_
 fn a_lock_in_the_middle_of_a_recording_ends_all_that_listens_to_it() {
     let open = Arc::new(AtomicBool::new(false));
     let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(10)));
-    let r = Recorder::with_engines(Arc::new(Live(open.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, small: false });
+    let r = Recorder::with_engines(Arc::new(Live(open.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, anew: None });
     r.start(Kind::Dictation, None).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1800));
     assert!(Arc::strong_count(&ears) > 1);
@@ -456,7 +456,7 @@ fn a_lock_in_the_middle_of_a_recording_ends_all_that_listens_to_it() {
 fn a_computer_too_slow_to_hear_while_the_words_are_spoken_shows_none_and_keeps_its_engine_for_the_end() {
     let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
     let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(1500)));
-    let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, small: false });
+    let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None, anew: None });
     r.start(Kind::Dictation, None).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(5500));
     assert_eq!(r.heard(), "", "a pass of 1.5 s is over the limit: nothing shown");
@@ -469,7 +469,7 @@ fn a_computer_too_slow_to_hear_while_the_words_are_spoken_shows_none_and_keeps_i
 fn a_recording_is_ended_only_by_whoever_began_it() {
     let closed = Arc::new(AtomicBool::new(false));
     let ears = Arc::new(Counting(Default::default(), std::time::Duration::ZERO));
-    let r = Recorder::with_engines(Arc::new(Script { pcm: vec![0.1; 16_000], closed: closed.clone() }), Engines { ears, brain: None, vad: None, warm: None, small: false });
+    let r = Recorder::with_engines(Arc::new(Script { pcm: vec![0.1; 16_000], closed: closed.clone() }), Engines { ears, brain: None, vad: None, warm: None, anew: None });
     let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
     let dir = std::path::Path::new("/nonexistent");
     let first = r.start(Kind::Dictation, None).unwrap();
@@ -487,7 +487,7 @@ fn a_recording_says_when_nothing_more_of_it_is_kept() {
     let most = commonty_voice::audio::MAX_SECONDS * 16_000;
     for (samples, full) in [(most - 1, false), (most, true), (most + 1600, true)] {
         let ears = Arc::new(Counting(Default::default(), std::time::Duration::ZERO));
-        let r = Recorder::with_engines(Arc::new(Script { pcm: vec![0.1; samples], closed: closed.clone() }), Engines { ears, brain: None, vad: None, warm: None, small: false });
+        let r = Recorder::with_engines(Arc::new(Script { pcm: vec![0.1; samples], closed: closed.clone() }), Engines { ears, brain: None, vad: None, warm: None, anew: None });
         let run = r.start(Kind::Dictation, None).unwrap();
         assert_eq!(r.is_full(run), full, "{samples}");
         assert!(!r.is_full(run + 1));

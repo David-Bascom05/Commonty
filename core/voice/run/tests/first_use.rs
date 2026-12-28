@@ -1,7 +1,7 @@
 //! The first use of Dictation on a computer: nothing is downloaded yet, the person holds the
 //! shortcut, and then the models arrive and it works. The first test needs no network; the
 //! second downloads the built-in set from its pinned addresses with the app's own download code
-//! (about 2.5 GB) and is run by hand: `cargo test -p commonty-voice-run --test first_use -- --ignored --nocapture`.
+//! (about 1.9 GB) and is run by hand: `cargo test -p commonty-voice-run --test first_use -- --ignored --nocapture`.
 use commonty_ai_runtime::fetch::Https;
 use commonty_ai_runtime::store::Store;
 use commonty_voice::models;
@@ -49,14 +49,14 @@ fn before_the_models_are_downloaded_dictation_says_so_and_keeps_nothing() {
 }
 
 #[test]
-#[ignore = "downloads 2.5 GB"]
+#[ignore = "downloads 1.5 GB"]
 fn from_nothing_to_typed_text_with_the_real_models() {
     let dir = std::env::temp_dir().join(format!("first-use-real-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::new(&dir).unwrap();
     assert_eq!(models::missing(&store).len(), models::built_in().len(), "a new computer has none");
-    // what a first use fetches: both speech models, the voice detection and the clean-up model; not Whisper
-    let wanted: Vec<_> = models::built_in().into_iter().filter(|w| w.role != models::Role::Whisper).collect();
+    // what a first use fetches: the small speech model, the voice detection and the clean-up model
+    let wanted: Vec<_> = models::built_in().into_iter().filter(|w| matches!(w.role, models::Role::Small | models::Role::Voice | models::Role::Brain)).collect();
     for w in wanted {
         let started = Instant::now();
         let mut last = 0;
@@ -64,7 +64,7 @@ fn from_nothing_to_typed_text_with_the_real_models() {
         assert_eq!(last, w.file.size, "every byte arrived");
         println!("{:?}: {} bytes in {:.0?} -> {}", w.role, w.file.size, started.elapsed(), path.display());
     }
-    assert_eq!(models::missing(&store), [models::Role::Whisper], "only Whisper is not here: no one asked for a language that needs it");
+    assert_eq!(models::hears(&store, &[]), Some(models::Role::Small), "the larger ones are asked for");
     let (account, device, vocab) = (Account::default(), Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
     assert!(account.clean_up, "clean-up is on by default");
     let r = Recorder::new(Arc::new(Heard(jfk())));

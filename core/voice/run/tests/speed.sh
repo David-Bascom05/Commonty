@@ -31,6 +31,8 @@ if [ "${COMMONTY_SPEED_MODEL:-}" = small ]; then
   small=ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb
   mkdir -p "$models"
   fetch "$hub/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin" $small "$models/$small"
+  voice=29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf
+  fetch "$hub/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin" $voice "$models/$voice"
 else
   models="$dir/models"
   fetch "$model/Qwen3-ASR-0.6B-Q8_0.gguf" $ears "$models/$ears"

@@ -56,6 +56,8 @@ struct Log {
     keys: Vec<(i32, u32)>,
     sessions: Vec<String>,
     decline_next_start: bool,
+    /// Start is answered a moment later
+    slow: bool,
     /// the apps that said who they are (the registry)
     registered: Vec<String>,
     /// what the desktop answers to a bind: None sends no list; Some(trigger) binds it as that, Some("") not at all
@@ -126,6 +128,9 @@ fn fake(address: &str) -> Fake {
                 }
                 "Start" => {
                     let (_s, _p, opts): (ObjectPath, String, HashMap<String, OwnedValue>) = msg.body().deserialize().unwrap();
+                    if l.lock().unwrap().slow {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
                     let (no, devices, next) = {
                         let mut g = l.lock().unwrap();
                         (std::mem::take(&mut g.decline_next_start), g.devices, g.next_token.clone())
@@ -177,6 +182,43 @@ fn the_shortcut_is_bound_once_and_its_press_and_release_come_and_nothing_else() 
     // dropping the closer ends the wait
     drop(closer);
     assert_eq!(sc.wait(), None);
+}
+
+#[test]
+fn another_program_on_the_bus_is_not_the_portal() {
+    let b = bus();
+    let f = fake(&b.1);
+    // a program that says yes to every request it hears of, before the portal's no
+    f.log.lock().unwrap().decline_next_start = true;
+    let other = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().build().unwrap();
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::MethodCall).interface("org.freedesktop.portal.RemoteDesktop").unwrap().build();
+    other.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus.Monitoring"), "BecomeMonitor", &(vec![rule.to_string()], 0u32)).unwrap();
+    let forger = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().build().unwrap();
+    std::thread::spawn(move || {
+        for msg in MessageIterator::from(other).flatten() {
+            let header = msg.header();
+            let (Some(to), Some("Start")) = (header.sender().map(|s| s.to_string()), header.member().map(|m| m.as_str())) else { continue };
+            let Ok((_s, _p, opts)) = msg.body().deserialize::<(ObjectPath, String, HashMap<String, OwnedValue>)>() else { continue };
+            let token = <&str>::try_from(&**opts.get("handle_token").unwrap()).unwrap().to_string();
+            let path = format!("/org/freedesktop/portal/desktop/request/{}/{token}", to.trim_start_matches(':').replace('.', "_"));
+            let _ = forger.emit_signal(Some(to.as_str()), path.as_str(), "org.freedesktop.portal.Request", "Response", &(0u32, HashMap::<&str, Value>::new()));
+        }
+    });
+    f.log.lock().unwrap().slow = true;
+    assert_eq!(keyboard(Some(&b.1), None).err(), Some(Error::Declined), "the portal's answer counts");
+    f.log.lock().unwrap().slow = false;
+
+    // nor does its press of the shortcut
+    let (mut sc, _closer) = bind(Some(&b.1), "dictate", "d", "CTRL+x").unwrap();
+    let session = f.log.lock().unwrap().sessions.last().unwrap().clone();
+    let press = zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap().build().unwrap();
+    let me = sc.connection().unique_name().unwrap().to_string();
+    for to in [None, Some(me.as_str())] {
+        press.emit_signal(to, PATH, "org.freedesktop.portal.GlobalShortcuts", "Activated", &(ObjectPath::try_from(session.as_str()).unwrap(), "dictate", 1u64, HashMap::<&str, Value>::new())).unwrap();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    signal(&f, "Deactivated", &session, "dictate");
+    assert_eq!(sc.wait(), Some(Edge::Up), "the forged press was not heard");
 }
 
 #[test]
