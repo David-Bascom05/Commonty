@@ -893,10 +893,12 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     const inGroups = state.mode === "table" && formsOf.grouped(at, (rows, has) => el("div", {}, rows.length ? tableOf(rows) : null, state.find ? null : el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: () => addRow(has) })));
     const board = inGroups || formsOf.draw(at);
     tabs();
+    // the next row, where it will stand; the templates are beside it, or beside the bar's button
+    const next = state.mode === "table" && !inGroups && !state.find && !(more > 0);
+    if (!next) top.after(formsAt);
     area.replaceChildren(
       board ?? tableOf(d.rows),
-      // the next row, where it will stand
-      ...(state.mode === "table" && !inGroups && !state.find && !(more > 0) ? [el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: () => addRow() })] : []),
+      ...(next ? [el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: () => addRow() }), formsAt] : []),
       ...(d.rows.length || (state.mode === "table" && !state.find && !on) ? [] : [el("div", { className: "empty", text: state.find || on ? "No row matches" : "No rows yet" })]),
       ...(more > 0 ? [el("c-button", { variant: "quiet", size: "small", label: `${more} more`, onclick: () => stepInto(page, hasTable(beside, page) ? beside.mirror.id : shown) })] : []),
       ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: (e) => deletedInTable(page, draw, e.currentTarget) }, icon("trash", 14), "Deleted")] : []));
