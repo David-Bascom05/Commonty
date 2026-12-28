@@ -163,8 +163,9 @@ in_library() { [ "$(dump | grep -c '"Photo, ')" -ge 4 ]; }
 most=60 until_ok "four photos in the library" in_library || { dump >&2; exit 1; }
 [ "$(sums | grep -v walk-three)" = "$before" ] || { say "photos: something on the phone changed"; printf '%s\n' "$before" >&2; sums >&2; exit 1; }
 say "after: four photos in Photos, and the phone's own as they were"
-go_home() { at_home || { $adb shell input keyevent KEYCODE_BACK; false; }; }
-most=60 until_ok "Home again" go_home || { dump >&2; exit 1; }
+# by the header's button, once: a second Back before Home is drawn leaves the app
+button 'Photos: go home'
+most=60 until_ok "Home again" at_home || { dump >&2; exit 1; }
 
 unlock_phone
 unlock_app "after the phone was locked"
