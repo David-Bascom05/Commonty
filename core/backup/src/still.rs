@@ -51,7 +51,8 @@ pub trait Machine {
     /// disks are; None if it is not open
     fn content(&mut self, at: &Place) -> Result<Option<Rc<dyn ReadAt>>>;
     /// Of each disk, all that was written, or discarded, since this was asked
-    /// last, up to now. An error if any of it was lost
+    /// last, up to now, and all whose writing has begun and is not over: its
+    /// bytes may be on the disk already or not. An error if any of it was lost
     fn written(&mut self) -> Result<Vec<RangeSet>>;
     /// Every filesystem on the disks written out, and stopped if it can be. An
     /// error, and none stopped, if that fails
@@ -263,7 +264,8 @@ impl Still<'_, '_> {
         for (a, b) in there.iter() {
             h.part.dev.read_at(a, &mut buf[(a - off) as usize..(b - off) as usize])?;
         }
-        // asked after the read: a write that this did not see is named
+        // asked after the read: a write that this saw, or did not see, is named,
+        // also one that is not over yet
         let mut since = self.since.borrow_mut();
         for (all, new) in since.iter_mut().zip(self.machine.borrow_mut().written()?) {
             all.union(&new);
@@ -414,7 +416,12 @@ fn settle<'a, 'b>(store: &'a Shared<'b>, session: &str, machine: &'a mut dyn Mac
         // while each round leaves less, the system runs on
         if left > limits.little && left / 4 < before / 5 {
             before = left;
-            pending.iter_mut().for_each(|p| *p = RangeSet::new());
+            // only what is copied now is done with. The rest may be in use without
+            // its being known yet: the last look may not have counted, and a
+            // filesystem that is not frozen writes a file before its own records
+            for (h, what) in parts.iter().zip(&what) {
+                pending[h.part.disk].subtract(&raised(what, h.part.base));
+            }
             for (h, what) in parts.iter_mut().zip(&what) {
                 if !what.is_empty() {
                     let mut to = store;
@@ -557,6 +564,8 @@ mod tests {
         // how often a freeze does not last, and after how many questions the
         // kernel's word is lost
         short: u32,
+        // the one freeze that does not last, by its number
+        broken: Option<u32>,
         lost: Option<u32>,
     }
 
@@ -584,7 +593,7 @@ mod tests {
         fn thaw(&mut self) -> Result<bool> {
             assert!(std::mem::take(&mut self.world.borrow_mut().frozen));
             self.short = self.short.saturating_sub(1);
-            Ok(self.short == 0)
+            Ok(self.short == 0 && self.broken != Some(self.world.borrow().freezes))
         }
         fn now(&self) -> f64 {
             self.world.borrow().clock
@@ -615,7 +624,7 @@ mod tests {
         bytes[LUKS.0..LUKS.0 + 592].copy_from_slice(&h);
         let world = Rc::new(RefCell::new(World { bytes, log: RangeSet::new(), frozen: false, moment: vec![], freezes: 0, clock: 0.0, writes: Some(writes), goes_on: false, read: 0 }));
         let disks = vec![Disk { serial: "A".into(), model: "M".into(), sector: 512, dev: Rc::new(Dev(world.clone(), false)) }];
-        Pc { world, disks, open: true, short: 0, lost: None }
+        Pc { world, disks, open: true, short: 0, broken: None, lost: None }
     }
 
     // a block somewhere in either partition, and one just ahead of the reader
@@ -751,6 +760,44 @@ mod tests {
             assert!(saved(&mut store, &mut pc, &small()).is_err());
             assert!(store.records.is_empty());
         }
+    }
+
+    // A block that was freed and is used again just before a freeze that does not
+    // last: what is known to be in use is older than that, and an earlier copy
+    // has other bytes
+    #[test]
+    fn a_block_used_again_before_a_broken_freeze_is_copied_again() {
+        const X: usize = OUTER.0 + 300 * 4096;
+        let others = |from: usize, n: usize| (0..n).map(move |i| (OUTER.0 + (1000 + from + i) * 4096, vec![(from + i) as u8 | 1; 4096]));
+        let mut done = 0;
+        let writes: Writes = Box::new(move |w, read_to| {
+            if w.frozen {
+                return vec![];
+            }
+            match (w.freezes, done) {
+                // copied as it was, and freed after that
+                (1, 0) if read_to as usize > X + 4 * MIB => {
+                    done = 1;
+                    std::iter::once((X, vec![0; 4096])).chain(others(0, 200)).collect()
+                }
+                (2, 1) => {
+                    done = 2;
+                    std::iter::once((X, vec![0x77; 4096])).chain(others(300, 120)).collect()
+                }
+                // after the moment that counts, so that its copy is asked for
+                (4.., 2) => {
+                    done = 3;
+                    vec![(X, vec![0x99; 4096])]
+                }
+                _ => vec![],
+            }
+        });
+        let mut pc = pc(writes);
+        pc.broken = Some(3);
+        let mut store = MemStore::new([1; 32]);
+        saved(&mut store, &mut pc, &small()).unwrap();
+        assert_eq!(pc.world.borrow().moment[X], 0x77);
+        comes_back(&store, &pc);
     }
 
     #[test]

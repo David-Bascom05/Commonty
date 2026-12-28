@@ -2,8 +2,10 @@
 //! to its disks, their filesystems frozen, and its encrypted partitions as the
 //! system has them open. Needs root.
 //!
-//! The kernel's word is its trace event `block_rq_complete`: disk, first sector
-//! and length of every request that is done. It is asked for in a trace of its
+//! The kernel's word are its trace events `block_rq_issue` and
+//! `block_rq_complete`: disk, first sector and length of every request that is
+//! given to a disk, and that is done. In between its bytes may be on the disk or
+//! not, so it counts as written all that time. It is asked for in a trace of its
 //! own, beside any other, that is gone with this program's end of it. A disk
 //! whose driver takes no such requests (a disk array, some of the newest NVMe
 //! disks with two ways to them) would write unseen, and is refused. What the
@@ -140,6 +142,8 @@ fn unescaped(s: &str) -> PathBuf {
 #[derive(Default)]
 struct Heard {
     written: Vec<RangeSet>,
+    // begun, and not over
+    open: Vec<RangeSet>,
     // sectors of each disk, ever
     sectors: Vec<u64>,
     mark: u64,
@@ -158,18 +162,67 @@ struct Trace {
     before: Vec<u64>,
 }
 
-// what an event's line says: the disk, whether it is a write, and where
-fn event(line: &str) -> Option<(Number, bool, u64, u64)> {
-    let rest = line.split_once("block_rq_complete: ")?.1;
+const EVENTS: [&str; 2] = ["block_rq_issue", "block_rq_complete"];
+
+struct Event {
+    over: bool,
+    disk: Number,
+    write: bool,
+    sector: u64,
+    n: u64,
+}
+
+// what an event's line says
+fn event(line: &str) -> Option<Event> {
+    let (over, rest) = EVENTS.iter().enumerate().find_map(|(i, e)| Some((i == 1, line.split_once(e)?.1.strip_prefix(": ")?)))?;
     let mut w = rest.split(' ');
     let (dev, what) = (w.next()?, w.next()?);
     let (a, b) = dev.split_once(',')?;
-    // the command in brackets may be anything; the numbers are after the last
-    let (sector, n) = rest.rsplit_once(") ")?.1.split_once(" + ")?;
+    // the command in brackets is bytes in hexadecimal, or none. A program's name
+    // stands at the end, and may be anything
+    let (sector, n) = rest.split_once(" (")?.1.split_once(") ")?.1.split_once(" + ")?;
     let n = n.split(' ').next()?;
     // a flush before a write is told as F in front of it
     let read = what.trim_start_matches('F').starts_with('R');
-    Some(((a.parse().ok()?, b.parse().ok()?), !read, sector.parse().ok()?, n.parse().ok()?))
+    Some(Event { over, disk: (a.parse().ok()?, b.parse().ok()?), write: !read, sector: sector.parse().ok()?, n: n.parse().ok()? })
+}
+
+impl Heard {
+    fn of(disks: usize) -> Self {
+        Heard { written: vec![RangeSet::new(); disks], open: vec![RangeSet::new(); disks], sectors: vec![0; disks], ..Heard::default() }
+    }
+
+    fn line(&mut self, l: &str, disks: &[Number]) {
+        if let Some((_, mark)) = l.split_once("tracing_mark_write: commonty ") {
+            self.mark = mark.trim().parse().unwrap_or(self.mark);
+        } else if EVENTS.iter().any(|e| l.contains(&format!("{e}: "))) {
+            let Some(e) = event(l) else {
+                self.lost.get_or_insert(format!("not understood: {l}"));
+                return;
+            };
+            // a flush alone has a place that is none, and no length
+            let Some(at) = disks.iter().position(|d| *d == e.disk).filter(|_| e.write && e.n > 0) else { return };
+            let (a, b) = (e.sector * 512, (e.sector + e.n) * 512);
+            self.written[at].insert(a, b);
+            if e.over {
+                self.open[at].remove(a, b);
+                self.sectors[at] += e.n;
+            } else {
+                self.open[at].insert(a, b);
+            }
+        } else if l.contains("LOST") {
+            self.lost.get_or_insert(l.trim().to_string());
+        }
+    }
+
+    // since the last time, and what is not over, which is told again until it is
+    fn take(&mut self) -> Vec<RangeSet> {
+        self.written.iter_mut().zip(&self.open).map(|(w, open)| {
+            let mut out = std::mem::take(w);
+            out.union(open);
+            out
+        }).collect()
+    }
 }
 
 impl Trace {
@@ -179,7 +232,7 @@ impl Trace {
         let _ = std::fs::remove_dir(&at);
         std::fs::create_dir(&at).map_err(|e| Error::Refused(format!("this system's kernel does not tell what is written to its disks ({e})")))?;
         let mut t = Trace {
-            heard: Arc::new((Mutex::new(Heard { written: vec![RangeSet::new(); disks.len()], sectors: vec![0; disks.len()], ..Heard::default() }), Condvar::new())),
+            heard: Arc::new((Mutex::new(Heard::of(disks.len())), Condvar::new())),
             stop: Arc::new(AtomicBool::new(false)),
             reader: None,
             marker: std::fs::File::options().write(true).open(at.join("trace_marker"))?,
@@ -193,8 +246,13 @@ impl Trace {
         set("trace_clock", "global")?;
         set("buffer_size_kb", &kib.to_string())?;
         let which: Vec<String> = disks.iter().map(|d| format!("dev == {}", (d.0 as u64) << 20 | d.1 as u64)).collect();
-        set("events/block/block_rq_complete/filter", &format!("({}) && !(rwbs ~ \"R*\")", which.join(" || ")))?;
-        set("events/block/block_rq_complete/enable", "1")?;
+        for e in EVENTS {
+            set(&format!("events/block/{e}/filter"), &format!("({}) && !(rwbs ~ \"R*\")", which.join(" || ")))?;
+        }
+        // the end of a write first: of one that began before all this, it is told
+        for e in EVENTS.iter().rev() {
+            set(&format!("events/block/{e}/enable"), "1")?;
+        }
         let pipe = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(t.at.join("trace_pipe"))?;
         let (heard, stop, of) = (t.heard.clone(), t.stop.clone(), t.disks.clone());
         t.reader = Some(std::thread::spawn(move || listen(pipe, &heard, &stop, &of)));
@@ -240,7 +298,7 @@ impl Trace {
         if let Some(why) = &h.lost {
             return refused(format!("the kernel lost some of what was written to the disks ({why}). Nothing was saved; it is tried again at the next time"));
         }
-        Ok(h.written.iter_mut().map(std::mem::take).collect())
+        Ok(h.take())
     }
 
     fn overrun(&self) -> Result<Option<String>> {
@@ -260,7 +318,9 @@ impl Trace {
 
 impl Drop for Trace {
     fn drop(&mut self) {
-        let _ = std::fs::write(self.at.join("events/block/block_rq_complete/enable"), "0");
+        for e in EVENTS {
+            let _ = std::fs::write(self.at.join(format!("events/block/{e}/enable")), "0");
+        }
         self.stop.store(true, SeqCst);
         if let Some(r) = self.reader.take() {
             let _ = r.join();
@@ -296,21 +356,7 @@ fn listen(mut pipe: std::fs::File, heard: &(Mutex<Heard>, Condvar), stop: &Atomi
         text.drain(..=end);
         let mut h = lock.lock().expect("heard");
         for l in lines.lines() {
-            if let Some((_, mark)) = l.split_once("tracing_mark_write: commonty ") {
-                h.mark = mark.trim().parse().unwrap_or(h.mark);
-            } else if l.contains("block_rq_complete: ") {
-                let Some((dev, write, sector, n)) = event(l) else {
-                    h.lost.get_or_insert(format!("not understood: {l}"));
-                    continue;
-                };
-                // a flush alone has a place that is none, and no length
-                if let Some(at) = disks.iter().position(|d| *d == dev).filter(|_| write && n > 0) {
-                    h.written[at].insert(sector * 512, (sector + n) * 512);
-                    h.sectors[at] += n;
-                }
-            } else if l.contains("LOST") {
-                h.lost.get_or_insert(l.trim().to_string());
-            }
+            h.line(l, disks);
         }
         ready.notify_all();
     }
@@ -401,13 +447,36 @@ mod tests {
 
     #[test]
     fn the_kernels_lines_are_read() {
-        let l = |s: &str| event(&format!("  kworker/0:1-12 [000] ..s1. 12.5: block_rq_complete: {s}"));
-        assert_eq!(l("254,16 WSM () 120 + 8 be,0,3 [0]"), Some(((254, 16), true, 120, 8)));
-        assert_eq!(l("8,0 FWFS () 4096 + 16 [0]"), Some(((8, 0), true, 4096, 16)));
-        assert_eq!(l("8,0 DS (a (b) c) 2048 + 1024 none,0,0 [0]"), Some(((8, 0), true, 2048, 1024)));
-        assert_eq!(l("8,0 RA () 1 + 8 be,0,4 [0]").map(|e| e.1), Some(false));
-        assert_eq!(l("7,0 FF () 18446744073709551615 + 0 none,0,0 [0]"), Some(((7, 0), true, u64::MAX, 0)));
-        assert_eq!(event("something else"), None);
+        let l = |s: &str| event(&format!("  kworker/0:1-12 [000] ..s1. 12.5: block_rq_{s}")).map(|e| (e.over, e.disk, e.write, e.sector, e.n));
+        assert_eq!(l("complete: 254,16 WSM () 120 + 8 be,0,3 [0]"), Some((true, (254, 16), true, 120, 8)));
+        assert_eq!(l("complete: 8,0 FWFS () 4096 + 16 [0]"), Some((true, (8, 0), true, 4096, 16)));
+        assert_eq!(l("complete: 8,0 DS (42 00 00) 2048 + 1024 none,0,0 [0]"), Some((true, (8, 0), true, 2048, 1024)));
+        assert_eq!(l("complete: 8,0 RA () 1 + 8 be,0,4 [0]").map(|e| e.2), Some(false));
+        assert_eq!(l("complete: 7,0 FF () 18446744073709551615 + 0 none,0,0 [0]"), Some((true, (7, 0), true, u64::MAX, 0)));
+        // with how many bytes, and a program that has an odd name
+        assert_eq!(l("issue: 8,0 WS 4096 () 120 + 8 be,0,4 [(a) 9 + 9]"), Some((false, (8, 0), true, 120, 8)));
+        assert!(event("something else").is_none());
+    }
+
+    // Its bytes may be on the disk before its end is told: read then, and asked
+    // for only by its end, they would pass for what was there before
+    #[test]
+    fn a_write_counts_from_its_beginning_to_its_end() {
+        let mut h = Heard::of(1);
+        let mut told = |l: &str| {
+            h.line(&format!("x: block_rq_{l}"), &[(8, 0)]);
+            h.take()[0].iter().map(|(a, b)| (a / 512, b / 512)).collect::<Vec<_>>()
+        };
+        assert_eq!(told("issue: 8,0 W 8192 () 100 + 16 be,0,4 [x]"), [(100, 116)]);
+        // however often it is asked, until it is over, and then once more
+        assert_eq!(told("issue: 8,0 R 4096 () 500 + 8 be,0,4 [x]"), [(100, 116)]);
+        assert_eq!(told("complete: 8,0 W () 100 + 8 be,0,4 [0]"), [(100, 116)]);
+        assert_eq!(told("complete: 8,0 W () 108 + 8 be,0,4 [0]"), [(108, 116)]);
+        assert_eq!(told("complete: 8,0 R () 500 + 8 be,0,4 [0]"), []);
+        // begun before anybody asked
+        assert_eq!(told("complete: 8,0 W () 700 + 8 be,0,4 [0]"), [(700, 708)]);
+        // the disk's own count is of what is over
+        assert_eq!(h.sectors, [24]);
     }
 
     #[test]
