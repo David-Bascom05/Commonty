@@ -17,11 +17,17 @@ changes: no box and no Worker. It builds on accounts.md
    sync, and with every conflict copy of it. Nothing is dropped because one
    side lacks it. The device keeps its own sealed copy, so an old or missing
    file loses nothing. No sync waits for this, and nothing a person does waits
-   for the sync. A file of a later version is left as it is.
+   for the sync. A file of a later version is left as it is. A conflict copy
+   that cannot be read is left where it is and looked at again at the next
+   sync: the rest is joined without it.
 4. **Gone.** Every adding of a box makes a new key, so a mark names the key it
    takes out, never a time: a retired box, or an admin secret no longer
    needed. Marks join as the rest does, so a device that was offline brings
    neither back. A later adding of the same box has a key no mark names.
+   A box the controller does not know as the account's (its claim was refused,
+   or it was retired and nobody looked for a month) is said to be that, and a
+   person can take it off the list, on every device. Its key is kept, not
+   marked: should a claim made with it still arrive, the box is listed again.
 5. **Two keys for one box.** Both are kept. The controller names one as the
    owner's: a request it refuses for the key is made with the other.
 6. **A new device.** Once approved it reads the account's storage, and with
@@ -75,6 +81,8 @@ changes: no box and no Worker. It builds on accounts.md
 | A removed device uses a box's key | The proof by a current device (8) | Refused at every owner's request |
 | A removed device opens records sealed later | The new secret (9) | Its secret opens none of them, and it gets none |
 | An old, empty or damaged file takes boxes away | Joined, never replaced (3) | Each of the three |
+| One conflict copy that never reads stops the sharing | Left, the rest joined (3) | One of three does not read |
+| Taking a box off the list loses a box that is the account's | The controller is asked first, and the key is kept (4) | Refused for one it has; a late claim lists it again |
 | Two devices write at once | Conflict copies are joined (3), the key held counts (10) | Both write; every box and both secrets are there |
 | A device that was offline brings back what went | Marks that join (4) | A retired box and a deleted secret stay gone; the box added again is there |
 | Two keys for one box | The controller names one (5) | The other is refused, the request goes through |

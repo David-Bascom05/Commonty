@@ -256,7 +256,7 @@ function admin() {
 
 const shortKey = (k) => `${k.slice(0, 4)} ${k.slice(4, 8)}`;
 const lifeTone = { active: "green", paused: "amber", retired: "grey", removed: "red" };
-const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired", removed: "Removed" })[l] ?? "Unknown";
+const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired", removed: "Removed", gone: "Not in the fleet" })[l] ?? "Unknown";
 
 // for admins: the fleet's joined boxes, whose each is read from the record
 // sealed to this admin's key (published first), and taking one out
@@ -379,6 +379,9 @@ function hardware() {
         row.update({ action2: "Resume", action: "Retire", danger: true, confirm: "Retire this box for good? Its work moves to other boxes." });
         row.onaction2 = change("resume", "Box resumed");
         row.onaction = change("retire", "Box retired");
+      } else if (b.lifecycle === "gone") {
+        row.update({ action: "Take off", confirm: "Take this box off the list on all your devices? Adding it again lists it." });
+        row.onaction = change("takeOff", "Box taken off the list");
       }
       return row;
     }));

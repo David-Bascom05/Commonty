@@ -191,6 +191,7 @@ crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub on_battery: boo
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub placed: u64
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub release: u64
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub seen: u64
+crate::control: impl Added
 crate::control: impl Control
 crate::control: impl Control :: pub fn call(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<String, String>
 crate::control: impl Control :: pub fn call_envelope(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<Envelope, String>

@@ -51,6 +51,11 @@ pub(crate) struct BoxKeys {
     /// replaced by the shared one
     #[serde(default)]
     replace: BTreeSet<String>,
+    /// public halves of the keys of boxes a person took off the list. Kept,
+    /// not gone: a claim made with one may still arrive, and the box is then
+    /// listed again
+    #[serde(default)]
+    off: BTreeSet<String>,
 }
 
 /// What a stored file is to this account
@@ -60,6 +65,17 @@ enum Stored {
     Nothing,
     /// a later version's, left as it is
     Later,
+}
+
+/// What of a file and its conflict copies could be read
+struct TakenIn<V> {
+    keys: BoxKeys,
+    /// the file itself
+    head: Option<Zeroizing<Vec<u8>>>,
+    /// the copies read whole, which may go once the file has what they hold
+    copies: Vec<V>,
+    /// copies not read this time: left where they are, for the next
+    left: usize,
 }
 
 /// What is to be done about the admin secret (box-keys.md, points 9 to 12)
@@ -82,11 +98,11 @@ pub(crate) fn public_of(seed: &str) -> Result<String, String> {
 
 impl BoxKeys {
     pub(crate) fn of(account: &str) -> BoxKeys {
-        BoxKeys { version: VERSION, account: account.into(), boxes: BTreeMap::new(), admin: BTreeMap::new(), gone: BTreeSet::new(), replace: BTreeSet::new() }
+        BoxKeys { version: VERSION, account: account.into(), boxes: BTreeMap::new(), admin: BTreeMap::new(), gone: BTreeSet::new(), replace: BTreeSet::new(), off: BTreeSet::new() }
     }
 
     fn is_empty(&self) -> bool {
-        self.boxes.is_empty() && self.admin.is_empty() && self.gone.is_empty() && self.replace.is_empty()
+        self.boxes.is_empty() && self.admin.is_empty() && self.gone.is_empty() && self.replace.is_empty() && self.off.is_empty()
     }
 
     fn read(bytes: &[u8], account: &str) -> Stored {
@@ -102,6 +118,39 @@ impl BoxKeys {
             Ok(k) if k.account == account => Stored::Ours(k),
             _ => Stored::Nothing,
         }
+    }
+
+    /// A file and its conflict copies (whether each is the file itself, its
+    /// version, what was read), joined. One copy that cannot be read holds
+    /// up none of the rest; without the file itself nothing is joined, since
+    /// writing it would replace what was not read
+    fn take_in<V>(account: &str, all: impl IntoIterator<Item = (bool, V, Result<Zeroizing<Vec<u8>>, String>)>) -> Result<TakenIn<V>, String> {
+        let mut t = TakenIn { keys: BoxKeys::of(account), head: None, copies: Vec::new(), left: 0 };
+        for (is_file, version, read) in all {
+            let bytes = match read {
+                Ok(b) => b,
+                Err(e) if is_file => return Err(e),
+                Err(e) => {
+                    eprintln!("box keys: a conflict copy left for the next sync: {e}");
+                    t.left += 1;
+                    continue;
+                }
+            };
+            match BoxKeys::read(&bytes, account) {
+                Stored::Ours(k) => {
+                    t.keys.join(&k);
+                    if !is_file {
+                        t.copies.push(version);
+                    }
+                }
+                Stored::Later => return Err("written by a later version of the app, left as it is".into()),
+                Stored::Nothing => {}
+            }
+            if is_file {
+                t.head = Some(bytes);
+            }
+        }
+        Ok(t)
     }
 
     fn bytes(&self) -> Result<Zeroizing<Vec<u8>>, String> {
@@ -139,6 +188,7 @@ impl BoxKeys {
         }
         self.gone.extend(other.gone.iter().cloned());
         self.replace.extend(other.replace.iter().cloned());
+        self.off.extend(other.off.iter().cloned());
         self.boxes.retain(|k, _| !self.gone.contains(k));
         self.admin.retain(|k, _| !self.gone.contains(k));
     }
@@ -154,6 +204,17 @@ impl BoxKeys {
         self.replace.insert(public.into());
     }
 
+    /// A box the controller does not know as the account's, off the list. A
+    /// later adding makes a new key, and lists it again
+    pub(crate) fn take_off(&mut self, box_key: &str) {
+        let keys: Vec<String> = self.keys_of(box_key).into_iter().map(|(public, _)| public).collect();
+        self.off.extend(keys);
+    }
+
+    pub(crate) fn is_off(&self, box_key: &str) -> bool {
+        self.keys_of(box_key).iter().all(|(public, _)| self.off.contains(public))
+    }
+
     /// The keys made for one box, by their public halves, the latest first
     pub(crate) fn keys_of(&self, box_key: &str) -> Vec<(String, Added)> {
         let mut all: Vec<_> = self.boxes.iter().filter(|(_, a)| a.box_key == box_key).map(|(k, a)| (k.clone(), a.clone())).collect();
@@ -167,6 +228,11 @@ impl BoxKeys {
         let mut list: Vec<Added> = boxes.into_iter().filter_map(|b| self.keys_of(b).into_iter().next()).map(|(_, a)| a).collect();
         list.sort_by_key(|a| a.added);
         list
+    }
+
+    /// The admin secrets by their public halves, each with its generation
+    pub(crate) fn generations(&self) -> BTreeMap<String, u64> {
+        self.admin.iter().map(|(k, s)| (k.clone(), s.generation)).collect()
     }
 
     pub(crate) fn secrets(&self) -> &BTreeMap<String, Secret> {
@@ -222,8 +288,9 @@ pub(crate) struct Known {
     pub(crate) looked: Option<Looked>,
 }
 
-/// The storage's generation, the secrets held and those on a box
-pub(crate) type Looked = (u64, BTreeSet<String>, BTreeSet<String>);
+/// The storage's generation, the secrets held with theirs (another device may
+/// know of an earlier one), and those on a box
+pub(crate) type Looked = (u64, BTreeMap<String, u64>, BTreeSet<String>);
 
 impl Known {
     /// Whether a key whose secret is not in the file is an older app's: a
@@ -246,13 +313,20 @@ impl Device {
         self.box_keys.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// This device's copy, with what an earlier version of the app kept
+    /// This device's copy, with what an earlier version of the app kept. The
+    /// copy is written here whenever it lacks some of that, whatever storage
+    /// has: the generation an earlier version's secret is given is the one it
+    /// was first seen under, never a later one. Under `KEEPING`
     fn kept_keys(&self, key: &dyn DeviceKey, generation: u64) -> Result<BoxKeys, String> {
         let account = hex::encode(self.account_key()?);
         let mut keys = BoxKeys::of(&account);
+        let mut own = None;
         if let Some(b) = self.ownership_open(key, KEPT)? {
             match BoxKeys::read(&b, &account) {
-                Stored::Ours(k) => keys.join(&k),
+                Stored::Ours(k) => {
+                    keys.join(&k);
+                    own = Some(k);
+                }
                 Stored::Later => return Err("this device's box keys were written by a later version of the app".into()),
                 Stored::Nothing => {}
             }
@@ -265,6 +339,9 @@ impl Device {
         if let Some(b) = self.ownership_open(key, ADMIN_SECRET)? {
             let s: [u8; 32] = b.as_slice().try_into().map_err(|_| "the admin key kept here is damaged")?;
             keys.add_secret(&Zeroizing::new(s), generation);
+        }
+        if !keys.is_empty() && own.as_ref() != Some(&keys) {
+            self.ownership_save(key, KEPT, &keys.bytes()?)?;
         }
         Ok(keys)
     }
@@ -323,29 +400,14 @@ impl Device {
 
     /// The file and every conflict copy of it joined with this device's copy,
     /// both written where that changed them. The file's version when it had
-    /// everything already
-    fn join_box_keys(&self, client: &mut Client) -> Result<Option<VersionId>, String> {
+    /// everything already, and whether every copy could be read
+    fn join_box_keys(&self, client: &mut Client) -> Result<(Option<VersionId>, bool), String> {
         let text = |e: commonty_storage::Error| e.to_string();
         let account = hex::encode(self.account_key()?);
         let conflict = format!("{FILE} (conflict from ");
         let all: Vec<_> = client.list_under(FILE).into_iter().filter(|l| l.name == FILE || l.name.starts_with(&conflict)).collect();
-        let (mut stored, mut head, mut copies) = (BoxKeys::of(&account), None, Vec::new());
-        for l in &all {
-            let bytes = Zeroizing::new(client.get(&l.name).map_err(text)?);
-            match BoxKeys::read(&bytes, &account) {
-                Stored::Ours(k) => {
-                    stored.join(&k);
-                    if l.name != FILE {
-                        copies.push(l.version);
-                    }
-                }
-                Stored::Later => return Err("written by a later version of the app, left as it is".into()),
-                Stored::Nothing => {}
-            }
-            if l.name == FILE {
-                head = Some(bytes);
-            }
-        }
+        let TakenIn { keys: stored, head, copies, left } =
+            BoxKeys::take_in(&account, all.iter().map(|l| (l.name == FILE, l.version, client.get(&l.name).map(Zeroizing::new).map_err(text))))?;
         let key = client.device_key();
         let keys = {
             let _one = KEEPING.lock().unwrap_or_else(|e| e.into_inner());
@@ -359,7 +421,7 @@ impl Device {
         };
         let whole = keys.bytes()?;
         if head.is_none() && keys.is_empty() {
-            return Ok(None);
+            return Ok((None, left == 0));
         }
         let there = head.is_some_and(|h| *h == *whole);
         if !there {
@@ -372,9 +434,9 @@ impl Device {
         }
         if !there || !copies.is_empty() {
             client.save().map_err(text)?;
-            return Ok(None);
+            return Ok((None, left == 0));
         }
-        client.resolve(FILE).map(|v| Some(v.id)).map_err(text)
+        client.resolve(FILE).map(|v| (Some(v.id), left == 0)).map_err(text)
     }
 
     /// Before a sync takes anything in: the file's version, for
@@ -388,14 +450,15 @@ impl Device {
     /// `whole`: all the boxes had was taken in. The secrets in a file that was
     /// there before the sync began, and that it left on a box, have landed
     pub(crate) fn box_keys_synced(&self, client: &mut Client, before: Option<VersionId>, told: bool, whole: bool) {
-        let at = match self.join_box_keys(client) {
-            Ok(at) => at,
+        let (at, all_read) = match self.join_box_keys(client) {
+            Ok(done) => done,
             Err(e) => {
                 eprintln!("box keys: left for the next sync: {e}");
                 return;
             }
         };
-        if whole {
+        // a key not in a copy that was not read may be in it
+        if whole && all_read {
             let mut known = self.known_keys();
             known.whole = known.begun;
         }
@@ -475,6 +538,39 @@ mod tests {
         let j = joined(&with(&[a_box("b1", 1, 1)], &[]), &with(&[a_box("b1", 2, 2)], &[]));
         assert_eq!(boxes(&j), ["b1"]);
         assert_eq!(j.keys_of("b1").iter().map(|(_, a)| a.added).collect::<Vec<_>>(), [2, 1]);
+    }
+
+    #[test]
+    fn a_box_taken_off_the_list_keeps_its_key_and_a_new_adding_lists_it() {
+        let mut here = with(&[a_box("b1", 1, 1), a_box("b2", 2, 2)], &[]);
+        let offline = here.clone();
+        here.take_off("b1");
+        let mut j = joined(&here, &offline);
+        assert_eq!((j.is_off("b1"), j.is_off("b2")), (true, false));
+        // a claim still on its way was made with it
+        assert_eq!(j.keys_of("b1").len(), 1);
+        j.add_box(a_box("b1", 3, 3)).unwrap();
+        assert!(!j.is_off("b1"));
+        // a file written before there was such a list
+        let mut old: serde_json::Value = serde_json::from_slice(&offline.bytes().unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("off");
+        assert!(matches!(BoxKeys::read(old.to_string().as_bytes(), ME), Stored::Ours(k) if k == offline));
+    }
+
+    #[test]
+    fn one_copy_that_does_not_read_holds_up_none_of_the_others() {
+        let file = |k: &BoxKeys| Ok(k.bytes().unwrap());
+        let away = || Err("no box has it".to_string());
+        let (a, b) = (with(&[a_box("b1", 1, 1)], &[]), with(&[a_box("b2", 2, 2)], &[]));
+        let t = BoxKeys::take_in(ME, [(true, 1, file(&a)), (false, 2, away()), (false, 3, file(&b))]).unwrap();
+        assert_eq!(boxes(&t.keys), ["b1", "b2"]);
+        // it is not among those that may go, and is counted
+        assert_eq!((t.copies, t.left, t.head.is_some()), (vec![3], 1, true));
+        // the next time it reads
+        let t = BoxKeys::take_in(ME, [(true, 1, file(&a)), (false, 2, file(&b))]).unwrap();
+        assert_eq!((boxes(&t.keys).len(), t.copies, t.left), (2, vec![2], 0));
+        // the file itself: never written over unread
+        assert!(BoxKeys::take_in(ME, [(true, 1, away()), (false, 2, file(&b))]).is_err());
     }
 
     #[test]

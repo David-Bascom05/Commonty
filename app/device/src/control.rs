@@ -129,13 +129,23 @@ pub struct Added {
     from_stick: bool,
 }
 
+impl Added {
+    /// What is known without the control service, or when it has none of it
+    fn without(&self, lifecycle: &str) -> JoinedBox {
+        JoinedBox {
+            key: self.box_key.clone(), added: self.added, lifecycle: lifecycle.into(), seen: 0, release: 0, placed: 0, on_battery: false, battery_percent: None, notice: None,
+        }
+    }
+}
+
 /// What Settings shows of a box of this account
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinedBox {
     pub key: String,
     pub added: u64,
-    /// active, paused, retired, removed; "unknown" when the service is away
+    /// active, paused, retired, removed; "unknown" when the service is away,
+    /// "gone" when it says it has no such box of this account
     pub lifecycle: String,
     /// when the box last reported, seconds since 1970; 0 not yet
     pub seen: u64,
@@ -555,9 +565,14 @@ impl Device {
     /// retired there is done with, whichever way that was heard of
     pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String> {
         let control = Control::from_fleet()?;
-        let mut list: Vec<JoinedBox> = self.added()?.iter().map(|a| self.joined_box(&control, a).unwrap_or(JoinedBox {
-            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0, on_battery: false, battery_percent: None, notice: None,
-        })).collect();
+        let (keys, _) = self.box_keys()?;
+        // one taken off the list shows again only when the controller says it
+        // is the account's after all
+        let mut list: Vec<JoinedBox> = keys.list().iter().filter_map(|a| match self.joined_box(&control, a) {
+            Ok(b) => Some(b),
+            Err(_) if keys.is_off(&a.box_key) => None,
+            Err(e) => Some(a.without(if e.ends_with(NOT_YOURS) { "gone" } else { "unknown" })),
+        }).collect();
         for b in list.extract_if(.., |b| b.lifecycle == "retired") {
             self.done_with(&b.key)?;
         }
@@ -575,11 +590,25 @@ impl Device {
     /// Pause, resume or retire a box of this account. A retired one is done
     /// with, on every device: its keys go for good
     pub fn change_box(&self, box_key: &str, change: &str) -> Result<JoinedBox, String> {
-        if !matches!(change, "pause" | "resume" | "retire") {
-            return Err("pause, resume or retire".into());
+        if !matches!(change, "pause" | "resume" | "retire" | "takeOff") {
+            return Err("pause, resume, retire or takeOff".into());
         }
         let control = Control::from_fleet()?;
         let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box of this account")?;
+        // off the list: only one the controller says now is not the account's
+        if change == "takeOff" {
+            return match self.joined_box(&control, &a) {
+                Ok(_) => Err("this box is yours: retire it instead".into()),
+                Err(e) if e.ends_with(NOT_YOURS) => {
+                    self.change_box_keys(|keys, _| {
+                        keys.take_off(box_key);
+                        Ok(())
+                    })?;
+                    Ok(a.without("gone"))
+                }
+                Err(e) => Err(e),
+            };
+        }
         self.owner_call(&control, &a, "box-owner",
             serde_json::json!({ "box_key": box_key, "change": change }).to_string())?;
         let after = self.joined_box(&control, &a)?;
@@ -907,8 +936,8 @@ fn held_key(v: &serde_json::Value, account: &[u8; 32]) -> Option<(String, u64)> 
 }
 
 fn looked(keys: &BoxKeys, generation: u64, landed: &BTreeSet<String>) -> crate::box_keys::Looked {
-    let secrets: BTreeSet<String> = keys.secrets().keys().cloned().collect();
-    let landed = landed.intersection(&secrets).cloned().collect();
+    let secrets = keys.generations();
+    let landed = landed.iter().filter(|k| secrets.contains_key(*k)).cloned().collect();
     (generation, secrets, landed)
 }
 

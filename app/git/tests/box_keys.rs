@@ -189,6 +189,45 @@ fn the_accounts_box_keys_outlive_a_lost_device() {
         assert_eq!(file["boxes"].as_object().unwrap().len(), 3, "the file is whole again");
     }
 
+    // an earlier version's admin secret that storage has already is still
+    // written to this device's own copy, with the generation it was made under
+    let kept = |d: &Device| {
+        let key = d.device_signer().unwrap().0;
+        d.ownership_open(key.as_ref(), "box-keys").unwrap().map(|b| serde_json::from_slice::<serde_json::Value>(&b).unwrap())
+    };
+    let own = kept(&phone).unwrap();
+    let key = phone.device_signer().unwrap().0;
+    let old = hex::decode(own["admin"][&first]["secret"].as_str().unwrap()).unwrap();
+    phone.ownership_save(key.as_ref(), "control-admin-key", &old).unwrap();
+    std::fs::remove_file(phone.dir.join(format!("ownership-{}-box-keys", hex::encode(key.public())))).unwrap();
+    assert!(kept(&phone).is_none());
+    synced(&phone);
+    assert_eq!(kept(&phone).unwrap(), own);
+
+    // a box whose claim was refused: said as what it is on every device, off
+    // the list on every one once taken off, and never while it is the account's
+    let code = c.code(25);
+    let before = c.engine.lock().unwrap().fleet.clone();
+    laptop.claim_box(&code).unwrap();
+    let joined = std::mem::replace(&mut c.engine.lock().unwrap().fleet, before);
+    synced(&laptop);
+    synced(&phone);
+    let shown = |d: &Device| d.joined_boxes().unwrap().into_iter().find(|b| b.key == box_key(25)).map(|b| b.lifecycle);
+    assert_eq!(shown(&phone).as_deref(), Some("gone"));
+    assert!(phone.change_box(&box_key(21), "takeOff").is_err(), "it is the account's");
+    phone.change_box(&box_key(25), "takeOff").unwrap();
+    synced(&phone);
+    synced(&laptop);
+    assert_eq!((shown(&phone), shown(&laptop)), (None, None));
+    // the claim arrived after all: the box is there again, and its key works
+    let without = std::mem::replace(&mut c.engine.lock().unwrap().fleet, joined);
+    assert_eq!((shown(&phone).as_deref(), shown(&laptop).as_deref()), (Some("active"), Some("active")));
+    // retired, so that what follows has the boxes it had
+    phone.change_box(&box_key(25), "retire").unwrap();
+    c.engine.lock().unwrap().fleet = without;
+    synced(&phone);
+    synced(&laptop);
+
     // two keys for one box: the controller names the earlier one, the later
     // is refused, and the request goes through on both devices
     let code = c.code(24);
