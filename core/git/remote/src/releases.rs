@@ -2,14 +2,16 @@
 // files, as signed records beside the repository's (signed.rs); its files
 // kept as Git LFS objects are, by SHA-256: in the clear on every box for a
 // public repository, encrypted in the owner's storage for a private one.
-// They count against the owner's storage and never expire.
+// A public repository's draft, its record and its files, is in the owner's
+// storage, encrypted, until it is published. They count against the owner's
+// storage and never expire.
 
 use crate::record::Key;
 use crate::repo::{area, locate, Fresh};
 use crate::signed::{self, Record};
 use crate::storage::Storage;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,17 +77,45 @@ impl Record for Release {
     }
 }
 
+// Each tag's newest record, deleted ones too, and those of them, or behind
+// them, that lie in the clear: a public repository's drafts are in the
+// owner's storage, and of the two places the higher number counts
+struct Held {
+    newest: BTreeMap<String, Release>,
+    clear: BTreeMap<String, Release>,
+}
+
+impl Held {
+    fn read(c: &mut dyn Storage, repo: &str, public: bool) -> Held {
+        let owner = c.owner();
+        let signers = c.signers();
+        let mut newest = signed::newest::<Release>(area(c, repo, false).as_mut(), &owner, repo, &signers);
+        let mut clear = BTreeMap::new();
+        if public {
+            clear = signed::newest::<Release>(area(c, repo, true).as_mut(), &owner, repo, &signers);
+            for (tag, r) in &clear {
+                if newest.get(tag).is_none_or(|p| p.seq <= r.seq) {
+                    newest.insert(tag.clone(), r.clone());
+                }
+            }
+        }
+        Held { newest, clear }
+    }
+    // whether a tag's newest record, and so its files, lie in the clear
+    fn in_clear(&self, tag: &str) -> bool {
+        self.clear.contains_key(tag) && self.clear.get(tag) == self.newest.get(tag)
+    }
+    // what the clear still says of a tag, when that is a release or a draft
+    fn shown(&self, tag: &str) -> Option<&Release> {
+        self.clear.get(tag).filter(|r| !r.deleted)
+    }
+}
+
 /// The repository's releases, newest first; deleted ones left out.
 pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Release>, String> {
-    let owner = c.owner();
-    let signers = c.signers();
     let (meta, public) = locate(c, repo);
     meta.ok_or("no such repository")?;
-    let mut a = area(c, repo, public);
-    let mut out: Vec<Release> = signed::newest::<Release>(a.as_mut(), &owner, repo, &signers)
-        .into_values()
-        .filter(|r| !r.deleted)
-        .collect();
+    let mut out: Vec<Release> = Held::read(c, repo, public).newest.into_values().filter(|r| !r.deleted).collect();
     out.sort_by(|a, b| b.created.cmp(&a.created).then(a.tag.cmp(&b.tag)));
     Ok(out)
 }
@@ -102,30 +132,37 @@ pub struct New {
 }
 
 /// Publishes (or replaces) the release on a tag the repository has; its
-/// files must be stored already, each by its SHA-256.
+/// files must be stored already, each by its SHA-256. A draft becoming a
+/// release takes its files into the clear with it, a release becoming a draft
+/// takes them out: each is copied before the new record names it, and the old
+/// place's record and copies go after.
 pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Result<Release, String> {
     let (meta, public) = locate(c, repo);
     let (_, m) = meta.ok_or("no such repository: push to it first")?;
-    if public {
+    let clear = public && !new.draft;
+    let held = Held::read(c, repo, public);
+    // in the clear, but a draft from here on
+    let hide = if clear { None } else { held.shown(&new.tag).cloned() };
+    if clear || hide.is_some() {
         fresh.may_publish(c, Some(&m))?;
     }
     let owner = c.owner();
     let signers = c.signers();
-    let (before, target, held) = {
-        let mut a = area(c, repo, public);
-        let before = signed::newest::<Release>(a.as_mut(), &owner, repo, &signers);
-        let l = crate::repo::Loaded::load(a.as_mut(), &owner, repo, &signers);
-        let target = l.target(&format!("refs/tags/{}", new.tag));
-        let held: BTreeSet<String> = a.lfs_objects().into_iter().collect();
-        (before, target, held)
-    };
+    let target = crate::repo::Loaded::load(area(c, repo, public).as_mut(), &owner, repo, &signers).target(&format!("refs/tags/{}", new.tag));
     let commit = target.ok_or_else(|| format!("no tag {} in {repo}: push the tag first", new.tag))?;
-    if let Some(missing) = new.assets.iter().find(|a| !held.contains(&a.oid)) {
+    let here: BTreeSet<String> = area(c, repo, clear).lfs_objects().into_iter().collect();
+    let there: BTreeSet<String> = if public { area(c, repo, !clear).lfs_objects().into_iter().collect() } else { BTreeSet::new() };
+    let copied: Vec<Asset> = new.assets.iter().filter(|a| !here.contains(&a.oid)).cloned().collect();
+    if let Some(missing) = copied.iter().find(|a| !there.contains(&a.oid)) {
         return Err(format!("{}: not stored yet", missing.name));
     }
-    let seq = before.get(&new.tag).map_or(0, |r| r.seq) + 1;
+    let before = held.newest.get(&new.tag);
+    let mut seq = before.map_or(0, |r| r.seq) + 1;
+    // the number between is the clear's, saying it is gone there
+    let gone = hide.map(|r| Release { seq, deleted: true, name: String::new(), notes: String::new(), assets: vec![], ..r });
+    seq += u64::from(gone.is_some());
     // a draft's day is the one it is published on
-    let created = before.get(&new.tag).filter(|r| !r.deleted && (new.draft || !r.draft)).map_or(new.now, |r| r.created);
+    let created = before.filter(|r| !r.deleted && (new.draft || !r.draft)).map_or(new.now, |r| r.created);
     let r = Release {
         owner,
         repo: repo.into(),
@@ -143,19 +180,91 @@ pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Resu
     if !r.shape_ok() {
         return Err("not a release: file names plain and once each, notes up to 125,000 bytes".into());
     }
+    // what may leave the place the release is no longer in
+    let mut leaving = copied.clone();
+    let left = public && (gone.is_some() || (clear && before.is_some() && !held.in_clear(&r.tag)));
+    if left {
+        leaving.extend(before.iter().flat_map(|b| b.assets.iter().cloned()));
+        leaving.extend(held.shown(&r.tag).iter().flat_map(|b| b.assets.iter().cloned()));
+    }
+    let elsewhere = if leaving.is_empty() { BTreeSet::new() } else { named_elsewhere(c, repo)? };
+    copy_files(c, repo, &copied, clear)?;
     let key = c.device_key();
-    signed::put(area(c, repo, public).as_mut(), &r, key.as_ref())?;
+    signed::put(area(c, repo, clear).as_mut(), &r, key.as_ref())?;
+    if let Some(gone) = gone {
+        signed::put(area(c, repo, true).as_mut(), &gone, key.as_ref())?;
+    }
+    if left {
+        drop_records(c, repo, &r.tag, !clear, fresh)?;
+    }
+    drop_files(c, repo, &leaving, elsewhere, fresh)?;
     Ok(r)
+}
+
+// Files from the repository's one place to its other, each checked against
+// its oid on the way, through a file in the device's folder
+fn copy_files(c: &mut dyn Storage, repo: &str, files: &[Asset], to_clear: bool) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let tmp = c.dir().join("git-lfs-tmp");
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    for f in files {
+        let at = tmp.join(format!("release-{}-{}", f.oid, std::process::id()));
+        let got = area(c, repo, !to_clear).lfs_get(&f.oid, f.size, &at);
+        let r = got.and_then(|_| crate::ci::put(c, repo, to_clear, &at));
+        let _ = std::fs::remove_file(&at);
+        r.map_err(|e| format!("{}: {e}", f.name))?;
+    }
+    Ok(())
+}
+
+// A tag's records in the place it left: all of them in the owner's storage,
+// where the clear's newer one counts now. In the clear, those of drafts, with
+// the versions the boxes keep of them; what says it is gone stays, and what
+// was published was public
+fn drop_records(c: &mut dyn Storage, repo: &str, tag: &str, clear: bool, fresh: &Fresh) -> Result<(), String> {
+    let owner = c.owner();
+    let signers = c.signers();
+    let mut a = area(c, repo, clear);
+    let mut drops = Vec::new();
+    for n in a.names(Release::DIR) {
+        let name = format!("{}/{n}", Release::DIR);
+        let Ok(b) = a.get(&name) else { continue };
+        let Some(r) = signed::decode::<Release>(&b, &owner, repo, &signers) else { continue };
+        if r.tag == tag && (!clear || (r.draft && !r.deleted)) {
+            a.delete(&name)?;
+            drops.push((name, n));
+        }
+    }
+    a.done()?;
+    drop(a);
+    if clear && !drops.is_empty() {
+        crate::repo::purge_history(c, repo, drops, fresh.seen());
+    }
+    Ok(())
 }
 
 /// A file stored as the repository's object, for a release to name.
 pub fn upload(c: &mut dyn Storage, repo: &str, name: &str, path: &Path) -> Result<Asset, String> {
+    let (_, public) = locate(c, repo);
+    store(c, repo, public, name, path)
+}
+
+/// The same for a release that is there: a draft's file into the owner's
+/// storage, and into the clear only as the draft is published.
+pub fn upload_to(c: &mut dyn Storage, repo: &str, tag: &str, name: &str, path: &Path) -> Result<Asset, String> {
+    let r = list(c, repo)?.into_iter().find(|r| r.tag == tag).ok_or("no such release")?;
+    let (_, public) = locate(c, repo);
+    store(c, repo, public && !r.draft, name, path)
+}
+
+fn store(c: &mut dyn Storage, repo: &str, clear: bool, name: &str, path: &Path) -> Result<Asset, String> {
     if !asset_name_ok(name) {
         return Err(format!("{name}: not a release file's name"));
     }
-    let (meta, public) = locate(c, repo);
-    meta.ok_or("no such repository")?;
-    let (oid, size) = crate::ci::put(c, repo, public, path)?;
+    locate(c, repo).0.ok_or("no such repository")?;
+    let (oid, size) = crate::ci::put(c, repo, clear, path)?;
     Ok(Asset { name: name.into(), oid, size })
 }
 
@@ -203,10 +312,12 @@ fn change_files(c: &mut dyn Storage, repo: &str, tag: &str, now: u64, fresh: &Fr
 
 /// A release file's bytes into `dest`, checked against its oid and size.
 pub fn asset(c: &mut dyn Storage, repo: &str, tag: &str, name: &str, dest: &Path) -> Result<u64, String> {
-    let r = list(c, repo)?.into_iter().find(|r| r.tag == tag).ok_or("no such release")?;
+    let (meta, public) = locate(c, repo);
+    meta.ok_or("no such repository")?;
+    let held = Held::read(c, repo, public);
+    let r = held.newest.get(tag).filter(|r| !r.deleted).ok_or("no such release")?;
     let a = r.assets.iter().find(|a| a.name == name).ok_or("no such file in this release")?;
-    let (_, public) = locate(c, repo);
-    area(c, repo, public).lfs_get(&a.oid, a.size, dest)
+    area(c, repo, held.in_clear(tag)).lfs_get(&a.oid, a.size, dest)
 }
 
 /// Deletes a release: a newer record saying so, then its files, but none
@@ -215,19 +326,24 @@ pub fn asset(c: &mut dyn Storage, repo: &str, tag: &str, name: &str, dest: &Path
 pub fn delete(c: &mut dyn Storage, repo: &str, tag: &str, fresh: &Fresh) -> Result<(), String> {
     let (meta, public) = locate(c, repo);
     let (_, m) = meta.ok_or("no such repository")?;
-    if public {
+    let held = Held::read(c, repo, public);
+    let old = held.newest.get(tag).filter(|r| !r.deleted).ok_or("no such release")?.clone();
+    let shown = held.shown(tag).cloned();
+    if shown.is_some() {
         fresh.may_publish(c, Some(&m))?;
     }
-    let all = list(c, repo)?;
-    let old = all.iter().find(|r| r.tag == tag).ok_or("no such release")?.clone();
     let elsewhere = named_elsewhere(c, repo)?;
     let gone = Release { seq: old.seq + 1, deleted: true, assets: vec![], ..old.clone() };
     let key = c.device_key();
-    let mut a = area(c, repo, public);
-    signed::put(a.as_mut(), &gone, key.as_ref())?;
-    a.done()?;
-    drop(a);
-    drop_files(c, repo, &old.assets, elsewhere, fresh)
+    let mut files = old.assets;
+    if let Some(shown) = shown {
+        signed::put(area(c, repo, true).as_mut(), &Release { name: shown.name, notes: shown.notes, ..gone.clone() }, key.as_ref())?;
+        files.extend(shown.assets);
+    }
+    if !held.in_clear(tag) {
+        signed::put(area(c, repo, false).as_mut(), &gone, key.as_ref())?;
+    }
+    drop_files(c, repo, &files, elsewhere, fresh)
 }
 
 // The objects a run, a package or a pointer in the commits names. Asked for
@@ -240,12 +356,34 @@ fn named_elsewhere(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, 
     Ok(named)
 }
 
-// Of `files`, once a newer record no longer names them: the bytes, but none
-// a release or anything `elsewhere` still names
+// Of `files`, once a newer record no longer names them where they are: the
+// bytes, but none a release there or anything `elsewhere` still names
 fn drop_files(c: &mut dyn Storage, repo: &str, files: &[Asset], elsewhere: BTreeSet<String>, fresh: &Fresh) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
     let (_, public) = locate(c, repo);
+    let held = Held::read(c, repo, public);
+    let named = |clear: bool| -> BTreeSet<String> {
+        let here = held.newest.iter().filter(|(tag, r)| !r.deleted && held.in_clear(tag) == clear).map(|(_, r)| r);
+        here.flat_map(|r| r.assets.iter().map(|a| a.oid.clone())).collect()
+    };
+    if public {
+        // beside drafts, the runs from before it was public
+        let (owner, signers) = (c.owner(), c.signers());
+        let mut kept = named(false);
+        let mut a = area(c, repo, false);
+        kept.extend(crate::ci::for_move(a.as_mut(), &owner, repo, &signers).1.into_keys());
+        let mut there: BTreeSet<String> = a.lfs_objects().into_iter().collect();
+        for f in files {
+            if !kept.contains(&f.oid) && there.remove(&f.oid) {
+                a.lfs_delete(&f.oid)?;
+            }
+        }
+        a.done()?;
+    }
     let mut kept = elsewhere;
-    kept.extend(list(c, repo)?.iter().flat_map(|r| r.assets.iter().map(|a| a.oid.clone())));
+    kept.extend(named(public));
     let mut a = area(c, repo, public);
     let mut drops = Vec::new();
     for asset in files {

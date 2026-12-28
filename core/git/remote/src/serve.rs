@@ -133,12 +133,12 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Then(v, streams))
         }
         Request::GitPush { repo, updates, listed, size } => push(with, local, &repo, updates, &listed, size, input, confirm),
-        Request::GitLfsUpload { repo, oid, size } => {
+        Request::GitLfsUpload { repo, oid, size, draft } => {
             let file = input.ok_or("no bytes came")?;
             if std::fs::metadata(file).map(|m| m.len()).ok() != Some(size) {
                 return Err("the object is not the size it said".into());
             }
-            run(with, |c| crate::lfs::store(c, local, &repo, &oid, file)).map(|_| Reply::Json(Value::Null))
+            run(with, |c| crate::lfs::store(c, local, &repo, &oid, file, draft)).map(|_| Reply::Json(Value::Null))
         }
         Request::GitLfsDownload { repo, oid, size } => {
             let dest = scratch(local, "lfs")?;

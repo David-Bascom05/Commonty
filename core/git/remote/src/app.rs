@@ -2073,7 +2073,7 @@ impl Local {
             }
             Action::ReleaseAdd { repo, tag, files, mut stored } => {
                 for (name, path) in &files {
-                    stored.push(crate::releases::upload(c, &repo, name, path)?);
+                    stored.push(crate::releases::upload_to(c, &repo, &tag, name, path)?);
                 }
                 if stored.is_empty() {
                     return Err("only the app's window adds files".into());

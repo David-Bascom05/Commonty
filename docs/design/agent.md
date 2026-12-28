@@ -72,7 +72,7 @@ git.repos                                    the member's repositories
 git.list      { repo }                       refs, as git-remote-commonty lists them
 git.fetch     { repo, have: [pack] }         the packs this clone has not taken in
 git.push      { repo, updates, listed }      + one pack: the new commits
-git.lfsUpload { repo, oid, size }            + the object's bytes
+git.lfsUpload { repo, oid, size, draft? }    + the object's bytes; a draft release's file
 git.lfsDownload { repo, oid, size }          the object's bytes
 git.public    { repo }                       asks every time
 git.private   { repo, loseMissing }

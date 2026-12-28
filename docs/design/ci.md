@@ -982,8 +982,12 @@ Threats, and the test for each:
   file taken out is deleted unless a release, a run, a package or a commit
   names it too; that is looked up before anything is written.
 - A draft is shown to its owner only: no page and no address of the site gives
-  it. Of a public repository its record and files still lie in the clear on
-  the boxes that keep it, as all of that repository does.
+  it. A public repository's draft, record and files, is in the owner's
+  storage, encrypted, and no box can read it. Publishing copies the files into
+  the clear, then writes the public record, then deletes the draft's; making a
+  release a draft again goes the other way and purges the files from the
+  boxes. A power cut between leaves the old one or the new one, never neither.
+  Drafts stay behind when a repository goes public.
 - Addresses that stay, for a public repository: `/<owner>/<repo>/releases/
   download/<tag>/<file>`, and `/releases/latest/download/<file>` for the
   newest release that is neither a draft nor a pre-release (`/releases/latest`

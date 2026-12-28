@@ -383,7 +383,7 @@ impl GitExt for Device {
         let action = match action {
             Action::ReleaseAdd { repo, tag, files, mut stored } => {
                 for (name, path) in &files {
-                    stored.push(self.git_beside(|c| commonty_git::releases::upload(c, &repo, name, path))?);
+                    stored.push(self.git_beside(|c| commonty_git::releases::upload_to(c, &repo, &tag, name, path))?);
                 }
                 Action::ReleaseAdd { repo, tag, files: vec![], stored }
             }

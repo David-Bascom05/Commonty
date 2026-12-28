@@ -382,6 +382,145 @@ fn a_releases_files_change_and_the_newest_is_found() {
     assert_eq!(at("latest/download/tool.zip").1, one_b);
 }
 
+// A public repository's draft: no box holds its notes or its files in the
+// clear, whatever happens to the release or the repository, until it is
+// published; and a power cut between the two places loses neither.
+#[test]
+fn a_draft_stays_in_the_owners_storage() {
+    use commonty_git::{releases, repo, signed};
+    let w = World::new();
+    let owner = devices(&w);
+    w.ok("laptop", w.tmp.path(), &["git", "init", "-q", "-b", "main", "a"]);
+    let a = w.p("a");
+    std::fs::write(a.join("README.md"), "# Tool\n").unwrap();
+    w.ok("laptop", &a, &["git", "add", "-A"]);
+    w.ok("laptop", &a, &["git", "commit", "-q", "-m", "one"]);
+    for tag in ["v1", "v2", "v3"] {
+        w.ok("laptop", &a, &["git", "tag", tag]);
+    }
+    w.ok("laptop", &a, &["git", "push", "-q", "commonty://ann/tool", "main", "v1", "v2", "v3"]);
+    let notes = "nobody else reads these words yet";
+    let file = |n: &str, seed: u64| {
+        let p = w.p(n);
+        let b = noise(9_000, seed);
+        std::fs::write(&p, &b).unwrap();
+        (p, b)
+    };
+    let ((one, one_b), (two, two_b)) = (file("one", 21), file("two", 22));
+    let new = |tag: &str, draft: bool, assets: Vec<releases::Asset>| releases::New { tag: tag.into(), name: tag.into(), notes: notes.into(), draft, prerelease: false, assets, now: 100 };
+    let hidden = |b: &[u8]| !boxes_hold(&w, &b[100..164]);
+    let unread = || !boxes_hold(&w, notes.as_bytes());
+    let back = w.p("back");
+    let reads = |c: &mut Client, repo: &str, tag: &str, b: &[u8]| {
+        releases::asset(c, repo, tag, "tool.zip", &back).unwrap();
+        assert_eq!(std::fs::read(&back).unwrap(), b);
+    };
+    let in_storage = |c: &Client, p: &Path| {
+        let oid = commonty_git::area::sha256_file(p).unwrap().0;
+        c.list().iter().any(|l| l.path.starts_with("git/") && !l.path.starts_with("git/pub/") && l.path.ends_with(&format!("lfs/{oid}")))
+    };
+
+    // while private: a release and a draft that name the same file; going
+    // public takes the release's and leaves the draft's
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let f = fresh(&mut c);
+    let up = releases::upload(&mut c, "tool", "tool.zip", &one).unwrap();
+    releases::publish(&mut c, "tool", releases::New { notes: "out".into(), ..new("v1", false, vec![up.clone()]) }, &f).unwrap();
+    releases::publish(&mut c, "tool", new("v2", true, vec![up]), &f).unwrap();
+    drop(c);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["public", "tool"]).unwrap();
+    assert!(unread());
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let f = fresh(&mut c);
+    assert_eq!(releases::list(&mut c, "tool").unwrap().len(), 2);
+    reads(&mut c, "tool", "v1", &one_b);
+    reads(&mut c, "tool", "v2", &one_b);
+
+    // another file into the draft, in place of the first: on no box
+    let up = releases::upload_to(&mut c, "tool", "v2", "tool.zip", &two).unwrap();
+    releases::add(&mut c, "tool", "v2", vec![up], 110, &f).unwrap();
+    assert!(hidden(&two_b) && unread() && in_storage(&c, &two));
+    assert!(!in_storage(&c, &one), "the draft's own copy went; the release's stays in the clear");
+    reads(&mut c, "tool", "v1", &one_b);
+    reads(&mut c, "tool", "v2", &two_b);
+    drop(c);
+    // the owner's other device has it too
+    let mut d = Client::open(&w.p("desktop")).unwrap();
+    d.sync().unwrap();
+    reads(&mut d, "tool", "v2", &two_b);
+    drop(d);
+
+    // under a new name
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let f = fresh(&mut c);
+    repo::rename(&mut c, "tool", "kit", &f).unwrap();
+    assert!(hidden(&two_b) && unread());
+    reads(&mut c, "kit", "v2", &two_b);
+
+    // published: in the clear, the draft's copy gone; then a draft again
+    let f = fresh(&mut c);
+    let kept = |c: &mut Client, tag: &str| releases::list(c, "kit").unwrap().into_iter().find(|r| r.tag == tag).unwrap().assets;
+    let files = kept(&mut c, "v2");
+    releases::publish(&mut c, "kit", releases::New { notes: "two".into(), ..new("v2", false, files.clone()) }, &f).unwrap();
+    assert!(!hidden(&two_b) && !in_storage(&c, &two));
+    reads(&mut c, "kit", "v2", &two_b);
+    drop(c);
+    let names = w.p("names");
+    std::fs::write(&names, format!("ann {}\n", hex(&owner))).unwrap();
+    let (l, site) = listen();
+    let shared = Arc::new(Shared::new(&w.p("state"), &site));
+    let mut s = Scanner::new(&w.p("box1"), shared.clone(), Box::new(NameFile::new(names))).unwrap();
+    s.scan();
+    serve(l, shared);
+    let tags = |site: &str| {
+        let v: serde_json::Value = serde_json::from_slice(&get(&format!("{site}/api/v1/repos/ann/kit/releases")).1).unwrap();
+        let mut t: Vec<String> = v["releases"].as_array().unwrap().iter().map(|r| r["tag"].as_str().unwrap().to_string()).collect();
+        t.sort();
+        t
+    };
+    assert_eq!(tags(&site), ["v1", "v2"]);
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let f = fresh(&mut c);
+    releases::publish(&mut c, "kit", new("v2", true, files), &f).unwrap();
+    assert!(hidden(&two_b) && unread());
+    reads(&mut c, "kit", "v2", &two_b);
+    s.scan();
+    assert_eq!(tags(&site), ["v1"]);
+
+    // a draft an earlier version left in the clear: out of it at the next change
+    let key = c.device_key();
+    let up = releases::upload(&mut c, "kit", "tool.zip", &two).unwrap();
+    let v2 = releases::list(&mut c, "kit").unwrap().into_iter().find(|r| r.tag == "v2").unwrap();
+    let old = releases::Release { tag: "v3".into(), seq: 1, assets: vec![up], ..v2.clone() };
+    signed::put(repo::area(&mut c, "kit", true).as_mut(), &old, key.as_ref()).unwrap();
+    assert!(!hidden(&two_b) && !unread());
+    reads(&mut c, "kit", "v3", &two_b);
+    let files = kept(&mut c, "v3");
+    releases::publish(&mut c, "kit", new("v3", true, files), &f).unwrap();
+    assert!(hidden(&two_b) && unread());
+    reads(&mut c, "kit", "v3", &two_b);
+    releases::delete(&mut c, "kit", "v3", &f).unwrap();
+    reads(&mut c, "kit", "v2", &two_b);
+
+    // cut short once the public record is written, the draft's still there:
+    // it is published, once, and deleting it brings no draft back
+    releases::upload(&mut c, "kit", "tool.zip", &two).unwrap();
+    let out = releases::Release { draft: false, notes: "two".into(), seq: v2.seq + 1, ..v2.clone() };
+    signed::put(repo::area(&mut c, "kit", true).as_mut(), &out, key.as_ref()).unwrap();
+    assert_eq!(releases::list(&mut c, "kit").unwrap().iter().filter(|r| r.tag == "v2").map(|r| r.draft).collect::<Vec<_>>(), [false]);
+    // and the other way: a draft again, the public record not gone yet
+    let draft = releases::Release { seq: v2.seq + 3, ..v2 };
+    signed::put(repo::area(&mut c, "kit", false).as_mut(), &draft, key.as_ref()).unwrap();
+    assert!(releases::list(&mut c, "kit").unwrap().iter().any(|r| r.tag == "v2" && r.draft));
+    let f = fresh(&mut c);
+    releases::delete(&mut c, "kit", "v2", &f).unwrap();
+    assert!(hidden(&two_b) && unread() && !in_storage(&c, &two));
+    assert_eq!(releases::list(&mut c, "kit").unwrap().len(), 1);
+    drop(c);
+    s.scan();
+    assert_eq!(tags(&site), ["v1"]);
+}
+
 // Actions (docs/design/ci.md): a workflow's GitHub action copied into the
 // member's own public repository on first use and pinned to the exact
 // commit; a Commonty repository's pinned as it is; an update looked for and
