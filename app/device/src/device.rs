@@ -910,6 +910,12 @@ impl Device {
             self.key_gone.store(e == crate::devkey::KEY_GONE, std::sync::atomic::Ordering::SeqCst);
         })?;
         self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Some(pin) = pin.filter(|_| self.store.needs_pin()) {
+            // tried again at the next unlock
+            if let Err(e) = crate::devkey::one_pin(self.store.as_ref(), &self.dir, pin) {
+                eprintln!("the keys under another PIN are not all gone yet: {e}");
+            }
+        }
         crate::hooks::ended_said(&self.dir);
         // open already (an unlock asked for twice): the client there stays
         {
@@ -1871,7 +1877,7 @@ impl Device {
     /// unlocked; the key and everything it opens stay as they are
     pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String> {
         let me = self.with_client(|c| Ok(c.device_key().public()))?;
-        crate::devkey::change_pin(self.store.as_ref(), now, new, &me)
+        crate::devkey::change_pin(self.store.as_ref(), &self.dir, now, new, &me)
     }
 
     /// An idle lock found by a tick: what `lock` does, under the state's
