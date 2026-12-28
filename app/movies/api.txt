@@ -17,6 +17,7 @@ crate::movies: impl Blobs for Lazy<'_>
 crate::movies: impl Blobs for Own<'_>
 crate::movies: impl Blobs for Store<'_>
 crate::movies: impl InShared<'_, '_>
+crate::movies: impl Job
 crate::movies: impl LocalFile
 crate::movies: impl LocalFile :: pub fn open(p: &std::path::Path) -> Option<LocalFile>
 crate::movies: impl LocalFile :: pub fn try_clone(&self) -> Option<LocalFile>
@@ -33,6 +34,8 @@ crate::movies: pub fn recent_held(device: &Device) -> u64
 crate::movies: pub fn sounds_of(tracks: &[library::Track]) -> Vec<&str>
 crate::movies: pub struct LocalFile(std::fs::File, u64)
 crate::movies: pub trait MoviesExt
+crate::movies: pub trait MoviesExt :: #[cfg(not(target_os = "android"))] fn movies_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String>
+crate::movies: pub trait MoviesExt :: #[cfg(not(target_os = "android"))] fn movies_folders_look(&self)
 crate::movies: pub trait MoviesExt :: #[cfg(not(target_os = "android"))] fn movies_import_dropped(&self) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: #[cfg(not(target_os = "android"))] fn movies_import_picked(&self, picked: Vec<PathBuf>, show: bool) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: fn forget_tmdb_token(&self)
@@ -44,6 +47,7 @@ crate::movies: pub trait MoviesExt :: fn movie_file(&self, video: &str) -> Resul
 crate::movies: pub trait MoviesExt :: fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>
 crate::movies: pub trait MoviesExt :: fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
 crate::movies: pub trait MoviesExt :: fn movies(&self, action: &Value) -> Result<Value, String>
+crate::movies: pub trait MoviesExt :: fn movies_add_file(&self, s: &Sitting, job: &Job, reached: &std::cell::Cell<bool>) -> Result<Added, String>
 crate::movies: pub trait MoviesExt :: fn movies_download(&self, action: &Value)
 crate::movies: pub trait MoviesExt :: fn movies_import_jobs(&self, fresh: Vec<Job>) -> Result<(), String>
 crate::movies: pub trait MoviesExt :: fn movies_import_run(&self, action: &Value) -> Result<(), String>
@@ -201,6 +205,9 @@ crate::movies_convert: pub trait MoviesConvertExt :: fn movies_converts_behind(&
 crate::movies_convert: pub trait MoviesConvertExt :: fn my_box_places(&self) -> Option<Vec<u64>>
 crate::movies_convert: pub type Shared = Arc<(Mutex<Pieces>, Condvar)>
 crate::movies_convert: pub use commonty_movies_convert::still::
+crate::movies_folders: impl OfSitting for Folders
+crate::movies_folders: impl Take for Taking<'_>
+crate::movies_folders: impl Taking<'_>
 crate::prelude: pub use crate::movies::MoviesExt
 crate::prelude: pub use crate::movies_cast::MoviesCastExt
 crate::prelude: pub use crate::movies_convert::MoviesConvertExt

@@ -105,9 +105,9 @@ impl Watched {
         })
     }
 
-    // the files wanted and not taken yet; one touched with the same bytes is
-    // known anew, not taken again
-    fn new_files(&mut self, now: i64, app: &dyn Take) -> Vec<New> {
+    // the files wanted whose size or time is not one taken; none is read for
+    // this: a folder of films is hundreds of gigabytes
+    fn new_files(&self, now: i64, app: &dyn Take) -> Vec<(PathBuf, u64, i64)> {
         let mut out = Vec::new();
         for folder in &self.folders {
             // an unplugged phone or camera: nothing to do there now
@@ -122,13 +122,7 @@ impl Watched {
                 if before.is_some_and(|b| (b.0, b.1) == (meta.len(), modified)) {
                     continue;
                 }
-                let Ok(sha256) = sha256(&path) else { continue };
-                if before.is_some_and(|b| b.2 == sha256) {
-                    self.sent.insert(path, (meta.len(), modified, sha256));
-                    continue;
-                }
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                out.push(New { path, name, size: meta.len(), modified, sha256 });
+                out.push((path, meta.len(), modified));
             }
         }
         out
@@ -145,12 +139,25 @@ impl Watched {
         how.total = todo.len();
         app.progress(&how);
         let mut taken = 0;
-        for new in todo {
+        for (path, size, modified) in todo {
             if !app.going() {
                 break;
             }
-            let (path, known) = (new.path.clone(), (new.size, new.modified, new.sha256.clone()));
-            match app.take(new) {
+            let read = sha256(&path).ok();
+            // one touched with the same bytes is known anew, not taken again;
+            // one that does not read now comes in a later pass
+            let same = read.as_ref().is_some_and(|sha256| self.sent.get(&path).is_some_and(|b| b.2 == *sha256));
+            let Some(sha256) = read.filter(|_| !same) else {
+                if let (true, Some(b)) = (same, self.sent.get_mut(&path)) {
+                    (b.0, b.1) = (size, modified);
+                }
+                how.total -= 1;
+                app.progress(&how);
+                continue;
+            };
+            let known = (size, modified, sha256.clone());
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            match app.take(New { path: path.clone(), name, size, modified, sha256 }) {
                 Ok(()) => {
                     self.sent.insert(path, known);
                     taken += 1;
@@ -317,5 +324,32 @@ mod tests {
         let v = w.view(&Progress::default());
         assert_eq!((&v["folders"], &v["last"], &v["lastSent"]), (&json!([{ "at": 0, "name": "DCIM" }]), &json!(1_700_000_100), &json!(1)));
         assert!(!v.to_string().contains("/home/a"), "a path goes to the page");
+    }
+
+    // the first file is in before the second is read: with films, reading all
+    // of a folder first takes hours
+    #[test]
+    fn a_file_is_read_only_when_its_turn_comes() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (name, what) in [("a.flac", "one"), ("b.flac", "two")] { std::fs::write(tmp.path().join(name), what).unwrap(); }
+        struct First<'a>(&'a Path, RefCell<Vec<(String, String)>>);
+        impl Take for First<'_> {
+            fn wants(&self, _: &Path) -> bool { true }
+            fn going(&self) -> bool { true }
+            fn take(&self, n: New) -> Result<(), String> {
+                if n.name == "a.flac" { std::fs::write(self.0.join("b.flac"), "two, whole now").unwrap(); }
+                self.1.borrow_mut().push((n.name, n.sha256));
+                Ok(())
+            }
+            fn keep(&self, _: &Watched) {}
+            fn progress(&self, _: &Progress) {}
+        }
+        let app = First(tmp.path(), RefCell::default());
+        let mut w = Watched::default();
+        w.add(vec![tmp.path().to_path_buf()]);
+        w.pass(i64::MAX, &app);
+        let took = app.1.into_inner();
+        assert_eq!(took.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["a.flac", "b.flac"]);
+        assert_eq!(took[1].1, hex::encode(Sha256::digest("two, whole now")));
     }
 }

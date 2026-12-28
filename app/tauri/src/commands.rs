@@ -1042,6 +1042,16 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
                 .into_iter().filter_map(|p| p.into_path().ok()).collect();
             device.movies_import_picked(picked, show)
         }
+        // folders whose new films come in by themselves (movies_folders.rs)
+        #[cfg(not(target_os = "android"))]
+        Some("foldersAdd") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.movies_unlocked()?;
+            let began = device.sitting();
+            let picked = app.dialog().file().set_title("A folder of films and shows").blocking_pick_folders().unwrap_or_default();
+            if device.sitting() != began { return Err("locked".into()); }
+            device.movies_folders_add(picked.into_iter().filter_map(|p| p.into_path().ok()).collect())
+        }
         // files dropped on the window (lib.rs keeps their paths)
         #[cfg(not(target_os = "android"))]
         Some("importDropped") => device.movies_import_dropped(),

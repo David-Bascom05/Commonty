@@ -506,8 +506,8 @@ pub fn run() {
             } else {
                 commonty_app_files::start(&app.state::<Device>());
             }
-            // Photos' watched folders, looked through every few minutes while
-            // unlocked (photos_backup.rs), and an import that did not finish
+            // Photos' and Movies' watched folders, looked through every few minutes while
+            // unlocked (photos_backup.rs, movies_folders.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
             if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
                 let handle = app.handle().clone();
@@ -516,6 +516,8 @@ pub fn run() {
                     let device = handle.state::<Device>();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                    #[cfg(desktop)]
+                    device.movies_folders_look();
                 });
             }
 

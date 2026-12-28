@@ -7591,6 +7591,10 @@ rec {
             packageId = "commonty-movies-store";
           }
           {
+            name = "commonty-shared-take";
+            packageId = "commonty-shared-take";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
