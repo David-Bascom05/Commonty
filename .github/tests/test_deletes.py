@@ -192,6 +192,8 @@ MAY = {
     "core/git/remote/src/stars.rs": {ASKED: "list_shown star"},
     "core/git/remote/src/storage.rs": {CARRIES: "delete"},
     "core/git/view/src/search.rs": {OWN: "forget"},
+    "core/links/src/door.rs": {OWN: "sweep", "the users service's signed answer says the list ended, or the room is full and it does not hold; the member's devices give it again": "refresh"},
+    "core/links/src/pieces.rs": {OWN: "keep_only new read trim"},
     "core/loopback/src/http.rs": {OWN: "drop"},
     "core/loopback/src/kept.rs": {CARRIES: "remove"},
     "core/monty/src/memory.rs": {ASKED: "delete_all"},

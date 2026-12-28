@@ -1,0 +1,199 @@
+# Links for people without Commonty
+
+Someone copies a link and sends it. Whoever gets it opens it in any browser,
+sees or plays what is there, and downloads one thing or all of it. No account,
+no app. Within a family or a group, organisations do this (accounts.md); links
+are for people outside.
+
+It is one shared part, `core/links`, that knows nothing of files: an app says
+what is shown and how its page draws it.
+
+| For | State |
+| --- | --- |
+| The rules and the core, with tests | built |
+| The page, and a box's part (`os/services/links`) | built; on a box once its facts have `links` |
+| Files: a file, a folder; the list of one's links | next |
+| Adding through a link | after it |
+| Photos: a photo, an album | to do |
+| Passwords: Sends (passwords.md) | to do |
+| Music: an album, a playlist | to do |
+| Movies: a film | to do |
+
+## How it works
+
+1. The link is `https://<links site>/#<version><secret>`. A browser sends
+   nothing after the `#`. The version is one byte and says how all the rest is
+   done, a password's rounds too, so both can change later and no box is ever
+   asked. The link names no member: two links do not show that they are one
+   person's, and nobody can be looked up by one. From the secret it
+   works out the link's **id**, which a box is told, and the **list key**, which
+   never leaves the browser.
+2. Making a link **copies** what is shared: the device seals each thing under a
+   fresh key of its own, one after the other into **packs**, and seals a
+   **list** (title, names, types, the keys) under the list key.
+3. The packs of all of a member's links lie in one shared space of the
+   member's (shared-content.md), spread over the boxes like everything else.
+4. A **door** is a box that strangers reach through its tunnel. It holds the
+   member's **index**: for each link its id, end date, password check, and what
+   opens the stored chunks of its packs. What comes out is still sealed to the
+   link.
+5. The users Worker orders which index holds, as it does for public buckets.
+   Changing or ending any link is one new index and one order. The next index
+   is made only from the one that holds at the Worker, by its digest: a device
+   with an old list cannot order an ended link in again. One that a door would
+   not read (over 1,000 links, or 128 MiB) is never ordered.
+6. A pack is written once under its number. A changed folder gets new packs and
+   a new list; what nothing shows any more leaves after the order, and leaves
+   a gap.
+
+Why a copy: a link then never gives the key of a file in the library, nor lets
+a stranger's request reach the personal space; and ending it takes back all it
+gave. It costs the room of a second copy, which counts against the member's
+storage, and an upload in the background. Pointing at the photos where they
+are, as albums do, would save both, and make every box ask the Worker about
+every photo.
+
+## Decided
+
+| Question | Choice |
+| --- | --- |
+| Sealing | AES-256-GCM, HKDF and PBKDF2, all of which every browser has: the page needs no library. Segments of 256 KiB open alone, so a film can be played from the middle. |
+| Password | 600,000 rounds of PBKDF2-SHA256 in the browser. It is part of the list key, so a box cannot get around it, and the door sees a proof of it before it sends a byte. Argon2id is stronger against a hostile box that has the whole link too, and no browser has it. A password can be set, changed or taken off without a new link. **A short password can still be guessed** by whoever has the whole link and the sealed copy (a box that breaks the rules): the 20 tries an hour are the door's. So the app offers a password it makes, long enough that guessing is hopeless. |
+| End date | Kept by the door by the Worker's clock. None unless chosen. |
+| Ended, expired, never made | One answer for all. |
+| A changed folder or album | The link follows it: only what is new is sealed and sent. |
+| Links a member may have | 1,000. |
+
+## When one of the member's devices goes
+
+A stored chunk's opener carries the reader key of the links' space, which the
+boxes ask for. Taking a device away moves that key, so that the lost device
+reads nothing more, and with it every opener a door has stops. What is in a
+door's cache goes on; the rest answers "not now".
+
+The member's devices make the openers anew: the one that took the other away
+right after it, and every device after an unlock and each ten minutes while it
+is open. It looks at one opener (`current`); if the key has moved, it makes
+each link's parts again (`renewed`), sends them and orders the index. No chunk
+is read for it, as a chunk is known by its id whatever the reader key. If no
+device of the member is on, links wait until one is.
+
+## The page
+
+`app/links-site`, with the app's kit, fonts and table of file kinds; the box's
+`commonty-links-door` hands it out. One script, no library.
+
+- Folders and files as a list; pictures, films, sound, text, Markdown and PDFs
+  open there, everything else is offered as a download. One shared thing opens
+  at once.
+- A film plays from any place: a service worker answers the player, and only a
+  player, with the segments it asks for, opened in the browser. Where there is
+  no service worker, it is read whole first.
+- "Download all" is one ZIP, written as it is read: from 200 MB on straight to
+  the disk where the browser can, else kept by the browser until it is whole.
+- Everything shared is data to it. Names are text; a picture, a film and a PDF
+  are given to the browser under a type from the page's own table, never the
+  one the sender said; HTML and scripts are shown as text, an SVG is only
+  downloaded.
+
+## What ending a link does, and what it cannot
+
+A door serves only while the Worker said, at most 10 seconds ago, that the
+index it holds is the current one. So 10 seconds after the order no box serves
+the link. A box that was away asks before it serves again, also after a
+restart; one that cannot reach the Worker serves nothing. Then the packs leave
+the space, and doors drop them from their caches.
+
+A member who is taken out of the fleet is no member to a door that has read the
+names since, which it does every ten minutes: their links may go on that long.
+
+It cannot take back:
+
+- what someone already saw, played or downloaded, or passed on;
+- the sealed copy on a box that breaks the rules and keeps it. Whoever has the
+  link and that box's help can still open it.
+
+## What a box and Cloudflare learn
+
+- Whose links they are (a door knows it from the member's device, not from the
+  link), how many, their sizes, end dates, whether there is a
+  password; when and from what address one is opened, and which part is read.
+  Doors keep none of the addresses.
+- No name, type, title or content. A list's length is rounded to 4 KiB.
+- **The page itself comes from the box, through Cloudflare.** Either could send
+  a changed page that reads the secret. This is true of every web page that
+  decrypts, and only an app avoids it. What we promise is that an honest box
+  never gets the key, not that a hostile one could not trick a browser.
+- Anyone who knows a member's account can ask the Worker when their links last
+  changed, not what they are.
+
+## What it costs at Cloudflare
+
+Tunnel traffic is no Worker request, and the bytes are sent as not to be kept.
+What costs is asking the users Worker:
+
+- **The door** asks about all members with links in one question (100 to a
+  question), at most once in 8 seconds, and not while nobody reads. However
+  many links, readers or guesses: at most 86,400 / 8 = 10,800 a day.
+- **The boxes** that give pieces ask about a member's space at most once in 10
+  seconds each. A door keeps sealed chunks in a cache, so a link's bytes are
+  read from the boxes about once. It counts these too and stops at 12,000 a
+  day; what is cached goes on. One member's links may always have 1,200 of
+  these, and more only while less than half of all are used.
+
+For 100 links opened 100 times a day, each read for two minutes, each of
+another member and three boxes, the test counts:
+
+| | Requests a day |
+| --- | --- |
+| The door's questions | 10,796 |
+| The boxes' | 300 |
+| Together, of 100,000 free | 11% |
+
+Each is one Worker request and one Durable Object request, with no row written.
+The most it can be, whatever strangers do, is 22,800 a day for a door, with up
+to 100 members' links. A second hundred members, or a second door, adds as much
+again: more doors must first share one answer (Later).
+
+A read may ask every box, as an opener names none, so in a fleet of 40 the
+12,000 are 300 stretches of 10 seconds. That is enough for a cache to fill, and
+too few for films much larger than it (Later).
+
+## Threats
+
+Tests are in `core/links/tests` (`door.rs`, `seal.rs`),
+`core/links/boxes/tests/contract.rs`, and the page's in a real browser in
+`tests/links/page.mjs`.
+
+| Threat | Limit | Test |
+| --- | --- | --- |
+| Guessing a link | 256 random bits; 300 misses an hour for an address (an IPv6 /64); a guess costs the Worker nothing | `guessing_finds_nothing_and_ends_soon` |
+| Guessing a password | 20 wrong an hour for a link, from wherever; then nobody new gets in that hour, and who was in stays | `a_password_is_asked_for_and_guesses_are_few_whoever_tries` |
+| A box reads names or content | sealed twice; the inner keys are only in the link | `a_stranger_opens_a_link_and_no_box_learns_a_name_or_a_byte` |
+| A box alters, swaps or cuts | each segment's place and whether it is the last are sealed in | `a_box_that_alters_moves_or_cuts_what_is_sealed_is_seen` |
+| An ended link still served | the order above | `an_ended_link_stops_on_every_box_also_one_that_was_away`, `ending_a_link_ends_it_and_the_others_stay` |
+| An ended link comes back from a device with an old list | the next index is made from the one that holds, by its digest | `a_device_with_an_old_list_does_not_bring_an_ended_link_back` |
+| One bad index stops all of a member's links | it is read as a door reads it before it is ordered | `what_no_door_would_read_is_never_ordered` |
+| All links stop when a device is taken away | openers made anew, as above | `links_go_on_when_a_device_of_the_member_is_taken_away` |
+| A member who was given a link answers for it | the id is the first member's who sent it; what comes later is refused | `a_link_is_the_members_who_sent_it_first` |
+| A box cut off from the Worker | stops within 10 s | `a_box_cut_off_from_the_worker_stops_within_ten_seconds` |
+| A box with a wrong clock keeps a link past its end | the Worker's clock | `an_end_date_goes_by_the_workers_clock` |
+| Used as free hosting | only members make links; there is no address of a file, only sealed parts; 100 GB a day a link, 200 GB a member, counted as it is sent | `a_link_is_no_free_hosting`, `what_was_asked_for_and_not_sent_is_not_counted` |
+| Very many readers at once | 64 answers at a time, 32 for a link, 8 for an address, 400 requests in 10 s; an answer has at most 4 MiB | `very_many_readers_at_once_leave_room_for_others` |
+| Filling a door's disk | only members' devices, and only what an index names: 1 MiB of index and 128 MiB of parts a member, 1,000 members; a bounded cache | `a_box_takes_only_so_much_and_only_what_an_index_names`, `the_cache_is_bounded_checks_what_it_keeps_and_spares_the_boxes`, `only_a_members_own_device_gives_a_door_anything` |
+| Running the Worker out of its free day | the bounds above, and a share for each member | `one_members_readers_leave_the_boxes_to_the_others`, `a_hundred_links_opened_a_hundred_times_a_day_stay_within_the_free_limit` |
+| The page runs what was uploaded | the above; and its rules (`RULES`, serving.rs) let no script run but its own files, and nothing load from elsewhere | `tests/links/page.mjs`, hostile |
+| The page sends the key or a name | it asks only for its own files and for sealed parts by the id | `tests/links/page.mjs`, all along |
+| Readers who are slow on purpose | what a stranger holds open is counted; a device's part of the door is its own | `strangers_who_send_slowly_keep_no_device_out` |
+| What is added overwrites or reads something | with adding: a place of its own, sealed to the owner, with a size limit | with adding |
+
+Counts are in memory: a door that restarts starts its day again.
+
+An older box may show an older state of a link that still holds: the sealed
+list has no number a browser could check. It cannot mix two states.
+
+## Later
+
+- Two doors sharing one answer of the Worker, before there is a second.
+- Openers that say which box to ask first, for large fleets.
+- Hiding how large the shared things are.

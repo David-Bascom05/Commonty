@@ -1,0 +1,211 @@
+// The page a link opens (docs/design/links.md): what is shared, to see, play
+// and save, for anyone, with no account. Everything shown came sealed and is
+// opened here; what was shared is only ever text, a picture, a film, a sound
+// or a PDF in the browser's own viewer, by the types below: never a page
+"use strict";
+
+import { el, icon } from "../kit/dom.js";
+import "../kit/button.js";
+import "../kit/field.js";
+import "../kit/iconbutton.js";
+import { kindOf, iconOf, languageOf, endOf } from "../shared/kinds.js";
+import { read, Opened, Gone, Locked, Later, Newer } from "./opens.js";
+import { saveOne, saveAll, base } from "./save.js";
+
+// the types a file is ever given, by its name's ending. An SVG can hold a
+// script and has none: it is saved, not shown
+const TYPES = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", avif: "image/avif", heic: "image/heic",
+  mp4: "video/mp4", mov: "video/mp4", m4v: "video/mp4", mkv: "video/webm", webm: "video/webm",
+  mp3: "audio/mpeg", m4a: "audio/mp4", flac: "audio/flac", wav: "audio/wav", ogg: "audio/ogg", opus: "audio/ogg", aac: "audio/aac",
+  pdf: "application/pdf",
+};
+const MOST_SHOWN = 200 << 20, MOST_TEXT = 2 << 20;
+
+const view = document.getElementById("view"), saving = document.getElementById("saving");
+const size = (n) => { let i = 0; for (; n >= 1000 && i < 4; i++) n /= 1000; return `${i && n < 10 ? n.toFixed(1) : Math.round(n)} ${["B", "KB", "MB", "GB", "TB"][i]}`; };
+const files = (n) => `${n} ${n === 1 ? "file" : "files"}`;
+
+let opened = null, list = null, folder = "", close = null;
+
+function draw(...what) { close?.(); close = null; view.replaceChildren(...what); scrollTo(0, 0); }
+function card(title, ...rest) { draw(el("div", { className: "lk-mid" }, el("div", { className: "lk-card" }, el("h1", { text: title }), ...rest))); }
+
+const at = (seconds) => new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const why = (e) => (e instanceof Gone ? "This link has ended." : e instanceof Later ? `This link has been opened too often. It opens again at ${at(e.seconds)}.` : "This could not be fetched.");
+function failed(e) {
+  if (e instanceof Gone) card("This link has ended");
+  else if (e instanceof Later) card("Opened too often", el("p", { text: `It opens again at ${at(e.seconds)}.` }));
+  else card("This could not be opened", el("c-button", { label: "Try again", variant: "secondary", onclick: () => start() }));
+}
+
+function asks(wrong) {
+  const field = el("c-field", { id: "password", label: "Password", type: "password", error: wrong ? "That is not the password." : "" });
+  const button = el("c-button", { label: "Open", type: "submit", full: true });
+  card("This link has a password", el("form", { className: "lk-ask", onsubmit: async (e) => {
+    e.preventDefault();
+    const typed = field.value;
+    if (!typed) return;
+    button.busy = true;
+    try { shown(await opened.list(typed)); } catch (err) { if (err instanceof Locked) asks(true); else failed(err); }
+  } }, field, button));
+  field.focus();
+}
+
+const sound = (p) => p && [p.pack, p.at, p.size].every((n) => Number.isSafeInteger(n) && n >= 0) && /^[0-9a-f]{64}$/.test(p.key);
+function shown(got) {
+  list = { title: String(got.title ?? ""), items: (got.items ?? []).filter((i) => typeof i.name === "string" && sound(i.parts?.whole)) };
+  document.title = list.title || "Commonty";
+  folder = "";
+  if (list.items.length === 1) one(list.items, 0); else all();
+}
+
+// ---- the list
+
+function all() {
+  const under = list.items.filter((i) => i.name.startsWith(folder));
+  const folders = new Map(), here = [];
+  for (const i of under) {
+    const rest = i.name.slice(folder.length), cut = rest.indexOf("/");
+    if (cut < 0) here.push(i);
+    else { const f = rest.slice(0, cut); folders.set(f, (folders.get(f) ?? 0) + i.parts.whole.size); }
+  }
+  const go = (to) => { folder = to; all(); };
+  const row = (ic, name, said, onclick, end) => el("div", { className: "lk-row" },
+    el("button", { type: "button", className: "lk-open", onclick }, icon(ic, 20), el("b", { text: name, title: name }), el("span", { text: said })), end); // a row of the list, not a button's look
+  const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  here.sort((a, b) => order(a.name, b.name));
+  const parts = folder.split("/").filter(Boolean);
+  const total = under.reduce((n, i) => n + i.parts.whole.size, 0);
+  draw(el("div", { className: "lk" },
+    el("div", { className: "lk-top" },
+      el("div", {}, el("h1", { text: list.title }), el("div", { className: "said", text: `${files(under.length)}, ${size(total)}` })),
+      under.length ? el("c-button", { label: "Download all", icon: "download", onclick: () => save(`${parts.at(-1) ?? list.title}.zip`, total, (s, t) => saveAll(opened, parts.at(-1) ?? list.title, under, s, t)) }) : null),
+    parts.length ? el("nav", { className: "lk-path", ariaLabel: "Folders" }, el("button", { type: "button", text: list.title, onclick: () => go("") }), // a word of the path, not a button's look
+      parts.flatMap((p, n) => [el("span", { text: "/" }), el("button", { type: "button", text: p, onclick: () => go(`${parts.slice(0, n + 1).join("/")}/`) })])) : null, // as the first
+    el("div", { className: "lk-list" },
+      [...folders].sort(([a], [b]) => order(a, b)).map(([f, n]) => row("folder", f, size(n), () => go(`${folder}${f}/`))),
+      here.map((i, n) => row(iconOf(i.name), base(i.name), size(i.parts.whole.size), () => one(here, n),
+        el("c-iconbutton", { icon: "download", label: `Download ${base(i.name)}`, onclick: () => saveThis(i) }))))));
+}
+
+// ---- one thing
+
+const playing = new Map();
+let worker = null;
+// the player's questions (play.js), answered by whoever has the key
+function plays() {
+  const w = navigator.serviceWorker;
+  if (!w) return Promise.resolve(false);
+  return worker ??= (async () => {
+    w.addEventListener("message", async ({ data, ports }) => {
+      const t = playing.get(data.token);
+      if (!t) { ports[0]?.postMessage(null); return; }
+      const { part, type, signal } = t, { from } = data, to = Math.min(part.size, data.to ?? part.size);
+      let bytes = null;
+      try { if (from < to) bytes = (await opened.bytes(part, from, to, signal)).slice(); } catch { ports[0].postMessage(null); return; }
+      ports[0].postMessage({ from, size: part.size, type, bytes }, bytes ? [bytes.buffer] : []);
+    });
+    w.startMessages();
+    await w.register(new URL("./play.js", import.meta.url), { scope: "/" });
+    if (!w.controller) await new Promise((done) => { w.addEventListener("controllerchange", done, { once: true }); });
+    return true;
+  })().catch(() => false);
+}
+
+const blob = async (part, type, signal) => URL.createObjectURL(new Blob(await opened.whole(part, signal), { type }));
+
+function one(among, n) {
+  const item = among[n], part = item.parts.whole, kind = kindOf(item.name), type = TYPES[endOf(item.name)];
+  const left = new AbortController(), { signal } = left;
+  let url = null, token = null;
+  const stage = el("div", { className: "lk-stage" }, el("span", { className: "c-spin" }));
+  const none = (said) => { if (!signal.aborted) stage.replaceChildren(el("div", { className: "lk-none" }, icon(iconOf(item.name), 40), el("b", { text: base(item.name) }), el("span", { text: said ?? size(part.size) }))); };
+  const act = (label, ic, onclick, cls = "") => el("c-iconbutton", { icon: ic, label, onclick, className: cls });
+  const step = (d) => { if (among[n + d]) one(among, n + d); };
+  const keys = (e) => {
+    if (e.target.closest?.("video, audio, input")) return;
+    if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1); else if (e.key === "Escape" && list.items.length > 1) all();
+  };
+  draw(el("div", { className: "lk-one c-dark" },
+    el("div", { className: "lk-bar" },
+      list.items.length > 1 ? act("Back", "back", all) : null,
+      el("span", { className: "name", text: base(item.name), title: item.name }),
+      among.length > 1 ? el("span", { className: "count", text: `${n + 1} of ${among.length}` }) : null,
+      n > 0 ? act("Previous", "back", () => step(-1)) : null, n < among.length - 1 ? act("Next", "back", () => step(1), "fwd") : null,
+      el("c-button", { label: "Download", icon: "download", size: "small", variant: "secondary", onclick: () => saveThis(item) })),
+    stage));
+  addEventListener("keydown", keys);
+  close = () => { left.abort(); removeEventListener("keydown", keys); playing.delete(token); if (url) URL.revokeObjectURL(url); };
+
+  const put = (e, src) => { e.src = src; e.onerror = () => none("This browser can't show it."); stage.replaceChildren(e); };
+  const text = async () => {
+    const got = new TextDecoder("utf-8", { fatal: true });
+    let all = "";
+    for (const piece of await opened.whole(part, signal)) all += got.decode(piece, { stream: true });
+    return all + got.decode();
+  };
+  (async () => {
+    if ((kind === "video" || kind === "audio") && type) {
+      const e = el(kind, { controls: true, autoplay: false, playsInline: true, preload: "metadata" });
+      if (await plays()) {
+        if (signal.aborted) return;
+        token = crypto.randomUUID();
+        playing.set(token, { part, type, signal });
+        put(e, `/_/play/${token}`);
+      } else if (part.size <= MOST_SHOWN) {
+        url = await blob(part, type, signal);
+        put(e, url);
+      } else none();
+    } else if ((kind === "picture" || (kind === "pdf" && navigator.pdfViewerEnabled)) && type && part.size <= MOST_SHOWN) {
+      url = await blob(part, type, signal);
+      put(kind === "pdf" ? el("iframe", { title: base(item.name) }) : el("img", { alt: base(item.name) }), url);
+    } else if (["text", "code", "markdown"].includes(kind) && part.size <= MOST_TEXT) {
+      const said = await text().catch((e) => { if (e instanceof TypeError) return null; throw e; });
+      if (said === null) { none(); return; }
+      if (kind === "markdown") {
+        const { markdown } = await import("../kit/markdown.js");
+        stage.replaceChildren(el("article", { className: "lk-text" }, markdown(said)));
+        for (const a of stage.querySelectorAll("a")) Object.assign(a, { target: "_blank", rel: "noopener noreferrer" });
+      } else if (kind === "code") {
+        await import("../kit/code.js");
+        stage.replaceChildren(el("c-code", { className: "lk-text", text: said, language: languageOf(item.name) }));
+      } else stage.replaceChildren(el("div", { className: "lk-text plain", text: said }));
+    } else none();
+  })().catch((e) => { if (!signal.aborted) none(why(e)); }).finally(() => { if (signal.aborted && url) URL.revokeObjectURL(url); });
+}
+
+// ---- saving: one at a time, with how far it is and a way to stop
+
+let stop = null;
+const saveThis = (item) => save(base(item.name), item.parts.whole.size, (s, t) => saveOne(opened, item, s, t));
+async function save(name, total, run) {
+  stop?.abort();
+  const mine = stop = new AbortController();
+  const part = el("span", { className: "count" });
+  const end = () => { if (stop === mine) { stop = null; saving.replaceChildren(); } };
+  const said = el("span", { className: "name", text: name });
+  const line = el("div", { className: "lk-saving" }, icon("download"), said, part, el("c-iconbutton", { icon: "x", label: "Stop", size: "small", onclick: () => { mine.abort(); end(); } }));
+  saving.replaceChildren(line);
+  const told = (n) => { part.textContent = `${total ? Math.min(100, Math.floor((100 * n) / total)) : 100}%`; };
+  told(0);
+  try { await run(mine.signal, told); end(); } catch (e) {
+    if (mine.signal.aborted || e?.name === "AbortError") { end(); return; } // stopped, or no place chosen
+    part.textContent = "";
+    said.textContent = `${name}: ${why(e)}`;
+  }
+}
+
+async function start() {
+  stop?.abort();
+  saving.replaceChildren();
+  let link;
+  try { link = read(location.hash); } catch (e) { if (!(e instanceof Newer)) throw e; card("This page is older than the link", el("c-button", { label: "Load it again", variant: "secondary", onclick: () => location.reload() })); return; }
+  if (!link) { card("Part of this link is missing", el("p", { text: "Copy all of it, to its last letter." })); return; }
+  opened = new Opened(link);
+  draw(el("div", { className: "lk-mid" }, el("span", { className: "c-spin" })));
+  const mine = opened;
+  try { const got = await mine.list(); if (mine === opened) shown(got); } catch (e) { if (mine === opened) { if (e instanceof Locked) asks(false); else failed(e); } }
+}
+addEventListener("hashchange", start);
+start();

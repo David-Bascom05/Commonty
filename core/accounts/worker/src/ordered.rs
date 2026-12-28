@@ -19,6 +19,8 @@ pub const COUNT: &str = "~om:";
 // lists an account may have, and changes it may order an hour
 pub const MOST: u32 = 200;
 pub const RATE: u32 = 600;
+// lists in one question
+pub const MOST_ASKED: usize = 100;
 // absent rows remembered, so that asking for made-up ids does not grow memory
 const REMEMBERED: usize = 10_000;
 
@@ -93,6 +95,12 @@ struct Ordering {
 struct Asking {
     account: String,
     id: String,
+    nonce: String,
+}
+
+#[derive(Deserialize)]
+struct AskingMany {
+    lists: Vec<(String, String)>,
     nonce: String,
 }
 
@@ -195,5 +203,38 @@ impl Service {
         let there = current.as_ref().and_then(OrderJson::order);
         let view = names.sign(&rule::view_bytes(&self.owner(), &account, &id, there.as_ref(), &nonce, now));
         Ok(Reply::json(json!({ "head": current, "nonce": q.nonce, "at": now, "signature": hex::encode(view.to_bytes()) })))
+    }
+
+    // POST /v1/ordered/read-many {lists: [[account, id], ...], nonce}:
+    // {heads, nonce, at, signature}, the heads in the order asked and one
+    // signature over all of it (views_bytes): one question for a box that
+    // serves many members
+    pub fn read_lists(&mut self, body: &[u8], now: u64) -> Reply {
+        answer(self.read_lists_inner(body, now))
+    }
+
+    fn read_lists_inner(&mut self, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        let q: AskingMany = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        if q.lists.len() > MOST_ASKED {
+            return Ok(Reply::error(400, "too many lists in one question"));
+        }
+        let nonce = hex32(&q.nonce).map_err(Failure::Malformed)?;
+        let mut asked = Vec::new();
+        for (account, id) in &q.lists {
+            asked.push((hex32(account).map_err(Failure::Malformed)?, hex32(id).map_err(Failure::Malformed)?));
+        }
+        let Some(names) = self.names_signer() else {
+            return Ok(Reply::error(503, "no names key"));
+        };
+        let missing: Vec<String> =
+            asked.iter().filter(|k| !self.ordered.rows.contains_key(k)).map(|(a, i)| row_key(a, i)).collect();
+        if !missing.is_empty() {
+            return Ok(need(missing));
+        }
+        let heads: Vec<Option<OrderJson>> = asked.iter().map(|k| self.ordered.rows.get(k).cloned().flatten()).collect();
+        let views: Vec<rule::View> =
+            asked.iter().zip(&heads).map(|((a, i), h)| (*a, *i, h.as_ref().and_then(OrderJson::order))).collect();
+        let signature = names.sign(&rule::views_bytes(&self.owner(), &views, &nonce, now));
+        Ok(Reply::json(json!({ "heads": heads, "nonce": q.nonce, "at": now, "signature": hex::encode(signature.to_bytes()) })))
     }
 }
