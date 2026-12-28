@@ -3,8 +3,8 @@
 # phone, signed up for real, with its backup on (after.sh), and a real box on
 # this machine. The app locks with the phone and its process ends, a photo is
 # taken, and Android's job sends it: it lies at the box, sealed, before the
-# app is opened again. The next unlock files it into the library and clears it
-# from the box. Sourced by after.sh, with the app unlocked on Home
+# app is opened again. The next unlock files it into the library, and it is
+# cleared from the box after that. Sourced by after.sh, with the app unlocked on Home
 
 at_box() { find box -type f -path "*$1*"; }
 granted() { [ -n "$(at_box /adders/)" ]; }
@@ -41,8 +41,21 @@ say "photos: a photo sent while locked, the app not running"
 unlock_phone
 open_app
 unlock_app "after a photo was sent while locked"
-most=240 until_ok "filed in and cleared from the box" none_dropped || stuck "not filed in"
 most=60 until_ok "Photos opened" open_photos || stuck "Photos did not open"
 five() { says '"5 photos"'; }
-most=60 until_ok "five photos in the library" five || stuck "not in the library"
+most=240 until_ok "five photos in the library" five || stuck "not in the library"
 say "photos: filed into the library at the unlock"
+# each look takes it one step on (photos_filing.rs): on the account's list
+# once it reads back from the box, then its parts go. A look is at an unlock,
+# or minutes later
+for n in 1 2 3 4 5; do
+  none_dropped && break
+  unlock_phone
+  open_app
+  unlock_app "look $n at what was filed in"
+  for _ in $(seq 40); do if none_dropped; then break; fi; sleep 1; done
+done
+none_dropped || stuck "not cleared from the box"
+most=60 until_ok "Photos opened again" open_photos || stuck "Photos did not open"
+most=60 until_ok "still five photos" five || stuck "not five photos once cleared"
+say "photos: cleared from the box, and one photo in the library"
