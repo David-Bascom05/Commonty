@@ -1,7 +1,7 @@
 // A box that does not answer keeps no picture of another waiting, whichever
 // way it is asked: under a refresh, or under another picture.
 use commonty_photos_core::pack::Size;
-use commonty_photos_store::library::Upload;
+use commonty_photos_store::library::{make, Upload};
 use commonty_photos_store::{Added, Blobs, Given, Photos, Shared};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -160,4 +160,29 @@ fn a_refresh_overtaken_again_and_again_ends_and_holds_no_change() {
     let now = lib.read();
     assert_eq!(now.get(&ids[0], false).unwrap().caption.as_deref(), Some("from another device"), "nothing new was taken in");
     assert_eq!(now.get(&ids[1], false).unwrap().caption.as_ref().map(String::len), Some(asked as usize), "a change was taken back");
+}
+
+// a storage that was closed, as a lock closes it
+struct Closed;
+impl Blobs for Closed {
+    fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("locked".into()) }
+    fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { Err("locked".into()) }
+    fn delete(&self, _: &str) -> Result<(), String> { Err("locked".into()) }
+    fn list(&self, _: &str) -> Result<Vec<(String, String)>, String> { Err("locked".into()) }
+    fn age(&self) -> Option<i64> { None }
+}
+
+// what can't be looked up is not a name that is taken: it was asked for
+// name after name, without an end
+#[test]
+fn an_upload_ends_when_its_storage_closes() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (p, _) = library(dir.path(), &mem);
+    let (say, ended) = channel();
+    std::thread::spawn(move || {
+        let up = Upload { name: "9.jpg".into(), bytes: commonty_photos_render::sample(64, 48, 9), from: None, modified: T, given: Given::default() };
+        let mut made = make(&p.fp_key(), up);
+        let _ = say.send(p.place(&Closed, &mut made).map(drop));
+    });
+    assert_eq!(ended.recv_timeout(HANGS).expect("no end to it"), Err("locked".into()));
 }

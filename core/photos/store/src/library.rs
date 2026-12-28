@@ -887,7 +887,16 @@ impl Photos {
     /// it compared are let go.
     pub fn place(&self, b: &dyn Blobs, m: &mut Made) -> Result<Placed, String> {
         let original_bytes = m.original.take();
-        let taken = |key: &str| { let n = original(key); b.list(&n).map_or(true, |l| l.iter().any(|(m, _)| *m == n)) || b.get(&mark(key)).is_ok() };
+        // a name that can't be looked up ends the search: a storage closed by
+        // a lock answers so for every name there is
+        let closed = std::cell::OnceCell::new();
+        let taken = |key: &str| {
+            let n = original(key);
+            match b.list(&n) {
+                Ok(l) => l.iter().any(|(m, _)| *m == n) || b.get(&mark(key)).is_ok(),
+                Err(e) => { let _ = closed.set(e); false }
+            }
+        };
         let place = match &original_bytes {
             Some(bytes) => self.lib.place_with(&m.fp, m.len, |content| {
                 // a marked original is never shared, whatever it holds
@@ -896,6 +905,7 @@ impl Photos {
             }, taken),
             None => self.lib.place_with(&m.fp, m.len, |_| Ok(false), taken),
         };
+        if let Some(e) = closed.into_inner() { return Err(e); }
         let id: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
         Ok(match place {
             Keep::Same(content) => Placed { content, shared: true, id },
