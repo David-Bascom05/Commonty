@@ -317,10 +317,13 @@ function one(among, n) {
     const silent = typeof about?.sound === "string" && !["mp4", "webm"].some((c) => codec && e.canPlayType(`audio/${c}; codecs="${codec}"`));
     const words = list.items.filter((i) => endOf(i.name) === "vtt" && typeof i.about?.language === "string" && i.parts.whole.size <= MOST_TEXT);
     e.addEventListener("loadedmetadata", () => { if (!e.videoWidth) none("This browser can't play it. Download it to watch it."); }, { once: true });
-    if (silent) stage.append(el("p", { className: "lk-silent", role: "status", text: "This browser plays it without sound. Download it to hear it." }));
+    const told = el("p", { className: "lk-silent", role: "status" });
+    const say = (what) => { told.textContent = [told.textContent, what].filter(Boolean).join(" "); if (!told.isConnected) stage.append(told); };
+    if (silent) say("This browser plays it without sound. Download it to hear it.");
     const own = (u) => { if (signal.aborted) URL.revokeObjectURL(u); else urls.push(u); return u; };
-    if (tile) blob(tile, "image/jpeg", signal).then((u) => { e.poster = own(u); }).catch(() => {});
-    for (const w of words) blob(w.parts.whole, "text/vtt", signal).then((u) => { e.append(el("track", { kind: "subtitles", src: own(u), srclang: w.about.language, label: language(w.about.language) })); }).catch(() => {});
+    if (tile) blob(tile, "image/jpeg", signal).then((u) => { e.poster = own(u); }).catch(() => {}); // only the picture before it plays
+    for (const w of words) blob(w.parts.whole, "text/vtt", signal).then((u) => { e.append(el("track", { kind: "subtitles", src: own(u), srclang: w.about.language, label: language(w.about.language) })); })
+      .catch(() => { if (!signal.aborted) say(`The subtitles (${language(w.about.language)}) could not be loaded.`); });
   };
   const put = (e, src) => { e.src = src; e.onerror = () => none("This browser can't show it."); stage.replaceChildren(e); };
   const text = async () => {
