@@ -100,7 +100,7 @@ may write and the settled checkpoint. Not of arrival order, repeats, or restarts
 Two devices on different links of the list, or of which one has not yet taken the
 settled checkpoint, may differ until both have synced.
 Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
-`apply`. **Was false**: 17, 25, 53, 64. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
+`apply`. **Was false**: 17, 25, 53, 64, 65, 66. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
 of a set has no order; the loop in `advance` is where an order could enter, and it
 is only tested, by the simulator).
 
@@ -238,7 +238,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70. **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does.
 
@@ -326,7 +326,7 @@ write that only a device or another box has is made again after it. Another box'
 is written over only once it says nothing more (`deletes.rs`); one that only a removed
 device stays as it is. Where the box lost a link and a new device put its own there, those that
 follow nothing any more are said again after it, by whoever syncs next. A link that no
-device holds either is gone, and with it who wrote under it. **Was false**: 25, 28, 37, 38, 56, 57, 64.
+device holds either is gone, and with it who wrote under it. **Was false**: 25, 28, 37, 38, 56, 57, 64, 65, 67, 68.
 Where a checkpoint had settled under the part of the list the box lost, a device that
 joined meanwhile takes it on the word of one that comes back: a link that names the
 checkpoint and all who could write then. It is taken only if each of them signed for it,
@@ -370,7 +370,7 @@ Exactly: on a device that belongs, `edit` ends in time that does not depend on a
 and fails only for its own disk, a change too large, a missing key or a table a newer
 app has taken over.
 Rests on *Members*. Code: `syncing.rs`, `next`, `keep_writing`. Today: tested
-(`nowait.rs`). **Was false**: 3, 5, 21, 26, 32.
+(`nowait.rs`, `one_fault.rs`: each call to a box goes wrong in turn). **Was false**: 3, 5, 21, 26, 32, 71.
 
 **H2. Every sync ends, and enough syncs bring everything over.**
 Exactly: with boxes that answer or fail, `sync` ends after a number of calls bounded by
@@ -500,6 +500,13 @@ Each was red before its mend.
 | 62 | F2, G2 | A stray file among a removed writer's batches held the removal up for half a year, and then what had been put right meanwhile was left out |
 | 63 | E1 | A log closed below what had settled of it, where the others stand on that checkpoint too: its device made nothing again that was gone, and asked the person about all that stood |
 | 64 | B1, G2 | A vouched checkpoint was refused where every writer that had agreed to it had moved to a new log since: that device showed older values for good |
+| 65 | B1, G2 | A checkpoint settled under a list with a link by one who left: a device that did not take that link never read the checkpoint, and showed older values for good |
+| 66 | B1, F2 | What listed devices wrote on top of batches of one who left was waited for by a device that takes nothing more of that one |
+| 67 | A6, E1, G2 | A link said again after the box had lost it counted as said without being read back. Lost once more, the store did not open, a lost phone's notes were gone for all, or a count stood twice |
+| 68 | G2 | One byte of a link read wrong took a good link off the box |
+| 69 | E1 | A person was asked about the version of a table, which is the app's own note, and about values that stand already |
+| 70 | E1, C5 | A folder put back from before a checkpoint asked for the same amount twice, and for amounts that stand |
+| 71 | H1 | The same folder took in what its later self had written past where they parted. Its sync broken off there, it could write nothing |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

@@ -143,6 +143,17 @@ fn part(was: &[u8], new: &LogId, from: u64) -> Vec<u8> {
 /// What this device last saw of each writer, and since when by its own clock
 type Heard = BTreeMap<LogId, (u64, u64)>;
 
+/// The last change to each cell: an amount is all that was added until then, so
+/// that asked with an earlier one it would count twice
+fn latest(ops: Vec<Op>) -> Vec<Op> {
+    let mut last: Vec<Op> = Vec::new();
+    for op in ops {
+        last.retain(|o| !(o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member));
+        last.push(op);
+    }
+    last
+}
+
 impl Store {
     /// The way back into a store that refuses to open because of its journal.
     /// The journal is set aside under a name of its own, every entry that
@@ -352,13 +363,18 @@ impl Store {
     fn remake(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, counted: bool) -> Result<(), Error> {
         let (safe, mut unsure) = old.unsent(from, &self.replica).ok_or(Error::Keys)?;
         let mut again = Vec::new();
+        // the version of a table is no person's: the highest stands
+        let version = |o: &Op| o.value.as_deref().and_then(|v| v.try_into().ok()).map_or(0, u64::from_le_bytes);
+        let (versions, others): (Vec<Op>, Vec<Op>) = unsure.into_iter().partition(|o| o.table == crate::app::TABLES);
+        unsure = others;
+        let versions: Vec<Op> = versions.into_iter().filter(|o| self.replica.cells().record(&o.table, &o.record).iter().flat_map(|(_, v)| v.iter()).all(|v| v.bytes.as_slice().try_into().is_ok_and(|there| u64::from_le_bytes(there) < version(o)))).collect();
         // with the count before unknown, adding again could count twice: the
         // person says
         let (safe, doubtful): (Vec<Op>, Vec<Op>) = safe.into_iter().partition(|o| counted || o.kind != Kind::Counter);
         if !doubtful.is_empty() {
-            self.keep_unsent(&doubtful)?;
+            self.keep_unsent(&latest(doubtful))?;
         }
-        for mut op in safe {
+        for mut op in safe.into_iter().chain(versions) {
             // what was added stands beside the new log's own count, under a name
             // of its own: made again once more, after a stop, it is the same
             if op.kind == Kind::Counter {
@@ -374,7 +390,7 @@ impl Store {
         // an amount of nothing needs no word
         unsure.retain(|o| o.kind != Kind::Counter || o.value.as_deref() != Some(&[0; 8]));
         if !unsure.is_empty() {
-            self.keep_unsent(&unsure)?;
+            self.keep_unsent(&latest(unsure))?;
         }
         Ok(())
     }
@@ -672,6 +688,7 @@ impl Store {
                 self.replica.receive(log, n, sealed);
             }
         }
+        let counted = counted || self.replica.parted_at(old, from);
         self.remake(old, from, counted)?;
         // what was only taken in, too: the new log is about to be named
         self.replica.keep().map_err(Error::Refused)

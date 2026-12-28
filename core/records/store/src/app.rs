@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 /// The file of the read copy
 pub(crate) const VIEW: &str = "view";
 /// The table that says which app version may write another
-const TABLES: &str = "_tables";
+pub(crate) const TABLES: &str = "_tables";
 const VERSION: &str = "version";
 const DELETED: &str = commonty_records::state::DELETED;
 // past this many changed records a sync builds the read copy again, and an

@@ -414,7 +414,17 @@ impl Store {
 
     /// How many of this log's batches are known to have reached a box
     pub(crate) fn sent(&self) -> u64 {
-        let plain = self.read_local("sent");
+        self.reached("sent")
+    }
+
+    /// How many batches of its log were on every box when this device last
+    /// reached them all: any copy of its folder made since has the same
+    fn shared(&self) -> u64 {
+        self.reached("shared")
+    }
+
+    fn reached(&self, note: &str) -> u64 {
+        let plain = self.read_local(note);
         let mut r = Reader(&plain);
         match r.array::<16>() {
             Some(log) if log == self.replica.log => r.varint().unwrap_or(0),
@@ -1048,6 +1058,11 @@ impl Syncing<'_> {
                 failed = failed.or(Some(e));
             }
         }
+        // every box was read before it was sent to, and none had this log
+        // otherwise
+        if all && failed.is_none() && able.len() == boxes.len() && self.fork().is_none() {
+            self.keep_local("shared", &self.read_local("sent"))?;
+        }
         if last.is_none() || check && all {
             self.keep_local("checked", &now.to_le_bytes())?;
         }
@@ -1107,7 +1122,7 @@ impl Syncing<'_> {
     fn heal_links(&mut self, b: &dyn PieceStore, first: bool, settled: bool) -> Result<(), Error> {
         for (number, plain) in self.links.clone().iter().enumerate() {
             let name = self.keys.link_name(number as u64);
-            if let Some(there) = self.away(|| get(b, &name))? {
+            if let Some(there) = self.link_there(b, &name)? {
                 let opened = self.keys.open_as(&name, &there);
                 if opened.as_ref().is_some_and(|(held, _)| held == plain) {
                     continue;
@@ -1161,6 +1176,16 @@ impl Syncing<'_> {
     }
 
     /// Puts what another device may put at the same moment
+    /// The link at `name`, read again where it does not open: a byte read wrong
+    /// once is no reason to take it off the box
+    fn link_there(&mut self, b: &dyn PieceStore, name: &str) -> Result<Option<Vec<u8>>, Error> {
+        let there = self.away(|| get(b, name))?;
+        match there {
+            Some(bytes) if self.keys.open_as(name, &bytes).is_none() => Ok(self.away(|| get(b, name))?),
+            there => Ok(there),
+        }
+    }
+
     fn put_once(&mut self, b: &dyn PieceStore, name: &str, sealed: &[u8]) -> Result<bool, Error> {
         match self.away(|| b.put(name, sealed)) {
             Ok(()) => Ok(true),
@@ -1193,7 +1218,7 @@ impl Syncing<'_> {
         // each turn takes a link of the box or puts one there
         for _ in 0..1 << 16 {
             let name = self.keys.link_name(ahead.length);
-            if let Some(bytes) = self.away(|| get(b, &name))? {
+            if let Some(bytes) = self.link_there(b, &name)? {
                 let opened = self.keys.open_as(&name, &bytes);
                 // whole, under a key not held here
                 if opened.is_none() && crate::envelope::read(&name, &bytes).is_some_and(|e| !self.keys.has(e.generation)) {
@@ -1204,6 +1229,10 @@ impl Syncing<'_> {
                     let Some(link) = crate::chain::Link::decode(&plain) else { return Err(Error::Chain) };
                     if ahead.take(&plain) {
                         links.push(plain);
+                        // said, now that it is read back
+                        if lost.front() == Some(&link.change) {
+                            lost.pop_front();
+                        }
                         continue;
                     }
                     if link.prev == ahead.head {
@@ -1234,10 +1263,10 @@ impl Syncing<'_> {
             }
             let plain = ahead.next(change.clone()).encode();
             let sealed = self.keys.seal_as(&name, &plain).ok_or(Error::Keys)?;
-            // read back at the next turn, whoever's it is
-            if !self.put_once(b, &name, &sealed)? {
-                lost.push_front(change);
-            }
+            // read back at the next turn, whoever's it is: a box may say it
+            // kept one and lose it
+            lost.push_front(change);
+            self.put_once(b, &name, &sealed)?;
         }
         Err(Error::Chain)
     }
@@ -1304,7 +1333,7 @@ impl Syncing<'_> {
         // what of it was counted cannot be told: the person says for those
         // that would add up twice
         self.keep_local("uncounted", &[1])?;
-        self.note_fork(self.sent().min(agreed))
+        self.note_fork(self.sent().min(agreed.max(self.shared())))
     }
 
     /// The same, asked of the latest checkpoint on `b` a listed writer put there
@@ -1397,9 +1426,14 @@ impl Syncing<'_> {
             // has fetched what there is and switches to a new log
             let mut at = BTreeSet::new();
             let twice = fetched.iter().map(|x| x.0).filter(|n| !at.insert(*n) || self.replica.batches().any(|x| x.0 == log && x.1 == *n)).min();
-            if let Some(n) = twice.filter(|_| (self.accepts)(&self.keys.device.public()) == Standing::Now) {
-                self.note_fork(n)?;
-                fetched.retain(|x| x.0 < n);
+            if log == mine && (self.accepts)(&self.keys.device.public()) == Standing::Now {
+                if let Some(n) = twice {
+                    self.note_fork(n)?;
+                }
+                // what a copy wrote past where they parted goes to the new log:
+                // here it could not be read, and would keep this one from writing
+                let parted = self.fork().unwrap_or(u64::MAX);
+                fetched.retain(|x| x.0 < parted);
             }
             for (n, bytes) in fetched {
                 self.replica.receive(log, n, &bytes);
