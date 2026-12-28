@@ -7,13 +7,13 @@
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { forms } from "./forms.mjs";
-const { chromium } = createRequire(import.meta.url)("playwright");
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? "playwright");
 
 const here = (p) => new URL(p, import.meta.url);
 const source = ["find.js", "read.js"].map((p) => readFileSync(here(`../../app/extension/${p}`), "utf8")).join("\n");
 const record = process.argv.includes("--record");
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 const page = await browser.newPage();
 const inFrame = (code) => new Function(`${code}
   const { find, read } = commonty;
