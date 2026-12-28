@@ -7,6 +7,7 @@ import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
 import { currentSpace } from "../../space.js";
+import { linkedIssues } from "./issues.js";
 import { preview, changed } from "../../shared/preview/preview.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
@@ -49,6 +50,7 @@ const host = {
   fail,
   preview,
   changed,
+  threadSide: (p, t) => linkedIssues(p, t, p.owner === me()),
 };
 
 let at = "/";
