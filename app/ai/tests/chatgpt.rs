@@ -603,3 +603,36 @@ fn monty_asks_whom_the_person_chose_and_nobody_in_its_place() {
     assert!(!by(&d).away());
     d.lock(Why::Asked);
 }
+
+/// An older app writes AI's settings without what it does not know: the choice
+/// of who answers as Monty is not among them. One that cannot be read is asked for
+#[test]
+fn who_answers_as_monty_outlives_an_older_apps_settings_and_is_asked_for_when_unread() {
+    use commonty_app_ai::by::{by, By, CHOICE};
+    let (_one, _tmp, d) = here();
+    signed_in(&d);
+    // the last chat asked a company, and he was given this device
+    asked(&d);
+    assert!(by(&d).away());
+    let r = ok(&d, json!({ "do": "set", "monty": { "routes": ["device"] } }));
+    assert_eq!(r["monty"], json!({ "pin": { "routes": ["device"] }, "known": true }));
+    let on = d.saves("ai").read("ai/settings").unwrap().map(|t| t.stamp);
+    d.saves("ai").save_now("ai/settings", br#"{"on":true,"where":"anywhere","services":{},"at":4000000000}"#, on).unwrap();
+    assert_eq!(by(&d), By::Device(None));
+    // turned off and on again it is still his
+    ok(&d, json!({ "do": "set", "on": false }));
+    ok(&d, json!({ "do": "set", "on": true }));
+    assert_eq!(by(&d), By::Device(None));
+    for bad in [&b"{"[..], b"{}", br#"{"pin":{"provider":"chatgpt"}}"#, br#"{"pin":{"routes":["later"]}}"#] {
+        let on = d.saves("ai").read(CHOICE).unwrap().map(|t| t.stamp);
+        d.saves("ai").save_now(CHOICE, bad, on).unwrap();
+        assert_eq!(by(&d), By::Unread, "{}", String::from_utf8_lossy(bad));
+        assert_eq!(ok(&d, json!({ "do": "state" }))["monty"], json!({ "pin": null, "known": false }));
+    }
+    // picked again it is his, and so is "as the last chat"
+    ok(&d, json!({ "do": "set", "monty": { "routes": ["own"] } }));
+    assert_eq!(by(&d), By::Own { sure: true });
+    ok(&d, json!({ "do": "set", "monty": null }));
+    assert!(by(&d).away());
+    d.lock(Why::Asked);
+}

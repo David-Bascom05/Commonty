@@ -565,7 +565,11 @@ there) is one of: the box, this device's model, a model of a provider key, or
 one of the ChatGPT plan (`app/ai/src/by.rs`). Until one is picked it is the
 one the member's last chat was asked of. A key or a sign-in alone changes
 nothing: no company is asked before a member picked its model for a chat or
-for him.
+for him. The choice is a file of its own, `ai/monty`: an older app writes AI's
+settings without what it does not know, and he would follow the last chat,
+perhaps to a company, although a box was picked. One that is there and can't
+be read is said, with who can answer as buttons; the last chat is not
+followed then.
 
 - **What a company gets**: the message, this conversation, Monty's own
   instructions (his pages and the guides' titles and descriptions, the same
