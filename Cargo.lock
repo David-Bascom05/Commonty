@@ -1724,11 +1724,11 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-limited",
  "commonty-accounts-worker",
- "commonty-adapter",
  "commonty-agent",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",
+ "commonty-app-network",
  "commonty-buckets",
  "commonty-buckets-files",
  "commonty-control-worker",
@@ -1963,6 +1963,20 @@ dependencies = [
  "commonty-nas",
  "commonty-storage",
  "commonty-transport",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "commonty-app-network"
+version = "0.1.0"
+dependencies = [
+ "commonty-adapter",
+ "commonty-network",
+ "commonty-storage",
  "hex",
  "serde",
  "serde_json",

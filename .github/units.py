@@ -30,7 +30,7 @@ WALKED = {
     "commonty-app-mail": ["mail"],
     "commonty-app-git": ["git"],
     "commonty-app-computers": ["computers"],
-    "commonty-app-nas": ["settings"],
+    "commonty-app-nas": ["settings"], "commonty-app-network": ["settings"],
     "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
     "commonty-app-org": ["org"],

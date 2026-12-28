@@ -11,6 +11,7 @@ commonty-nas = { path = "../../core/nas" }
 commonty-app-core = { path = "../core" }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
+commonty-app-network = { path = "../network" }
 commonty-agent = { path = "../agent" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
@@ -50,10 +51,6 @@ tempfile = { version = "3", optional = true }
 # the phone's screens and services, through app/android's Kotlin (android.rs)
 jni = "0.21"
 ndk-context = "0.1"
-
-[target.'cfg(windows)'.dependencies]
-# the private networks for every program, by its service (privnet.rs)
-commonty-adapter = { path = "../../core/network/adapter" }
 
 [target.'cfg(unix)'.dependencies]
 # crash reports' signal handlers (crash.rs)

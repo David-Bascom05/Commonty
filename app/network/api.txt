@@ -1,0 +1,45 @@
+# commonty-app-network: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub start: fn(&str) -> Option<i32>
+crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub stop: fn()
+crate: #[cfg(target_os = "android")] pub fn set_phone(p: Phone)
+crate: #[cfg(target_os = "linux")] pub use system::helper
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub forwards: Vec<Forward>
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub system: bool
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub local: u16
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub port: u16
+crate: #[derive(Debug)] pub enum Joined
+crate: #[derive(Debug)] pub enum Joined :: InApp
+crate: #[derive(Debug)] pub enum Joined :: System(String, Held)
+crate: #[derive(Debug, Default)] pub struct Held(Option<tokio::task::AbortHandle>)
+crate: #[derive(Default)] pub struct Joins
+crate: impl Bound
+crate: impl Drop for Held
+crate: impl Held
+crate: impl Joins
+crate: impl Joins :: pub fn forward(&self, name: &str, port: u16) -> Result<Forward, String>
+crate: impl Joins :: pub fn keep(&self, router: Arc<Router>) -> impl std::future::Future<Output = ()> + Send + 'static
+crate: impl Joins :: pub fn leave(&self)
+crate: impl Joins :: pub fn open(&self, dir: &Path)
+crate: impl Joins :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>
+crate: impl Joins :: pub fn set_system(&self, on: bool) -> Result<(), String>
+crate: impl Joins :: pub fn settings(&self) -> Settings
+crate: impl Joins :: pub fn status(&self, router: Option<&Arc<Router>>) -> Value
+crate: impl Joins :: pub fn unforward(&self, local: u16) -> Result<(), String>
+crate: impl Ports
+crate: impl Settings
+crate: impl Settings :: pub fn read(dir: &Path) -> std::io::Result<Settings>
+crate: pub const MOST_FORWARDS: usize
+crate: pub const SETTINGS_FILE: &str
+crate: pub fn carry(rt: &tokio::runtime::Handle, stack: &Stack, to: std::net::SocketAddr, mut from: Box<dyn Read + Send>, mut into: Box<dyn Write + Send>)
+crate: pub fn forward_name_ok(n: &str) -> bool
+crate: pub fn system_offered() -> bool
+crate::system: pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<(String, Held)>
+crate::system: pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)>
+crate::system: pub fn anothers() -> bool
+crate::system: pub fn ask_again()
+crate::system: pub fn helper(args: &[String]) -> Result<(), String>
+crate::system: pub fn iface(id: &NetId) -> String

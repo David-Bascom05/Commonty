@@ -626,64 +626,32 @@ crate::played: pub struct Played
 crate::played: pub struct Played :: pub bytes: Vec<u8>
 crate::played: pub struct Played :: pub start: u64
 crate::played: pub struct Played :: pub total: u64
-crate::privnet: #[cfg(target_os = "linux")] pub use system::helper
-crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
-crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub forwards: Vec<Forward>
-crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub system: bool
-crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward
-crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub local: u16
-crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub name: String
-crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub port: u16
+crate::privnet: #[cfg(target_os = "linux")] pub use commonty_app_network::helper
 crate::privnet: #[derive(Clone, Default)] pub struct Switches
-crate::privnet: #[derive(Debug)] pub enum Joined
-crate::privnet: #[derive(Debug)] pub enum Joined :: InApp
-crate::privnet: #[derive(Debug)] pub enum Joined :: System(String, Held)
-crate::privnet: #[derive(Debug, Default)] pub struct Held(Option<tokio::task::AbortHandle>)
 crate::privnet: #[derive(Default)] pub struct Privnet
 crate::privnet: #[derive(Default)] pub struct Privnet :: pub home: Switches
-crate::privnet: impl Bound
-crate::privnet: impl Drop for Held
 crate::privnet: impl Drop for Running
-crate::privnet: impl Held
-crate::privnet: impl Ports
 crate::privnet: impl Privnet
-crate::privnet: impl Privnet :: pub fn forward(&self, name: &str, port: u16) -> Result<Forward, String>
 crate::privnet: impl Privnet :: pub fn held(&self) -> Option<Arc<Keeper>>
 crate::privnet: impl Privnet :: pub fn keeper(&self, dir: &Path, signers: Option<Signers>) -> Option<Arc<Keeper>>
 crate::privnet: impl Privnet :: pub fn ledger_due(&self) -> bool
 crate::privnet: impl Privnet :: pub fn ledger_tried(&self)
 crate::privnet: impl Privnet :: pub fn offered(&self, log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>>
-crate::privnet: impl Privnet :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>
 crate::privnet: impl Privnet :: pub fn run(&self, router: Option<(Arc<Router>, tokio::runtime::Handle, usize)>)
 crate::privnet: impl Privnet :: pub fn set_invites(&self, rec: Vec<u8>)
 crate::privnet: impl Privnet :: pub fn set_ledger(&self, record: &Value, read: bool)
-crate::privnet: impl Privnet :: pub fn set_system(&self, on: bool) -> Result<(), String>
-crate::privnet: impl Privnet :: pub fn settings(&self) -> Settings
 crate::privnet: impl Privnet :: pub fn sign_invites(&self, account: &[u8; 32], name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]], device: &dyn commonty_storage::keys::KeySigner) -> Result<(), String>
-crate::privnet: impl Privnet :: pub fn status(&self, router: Option<&Arc<Router>>) -> Value
 crate::privnet: impl Privnet :: pub fn stop(&self)
-crate::privnet: impl Privnet :: pub fn unforward(&self, local: u16) -> Result<(), String>
-crate::privnet: impl Settings
-crate::privnet: impl Settings :: pub fn read(dir: &Path) -> Settings
 crate::privnet: impl Switches
 crate::privnet: impl Switches :: pub fn add(&self, on: &[u8; 32], s: Switch) -> Result<(), String>
 crate::privnet: impl Switches :: pub fn done(&self, on: &[u8; 32], took: &[Switch])
 crate::privnet: impl Switches :: pub fn of(&self, on: &[u8; 32]) -> Vec<Switch>
+crate::privnet: impl std::ops::Deref for Privnet
 crate::privnet: pub const HOME_FILE: &str
-crate::privnet: pub const MOST_FORWARDS: usize
 crate::privnet: pub const RECORDS_FILE: &str
-crate::privnet: pub const SETTINGS_FILE: &str
-crate::privnet: pub fn carry(rt: &tokio::runtime::Handle, stack: &Stack, to: std::net::SocketAddr, mut from: Box<dyn Read + Send>, mut into: Box<dyn Write + Send>)
 crate::privnet: pub fn control_key() -> Option<String>
-crate::privnet: pub fn forward_name_ok(n: &str) -> bool
 crate::privnet: pub fn signers(owner: Option<[u8; 32]>, admins: &[String], names: Option<[u8; 32]>, control_key: Option<&str>) -> Option<Signers>
-crate::privnet: pub fn system_offered() -> bool
-crate::privnet::system: pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<(String, Held)>
-crate::privnet::system: pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)>
-crate::privnet::system: pub fn anothers() -> bool
-crate::privnet::system: pub fn ask_again()
-crate::privnet::system: pub fn helper(args: &[String]) -> Result<(), String>
-crate::privnet::system: pub fn iface(id: &NetId) -> String
+crate::privnet: pub use commonty_app_network::
 crate::reads: #[derive(Default)] pub struct Views
 crate::reads: impl Views
 crate::reads: impl Views :: pub fn any_written(&self) -> bool

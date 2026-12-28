@@ -343,6 +343,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-network" = rec {
+      packageId = "commonty-app-network";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-network";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-org" = rec {
       packageId = "commonty-app-org";
       build = internal.buildRustCrateWithFeatures {
@@ -6889,11 +6899,6 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
-            name = "commonty-adapter";
-            packageId = "commonty-adapter";
-            target = { target, features }: (target."windows" or false);
-          }
-          {
             name = "commonty-agent";
             packageId = "commonty-agent";
           }
@@ -6908,6 +6913,10 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-network";
+            packageId = "commonty-app-network";
           }
           {
             name = "commonty-buckets";
@@ -7912,6 +7921,53 @@ rec {
             packageId = "commonty-app-device";
             features = [ "testing" ];
           }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-app-network" = rec {
+        crateName = "commonty-app-network";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/network; };
+        libName = "commonty_app_network";
+        dependencies = [
+          {
+            name = "commonty-adapter";
+            packageId = "commonty-adapter";
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "commonty-network";
+            packageId = "commonty-network";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "net" "sync" "time" ];
+          }
+        ];
+        devDependencies = [
           {
             name = "tempfile";
             packageId = "tempfile";

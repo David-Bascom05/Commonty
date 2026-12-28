@@ -16,7 +16,6 @@ import unread  # noqa: E402
 STILL = {
     "app/agent/src/bin/commonty-cli.rs": 1,
     "app/device/src/control.rs": 1,
-    "app/device/src/privnet.rs": 1,
     "app/device/src/signin.rs": 1,
     "app/mail/src/lists.rs": 1,
     "app/tauri/src/drive/bookmarks.rs": 2,

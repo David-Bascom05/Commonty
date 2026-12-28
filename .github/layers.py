@@ -61,6 +61,7 @@ LAYERS = {
     "app/device": DEVICE,
     "app/keystore": DEVICE,
     "app/authn": DEVICE,
+    "app/network": DEVICE,
     "app/agent": DEVICE,
     "app/updater": DEVICE,
     "app/org": DEVICE,
