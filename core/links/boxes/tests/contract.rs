@@ -737,7 +737,7 @@ fn what_a_browser_adds_reaches_a_device_of_the_owners_and_nobody_else() {
     let (status, _, told) = ask(&opened, &w.way, "opened");
     assert_eq!((status, told.as_slice()), (200, b"{}".as_slice()));
     let (status, _, told) = ask(&list, &w.way, "list");
-    assert!(status == 200 && String::from_utf8(told).unwrap() == format!(r#"[{{"link":"{link}","id":"{file}","size":{of}}}]"#));
+    assert!(status == 200 && String::from_utf8(told).unwrap() == format!(r#"{{"files":[{{"link":"{link}","id":"{file}","size":{of}}}],"more":false}}"#));
     let what = format!("get {link} {file}");
     assert_eq!(ask(&span, &w.way, "list").0, 404, "a word for one thing is none for another");
     assert_eq!(ask(&span, &key(66), &what).0, 404);
@@ -755,9 +755,9 @@ fn what_a_browser_adds_reaches_a_device_of_the_owners_and_nobody_else() {
     assert_eq!((gone(&key(66), &format!("drop {link} {file}")), gone(&w.way, &what)), (404, 404));
     assert_eq!(ask(&list, &w.way, "list").2.len(), told_len(of));
     assert_eq!(gone(&w.way, &format!("drop {link} {file}")), 204);
-    assert_eq!(ask(&list, &w.way, "list").2, b"[]");
+    assert_eq!(ask(&list, &w.way, "list").2, br#"{"files":[],"more":false}"#);
 }
 
 fn told_len(size: usize) -> usize {
-    format!(r#"[{{"link":"{}","id":"{}","size":{size}}}]"#, "0".repeat(64), "0".repeat(64)).len()
+    format!(r#"{{"files":[{{"link":"{}","id":"{}","size":{size}}}],"more":false}}"#, "0".repeat(64), "0".repeat(64)).len()
 }
