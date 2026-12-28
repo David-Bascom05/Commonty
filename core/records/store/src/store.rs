@@ -630,20 +630,83 @@ impl Syncing<'_> {
 
     /// Whether a box holds something of `log` that is not read here: a batch or
     /// a page that went bad, or is lost there, is put right by a device that has
-    /// it. Closed before that, all after it would be nobody's
-    fn unread(&mut self, able: &[&dyn PieceStore], log: &LogId) -> Result<bool, Error> {
+    /// it. Closed before that, all after it would be nobody's. `end`: the last
+    /// batch that is waited for; none after it
+    fn unread(&mut self, able: &[&dyn PieceStore], log: &LogId, end: &str) -> Result<bool, Error> {
+        let from = self.replica.applied().get(log).map_or(0, |h| h.count);
+        let Some(last) = number(end).filter(|last| *last >= from) else { return Ok(self.short) };
         if self.short || self.replica.lacks(log) {
             return Ok(true);
         }
-        let from = self.replica.applied().get(log).map_or(0, |h| h.count);
         let held: BTreeSet<String> = self.replica.batches().filter(|x| x.0 == *log).map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
         let dir = self.keys.log_dir(log);
         for b in able {
-            if self.away(|| names(*b, &dir))?.iter().any(|name| number(name).is_some_and(|n| n >= from) && !held.contains(name)) {
+            if self.away(|| names(*b, &dir))?.iter().any(|name| number(name).is_some_and(|n| (from..=last).contains(&n)) && !held.contains(name)) {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// The last batch of `log` there is a sign of, here or on a box. Its name
+    /// tells its bytes, and those the ones before: it fixes the whole log
+    fn last_of(&mut self, able: &[&dyn PieceStore], log: &LogId) -> Result<String, Error> {
+        let mut all: Vec<String> = self.replica.batches().filter(|x| x.0 == *log).map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
+        let dir = self.keys.log_dir(log);
+        for b in able {
+            all.extend(self.away(|| names(*b, &dir))?);
+        }
+        Ok(all.into_iter().filter_map(|name| Some((number(&name)?, name))).max().map(|x| x.1).unwrap_or_default())
+    }
+
+    /// Takes in what is lacking of `log` up to its batch `end`, once all of it
+    /// is there: each names the one before, so its writer can have put nothing
+    /// else in between since `end` was noted
+    fn read_up_to(&mut self, able: &[&dyn PieceStore], log: &LogId, end: &str) -> Result<(), Error> {
+        let head = self.replica.applied().get(log).copied().unwrap_or_default();
+        let Some(last) = number(end).filter(|last| *last >= head.count) else { return Ok(()) };
+        let mut at: BTreeMap<u64, Vec<(String, Vec<u8>)>> = BTreeMap::new();
+        for (l, n, bytes) in self.replica.batches().filter(|x| x.0 == *log && x.1 >= head.count) {
+            at.entry(n).or_default().push((self.object(&l, n, bytes), bytes.to_vec()));
+        }
+        let dir = self.keys.log_dir(log);
+        for b in able {
+            for name in self.away(|| names(*b, &dir))? {
+                let Some(n) = number(&name).filter(|n| (head.count..=last).contains(n)) else { continue };
+                if at.get(&n).is_some_and(|v| v.iter().any(|x| x.0 == name)) {
+                    continue;
+                }
+                if let Some(bytes) = self.away(|| get(*b, &name))?.filter(|bytes| self.keys.signed(log, n, &name, bytes)) {
+                    at.entry(n).or_default().push((name, bytes));
+                }
+            }
+        }
+        let mut whole = Vec::new();
+        let mut want = None;
+        for n in (head.count..=last).rev() {
+            let next = at.remove(&n).into_iter().flatten().find_map(|(name, bytes)| {
+                let plain = commonty_records::Seal::open(&self.keys, log, n, &bytes)?;
+                let right = want.map_or(name == end, |want| commonty_records::hash(&plain) == want);
+                right.then_some(())?;
+                Some((commonty_records::batch::Batch::decode(&plain)?.prev, bytes))
+            });
+            let Some((prev, bytes)) = next else { return Ok(()) };
+            want = Some(prev);
+            whole.push((n, bytes));
+        }
+        if want == Some(head.last) {
+            for (n, bytes) in whole.into_iter().rev() {
+                self.replica.receive(*log, n, &bytes);
+            }
+        }
+        Ok(())
+    }
+
+    /// The writers whose removal waits, each since when and up to which batch
+    fn leaving(&self) -> BTreeMap<LogId, (u64, String)> {
+        let held = self.read_local("unread");
+        let mut r = Reader(&held);
+        std::iter::from_fn(|| Some((r.array()?, (r.varint()?, String::from_utf8(r.bytes()?.to_vec()).ok()?)))).collect()
     }
 
     /// Cuts the logs of writers no longer listed (a member who left, a device
@@ -662,23 +725,31 @@ impl Syncing<'_> {
             .filter(|l| **l != self.replica.log && (asked(l) || self.chain.signers.get(*l).is_some_and(|s| matches!((self.accepts)(s), Standing::Before | Standing::Reads))))
             .copied()
             .collect();
-        let held = self.read_local("unread");
-        let mut waits = Vec::new();
+        let held = self.leaving();
+        let mut waits = BTreeMap::new();
         for log in gone {
-            if self.unread(able, &log)? {
-                let since = held.chunks_exact(24).find(|e| e.starts_with(&log)).and_then(|e| e[16..].try_into().ok()).map_or(now, u64::from_le_bytes);
-                if now.saturating_sub(since) < crate::rejoin::AWAY_MS {
-                    waits.extend_from_slice(&log);
-                    waits.extend_from_slice(&since.to_le_bytes());
-                    continue;
-                }
+            // what it writes from now on is not waited for, nor read
+            let (since, end) = match held.get(&log) {
+                Some((since, end)) => (*since, end.clone()),
+                None => (now, self.last_of(able, &log)?),
+            };
+            self.read_up_to(able, &log, &end)?;
+            if now.saturating_sub(since) < crate::rejoin::AWAY_MS && self.unread(able, &log, &end)? {
+                waits.insert(log, (since, end));
+                continue;
             }
             let head = self.replica.applied().get(&log).copied().unwrap_or_default();
             // another change first: the next sync tries again
             self.append(b, Change::Remove { log, count: head.count, last: head.last })?;
         }
         if waits != held {
-            self.keep_local("unread", &waits)?;
+            let mut w = Writer::default();
+            for (log, (since, end)) in &waits {
+                w.raw(log);
+                w.varint(*since);
+                w.bytes(end.as_bytes());
+            }
+            self.keep_local("unread", &w.0)?;
         }
         self.forget_removed()
     }
@@ -707,13 +778,16 @@ impl Syncing<'_> {
                 return self.sync(boxes);
             }
             let able: Vec<&dyn PieceStore> = self.away(|| boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect());
-            if self.unread(&able, &log)? {
+            let end = self.last_of(&able, &log)?;
+            if self.unread(&able, &log, &end)? {
                 let mut asked = self.read_local("remove");
                 if !asked.chunks_exact(16).any(|l| l == log) {
                     asked.extend_from_slice(&log);
                     self.keep_local("remove", &asked)?;
                 }
-                return Err(Error::Unread);
+                // from here on nothing more it writes is read
+                self.sync(boxes)?;
+                return if self.chain.access.cut(&log).is_some() { Ok(()) } else { Err(Error::Unread) };
             }
             let head = self.replica.applied().get(&log).copied().unwrap_or_default();
             if self.append(*first, Change::Remove { log, count: head.count, last: head.last })? {
@@ -853,6 +927,11 @@ impl Syncing<'_> {
                 break;
             }
             moved = true;
+        }
+        // taken off the list by hand, for good: what does not count any more is
+        // put to the person
+        if self.chain.access.cut(&self.replica.log).is_some() && !self.set_aside_itself() {
+            self.tell_uncounted()?;
         }
         // after the pull, so that all they did that is here stays
         if let Some(first) = first {
@@ -1200,6 +1279,7 @@ impl Syncing<'_> {
             // one that is not sound is no one's to wait for
             self.short |= self.replica.sound(&plain);
         }
+        let leaving = self.leaving();
         let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
         // its own last, when what others did is in
         let mine = self.replica.log;
@@ -1223,6 +1303,8 @@ impl Syncing<'_> {
                         *to = (*to).max(n + 1);
                         match log == mine {
                             true => fetched.push((n, bytes)),
+                            // of one who left, only what `read_up_to` takes
+                            false if leaving.contains_key(&log) => {}
                             false => drop(self.replica.receive(log, n, &bytes)),
                         }
                     }
@@ -1290,7 +1372,8 @@ impl Syncing<'_> {
                 there.heads.push(plain);
                 break;
             }
-            let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
+            let leaving = self.leaving();
+            let logs: Vec<LogId> = self.chain.signers.keys().filter(|log| !leaving.contains_key(*log)).copied().collect();
             for log in logs {
                 for name in {
                     let dir = self.keys.log_dir(&log);
