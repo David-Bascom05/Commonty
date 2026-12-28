@@ -8226,6 +8226,10 @@ rec {
             packageId = "commonty-storage-net";
           }
           {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }
@@ -8265,10 +8269,6 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
-          }
-          {
-            name = "ed25519-dalek";
-            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "image";
