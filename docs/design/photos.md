@@ -123,8 +123,8 @@ Uploading while the phone's Commonty is locked is designed, not built
 - Computers: watched folders (a camera import folder, a phone plugged in),
   chosen in Photos' settings, looked through after each unlock and every
   five minutes while unlocked. A file still being written (changed in the
-  last minute) waits; a file touched but with the same bytes is not sent
-  again (`app/shared/take`, `app/photos/src/photos_backup.rs`).
+  last minute) waits; a file touched, renamed or moved but with the same
+  bytes is not sent again (`app/shared/take`, `app/photos/src/photos_backup.rs`).
 - Backup goes one way. Deleting a photo on the phone never deletes it from
   Commonty.
 - "Free up space" removes the phone's copies of photos already stored on at
