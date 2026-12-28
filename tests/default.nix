@@ -1434,7 +1434,11 @@ in
   # and a returning visitor, and what compressing ahead saves (docs/design/sites.md)
   sites-speed = vm "sites" "speed" { };
   # a site from a push to being taken down, on two boxes
-  sites-whole = vm "sites" "whole" { };
+  sites-whole = vm "sites" "whole" { helpers = [ ./sites/member.py ]; };
+  # the owner's site under the domain Git is under too, through the same doors
+  sites-owner = vm "sites" "owner" { helpers = [ ./sites/member.py ]; };
+  # the same boxes, back to the release before and forward again with the site
+  sites-back = vm "sites" "back" { helpers = [ ./sites/member.py ]; timeout = 1500; };
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };
@@ -1484,6 +1488,31 @@ in
         ).test;
     in
     pkgs.linkFarm "control-way-back" (pkgs.lib.mapAttrs into { live = inputs.controller; inherit (inputs) released; });
+  # a box whose facts name sites beside the live controller, then beside this
+  # one on the same storage: well with both, a door only with this one
+  # (docs/design/sites.md, Switching it on). Both are the Workers as deployed,
+  # in Cloudflare's own runtime, whose API is made up
+  sites-old-controller =
+    let
+      workerd = pkgs.stdenv.mkDerivation {
+        name = "workerd-1.20261223.1";
+        src = pkgs.fetchurl {
+          url = "https://registry.npmjs.org/@cloudflare/workerd-linux-64/-/workerd-linux-64-1.20261223.1.tgz";
+          hash = "sha256-sFBN4gQLtav9VS+Iz7YLeWW/Wu9n3QEyAsOapwVOkoU=";
+        };
+        nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+        buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+        dontStrip = true;
+        installPhase = "install -Dm755 bin/workerd $out/bin/workerd";
+      };
+      before = pkgs.callPackage "${inputs.controller}/core/control/worker.nix" { };
+      rust = import ../core/rust.nix { inherit pkgs; inherit (pkgs) lib; };
+    in
+    pkgs.runCommand "sites-old-controller" { nativeBuildInputs = [ pkgs.openssh ]; } ''
+      ${pkgs.lib.getExe' (rust.workspace { }).workspaceMembers.commonty-control-testing.build "commonty-test-controllers"} \
+        ${workerd}/bin/workerd ${before} ${self.checks.${pkgs.stdenv.hostPlatform.system}.control-worker} ${./control/cloudflare.js} 2>&1 | tee $out
+      grep -qx ok $out
+    '';
   # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
   # engines): Cloud Hypervisor, the default, and QEMU
   ci-vm = vm "ci" "ci-vm" { helpers = [ ./ci/attempt.py ]; timeout = 900; };

@@ -523,6 +523,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-control-testing" = rec {
+      packageId = "commonty-control-testing";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-control-testing";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-control-worker" = rec {
       packageId = "commonty-control-worker";
       build = internal.buildRustCrateWithFeatures {
@@ -9254,6 +9264,53 @@ rec {
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
+          }
+        ];
+
+      };
+      "commonty-control-testing" = rec {
+        crateName = "commonty-control-testing";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-test-controllers";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/control/testing; };
+        dependencies = [
+          {
+            name = "commonty-control-agent";
+            packageId = "commonty-control-agent";
+          }
+          {
+            name = "commonty-control-worker";
+            packageId = "commonty-control-worker";
+            features = [ "library" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "tungstenite";
+            packageId = "tungstenite";
+            usesDefaultFeatures = false;
+            features = [ "handshake" ];
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
           }
         ];
 

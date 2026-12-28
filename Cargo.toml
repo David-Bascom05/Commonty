@@ -15,6 +15,7 @@ members = [
     "core/control/worker",
     "core/control/agent",
     "core/control/jobs",
+    "core/control/testing",
     "core/storage/core",
     "core/storage/store",
     "core/storage/net",

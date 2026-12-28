@@ -5,7 +5,7 @@
 //                                     standard input closes
 //   commonty-test-agent owner <storage folder>
 //                                     the owner's key, as boxes know it
-//   commonty-test-agent built <storage folder> <repo> <commit> <branch> <turn> <archive>
+//   commonty-test-agent built <storage folder> <repo> <commit> <branch> <turn> <archive> [<pull request>]
 //                                     keeps what a finished run left for the
 //                                     repository's site, as the app does
 //   commonty-test-agent show <storage folder> <repo>
@@ -31,11 +31,14 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("built") => {
-            let [_, storage, repo, commit, branch, turn, archive] = args else {
-                return Err("built <storage folder> <repo> <commit> <branch> <turn> <archive>".into());
+            let ([_, storage, repo, commit, branch, turn, archive], pull) = (match args {
+                [first @ .., pull] if args.len() == 8 => (first, Some(pull.parse().map_err(|_| "a pull request is a number")?)),
+                all => (all, None),
+            }) else {
+                return Err("built <storage folder> <repo> <commit> <branch> <turn> <archive> [<pull request>]".into());
             };
             let turn = turn.parse().map_err(|_| "a turn is a number")?;
-            println!("{}", commonty_git_testing::site::built(storage.as_ref(), repo, commit, branch, turn, archive.as_ref())?);
+            println!("{}", commonty_git_testing::site::built(storage.as_ref(), repo, commit, branch, turn, archive.as_ref(), pull)?);
             Ok(())
         }
         Some("show") => {

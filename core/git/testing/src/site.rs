@@ -12,13 +12,17 @@ use commonty_storage_net::wire::now;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-/// Keeps a finished run's files as the site's deployment; its id.
-pub fn built(storage: &Path, repo: &str, commit: &str, branch: &str, turn: u64, archive: &Path) -> Result<String, String> {
+/// Keeps a finished run's files as the site's deployment, or with `pull` as
+/// that pull request's preview, open to whoever has its address; its id.
+pub fn built(storage: &Path, repo: &str, commit: &str, branch: &str, turn: u64, archive: &Path, pull: Option<u32>) -> Result<String, String> {
     let mut c = crate::open(storage)?;
     c.sync().map_err(|e| e.to_string())?;
     let mut archive = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     let fresh = Fresh::sync(&mut c, 0);
-    let built = Built { commit, branch, pull: None, turn, now: now(), at_home: true, after: Default::default(), again: false };
+    if pull.is_some() {
+        sites::open_previews(&mut c, repo, true, &fresh)?;
+    }
+    let built = Built { commit, branch, pull, turn, now: now(), at_home: true, after: Default::default(), again: false };
     let kept = sites::deploy(&mut c, repo, &built, &mut archive, commonty_sites::way::TUNNEL, &fresh)?;
     kept.map(|d| d.id).ok_or("the run left nothing for a site".into())
 }
@@ -58,5 +62,7 @@ pub fn show(storage: &Path, repo: &str) -> Result<String, String> {
     };
     let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
     let ways = Ways { there: &|_| true, place: &mut place, tell: &mut tell };
-    bring_up(&at.site.label, at.site.mine_only, &at.site.out, &signers, now(), &boxes, ways)
+    // as the app does where the fleet's file says `ownerOnly` (app/git, sites.rs)
+    let mine_only = at.site.mine_only || std::env::var_os("COMMONTY_TEST_OWNER_ONLY").is_some();
+    bring_up(&at.site.label, mine_only, &at.site.out, &signers, now(), &boxes, ways)
 }

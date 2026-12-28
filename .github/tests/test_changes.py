@@ -220,7 +220,13 @@ class Asked(Case):
         real, there = changes.git, {f: read(f) for f in ("flake.nix", "flake.lock")}
 
         def asked(name, also=lambda f, text: text):
-            pin = json.loads(there["flake.lock"])["nodes"][name]["locked"]["rev"]
+            def moved(f, text):
+                if f != "flake.lock":
+                    return text
+                # this one's alone: another may be pinned to the same commit
+                lock = json.loads(text)
+                lock["nodes"][name]["locked"]["rev"] = "0" * 40
+                return json.dumps(lock)
 
             def git(*args):
                 if args[0] == "ls-tree":
@@ -229,7 +235,7 @@ class Asked(Case):
                 if args[0] != "show" or commit not in (BASE, NOW):
                     return real(*args)
                 text = there.get(f) or read(f)
-                return text if commit == BASE else also(f, text.replace(pin, "0" * 40) if f in there else text)
+                return text if commit == BASE else also(f, moved(f, text))
 
             with mock.patch.object(changes, "git", git), mock.patch.object(changes, "gh", lambda path, key: []), \
                     mock.patch.object(changes, "between", lambda a, b: ["flake.nix", "flake.lock"]):
@@ -245,7 +251,7 @@ class Asked(Case):
         shared, _, own = re.sub(r"(?m)#.*$", "", read("tests/default.nix")).partition("\nin\n{\n")
         self.assertNotRegex(shared, r"inputs\.(controller|released)")
         readers = [d for d in re.split(r"(?m)^  (?=[\w-]+ =)", own) if re.search(r"inputs\.(controller|released)|\(inputs\) released", d)]
-        self.assertEqual([re.match(r"[\w-]+", d)[0] for d in readers], ["control-way-back"])
+        self.assertEqual([re.match(r"[\w-]+", d)[0] for d in readers], ["control-way-back", "sites-old-controller"])
 
     def test_a_screen_starts_no_vm_test(self):
         for f in ("app/web/screens/music/music.js", "app/music/src/music.rs", "core/music/core/src/archive.rs", "core/photos/render/src/edit.rs",
