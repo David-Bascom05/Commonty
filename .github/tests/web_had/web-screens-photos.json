@@ -9,10 +9,10 @@
   },
   "made": {
     "app/web/screens/photos/map.js": 3,
-    "app/web/screens/photos/photos.js": 26,
+    "app/web/screens/photos/photos.js": 21,
     "app/web/screens/photos/viewer.js": 3
   },
   "size": {
-    "app/web/screens/photos/photos.css": 26
+    "app/web/screens/photos/photos.css": 25
   }
 }
