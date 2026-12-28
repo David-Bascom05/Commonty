@@ -324,6 +324,9 @@ pub struct Db {
     view: View<Local>,
     /// what is read in place of a view found damaged, until it is built again
     mended: OnceLock<Option<View<Local>>>,
+    /// the records whose change the copy kept on the device missed, as when the
+    /// disk was full: it is given none after them without them
+    missed: BTreeSet<(String, RecordId)>,
     dir: PathBuf,
 }
 
@@ -348,7 +351,7 @@ impl Db {
                 (OnceLock::from(Ok(Arc::new(Mutex::new(store)))), None, log, view, Some(seen))
             }
         };
-        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, mended: OnceLock::new(), dir: dir.to_path_buf() })
+        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), dir: dir.to_path_buf() })
     }
 
     /// [`Store::recover`], as an app opens: the way back in after
@@ -362,7 +365,7 @@ impl Db {
         let log = store.log();
         let seen = Mutex::new(Some(Mark::of(&store, log)));
         let store = OnceLock::from(Ok(Arc::new(Mutex::new(store))));
-        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, mended: OnceLock::new(), dir: dir.to_path_buf() }, recovered))
+        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, mended: OnceLock::new(), missed: BTreeSet::new(), dir: dir.to_path_buf() }, recovered))
     }
 
     fn shared(&self) -> Result<&Arc<Mutex<Store>>, Error> {
@@ -454,7 +457,9 @@ impl Db {
         // a device that joined again writes under its new log
         let log = store.log();
         let touched = seen.as_ref().filter(|s| s.log == log && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied));
+        let missed = std::mem::take(&mut self.missed);
         let touched = touched.map(|mut t| {
+            t.extend(missed);
             t.extend(wrote);
             t
         });
@@ -464,7 +469,9 @@ impl Db {
                 for (table, id) in &touched {
                     self.view.changed(store.replica.cells(), table, *id);
                 }
-                copy::add(&self.dir, &self.keys, &self.declared, store, &touched);
+                if !copy::add(&self.dir, &self.keys, &self.declared, store, &touched) {
+                    self.missed = touched;
+                }
             }
             _ => self.view = copy::save(&self.dir, &self.keys, &self.declared, store)?,
         }
@@ -730,8 +737,8 @@ mod copy {
         drop(file);
         // the one from before lacks what came since: what is added to it later
         // would have it pass for this one
-        if !kept {
-            let _ = std::fs::remove_file(dir.join(FILE));
+        if !kept && std::fs::remove_file(dir.join(FILE)).is_err() {
+            let _ = std::fs::OpenOptions::new().write(true).open(dir.join(FILE)).and_then(|file| file.set_len(0));
         }
         // read from the file from here on, and from memory only if none was kept
         let from_file = kept.then(|| FileImage::open(&dir.join(FILE))).flatten();
@@ -743,16 +750,14 @@ mod copy {
     }
 
     /// Keeps the changed records after the image, not synced: a lost entry
-    /// only makes the next open slower
-    pub(super) fn add(dir: &Path, keys: &Keys, declared: &Declared, store: &mut Store, touched: &BTreeSet<(String, RecordId)>) {
+    /// only makes the next open slower. False if the file may lack them
+    pub(super) fn add(dir: &Path, keys: &Keys, declared: &Declared, store: &mut Store, touched: &BTreeSet<(String, RecordId)>) -> bool {
         if store.replica.keep().is_err() {
-            return;
+            return false;
         }
         let records: Vec<_> = touched.iter().map(|(t, id)| (t.as_str(), *id, view::record(store.replica.cells(), t, id))).collect();
-        let Some(entry) = entry(keys, dir, declared, store.log(), &records) else { return };
-        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(dir.join(FILE)) {
-            let _ = file.write_all(&entry);
-        }
+        let Some(entry) = entry(keys, dir, declared, store.log(), &records) else { return false };
+        std::fs::OpenOptions::new().append(true).open(dir.join(FILE)).and_then(|mut file| file.write_all(&entry)).is_ok()
     }
 }
 

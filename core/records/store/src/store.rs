@@ -106,6 +106,9 @@ const CHECKPOINT_BYTES: usize = 1 << 20;
 /// How often what the boxes hold above the settled checkpoint is read back
 const CHECK_MS: u64 = 24 * 3600 * 1000;
 
+/// Where an own log is two, and what the boxes have of it from there on
+type Parted = (u64, BTreeMap<u64, Vec<u8>>);
+
 /// What the boxes held, fetched for a new log
 #[derive(Default)]
 pub(crate) struct There {
@@ -965,7 +968,13 @@ impl Syncing<'_> {
         if !self.listed() {
             return self.read_only(&able, failed);
         }
-        if let Some(from) = self.forked(&able)? {
+        let mut parts = self.forked(&able)?;
+        if let Some((from, there)) = &parts {
+            if self.joined_there(*from, there) {
+                parts = self.forked(&able)?;
+            }
+        }
+        if let Some((from, _)) = parts {
             self.note_fork(from)?;
             // what is under a checkpoint is no longer there to compare: it may
             // part earlier than the batches show
@@ -1313,27 +1322,56 @@ impl Syncing<'_> {
     }
 
     /// Where this device's own log is two: a copy of its folder wrote on. The
-    /// first number that holds more than one batch, on the boxes and here
-    fn forked(&mut self, able: &[&dyn PieceStore]) -> Result<Option<u64>, Error> {
+    /// first number that holds more than one batch, on the boxes and here, and
+    /// what the boxes have from there on, up to a number that is not one batch
+    fn forked(&mut self, able: &[&dyn PieceStore]) -> Result<Option<Parted>, Error> {
         let log = self.replica.log;
-        let mut at: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+        // by number and name, each with the box it is on, or none where held
+        let mut at: BTreeMap<u64, BTreeMap<String, Option<usize>>> = BTreeMap::new();
         for (_, n, bytes) in self.replica.batches().filter(|x| x.0 == log) {
-            at.entry(n).or_default().insert(self.object(&log, n, bytes));
+            at.entry(n).or_default().insert(self.object(&log, n, bytes), None);
         }
-        for b in able {
-            for name in {
-                let dir = self.keys.log_dir(&log);
-                self.away(|| names(*b, &dir))
-            }? {
+        let dir = self.keys.log_dir(&log);
+        for (i, b) in able.iter().enumerate() {
+            for name in self.away(|| names(*b, &dir))? {
                 let Some(n) = number(&name) else { continue };
+                if at.get(&n).is_some_and(|held| held.contains_key(&name)) {
+                    continue;
+                }
                 // a stray file under a batch's number is no batch
-                let other = at.get(&n).is_some_and(|held| !held.contains(&name));
-                if !other || self.away(|| get(*b, &name))?.is_some_and(|bytes| self.keys.signed(&log, n, &name, &bytes)) {
-                    at.entry(n).or_default().insert(name);
+                let other = at.contains_key(&n);
+                if !other || self.own_batch(*b, n, &name)?.is_some() {
+                    at.entry(n).or_default().insert(name, Some(i));
                 }
             }
         }
-        Ok(at.into_iter().find(|(_, objects)| objects.len() > 1).map(|x| x.0))
+        let Some(from) = at.iter().find(|(_, objects)| objects.len() > 1).map(|x| *x.0) else { return Ok(None) };
+        let mut there = BTreeMap::new();
+        for n in from.. {
+            let on_box: Vec<(&String, usize)> = at.get(&n).into_iter().flatten().filter_map(|(name, i)| Some((name, (*i)?))).collect();
+            let [(name, i)] = on_box.as_slice() else { break };
+            let Some(bytes) = self.own_batch(able[*i], n, name)? else { break };
+            there.insert(n, bytes);
+        }
+        Ok(Some((from, there)))
+    }
+
+    /// This log's batch `n` as the box has it under `name`, asked for again where
+    /// it does not come right
+    fn own_batch(&mut self, b: &dyn PieceStore, n: u64, name: &str) -> Result<Option<Vec<u8>>, Error> {
+        for _ in 0..2 {
+            let there = self.away(|| get(b, name))?;
+            if let Some(bytes) = there.filter(|bytes| self.keys.signed(&self.replica.log, n, name, bytes)) {
+                return Ok(Some(bytes));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Goes on from its own batches as a box has them, where they are those here
+    /// joined into fewer and none has left this folder as it is
+    fn joined_there(&mut self, from: u64, there: &BTreeMap<u64, Vec<u8>>) -> bool {
+        from >= self.sent().max(self.tried()) && self.replica.joined_there(from, there)
     }
 
     /// Whether a box's settled checkpoint counted other batches of this
@@ -1444,8 +1482,17 @@ impl Syncing<'_> {
             // they would stop it writing. It goes on as it is until the sync
             // has fetched what there is and switches to a new log
             let mut at = BTreeSet::new();
-            let twice = fetched.iter().map(|x| x.0).filter(|n| !at.insert(*n) || self.replica.batches().any(|x| x.0 == log && x.1 == *n)).min();
+            let mut twice = fetched.iter().map(|x| x.0).filter(|n| !at.insert(*n) || self.replica.batches().any(|x| x.0 == log && x.1 == *n)).min();
             if log == mine && (self.accepts)(&self.keys.device.public()) == Standing::Now {
+                let single = |n: &u64| fetched.iter().filter(|x| x.0 == *n).count() == 1;
+                if let Some(from) = twice.filter(|_| at.iter().all(single)) {
+                    let there: BTreeMap<u64, Vec<u8>> = fetched.iter().filter(|x| x.0 >= from).cloned().collect();
+                    if self.joined_there(from, &there) {
+                        let here: BTreeSet<(u64, &[u8])> = self.replica.batches().filter(|x| x.0 == log).map(|x| (x.1, x.2)).collect();
+                        fetched.retain(|x| !here.contains(&(x.0, &x.1)));
+                        twice = fetched.iter().map(|x| x.0).filter(|n| here.iter().any(|x| x.0 == *n)).min();
+                    }
+                }
                 if let Some(n) = twice {
                     self.note_fork(n)?;
                 }

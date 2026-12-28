@@ -173,6 +173,7 @@ fn histories() -> Vec<(&'static str, usize, Vec<Step>)> {
         ("put back", 1, with(&[Copy(1), Write(1), Sync(1), Sync(0), PutBack(1), Write(1), Sync(1), Again(1), Write(1), Sync(1), Sync(0)])),
         ("put back, a checkpoint", 1, with(&[Copy(1), Write(1), Sync(1), Sync(0), Offer(0), Sync(1), Sync(0), PutBack(1), Write(1), Sync(1), Again(1), Write(1), Sync(1), Sync(0)])),
         ("put back unsent", 1, with(&[Write(1), Copy(1), Sync(1), Sync(0), PutBack(1), Write(1), Sync(1), Again(1), Sync(0)])),
+        ("put back, several unsent", 1, with(&[Write(1), Write(1), Write(1), Copy(1), Sync(1), Sync(0), PutBack(1), Write(1), Sync(1), Again(1), Sync(0)])),
         ("new keys", 1, with(&[NewKeys(0), Write(0), Sync(0), Write(1), Sync(1), Again(1), Learns(1), Sync(1), Write(1), Sync(1), Sync(0)])),
         ("new keys, a checkpoint", 1, with(&[NewKeys(0), Write(0), Sync(0), Offer(0), Sync(1), Learns(1), Sync(1), Sync(0), Write(1), Sync(1), Write(2), Learns(2), Sync(2), Sync(0)])),
         ("new keys, a link lost", 1, with(&[NewKeys(0), Learns(1), LoseLink(1), Write(2), Learns(2), Sync(2), Write(0), Sync(0), Again(0), Write(1), Sync(1), Sync(2)])),

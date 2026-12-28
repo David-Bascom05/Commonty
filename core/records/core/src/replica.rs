@@ -111,6 +111,8 @@ pub struct Replica<D: Disk, S: Seal> {
     loose: bool,
     /// see [`Replica::still_here`]
     still: BTreeSet<LogId>,
+    /// see [`Replica::find_lacking`]
+    lacking: BTreeMap<LogId, u64>,
 }
 
 impl<D: Disk, S: Seal> Replica<D, S> {
@@ -118,7 +120,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new() };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new(), lacking: BTreeMap::new() };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -613,7 +615,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         self.append(&Self::entry(&log, n, sealed, false));
         // a second batch under an applied number undoes it
-        if n < count(&self.fold.applied, &log) {
+        if n < count(&self.fold.applied, &log) || self.lacking.contains_key(&log) {
             self.refold();
         } else {
             let mut fold = std::mem::take(&mut self.fold);
@@ -734,7 +736,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return false;
         }
         // everything it saw that counts is applied, so replaced values are gone
-        b.seen.iter().all(|(log, c)| count(&fold.applied, log) >= (*c).min(self.upto(log)))
+        b.seen.iter().all(|(log, c)| count(&fold.applied, log) >= (*c).min(self.upto(log)).min(self.lacking.get(log).copied().unwrap_or(u64::MAX)))
     }
 
     /// Applies every batch that can be, up to `limit` for each log
@@ -800,7 +802,36 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         Fold { cells, applied: self.base.checkpoint.frontier.clone(), ..Fold::default() }
     }
 
+    /// Where the batches of a log end that this log's own stand on and that are
+    /// not all here. The list may have named that log's writer only after they
+    /// were written: what was shown and written here stands meanwhile as it did
+    /// before, and all is folded again once the rest is here. Nothing is agreed
+    /// to until then
+    fn find_lacking(&mut self) {
+        let base = &self.base.checkpoint.frontier;
+        let mut lacking: BTreeMap<LogId, u64> = BTreeMap::new();
+        let mut looked: BTreeMap<LogId, u64> = BTreeMap::new();
+        let mut next: Vec<(LogId, u64)> = self.held.range((self.log, 0)..=(self.log, u64::MAX)).flat_map(|(_, v)| v).flat_map(|h| h.batch.seen.iter().copied()).collect();
+        while let Some((log, c)) = next.pop() {
+            let from = looked.get(&log).copied().unwrap_or_else(|| count(base, &log));
+            let to = c.min(self.upto(&log));
+            if log == self.log || to <= from || lacking.contains_key(&log) {
+                continue;
+            }
+            looked.insert(log, to);
+            for n in from..to {
+                let Some(held) = self.chosen(&log, n) else {
+                    lacking.insert(log, n);
+                    break;
+                };
+                next.extend(held.batch.seen.iter().copied());
+            }
+        }
+        self.lacking = lacking;
+    }
+
     fn refold(&mut self) {
+        self.find_lacking();
         let mut fold = self.base_fold();
         self.advance(&mut fold, None);
         self.fold = fold;
@@ -871,6 +902,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// none of whose batches has left this device (a number sent twice with
     /// two contents is a fork). The journal changes at once or not at all.
     pub fn rewrite_own(&mut self) -> Result<(), Refused> {
+        // on top of what they stand on, or they would replace less
+        if !self.lacking.is_empty() {
+            return Err(Refused::Behind);
+        }
         let own: Vec<(u64, Vec<Op>)> = self.held.range((self.log, 0)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some((*n, self.ops(&self.log, *n, v.first()?).into_owned()))).collect();
         let was = self.held.split_off(&(self.log, 0));
         let (mine, others): (BTreeMap<_, _>, _) = was.into_iter().partition(|((log, _), _)| *log == self.log);
@@ -899,6 +934,84 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return Err(Refused::Disk);
         }
         Ok(())
+    }
+
+    /// The batch at `n` that holds the changes of `run`, in order. `moved`: from
+    /// where to where each went, for those that name them
+    fn join(&self, run: &[&Held], n: u64, prev: Hash, moved: &mut BTreeMap<(u64, u32), (u64, u32)>) -> Option<Batch> {
+        let mut ops = Vec::new();
+        for h in run {
+            for (index, mut op) in self.ops(&self.log, h.batch.n, h).iter().cloned().enumerate() {
+                for r in op.replaces.iter_mut().filter(|r| r.log == self.log) {
+                    if let Some(&(n, index)) = moved.get(&(r.n, r.index)) {
+                        (r.n, r.index) = (n, index);
+                    }
+                }
+                moved.insert((h.batch.n, index as u32), (n, ops.len() as u32));
+                ops.push(op);
+            }
+        }
+        let (first, last) = (&run.first()?.batch, &run.last()?.batch);
+        (!self.broken()).then(|| Batch { log: self.log, n, num: first.num, prev, seen: first.seen.clone(), ack: last.ack, ops })
+    }
+
+    /// Takes this log's batches from `from` on as a box has them (`there`),
+    /// where those are the ones here joined into fewer: they were sent from this
+    /// folder before it was put back from a copy. What follows them goes on
+    /// after them. `from` is past every batch that left this folder as it is.
+    /// False where the first of them is another
+    pub fn joined_there(&mut self, from: u64, there: &BTreeMap<u64, Vec<u8>>) -> bool {
+        let own: Vec<&Held> = (from..).map_while(|n| self.held.get(&(self.log, n)).filter(|v| v.len() == 1 && v[0].own).map(|v| &v[0])).collect();
+        let all = self.held.range((self.log, from)..=(self.log, u64::MAX)).count();
+        if own.is_empty() || own.len() != all || from < count(&self.base.checkpoint.frontier, &self.log) {
+            return false;
+        }
+        let mut moved = BTreeMap::new();
+        let mut prev = own[0].batch.prev;
+        let mut made: Vec<Held> = Vec::new();
+        let mut at = 0;
+        while let Some(sealed) = there.get(&(from + made.len() as u64)) {
+            let n = from + made.len() as u64;
+            let Some(plain) = self.seal.open(&self.log, n, sealed) else { break };
+            let Some(batch) = Batch::decode(&plain) else { break };
+            let mut ops = 0;
+            let mut found = None;
+            for (i, h) in own[at..].iter().enumerate() {
+                ops += self.ops(&self.log, h.batch.n, h).len();
+                if ops > batch.ops.len() {
+                    break;
+                }
+                let mut trial = moved.clone();
+                if ops == batch.ops.len() && self.join(&own[at..=at + i], n, prev, &mut trial).is_some_and(|b| b.encode() == plain) {
+                    found = Some((at + i + 1, trial));
+                    break;
+                }
+            }
+            let Some((to, trial)) = found else { break };
+            (at, moved, prev) = (to, trial, hash(&plain));
+            made.push(Held { shed: false, own: true, hash: prev, sealed: sealed.clone(), batch });
+        }
+        if made.is_empty() {
+            return false;
+        }
+        for h in &own[at..] {
+            let n = from + made.len() as u64;
+            let Some(batch) = self.join(&[*h], n, prev, &mut moved) else { return false };
+            let plain = batch.encode();
+            if plain.len() > MOST_BATCH {
+                return false;
+            }
+            prev = hash(&plain);
+            made.push(Held { shed: false, own: true, hash: prev, sealed: self.seal.seal(&self.log, n, &plain), batch });
+        }
+        self.held.retain(|(log, n), _| *log != self.log || *n < from);
+        for held in made {
+            self.held.insert((self.log, held.batch.n), vec![held]);
+        }
+        self.refold();
+        // as they were or as they are there, whenever it stops
+        self.rewrite_journal();
+        true
     }
 
     /// Joins this log's batches from `from` on into as few as can be, so that
@@ -945,23 +1058,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         for (k, &start) in starts.iter().enumerate() {
             let run = &tail[start..starts.get(k + 1).copied().unwrap_or(tail.len())];
             let n = from + k as u64;
-            let mut ops = Vec::new();
-            for h in run {
-                for (index, mut op) in self.ops(&self.log, h.batch.n, h).iter().cloned().enumerate() {
-                    for r in op.replaces.iter_mut().filter(|r| r.log == self.log) {
-                        if let Some(&(n, index)) = moved.get(&(r.n, r.index)) {
-                            (r.n, r.index) = (n, index);
-                        }
-                    }
-                    moved.insert((h.batch.n, index as u32), (n, ops.len() as u32));
-                    ops.push(op);
-                }
-            }
-            if self.broken() {
-                return false;
-            }
-            let (first, last) = (&run[0].batch, &run[run.len() - 1].batch);
-            let batch = Batch { log: self.log, n, num: first.num, prev, seen: first.seen.clone(), ack: last.ack, ops };
+            let Some(batch) = self.join(run, n, prev, &mut moved) else { return false };
             let mut batch = batch;
             let plain = batch.encode();
             if plain.len() > MOST_BATCH || batch.num > self.most_num(&batch) {
@@ -1085,8 +1182,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     /// None where a cell is past what a list takes, which no batch that
-    /// decodes can make
+    /// decodes can make, and where something is lacking under what is here
     fn checkpoint_of(&self, fold: &Fold) -> Option<Checkpoint> {
+        if !self.lacking.is_empty() {
+            return None;
+        }
         let under = &self.base.checkpoint.frontier;
         let gone = |at: &OpRef| at.n < count(under, &at.log);
         // copied only if there is something to forget

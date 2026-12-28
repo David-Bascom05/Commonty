@@ -1,6 +1,6 @@
 //! A copy of the app's folder that lacks a file, and two copies of one folder
 //! that reach different boxes. Neither may say all is well and lose a change.
-use commonty_records_store::app::{Db, Indexes, Table, Text};
+use commonty_records_store::app::{Counter, Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::{Error, Standing};
 use commonty_storage::boxes::{DirStore, PieceStore};
@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 const T: Table = Table::new("notes", 1);
 const A: Text = Text::new("a");
+const PLAYS: Counter = Counter::new("plays");
 
 struct Once(DirStore);
 impl PieceStore for Once {
@@ -226,4 +227,57 @@ fn one_failing_box_does_not_stop_the_others_and_what_is_only_here_is_said() {
     assert_eq!(a.not_on_boxes(), 0);
     b.sync(&[&good]).unwrap();
     assert_eq!(all(&b), ["one", "two"]);
+}
+
+/// Changes made while no box answered go up joined into one. The folder as it
+/// was before that is put back: they are the same changes, counted once, and
+/// nobody is asked about them. Others were
+/// written before them, or are after
+#[test]
+fn a_folder_put_back_knows_its_changes_that_went_up_joined() {
+    for (later, before) in [(0, 0), (0, 2), (3, 0), (3, 2)] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (home, kept) = (d.path().join("a"), d.path().join("kept"));
+        let mut made = 0;
+        let mut write = |db: &mut Db, n: u64| {
+            for _ in 0..n {
+                made += 1;
+                db.edit(&T, |e| {
+                    let id = e.new_record();
+                    e.put(id, A, format!("note {made}"));
+                    e.count([7; 16], PLAYS, 1);
+                })
+                .unwrap();
+            }
+        };
+        let mut a = open(&home, 11);
+        write(&mut a, before);
+        if before > 0 {
+            a.sync(&boxes).unwrap();
+        }
+        write(&mut a, 3);
+        drop(a);
+        copy(&home, &kept);
+        let mut a = open(&home, 11);
+        a.sync(&boxes).unwrap();
+        drop(a);
+        fs::remove_dir_all(&home).unwrap();
+        copy(&kept, &home);
+        let mut a = open(&home, 11);
+        write(&mut a, later);
+        let mut b = open(&d.path().join("b"), 12);
+        for _ in 0..2 {
+            a.sync(&boxes).unwrap();
+            b.sync(&boxes).unwrap();
+        }
+        drop(a);
+        let a = open(&home, 11);
+        let every = before + 3 + later;
+        for db in [&a, &b] {
+            assert_eq!((all(db).len() as u64, db.total(&T, [7; 16], PLAYS)), (every, every), "{before} before, {later} later");
+        }
+        assert_eq!(a.unsent(), [], "{before} before, {later} later");
+    }
 }

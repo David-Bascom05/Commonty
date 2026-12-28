@@ -106,8 +106,11 @@ is only tested, by the simulator).
 
 **B2. A change is never shown before those its writer had seen.**
 Exactly: a batch is applied only when, for each log, all its writer had seen and
-that counts is applied.
-Rests on *Crypto*. Code: `ready`, `rules::saw_all`. Today: code for the comparison
+that counts is applied. One exception, on one device and for a while: the list may name
+a writer only after this device had read, and written on, a batch whose own writer had
+seen that one's. What was shown and written here then stands as it did, and all is put
+in order once the rest is here. The device agrees to no checkpoint until then.
+Rests on *Crypto*. Code: `ready`, `find_lacking`, `rules::saw_all`. Today: code for the comparison
 (`saw_all_spec`); tested for the rest, each check by a test of its own (`rules.rs`).
 **Was false**: 18, 32.
 
@@ -145,7 +148,7 @@ Only a log's own writer can write its count. **One exception**: a record put bac
 while a clean-up forgets it loses what others had counted on it.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
 `own_total`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
-**Was false**: 2 (too few), 6, 28, 70 (twice), 22, 41 (another's overwritten).
+**Was false**: 2 (too few), 6, 28, 70, 77 (twice), 22, 41 (another's overwritten).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
@@ -370,7 +373,7 @@ Exactly: on a device that belongs, `edit` ends in time that does not depend on a
 and fails only for its own disk, a change too large, a missing key or a table a newer
 app has taken over.
 Rests on *Members*. Code: `syncing.rs`, `next`, `keep_writing`. Today: tested
-(`nowait.rs`, `one_fault.rs`: each call to a box goes wrong in turn). **Was false**: 3, 5, 21, 26, 32, 71.
+(`nowait.rs`, `one_fault.rs`: each call to a box goes wrong in turn). **Was false**: 3, 5, 21, 26, 32, 71, 75.
 
 **H2. Every sync ends, and enough syncs bring everything over.**
 Exactly: with boxes that answer or fail, `sync` ends after a number of calls bounded by
@@ -392,7 +395,7 @@ would.**
 Exactly: after `edit`, `refresh` or opening, every read through `Db` equals the same read
 made over the store's cells.
 Rests on *Disk*, *Crypto*. Code: `view.rs`, `app.rs` `follow`, `copy`; `changed_since`.
-Today: tested (`view.rs` against the obvious way). **Was false**: 10, 43. Where a page of the copy
+Today: tested (`view.rs` against the obvious way). **Was false**: 10, 43, 76. Where a page of the copy
 turns out bad, what is read comes from the store. **Was false**: 30.
 
 **I2. A read copy that does not belong to the journal beside it is never shown.**
@@ -510,6 +513,9 @@ Each was red before its mend.
 | 72 | A6, B1 | A link that could not be written down on the device once was taken for held: what others wrote was not shown, or what it wrote reached no box, and each sync said all was well |
 | 73 | A3 | The disk full in the middle of a page: what was written behind that half was not found again, and the store did not open |
 | 74 | A1 | The disk full in the middle of a journal entry: the store did not open to be read until there was room |
+| 75 | H1 | A device read, and wrote on, what stood on the changes of one it did not know yet. A sync broken off just after it learned of that one: its own notes were gone from the screen and it could write nothing, until the next whole sync |
+| 76 | I1 | The read copy could not be added to once, and could the next time: opened again, what was written in between was not shown until the next sync |
+| 77 | C3, E1 | Several changes made while no box answered went up joined into one. A folder put back from before that took them for another device's: the person was asked to add an amount that stood already |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
