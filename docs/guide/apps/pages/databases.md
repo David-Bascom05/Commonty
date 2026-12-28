@@ -13,7 +13,7 @@ description: Rows with columns, shown as a table, board, list, gallery, calendar
 
 Enter and the arrow keys go from cell to cell. Cells copied from a spreadsheet can be pasted: click the first cell they go in and press Ctrl+V.
 
-A column can hold text, a number, one choice or several, a date, a checkbox, people, files, a web address, a formula, or links to the rows of another table. Files put in a cell are kept with the table.
+A column can hold text, a number, one choice or several, a date, a checkbox, people, files, a web address, an email address, a phone number, a formula, or links to the rows of another table. Files put in a cell are kept with the table. The button in a cell opens the web address, starts an email or copies the phone number.
 
 To move a row, draw it by the handle at its left end. Click the handle for more: **Duplicate**, **Change a column**, **Copy link** and **Delete**.
 
@@ -26,7 +26,11 @@ Esc unticks them.
 
 ## Change the columns
 
-Click a column's name for what can be done with it. **Colours** gives each choice of a column its own colour. These are for the open tab only:
+Click a column's name for what can be done with it. **Change** has its name, its kind's settings and a **Description**, which shows when you point at the name.
+
+The **Format** of a number can be money or a percentage: 0.5 is 50%. **Show as** draws it as a bar or a ring, full at the number under **Full at**.
+
+**Colours** gives each choice of a column its own colour. These are for the open tab only:
 
 - Draw a column's name onto another one to move it there.
 - Draw the right edge of its name to make it wider or narrower.

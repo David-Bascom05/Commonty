@@ -42,7 +42,8 @@ test("what stands under a column", () => {
   assert.deepEqual([of("median", "a"), of("range", "a"), of("unique", "d"), of("range", "b")], [0.15, 0.1, 1, 0]);
   assert.equal(summed("median", columns[1], [1, 9, 2].map((a) => ({ cells: { a } }))).value, 2);
   assert.deepEqual(["filled%", "empty%"].map((h) => of(h, "a")), [67, 33]);
-  assert.deepEqual(summed("on%", columns[3], rows), { label: "Ticked", value: 33, percent: true });
+  assert.deepEqual(summed("on%", columns[3], rows), { label: "Ticked", value: 33, percent: true, own: false });
+  assert.equal(summed("max", columns[1], rows).own, true);
   assert.equal(summed("filled%", columns[1], []).value, null);
   assert.equal(summed("range", columns[2], [{ cells: { b: { date: 0 } } }, { cells: { b: { date: 3 * 86400000 } } }]).value, 3);
   assert.ok(sumsOf(columns[2]).some(([, l]) => l === "Earliest"));

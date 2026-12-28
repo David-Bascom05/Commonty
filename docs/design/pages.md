@@ -567,8 +567,12 @@ keeps Owner.
   `as` beside it (`pages_kinds.rs`), so every version shows their cells as plain
   words. Who or which file the words stand for is in a second cell, `<column>*`,
   with the words it was put beside. Words typed over it by an older version
-  hold, and stand for nobody. A type or an `as` that is not known is shown and
-  nothing writes into it.
+  hold, and stand for nobody. Email and phone are such columns too. A type or an
+  `as` that is not known is shown and nothing writes into it.
+- A column of numbers keeps the plain number. How it is shown is optional in the
+  column (`numbers.js`): `format`, `show` (a bar or a ring) and `whole`, what fills
+  it. `about` is any column's description. A way that is not known is kept, and
+  the plain number shown.
 - A table shown in a second page is a line that is a link to it with the
   property `shown`, the view it is looked at in there (`pages_shown.rs`). An
   older version shows the link and keeps the property. The rows are the same,
@@ -1308,7 +1312,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 153 are the same, 36 differ, 108 are missing. A pull request that closes
+297 lines: 155 are the same, 37 differ, 105 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1673,7 +1677,7 @@ then the rest from the top.
 |---|---|---|
 | Text | differs | without bold and links |
 | Number | same |  |
-| Number as money, percent, a bar or a ring | missing |  |
+| Number as money, percent, a bar or a ring | same |  |
 | Select, several choices, with colours | same |  |
 | Options renamed, moved and coloured from the cell | missing | the column's panel does it |
 | Status with its three groups | missing |  |
@@ -1683,7 +1687,7 @@ then the rest from the top.
 | Files | same |  |
 | Checkbox | same |  |
 | Web address | same |  |
-| Email and phone | missing |  |
+| Email and phone | differs | the phone number is copied, not called |
 | Formula | differs | smaller: no let, ifs, style, links or people |
 | Link to another table | differs | one way, the other table shows nothing of it |
 | Sum of linked rows | differs | five ways of summing |
@@ -1692,7 +1696,7 @@ then the rest from the top.
 | ID | missing |  |
 | Place | missing |  |
 | Change of a column's kind | missing |  |
-| Description of a column | missing |  |
+| Description of a column | same |  |
 | Hidden when empty, order on the row's page | missing |  |
 
 ### Templates
