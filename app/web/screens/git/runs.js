@@ -198,6 +198,53 @@ export function matches(steps, query, most = 1000) {
   return out;
 }
 
+const LEVELS = { error: ["Error", "red", "x"], warning: ["Warning", "amber", "warn"], notice: ["Notice", "grey", "info"] };
+const MOST_SAID = 50; // as many as GitHub lists of a job
+const decoded = (s) => s.replaceAll("%0D", "").replaceAll("%0A", "\n").replaceAll("%3A", ":").replaceAll("%2C", ",").replaceAll("%25", "%");
+
+// What a job's steps told of errors and warnings (GitHub's
+// `::error file=a.js,line=3::message`), errors first, and the steps with those
+// lines as a person reads them. `at` and `length`: the place in the step's text
+export function told(steps) {
+  const all = [];
+  const read = steps.map((s, step) => {
+    if (!/^\s*::(error|warning|notice)\b/m.test(s.text)) return s;
+    let at = 0;
+    const text = s.text.split("\n").map((line) => {
+      const [, level, properties = "", said] = /^\s*::(error|warning|notice)(?: (.*?))?::(.*)$/.exec(line) ?? [];
+      if (level) {
+        const of = Object.fromEntries(properties.split(",").map((p) => p.trim().split(/=(.*)/s)).filter((p) => p.length > 1).map(([k, v]) => [k, decoded(v)]));
+        const message = decoded(said).trimEnd();
+        line = `${LEVELS[level][0]}: ${message}`;
+        all.push({ level, message, title: of.title ?? "", file: of.file ?? "", line: /^[1-9]\d*$/.test(of.line ?? "") ? of.line : "", step, at, length: line.split("\n")[0].length });
+      }
+      at += line.length + 1;
+      return line;
+    }).join("\n");
+    return { ...s, text };
+  });
+  const order = Object.keys(LEVELS);
+  return { steps: read, all: all.sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level)) };
+}
+
+// a file of the repository, as a job names it; none for a path outside it
+export const inside = (file) => {
+  const path = file.replace(/^(\.\/)+/, "");
+  return path && !/^[\\/]|^[a-z]:|\\/i.test(path) && !path.split("/").some((part) => ["", ".", ".."].includes(part)) ? path : "";
+};
+
+function toldList(all, steps, fileOf, show) {
+  const row = (a) => {
+    const [word, tone, name] = LEVELS[a.level], path = inside(a.file), where = `${path || a.file}${a.line ? `:${a.line}` : ""}`;
+    return el("li", {}, el("span", { className: `run-mark ${tone}`, role: "img", ariaLabel: word }, icon(name, 14)),
+      el("div", { className: "words" }, a.title ? el("b", { text: a.title }) : null, el("p", { text: a.message || word }),
+        a.file ? path ? link(fileOf(path), { className: "mono", text: where }) : el("span", { className: "mono", text: where }) : null),
+      el("c-button", { variant: "quiet", size: "tiny", label: "Show in log", title: steps[a.step].name, onclick: () => show(a) }));
+  };
+  return [el("ul", { className: "log-told", ariaLabel: "Errors and warnings" }, ...all.slice(0, MOST_SAID).map(row)),
+    all.length > MOST_SAID ? el("p", { className: "note", text: `${all.length - MOST_SAID} more are in the log.` }) : null].filter(Boolean);
+}
+
 // a step's text in pieces, so only what is near the window is laid out; `hits`
 // are the places found in it, `now` the one stood at
 function lined(text, hits, length, current) {
@@ -209,9 +256,9 @@ function lined(text, hits, length, current) {
     const code = el("pre");
     let at = 0;
     while (next < hits.length && hits[next].at < offset + whole.length) {
-      const start = hits[next].at - offset;
-      code.append(whole.slice(at, start), el("mark", { className: hits[next] === current ? "current" : "", text: whole.slice(start, start + length) }));
-      at = start + length;
+      const start = hits[next].at - offset, end = start + (hits[next].length ?? length);
+      code.append(whole.slice(at, start), el("mark", { className: hits[next] === current ? "current" : "", text: whole.slice(start, end) }));
+      at = end;
       next++;
     }
     code.append(whole.slice(at));
@@ -266,7 +313,15 @@ export function logView(steps, kept) {
   const tools = el("div", { className: "log-find" }, search, count,
     el("c-iconbutton", { className: "before", icon: "down", label: "Previous match", size: "small", onclick: () => go(-1) }), el("c-iconbutton", { icon: "down", label: "Next match", size: "small", onclick: () => go(1) }));
   look();
-  return { tools, list, toFailed: () => failed >= 0 && rows[failed].head.scrollIntoView({ block: "nearest" }) };
+  // one place by itself, not one searched for
+  const place = (found) => {
+    kept.query = search.value = "";
+    hits = [found];
+    at = 0;
+    rows.forEach((_, i) => draw(i));
+    show();
+  };
+  return { tools, list, place, toFailed: () => failed >= 0 && rows[failed].head.scrollIntoView({ block: "nearest" }) };
 }
 
 // ---- the page
@@ -369,10 +424,10 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
     const place = el("div", {}, loading());
     job.append(place);
     try {
-      const steps = await readLog(host, p, shown.run);
+      const { steps, all } = told(await readLog(host, p, shown.run));
       if (job.dataset.key !== key || !place.isConnected) return;
       const view = logView(steps, kept);
-      place.replaceChildren(view.tools, view.list);
+      place.replaceChildren(...(all.length ? toldList(all, steps, (path) => to.blob(p.owner, p.repo, p.id, path), view.place) : []), view.tools, view.list);
       if (first && p.job) view.toFailed();
       first = false;
     } catch (e) { if (place.isConnected) { delete job.dataset.key; place.replaceChildren(says(el("p", { className: "note" }), e)); } }

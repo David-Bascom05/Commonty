@@ -9,7 +9,7 @@ globalThis.HTMLElement = class {};
 globalThis.CSSStyleSheet = class { replaceSync() {} };
 globalThis.customElements = { define() {} };
 globalThis.document = { adoptedStyleSheets: [] };
-const { grouped, layout, matches, took } = await import("../../app/web/screens/git/runs.js");
+const { grouped, inside, layout, matches, told, took } = await import("../../app/web/screens/git/runs.js");
 
 const job = (id, needs = [], legs = 1) => ({ id, needs, legs: Array.from({ length: legs }, (_, i) => ({ name: `${id} ${i}` })) });
 
@@ -49,6 +49,21 @@ test("a search finds every place, whatever its case, and stops at its most", () 
   assert.equal(matches([{ text: "a".repeat(5000) }], "a").length, 1000);
   // "İ" is two letters when small: the places stay the text's own
   assert.deepEqual(matches([{ text: "İ beans" }], "beans"), [{ step: 0, at: 2 }]);
+});
+
+test("errors and warnings a job told of, errors first, each at its place in the log", () => {
+  const { steps, all } = told([{ name: "Lint", text: "$ ::error::in the command\nx\n::warning file=a.js,line=3::late%2C beans\n::group\n" },
+    { name: "Test", text: "one\n  ::error title=Two%3A three,file=src/b.rs,line=0::first%0Asecond 5%25\n::error::\nend\n" }, { name: "Quiet", text: "nothing\n" }]);
+  assert.deepEqual(all.map((a) => [a.level, a.title, a.message, a.file, a.line, a.step]),
+    [["error", "Two: three", "first\nsecond 5%", "src/b.rs", "", 1], ["error", "", "", "", "", 1], ["warning", "", "late, beans", "a.js", "3", 0]]);
+  assert.deepEqual(all.map((a) => steps[a.step].text.slice(a.at, a.at + a.length)), ["Error: first", "Error: ", "Warning: late, beans"]);
+  assert.equal(steps[0].text, "$ ::error::in the command\nx\nWarning: late, beans\n::group\n");
+  assert.equal(steps[1].text, "one\nError: first\nsecond 5%\nError: \nend\n");
+});
+
+test("only a file of the repository is led to", () => {
+  assert.deepEqual(["src/a.rs", "./a b.js"].map(inside), ["src/a.rs", "a b.js"]);
+  assert.deepEqual(["", "/etc/passwd", "../a", "a/../../b", "C:\\a", "a\\b", "//host/a", "a//b"].map(inside).join(""), "");
 });
 
 test("a time as people say it", () => {

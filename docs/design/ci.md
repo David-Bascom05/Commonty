@@ -125,6 +125,10 @@ One page for a workflow's run on a commit, in the app
 - It opens at the first job that failed, else the one running, and at the step
   that failed. A step shows its last 1 MB, a log 8 MB in all; the whole log can
   be saved. Colours and lines written over again are left out.
+- What a job tells of errors and warnings (GitHub's `::error file=…,line=…::`)
+  is listed over its log, errors first, at most 50: each leads to its file at
+  the commit and to its place in the log. Of a step whose start is left out,
+  only what is told in the part shown.
 - The search goes over the whole log shown and opens the steps it finds
   something in.
 - Stop ends the run: jobs on a box are stopped, jobs not sent yet are recorded
