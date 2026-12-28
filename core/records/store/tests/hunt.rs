@@ -1954,3 +1954,130 @@ fn one_who_left_and_keeps_a_hole_open_writes_no_more() {
     let shown: Vec<String> = a.list(&T, 50).into_iter().filter_map(|id| a.text(&T, id, A)).filter(|t| t.contains("after it left")).collect();
     assert!(shown.is_empty(), "written by one who left, and shown to the others: {shown:?}; its log ends at {:?}", a.store().unwrap().chain().access.cut(&c.store().unwrap().log()).map(|x| x.0));
 }
+
+/// The box loses links of the list, and a device writes, whose sync the network
+/// breaks off after so many calls, and writes on. The next syncs go well: all
+/// anybody wrote is shown to all, the writer included
+#[test]
+fn written_after_a_sync_broken_off_over_a_lost_link() {
+    let mut wrong = Vec::new();
+    for lost in [&[0][..], &[1], &[2], &[0, 1], &[1, 2], &[0, 1, 2]] {
+        for calls in 0..30 {
+            for joins in [false, true] {
+                let d = tempfile::TempDir::new().unwrap();
+                let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+                let boxes: [&dyn PieceStore; 1] = [&place];
+                let mut devices: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
+                for _ in 0..2 {
+                    for (i, db) in devices.iter_mut().enumerate() {
+                        add(db, &format!("of {i}"));
+                        sync(db, &boxes, days(1));
+                    }
+                }
+                for link in lost {
+                    place.delete(&keys(11).link_name(*link)).unwrap();
+                }
+                let mut all = 6;
+                if joins {
+                    devices.push(open(&d.path().join("new"), 20));
+                    let new = devices.last_mut().unwrap();
+                    add(new, "of the new one");
+                    let _ = new.syncer().unwrap().sync_at(&boxes, days(1));
+                    all += 1;
+                }
+                for writer in 0..3 {
+                    let poor = Going(&place, std::sync::atomic::AtomicI64::new(calls));
+                    add(&mut devices[writer], "before");
+                    let _ = devices[writer].syncer().unwrap().sync_at(&[&poor], days(1));
+                    devices[writer].refresh().unwrap();
+                    all += 1;
+                    all += usize::from(devices[writer].edit(&T, |e| {
+                        let id = e.new_record();
+                        e.put(id, A, "after");
+                    }).is_ok());
+                }
+                let mut said = Vec::new();
+                for _ in 0..4 {
+                    said = devices.iter_mut().filter_map(|db| db.syncer().unwrap().sync_at(&boxes, days(1)).err().map(|e| e.to_string())).collect();
+                    devices.iter_mut().for_each(|db| db.refresh().unwrap());
+                }
+                let shown: Vec<usize> = devices.iter().map(|db| db.list(&T, 100).len()).collect();
+                let asked: usize = devices.iter().map(|db| db.unsent().len()).sum();
+                if shown.iter().any(|n| *n != all) {
+                    wrong.push(format!("links {lost:?} lost, one joins {joins}, broken off after {calls} calls: of {all} each shows {shown:?}, {asked} put to the person, told {said:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} histories\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A box whose disk is failing: of the calls made to it, one read comes back
+/// with a wrong bit, and one write is said to be kept and is not
+struct Failing<'a>(&'a dyn PieceStore, std::sync::atomic::AtomicI64, [i64; 2]);
+
+impl PieceStore for Failing<'_> {
+    fn put(&self, n: &str, b: &[u8]) -> io::Result<()> {
+        match self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == self.2[1] {
+            true => Ok(()),
+            false => self.0.put(n, b),
+        }
+    }
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> {
+        let wrong = self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == self.2[0];
+        let mut bytes = self.0.get(n)?;
+        if let Some(b) = bytes.last_mut().filter(|_| wrong) {
+            *b ^= 1;
+        }
+        Ok(bytes)
+    }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> io::Result<()> { self.0.delete(n) }
+    fn list(&self, p: &str) -> io::Result<Vec<String>> { self.0.list(p) }
+    fn free(&self) -> io::Result<u64> { self.0.free() }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> io::Result<Vec<String>> { self.0.list_page(p, a, l) }
+    fn space(&self) -> io::Result<(u64, u64)> { self.0.space() }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+    fn takes_checkpoints(&self) -> io::Result<bool> { Ok(true) }
+    fn takes_records(&self) -> io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+/// A disk of the box fails for two calls, in syncs of one device, which writes
+/// on after each. All it wrote is shown to all once the box is well, the writer
+/// included, and nothing it writes later is lost either
+#[test]
+fn written_on_while_the_boxes_disk_fails() {
+    let mut wrong = Vec::new();
+    for (read, write) in (0..12).flat_map(|i| (0..16).map(move |j| (i, j))) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+        add(&mut a, "having seen b");
+        let poor = Failing(&place, std::sync::atomic::AtomicI64::new(0), [read, write]);
+        for _ in 0..2 {
+            let _ = a.syncer().unwrap().sync_at(&[&poor], days(1));
+            a.refresh().unwrap();
+            add(&mut a, "since");
+        }
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            said = [&a, &b].iter().filter_map(|db| db.syncer().unwrap().sync_at(&boxes, days(1)).err().map(|e| e.to_string())).collect();
+            a.refresh().unwrap();
+            b.refresh().unwrap();
+        }
+        add(&mut a, "later, on a box that is well");
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+        let shown = [a.list(&T, 100).len(), b.list(&T, 100).len()];
+        if shown != [5, 5] {
+            wrong.push(format!("read {read} wrong, write {write} lost: of 5 a shows {}, b {}, {} put to the person, told {said:?}", shown[0], shown[1], a.unsent().len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{} histories\n{}", wrong.len(), wrong.join("\n"));
+}

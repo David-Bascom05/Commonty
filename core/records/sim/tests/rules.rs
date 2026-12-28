@@ -830,3 +830,21 @@ fn a_vouched_checkpoint_hides_nothing_of_a_removed_one() {
     assert!(took(false), "the history does not say what it should");
     assert!(!took(true), "taken, and what the removed one wrote is hidden");
 }
+
+/// The first box's list lacks a writer for a while, and is taken as it is. What
+/// a device writes meanwhile, on top of a batch that had seen that writer,
+/// counts once the list names it again, and so does all it writes later
+#[test]
+fn what_is_written_while_the_list_lacks_a_writer_counts_after_it() {
+    let (whole, lacks) = (access(&[A, B]), access(&[A]));
+    let (mut a, mut b) = (device(A, &whole), device(B, &whole));
+    put(&mut b, "g", "of b");
+    give(&b, &mut a);
+    put(&mut a, "f", "having seen b");
+    a.replace_access(lacks);
+    put(&mut a, "f", "meanwhile");
+    assert_eq!(value(&a, "f").as_deref(), Some("meanwhile"));
+    a.replace_access(whole);
+    exchange(&mut a, &mut b);
+    assert_eq!([&a, &b].map(|d| value(d, "f")), [(); 2].map(|()| Some("meanwhile".to_string())), "a may write on: {:?}", a.write(vec![op("f", "later")], 0));
+}
