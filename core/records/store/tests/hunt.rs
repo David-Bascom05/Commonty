@@ -8,6 +8,7 @@ use commonty_storage::keys::{GenKeys, Ring};
 use ed25519_dalek::SigningKey;
 use std::fs;
 use std::io;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -2382,4 +2383,70 @@ fn a_log_set_aside_below_what_had_settled_is_made_again() {
 fn a_removal_by_one_who_left_blocks_nobody() {
     use commonty_records_store::chain::Change;
     assert_eq!(said_by_one_who_left(|log| Change::Remove { log, count: 0, last: [0; 32] }, false), None);
+}
+
+/// A new device first reached only the second box, and its first sync with the
+/// first one breaks off, after any number of calls. Or its link was lost and
+/// another joined in its place; and then the box says too that it kept one more
+/// thing, and lost it, as after a power cut. At every moment the device shows
+/// what it wrote and takes more, as no sync may keep anybody from writing; in
+/// the end all is there for all, counted once, and nothing is asked
+#[test]
+fn a_device_that_joins_late_shows_its_own_wherever_the_sync_breaks_off() {
+    let mut wrong = Vec::new();
+    let ways = [("the first box away", -1), ("its link lost", -1)].into_iter().chain((4..7).map(|call| ("its link lost", call)));
+    for (way, lost) in ways {
+        for calls in 0..40 {
+            let d = tempfile::TempDir::new().unwrap();
+            let first = Once(DirStore::create_local(&d.path().join("first")).unwrap());
+            let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+            let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+            let mut others = None;
+            add(&mut a, "of a");
+            for _ in 0..2 {
+                sync(&mut a, &[&first, &second], days(1));
+            }
+            let song = add(&mut b, "of b, first");
+            b.edit(&T, |e| e.count(song, PLAYS, 5)).unwrap();
+            if way == "the first box away" {
+                let away = Going(&first, std::sync::atomic::AtomicI64::new(0));
+                let _ = b.syncer().unwrap().sync_at(&[&away, &second], days(1));
+            } else {
+                sync(&mut b, &[&first], days(1));
+                add(&mut a, "of a, later");
+                sync(&mut a, &[&first], days(1));
+                sync(&mut b, &[&first], days(1));
+                first.delete(&keys(11).link_name(1)).unwrap();
+                let c = others.insert(open(&d.path().join("c"), 13));
+                add(c, "of c");
+                sync(c, &[&first], days(1));
+            }
+            b.refresh().unwrap();
+            let failing = Failing(&first, std::sync::atomic::AtomicI64::new(0), [-1, lost]);
+            let poor = Going(&failing, std::sync::atomic::AtomicI64::new(calls));
+            let both: [&dyn PieceStore; 2] = [&poor, &second];
+            let ended = b.syncer().unwrap().sync_at(if way == "its link lost" { &both[..1] } else { &both }, days(2)).map_err(|e| e.to_string());
+            b.refresh().unwrap();
+            let shown = |db: &Db| db.list(&T, 10).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<Vec<_>>();
+            let own = shown(&b).iter().any(|t| t == "of b, first");
+            let wrote = b.edit(&T, |e| {
+                let id = e.new_record();
+                e.put(id, A, "of b, after");
+            });
+            let mut said = Vec::new();
+            let well: [&dyn PieceStore; 2] = [&first, &second];
+            for _ in 0..4 {
+                for db in [&mut b, &mut a].into_iter().chain(others.as_mut()) {
+                    said.extend(db.syncer().unwrap().sync_at(if way == "its link lost" { &well[..1] } else { &well }, days(3)).err().map(|e| e.to_string()));
+                    db.refresh().unwrap();
+                }
+            }
+            let all: BTreeSet<String> = [&b, &a].into_iter().chain(&others).flat_map(&shown).collect();
+            let ends = [&b, &a].into_iter().chain(&others).map(|db| (shown(db).len(), db.total(&T, song, PLAYS), db.unsent().len())).collect::<Vec<_>>();
+            if !own || wrote.is_err() || ends.iter().any(|e| *e != (all.len(), 5, 0)) || !all.contains("of b, first") {
+                wrong.push(format!("{way}, call {lost} said kept and lost, broken off after {calls} calls ({ended:?}): its own shown {own}, writing {:?}, in the end {ends:?} of {all:?}, {said:?}", wrote.map(|_| ()).map_err(|e| e.to_string())));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} times: {wrong:#?}", wrong.len());
 }
