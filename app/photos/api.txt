@@ -34,6 +34,7 @@ crate::map: pub fn weekly(device: &Device, now: u64)
 crate::map: pub fn world_tile(path: &str) -> Result<Vec<u8>, String>
 crate::photos: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub const DECODER_RANKS: &str
 crate::photos: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn decoders_first()
+crate::photos: #[cfg(not(target_os = "android"))] impl OfSitting for Downloads
 crate::photos: impl Blobs for Sending<'_>
 crate::photos: impl Blobs for Store<'_>
 crate::photos: impl Drop for Open
@@ -42,6 +43,7 @@ crate::photos: impl OfSitting for HiddenUntil
 crate::photos: impl OfSitting for Keys
 crate::photos: impl OfSitting for Open
 crate::photos: impl PhotosExt for Device
+crate::photos: impl Store<'_>
 crate::photos: impl<'a> Sending<'a>
 crate::photos: impl<'a> Sending<'a> :: pub fn new(d: &'a Device) -> Sending<'a>
 crate::photos: pub const MOST_ON_A_PHONE: u64
@@ -64,6 +66,10 @@ crate::photos: pub struct Sending<'a>
 crate::photos: pub struct Sending<'a> :: pub boxes_failed: std::sync::atomic::AtomicBool
 crate::photos: pub struct Store<'a>(pub &'a Device)
 crate::photos: pub trait PhotosExt
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download_from(&self, action: &Value, folder: PathBuf, fetch: Fetch) -> Result<usize, String>
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download_start(&self, action: &Value, folder: PathBuf) -> Result<usize, String>
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download_state(&self) -> Result<Value, String>
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download_stop(&self) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn hidden_open(&self) -> bool
 crate::photos: pub trait PhotosExt :: fn photo_bytes(&self, path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::photos: pub trait PhotosExt :: fn photos(&self, action: &Value) -> Result<Value, String>
@@ -76,12 +82,14 @@ crate::photos: pub trait PhotosExt :: fn photos_download(&self, action: &Value) 
 crate::photos: pub trait PhotosExt :: fn photos_download_name(&self, action: &Value) -> Result<String, String>
 crate::photos: pub trait PhotosExt :: fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>
+crate::photos: pub trait PhotosExt :: fn photos_original_from(&self, action: &Value, fetch: Fetch) -> Result<(String, Vec<u8>), String>
 crate::photos: pub trait PhotosExt :: fn photos_prefetch(&self, action: &Value)
 crate::photos: pub trait PhotosExt :: fn photos_unlocked(&self) -> Result<(), String>
 crate::photos: pub trait PhotosExt :: fn photos_warm_videos(&self, action: &Value)
 crate::photos: pub trait PhotosExt :: fn photos_weekly(&self)
 crate::photos: pub trait PhotosExt :: fn video_bytes(&self, path: &str, start: u64, len: u64) -> Result<Played, String>
 crate::photos: pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool)
+crate::photos: pub type Fetch = Box<dyn Fn(&Device, &str) -> Result<Vec<u8>, String> + Send>
 crate::photos: pub use commonty_app_device::played::Played
 crate::photos_agent: #[derive(Default)] pub struct Originals
 crate::photos_agent: impl Drop for Counts

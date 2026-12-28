@@ -305,7 +305,7 @@ export const photoEdit = {
       inDraft = now;
       drafts = drafts.then(() => invoke("photos", { action: { do: "draft", id: p.id, recipe: null, ...JSON.parse(now) } })).catch((e) => { if (!over && String(e) !== "locked") fail(e); });
     }
-    const back = () => go("photo", { id: p.id, view: p.view, month: p.month });
+    const back = () => go("photo", { id: p.id, view: p.view, month: p.month, from: p.from });
     // a phone's back arrow
     photoEdit.back = () => { back(); return true; };
     // saved, one save at a time: whether it was

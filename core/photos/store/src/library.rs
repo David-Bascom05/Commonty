@@ -292,7 +292,11 @@ const SINCE: &str = "photos/state-since";
 // so many of them, and the whole is written
 const MOST_SINCE: usize = 100;
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
-fn album_name(id: &str) -> String { format!("photos/a/{id}") }
+/// Where an album is kept, and where its details are (the app saves both
+/// through core's saves)
+pub const ALBUMS: &str = "photos/a/";
+pub const DETAILS: &str = "photos/ad/";
+fn album_name(id: &str) -> String { format!("{ALBUMS}{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
 /// The file as it was added, from where `Photos::original_at` said.
 pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String> { kept::restore(&b.get(name)?, &CODECS) }
@@ -616,7 +620,7 @@ impl Look {
         // entries gone from storage (emptied from Trash on another device)
         let gone: Vec<[u8; 32]> = self.lib.items.values().filter(|i| !seen.contains(&hex::encode(i.id))).map(|i| i.id).collect();
         for id in gone { self.lib.drop_entry(&id); }
-        let listed_albums = Photos::folded(b, "photos/a/", joined::album)?;
+        let listed_albums = Photos::folded(b, ALBUMS, joined::album)?;
         // brought to this device, where the editor and a save look for them
         let listed_marks = Photos::folded(b, marks::FOLDER, marks::join)?;
         // written to only when a name went: it is copied then
@@ -628,7 +632,7 @@ impl Look {
         }
         let mut albums = BTreeMap::new();
         for (name, stamp) in listed_albums {
-            let id = name.trim_start_matches("photos/a/").to_string();
+            let id = name.trim_start_matches(ALBUMS).to_string();
             if self.stamps.get(&name) == Some(&stamp) {
                 if let Some(a) = self.lib.albums.get(&id) { albums.insert(id, a.clone()); continue; }
             }
@@ -642,6 +646,19 @@ impl Look {
             }
         }
         if self.lib.albums != albums { self.lib.albums = albums; }
+        let mut details = BTreeMap::new();
+        for (name, _) in Photos::folded(b, DETAILS, joined::details)? {
+            let id = name.trim_start_matches(DETAILS).to_string();
+            match read_json::<core::Details>(b, &name) {
+                Ok(d) => { details.insert(id, d); }
+                Err(e) => {
+                    eprintln!("photos: {name} not read: {e}");
+                    unread.insert(name);
+                    if let Some(d) = self.lib.details.get(&id) { details.insert(id, d.clone()); }
+                }
+            }
+        }
+        if self.lib.details != details { self.lib.details = details; }
         if let Ok(bytes) = b.get("photos/settings") {
             if let Ok(s) = serde_json::from_slice::<Settings>(&bytes) { if self.lib.trash_days != s.trash_days { self.lib.trash_days = s.trash_days; } }
         }
@@ -1523,8 +1540,10 @@ impl Photos {
         Ok(())
     }
 
+    /// An album made, changed or removed. Never refused while this device
+    /// catches up: two devices' changes to an album are joined, and nothing
+    /// of a photo's original is touched.
     pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
-        Self::writable(b)?;
         let before = self.lib.albums.get(album).cloned();
         f(&mut self.lib)?;
         let name = album_name(album);
@@ -1540,6 +1559,45 @@ impl Photos {
             None => { self.lib.albums.remove(album); }
         }
         if let Some(e) = failed { return Err(e); }
+        let mut left = Ok(());
+        if !self.lib.albums.contains_key(album) && self.lib.details.remove(album).is_some() {
+            left = b.delete(&format!("{DETAILS}{album}"));
+        }
+        // the album's going is kept though its details stay behind
+        self.save().and(left)
+    }
+
+    /// An album and its details as they are, to be put back after a delete.
+    pub fn album_kept(&self, album: &str) -> Option<(core::Album, core::Details)> {
+        Some((self.lib.albums.get(album)?.clone(), self.lib.details.get(album).cloned().unwrap_or_default()))
+    }
+
+    /// An album deleted a moment ago, back as it was.
+    pub fn album_restore(&mut self, b: &dyn Blobs, album: &str, (was, details): (core::Album, core::Details)) -> Result<(), String> {
+        self.album(b, album, |l| {
+            l.albums.insert(album.to_string(), was);
+            Ok(())
+        })?;
+        if details != core::Details::default() { self.album_details(b, album, |d| *d = details)?; }
+        Ok(())
+    }
+
+    /// An album's description, cover and kind of order.
+    pub fn album_details(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut core::Details)) -> Result<(), String> {
+        if !self.lib.albums.contains_key(album) { return Err("no such album".into()); }
+        let before = self.lib.details.get(album).cloned().unwrap_or_default();
+        let mut mine = before.clone();
+        f(&mut mine);
+        // joined with what is stored: a field another device wrote and this
+        // one has not read yet stays
+        let json = |d: &core::Details| serde_json::to_vec(d).map_err(|e| e.to_string());
+        let (name, before, mine) = (format!("{DETAILS}{album}"), json(&before)?, json(&mine)?);
+        let wrote = b.update(&name, joined::details, &mut |now| match now {
+            Some(now) => joined::details(Some(&before), now, &mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is")),
+            None => Ok(Some(mine.clone())),
+        })?;
+        let kept = serde_json::from_slice(&wrote.unwrap_or(mine)).map_err(|e| e.to_string())?;
+        self.lib.details.insert(album.to_string(), kept);
         self.save()
     }
 
