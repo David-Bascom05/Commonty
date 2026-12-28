@@ -384,7 +384,7 @@ function veil(count) {
 }
 
 function hiddenAsk(nav) {
-  const show = el("button", { type: "button", className: "ph-btn primary", text: "Unlock", onclick: async () => {
+  const show = el("c-button", { full: true, label: "Unlock", onclick: async () => {
     show.disabled = true;
     try {
       await invoke("photos", { action: { do: "openHidden" }, pin: take("hidden-pin") });
@@ -396,7 +396,7 @@ function hiddenAsk(nav) {
     el("span", { className: "ph-ask-lock" }, icon("lock", 22)),
     el("h2", { id: "hidden-title", text: "Hidden photos" }),
     el("c-pin", { id: "hidden-pin", label: "Device PIN" }), show);
-  ask.addEventListener("keydown", (e) => { if (e.key === "Enter") show.click(); });
+  ask.addEventListener("keydown", (e) => { if (e.key === "Enter" && !show.disabled) show.click(); });
   // a device whose check needs no PIN typed here opens at once
   invoke("photos", { action: { do: "openHidden" }, pin: null }).then(() => { hiddenOpen = true; if (ask.isConnected) go("photos", { view: "hidden" }); }, () => {});
   setTimeout(() => ask.querySelector("c-pin")?.focus(), 0);
@@ -444,10 +444,10 @@ export const photos = {
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
     const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view];
-    const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
+    const add = el("c-button", { size: "small", label: "Add photos", onclick: async () => {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
-    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
+    const empty = view === "trash" ? el("c-button", { variant: "secondary", size: "small", label: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
       const ask = confirmPopup({ title: "Empty Trash?", yes: "Empty Trash",
         text: `Everything in Trash will be deleted for good${count.textContent ? `: ${count.textContent}` : ""}. This cannot be undone.`,
         onyes: async () => {
@@ -914,7 +914,7 @@ export const photoShared = {
     let at = -1;
     // the stop of the video playing now, if one is
     let stopVideo = null;
-    const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
+    const act = (label, onclick, primary = false) => el("c-button", { variant: primary ? "primary" : "secondary", size: "small", label, onclick });
     const tile = (e, onclick) => {
       const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
       later(b, sharedTile(album, e.id, e.tile), () => { if (window.__shared.first < 0) window.__shared.first = performance.now() - t0; });
@@ -969,7 +969,7 @@ export const photoShared = {
       if (space) body.replaceChildren(...byMonth(entries).map(({ label, from, to }) => el("section", { className: "ph-family-month" },
         el("h2", { text: label }), el("div", { className: "ph-sq-grid" }, ...tiles.slice(from, to)))));
       else body.replaceChildren(el("div", { className: "ph-sq-grid" }, ...tiles));
-      drawGrid.tools = () => { tools.firstChild.textContent = removeText(); };
+      drawGrid.tools = () => { tools.firstChild.label = removeText(); };
     }
 
     // one photo, its screen picture, or a video playing as the viewer
@@ -1109,7 +1109,7 @@ export const photoSettings = {
     let polling = 0;
     const show = (b) => {
       folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("div", { className: "ph-line" }, el("span", { text: f.name }),
-        el("button", { type: "button", className: "ph-btn", text: "Stop", ariaLabel: `Stop backing up ${f.name}`, onclick: () => ask("backupRemove", { at: f.at }) })))
+        el("c-button", { variant: "secondary", size: "small", label: "Stop", ariaLabel: `Stop backing up ${f.name}`, onclick: () => ask("backupRemove", { at: f.at }) })))
         : [el("p", { className: "ph-status", text: "No folders yet" })]));
       state.textContent = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
         : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} not sent` : ""}` : "";
@@ -1121,8 +1121,8 @@ export const photoSettings = {
     photoSettings.leave = () => clearTimeout(polling);
     const backup = card("Backup from this computer", folders, state,
       el("div", { className: "ph-tools" },
-        el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
-        el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") })));
+        el("c-button", { size: "small", label: "Add a folder", onclick: () => ask("backupAdd") }),
+        el("c-button", { variant: "secondary", size: "small", label: "Back up now", onclick: () => ask("backupNow") })));
     backup.classList.add("wide", "fill");
     backup.dataset.monty = "photos.backup-panel";
     return el("div", { className: "ph-page ph-full" }, side("settings"), el("main", { className: "ph-main" },
@@ -1173,7 +1173,7 @@ export const photoImport = {
       ask({ do: "importStart", source }, k || null).then(() => { show({ folders: [], failures: [], running: true, total: 0, done: 0, stage: "Reading files", failed: 0 }); refresh(); }, fail);
     };
     const row = (label, value, ...acts) => el("div", { className: "ph-line" }, el("span", { text: label }), value, ...acts);
-    const btn = (text, onclick, primary) => el("button", { type: "button", className: `ph-btn${primary ? " primary" : ""}`, text, onclick });
+    const btn = (label, onclick, primary) => el("c-button", { variant: primary ? "primary" : "secondary", size: "small", label, onclick });
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     ready().then(refresh, fail);
     photoImport.leave = () => clearTimeout(polling);
