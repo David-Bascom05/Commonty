@@ -1303,11 +1303,13 @@ mod tests {
         assert_eq!(kept[bank["id"].as_str().unwrap()]["login"]["password"], "made-up-2");
         assert_eq!(kept[bank["id"].as_str().unwrap()]["passwordHistory"][0]["password"], "made-up-1");
         assert!(kept.values().any(|r| r["name"] == "New item" && r["notes"] == "typed, never named"));
-        // one that cannot be saved, for the entry was changed since: said, and
-        // gone only once the person agrees
+        // one that cannot be saved, for the entry was changed since and the draft,
+        // kept before drafts said so, names no version it was made from: said,
+        // and gone only once the person agrees
         ask(json!({ "do": "start", "pin": PIN }));
         assert!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().is_empty());
         typed["revisionDate"] = "2020-01-01T00:00:00.000Z".into();
+        typed.as_object_mut().unwrap().remove("version");
         ask(json!({ "do": "draftKeep", "name": bank["id"], "item": typed }));
         assert_eq!(ask(json!({ "do": "turn", "on": false }))["unsaved"], 1);
         assert_eq!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().len(), 1);

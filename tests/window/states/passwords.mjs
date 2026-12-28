@@ -38,7 +38,7 @@ const APP = `(() => {
     compare: (a) => { const now = window.__items[0], other = { ...now, folderId: null, commontyAttachments: [], login: { ...now.login, username: "ana@new", password: "from the phone", fido2Credentials: [{ credentialId: "k", rpId: "bank.example" }] } };
       return { id: "a", version: a.version ?? "v2", device: a.version ? null : "phone", at: "2026-12-20T10:00:00.000Z", now, other, differs: ["login.password", "login.username"], passkeys: other.login.fido2Credentials, attachments: [{ id: "f1", fileName: "key.txt" }, { id: "f2", fileName: "old.txt" }] }; },
     madeKeep: (a) => { window.__made.unshift({ password: a.password, at: Date.now() }); }, madeClear: () => { window.__made = []; },
-    save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" + window.__items.length, editable: true }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
+    save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" + window.__items.length, editable: true, beside: window.__beside }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
@@ -228,6 +228,15 @@ await step("of two devices' versions one is made: each part chosen, passkeys and
   await press("Save this entry");
   assert.deepEqual(await sent("settle"), { do: "settle", id: "d", take: ["login.username"], passkeys: ["k"], attachments: ["f1"] });
   await p.until(`!document.querySelector(".pw-choose")?.checkVisibility() && document.querySelector(".pw-it h1")?.textContent === "Bank"`, "the one entry");
+});
+
+await step("a save that landed beside another device's change opens the choice", async (p, { pick, press }) => {
+  await pick("Cafe");
+  await press("Edit");
+  await p.run(`window.__beside = "d"`);
+  await press("Save");
+  await p.until(`document.querySelector(".pw-it h1")?.textContent.includes("conflict") && [...document.querySelectorAll(".pw-item c-row button")].some((x) => x.textContent.trim() === "Choose")`, "the two versions");
+  assert.ok((await p.run(`document.querySelector("c-toast, .c-toast, .toast")?.textContent ?? ""`)).includes("Another device changed this entry too"));
 });
 
 await step("an earlier version of an entry is compared and nothing is chosen on Cancel", async (p, { pick, press }) => {

@@ -359,6 +359,7 @@ impl Api {
                 if gone {
                     m.remove("id");
                     m.remove("revisionDate");
+                    m.remove("version");
                 }
                 if m.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty()) {
                     m.insert("name".into(), "New item".into());
@@ -437,6 +438,10 @@ impl Api {
             Some("items") => {
                 let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| {
                     r["editable"] = editable.into();
+                    // a form opened from it says so when it is saved
+                    if let Some(v) = r["id"].as_str().and_then(|id| o.vault.version(id)).map(str::to_string) {
+                        r["version"] = v.into();
+                    }
                     if editable && r["deletedDate"].is_string() {
                         r["goes"] = r["id"].as_str().and_then(|id| o.vault.goes_at(id)).into();
                     }
@@ -664,18 +669,38 @@ impl Api {
                 if record.as_object().is_none_or(Vault::key_fields) {
                     return Err("an item never carries keys".into());
                 }
+                let mut opened = None;
                 if let Some(m) = record.as_object_mut() {
                     m.remove("editable");
                     m.remove("goes");
+                    opened = m.remove("version").and_then(|v| v.as_str().map(str::to_string));
                 }
                 match record.get("id").and_then(Value::as_str).map(str::to_string) {
                     Some(id) => {
-                        if let Some(old) = o.vault.items.get(&id) {
-                            keep_password_before(old, &mut record);
+                        // a form opened from a version that another took the place of, by a
+                        // sync since: told by the versions, for clocks can be wrong
+                        let now = o.vault.items.get(&id).cloned().unwrap_or_default();
+                        let older = opened.filter(|v| o.vault.version(&id).is_some_and(|now| now != v));
+                        if let Some(v) = older {
+                            // one that does not read any more is still never written over
+                            let before = o.vault.as_opened(store.as_ref(), &id, &v).unwrap_or(now);
+                            keep_password_before(&before, &mut record);
+                            let mut saved = changed(o.vault.save_beside(store.as_ref(), &id, &before, record, &v))?;
+                            let name = format!("items/{id}.json");
+                            saved["beside"] = o.vault.copies.iter().find(|(_, c)| c.of == name).map(|(copy, _)| copy.clone()).into();
+                            saved
+                        } else {
+                            keep_password_before(&now, &mut record);
+                            let mut saved = changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?;
+                            saved["version"] = o.vault.version(&id).into();
+                            saved
                         }
-                        changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?
                     }
-                    None => changed(o.vault.create(store.as_ref(), record))?,
+                    None => {
+                        let mut made = changed(o.vault.create(store.as_ref(), record))?;
+                        made["version"] = made["id"].as_str().and_then(|id| o.vault.version(id)).into();
+                        made
+                    }
                 }
             }
             // two versions of an entry side by side: what differs, and one made of both (versions.rs)

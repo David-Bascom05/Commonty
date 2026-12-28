@@ -321,6 +321,10 @@ passwords/vault/                     (and the same in each shared folder)
   storage's history (storage.md), as long as that keeps versions. "Earlier
   versions" on an entry lists the last 20 that can be read and puts parts of
   one back the same way.
+- A form is saved on the version of the entry it was opened from, which the
+  screen sends back with it; clocks are not asked. If a sync brought another
+  version since, the save lands beside that one, never over it, and the two
+  are shown to choose from.
 - An entry whose folder was deleted meanwhile is in no folder: every save of
   it goes through, from the screen, a browser or a Bitwarden app.
 - Unknown fields from a newer app version ride along untouched, so an older

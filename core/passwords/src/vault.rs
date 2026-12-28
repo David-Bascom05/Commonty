@@ -564,6 +564,38 @@ impl Vault {
         self.save_item(store, record)
     }
 
+    /// The version of the entry `id` there is now, where the store has versions
+    pub fn version(&self, id: &str) -> Option<&str> {
+        self.versions.get(id).map(String::as_str)
+    }
+
+    /// The entry `id` as it was in `version`: what a form opened from it began with
+    pub fn as_opened(&self, store: &dyn Store, id: &str, version: &str) -> Option<Value> {
+        if self.version(id) == Some(version) {
+            return self.items.get(id).cloned();
+        }
+        let all = store.earlier(&format!("items/{id}.json"), 100).ok()?;
+        serde_json::from_slice(&all.into_iter().find(|(v, ..)| v == version)?.2).ok()
+    }
+
+    /// A change made to `before`, the entry as it was in `version`, while
+    /// another version took its place, by whatever clock: it is saved beside
+    /// that one, both are kept, and a person chooses (versions.rs)
+    pub fn save_beside(&mut self, store: &dyn Store, id: &str, before: &Value, mut record: Value, version: &str) -> Result<Value, VaultError> {
+        Self::check_record(&record)?;
+        self.settle_folder(&mut record)?;
+        record["id"] = id.into();
+        keep_highest_counters(before, &mut record);
+        for keep in ["creationDate", "deletedDate", crate::cipher::ATTACHMENTS] {
+            record[keep] = before.get(keep).cloned().unwrap_or(Value::Null);
+        }
+        record["revisionDate"] = iso(self.touch()).into();
+        let bytes = serde_json::to_vec(&record).map_err(|e| VaultError::Bad(e.to_string()))?;
+        store.put_on(&format!("items/{id}.json"), &bytes, Some(version)).map_err(VaultError::Storage)?;
+        self.reread(store);
+        Ok(record)
+    }
+
     /// Only the folder and favourite (`/partial`)
     pub fn partial(&mut self, store: &dyn Store, id: &str, folder: Option<String>, favorite: bool) -> Result<Value, VaultError> {
         let mut r = self.items.get(id).ok_or_else(|| self.no_item(id))?.clone();
