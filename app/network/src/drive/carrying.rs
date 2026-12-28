@@ -74,7 +74,7 @@ impl Starts for Session {
         c.args(["--user", "--scope", "--quiet", "--collect", "--unit", &unit]).arg(exe).arg("network-service").arg(folder).arg(socket);
         c.arg(if key.is_some() { "given" } else { "sealed" }).arg(release().unwrap_or_default());
         c.stdin(if key.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
-        let mut child = c.spawn().map_err(|e| format!("systemd-run: {e}"))?;
+        let mut child = limits::hands_nothing_on(&mut c).spawn().map_err(|e| format!("systemd-run: {e}"))?;
         let gave = match (child.stdin.take(), key) {
             (Some(mut i), Some(k)) => i.write_all(k).map_err(|e| e.to_string()),
             _ => Ok(()),

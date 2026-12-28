@@ -50,13 +50,9 @@ impl Starts for Here {
             return Err("no session".into());
         }
         let args = [folder.to_str().unwrap(), socket.to_str().unwrap(), if key.is_some() { "given" } else { "sealed" }, "9.9.9"].join("\n");
-        let mut c = Command::new(std::env::current_exe().unwrap())
-            .args(["the_other_process", "--exact", "--nocapture"])
-            .env(AS, args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        let mut c = Command::new(std::env::current_exe().unwrap());
+        c.args(["the_other_process", "--exact", "--nocapture"]).env(AS, args).stdin(Stdio::piped()).stdout(Stdio::null());
+        let mut c = commonty_app_network::limits::hands_nothing_on(&mut c).spawn().map_err(|e| e.to_string())?;
         if let Some(k) = key {
             c.stdin.take().unwrap().write_all(k).unwrap();
         }

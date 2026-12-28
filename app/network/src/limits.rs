@@ -52,6 +52,19 @@ pub fn offered() -> bool {
     unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<Ruleset>(), 0usize, VERSION) > 0 }
 }
 
+/// A program so started gets its standard input and output and nothing else
+/// this one has open: not the TPM, nor a file. At the start, since what the
+/// program opens for itself then stays (an AppImage's mount hangs on it)
+pub fn hands_nothing_on(c: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::unix::process::CommandExt;
+    let closed = || {
+        // SAFETY: no pointers; nothing is closed here, only not handed on
+        made(unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) }).map(|_| ())
+    };
+    // SAFETY: between the fork and the start it makes that one call to the kernel
+    unsafe { c.pre_exec(closed) }
+}
+
 /// This thread from now on, and every thread and program it starts: called
 /// before there is another. `own`: the folders it may change
 pub fn only(own: &[&Path]) -> io::Result<()> {

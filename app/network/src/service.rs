@@ -45,10 +45,9 @@ pub fn without_the_kernel(folder: &Path, socket: &Path, key: KeyAt) -> Result<En
 
 fn begin(folder: &Path, door: Listener, key: KeyAt) -> Result<Ended, String> {
     let own = Own::open(folder).map_err(|e| e.to_string())?;
-    let alone = commonty_app_keystore::alone(own.path());
     let (key, sealed) = match key {
         KeyAt::Sealed => {
-            let s = alone.ok_or("no hardware here keeps the key")?;
+            let s = commonty_app_keystore::alone(own.path()).ok_or("no hardware here keeps the key")?;
             let k = match s.get(given::KEY) {
                 Ok(Some(k)) => k,
                 Ok(None) => return Ok(Ended::Over),

@@ -33,6 +33,7 @@ const AS: &str = "COMMONTY_TEST_SERVICE";
 fn started(what: &str, dir: &Path) -> Command {
     let mut c = Command::new(std::env::current_exe().unwrap());
     c.args(["the_other_process", "--exact", "--nocapture"]).env(AS, what).env("COMMONTY_TEST_DIR", dir).stdin(Stdio::piped()).stdout(Stdio::piped());
+    limits::hands_nothing_on(&mut c);
     c
 }
 
@@ -81,6 +82,30 @@ fn within(dir: &Path, own: &Path) {
     let f = app.join("account");
     assert!(std::thread::spawn(move || std::fs::read(f).is_err()).join().unwrap());
     println!("\nheld");
+}
+
+// Some libraries open what they use for whoever comes after too: the TPM's does
+#[test]
+fn it_is_handed_nothing_the_app_has_open() {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, b"secret").unwrap();
+    let f = std::fs::File::open(&secret).unwrap();
+    // SAFETY: a descriptor of this test's own, its copy owned by the file made of it
+    let left = unsafe { std::fs::File::from_raw_fd(libc::dup(f.as_raw_fd())) };
+    let has = |c: &mut Command| {
+        c.stdin(Stdio::piped()).stdout(Stdio::null());
+        let mut c = c.spawn().unwrap();
+        let open = std::fs::read_dir(format!("/proc/{}/fd", c.id())).unwrap().flatten();
+        let has = open.filter_map(|e| std::fs::read_link(e.path()).ok()).any(|p| p == secret);
+        drop(c.stdin.take());
+        c.wait().unwrap();
+        has
+    };
+    assert!(has(&mut Command::new("cat")), "it is handed on, where nothing is done");
+    assert!(!has(limits::hands_nothing_on(&mut Command::new("cat"))));
+    drop(left);
 }
 
 #[test]

@@ -408,6 +408,7 @@ chain, so it does not wait.
 | an organisation's connection left open at a lock | the device key and its transport end | the far end sees it end |
 | the sealed key copied to another machine | the TPM | `a_key_kept_alone_opens_on_this_tpm_and_while_secure_boot_is_as_it_was` |
 | the service reads the app's data, or holds another key | its own folder, the kernel's limits (Linux) | `it_reaches_no_file_of_the_apps_and_starts_no_program`; by its own code alone, as on Android: `its_own_code_opens_nothing_of_the_apps_where_the_kernel_would_let_it`, `the_services_code_has_no_other_way_to_a_file` |
+| the app starts the service with something of its own still open: the TPM, a file | it is handed its standard input and nothing else | `it_is_handed_nothing_the_app_has_open` |
 | another user of the computer talks to the service | the kernel's word on the peer | the socket is `commonty_agent::ipc`'s, tested there |
 | the records read by a network key tell of others' things | only its own networks' | `a_box_tells_a_network_key_of_its_networks_and_of_its_removal` |
 | a box says nothing of a removal | the other boxes and the users log's signed head; a hostile box alone cannot restore a key elsewhere | two boxes, one silent |
