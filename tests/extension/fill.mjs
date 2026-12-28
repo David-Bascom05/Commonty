@@ -71,6 +71,7 @@ const PAGES = {
   "/frame": page(`<iframe id="f" src="/" width="700" height="700"></iframe>`),
   "/foreign": page(`<iframe id="f" src="https://library.test:PORT/" width="700" height="700"></iframe>`),
   "/above": page(`<iframe id="f" src="https://library.test/" width="700" height="700"></iframe>`),
+  "/shared": page(`<iframe id="f" src="https://ana.github.io/" width="700" height="700"></iframe>`),
   "/go": page(form.replace(' onsubmit="return false"', ' action="/none"')),
   "/auto": page(form.replace(' onsubmit="return false"', ' action="/none"') + `<script>setTimeout(() => { document.querySelector("#u").value = "gus"; document.querySelector("#p").value = "made-up"; document.querySelector("form").requestSubmit(); }, 900)</script>`),
   "/code": page(`<form onsubmit="return false"><label>Verification code <input id="c" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button>Verify</button></form>`),
@@ -287,6 +288,18 @@ test("hidden_and_foreign_frames", async () => {
     const q = await visit("/above", host);
     await q.frameLocator("#f").locator("#u").click();
     if (up) await menuUp(q); else { await noMenu(q); assert.deepEqual(seen, [], host); }
+    await q.close();
+  }
+  // a host where people get names of their own: neither its page, by www or
+  // not, nor another person's is ana's (all of them this test's own server).
+  // Ana's own page is, so that it is the host that says no
+  for (const [host, up] of [["github.io", false], ["www.github.io", false], ["bob.github.io", false], ["ana.github.io", true]]) {
+    seen = [];
+    const q = await visit("/shared", host);
+    await q.frameLocator("#f").locator("#u").click();
+    await wait(700);
+    assert.equal(seen.some((l) => /^fits/.test(l)), up, `${host}: ${seen}`);
+    if (!up) assert.deepEqual(seen, [], host);
     await q.close();
   }
   // left alone there by the person: its frame too
@@ -1915,7 +1928,7 @@ try {
   await say("unlock");
   ctx = await chromium.launchPersistentContext(profile, {
     ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: "chromium" }), headless: true, env, ignoreHTTPSErrors: true, viewport: null,
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.github.io:443 127.0.0.1:${serverPort}, MAP github.io:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");

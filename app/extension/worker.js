@@ -2,8 +2,8 @@
 // keys are): it carries questions and answers and keeps no item. A login just
 // sent is held in memory, never stored, until it is answered for or three
 // minutes are over. The site is always the browser's own record of who is asking
-// a worker in Chromium; in Firefox a page, which has both already
-globalThis.importScripts?.("settings.js", "ownframe.js");
+// a worker in Chromium; in Firefox a page, which has them already
+globalThis.importScripts?.("settings.js", "suffixes.js", "ownframe.js");
 const { settings, notOn } = globalThis.chosen, { ownFrame } = globalThis.commonty;
 const HOST = "org.commonty.passwords";
 let port = null, n = 0, idle = 0;
@@ -159,7 +159,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
   } else if (m.do === "menu") {
     const site = from.origin, top = origin(from.tab.url);
     // a card in a frame of another name is asked about by both (framed)
-    if (!origin(site) || !ownFrame(site, top) || (m.details && site !== top) || (ASKS && from.frameId !== 0)) { answer(false); return; }
+    if (!origin(site) || !ownFrame(site, top, ...m.up ?? []) || (m.details && site !== top) || (ASKS && from.frameId !== 0)) { answer(false); return; }
     // asked while the menu's page loads, which draws nothing until there is
     // something to show
     const code = m.code === true;
@@ -192,7 +192,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     });
     return true;
   } else if (m.do === "sent") {
-    if (origin(from.origin) && ownFrame(from.origin, origin(from.tab.url))) {
+    if (origin(from.origin) && ownFrame(from.origin, origin(from.tab.url), ...m.up ?? [])) {
       const { origin: site, tab } = from;
       if (m.asked === true) login(tab.id, site, String(m.user), String(m.password), true);
       else either(site, origin(tab.url), "save").then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });

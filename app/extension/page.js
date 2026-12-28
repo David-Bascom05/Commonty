@@ -3,13 +3,14 @@
 // secret before that press. What is typed is read only in a user name's field,
 // while the menu is up, to narrow it
 if (!globalThis.commonty.page) {
-  const { find, read, clear, sight, box, ours, sends, detail, within, ownFrame } = globalThis.commonty;
+  const { find, read, clear, sight, box, ours, sends, detail, within, under } = globalThis.commonty;
   let open = null; // the menu up now: { field, token, close }
   let tabbed = -Infinity;
 
-  // only in a frame of the page's own site, all the way up (ownframe.js): a frame
+  // only in a frame of the page's own site, all the way up (ownframe.js; the worker
+  // holds it against the shared hosts too): a frame
   // of another site is not offered a login
-  const own = (() => { try { return [...(location.ancestorOrigins ?? [])].every((o) => ownFrame(location.origin, o)) && location.origin !== "null"; } catch { return false; } })();
+  const own = (() => { try { return [...(location.ancestorOrigins ?? [])].every((o) => under(location.origin, o)) && location.origin !== "null"; } catch { return false; } })();
 
   // a frame of another site in the window's own page: a payment company's. It
   // is offered cards, and nothing else (extension.md, Cards and addresses)
@@ -135,7 +136,7 @@ if (!globalThis.commonty.page) {
     close();
     const token = fresh();
     const f = other ? { fresh: [] } : formOf(field, as);
-    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, details: other?.kind, asked: Boolean(as), passkey: f.username || f.password ? globalThis.commontyUnder?.() : null }).catch(() => null);
+    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, up: [...location.ancestorOrigins ?? []], details: other?.kind, asked: Boolean(as), passkey: f.username || f.password ? globalThis.commontyUnder?.() : null }).catch(() => null);
     show(field, token, as); // of no height until its page has something to show
     if (await up !== true && open?.token === token) close();
   };

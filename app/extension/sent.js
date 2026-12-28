@@ -20,7 +20,7 @@ if (!globalThis.commonty.sent) {
     }
     return name;
   };
-  const tell = (t) => { held = null; chrome.runtime.sendMessage({ do: "sent", user: t.user, password: t.password }).catch(() => {}); };
+  const tell = (t) => { held = null; chrome.runtime.sendMessage({ do: "sent", up: [...location.ancestorOrigins ?? []], user: t.user, password: t.password }).catch(() => {}); };
 
   // "Save this login", from a right-click: read now, sent or not
   chrome.runtime.onMessage.addListener((m, from, answer) => {
@@ -29,7 +29,7 @@ if (!globalThis.commonty.sent) {
     if (field) {
       const t = typed(field), f = byHand(field);
       const { user, password } = t?.password ? t : { user: f.username?.value ?? "", password: f.password?.value ?? "" };
-      chrome.runtime.sendMessage({ do: "sent", user, password, asked: true }).catch(() => {});
+      chrome.runtime.sendMessage({ do: "sent", up: [...location.ancestorOrigins ?? []], user, password, asked: true }).catch(() => {});
     }
     answer(Boolean(field));
   });
