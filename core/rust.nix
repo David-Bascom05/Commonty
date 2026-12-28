@@ -54,6 +54,20 @@ let
       nativeBuildInputs = [ pkgs.cmake ];
       dontUseCmakeConfigure = true;
     };
+    # the app's version, and the fleet it is built for
+    commonty-app-device = {
+      src = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions [
+          ../app/device/Cargo.toml
+          ../app/device/build.rs
+          ../app/device/src
+          ../app/tauri/Cargo.toml
+          ../fleet/fleet.json
+        ];
+      };
+      workspace_member = "app/device";
+    };
   };
   # what os/ installs on a box
   shipped = [
@@ -150,6 +164,11 @@ in
           tss-esapi-sys = _: {
             nativeBuildInputs = [ pkgs.pkg-config ];
             buildInputs = [ pkgs.tpm2-tss ];
+          };
+          # security keys over USB (app/authn)
+          hidapi = _: {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.udev ];
           };
         }
         # n0-future (under iroh) asks for tokio's test-util in its ordinary

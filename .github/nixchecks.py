@@ -27,7 +27,7 @@ image-builds-say firmware early-boot worker git-site ui-crawl git-ui photos-vide
 mail-config buckets-config games-guest ci-images cargo-nix shipped-features logo vm-builds monty-ui monty-corner
 tree-window docs-window
 photos-window previews-window tips-window editor-window extension-window kit-picker projects ai monty-window monty-w9-ui ci-windows-lean-capability
-accounts-worker buckets control-worker control-way-back storage-released
+accounts-worker friends-whole buckets control-worker control-way-back storage-released
 """.split()
 # how many names a record keeps, the newest, and how many runs it is made from
 KEEP, RUNS = 4000, 40
