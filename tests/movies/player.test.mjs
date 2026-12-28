@@ -19,7 +19,7 @@ function world(t, { duringClear, ended = () => false, slow = () => false } = {})
   const log = [];
   class Buffer extends EventTarget {
     updating = false; timestampOffset = 0; spans = [];
-    get buffered() { const s = this.spans; return { length: s.length, start: (i) => s[i][0], end: (i) => s[i][1] }; }
+    get buffered() { if (source.readyState === "closed") throw new DOMException("The object is in an invalid state.", "InvalidStateError"); const s = this.spans; return { length: s.length, start: (i) => s[i][0], end: (i) => s[i][1] }; }
     work(change) { this.updating = true; setTimeout(() => { change(); this.updating = false; this.dispatchEvent(new Event("updateend")); video.look(); }, 0); }
     abort() { this.n = 0; }
     // a stream's first piece says how it is made and holds no pictures
@@ -67,6 +67,22 @@ test("a seek back while the buffer is cleared for another lands", async (t) => {
   for (let i = 0; i < 200 && !w.source.sb.spans.some(([, e]) => e > 6); i++) await soon();
   w.video.currentTime = 160;
   assert.ok(await landed(w, 5), w.log.join(", "));
+});
+
+// closed while a piece was being given: the window ends that with an updateend,
+// and the buffer, no longer its source's, answers nothing (one close in 60, 2026-12-28)
+test("a film closed while a piece is given to the window asks the buffer nothing more", async (t) => {
+  const w = world(t), wrong = [];
+  const said = (e) => wrong.push(String(e));
+  process.on("unhandledRejection", said);
+  t.after(() => process.off("unhandledRejection", said));
+  for (let i = 0; i < 200 && !w.source.sb?.updating; i++) await soon();
+  assert.ok(w.source.sb.updating, "a piece is being given");
+  w.video.look = () => {};
+  w.stop();
+  w.source.readyState = "closed";
+  for (let i = 0; i < 20; i++) await soon();
+  assert.deepEqual(wrong, []);
 });
 
 // The window takes the next piece for the one a jump waits for; one that goes
