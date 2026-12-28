@@ -5,9 +5,13 @@ mod monty;
 mod agent_kept;
 mod agenttest;
 mod background;
+#[cfg(desktop)]
+pub mod clipboard;
 mod commands;
 mod files_pictures;
 mod opened;
+#[cfg(desktop)]
+mod copying;
 mod page_export;
 mod doortest;
 mod explain;
@@ -44,6 +48,7 @@ mod walk_save;
 mod walk_dialog;
 mod walk_crash;
 mod projects;
+mod walk_ai;
 mod save;
 mod walk_movies;
 mod walk_music;
@@ -128,6 +133,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::ai,
         commands::crash,
         commands::buckets,
         commands::git_keys,
@@ -351,7 +357,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
         // copy, off the window's thread (photos.rs)
-        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
+        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>" (and "/whole", with its marks)
         // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
         .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
             if walk::on() {
@@ -496,6 +502,7 @@ pub fn run() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
+            services::tell_ai(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
@@ -711,6 +718,9 @@ pub fn run() {
         .run(|_, event| {
             if let tauri::RunEvent::Exit = event {
                 commonty_app_files::stop();
+                // a password copied goes with the app
+                #[cfg(desktop)]
+                clipboard::take();
             }
         });
 }

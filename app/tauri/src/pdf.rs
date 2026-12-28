@@ -287,7 +287,7 @@ pub fn turn(still: impl Fn() -> bool) -> Option<Turn> {
     Some(Turn)
 }
 
-/// The `pdf:` scheme: "/<session>/<page>/<scale>", or "/<session>/begun", answers with that page as a
+/// The `pdf:` scheme: "/<session>/<page>/<scale>" (and "/whole", with its marks), or "/<session>/begun", answers with that page as a
 /// PNG, drawn on a thread of this sitting, stoppable and bounded in time
 pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder) {
     let responder = Arc::new(std::sync::Mutex::new(Some(responder)));

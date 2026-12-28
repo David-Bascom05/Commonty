@@ -8,7 +8,7 @@
 // - session: the id the app got from its own command, from `Sessions::open`
 // - call(action): the way to the shell's `pdf` command, `(a) => invoke("pdf", { action: a })`
 //   as the app has it; the viewer adds `session` to every action
-// - tileUrl(session, page, scale): the address of a page's picture (a PNG), the app's own scheme
+// - tileUrl(session, page, scale): the address of a page's picture (a PNG), the app's own scheme; `whole` makes it one with the marks
 //   (`pdf:` in the shell); only pages near the screen are asked for, and far ones are let go
 // - found: what a search outside found in it: { page, from 1, query }, to begin there
 // - begunUrl: the address of the first page's picture, if the app began it while it opened the file (`roomOf`)
@@ -62,6 +62,8 @@ const tile = (src) => el("img", { className: "pdfv-tile", alt: "", draggable: fa
 export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, saves = true, onClose = null, found: sought = null }) {
   // another PDF's session, where the action names it (its pages are being added)
   const ask = (a) => call({ session, ...a });
+  // with the marks, which are drawn over the pages here and nowhere else
+  const marked = (of, page, scale) => `${tileUrl(of, page, scale)}/whole`;
   const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages", tabIndex: 0, dataset: { zoom: "wide" } });
   const name = el("b", { className: "pdfv-name", text: title, title });
   const find = el("c-field", { label: "Search this PDF", placeholder: "Search", bare: true });
@@ -507,8 +509,8 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
         img.addEventListener("load", () => st.number?.remove());
         const last = st.img;
         st.img = img;
-        // the one before stays until this one is there
-        if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
+        // the one before stays until this one is there; a page scrolled away meanwhile takes neither
+        if (last) img.addEventListener("load", () => { if (state.get(i) === st && st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
         else box.prepend(img);
         letters(i, st);
         return img;
@@ -790,7 +792,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       under.forEach((n) => { n.hidden = true; });
       arranging = arrangePages(root, {
         ask, sizes, start: spot(40).i,
-        picture: (page, width, { w, of }) => tileUrl(of ?? session, page, Math.max(STEP / 5, width * (window.devicePixelRatio || 1) / w)),
+        picture: (page, width, { w, of }) => marked(of ?? session, page, Math.max(STEP / 5, width * (window.devicePixelRatio || 1) / w)),
         onSaved: (id, now) => {
           session = id;
           sizes = now;
@@ -827,7 +829,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   let printing = null;
   function print() {
     printing?.done();
-    printing = printPages({ sizes, now: read?.i ?? 0, picture: (page, scale) => tileUrl(session, page, scale.toFixed(3)) });
+    printing = printPages({ sizes, now: read?.i ?? 0, picture: (page, scale) => marked(session, page, scale.toFixed(3)) });
   }
 
   // a file that wants its password says nothing more before it is given. The field is emptied as it is read, and the
