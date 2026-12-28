@@ -38,6 +38,7 @@ mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
 mod walk_ssh;
+mod walk_domains;
 mod walk_passwords;
 mod walk_emoji;
 mod walk_pages;
@@ -135,6 +136,7 @@ fn handler() -> Handler {
         commands::buckets,
         commands::git_keys,
         commands::git_save,
+        commands::git_site,
         commands::projects,
         commands::passwords,
         commands::people,
@@ -638,13 +640,18 @@ pub fn run() {
             #[cfg(desktop)]
             let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on();
             let handle = app.handle().clone();
+            let mut queued = commonty_app_git::ci::Queued::new();
             std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(15));
+                let job = queued.wait(Duration::from_secs(15));
                 // an ending app takes no new work here (testexit.rs)
                 if testexit::stopping() {
                     return;
                 }
                 let device = handle.state::<Device>();
+                // a job queued here is sent at once (docs/design/ci.md)
+                if job {
+                    commonty_app_git::ci::send_now(&device);
+                }
                 device.tick();
                 // buckets' S3 address (buckets.rs): up while unlocked, so a
                 // program's key works with no screen open

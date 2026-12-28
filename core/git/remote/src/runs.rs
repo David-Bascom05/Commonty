@@ -53,6 +53,9 @@ struct Run {
     /// queued legs nothing can be sent to: they hold no group
     #[serde(default)]
     never: BTreeSet<String>,
+    /// jobs that ran on somebody else's box, as their checks name them
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    away: BTreeSet<String>,
 }
 
 // A leg no box is ever given (ci.rs's goes_home and goes_public)
@@ -102,6 +105,8 @@ pub struct Live {
     /// the failed job's name
     pub failed: Option<String>,
     pub running: usize,
+    /// the pull request it is for
+    pub pull: Option<u64>,
 }
 
 impl Live {
@@ -288,6 +293,27 @@ impl Runs {
         Ok(self.dir.with_file_name("artifacts").join(key))
     }
 
+    /// Notes that a job ran on somebody else's box, before anything it left
+    /// is kept
+    pub fn ran_away(&self, spec: &JobSpec) -> Result<(), String> {
+        let Some(key) = &spec.run_key else { return Ok(()) };
+        let Some(mut run) = self.load(key)? else { return Ok(()) };
+        if run.away.insert(spec.name.clone().unwrap_or_else(|| spec.job_name.clone())) {
+            self.save(key, &run)?;
+        }
+        Ok(())
+    }
+
+    /// The jobs whose files or words this one may have been given and that ran
+    /// on somebody else's box. All jobs of a run put their files in one place,
+    /// so for a job after others that is any of the run. One whose run cannot
+    /// be read is not known to be clean
+    pub fn from_away(&self, spec: &JobSpec) -> Result<BTreeSet<String>, String> {
+        let after = spec.resolved.as_ref().is_some_and(|r| !r.needs.is_empty());
+        let Some(key) = spec.run_key.as_ref().filter(|_| after) else { return Ok(BTreeSet::new()) };
+        Ok(self.load(key)?.ok_or("the record of its run is gone")?.away)
+    }
+
     /// Keeps what a job uploaded for the jobs after it, while its run is
     /// going: regular files under their artifact's folder, nothing else
     pub fn keep_artifacts(&self, spec: &JobSpec, tar: &[u8]) -> Result<(), String> {
@@ -388,9 +414,11 @@ impl Runs {
                 break;
             }
         }
+        let mut news = false;
         // said once, the moment it is so
         if let Some(job) = run.progress.failed.clone() {
             if !self.noticed(&first) {
+                news = true;
                 let name = run.failed_name.get_or_insert(job).clone();
                 self.notice(&first, &name, now)?;
             }
@@ -408,6 +436,7 @@ impl Runs {
         }
         moved.finished = graph.conclusion(&run.progress)?;
         let path = self.path(key)?;
+        news |= moved.finished.is_some() || !path.exists();
         if moved.finished.is_some() {
             let _ = std::fs::remove_dir_all(self.artifacts(key)?);
             match std::fs::remove_file(path) {
@@ -417,6 +446,11 @@ impl Runs {
             }
         } else {
             self.save(key, &run)?;
+        }
+        // a run begun, failed or over shows on the pages open in the app; its
+        // legs in between do not, or a large matrix would draw them each time
+        if news {
+            crate::app::tell_moved(&first.repo);
         }
         Ok(moved)
     }
@@ -441,6 +475,7 @@ impl Runs {
             dropped: BTreeSet::new(),
             approved: BTreeSet::new(),
             never: BTreeSet::new(),
+            away: BTreeSet::new(),
         };
         let mut run = run;
         let base = contexts(run.jobs.values().next().ok_or("a run of no job")?);
@@ -699,6 +734,7 @@ impl Runs {
                         workflow: spec.workflow.clone(),
                         failed: run.failed_name.clone(),
                         running: run.progress.running().saturating_sub(failing),
+                        pull: spec.pull,
                     }
                 })
             })
@@ -987,6 +1023,25 @@ jobs:
         assert_eq!(names(&after.queued), ["e"]);
     }
 
+    // other tests may tell too: this one can only miss a fault, never see one
+    #[test]
+    fn whoever_waits_is_told_when_a_run_begins_fails_and_ends() {
+        let told = |since: u64| {
+            let now = crate::changes::wait(Some(since), std::time::Duration::ZERO);
+            assert_ne!(now, since);
+            now
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let at = crate::changes::wait(None, std::time::Duration::ZERO);
+        let (queue, first) = of(tmp.path(), "on: push\njobs:\n  a: {runs-on: nixos, steps: [{run: a}]}\n  b: {runs-on: nixos, steps: [{run: b}]}\n");
+        let at = told(at);
+        done(&queue, job(&first, "a"), Conclusion::Failure, &[]);
+        let at = told(at);
+        done(&queue, job(&first, "b"), Conclusion::Success, &[]);
+        assert!(queue.runs().live("tool").is_empty());
+        told(at);
+    }
+
     #[test]
     fn a_workflow_that_stops_frees_the_rest_and_still_cleans_up() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -1126,6 +1181,30 @@ jobs:
         let moved = done(&queue, &first[0], Conclusion::Failure, &[]);
         assert_eq!(names(&moved.queued), ["done"]);
         assert_eq!(moved.queued[0].resolved.as_ref().unwrap().needs["test"]["result"], "skipped");
+    }
+
+    #[test]
+    fn a_job_after_one_on_somebody_elses_box_knows_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let four = "on: push\njobs:\n  a: {runs-on: nixos, steps: [{run: a}]}\n  b: {needs: a, runs-on: nixos, steps: [{run: b}]}\n  site: {needs: b, runs-on: nixos, steps: [{run: s}]}\n  alone: {runs-on: nixos, steps: [{run: l}]}\n";
+        let (queue, first) = of(tmp.path(), four);
+        let runs = queue.runs();
+        assert!(runs.from_away(job(&first, "a")).unwrap().is_empty());
+        runs.ran_away(job(&first, "a")).unwrap();
+        // the job itself is judged by where it ran
+        assert!(runs.from_away(job(&first, "a")).unwrap().is_empty());
+        let b = done(&queue, job(&first, "a"), Conclusion::Success, &[]).queued;
+        assert_eq!(runs.from_away(&b[0]).unwrap(), ["a".to_string()].into());
+        // and one further on, though b ran at home
+        let site = done(&queue, &b[0], Conclusion::Success, &[]).queued;
+        assert_eq!(runs.from_away(&site[0]).unwrap(), ["a".to_string()].into());
+        assert!(runs.from_away(job(&first, "alone")).unwrap().is_empty());
+        std::fs::remove_dir_all(tmp.path().join("ci/runs")).unwrap();
+        assert!(runs.from_away(&site[0]).is_err());
+
+        let (queue, first) = of(tmp.path(), four);
+        let b = done(&queue, job(&first, "a"), Conclusion::Success, &[]).queued;
+        assert!(queue.runs().from_away(&b[0]).unwrap().is_empty());
     }
 
     #[test]

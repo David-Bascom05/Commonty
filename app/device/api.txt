@@ -63,6 +63,9 @@ crate::account: impl Device :: pub fn send_root_step(&self) -> Result<(), String
 crate::account: impl Device :: pub fn send_users_pending(&self)
 crate::account: impl Device :: pub fn set_sign_in_wait(&self, total: Duration)
 crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
+crate::account: impl Device :: pub fn sites_domain(&self) -> Option<String>
+crate::account: impl Device :: pub fn sites_own_boxes(&self, c: &commonty_storage::client::Client) -> Result<std::collections::BTreeSet<[u8; 32]>, String>
+crate::account: impl Device :: pub fn sites_owner_only(&self) -> bool
 crate::account: impl Device :: pub fn test_add_box(&self, path: &Path) -> Result<(), String>
 crate::account: impl Device :: pub fn test_boxes(&self) -> Vec<BoxRec>
 crate::account: impl Device :: pub fn test_device_key(&self) -> String
@@ -139,6 +142,7 @@ crate::ask_pace: pub fn openssh_public(key: &[u8; 32]) -> String
 crate::boxes: impl Device
 crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
 crate::boxes: impl Device :: pub fn leaving_boxes(&self) -> Result<Vec<BoxView>, String>
+crate::boxes: impl Device :: pub fn my_box_keys(&self, c: &Client) -> Result<std::collections::BTreeSet<[u8; 32]>, String>
 crate::boxes: impl Device :: pub fn my_boxes(&self) -> Result<Vec<BoxView>, String>
 crate::boxes: impl Device :: pub fn remove_box(&self, id: &str) -> Result<(), String>
 crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String>
@@ -202,6 +206,7 @@ crate::control: impl Device :: pub fn complete_claims(&self) -> Result<Vec<Strin
 crate::control: impl Device :: pub fn device_signer(&self) -> Result<(std::sync::Arc<dyn commonty_storage::keys::DeviceKey>, String), String>
 crate::control: impl Device :: pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String>
 crate::control: impl Device :: pub fn make_claim_ticket(&self) -> Result<String, String>
+crate::control: impl Device :: pub fn only_admins(&self) -> Result<(), String>
 crate::control: impl Device :: pub fn owner_call(&self, control: &Control, a: &Added, op: &str, body: String) -> Result<String, String>
 crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<String, String>
 crate::control: impl Device :: pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String>
@@ -538,6 +543,9 @@ crate::kept: pub type Id = fn(&str) -> Option<&str>
 crate::kept: pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>)
 crate::kept::meanwhile: pub fn done() -> bool
 crate::kept::meanwhile: pub fn set(when: &'static str, step: Step)
+crate::net: #[derive(Clone, Copy)] pub struct Which<'a>
+crate::net: #[derive(Clone, Copy)] pub struct Which<'a> :: pub mine: &'a std::collections::BTreeSet<Key>
+crate::net: #[derive(Clone, Copy)] pub struct Which<'a> :: pub out: &'a std::collections::BTreeSet<Key>
 crate::net: #[derive(Default)] pub struct Giving
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
@@ -557,11 +565,12 @@ crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
 crate::net: impl Net :: pub fn leave(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key, body: &[u8], had: &std::collections::BTreeSet<Key>, change: bool) -> commonty_storage_net::people::Left
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
-crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
+crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], Which { mine, out }: Which, tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
 crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
 crate::net: impl Net :: pub fn say_spent(&self, say: bool)
+crate::net: impl Net :: pub fn site_doubts(&self, label: &str) -> Vec<String>
 crate::net: impl Net :: pub fn stamp_key(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key) -> Option<Key>
 crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64)
 crate::net: impl Net :: pub fn stop_transport(&self, epoch: u64)

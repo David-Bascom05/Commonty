@@ -1,0 +1,26 @@
+[package]
+name = "commonty-sites"
+description = "Members' sites: how a repository is built, what is live, and serving it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-compute-core = { path = "../compute/core" }
+commonty-buckets = { path = "../buckets" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+ed25519-dalek = "2"
+# already in the workspace: files compressed ahead
+flate2 = "1"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# a preview served on the member's device
+tokio = { version = "1", features = ["net", "rt", "time"] }
+# a live site checked as a visitor gets it, by devices and boxes
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }

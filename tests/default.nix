@@ -630,13 +630,139 @@ in
     in
     assert !(storageOf service { } none).commonty.buckets.enable;
     assert box.commonty.buckets.enable;
-    assert settings.listen == "127.0.0.1:7495" && settings.tunnelled;
+    # not the front door's port: one box can be both
+    assert box.commonty.storage.copies.front == "127.0.0.1:7495";
+    assert settings.listen == "127.0.0.1:7496" && settings.tunnelled;
     assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
     assert (builtins.head settings.sites).host == "files.example.invalid" && (builtins.head settings.sites).cap == 0;
     assert unit.DynamicUser && unit.StateDirectory == "commonty-buckets";
     assert !(box.systemd.services ? commonty-buckets-tunnel);
     assert reached.systemd.services ? commonty-buckets-tunnel;
     pkgs.writeText "buckets-config" "ok";
+
+  # a box serves members' sites only once its facts name their domain, behind
+  # the front door and nowhere else (docs/design/sites.md, On a box)
+  sites-config =
+    let
+      service = {
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersNamesKey = "5555555555555555555555555555555555555555555555555555555555555555";
+        usersUrl = "https://users.invalid";
+        storageUrl = "https://storage.invalid";
+        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+      };
+      none = builtins.toFile "box.yaml" "sops:\n    age: []\n";
+      place.storage = {
+        region = "us-east";
+        home = "house";
+      };
+      without = storageOf service place none;
+      box = storageOf service (place // { sites.domain = "sites.example.invalid"; }) none;
+      settings = builtins.fromJSON box.environment.etc."commonty-sites/box.json".source.text;
+      front = box.commonty.storage.copies;
+      unit = box.systemd.services.commonty-sites.serviceConfig;
+      # the fleet's one word on sites, and a box whose facts only name them
+      owners = storageOf (service // { sites = { domain = "commonty.invalid"; zone = "z"; ownerOnly = true; boxes = [ service.usersOwner ]; }; }) (place // { sites = { }; }) none;
+      ownersSettings = builtins.fromJSON owners.environment.etc."commonty-sites/box.json".source.text;
+      # with the control agent, which keeps the keys of the sites' tunnel
+      control = {
+        controlUrl = "https://control.invalid";
+        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+        controlEpoch = 1;
+      };
+      door = storageOf (service // control) (place // { cpus = 4; sites.domain = "sites.example.invalid"; }) none;
+      noDoor = storageOf (service // control) (place // { cpus = 4; }) none;
+      tunnel = door.systemd.services."commonty-sites-tunnel@".serviceConfig;
+      tunnelRules = door.networking.nftables.tables.commonty-sites-tunnel.content;
+    in
+    assert !without.commonty.sites.enable && !(without.commonty.storage.copies ? member_sites);
+    assert settings.listen == "127.0.0.1:7497" && settings.listen == front.member_sites.local;
+    assert front.member_sites.domain == settings.domain && front.member_sites.doors == settings.doors;
+    # the count of visits outlives a restart, in a folder of its own
+    assert box.systemd.services.commonty-sites.serviceConfig.StateDirectory == "commonty-sites" && settings.kept == "/var/lib/commonty-sites/visits.json";
+    assert front.front == "127.0.0.1:7495";
+    # a suspended site is gone within the minute (core/sites/box/tests/homes.rs)
+    assert settings.every == 5;
+    # the sites' tunnel reaches the front door for sites alone, and a member's
+    # own domain is served by the controller's word
+    assert front.member_sites.front == "127.0.0.1:7498";
+    # one setting says it to the box's two programs, as it does to the app and
+    # the controller; without it the domain is not Commonty's own
+    assert !settings.owner_only && !front.member_sites.owner_only;
+    assert ownersSettings.owner_only && owners.commonty.storage.copies.member_sites.owner_only;
+    assert ownersSettings.domain == "commonty.invalid" && owners.commonty.storage.copies.member_sites.domain == "commonty.invalid";
+    # visitors use up neither the box's memory nor its storage's handles
+    # (core/storage/net/src/front.rs, VISITORS)
+    assert unit.MemoryMax == "1G" && unit.TasksMax == 256 && unit.LimitNOFILE == 4096;
+    assert box.systemd.services.commonty-storage.serviceConfig.LimitNOFILE == 16384;
+    assert settings.control_key == box.commonty.fleet.controlKey;
+    assert settings.names_key == service.usersNamesKey && settings.users_owner == service.usersOwner;
+    assert builtins.elem box.commonty.storage.dataDir unit.InaccessiblePaths && unit.User == "commonty-sites";
+    assert box.systemd.services.commonty-retention.environment.COMMONTY_RETENTION_READERS == unit.User;
+    assert !(without.systemd.services.commonty-retention.environment ? COMMONTY_RETENTION_READERS);
+    assert box.systemd.services.commonty-retention.environment.COMMONTY_RETENTION_PUBLIC == unit.User;
+    assert !(without.systemd.services.commonty-retention.environment ? COMMONTY_RETENTION_PUBLIC);
+    assert box.networking.firewall.allowedTCPPorts == without.networking.firewall.allowedTCPPorts;
+    # the program's own network: answers, and https outward (tests/lib/egress.sh
+    # tries these very rules)
+    assert unit.SocketBindDeny == "any" && unit.SocketBindAllow == "ipv4:tcp:7497";
+    assert box.users.users.commonty-sites.uid == box.commonty.sites.uid && box.commonty.sites.uid != box.commonty.ci.uid;
+    assert !(without.networking.nftables.tables ? commonty-sites);
+    assert !(pkgs.lib.hasInfix "daddr 127.0.0.1 " box.networking.nftables.tables.commonty-sites.content);
+    # a door for sites' visitors only where sites are on: the key of their
+    # tunnel is asked for and used nowhere else
+    assert builtins.elem "sites:door" door.commonty.control.capabilities;
+    assert door.systemd.services ? "commonty-sites-tunnel@";
+    assert noDoor.commonty.control.enable && !(builtins.elem "sites:door" noDoor.commonty.control.capabilities);
+    assert !(noDoor.systemd.services ? "commonty-sites-tunnel@");
+    # the tunnel's program too: where it hands visitors on to is Cloudflare's
+    # word, so its account reaches the way in for sites and Cloudflare alone
+    assert tunnel.User == "commonty-sites-tunnel" && !(tunnel ? DynamicUser);
+    assert !(builtins.elem "AF_UNIX" tunnel.RestrictAddressFamilies);
+    assert pkgs.lib.hasInfix "skuid != ${toString door.users.users.commonty-sites-tunnel.uid} accept" tunnelRules;
+    assert pkgs.lib.hasInfix "daddr 127.0.0.1 tcp dport { 7498 } accept" tunnelRules;
+    assert !(noDoor.networking.nftables.tables ? commonty-sites-tunnel);
+    # and that of a joined box's own name, which every box with the agent has
+    assert noDoor.systemd.services.commonty-control-tunnel.serviceConfig.User == "commonty-control-tunnel";
+    assert pkgs.lib.hasInfix "daddr 127.0.0.1 tcp dport { 7490, 7495 } accept" noDoor.networking.nftables.tables.commonty-control-tunnel.content;
+    assert noDoor.users.users.commonty-control-tunnel.uid != door.users.users.commonty-sites-tunnel.uid;
+    # no visitor is sent to a box the fleet's file does not list
+    assert owners.commonty.storage.copies.member_sites.boxes == [ service.usersOwner ];
+    pkgs.runCommand "sites-config" { } ''
+      mkdir $out
+      cp ${pkgs.writeText "sites" box.networking.nftables.tables.commonty-sites.content} $out/sites
+      cp ${pkgs.writeText "tunnel" tunnelRules} $out/tunnel
+    '';
+
+  # what a CI job's connections may reach, for tests/lib/egress.sh to try
+  ci-egress-rules =
+    let
+      box = (self.lib.mkBox {
+        name = "box";
+        fleet = {
+          adminKeys = [ "ssh-ed25519 AAAA test" ];
+          unlockUrl = "https://unlock.invalid";
+          recoveryRecipient = "age1test";
+          storageUrl = "https://storage.invalid";
+          storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+          controlUrl = "https://control.invalid";
+          controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+          controlEpoch = 1;
+          usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        };
+        facts = {
+          system = "x86_64-linux";
+          memory = 16 * 1024 * 1024 * 1024;
+          hostId = "8425e349";
+          disks = { system = [ "/dev/disk/by-id/a" ]; data = [ ]; };
+          initrdModules = [ ];
+          cpus = 8;
+          storage = { region = "us-east"; home = "house"; };
+          ci = { cpus = 4; memoryGiB = 8; images = [ "nixos" ]; };
+        };
+      }).config;
+    in
+    pkgs.writeText "ci-egress-rules" box.networking.nftables.tables.commonty-ci.content;
 
   # the lean Windows image on every box that can run Windows VMs, never by
   # hand (os/services/ci/capability.nix): an x86 box with 16 GiB builds it,
@@ -907,6 +1033,9 @@ in
   # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
   # (docs/design/buckets.md)
   buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };
+  # sites: finding a build, packing it, what is live and serving it
+  # (docs/design/sites.md)
+  sites = pkgs.callPackage ../core/sites/package.nix { };
 
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
@@ -1111,6 +1240,40 @@ in
     )
   );
   ci-engine = pkgs.callPackage ../core/ci/engine.nix { };
+  # the CI image in use stays listed until the next one is built
+  ci-images-listed =
+    let
+      # no store: an image is a file named after the revision it is built from
+      nix = pkgs.writeShellScriptBin "nix" ''
+        [ -z "''${FAILS:-}" ] || exit 1
+        while [ $# -gt 1 ]; do [ "$1" = --out-link ] && link=$2; shift; done
+        out=$IMAGES/$(basename "''${1%%.tar.gz*}")
+        mkdir -p "$out"
+        [ -s "$out/disk.qcow2" ] || head -c 65536 /dev/urandom > "$out/disk.qcow2"
+        ln -sfn "$out" "$link"
+        echo "$out"
+      '';
+      store = pkgs.writeShellScriptBin "nix-store" ''[ "$1" = --delete ] && rm -r "$2"'';
+      script =
+        protocol: revision:
+        pkgs.lib.removePrefix "-" (import (pkgs.path + "/nixos") {
+          system = pkgs.stdenv.hostPlatform.system;
+          configuration = {
+            imports = [ ../os/services/ci ];
+            nixpkgs.overlays = [ (final: _: { writeShellApplication = a: pkgs.writeShellApplication (a // {
+              runtimeInputs = [ nix store ] ++ builtins.filter (p: p.pname or "" != "nix") a.runtimeInputs;
+            }); }) ];
+            commonty.ci = {
+              enable = true;
+              package = pkgs.writeShellScriptBin "commonty-ci-executor" "echo ${toString protocol}";
+              images = { build = [ "nixos" ]; inherit revision; guestProtocol = protocol; };
+            };
+          };
+        }).config.systemd.services.commonty-ci-images.serviceConfig.ExecStart;
+    in
+    pkgs.runCommand "ci-images-listed" { nativeBuildInputs = [ pkgs.jq ]; } ''
+      bash ${./ci/images-listed.sh} ${script 4 "one"} ${script 5 "two"} > $out || { cat $out; exit 1; }
+    '';
   # the runner images' definitions evaluate (building them is each image's own job)
   ci-images =
     let
@@ -1268,6 +1431,11 @@ in
   # different homes, a site kept up through any front door while a copy's box
   # is stopped, copies beating with the Cloudflare relay blocked
   transport-copies = vm "transport" "copies" { timeout = 900; };
+  # a site on a box behind a home line: first byte and whole page, for a new
+  # and a returning visitor, and what compressing ahead saves (docs/design/sites.md)
+  sites-speed = vm "sites" "speed" { };
+  # a site from a push to being taken down, on two boxes
+  sites-whole = vm "sites" "whole" { };
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };
@@ -1328,6 +1496,10 @@ in
   # an outbound job reaches the internet and nothing of the box or its LAN
   ci-egress = vm "ci" "ci-egress" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
   ci-egress-qemu = vm "ci" "ci-egress-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-egress"; };
+  # what a job finds in its VM, looked for from inside as root: its own disks,
+  # keys and way out, and nothing of the box, on each engine
+  ci-reach = vm "ci" "ci-reach" { env.look = "${./ci/look.py}"; helpers = [ ./ci/attempt.py ]; timeout = 900; };
+  ci-reach-qemu = vm "ci" "ci-reach-qemu" { env.look = "${./ci/look.py}"; helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-reach"; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside
@@ -1410,6 +1582,7 @@ in
       exec ${pkgs.bash}/bin/bash ${./ci/windows-one-level.sh} "$@"
     '';
   private-ci-vm = vm "ci" "private-ci-vm" { timeout = 1200; };
+  site-ci-vm = vm "ci" "site-ci-vm" { timeout = 1200; env.example = "${../docs/examples/site-build}"; };
   # a public job through the controller, from the device to a box no one
   # claimed (docs/design/ci.md, Carrying a public job)
   public-ci-vm = vm "ci" "public-ci-vm" { timeout = 1500; };

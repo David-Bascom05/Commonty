@@ -138,6 +138,31 @@ fn parent_and_name(path: &Path) -> io::Result<(File, &std::ffi::OsStr)> {
     Ok((walk(parent, true)?, name))
 }
 
+/// What root made below `root` given to the one who owns `root`: each of
+/// `parts`, opened from the one above it, so a link that owner put in place of
+/// any of them ends it. What is not root's stays as it is
+#[cfg(unix)]
+pub fn give(root: &Path, parts: &[&str]) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let to = std::fs::metadata(root)?;
+    give_from((0, 0), (to.uid(), to.gid()), root, parts)
+}
+#[cfg(unix)]
+fn give_from(from: (u32, u32), to: (u32, u32), root: &Path, parts: &[&str]) -> io::Result<()> {
+    use rustix::fs::{Mode, OFlags};
+    use std::os::unix::fs::MetadataExt;
+    let mut at = File::open(root)?;
+    for part in parts {
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+        at = File::from(rustix::fs::openat(&at, *part, flags, Mode::empty())?);
+        let now = at.metadata()?;
+        if (now.uid(), now.gid()) == from {
+            std::os::unix::fs::fchown(&at, Some(to.0), Some(to.1))?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether the entry itself exists; under `require` a symlink is not followed.
 pub fn exists(path: impl AsRef<Path>) -> io::Result<bool> {
     let path = path.as_ref();
@@ -200,6 +225,38 @@ mod tests {
         assert!(walk(&root.join("real"), true).is_ok());
         assert!(walk(Path::new("relative/file"), false).is_err());
         assert!(walk(&root.join("real/../real/file"), false).is_err());
+    }
+    #[test]
+    fn what_a_link_points_at_is_never_given_away() {
+        use std::os::unix::fs::{symlink, MetadataExt};
+        let of = |p: &Path| std::fs::metadata(p).map(|m| (m.uid(), m.gid(), m.ctime(), m.ctime_nsec())).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (root, theirs) = (dir.path().join("root"), dir.path().join("theirs"));
+        std::fs::create_dir_all(root.join("ci/live")).unwrap();
+        std::fs::create_dir_all(theirs.join("live")).unwrap();
+        for f in [root.join("ci/live/job"), theirs.join("job"), theirs.join("live/job")] { std::fs::write(f, b"x").unwrap(); }
+        // root gives to another; anyone else to themselves, which marks the
+        // file as changed just the same
+        let me = (of(&root).0, of(&root).1);
+        let to = if me.0 == 0 { (65534, 65534) } else { me };
+        let give = || give_from(me, to, &root, &["ci", "live", "job"]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let before = of(&root.join("ci/live/job"));
+        give().unwrap();
+        let after = of(&root.join("ci/live/job"));
+        assert!((after.0, after.1) == to && (after.2, after.3) != (before.2, before.3), "a file in its own place is given");
+
+        let kept = [theirs.clone(), theirs.join("job"), theirs.join("live"), theirs.join("live/job")];
+        let before = kept.each_ref().map(|p| of(p));
+        for (link, target) in [("ci/live/job", theirs.join("job")), ("ci/live", theirs.clone()), ("ci", theirs.clone())] {
+            let link = root.join(link);
+            std::fs::rename(&link, dir.path().join("aside")).unwrap();
+            symlink(target, &link).unwrap();
+            assert!(give().is_err(), "{link:?}");
+            assert_eq!(kept.each_ref().map(|p| of(p)), before, "{link:?}");
+            std::fs::remove_file(&link).unwrap();
+            std::fs::rename(dir.path().join("aside"), &link).unwrap();
+        }
     }
     #[test]
     fn strict_listing_exists_and_remove_use_the_walked_descriptor() {

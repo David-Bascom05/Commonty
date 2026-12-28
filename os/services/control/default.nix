@@ -10,6 +10,19 @@
 }:
 let
   cfg = config.commonty.control;
+  # each tunnel program's account, its fixed number, and all of this box it
+  # hands visitors on to (fence.nix)
+  fence = import ./fence.nix { inherit lib pkgs; };
+  fenced =
+    lib.optionalAttrs (config.commonty.sites.enable or false) {
+      # the front door's way in for sites, and nothing else (os/services/storage)
+      commonty-sites-tunnel = { uid = 62403; ports = [ 7498 ]; };
+    }
+    // lib.optionalAttrs (cfg.tunnelTokenFile != null) {
+      # what the controller sends a joined box's name to: the front door, or
+      # Git's own door on a box without one (enrollment.rs, tunnel_port)
+      commonty-control-tunnel = { uid = 62404; ports = [ 7490 7495 ]; };
+    };
   copiesFile =
     if (config.commonty.storage.enable or false) && config.commonty.storage.copies != null then
       "${dirOf config.commonty.storage.keyFile}/fleet-copies.json"
@@ -266,10 +279,21 @@ in
     # this release starts what the boxes placed here by itself: the box says
     # so in its signed release, and only then does the controller let go of
     # its own placement here (scheduler.rs, PLACES_COPIES)
-    commonty.control.capabilities = lib.mkIf (copiesFile != "") [ "copies:boxes" ];
+    commonty.control.capabilities = lib.mkIf (copiesFile != "") (
+      [ "copies:boxes" ]
+      # its front door knows the sites' domain: it may be given the key of
+      # their tunnel (doors.rs, DOOR)
+      ++ lib.optional (config.commonty.sites.enable or false) "sites:door"
+    );
     environment.etc."commonty-control/config.json".source = settings;
     environment.etc."commonty-control/contracts.json".source = contracts;
     # the code to add this box, on the console's login screen
+    users.users = lib.mapAttrs (name: t: { inherit (t) uid; isSystemUser = true; group = name; }) fenced;
+    users.groups = lib.mapAttrs (_: _: { }) fenced;
+    networking.nftables = lib.mkIf (fenced != { }) {
+      enable = true;
+      tables = lib.mapAttrs (_: fence.rules) fenced;
+    };
     environment.etc."issue.d/commonty-pair.issue".source = "/run/commonty-control/pair.issue";
     systemd.paths.commonty-control-screen = {
       wantedBy = [ "multi-user.target" ];
@@ -392,6 +416,26 @@ in
             ];
           };
         };
+        # one for each tunnel of members' sites this box is a door of: the
+        # agent keeps the keys and starts and stops them (agent, doors.rs)
+        "commonty-sites-tunnel@" = lib.mkIf (config.commonty.sites.enable or false) {
+          description = "Visitors of members' sites, tunnel %i";
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          unitConfig.ConditionPathExists = "${cfg.stateDir}/sites-doors/%i";
+          serviceConfig = fence.service // {
+            ExecStart = "${lib.getExe pkgs.cloudflared} tunnel --no-autoupdate run --token-file %d/key";
+            User = "commonty-sites-tunnel";
+            LoadCredential = [ "key:${cfg.stateDir}/sites-doors/%i" ];
+            Restart = "always";
+            RestartSec = 10;
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            PrivateTmp = true;
+            NoNewPrivileges = true;
+            CapabilityBoundingSet = "";
+          };
+        };
         commonty-control-tunnel = lib.mkIf (cfg.tunnelTokenFile != null) {
           description = "Per-box service transport to Cloudflare";
           wantedBy = [ "multi-user.target" ];
@@ -399,10 +443,10 @@ in
           # a pinned box has the admin's tunnel and never gets this token
           unitConfig.ConditionPathExists = cfg.tunnelTokenFile;
           wants = [ "network-online.target" ];
-          serviceConfig = {
+          serviceConfig = fence.service // {
             ExecStart = "${lib.getExe pkgs.cloudflared} tunnel --no-autoupdate run --token-file %d/tunnel-token";
+            User = "commonty-control-tunnel";
             LoadCredential = [ "tunnel-token:${cfg.tunnelTokenFile}" ];
-            DynamicUser = true;
             Restart = "always";
             RestartSec = 10;
             ProtectSystem = "strict";

@@ -172,6 +172,12 @@ fn reach(b: &BoxRec, access: &Access) -> Option<Arc<dyn PieceStore>> {
         .map(|d| Arc::new(d) as Arc<dyn PieceStore>)
 }
 
+// boxes' storage keys, as fleet.json lists them; one that does not read is none
+fn listed(v: &serde_json::Value) -> std::collections::BTreeSet<[u8; 32]> {
+    let keys = v.as_array().into_iter().flatten().filter_map(|k| k.as_str());
+    keys.filter_map(|k| hex::decode(k).ok()?.try_into().ok()).collect()
+}
+
 impl Device {
     /// The time, in seconds since 1970, once the users service has just told
     /// it and this device's clock says the same (as near as a box asks of a
@@ -231,6 +237,39 @@ impl Device {
         let st = self.users()?.state()?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
         Ok(st)
+    }
+
+    /// The domain this member's sites stand under; none where there are none
+    /// for them. While only the fleet's owner has any, that is by the users
+    /// log as this device last checked it (a box checks it again).
+    pub fn sites_domain(&self) -> Option<String> {
+        let sites = &crate::signin::fleet()["sites"];
+        let domain = sites["domain"].as_str()?.to_string();
+        if self.sites_owner_only() {
+            let me = self.account_key().ok()?;
+            let owner = self.seen.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.names.owner);
+            (owner == Some(me)).then_some(domain)
+        } else {
+            Some(domain)
+        }
+    }
+
+    /// The boxes a site that keeps to the member's own hardware may be on, by
+    /// storage key. While only the fleet's owner has sites: the ones the
+    /// fleet's file lists, and no box's or service's word. Else the boxes the
+    /// member added to the account, by the records sealed to its devices
+    pub fn sites_own_boxes(&self, c: &commonty_storage::client::Client) -> Result<std::collections::BTreeSet<[u8; 32]>, String> {
+        if self.sites_owner_only() {
+            let own = listed(&crate::signin::fleet()["sites"]["boxes"]);
+            return if own.is_empty() { Err("no box of yours is listed for sites yet".into()) } else { Ok(own) };
+        }
+        self.my_box_keys(c)
+    }
+
+    /// Sites are the fleet owner's alone, and on their own boxes alone
+    /// (docs/design/sites.md, Under commonty.org for now).
+    pub fn sites_owner_only(&self) -> bool {
+        crate::signin::fleet()["sites"]["ownerOnly"] == true
     }
 
     pub fn bound(&self) -> Option<Bound> {
@@ -505,6 +544,8 @@ impl Device {
                 users.cancel_invite(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
                 Ok(serde_json::json!({ "ok": true }))
             }
+            // the app's Git answers these before they come here
+            Admin::Sites | Admin::SuspendSite { .. } => Err("no sites here".into()),
             Admin::MakeMember { key } => {
                 users.make_member(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
                 let _ = self.fresh_state();

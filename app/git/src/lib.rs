@@ -5,6 +5,8 @@
 #[cfg(all(test, unix))]
 mod e2e_git;
 #[cfg(all(test, unix))]
+mod e2e_preview;
+#[cfg(all(test, unix))]
 mod e2e_first;
 #[cfg(all(test, unix))]
 mod e2e_front;
@@ -14,8 +16,10 @@ mod e2e_keys;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
+pub mod all_sites;
 pub mod beside;
 pub mod ci;
+pub mod domains;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod git;
@@ -23,6 +27,7 @@ pub mod keys;
 pub mod gitworld;
 pub mod local;
 pub mod shared;
+pub mod sites;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};

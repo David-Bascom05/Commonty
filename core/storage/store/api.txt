@@ -1240,6 +1240,7 @@ crate::mine: pub fn slot_key(g: &GenKeys, id: &Key) -> SigningKey
 crate::mine: pub trait Slots
 crate::mine: pub trait Slots :: fn list(&self) -> Result<Vec<(Key, Vec<u8>)>, String>
 crate::mine: pub trait Slots :: fn put(&self, by: SigningKey, id: &Key, slot: &Key, sealed: Option<&[u8]>) -> Result<(), String>
+crate::nofollow: #[cfg(unix)] pub fn give(root: &Path, parts: &[&str]) -> io::Result<()>
 crate::nofollow: impl DirEntry
 crate::nofollow: impl DirEntry :: pub fn file_name(&self) -> std::ffi::OsString
 crate::nofollow: impl DirEntry :: pub fn file_type(&self) -> io::Result<std::fs::FileType>
@@ -1491,6 +1492,10 @@ crate::pipeline: pub struct Prepared :: pub len: usize
 crate::pipeline: pub struct Prepared :: pub sealed: Option<Vec<u8>>
 crate::protection: pub const ON: bool
 crate::protection: pub fn refuse() -> std::io::Error
+crate::public: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Suspended
+crate::public: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Suspended :: pub files: BTreeSet<String>
+crate::public: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Suspended :: pub sites: BTreeSet<String>
+crate::public: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Suspended :: pub version: u64
 crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk
 crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk :: pub at: Vec<String>
 crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk :: pub hash: String
@@ -1538,6 +1543,8 @@ crate::public: impl Signed :: pub fn open(&self, admins: &[String]) -> Result<Re
 crate::public: impl Staged
 crate::public: impl Staged :: pub fn new(record: Record, signer: &dyn crate::keys::KeySigner) -> Result<Staged, String>
 crate::public: impl Staged :: pub fn open(&self, stagers: &Stagers) -> Result<&Record, String>
+crate::public: impl Suspended
+crate::public: impl Suspended :: pub fn set(&mut self, what: &str, on: bool) -> bool
 crate::public: pub const CHUNK: u64
 crate::public: pub const INDEX: &str
 crate::public: pub const INDEX_NAMESPACE: &str
@@ -1550,6 +1557,7 @@ crate::public: pub const MOST_STAGED: u64
 crate::public: pub const MOST_STAGED_A_BOX: u64
 crate::public: pub const MOST_STAGERS_LIFE: u64
 crate::public: pub const MOST_STAGING_RECORD: usize
+crate::public: pub const MOST_SUSPENDED: usize
 crate::public: pub const MOST_UPSTREAM: u64
 crate::public: pub const NAMESPACE: &str
 crate::public: pub const PACK_MAGIC: &[u8; 8]
@@ -1558,8 +1566,11 @@ crate::public: pub const STAGERS: &str
 crate::public: pub const STAGERS_LIFE: u64
 crate::public: pub const STAGERS_NAMESPACE: &str
 crate::public: pub const STAGING_KEPT: u64
+crate::public: pub const SUSPENDED: &str
+crate::public: pub const SUSPENDED_NAMESPACE: &str
 crate::public: pub const UPSTREAM: &str
 crate::public: pub fn beside(index_url: &str, file: &str) -> String
+crate::public: pub fn change_suspended(what: &str, on: bool, admins: &[String], boxes: &Boxes, now: u64, anyway: &dyn Fn(&[String]) -> bool, sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Vec<String>, String>
 crate::public: pub fn check_and_sign(record: &Record, boxes: &Boxes, builds: &[u8], progress: &(dyn Fn(u64, u64) + Sync), sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String>
 crate::public: pub fn digest(r: &Record) -> String
 crate::public: pub fn fill_from(signed: &Signed, boxes: &Boxes, chunk: &dyn Fn(usize) -> Result<Vec<u8>, String>, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<(), String>
@@ -1569,6 +1580,7 @@ crate::public: pub fn name_ok(name: &str) -> bool
 crate::public: pub fn newest(name: &str, admins: &[String], boxes: &Boxes) -> Result<(Signed, Record), String>
 crate::public: pub fn open_index(s: &Signed, admins: &[String]) -> Result<Index, String>
 crate::public: pub fn open_stagers(s: &Signed, admins: &[String], now: u64) -> Result<Stagers, String>
+crate::public: pub fn open_suspended(s: &Signed, admins: &[String]) -> Result<Suspended, String>
 crate::public: pub fn pack(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String>
 crate::public: pub fn piece_len(r: &Record, i: usize) -> Option<u64>
 crate::public: pub fn piece_name(hash: &str) -> String
@@ -1578,6 +1590,7 @@ crate::public: pub fn plan_of(from: impl Read, name: &str, version: u64, boxes: 
 crate::public: pub fn plausible(name: &str, version: u64, signed: Option<u64>, now: u64) -> bool
 crate::public: pub fn publish(path: &Path, name: &str, version: u64, boxes: &Boxes, sign: &dyn Fn(&[u8]) -> Result<String, String>, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<Signed, String>
 crate::public: pub fn put_stagers(keys: &[[u8; 32]], version: u64, expires: u64, boxes: &Boxes, sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String>
+crate::public: pub fn put_suspended(signed: &Signed, boxes: &Boxes) -> Result<Vec<String>, String>
 crate::public: pub fn recheck(signed: &Signed, full: bool, boxes: &Boxes, progress: &(dyn Fn(usize) + Sync)) -> (usize, usize)
 crate::public: pub fn record_name(name: &str) -> String
 crate::public: pub fn split(chunk: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String>
@@ -1586,6 +1599,9 @@ crate::public: pub fn staged_name(name: &str) -> String
 crate::public: pub fn stagers(admins: &[String], boxes: &Boxes, now: u64) -> Option<Stagers>
 crate::public: pub fn staging(name: &str, admins: &[String], boxes: &Boxes, now: u64) -> Vec<Staged>
 crate::public: pub fn staging_name(name: &str, by: &str) -> String
+crate::public: pub fn suspendable(what: &str) -> bool
+crate::public: pub fn suspended(admins: &[String], boxes: &Boxes) -> (Option<(Signed, Suspended)>, Vec<String>)
+crate::public: pub fn suspended_at(store: &dyn PieceStore, admins: &[String]) -> Result<Option<(Signed, Suspended)>, String>
 crate::public: pub fn trim(dir: &Path, cap: u64)
 crate::public: pub fn upload(path: &Path, signed: &Signed, boxes: &Boxes, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<(), String>
 crate::public: pub fn upstream_matches(record: &Record, builds: &[u8]) -> Result<(), String>
@@ -2090,11 +2106,16 @@ crate::retention_rpc: #[cfg(not(target_os="linux"))] pub fn custody_usage(_root:
 crate::retention_rpc: #[cfg(not(unix))] pub fn usage(_store: &DirStore) -> io::Result<BTreeMap<String, Usage>>
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn custody_usage(root:&Path) -> io::Result<BTreeMap<String, u64>>
 crate::retention_rpc: #[cfg(target_os="linux")] pub fn usage(store:&DirStore) -> io::Result<BTreeMap<String, Usage>>
+crate::retention_rpc: #[cfg(unix)] impl Queues
 crate::retention_rpc: #[cfg(unix)] pub fn serve(socket: &Path, disks: Vec<Option<Arc<Disk>>>) -> io::Result<()>
 crate::retention_rpc: #[cfg(unix)] pub fn serve_listener(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>) -> io::Result<()>
+crate::retention_rpc: #[cfg(unix)] pub fn serve_listener_to(listener:std::os::unix::net::UnixListener, disks:Vec<Option<Arc<Disk>>>, accounts:Accounts) -> io::Result<()>
 crate::retention_rpc: #[derive(Clone)] pub struct Client
 crate::retention_rpc: #[derive(Clone)] pub struct Client :: pub disk: u64
 crate::retention_rpc: #[derive(Clone)] pub struct Client :: pub socket: PathBuf
+crate::retention_rpc: #[derive(Clone, Debug, Default)] pub struct Accounts
+crate::retention_rpc: #[derive(Clone, Debug, Default)] pub struct Accounts :: pub public: Vec<u32>
+crate::retention_rpc: #[derive(Clone, Debug, Default)] pub struct Accounts :: pub readers: Vec<u32>
 crate::retention_rpc: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Usage
 crate::retention_rpc: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Usage :: pub custody_metadata_bytes: u64
 crate::retention_rpc: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Usage :: pub granted_bytes: u64
@@ -2150,6 +2171,7 @@ crate::retention_rpc: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct
 crate::retention_rpc: #[derive(Default, Serialize, Deserialize)] pub struct SnapshotUsage
 crate::retention_rpc: #[derive(Default, Serialize, Deserialize)] pub struct SnapshotUsage :: pub namespaces: BTreeMap<String, u64>
 crate::retention_rpc: #[derive(Default, Serialize, Deserialize)] pub struct SnapshotUsage :: pub physical_bytes: u64
+crate::retention_rpc: impl Accounts
 crate::retention_rpc: impl Client
 crate::retention_rpc: impl Client :: #[cfg(not(unix))] pub fn call(&self, _: Request, _: &[u8]) -> io::Result<Vec<u8>>
 crate::retention_rpc: impl Client :: #[cfg(unix)] pub fn call(&self, request: Request, body: &[u8]) -> io::Result<Vec<u8>>
@@ -2159,6 +2181,7 @@ crate::retention_rpc: impl Client :: pub fn value<T: serde::de::DeserializeOwned
 crate::retention_rpc: impl Disk
 crate::retention_rpc: impl Disk :: pub fn dispatch(&self, req: Request, body: &[u8]) -> io::Result<Vec<u8>>
 crate::retention_rpc: impl Disk :: pub fn new(store: Arc<DirStore>, reserve_bytes: u64) -> Self
+crate::retention_rpc: impl Op
 crate::retention_rpc: pub const MEMORY_FLOOR_MESSAGE:&str
 crate::retention_rpc: pub fn below_memory_floor() -> bool
 crate::retention_rpc: pub fn charged_namespace(store:&DirStore, namespace:&str) -> io::Result<u64>

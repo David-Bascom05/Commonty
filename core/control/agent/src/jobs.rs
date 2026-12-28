@@ -98,12 +98,85 @@ pub fn running(journal_path: &Path) -> bool {
     })
 }
 
+/// Held while running jobs' logs are put in their senders' spaces, and while
+/// those of jobs that ended are taken out: none is put back after it
+static FOLLOWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Whether a thread follows the jobs running now
+static FOLLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Each running job's assignment and its sender's space; an error when a list
+/// of them cannot be read
+fn assignments(journal_path: &Path) -> Result<Vec<(commonty_control_worker::protocol::JobAssignment, String)>, String> {
+    fn list<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>, String> {
+        let kept = commonty_storage::kept::read(path).map_err(|e| e.to_string())?;
+        kept.map_or(Ok(vec![]), |b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+    }
+    let private: Vec<private::Running> = list(&journal_path.with_file_name("private-jobs.json"))?;
+    let public: Vec<private::PublicRunning> = list(&journal_path.with_file_name("public-jobs.json"))?;
+    Ok(private.into_iter().map(|r| (r.assignment, r.notice.space)).chain(public.into_iter().map(|r| (r.assignment, r.notice.space))).collect())
+}
+
+/// The same; of a list that cannot be read, none is followed or taken away
+fn followed(journal_path: &Path) -> Vec<(commonty_control_worker::protocol::JobAssignment, String)> {
+    assignments(journal_path).unwrap_or_else(|e| {
+        eprintln!("the running jobs not read: {e}");
+        vec![]
+    })
+}
+
+/// While jobs run here, the end of each one's log is put where its sender
+/// reads it, sealed as the guest sent it: on a thread of its own, as the
+/// agent's own rounds are minutes apart
+pub fn follow(config: &Config, journal_path: &Path) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if config.storage_dir.is_empty() || !running(journal_path) || FOLLOWED.swap(true, SeqCst) {
+        return;
+    }
+    let (config, journal_path) = (config.clone(), journal_path.to_path_buf());
+    std::thread::spawn(move || {
+        let mut exec = super::Installed(EXECUTOR.into());
+        let mut last = std::collections::BTreeMap::<String, String>::new();
+        while running(&journal_path) {
+            let held = FOLLOWING.lock().unwrap_or_else(|e| e.into_inner());
+            for (a, space) in followed(&journal_path) {
+                let put = store(&config, &space).and_then(|s| private::follow(&a, last.entry(a.job.clone()).or_default(), &s, &mut exec));
+                match put {
+                    // the storage service's to serve; root here, in folders it owns
+                    Ok(true) => {
+                        let parts = ["o", space.as_str(), "ci", "live", a.job.as_str()];
+                        if let Err(e) = commonty_storage::nofollow::give(Path::new(&config.storage_dir), &parts) {
+                            eprintln!("the log of job {} not given to storage: {e}", &a.job[..12]);
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => eprintln!("the log of job {} not followed: {e}", &a.job[..12]),
+                }
+            }
+            drop(held);
+            std::thread::sleep(FOLLOW_EVERY);
+        }
+        FOLLOWED.store(false, SeqCst);
+    });
+}
+
+/// Takes out the logs so far of the jobs of `before` that run no more
+fn unfollow(config: &Config, runs: &std::collections::BTreeSet<String>, before: &[(commonty_control_worker::protocol::JobAssignment, String)]) {
+    let _held = FOLLOWING.lock().unwrap_or_else(|e| e.into_inner());
+    for (a, space) in before.iter().filter(|(a, _)| !runs.contains(&a.job)) {
+        if let Ok(s) = store(config, space) {
+            private::unfollow(&a.job, &s);
+        }
+    }
+}
+
 pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &SigningKey) -> Result<(), String> {
     if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() {
         return Ok(());
     }
     // an unclaimed box (never joined, or left) takes public jobs only
     let claimed = private::claimed(journal.owner.is_some(), journal.left);
+    let before = followed(journal_path);
     let running_path = journal_path.with_file_name("private-jobs.json");
     let mut running: Vec<private::Running> = std::fs::read(&running_path)
         .ok()
@@ -215,6 +288,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         }
     }
     commonty_control_agent::save_value(&running_path, &still)?;
+    let mut runs: std::collections::BTreeSet<String> = still.into_iter().map(|r| r.assignment.job).collect();
     let mut still = Vec::new();
     for mut job in public_running {
         let now = super::now()?;
@@ -236,7 +310,10 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
             }
         }
     }
-    commonty_control_agent::save_value(&public_path, &still)
+    commonty_control_agent::save_value(&public_path, &still)?;
+    runs.extend(still.into_iter().map(|r| r.assignment.job));
+    unfollow(config, &runs, &before);
+    Ok(())
 }
 
 /// The box's CI transport record, signed with the box's key, for its owner's

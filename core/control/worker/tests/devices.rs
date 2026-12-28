@@ -53,13 +53,13 @@ use Place::{Closed, Only, Open};
 const PLACES: &[(&str, Place)] = &[
     ("computers", Open), ("games", Open), ("image-builds", Open), ("runner-owner", Open), ("git-placement", Open),
     ("ticket-pending", Open), ("pin-unowned", Open), ("box-status", Open), ("job-status", Open), ("job-placed", Open),
-    ("inspect", Open), ("inspect-effect", Open), ("target", Open), ("job-stop", Open), ("cancel", Open),
+    ("inspect", Open), ("inspect-effect", Open), ("target", Open), ("job-stop", Open), ("cancel", Open), ("site-domains", Open),
     ("computer-change", Only(&["stop"])), ("game-change", Only(&["stop"])), ("box-owner", Only(&["pause"])),
     ("computer-create", Closed), ("game-create", Closed), ("game-chip-in", Closed), ("job-send", Closed), ("job-public", Closed),
     ("box-seal", Closed), ("pair-lookup", Closed), ("pair-claim", Closed), ("pin-claim", Closed), ("ticket-offer", Closed),
     ("ticket-claim", Closed), ("admin-key", Closed), ("admin-boxes", Closed), ("admin", Closed), ("entitlement", Closed),
     ("entitlement-revoke", Closed), ("allowance", Closed), ("submit", Closed), ("renew", Closed), ("start", Closed),
-    ("prepare", Closed), ("commit", Closed), ("approve", Closed),
+    ("prepare", Closed), ("commit", Closed), ("approve", Closed), ("site-names", Closed), ("site-domain-add", Closed), ("site-domain-remove", Closed),
     // a box's own
     ("pair-code", Closed), ("net-placements", Closed), ("compute-orders", Closed), ("pair-status", Closed), ("ci-transport", Closed),
     ("job-take", Closed), ("job-report", Closed), ("resource-release", Closed),

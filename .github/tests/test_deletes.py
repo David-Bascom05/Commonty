@@ -113,7 +113,7 @@ MAY = {
     },
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
-    "core/ci/executor/src/adapter.rs": {OWN: "remove_staged"},
+    "core/ci/executor/src/adapter.rs": {OWN: "drop_live remove_staged"},
     "core/ci/executor/src/cache.rs": {OWN: "drop evict keep overlay sweep"},
     "core/ci/executor/src/disks.rs": {OWN: "destroy"},
     "core/ci/executor/src/guest.rs": {OWN: "write_report"},
@@ -134,8 +134,9 @@ MAY = {
         "in Trash and asked for by its owner, or 90 days of signed time after a close": "run",
     },
     "core/compute/program/src/main.rs": {OWN: "serve"},
+    "core/control/agent/src/doors.rs": {OWN: "keep", "the controller, asked just now, no longer names the tunnel, and its unit is stopped": "settle"},
     "core/control/agent/src/enrollment.rs": {SPENT: "refresh"},
-    "core/control/agent/src/private.rs": {OWN: "start_public"},
+    "core/control/agent/src/private.rs": {OWN: "start_public", "the log so far of a job that the list this box just saved runs no more": "unfollow"},
     "core/control/worker/src/enrollment.rs": {"a tunnel or name no box of the record has": "sweep"},
     "core/control/worker/src/glue.rs": {
         CARRIES: "remove",
@@ -339,9 +340,7 @@ COMING = {
     "app/tauri/src/files_pictures.rs": {OWN: "keep open"},
     "core/accounts/worker/src/allowance.rs": {"a day's count, past its day": "token_check"},
     "core/ai/runtime/src/store.rs": {ASKED: "remove", OWN: "receive verify"},
-    "core/ci/executor/src/host.rs": {OWN: "run"},
     "core/compute/box/src/host.rs": {OWN: "open", "a system disk older than the one the record names": "stage"},
-    "core/control/agent/src/private.rs": {SPENT: "unfollow"},
     "core/git/remote/src/about.rs": {OWN: "count forget"},
     "core/git/remote/src/siteapp.rs": {OWN: "commit", SPENT: "note_suspended note_unbuilt run"},
     "core/git/remote/src/sites.rs": {OWN: "drop", ASKED: "drop_all"},
@@ -354,6 +353,7 @@ COMING = {
     "core/sites/box/src/given.rs": {
         ASKED: "remove",
         "a newer signed record is here and names it no more": "drop_older show",
+        "the controller, asked just now, has the domain on the site no more": "name",
     },
     "core/storage/net/src/people.rs": {SPENT: "ask by_link check_with inside"},
 }

@@ -732,6 +732,15 @@ fn with_book(
     book.apply(boxes);
 }
 
+/// Whose the boxes are that a service may be placed at.
+#[derive(Clone, Copy)]
+pub struct Which<'a> {
+    /// the member's own: all that `mine_only` may name
+    pub mine: &'a std::collections::BTreeSet<Key>,
+    /// not chosen, and told to let go if they held it
+    pub out: &'a std::collections::BTreeSet<Key>,
+}
+
 impl Net {
     fn reached(&self) -> std::sync::MutexGuard<'_, Reached> {
         self.reached.lock().unwrap_or_else(|e| e.into_inner())
@@ -1068,6 +1077,12 @@ impl Net {
         })
     }
 
+    /// The files of a site that boxes saw answered with something else than
+    /// was deployed (commonty_storage_net::doubts), as the book last had it.
+    pub fn site_doubts(&self, label: &str) -> Vec<String> {
+        BOOK.lock().unwrap_or_else(|e| e.into_inner()).values().flat_map(|b| b.doubted(label)).collect()
+    }
+
     /// A member's always-on service placed from this device (docs/design/
     /// addresses.md, Copies across homes): from the boxes' reach book, the
     /// choice signed with the device key, handed to each box named over the
@@ -1083,18 +1098,20 @@ impl Net {
         ask: &commonty_storage_net::copies::Ask,
         gen: u64,
         held: &[Key],
+        Which { mine, out }: Which,
         tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>,
     ) -> Result<(commonty_storage_net::copies::Placement, usize), String> {
         use commonty_storage_net::copies::place_member;
         let base = relay(c).ok_or("no storage service known to this device")?;
-        let book = {
+        let mut book = {
             let held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
             held.get(&base).or_else(|| held.get(base.trim_end_matches('/'))).cloned().unwrap_or_default()
         };
+        // no room said: as one that declined
+        out.iter().for_each(|k| if let Some(r) = book.records.get_mut(k) { r.room = None });
         let (reached, link) = self.ways(c);
         let keys: Vec<Key> = reached.iter().map(|r| r.key).collect();
-        let mine: std::collections::BTreeSet<Key> = keys.iter().copied().collect();
-        let p = place_member(c.device_key(), c.owner(), ask, gen, &book, &reached, &keys, &mine, held, link, tokens)?;
+        let p = place_member(c.device_key(), c.owner(), ask, gen, &book, &reached, &keys, mine, held, link, tokens)?;
         let homes = book.homes_of(&keys, &keys, commonty_storage_net::wire::now());
         let used = commonty_storage::homes::homes_used(&p.boxes, &homes);
         Ok((p, used))

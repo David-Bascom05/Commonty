@@ -8,6 +8,7 @@ use commonty_ci_client::{
     *,
 };
 use commonty_ci_executor::{adapter, host};
+use commonty_ci_workflow::actions::Lock;
 use commonty_control_worker::{
     protocol::{EffectClass, JobAssignment, ResourceRequest},
     wire::Envelope,
@@ -427,7 +428,7 @@ fn space_store(root: &Path) -> commonty_storage::boxes::Scoped {
     let dir = commonty_storage::boxes::DirStore::create(&root.join("store")).unwrap();
     commonty_storage::boxes::Scoped::new(std::sync::Arc::new(dir), &SPACE)
 }
-fn private_send(root: &Path, repo: &Path, image: &str) {
+fn private_send(root: &Path, repo: &Path, image: &str, workflow: &str, job: &str, actions: Option<Lock>) {
     fs::create_dir_all(root).unwrap();
     let out = Command::new("git").arg("-C").arg(repo).args(["rev-parse", "HEAD"]).output().unwrap();
     let revision = String::from_utf8(out.stdout).unwrap().trim().to_string();
@@ -438,9 +439,9 @@ fn private_send(root: &Path, repo: &Path, image: &str) {
         job: String::new(),
         source: String::new(),
         revision,
-        workflow: ".commonty/workflows/check.yml".into(),
-        workflow_digest: digest(&fs::read(repo.join(".commonty/workflows/check.yml")).unwrap()),
-        job_name: "test".into(),
+        workflow: workflow.into(),
+        workflow_digest: digest(&fs::read(repo.join(workflow)).unwrap()),
+        job_name: job.into(),
         engine_revision: ENGINE_REV.into(),
         target: Target { os: Os::Linux, architecture: Architecture::X86_64, image: image.into(), entitlements: vec![] },
         requirements: ResourceRequest { cpu_millis: 1000, memory_bytes: 1536 * 1024 * 1024, scratch_bytes: 32 * 1024 * 1024 * 1024, named: vec![] },
@@ -454,7 +455,7 @@ fn private_send(root: &Path, repo: &Path, image: &str) {
         branch: "main".into(),
         secrets: vec![],
         context: None,
-        actions: None,
+        actions,
         resolved: None, cache: None,
     };
     // the box's CI transport record, signed with the box's key, as the agent
@@ -488,7 +489,24 @@ fn private_send(root: &Path, repo: &Path, image: &str) {
     fs::write(root.join("notice.json"), serde_json::to_vec(&notice).unwrap()).unwrap();
     fs::write(root.join("kept.json"), serde_json::to_vec(&prepared.kept).unwrap()).unwrap();
 }
-fn private_check(root: &Path) {
+/// The site's workflow the app would write for the repository at `repo`
+/// (docs/design/sites.md): what the build is, found in its files.
+fn site_workflow(repo: &Path) {
+    let names: Vec<String> = fs::read_dir(repo).unwrap().filter_map(|e| e.unwrap().file_name().into_string().ok()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let plan = commonty_sites::detect::detect(&names, |n| fs::read_to_string(repo.join(n)).ok()).unwrap_or_else(|_| panic!("no site found in {names:?}"));
+    print!("{}", commonty_sites::build::workflow(&plan, "main").unwrap());
+}
+/// Sends that workflow's job as a push does: with the action lock of a
+/// repository in which nothing had to be fetched.
+fn site_send(root: &Path, repo: &Path, image: &str) {
+    let file = ".commonty/workflows/site.yml";
+    let uses = commonty_ci_workflow::actions::all_of(&fs::read(repo.join(file)).unwrap()).unwrap();
+    assert!(uses.is_empty(), "a site's build waits for actions to be fetched: {uses:?}");
+    let lock = Lock::empty(key(4).verifying_key().to_bytes(), "site").sign(&key(3));
+    private_send(root, repo, image, file, "build", Some(lock));
+}
+fn private_check(root: &Path, wanted: &str) -> Vec<u8> {
     let report: commonty_control_worker::jobs::JobReport = adapter::read_json(&root.join("report.json")).unwrap();
     let kept: ci::private::Kept = adapter::read_json(&root.join("kept.json")).unwrap();
     assert_eq!(report.state, "candidate");
@@ -501,7 +519,7 @@ fn private_check(root: &Path) {
     assert_eq!(output.verdict, Verdict::Verified);
     assert!(String::from_utf8_lossy(&log).contains("run_finished"));
     let mut archive = tar::Archive::new(&artifacts[..]);
-    let found = archive.entries().unwrap().any(|e| e.unwrap().path().unwrap() == Path::new("proof/artifact.txt"));
+    let found = archive.entries().unwrap().any(|e| e.unwrap().path().unwrap() == Path::new(wanted));
     assert!(found, "the job's artifact did not come back");
     // nothing in the store is readable: only ciphertext went through it
     let mut all = Vec::new();
@@ -511,6 +529,7 @@ fn private_check(root: &Path) {
     assert!(!all.windows(19).any(|w| w == b"actual isolated job"));
     // the label's image, named by its hash
     println!("ran on {}", output.image);
+    artifacts
 }
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
@@ -541,9 +560,16 @@ fn main() {
         [cmd, root] if cmd == "verify" => verify(&PathBuf::from(root)),
         [cmd, root, disk] if cmd == "read-output" => read_output(&PathBuf::from(root), &PathBuf::from(disk)),
         [cmd, root, repo, image] if cmd == "private-send" => {
-            private_send(&PathBuf::from(root), &PathBuf::from(repo), image)
+            private_send(&PathBuf::from(root), &PathBuf::from(repo), image, ".commonty/workflows/check.yml", "test", None)
         }
-        [cmd, root] if cmd == "private-check" => private_check(&PathBuf::from(root)),
+        [cmd, root] if cmd == "private-check" => drop(private_check(&PathBuf::from(root), "proof/artifact.txt")),
+        // tests/ci/site-ci-vm
+        [cmd, repo] if cmd == "site-workflow" => site_workflow(&PathBuf::from(repo)),
+        [cmd, root, repo, image] if cmd == "site-send" => site_send(&PathBuf::from(root), &PathBuf::from(repo), image),
+        [cmd, root, tar] if cmd == "site-check" => {
+            let made = private_check(&PathBuf::from(root), &format!("{}/index.html", commonty_sites::build::ARTIFACT));
+            fs::write(tar, made).unwrap()
+        }
         _ => panic!("test fixture: pins | prepare ROOT REPO IMAGE | verify ROOT"),
     }
 }

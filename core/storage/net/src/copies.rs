@@ -458,6 +458,33 @@ pub struct Site {
     pub service: String,
 }
 
+// The domain members' sites are under, where the box's program for them
+// answers, and the file it writes which boxes hold which site to (front.rs,
+// `Door`)
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+pub struct MemberSites {
+    pub domain: String,
+    pub local: String,
+    pub doors: PathBuf,
+    // where the sites' tunnel comes in (front.rs, `listen_sites`)
+    #[serde(default)]
+    pub front: Option<String>,
+    // the domain is Commonty's own, so what is no site's name in it is one of
+    // Commonty's services (sites.md, Under commonty.org for now)
+    #[serde(default)]
+    pub owner_only: bool,
+    // with it, the owner's boxes that hold sites, keys in hex: no visitor is
+    // sent to any other, whatever a placement says
+    #[serde(default)]
+    pub boxes: BTreeSet<String>,
+}
+
+impl MemberSites {
+    pub fn may_hold(&self, k: &Key) -> bool {
+        !self.owner_only || self.boxes.contains(&hex(k))
+    }
+}
+
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
 pub struct CopiesConfig {
     #[serde(default)]
@@ -481,6 +508,9 @@ pub struct CopiesConfig {
     pub front: Option<String>,
     #[serde(default)]
     pub sites: Vec<Site>,
+    // members' sites (docs/design/sites.md), when this box serves them
+    #[serde(default)]
+    pub member_sites: Option<MemberSites>,
     // seconds between rounds
     #[serde(default = "every")]
     pub every: u64,
@@ -531,6 +561,7 @@ pub struct Copies {
     // when, and when last signed; signed again, within the owner's budget,
     // only when the last decline is about to run out
     refusals: Mutex<BTreeMap<[u8; 32], (Key, u64, u64)>>,
+    pub doors: crate::front::Doors,
 }
 
 fn meminfo_available() -> Option<u64> {
@@ -580,6 +611,7 @@ impl Copies {
             payment: std::sync::OnceLock::new(),
             signed_for: Mutex::default(),
             refusals: Mutex::default(),
+            doors: crate::front::Doors::default(),
         })
     }
 
@@ -735,6 +767,12 @@ impl Copies {
     pub fn round(&self) -> Vec<String> {
         let t = now();
         self.sign_room(t);
+        if let Some(sites) = &self.cfg.member_sites {
+            let seen = crate::doubts::read(&sites.doors);
+            if !seen.is_empty() {
+                self.listed.take_doubts(seen.into_iter().map(|s| crate::doubts::Doubt::signed(&self.key, s)).collect());
+            }
+        }
         if let Some(p) = self.payment.get() {
             let refused = p.refused();
             if !refused.is_empty() {

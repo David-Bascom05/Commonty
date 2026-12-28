@@ -37,7 +37,7 @@ ELSEWHERE = {
 # the same crates' `cargo test`, as app.yml's linux job runs it
 BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
             "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "people", "photos",
-            "projects-monty", "provenance", "updates"}
+            "projects-monty", "provenance", "sites", "updates"}
 
 # checks no workflow runs, and why. A VM test or a name a workflow builds needs
 # no entry
@@ -84,6 +84,7 @@ FILES = {
     "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
+    "tests/ci/images-listed.sh": ("tests/default.nix", "${./ci/images-listed.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
     "tests/prebuilt.sh": None,  # used by nothing any more, to be deleted
@@ -103,6 +104,9 @@ FILES = {
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
+    # by hand, as root: the rules of sites-config and ci-egress-rules tried in
+    # network namespaces; sites-whole and ci-reach ask the same on a box
+    "tests/lib/egress.sh": None,
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)

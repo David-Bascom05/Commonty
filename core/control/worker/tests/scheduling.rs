@@ -932,7 +932,9 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
         pins: vec![],
         resources: vec![],
         sites: BTreeMap::new(),
-        tunnels: None, compute: Default::default(),
+        tunnels: None,
+        sites_under: None,
+        compute: Default::default(),
         installed: BTreeMap::from([(
             "one".into(),
             InstalledRelease {
@@ -1143,7 +1145,9 @@ fn pinned_boxes_join_from_a_later_deploy_and_send_their_own_release() {
         pins: vec![],
         resources: vec![],
         sites: BTreeMap::from([("git.example.test".into(), 1)]),
-        tunnels: None, compute: Default::default(),
+        tunnels: None,
+        sites_under: None,
+        compute: Default::default(),
         installed: BTreeMap::new(),
     };
     // deployed first with no boxes, as the controller was
@@ -1266,7 +1270,9 @@ fn pinned_fleet() -> (
         pins: vec![pin(1, "one"), pin(2, "two")],
         resources: vec![],
         sites: BTreeMap::new(),
-        tunnels: None, compute: Default::default(),
+        tunnels: None,
+        sites_under: None,
+        compute: Default::default(),
         installed: BTreeMap::new(),
     };
     let e = deployment.initialize(100).unwrap();
