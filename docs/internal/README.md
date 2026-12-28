@@ -10,6 +10,12 @@ Code, tests and OS use the same areas.
     `shared/` is what both use.
   - `storage/`: the storage layer, three crates: `core` (pure, proved in
     `proofs/code/`), `store` and `net`.
+  - `backup/`: device backups' engine (`commonty-backup`): the snapshot
+    record, trees, image streams and the extent map, used-block maps read
+    from each filesystem's own records, putting files back (`files.rs`),
+    restore planning, retention, the checks and the installer's erase permit.
+    Storage is reached through its `BackupStore` trait.
+    [Device backups](../design/device-backups.md).
   - `accounts/`: two crates: `core` (pure rules: usernames, the names log,
     organisations, storage limits; proved in `proofs/code/` and modelled in
     `proofs/model/Accounts`), `guests` (the guest accounts' rules, modelled in
@@ -121,6 +127,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `scripts`          | The shell scripts lint                        |
 | `cli`              | The admin's command and the agent: unit tests |
 | `storage`          | Storage: unit, property, crash, simulation    |
+| `backup`           | Device backups' engine, used-block maps against each filesystem's own tools |
 | `accounts`         | Accounts: the rules' property tests, the Worker's logic |
 | `mail`             | Mail: the rules' property tests, sealing and opening, the box's fetcher |
 | `mail-config`      | A box takes mail only when it stores, the fleet and its secrets say so |
@@ -137,6 +144,8 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `projects`         | Projects: merging, roles, guests' triage, numbers, timer rules, filters |
 | `games-guest`      | A game server's VM image evaluates            |
 | `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |
+| `games-mods-vm`    | Mods in a game server's VM, by file and by id: in, ordered, off, out, and never outside the game's folder |
+| `games-rebuild-vm` | A server made by box release 0.48 rebuilt on this one: its world, settings, mods and backups, no room for it, and the power cut on either side of the record |
 | `transport-copies` | Copies in different homes with no Worker or controller, a site up through any front door while a copy's box is stopped, copies beating with the Cloudflare relay blocked |
 | `network`          | Private networks: rules, names, router, in-app stack |
 | `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |
@@ -147,6 +156,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `docs-window`      | Docs in Chromium with the real guides: folders fold, a guide has the window's width at every size, results are short and one pressed opens |
 | `tips-window`      | A list in Chromium: a tooltip shows what is cut off, and a click where it lies reaches the row there |
 | `editor-window`    | The text editor of every app: Markdown in and out letter for letter, then the whole of it in Chromium: typing, the "/" menu, keys, files, a phone's width, the lock |
+| `extension-window` | The browser extension in Chromium, the small set: offered, filled, saved, refused elsewhere, locked, eight pages like real ones; its finder on every form |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |
@@ -158,4 +168,4 @@ on GitHub's runners, and its `vm-required` job is a required check
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [The test account](test-account.md)
+[Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [The test account](test-account.md) · [The scheduled restore test](restore-test.md)

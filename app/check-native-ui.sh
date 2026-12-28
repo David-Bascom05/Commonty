@@ -181,7 +181,9 @@ run_case() {
       u0=$u n0=$n s0=$s i0=$i w0=$w t0=$t io0=$io iof0=$iof cpu0=$cpu
     done > "$ui_logs/$name-load.log" 2>&1 ) &
   local load=$!
-  "${services[@]}" sh -c 'ulimit -c unlimited 2> /dev/null || ulimit -c "$(ulimit -Hc)"; exec "$@"' sh timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
+  # 1024 open files and no more, as where a system gives an app only that: a
+  # page that takes a thread for each of hundreds of pictures ends there
+  "${services[@]}" sh -c 'ulimit -n 1024; ulimit -c unlimited 2> /dev/null || ulimit -c "$(ulimit -Hc)"; exec "$@"' sh timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
     dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$name.log" 2>&1 || status=$?
   kill "$watch" "$webwatch" "$load" 2>/dev/null || true
   # a web process that died: how, in the log (its signal in the core's name)
@@ -256,6 +258,9 @@ bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"
 ffmpeg -hide_banner -loglevel error -i "$samples/pixel-h264.mp4" -c copy -movflags +faststart "$samples/walk-pixel.mp4"
 ffmpeg -hide_banner -loglevel error -i "$samples/iphone-hevc.mov" -c copy -movflags +faststart "$samples/walk-iphone.mov"
 export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov
+# a sound for Files, as long as a song
+ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=220:duration=240 -c:a aac -b:a 96k -movflags +faststart "$samples/walk-sound.m4a"
+export WALK_SOUND=$samples/walk-sound.m4a
 # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
 bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
 export WALK_MOVIE=$samples/walk-film.mkv

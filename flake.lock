@@ -3,17 +3,17 @@
     "controller": {
       "flake": false,
       "locked": {
-        "lastModified": 1798294665,
-        "narHash": "sha256-s+4jieAQoChLKzvxQFsJLxYVnCQchKPbUReQ9Mcxd4c=",
+        "lastModified": 1798321524,
+        "narHash": "sha256-ZX1on7lH9bPyNMEAoDnRKjT/NVfI6IS4SiIbSA+jWyo=",
         "owner": "David-Bascom05",
         "repo": "Commonty",
-        "rev": "548fba26c5bd74659d68faeebec4cd3f17a677f3",
+        "rev": "71a1e50461e81e890c4ba809a9145b48c363d2b1",
         "type": "github"
       },
       "original": {
         "owner": "David-Bascom05",
         "repo": "Commonty",
-        "rev": "548fba26c5bd74659d68faeebec4cd3f17a677f3",
+        "rev": "71a1e50461e81e890c4ba809a9145b48c363d2b1",
         "type": "github"
       }
     },
@@ -66,6 +66,23 @@
       "original": {
         "owner": "NixOS",
         "repo": "flake-compat",
+        "type": "github"
+      }
+    },
+    "games-made-by": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798220962,
+        "narHash": "sha256-BD1IX+Cw4F77/y8LVlswN2BBt2lCGZU5Tjk5XQQ7cns=",
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "499a8ddc4fa2fa7e31505c3e05991dc36f2093c1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "David-Bascom05",
+        "ref": "v0.48",
+        "repo": "Commonty",
         "type": "github"
       }
     },
@@ -150,16 +167,16 @@
     "released": {
       "flake": false,
       "locked": {
-        "lastModified": 1798132553,
-        "narHash": "sha256-pBpau4E/otxS2WQXPUAIV/aiLS4WjEYwrGNf+cpHJxs=",
+        "lastModified": 1798220962,
+        "narHash": "sha256-BD1IX+Cw4F77/y8LVlswN2BBt2lCGZU5Tjk5XQQ7cns=",
         "owner": "David-Bascom05",
         "repo": "Commonty",
-        "rev": "302794400baac32168fbb350642fe3d4c8d29245",
+        "rev": "499a8ddc4fa2fa7e31505c3e05991dc36f2093c1",
         "type": "github"
       },
       "original": {
         "owner": "David-Bascom05",
-        "ref": "v0.47",
+        "ref": "v0.48",
         "repo": "Commonty",
         "type": "github"
       }
@@ -168,6 +185,7 @@
       "inputs": {
         "controller": "controller",
         "disko": "disko",
+        "games-made-by": "games-made-by",
         "kernel": "kernel",
         "lanzaboote": "lanzaboote",
         "nixpkgs": "nixpkgs",

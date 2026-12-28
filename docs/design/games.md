@@ -61,8 +61,24 @@ opened on any router.
   needs one (Satisfactory's Server Manager, Valheim's "Join IP").
 - Who can reach a server: its owner, the members and guests the owner
   invited to it, and the people the owner shares it with through an
-  organisation's grants. The network refuses everyone else; nobody else
+  organisation's grants. The network refuses everyone else; but for friends
+  the owner shows it to (Friends' servers), nobody else
   on Commonty sees that it exists.
+- A server of someone the person blocked (people.md) is not listed in Games,
+  whether they were invited before the block or after; unblocked, it is there
+  again. One they lent memory to stays listed, so it can be taken back. The owner is
+  not told, and the invite list is as it was.
+- Invitations from people who aren't friends (people.md) are asked about first:
+  the server stands under Invitations in Games, with its name and whose it is,
+  until the person presses Join (`app/device/src/privnet.rs`, `LetIn`). A yes counts on all the person's
+  devices, and for that server until its owner is blocked: unblocked, they are
+  asked about anew. Lending a server memory is a yes. A guest said yes by
+  opening the link. Nobody is asked about their own servers, nor about those of
+  an organisation they founded or accepted (accounts.md, Organisations); about
+  another organisation's they are asked as about anybody's. When a friendship ends,
+  the friend's servers are asked about as anybody's. Tests:
+  `an_invitation_is_asked_about_first`,
+  `a_strangers_server_is_joined_after_a_yes_and_a_friends_at_once`.
 - A member is invited by their exact username, typed, or with one tap if
   they are on another server of the owner's: no screen lists the members
   (test: `the_page_is_never_given_the_list_of_members`).
@@ -82,6 +98,42 @@ opened on any router.
   game traffic stays off Cloudflare's terms. A guest's device is served by
   our relays on the pass its invite made (transport.md, Relays); the host
   box's own check of the guest's key keeps it to its servers.
+
+## Friends' servers
+
+Nobody's server shows to anyone unless its owner chooses so, for that server.
+The rules: `core/people/src/servers.rs`; on the device: `app/people/src/servers.rs`.
+
+- **Show to friends** is a switch on the server's page, off for every new
+  server. While it is on, the owner's friends (people.md) see the server's name,
+  its game and whose it is in Games, under Friends' servers. That part is there
+  before any is shown, with the way to add a friend. They do not see
+  whether it runs, who plays or who else may join.
+- **Join** there asks the owner's devices, which put that friend on the
+  server's invite list without the owner doing anything. From then on it is
+  among the friend's My servers, as if invited by username. It waits for one of
+  the owner's devices to be on, once: the list is signed by a device of the
+  owner, and no box is given the right to add to it. That device hands it to its
+  box as it signs it. A server's first list waits until none made on another
+  device can be on its way: a minute after the app followed a box and saw the
+  server, so most first joins wait for nothing.
+- Friends are not put on the list when the switch is turned on. Everyone on the
+  list, and the box, can read it, so each friend would learn who the owner's
+  other friends are. Who joins is known to those who play there, and that is
+  their choice.
+- Turning it off, deleting the server, removing or blocking the friend, or
+  being removed by them takes everyone let in this way off the list again; who
+  was invited by username, or made a manager, stays. Turned on again it is a new
+  showing: an old wish to join opens nothing.
+- Someone the owner takes off under Who can join is not let in again by the
+  same showing, and no longer sees the server.
+- It travels between the two as anything between friends does: sealed, one
+  length, through the inbox on the boxes (people.md). At most 16 servers are
+  shown at once. A friend is told again each week, since a box keeps an item for
+  30 days, and what was said longer ago than that is not shown.
+- Two of the owner's devices that let in two friends in the same moment can
+  each sign a list without the other's friend. That friend asks again after 30
+  days, or is invited by username.
 
 ## Guests
 
@@ -230,8 +282,21 @@ its config like any other setting.
 
 - A server's world is the set of folders its game saves in, named per game
   in the catalogue (Minecraft's `world/`, Valheim's `worlds_local/`,
-  Satisfactory's `SaveGames/`), or the whole server folder for a game the
-  catalogue does not know.
+  Satisfactory's `SaveGames/`). For a game without such folders in the
+  catalogue it is every file that its install did not put there or that has
+  changed since (`core/games/runner/src/shipped.rs`): the runner notes each
+  file's size and time of last change when the install ends. In doubt a
+  file is in the backup, and a server installed before there was such a note
+  is backed up whole. What a failed install fetched counts as the install's
+  if a try after it ends well, and as the server's own once the game has run
+  in between. Folders only tools write to (Steam's, Wine's and the like) are
+  left out; when the server has files of its own there, its console names
+  them.
+- A backup also holds the server's mods and the settings files its recipe
+  names. A roll back puts those back only where they are missing: it takes no
+  mod away and changes none, on or off, whatever its version.
+- A backup of more than 2 GB is not taken into storage: the box can't hand it
+  out whole. It stays on the server, and the Worlds tab says so.
 - After each backup the owner's app takes it from the box into the owner's
   storage, encrypted like any file, keeping history (storage.md, History):
   every backup a version of `.commonty/games/<server id>/world.zip`, changed
@@ -251,11 +316,27 @@ its config like any other setting.
   section. The owner picks a zip of at most 2 GB (what a box takes back);
   the app lays the world's files where the server reads them, keeps it as a
   version once the server has it, and puts it on as a roll back does, so
-  the world it replaces stays. Only games whose world it can place for sure
-  take one: Minecraft Java (the folder with `level.dat`, and Paper's
-  `_nether` and `_the_end` beside it), Valheim and Terraria (the files named
-  as the server's world; a world of another name is refused, saying which
-  setting to change). A name that climbs out refuses the whole zip.
+  the world it replaces stays. Each game's world is known by files only that
+  game writes, so a zip of something else, or of another game, is refused;
+  one that needs another setting says which. Only the world is taken: not
+  the other host's settings, passwords or mods. A name that climbs out
+  refuses the whole zip.
+  - Minecraft Java: the folder with `level.dat`, and Paper's `_nether` and
+    `_the_end` beside it. Bedrock: the one with `level.dat` and `db`, or an
+    `.mcworld`.
+  - Valheim, Terraria and tModLoader: the files named as the server's world.
+  - Factorio: the save's own zip, or one that holds it.
+  - ARK (both): the map's file with its players and tribes; the server must
+    play that map.
+  - Rust: the map's save with its players; the server must have its size and
+    seed. A save from before the last forced wipe is not read by the game.
+  - Enshrouded: the world's files, renamed as a dedicated server's.
+  - Palworld and 7 Days to Die: put where the server's newest backup has its
+    own world, so it needs a backup first. 7 Days to Die: only a world on the
+    map the server plays. In Palworld the player who hosted a world from
+    their own computer begins anew.
+  - Not yet: Project Zomboid (needs a box release), TShock, and Satisfactory,
+    whose server takes a save in the game itself.
 - Worlds show on the server page, not in Files.
 - A server's VM can be rebuilt or moved to another box at any time: its
   world comes from storage.
@@ -376,6 +457,13 @@ Decided 2026-12-08 (David).
 - CurseForge later: its API needs a key and has its own terms.
 - Modrinth and Thunderstore need no key; the app asks them directly, with
   an identifying User-Agent as their terms ask.
+- Satisfactory's mods come from ficsit.app (David, 2026-12-26: "we need mod
+  support for all games"). Its API needs no key; its terms (read 2026-12-26)
+  allow it to any application that is not closed-source, and forbid
+  downloading far more than is usual: a file is fetched once for each time a
+  person adds it, and nothing is mirrored. Only versions with a LinuxServer
+  file for the build of the game the server runs are offered, and SML, the
+  loader, comes along as the dependency it is.
 
 ## Running a server
 
@@ -412,6 +500,27 @@ Decided 2026-12-08 (David).
   My hardware only keeps a server on the member's own boxes.
 - What is stored (worlds, mods, logs) is encrypted in storage like
   everything else.
+
+## Schedule
+
+Decided 2026-12-26 (David): owners schedule downtime and restarts, players are
+warned, and Commonty's own planned downtime is warned of the same way.
+
+- The owner or a manager sets it on the server's Schedule tab: restarts (every
+  day or on chosen weekdays, at a time), downtime (from, until, a short
+  reason) and when players are told (30, 10 and 1 minutes before).
+- The server's box keeps the schedule and carries it out, so it needs no device
+  of the owner's to be on, and works for servers whose runner is older. A box
+  has no table of the world's time zones: the app writes the next five years'
+  changes of the owner's clock into the schedule (`plan.js`, `clock`).
+- Everyone who may join reads what is next by the server's name in Commonty. In
+  the game they are told where it takes a message from its console or RCON.
+- Before each stop the world is saved and backed up; if it can't be, the server
+  is left running and the Schedule tab says why.
+- Off for downtime, a server is asleep to its box: it keeps its room, no player
+  wakes it, and it starts again when the downtime ends. Its owner can start it
+  before, and then it stays up. One that was off already is not started.
+- The tab shows only where the box says it knows of schedules.
 
 ## Decided 2026-12-19
 
@@ -463,13 +572,99 @@ Built:
   lines name variables, never values), who may do what at a server (a
   guest joins and nothing more), chipping in and the allowance, auto-stop
   and the backup period with each game's defaults, and the state words.
+- Satisfactory's mods (`core/games/mods/src/ficsit.rs`): the newest version of
+  each that everything on the server allows (a mod's dependencies, and what
+  the mods already there require of them), one that fits left as it is.
+  The runner answers `mods` with the game's build, the number
+  in `Changelist` of `Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version`
+  (JSON, written by Unreal; ficsit.app's own ficsit-cli 0.7.1 reads the same),
+  and takes a mod of up to 256 MB in pieces (`mod-write`),
+  checks the whole's sha256, unpacks it beside the mod folder with the rules
+  every archive has, names it as its `.uplugin` is named and moves it in
+  whole, in the place of an older one. A redirect of a download is followed
+  only to a source's own hosts. With that file missing or without
+  such a number, or a mod whose `GameVersion` asks for another build, the box
+  refuses before it touches the server's folder. Tested with the real SML
+  3.12.1 and Smart! 35.1.8 from ficsit.app (2026-12-26, the two by-hand tests
+  in `core/games/mods` and `core/games/runner`), in a folder laid out like a
+  server's; not yet in one that Steam installed.
+- The players' pack code (`mod_code` in `app/games/src/games_mods.rs`), for
+  Valheim and V Rising with BepInEx: on the Mods tab, for everyone who may
+  join. The app gives Thunderstore a profile in r2modman's form (the server's
+  name, its Thunderstore mods that are on with their versions, and the newest
+  BepInEx pack) and shows the code Thunderstore answers. Thunderstore keeps that
+  list for whoever has the code; nothing is given to it before the button is
+  pressed. A mod put in as a file is named beside the code. Not for Valheim
+  Plus, whose own mod is not on Thunderstore. Written from r2modman's form as
+  it was known, tested on stand-in answers: not yet tried with the real
+  Thunderstore or a real mod manager. Not built: the same for Modrinth, whose
+  app takes a file and no code, which needs each mod's address and hash from
+  the box.
+- Mods by file (`core/games/catalogue/mods.json`, `core/games/runner/src/mods.rs`,
+  `app/games/src/games_mods.rs`): on the Mods tab a person drops or picks a
+  file, a zip or a folder. mods.json says for each of the 147 games where mods
+  go, what they end in and how they lie (`package`: a folder of its own;
+  `files`: loose files, a .pak with its .ucas and .utoc as one mod; `whole`:
+  the archive itself), what the person must still set (`say`), or why the
+  server takes none (`no`). A game with none of these says that mods can't be
+  added here yet. The box unpacks and checks: a mod folder can hold the game's
+  own files, so the box keeps which it put in (`.commonty/mods.json`) and
+  lists, switches, replaces and removes only those. Where a game loads only
+  what its own list names (Conan Exiles' modlist.txt, tModLoader's
+  enabled.json, Soldat's mapslist.txt) the box keeps that list, and for Conan
+  Exiles the order. Where the names stand among other settings (Wreckfest,
+  Onset, Luanti; mods.json, `tell`) they are written before each start, as
+  mods by id are. The folders come from each game's documentation; none has
+  been tried on a real server yet. Not covered: games that need a line in
+  their own config or a loader the catalogue does not install.
+- Mods by id (`core/games/mods/src/named.rs`, `core/games/runner/src/ids.rs`):
+  17 games whose server fetches its mods itself take a mod's id, or its page's
+  address where that has the id, pasted on the Mods tab. The app asks Steam
+  for a Workshop item's name, without a key, and refuses one of another game;
+  Steam not answering keeps none out. The box keeps the ids
+  (`.commonty/mod-ids.json`) and before each start writes them where the game
+  reads them (mods.json, `ids`: lines, a key, a JSON list, a variable of the
+  startup), beside what the person wrote there; only what it wrote is taken
+  out again. A change is used after a restart, when the game fetches it: the
+  tab says so. Neither the app nor the box downloads these mods. None has been
+  tried with a real game yet. Not built: sources that need an account or key.
+- A server keeps the runner it was made with, and its box may be many
+  releases newer. The runner refuses a description it can't read, and then
+  its server does not start, so `game` in a spec stays in the words of the
+  oldest runner in use, and what came later goes beside it (`spec.rs`,
+  `Told`). `core/games/core/tests/runner_v0_48.rs` reads today's description
+  of every game with 0.48's own code. Where that runner knows no mods for a
+  game, the Mods tab says that mods come with a new server.
+- Rebuild (`Job::rebuild` in `core/compute/box/src/host.rs`, the box's verb
+  in `core/games/box`): the box puts a server on its newest games image, with
+  that image's runner. /home stays, so the game, its world, backups, settings
+  and mods do. The box does it by itself, for the server's owner only, and
+  only while it has a newer image (`renew` in the status); the controller
+  takes no rebuild of a game server. The app has the game save and stop first.
+  In the app it is hidden (`Source::rebuilds`) until `games-rebuild-vm`, which
+  rebuilds a server made by 0.48, has passed: until then the Mods tab says the
+  line above. What could go wrong, and what keeps it from doing so:
+  - The power goes, or the new system does not come up: the new disk is made
+    beside the old one, then the record is written with it, then the old one
+    goes, then the server starts. A box that comes back goes by its record.
+    `again.rs`: a VM that does not come up then does when asked, and the power
+    lost on either side of the record.
+  - No room for the image, or a copy that fails: free space is looked at
+    before the copy, no piece of it stays, the VM is never turned off and its
+    game is started again. The owner is told why (`rebuildFailed`).
+  - No new disk can be made, or the record can't be written: the server runs
+    again on its old disk.
+  - The server's files belong to nobody it knows: the `container` user is
+    number 999 in the image (`guest.nix`), as 0.46 to 0.48 gave it.
+  - Someone else asks: the box takes the verb from the server's owner alone.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by
   community, a package's latest version and its dependencies (the BepInEx
   pack left to the game's egg); every file fetched only over https from
   the sources' own hosts, capped in size, and checked against the sha512
-  Modrinth lists. Tested on recorded answers.
+  Modrinth lists. For a modpack's server the loader and game version are
+  those of the pack its settings name. Tested on recorded answers.
 - The runner in the VM image (`core/games/runner`,
   `commonty-game-runner`; the image `core/games/guest.nix`): the egg's
   install script once (again only with "update on start"), with `apt`,
@@ -682,7 +877,6 @@ Not yet:
   and an invite list carried with a chip-in held to the request's size
   (about 200 accounts).
 - A custom server from an egg or a
-  Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
-  MB a file from the app), dropped or linked mod files, the players'
-  modpack code, scheduled restarts, logs kept in
+  Dockerfile, mod files by link, the players'
+  modpack for Modrinth's games, logs kept in
   storage, and everything else.

@@ -186,7 +186,7 @@ impl StandIn {
                     return Ok(json!({ "into": into.map(|r| json!({ "id": r["id"], "name": r["name"], "asks": fit::asks(&r) })) }));
                 }
                 let into = into.unwrap_or_else(|| fit::fresh(&page, "", want.user, ""));
-                let proved = asked.take(now, id, &passkey::once(&page.host, want.challenge), what);
+                let proved = asked.take(now, id, &passkey::once("newPasskey", &page.host, want.challenge), what);
                 if (a["verify"] == true || fit::asks(&into)) && !proved {
                     return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": page.host } }));
                 }
@@ -211,7 +211,7 @@ impl StandIn {
                 if let Err(h) = asked.login(now, id) {
                     return rush::say(h);
                 }
-                let proved = asked.take(now, id, &passkey::once(&page.host, challenge), what);
+                let proved = asked.take(now, id, &passkey::once("passkey", &page.host, challenge), what);
                 if (a["verify"] == true || fit::asks(r)) && !proved {
                     return Ok(json!({ "ask": { "what": "passkey", "name": r["name"], "site": page.host } }));
                 }
@@ -249,7 +249,7 @@ impl StandIn {
                     Some("details") if yes => asked.given(now, id, &details::Form::read(a)?.once()),
                     Some("details") => details::Form::read(a)?.hosts().for_each(|h| asked.refuse(now, h)),
                     _ if yes => {
-                        let at = a["challenge"].as_str().map_or(page.host.clone(), |c| passkey::once(&page.host, c));
+                        let at = a["challenge"].as_str().map_or(page.host.clone(), |c| passkey::once(a["what"].as_str().unwrap_or_default(), &page.host, c));
                         asked.given(now, id, &at);
                     }
                     _ => {}
