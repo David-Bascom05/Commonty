@@ -2,12 +2,13 @@
 //! yet. The app says which files it wants, takes each new one and keeps what
 //! is known between two passes (`Watched`, sealed on the device: it names a
 //! person's files). It goes one way: a file deleted from a folder changes
-//! nothing in the app. A file is known by path, size, time and bytes, and one
-//! still being written (changed in the last minute) waits.
+//! nothing in the app. A file is known by path, size and time, and by
+//! its bytes wherever it is moved to; one still being written (changed in the
+//! last minute) waits.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -105,10 +106,14 @@ impl Watched {
         })
     }
 
-    // the files wanted and not taken yet; one touched with the same bytes is
-    // known anew, not taken again
+    // the bytes of every file taken so far
+    fn taken(&self) -> HashSet<String> { self.sent.values().map(|k| k.2.clone()).collect() }
+
+    // the files wanted and not taken yet; one touched, renamed or moved with
+    // the same bytes is known anew, not taken again
     fn new_files(&mut self, now: i64, app: &dyn Take) -> Vec<New> {
         let mut out = Vec::new();
+        let have = self.taken();
         for folder in &self.folders {
             // an unplugged phone or camera: nothing to do there now
             let Ok(files) = files(folder) else { continue };
@@ -118,12 +123,11 @@ impl Watched {
                 if now.saturating_sub(modified) < SETTLED {
                     continue;
                 }
-                let before = self.sent.get(&path);
-                if before.is_some_and(|b| (b.0, b.1) == (meta.len(), modified)) {
+                if self.sent.get(&path).is_some_and(|b| (b.0, b.1) == (meta.len(), modified)) {
                     continue;
                 }
                 let Ok(sha256) = sha256(&path) else { continue };
-                if before.is_some_and(|b| b.2 == sha256) {
+                if have.contains(&sha256) {
                     self.sent.insert(path, (meta.len(), modified, sha256));
                     continue;
                 }
@@ -145,13 +149,21 @@ impl Watched {
         how.total = todo.len();
         app.progress(&how);
         let mut taken = 0;
+        let mut have = self.taken();
         for new in todo {
             if !app.going() {
                 break;
             }
             let (path, known) = (new.path.clone(), (new.size, new.modified, new.sha256.clone()));
+            // two of the same bytes in one pass: the first is taken
+            if have.contains(&known.2) {
+                self.sent.insert(path, known);
+                how.done += 1;
+                continue;
+            }
             match app.take(new) {
                 Ok(()) => {
+                    have.insert(known.2.clone());
                     self.sent.insert(path, known);
                     taken += 1;
                     if taken % KEEP_EVERY == 0 {
@@ -293,9 +305,27 @@ mod tests {
     }
 
     #[test]
+    fn a_file_or_folder_renamed_or_moved_is_not_taken_again() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("trip")).unwrap();
+        for f in ["a.flac", "trip/b.flac", "trip/c.flac"] { std::fs::write(d.path().join(f), f).unwrap(); }
+        let mut w = Watched::default();
+        w.add(vec![d.path().into()]);
+        assert_eq!(took(&mut w, now() + 100).len(), 3);
+        std::fs::rename(d.path().join("a.flac"), d.path().join("song.flac")).unwrap();
+        std::fs::rename(d.path().join("trip"), d.path().join("Norway")).unwrap();
+        assert!(took(&mut w, now() + 200).is_empty(), "the same songs under other names");
+        // another song under a name there was
+        std::fs::write(d.path().join("a.flac"), "another").unwrap();
+        std::fs::write(d.path().join("copy.flac"), "another").unwrap();
+        assert_eq!(took(&mut w, now() + 300), ["a.flac"], "two of the same bytes are one song");
+        assert!(took(&mut w, now() + 400).is_empty());
+    }
+
+    #[test]
     fn a_folder_added_or_removed_during_a_pass_stays_so() {
         let (a, b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        for d in [&a, &b, &c] { std::fs::write(d.path().join("1.flac"), "x").unwrap(); }
+        for (d, song) in [(&a, "a"), (&b, "b"), (&c, "c")] { std::fs::write(d.path().join("1.flac"), song).unwrap(); }
         let mut pass = Watched::default();
         pass.add(vec![a.path().into(), b.path().into()]);
         let mut now_kept = pass.clone();
