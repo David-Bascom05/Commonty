@@ -297,6 +297,8 @@ const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     smoke::began();
+    // before a thread or a process of the window's begins
+    commonty_app_device::openfiles::raise();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
     commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);

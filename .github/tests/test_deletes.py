@@ -176,7 +176,7 @@ MAY = {
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "move_to_with named_in pack_reached transfer_lfs",
-        ASKED: "delete rename",
+        ASKED: "delete rename_with",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
