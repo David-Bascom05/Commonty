@@ -1400,7 +1400,7 @@ async function readEl(page, data) {
 async function pastTable(b) {
   const { holder, first } = databaseBox(b.page, true), d = await first();
   holder.querySelector(".dbbar").remove();
-  for (const x of holder.querySelectorAll(".dburl c-iconbutton, .dbedge, .dbtick")) x.remove();
+  for (const x of holder.querySelectorAll(".dburl c-iconbutton, .dbedge, .dbtick, .dbforms")) x.remove();
   for (const x of holder.querySelectorAll("td .dbnum")) { const s = x.querySelector(".dbseen"); s.className = "dbval dbseen"; s.ariaHidden = null; x.replaceWith(s); }
   // (it has no field of its own before it is on the screen)
   for (const x of holder.querySelectorAll("td c-tick")) x.replaceWith(el("span", { className: "dbval", text: x.checked ? "✓" : "" }));
