@@ -97,8 +97,9 @@ fn version_of(s: &str) -> Option<VersionId> {
 
 /// Whether folders are made, and files renamed, moved and kept at a reserved
 /// name: earlier versions store none of these. Off, all that is written is a
-/// file under the very name it is shown by, and a deletion.
-pub(crate) const ARRANGES: bool = true;
+/// file under the very name it is shown by, and a deletion. Off until a file
+/// changed and moved is still there while its new contents are on their way
+pub(crate) const ARRANGES: bool = false;
 
 // a file or a folder's own entry: the name it is shown under, the name
 // storage lists it under, and its name were it no conflict copy
@@ -479,7 +480,7 @@ impl Device {
         let settings = self.settings();
         if let Some(space) = &settings.space {
             return match action {
-                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [], "renames": true })),
+                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [], "renames": self.space_writes() })),
                 _ => Err("Only in your own files".into()),
             };
         }
@@ -749,8 +750,8 @@ mod tests {
     #[test]
     fn with_arranging_off_nothing_is_written_in_the_new_form() {
         let tmp = tempfile::tempdir().unwrap();
-        // the app starts with it on
-        assert!(crate::testing::alone(&tmp.path().join("new")).arranges());
+        // as the app starts, for now
+        assert!(!crate::testing::alone(&tmp.path().join("new")).arranges());
         let d = opened(tmp.path());
         let names = ["In/a.txt", "b.txt", "photos/cat.jpg", "In/", "mail/a.txt", "photos/state", ".commonty/x", "git/a/b"];
         put(&d, &["In/a.txt", "b.txt", "photos/cat.jpg", "mail/index.json"]);

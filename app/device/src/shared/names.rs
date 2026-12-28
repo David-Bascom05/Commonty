@@ -158,6 +158,7 @@ impl Device {
     /// shows. Shown and kept at once, sent behind it. A taken name gets a
     /// number, as in one's own files
     pub fn space_rename(&self, space: &str, names: &[Rename]) -> Result<Value, String> {
+        self.may_write_space()?;
         if self.settings().space.as_deref() != Some(space) {
             return Err("Another space was opened: nothing was changed".into());
         }
