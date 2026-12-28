@@ -56,6 +56,24 @@ pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize, room: 
     crate::pdf::begun(&device, crate::pdf::open_attached(&device, name, bytes)?, room)
 })}
 
+/// A PDF of one of the member's repositories, as it is at `at` (a commit, or a
+/// branch): the session for `mountPdf`. It is only read
+#[tauri::command(async)]
+pub fn open_git_pdf(device: State<'_, Device>, repo: String, at: String, path: String, room: Option<(f64, f64)>) -> Result<u64, String> { device.in_one_sitting(|| {
+    use commonty_app_git::git::GitExt;
+    let mut bytes = Vec::new();
+    crate::opened::git_whole(&|a| device.git(commonty_app_git::git::action(a)?), &repo, &at, &path, &mut bytes)?;
+    let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+    crate::pdf::begun(&device, crate::pdf::open_attached(&device, name, bytes)?, room)
+})}
+
+/// What the addresses of files' bytes begin with, for this sitting (opened.rs)
+#[tauri::command(async)]
+pub fn file_token(device: State<'_, Device>) -> Result<String, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    device.files_token()
+})}
+
 #[tauri::command(async)]
 pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
@@ -517,13 +535,20 @@ pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_j
     buckets::act(&Window(app.clone()), buckets::PORT, action)
 })}
 
-/// A file of anyone's public repository, from the site, saved where the person
-/// says (save.rs). The action is Git's own `publicSave`, checked as Git's are
+/// A file of anyone's public repository, from the site (`publicSave`), or of
+/// one of the member's own (`bytes`), saved where the person says (save.rs). The
+/// action is Git's own, checked as Git's are
 #[tauri::command(async)]
 pub fn git_save(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.unlocked_here()?;
-    let commonty_git::app::Action::PublicSave { owner, repo, oid, name } = commonty_app_git::git::action(action)? else {
-        return Err("nothing to save".into());
+    let (owner, repo, oid, name) = match commonty_app_git::git::action(action)? {
+        commonty_git::app::Action::PublicSave { owner, repo, oid, name } => (owner, repo, oid, name),
+        commonty_git::app::Action::Bytes { repo, reference: Some(at), path, .. } => {
+            use commonty_app_git::git::GitExt;
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            return crate::save::save(&app, name, |f| crate::opened::git_whole(&|a| device.git(commonty_app_git::git::action(a)?), &repo, &at, &path, f));
+        }
+        _ => return Err("nothing to save".into()),
     };
     let local = commonty_app_git::git::local(&device, &device.dir.join("git"), "");
     crate::save::save(&app, &name, |f| local.public_file(&owner, &repo, &oid, f))
@@ -1302,6 +1327,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
             return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to);
         }
     }
+    if let commonty_app_device::files::Action::Search { query } = &action { return commonty_app_files::search(&device, query); }
     if let commonty_app_device::files::Action::Download { names } = &action {
         device.unlocked_here()?;
         let one = names.first().filter(|n| names.len() == 1 && !n.ends_with('/'));

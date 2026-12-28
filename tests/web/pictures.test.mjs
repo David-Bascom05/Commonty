@@ -177,6 +177,12 @@ test("spoiled drawings and pictures are read or refused, nothing else", () => {
 });
 
 const sheet = (s, kind = "csv") => new Sheet(new Uint8Array(Buffer.from(s)), kind);
+
+test("a line of the file is in its row: notes, empty lines and cells of many lines counted", () => {
+  const t = sheet('# one\n# two\nname,said\n\na,"x\ny\nz"\r\nb,2');
+  assert.deepEqual([1, 2, 3, 5, 6, 7, 8, 9].map((l) => t.on(l)), [-1, -1, 0, 1, 1, 1, 2, -1]);
+  assert.equal(sheet("#a,b\n1,2").on(2), 1);
+});
 const all = (t) => Array.from({ length: t.rows }, (_, r) => Array.from({ length: t.row[r + 1] - t.row[r] }, (_, c) => t.cell(r, c)));
 
 test("CSV: quotes, line ends, what parts the cells", () => {

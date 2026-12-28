@@ -10,6 +10,7 @@
 //   as the app has it; the viewer adds `session` to every action
 // - tileUrl(session, page, scale): the address of a page's picture (a PNG), the app's own scheme; `whole` makes it one with the marks
 //   (`pdf:` in the shell); only pages near the screen are asked for, and far ones are let go
+// - found: what a search outside found in it: { page, from 1, query }, to begin there
 // - begunUrl: the address of the first page's picture, if the app began it while it opened the file (`roomOf`)
 // - title: the file's name, shown where the viewer has a Close of its own (else the app's screen shows it);
 //   the file's own title is used when none
@@ -58,7 +59,7 @@ export const roomOf = (host) => [host.clientWidth, window.devicePixelRatio || 1]
 
 const tile = (src) => el("img", { className: "pdfv-tile", alt: "", draggable: false, src });
 
-export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, saves = true, onClose = null }) {
+export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, saves = true, onClose = null, found: sought = null }) {
   // another PDF's session, where the action names it (its pages are being added)
   const ask = (a) => call({ session, ...a });
   // with the marks, which are drawn over the pages here and nowhere else
@@ -873,6 +874,9 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     if (early) Promise.race([early.there, new Promise((done) => setTimeout(done, 150))]).then(() => setTimeout(() => whole(), 30)); // a frame, and its painting
     // so that the arrows, Page Down and End scroll it at once
     if (free()) rest();
+    // opened from a search: at its page, with its words looked for from there
+    if (sought?.page && sizes[sought.page - 1]) turnTo(sought.page - 1);
+    if (sought?.query) { if (searchbar.hidden) seekTo(true); find.value = find._last = sought.query; search(sought.query); }
   }).catch((e) => { if (root.isConnected) pages.replaceChildren(says(el("div", { className: "pdfv-note", role: "alert" }), e)); });
   begun();
 

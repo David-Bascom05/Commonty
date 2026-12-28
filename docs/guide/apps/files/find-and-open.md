@@ -1,6 +1,6 @@
 ---
 title: Find and open a file
-description: Browse folders, search by name, read a file and see its details.
+description: Browse folders, search names and what is in files, read a file and see its details.
 ---
 
 ## Browse
@@ -13,11 +13,15 @@ Click **Name**, **Changed** or **Size** over the list to sort by it, and again t
 
 ## Search
 
-Type part of a name in **Search files**, at the top. Files and folders with it in their name, and the files in such a folder, show as you type, from every folder. Press Enter to open the first. Only names are searched, not what is inside a file.
+Type part of a name in **Search files**, at the top. Files and folders with it in their name, and the files in such a folder, show as you type, from every folder. Press Enter to open the first.
+
+Files that say what you typed inside come after them, each with the line it was found in, and its page or its sheet and row. Click one to open it there. This looks in text, code, Markdown, CSV, PDF, Word, Excel and OpenDocument files of your own; a shared space's files are found by name. Every word you type must be in the file or its name.
+
+It works without a network. After you add many files it takes a while until all are read: the list says how many are not read yet. A phone looks only inside the files it holds. In a sheet, type a date as 2026-03-14. A scanned page has no text to find.
 
 ## Open
 
-Double-click a file, or tap it on a phone. Text, code and Markdown files are shown to read. Pictures, videos and sound open too. So do tables (CSV), 3D models, drawings and circuit boards. A PDF shows its pages, and you can [mark and change it](pdf.md).
+Double-click a file, or tap it on a phone. Text, code and Markdown files are shown to read. Pictures, videos and sound open too. So do tables (CSV), 3D models, drawings and circuit boards. Word and Excel files (.docx, .xlsx) and OpenDocument files (.odt, .ods) open to read, not to change: a document as its pages, a spreadsheet with its sheets as tabs at the bottom. What of the file is left out, such as charts or comments, is said above it. Click a link in one to see where it leads and copy it. Files from before 2007 (.doc, .xls) don't open. A PDF shows its pages, and you can [mark and change it](pdf.md).
 
 ![A Markdown file open in Files](open.png)
 
@@ -48,7 +52,7 @@ Your photos are in **Photos** there, by their own names, in a folder for each ye
 ## If something goes wrong
 
 - **No files yet**: nothing has been added. [Add some](upload.md).
-- **Nothing found**: no name has those letters in that order. Try a shorter part of it.
+- **Nothing found**: no name and no file has all of what you typed. Try fewer words, or a shorter part of one.
 - **This could not be shown**: the line under it says why. Click **Try again**.
 - A file you added on another device is not there: check that the other device is online and unlocked. The list changes by itself when the file arrives.
 

@@ -37,6 +37,7 @@ pub mod reads;
 pub mod saves;
 pub mod send;
 pub mod shared;
+pub mod shelf;
 pub mod signin;
 pub mod sitting;
 pub mod trust;

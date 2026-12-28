@@ -17,6 +17,8 @@ const KINDS = [
   { kind: "drawing", said: "Drawing", icon: "retype", ends: "dxf dwg", view: drawn },
   { kind: "drawing", said: "Circuit board", icon: "retype", ends: "kicad_pcb kicad_mod kicad_sch kicad_sym gbr ger gtl gbl gts gbs gto gbo gtp gbp gko gml gm1 gm2 g1 g2 g3 g4 gp1 gp2 drl xln exc", view: drawn },
   { kind: "table", said: "Table", icon: "grid", ends: "csv tsv", words: true, view: drawn },
+  { kind: "sheets", said: "Spreadsheet", icon: "grid", ends: "xlsx xlsm ods", view: drawn },
+  { kind: "document", said: "Document", icon: "file", ends: "docx docm odt", view: drawn },
   { kind: "markdown", said: "Markdown", icon: "file", ends: "md markdown", view: own("markdownText") },
   { kind: "code", said: "Code", icon: "code", ends: "js mjs ts rs py nix sh toml yaml yml json c h cpp hpp go java rb lua lean css html sql", view: own("code") },
   { kind: "text", said: "Text", icon: "file", ends: "txt log ini conf", view: own("text") },

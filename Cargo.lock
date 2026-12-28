@@ -1585,6 +1585,7 @@ dependencies = [
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
+ "commonty-words",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "futures-util",
@@ -1747,6 +1748,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -1756,8 +1758,11 @@ dependencies = [
  "blake3",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-power",
  "commonty-storage",
+ "commonty-words",
  "fuser",
+ "hex",
  "libc",
  "serde_json",
  "tempfile",
@@ -1877,7 +1882,6 @@ dependencies = [
  "tempfile",
  "ureq",
  "zeroize",
- "zstd",
 ]
 
 [[package]]
@@ -3176,6 +3180,15 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-words"
+version = "0.1.0"
+dependencies = [
+ "commonty-pdf",
+ "flate2",
+ "quick-xml",
 ]
 
 [[package]]

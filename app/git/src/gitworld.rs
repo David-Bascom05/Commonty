@@ -352,6 +352,8 @@ impl World {
         self.push_file(repo, "main", "plate.fg", "shared t = 4\nsketch s(on: xy) {\n  r = rect(corner: (0, 0), size: (60, 40))\n}\nplate = extrude(s, t)\n")?;
         self.push_file(repo, "main", "stand.fg", "assembly\nbase = part(\"plate.fg\", ground: true)\nlid = part(\"plate.fg\", at: pose(at: (0, 0, 20)))\n")?;
         self.push_file(repo, "main", "damaged.step", "ISO-10303-21;\nHEADER;\n")?;
+        // (the walk's own pages are drawn for it, app/tauri/src/walk_pdf.rs)
+        self.push_file(repo, "main", "plans.pdf", "%PDF-1.4\n\0\n")?;
         self.push_file(repo, "main", "part.stl", &part(None))?;
         self.push_file(repo, "main", "part.stl", &part(Some(18.0)))
     }

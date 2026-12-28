@@ -338,7 +338,10 @@ fn opened(id: &str) -> Result<Value, String> {
             vec![],
             0,
             json!([{ "index": 0, "name": "lake-sunset.jpg", "mime": "image/jpeg", "size": 4_200_000, "ext": "jpg" },
-                { "index": 1, "name": "lease.pdf", "mime": "application/pdf", "size": 2_100, "ext": "pdf" }]),
+                { "index": 1, "name": "lease.pdf", "mime": "application/pdf", "size": 2_100, "ext": "pdf" },
+                { "index": 2, "name": "Budget.xlsx", "mime": "application/octet-stream", "size": 7_400, "ext": "xlsx" },
+                { "index": 3, "name": "Report.docx", "mime": "application/octet-stream", "size": 6_900, "ext": "docx" },
+                { "index": 4, "name": "backup.py", "mime": "text/x-python", "size": 700, "ext": "py" }]),
         ),
         "m2" => {
             let shown = message::show(shop_mail().as_bytes());
@@ -363,7 +366,7 @@ fn opened(id: &str) -> Result<Value, String> {
         (parts, links) = message::text_parts(&text);
     }
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "attachments": files, "blocked": blocked, "conversation": earlier,
+        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "attachments": files, "token": "walk", "blocked": blocked, "conversation": earlier,
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
     }))
 }
@@ -439,7 +442,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
-        "list_things" | "open_thing" | "files" | "open_pdf" | "open_mail_pdf" | "pdf" => true,
+        "list_things" | "open_thing" | "files" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -474,6 +477,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 None => crate::walk_files::files(&args["action"]),
             }
         }
+        "file_token" => Ok(json!("walk")),
+        "open_git_pdf" => crate::walk_pdf::open(args["path"].as_str().unwrap_or_default(), serde_json::from_value(args["room"].clone()).ok()),
         "open_pdf" | "open_mail_pdf" => crate::walk_pdf::open(args["name"].as_str().unwrap_or_default(), serde_json::from_value(args["room"].clone()).ok()),
         "pdf" => crate::walk_pdf::handle(&args["action"]),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
@@ -666,7 +671,12 @@ fn status() -> Value {
 fn list_things(space: Option<&str>) -> Value {
     let picked = world().space.clone();
     match space.or(picked.as_deref()).filter(|s| !s.is_empty()) {
-        None => things(),
+        None => {
+            let mut all = things().as_array().cloned().unwrap_or_default();
+            let more = crate::walk_files::things().into_iter().filter(|t| all.iter().all(|a| a["name"] != t["name"])).collect::<Vec<_>>();
+            all.extend(more);
+            json!(all)
+        }
         Some(id) if id == "b1".repeat(32) => json!([{ "name": "Design/overview.txt", "namespace": "d1".repeat(32), "size": 24, "time": now() }]),
         Some(_) => json!([]),
     }
@@ -820,8 +830,8 @@ fn mail(action: Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "open" => opened(action["id"].as_str().unwrap_or_default()),
-        // the picture of m1: one dot
-        "look" => Ok(json!({ "size": 68, "id": "m1 0", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" })),
+        // m1's file with text
+        "look" => Ok(json!({ "name": "backup.py", "size": 700, "text": crate::walk_files::text("backup.py") })),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
         "attach" | "attachDropped" => Ok(json!([])),
         "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1 })).collect::<Vec<_>>())),
@@ -933,7 +943,7 @@ fn walk_git() -> Result<&'static commonty_app_git::gitworld::World, String> {
     Ok(WORLD_GIT.get_or_init(|| w))
 }
 
-fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
+pub fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     let a = commonty_app_git::git::action(action)?;
     let picked = world().space.clone();
     if space.or(picked.as_deref()).is_some_and(|s| !s.is_empty()) && !matches!(&a, commonty_git::app::Action::Public { .. }) {
@@ -1735,8 +1745,8 @@ fn desktop() -> Vec<Step> {
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "{ const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click() }", "=document.querySelector('.reader .text-body') && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
-        // a PDF that came with it, over the mail, with its name and a Close; leaving Mail lets go of it
-        s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.pdf-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv-name')?.textContent === 'lease.pdf' && (window.__note = [...document.querySelectorAll('.pdfv-tools button')].filter((b) => b.offsetWidth && b.ariaLabel).map((b) => b.ariaLabel).join()) === 'Contents,Comments,Zoom out,Zoom in,Save a copy,Print,Close'"),
+        // a PDF that came with it, over the mail in the viewer every app has; leaving Mail lets go of it
+        s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.file-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.fv-bar .name')?.textContent === 'lease.pdf' && document.querySelector('.fv-bar .count').textContent === '2 of 5' && (window.__note = [...document.querySelectorAll('.pdfv-tools button')].filter((b) => b.offsetWidth && b.ariaLabel).map((b) => b.ariaLabel).join()) === 'Contents,Comments,Zoom out,Zoom in,Print'"),
         s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
@@ -1747,7 +1757,12 @@ fn desktop() -> Vec<Step> {
         s("MailReply", "__w.click('.cmdbar .cmd', 'Reply')", "=document.querySelector('.reader .reply textarea')?.checkVisibility() && document.querySelector('.reader .text-body')?.checkVisibility()"),
         s("MailQuote", "__w.click('.reply button', 'Quote')", "=((t) => t.includes('sam wrote:') && t.includes('> It') && t.includes('in the closet now'))(document.querySelector('.reply textarea')?.value ?? '')"),
         s("MailReplySent", "__w.click('.reply .send button')", "=!document.querySelector('.reply') && document.querySelector('.reader .text-body') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.trim().startsWith('Sent'))"),
-        s("MailPicture", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.file-chip button', 'View'), 600)", "=document.querySelector('.looked c-preview')?.dataset.state === 'done'"),
+        // its other files in the same viewer, one after the other, each with its Save; Back is to the message
+        s("MailPicture", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.file-chip button', 'View'), 600)", "=document.querySelector('.file-over c-preview')?.dataset.state === 'done' && document.querySelector('.fv-stage').dataset.kind === 'picture' && document.querySelector('.fv-bar [aria-label=Save]').offsetWidth > 0"),
+        s("MailSheet", "document.querySelector('.fv-bar .next button').click(); setTimeout(() => document.querySelector('.fv-bar .next button').click(), 700)", "=document.querySelector('.file-over c-preview')?.dataset.state === 'done' && document.querySelector('.pv-sheet .over')?.textContent.includes('$1,250.00')"),
+        s("MailDocument", "document.querySelector('.fv-bar .next button').click()", "=document.querySelector('.file-over c-preview')?.dataset.state === 'done' && document.querySelector('.fv-stage').dataset.kind === 'document' && document.querySelector('.file-over').textContent.includes('Annual report')"),
+        s("MailCode", "document.querySelector('.fv-bar .next button').click()", "=document.querySelector('.file-over c-code')?.textContent.includes('import shutil') && document.querySelector('.fv-bar .next button').disabled"),
+        s("MailFileShut", "document.querySelector('.fv-bar [aria-label=Back]').click()", "=!document.querySelector('.fv') && document.querySelector('.reader h2')?.textContent.includes('Photos')"),
         // J, and ? for the list of keys
         s("MailKeyNext", "document.activeElement?.blur(); window.__key = (key) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); window.__key('j')", "=document.querySelector('.mail .msg.on')?.textContent.includes('Your order has shipped')"),
         s("MailKeys", "window.__key('?')", ".mail-keys dd"),
@@ -2467,6 +2482,13 @@ fn desktop() -> Vec<Step> {
         // nothing on screen left empty
         s("PhotosNoTiles", "__w.world({ photosNoTiles: true }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc || sc.scrollTop > 0) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); const none = on.filter((t) => t.classList.contains('none')); window.__note = `${on.length} tiles on screen, ${none.length} without a picture`; return on.length > 10 && none.length > 10 && on.every((t) => t.querySelector('canvas, img') || (t.classList.contains('none') && getComputedStyle(t).backgroundColor !== 'rgba(0, 0, 0, 0)' && t.querySelector('.icon'))) && none.some((t) => t.querySelector('.ph-dur')); })()"),
         s("PhotosNoTilesDone", "__w.world({ photosNoTiles: false }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-tile.none')"),
+        // search, as one types on the same page: the words found, a suggestion taken, a photo and back
+        s("PhotosSearch", "(() => { const f = document.querySelector('c-header .search input'); f.focus(); __w.type('c-header .search input', 'dec'); })()", "=document.querySelector('.ph-head h1').textContent === '“dec”' && document.querySelector('.ph-count').textContent === '40 photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length >= 20 && [...document.querySelectorAll('.ph-suggest button')].map((b) => b.dataset.search).join() === 'December 2025,Decorating' && document.activeElement === document.querySelector('c-header .search input') && document.activeElement.placeholder === 'Search photos'"),
+        s("PhotosSearchSuggested", "document.querySelector('.ph-suggest button').click()", "=document.querySelector('.ph-head h1').textContent === '“December 2025”' && document.querySelector('c-header .search input').value === 'December 2025' && document.activeElement === document.querySelector('c-header .search input') && !document.querySelector('.ph-suggest button')"),
+        s("PhotosSearchPhoto", "document.querySelector('.ph-tile').click()", "=document.querySelector('.ph-viewer .ph-pic img')?.naturalWidth > 0"),
+        s("PhotosSearchBack", "document.querySelector('.ph-bar button').click()", "=document.querySelector('.ph-head h1')?.textContent === '“December 2025”' && document.querySelector('c-header .search input').value === 'December 2025' && document.querySelectorAll('.ph-tile').length >= 20"),
+        s("PhotosSearchNone", "__w.type('c-header .search input', 'zebra')", "=document.querySelector('.ph-sizer .empty')?.textContent === 'Nothing found' && !document.querySelector('.ph-tile')"),
+        s("PhotosSearchCleared", "__w.type('c-header .search input', '')", "=document.querySelector('.ph-head h1').textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-suggest button')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
         // shared albums (photos.md, Sharing): the list, an album, a photo,
         // adding and taking out photos, and who sees it, each timed
@@ -2554,6 +2576,9 @@ fn desktop() -> Vec<Step> {
         s("FileBroken", "import('./app.js').then((a) => a.go('file', { name: 'broken.stl' }))", "=document.querySelector('.fv-bar .name')?.textContent === 'broken.stl' && document.querySelector('.fv-box c-preview')?.dataset.state === 'plain' && document.querySelector('.pv-said').textContent.length > 10 && Boolean((window.__note = document.querySelector('.pv-said').textContent))"),
         s("FileTable", "import('./app.js').then((a) => a.go('file', { name: 'Budget 2027.csv' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelector('.pv-table').textContent.includes('February')"),
         s("FileTableText", "__w.click('.pv-ways :is(button, a)', 'Text')", "=document.querySelector('.pv-plain .fv-page')?.textContent.startsWith('Month,Food,House') && document.querySelector('.pv-plain').offsetHeight > 400"),
+        s("FileSheet", "import('./app.js').then((a) => a.go('file', { name: 'Budget.xlsx' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelector('.pv-sheet').offsetHeight > 400 && [...document.querySelectorAll('.pv-sheets [role=tab]')].map((t) => t.textContent).join() === 'Budget,Merged' && document.querySelector('.pv-sheet .over').textContent.includes('$1,250.00')"),
+        s("FileSheetOther", "__w.click('.pv-sheets [role=tab]', 'Merged')", "=document.querySelector('.pv-sheet .over').textContent.includes('Tall and wide')"),
+        s("FileDocument", "import('./app.js').then((a) => a.go('file', { name: 'Report.docx' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelectorAll('.pv-paper .sheet').length === 3 && document.querySelector('.pv-paper h1').textContent === 'Annual report' && document.querySelector('.pv-paper').offsetHeight > 400 && [...document.querySelectorAll('.fv-bar button')].filter((b) => b.offsetWidth).map((b) => b.ariaLabel).join() === 'Back,Save,Delete'"),
         s("FileSaving", "document.querySelector('.fv-bar button[aria-label=Save]').click()", "=document.querySelector('.fv-save [role=status]')?.textContent.startsWith('Saving, ')"),
         s("FileSavingStop", "__w.click('.fv-save c-button button', 'Stop')", "=document.querySelector('.fv-save')?.offsetHeight === 0"),
         // a page's file: the same viewer and bar, without what is the page's to do
@@ -2644,6 +2669,19 @@ fn desktop() -> Vec<Step> {
         // Files looks through its own names from the header, as Git does
         s("FilesSearch", "document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'lake')", "=document.activeElement === document.querySelector('c-header .search input') && !!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
         s("FilesSearchOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".fv-stage"),
+        // what the files say inside: the line in the list, and the file opened there
+        s("FilesInside", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'ladder'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'Lake house plan.md' && document.querySelector('.fs-row .found-line').textContent.includes('Ask Ravi for the long ladder') && document.querySelector('.fs-row .found-line b').textContent === 'ladder' && document.querySelector('.fs-foot').textContent === '3 files not read yet' && document.querySelectorAll('.fs-row').length === 1"),
+        s("FilesInsideOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.fv-page.md') && (!CSS.highlights || [...CSS.highlights.get('found') ?? []].map(String).join() === 'ladder')"),
+        s("FilesInsideSheet", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'tall wide'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'School/Budget.xlsx' && document.querySelector('.found-line .at').textContent === 'Merged, row 2'"),
+        s("FilesInsideSheetOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.pv-sheets [role=tab][aria-selected=true]')?.textContent === 'Merged' && document.querySelector('.pv-sheet .found')?.offsetHeight > 0"),
+        s("FilesInsideTable", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'february'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'Summer/Budget 2027.csv'"),
+        s("FilesInsideTableOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelectorAll('.pv-table .found').length === 1 && document.querySelector('.pv-table .found').textContent.includes('February')"),
+        s("FilesInsideWord", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'what the note'); }, 400); })", "=document.querySelector('.fs-row.said')?.dataset.id === 'School/Report.docx'"),
+        s("FilesInsideWordOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && (!CSS.highlights || CSS.highlights.get('found')?.size === 3)"),
+        s("FilesInsidePdf", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => { document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'page 3'); }, 400); })", "=[...document.querySelectorAll('.fs-row.said .at')].some((e) => e.textContent === 'Page 3')"),
+        s("FilesInsidePdfOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelector('.pdfv-where input')?.value === '3' && document.querySelector('.pdfv-found').textContent === '1 of 1'"),
+        s("SearchInside", "import('./app.js').then((a) => a.go('search', { query: 'ladder' }))", "=document.querySelector('.results .hit.said .found-line')?.textContent.includes('long ladder')"),
+        s("SearchInsideOpen", "document.querySelector('.results .hit.said').click()", ".fv-page.md"),
         s("FilesBuckets", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => __w.click('.fs c-sidebar button', 'Buckets'), 400); })", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
         // and a screen with no search of its own looks through every app
         s("Search", "import('./app.js').then((a) => { a.go('settings'); setTimeout(() => { __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 400); })", ".results .hit"),
@@ -2759,6 +2797,9 @@ fn desktop() -> Vec<Step> {
         s("GitPart", "__w.world({ gitPart: 'hedge' }).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'part.stl')"),
         s("GitPartDrawn", "__w.click('.frow .fname', 'part.stl')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state} in ${Math.round(document.querySelector('c-preview')?.took)} ms: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 18 mm'"),
         s("GitPartText", "__w.click('c-preview [role=tab]', 'Text')", "=document.querySelector('c-preview c-code .lines')?.textContent.includes('solid post')"),
+        // a PDF in the same viewer, let go of when its page is left; Save is there for every file
+        s("GitPdf", "__w.click('c-repohead .tabs a', 'Code'); setTimeout(() => __w.click('.frow .fname', 'plans.pdf'), 500)", "=document.querySelector('.git .opened .pdfv-tile')?.naturalWidth > 0 && document.querySelector('.opened .fv-bar .name').textContent === 'plans.pdf' && document.querySelector('.opened .fv-bar [aria-label=Save]').offsetWidth > 0 && document.querySelector('.opened').offsetHeight >= 420 && document.querySelector('.last-bar').parentElement.offsetHeight >= 48"),
+        s("GitPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-repohead .tabs a', 'Code'); setTimeout(() => window.__TAURI__.core.invoke('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }), 600); window.__let = ''", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv')"),
         // drawn, and not only said to be: its picture holds this colour
         s("GitBoard", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'board.kicad_pcb')"),
         s("GitBoardDrawn", "__w.click('.frow .fname', 'board.kicad_pcb')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state} in ${Math.round(document.querySelector('c-preview')?.took)} ms: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '40 × 30 mm' && ((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 90 && d[i + 2] < 90) n++; return n > 500; })(document.querySelector('c-preview canvas'))"),
@@ -4578,6 +4619,16 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
+        // a search: "december" finds the newest month's, "acadia" twelve of the one before
+        "open" | "month" if action["view"].as_str().is_some_and(|v| v.starts_with("search/")) => {
+            let typed = action["view"].as_str().unwrap_or_default()["search/".len()..].to_lowercase();
+            let (k, n) = if "december 2025".starts_with(&typed) { (0, 40) } else if typed == "acadia" || typed == "lake" { (1, 12) } else { (0, 0) };
+            let entries = Value::Array(walk_month(month_of(k)).as_array().into_iter().flatten().take(n).cloned().collect());
+            if action["do"] == "month" { return Ok(entries); }
+            let suggest = if typed == "dec" { json!([{ "what": "month", "name": "December 2025", "search": "December 2025", "count": 40 }, { "what": "album", "name": "Decorating", "search": "Decorating", "count": 3 }]) } else { json!([]) };
+            Ok(json!({ "token": walk_token(), "summary": if n == 0 { json!([]) } else { json!([{ "month": month_of(k), "count": n }]) },
+                "first": if n == 0 { Value::Null } else { json!({ "month": month_of(k), "entries": entries }) }, "suggest": suggest }))
+        }
         "month" => {
             let mut late = MONTHS_LATE.0.lock().unwrap_or_else(|e| e.into_inner());
             if late.0 {
@@ -4833,6 +4884,11 @@ static NO_VIDEO: std::sync::Once = std::sync::Once::new();
 /// app check makes one with ffmpeg): its opening seconds at once, as from
 /// this device's disk, and anything later after a slow network's delay.
 pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String> {
+    // a file of a repository of the walk's, as in the app
+    if let Some((kind @ ("gv" | "gs"), name)) = path.strip_prefix("/walk/").and_then(|r| Some((r.split('/').next()?, r.splitn(3, '/').nth(2)?))) {
+        let name = hex::decode(name).ok().and_then(|n| String::from_utf8(n).ok()).ok_or("no such file")?;
+        return crate::opened::git_part(&|a| git(a, None), &name, kind == "gs", start, len);
+    }
     if let Some(b) = crate::walk_files::bytes(path) {
         let b = b?;
         let (at, total) = ((start as usize).min(b.len()), b.len() as u64);
