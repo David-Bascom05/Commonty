@@ -93,16 +93,24 @@ impl Pages {
         files.sort_by(|a, b| (&a.folder, &a.stem, std::cmp::Reverse(a.raw.len())).cmp(&(&b.folder, &b.stem, std::cmp::Reverse(b.raw.len()))));
         if files.is_empty() { return Err("There is no Markdown, HTML, text or CSV file in that folder".into()); }
         let name = name.map_or("Import".to_string(), |n| clean_name(&n));
-        let plan = |top: &str| {
-            let mut p = Plan { top, files: &files, done: HashSet::new(), steps: vec![] };
-            for f in &files { p.file(f); }
+        let plan = |top: &str, files: &[File]| {
+            let mut p = Plan { top, files, done: HashSet::new(), steps: vec![] };
+            for f in files { p.file(f); }
             p.steps
         };
-        // brought in before: the page that these ids are worked out from
+        // brought in before: the page that the ids of these are worked out from. The first
+        // files say it, for every page there is is asked
+        let some = &files[..files.len().min(50)];
         let every: Vec<String> = self.every_page().into_iter().map(|(p, _)| p).collect();
         let here: HashSet<&str> = every.iter().map(String::as_str).collect();
         let place = |s: &Value| s["page"].as_str().unwrap_or_default().to_string();
-        let was = every.iter().find(|t| plan(t).iter().take(50).any(|s| here.contains(place(s).as_str()))).cloned();
+        let was = every.iter().find(|t| plan(t, some).iter().any(|s| here.contains(place(s).as_str()))).cloned();
+        // or stopped before the first file of it
+        let was = was.or_else(|| {
+            let over = a["parent"].as_str().map(str::to_string);
+            let l: Vec<String> = self.all_nodes().into_iter().filter(|(s, n, p)| *s == section && *p == over && n.kind == "page" && n.title == name && n.children.is_empty()).map(|(_, n, _)| n.page).collect();
+            l.into_iter().find(|p| !self.filled(p))
+        });
         let top = match was {
             Some(t) => { self.restore_page(&t)?; t }
             None => {
@@ -111,7 +119,7 @@ impl Pages {
                 t
             }
         };
-        Ok(json!({ "steps": plan(&top), "top": top, "out": out }))
+        Ok(json!({ "steps": plan(&top, &files), "top": top, "out": out }))
     }
 
     // whether a page has more than the one empty line it was made with
@@ -332,6 +340,12 @@ pub(super) mod tests {
         let names: Vec<String> = (0..2_300).map(|i| format!("V/{i}.md")).collect();
         let plan = act(&mut p, json!({ "do": "import_plan", "section": "private", "paths": names }));
         assert_eq!(plan["steps"].as_array().unwrap().len(), 2_300);
+        // and with pages there, the same folder is known again
+        let files: Vec<(&str, &str)> = names.iter().take(200).map(|n| (n.as_str(), "")).collect();
+        bring(&mut p, &files);
+        assert_eq!(tree(&mut p).len(), 201, "the page of the plan above is this folder's");
+        let again = act(&mut p, json!({ "do": "import_plan", "section": "private", "paths": names }));
+        assert_eq!((&again["top"], again["steps"][0]["page"].as_str()), (&plan["top"], plan["steps"][0]["page"].as_str()));
     }
 
     #[test]
