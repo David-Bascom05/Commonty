@@ -649,11 +649,18 @@ impl Team {
         roles.into_iter().find(|r| r.id == id).unwrap_or_else(|| Role { id: id.into(), name: id.into(), rung, limits: vec![] })
     }
 
+    fn status_gone(&self, id: &str) -> bool {
+        self.val(Entity::Status, id, "deleted").and_then(|v| v.as_bool()) == Some(true)
+    }
+
+    /// The team's statuses. The last ones of a kind, taken away on two devices
+    /// at once, stay: every issue has one to be shown under
     pub fn statuses(&self) -> Vec<Status> {
-        let mut out: Vec<Status> = self
-            .ids(Entity::Status)
+        let ids = self.ids(Entity::Status);
+        let left: HashSet<String> = ids.iter().filter(|id| !self.status_gone(id)).map(|id| self.text(Entity::Status, id, "kind")).collect();
+        let mut out: Vec<Status> = ids
             .into_iter()
-            .filter(|id| self.val(Entity::Status, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter(|id| !self.status_gone(id) || !left.contains(&self.text(Entity::Status, id, "kind")))
             .filter_map(|id| {
                 let kind = StatusKind::parse(&self.text(Entity::Status, &id, "kind"))?;
                 Some(Status {
@@ -964,6 +971,12 @@ impl Team {
         i.labels.retain(|l| defined.contains(l));
         if self.status_kind(&i.status).is_none() {
             i.status = self.statuses().into_iter().find(|s| s.kind == StatusKind::Backlog || s.kind == StatusKind::Unstarted).map(|s| s.id).unwrap_or_default();
+        } else if self.status_gone(&i.status) {
+            // one the team took away: under the first of its kind
+            let (all, kind) = (self.statuses(), self.status_kind(&i.status));
+            if let Some(to) = all.iter().find(|s| s.id == i.status).or_else(|| all.iter().find(|s| Some(s.kind) == kind)) {
+                i.status = to.id.clone();
+            }
         }
         // P2b: an issue from someone without Write shows at triage, with
         // nobody on it, until someone with Write accepts it
