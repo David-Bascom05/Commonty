@@ -134,18 +134,131 @@ pub type Change<'a> = dyn FnMut(Option<&[u8]>) -> Result<Option<Vec<u8>>, String
 /// it. Folded copies are written even when `change` leaves the record. The
 /// record as it now is; one that cannot be read is an error, left as it is
 pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
+    let made = prepare(c, path, join, change)?;
+    made.write(c, path)?;
+    Ok(made.now)
+}
+
+/// What `update` writes, read and made with any copy of the client: `write`
+/// needs the client only for a moment
+pub struct Made {
+    /// The record as it is once written
+    pub now: Option<Vec<u8>>,
+    // the versions it was made from
+    heads: Vec<VersionId>,
+    // the conflict copies in it, when it is to be written
+    over: Option<Vec<VersionId>>,
+}
+
+/// `update` up to its writing
+pub fn prepare(c: &Client, path: &str, join: Join, change: &mut Change) -> Result<Made, String> {
     let rules = Rules {
         decode: &|b: &[u8]| join(None, b, b).map(|_| b.to_vec()),
         merge: &|base: Option<&Vec<u8>>, a: &Vec<u8>, b: &Vec<u8>| join(base.map(Vec::as_slice), a, b).unwrap_or_else(|| a.clone()),
     };
+    let heads = ids(&c.heads_of(path));
     let r = read_by(c, path, &rules).map_err(|e| e.to_string())?;
     let new = change(r.value.as_deref())?;
     let changed = new.is_some() && new != r.value;
-    let now = new.or_else(|| r.value.clone());
-    if let Some(bytes) = now.as_ref().filter(|_| changed || r.conflicted()) {
-        c.put_over(path, bytes, r.base, &r.over).map_err(|e| e.to_string())?;
+    let over = (changed || r.conflicted()).then_some(r.over);
+    Ok(Made { now: new.or(r.value), heads, over })
+}
+
+impl Made {
+    /// Whether anything is to be written
+    pub fn writes(&self) -> bool {
+        self.over.is_some() && self.now.is_some()
     }
-    Ok(now)
+
+    /// Written over what it was made from, and the version that has it now;
+    /// none, and nothing written, when that is not what there is any more
+    pub fn write(&self, c: &mut Client, path: &str) -> Result<Option<VersionId>, String> {
+        if ids(&c.heads_of(path)) != self.heads {
+            return Ok(None);
+        }
+        let head = self.heads.first().copied();
+        match (&self.over, &self.now) {
+            (Some(over), Some(bytes)) => c.put_over(path, bytes, head, over).map(Some).map_err(|e| e.to_string()),
+            _ => Ok(head),
+        }
+    }
+}
+
+/// `mine`, made from `before`, which is the version `seen`, saved with no box
+/// asked: on `seen`, if that is what there is; joined with what is there, if
+/// it is all on this device; else beside it, as another device's save would
+/// be, for the next `update` to join. The version that has it, and the record
+/// as that is
+pub fn change_on(c: &mut Client, path: &str, join: Join, seen: Option<VersionId>, before: &[u8], mine: &[u8]) -> Result<(VersionId, Vec<u8>), String> {
+    let gone = "another device removed it";
+    let heads = ids(&c.heads_of(path));
+    let head = *heads.first().ok_or(gone)?;
+    if heads.len() == 1 && Some(head) == seen {
+        let id = c.put_over(path, mine, seen, &[]).map_err(|e| e.to_string())?;
+        return Ok((id, mine.to_vec()));
+    }
+    if here(c, path) {
+        let made = prepare(c, path, join, &mut |now| {
+            join(Some(before), now.ok_or(gone)?, mine).map(Some).ok_or_else(|| format!("{path} does not read, so it is left as it is"))
+        })?;
+        let id = made.write(c, path)?.ok_or("it changed meanwhile")?;
+        return Ok((id, made.now.ok_or(gone)?));
+    }
+    let id = c.put_beside(path, mine, seen).map_err(|e| e.to_string())?;
+    Ok((id, mine.to_vec()))
+}
+
+/// `update` with no box asked: of what is there if it is all on this device,
+/// else as if there were nothing, and saved beside it
+pub fn update_here(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
+    if here(c, path) {
+        return update(c, path, join, change);
+    }
+    let made = change(None)?;
+    if let Some(bytes) = &made {
+        c.put_beside(path, bytes, None).map_err(|e| e.to_string())?;
+    }
+    Ok(made)
+}
+
+/// Whether `update` reads the record at `path` wholly from this device: its
+/// one version, or of several each and what they were made from; of a deleted
+/// one the last there was
+pub fn here(c: &Client, path: &str) -> bool {
+    let heads = c.heads_of(path);
+    if !heads.iter().all(|v| c.version_here(v)) {
+        return false;
+    }
+    if heads.len() == 1 {
+        return true;
+    }
+    // as `read_by` goes through them
+    let history = History::new(c.versions_of(path));
+    if heads.is_empty() {
+        return history.last(c).is_none_or(|v| c.version_here(v));
+    }
+    let mut sides = ids(&heads);
+    sides.sort();
+    let (mut seen, mut bases) = (BTreeSet::new(), BTreeSet::new());
+    for id in sides {
+        let theirs = history.ancestry(id);
+        history.bases(&seen, &theirs, &mut bases);
+        seen.extend(theirs);
+    }
+    bases.iter().filter_map(|id| history.versions.get(id)).all(|v| v.deleted || c.version_here(v) || (c.is_forgotten(v.id) && !c.version_listed(v)))
+}
+
+/// A version as text, as `Blobs::list` gives it, and back
+pub fn stamp(id: VersionId) -> String {
+    format!("{}.{}", id.device, id.seq)
+}
+pub fn of_stamp(stamp: &str) -> Option<VersionId> {
+    let (device, seq) = stamp.split_once('.')?;
+    Some(VersionId { device: device.parse().ok()?, seq: seq.parse().ok()? })
+}
+
+fn ids(heads: &[Version]) -> Vec<VersionId> {
+    heads.iter().map(|v| v.id).collect()
 }
 
 fn load<T>(c: &Client, v: &Version, rules: &Rules<T>) -> Result<T, Error> {
@@ -193,14 +306,29 @@ impl History {
         seen
     }
 
+    fn latest_shared(&self, a: &BTreeSet<VersionId>, b: &BTreeSet<VersionId>) -> BTreeSet<VersionId> {
+        let shared: BTreeSet<VersionId> = a.intersection(b).copied().collect();
+        let older: BTreeSet<VersionId> = shared.iter().flat_map(|id| self.parents(*id)).collect();
+        shared.difference(&older).copied().collect()
+    }
+
+    // every version `base` reads
+    fn bases(&self, a: &BTreeSet<VersionId>, b: &BTreeSet<VersionId>, out: &mut BTreeSet<VersionId>) {
+        let mut seen = BTreeSet::new();
+        for id in self.latest_shared(a, b).into_iter().filter(|id| self.versions.get(id).is_some_and(|v| !v.deleted)) {
+            let theirs = self.ancestry(id);
+            self.bases(&seen, &theirs, out);
+            seen.extend(theirs);
+            out.insert(id);
+        }
+    }
+
     // what two sides were both made from: the latest versions they share,
     // merged if there is more than one (two devices merged the same two).
     // None when there is none, or history has let it go
     fn base<T: Clone>(&self, c: &Client, rules: &Rules<T>, a: &BTreeSet<VersionId>, b: &BTreeSet<VersionId>) -> Result<Option<T>, Error> {
-        let shared: BTreeSet<VersionId> = a.intersection(b).copied().collect();
-        let older: BTreeSet<VersionId> = shared.iter().flat_map(|id| self.parents(*id)).collect();
         let mut out: Option<(BTreeSet<VersionId>, T)> = None;
-        for id in shared.difference(&older) {
+        for id in &self.latest_shared(a, b) {
             let Some(v) = self.versions.get(id).filter(|v| !v.deleted) else { continue };
             let value: T = match load(c, v, rules) {
                 Ok(v) => v,
