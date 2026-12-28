@@ -24,6 +24,8 @@ const OPEN: &str = "mail-open.json";
 const WHICH: &str = "which draft was open";
 // a file a draft being sent, by its id
 const SENDING: &str = "mail-sending";
+// a file a draft that goes as soon as the mail service answers, by its id
+const WAITING: &str = "mail-waiting";
 // said once something saved here was found damaged
 const SET_ASIDE: &str = "Something saved on this device is damaged and does not open. It is set aside, not deleted.";
 
@@ -172,6 +174,7 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
             "to": to,
             "had": had, "subject": t.text.subject, "at": t.at, "files": t.text.files.len(), "versions": all.len(),
             "maybeSent": maybe_sent(d, name.strip_prefix(NAMES).unwrap_or_default()),
+            "waits": waits(d, name.strip_prefix(NAMES).unwrap_or_default(), &t.text),
         })));
     }
     rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
@@ -203,8 +206,10 @@ pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
         return if problems.is_empty() { Ok(Value::Null) } else { Err(problems.join(" ")) };
     };
     let unread = || "this draft cannot be read by this version".to_string();
-    let mut out = shown(&decode(&read.bytes).ok_or_else(unread)?.text, read.stamp);
+    let now = decode(&read.bytes).ok_or_else(unread)?;
+    let mut out = shown(&now.text, read.stamp);
     out["id"] = id.into();
+    out["waits"] = waits(d, id, &now.text).into();
     out["maybeSent"] = maybe_sent(d, id).into();
     problems.dedup();
     if !problems.is_empty() {
@@ -233,6 +238,7 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     // nothing is left of a send of it to finish
     if s.read(&name).is_ok_and(|r| r.is_none()) {
         not_sent(d, id);
+        waits_no_more(d, id);
     }
     if had.is_empty() {
         return Ok(());
@@ -388,7 +394,12 @@ pub(crate) fn not_sent(d: &Device, id: &str) {
 
 /// The mail service has it: the draft is let go. Cut off here, the next look
 /// at the drafts does it
-pub(crate) fn delivered(d: &Device, draft: &DraftRef) {
+pub(crate) fn delivered(d: &Device, draft: &DraftRef, of: &str) {
+    // changed while it went: what it says now nobody has, and it stays
+    if matches!(says(d, &draft.id, of), Ok(false)) {
+        not_sent(d, &draft.id);
+        return;
+    }
     if let Err(e) = note(d, draft, true) {
         eprintln!("mail: sent, not written down: {e}");
     }
@@ -401,6 +412,120 @@ fn finish(d: &Device, id: &str, stamp: &str) {
         Ok(()) => not_sent(d, id),
         Err(e) => eprintln!("mail: sent, its draft not let go: {e}"),
     }
+}
+
+/// What Send was pressed for: whom it is to, its words and its files. The
+/// names as the mail service takes them, for the window sends them trimmed
+pub(crate) fn content(to: &str, cc: &str, bcc: &str, subject: &str, body: &str, files: &[(String, String)]) -> String {
+    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-26 what Send was pressed for");
+    let mut part = |p: &str| {
+        h.update(&(p.len() as u64).to_le_bytes());
+        h.update(p.as_bytes());
+    };
+    for field in [to, cc, bcc] {
+        part(&crate::send::names(field).collect::<Vec<_>>().join(","));
+    }
+    part(subject);
+    part(body);
+    for (name, hash) in files {
+        part(name);
+        part(hash);
+    }
+    h.finalize().to_hex().to_string()
+}
+
+fn content_of(t: &DraftText) -> String {
+    let files: Vec<_> = t.files.iter().map(|f| (message::safe_file_name(&f.name), f.hash.clone())).collect();
+    content(&t.to, &t.cc, &t.bcc, &t.subject, &t.body, &files)
+}
+
+// Send was pressed for just this (`content`): a draft that says anything else,
+// changed here or on another device, waits for the person again. On this
+// device alone
+#[derive(Serialize, Deserialize)]
+struct Waits {
+    #[serde(default)]
+    of: String,
+    /// discarded, and its Undo not passed: it does not go meanwhile
+    #[serde(default)]
+    held: bool,
+}
+
+fn waits_file(id: &str) -> Result<String, String> {
+    Ok(format!("{WAITING}/{}", hex_of(id, 32)?))
+}
+
+fn waits_of(d: &Device, id: &str) -> Result<Option<Waits>, String> {
+    note_at(&d.dir.join(waits_file(id)?), "whether a draft waits").map_err(|u| u.say)
+}
+
+fn write_waits(d: &Device, id: &str, w: &Waits) -> Result<(), String> {
+    let bytes = serde_json::to_vec(w).map_err(|e| e.to_string())?;
+    atomic_write(&d.dir, &waits_file(id)?, &bytes, None).map_err(|e| e.to_string())
+}
+
+fn waits(d: &Device, id: &str, t: &DraftText) -> bool {
+    matches!(waits_of(d, id), Ok(Some(w)) if !w.held && w.of == content_of(t))
+}
+
+/// Written before it is tried, so that an app that ends meanwhile goes on
+pub(crate) fn wait(d: &Device, id: &str, of: &str) -> Result<(), String> {
+    write_waits(d, id, &Waits { of: of.into(), held: false })
+}
+
+/// Discarded, it is held back at once; its Undo lets it wait again
+pub(crate) fn hold(d: &Device, id: &str, held: bool) -> Result<(), String> {
+    match waits_of(d, id)? {
+        Some(w) => write_waits(d, id, &Waits { held, ..w }),
+        None => Ok(()),
+    }
+}
+
+fn waits_no_more(d: &Device, id: &str) {
+    let Ok(file) = waits_file(id) else { return };
+    match std::fs::remove_file(d.dir.join(file)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("mail: a draft still said to wait: {e}"),
+        _ => {}
+    }
+}
+
+/// What Send was pressed for is settled: `of` waits no more. What Send was
+/// pressed for since does
+pub(crate) fn settled(d: &Device, id: &str, of: &str) {
+    if matches!(waits_of(d, id), Ok(Some(w)) if w.of == of) {
+        waits_no_more(d, id);
+    }
+}
+
+/// The ids of the drafts said to wait
+pub(crate) fn waiting(d: &Device) -> Result<Vec<String>, String> {
+    let all = match std::fs::read_dir(d.dir.join(WAITING)) {
+        Ok(all) => all,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(format!("what waits to be sent cannot be read now: {e}")),
+    };
+    let ids = all.flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+    Ok(ids.filter(|id| matches!(waits_of(d, id), Ok(Some(w)) if !w.held)).collect())
+}
+
+/// The draft as it is now, if it still waits and says what Send was pressed
+/// for: that is `content`, the last of the three. An error when it cannot be
+/// read now
+pub(crate) fn still_waits(d: &Device, id: &str) -> Result<Option<(DraftRef, DraftText, String)>, String> {
+    // the note first: one written after it is about a newer text
+    let Some(w) = waits_of(d, id)?.filter(|w| !w.held) else { return Ok(None) };
+    let mut all = texts(&saves(d), &name_of(id)?)?;
+    if all.len() != 1 || content_of(&all[0].0.text) != w.of {
+        settled(d, id, &w.of);
+        return Ok(None);
+    }
+    let (t, stamp, _) = all.remove(0);
+    Ok(Some((DraftRef { id: id.into(), stamp: stamp.to_string() }, t.text, w.of)))
+}
+
+/// Whether the draft kept here says just this
+pub(crate) fn says(d: &Device, id: &str, of: &str) -> Result<bool, String> {
+    Ok(texts(&saves(d), &name_of(id)?)?.first().is_some_and(|t| content_of(&t.0.text) == of))
 }
 
 fn finish_sends(d: &Device) -> Vec<String> {

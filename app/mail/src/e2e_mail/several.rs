@@ -9,31 +9,31 @@ use commonty_mail::keys::secret_for;
 use commonty_mail::sealed::{open, Sealed};
 use std::sync::atomic::Ordering;
 
-const ID: &str = "abababababababababababababababab";
+pub(super) const ID: &str = "abababababababababababababababab";
 
-fn text(to: &str, cc: &str, bcc: &str, body: &str) -> DraftText {
+pub(super) fn text(to: &str, cc: &str, bcc: &str, body: &str) -> DraftText {
     DraftText { to: to.into(), cc: cc.into(), bcc: bcc.into(), subject: "Garden".into(), body: body.into(), ..DraftText::default() }
 }
 
-fn keep(d: &Device, t: &DraftText) -> DraftRef {
+pub(super) fn keep(d: &Device, t: &DraftText) -> DraftRef {
     let on = d.mail(&Mail::DraftOpen { id: ID.into() }).unwrap()["stamp"].as_str().map(String::from);
     let saved = d.mail(&Mail::DraftSave { id: ID.into(), text: t.clone(), on, now: true }).unwrap();
     DraftRef { id: ID.into(), stamp: saved["stamp"].as_str().unwrap_or_else(|| panic!("{saved}")).into() }
 }
 
-fn go(d: &Device, t: &DraftText, draft: DraftRef) -> Result<Value, String> {
+pub(super) fn go(d: &Device, t: &DraftText, draft: DraftRef) -> Result<Value, String> {
     let t = t.clone();
     d.mail(&Mail::Send { to: t.to, cc: t.cc, bcc: t.bcc, subject: t.subject, body: t.body, confirm: Default::default(), files: t.files, draft: Some(draft) })
 }
 
 // the draft as the window opens it again, sent as it stands
-fn again(d: &Device) -> Result<Value, String> {
+pub(super) fn again(d: &Device) -> Result<Value, String> {
     let v = d.mail(&Mail::DraftOpen { id: ID.into() }).unwrap();
     let t: DraftText = serde_json::from_value(v.clone()).unwrap();
     go(d, &t, DraftRef { id: ID.into(), stamp: v["stamp"].as_str().unwrap().into() })
 }
 
-fn receive((d, dir): &(Device, PathBuf)) {
+pub(super) fn receive((d, dir): &(Device, PathBuf)) {
     d.test_box_fetch(dir);
     d.mail(&Mail::TakeIn).unwrap();
 }
@@ -199,14 +199,13 @@ fn a_mail_that_reached_some_goes_to_the_rest_only() {
     // the first request is lost: the rest wait, nobody has it
     let t = text("bob, carol, frank", "", "", "at ten");
     lose.store(LOSE_REQUEST, Ordering::SeqCst);
-    let why = go(ann, &t, keep(ann, &t)).unwrap_err();
-    assert!(why.starts_with("Not sent to bob, carol, frank"), "{why}");
+    let waits = json!({ "ok": true, "waits": true });
+    assert_eq!(go(ann, &t, keep(ann, &t)).unwrap(), waits);
     // bob has it, and carol's answer is lost
     crate::send::stop::after(ann, 1);
     assert_eq!(again(ann).unwrap_err(), "stopped");
     lose.store(LOSE_ANSWER + AFTER_ONE, Ordering::SeqCst);
-    let why = again(ann).unwrap_err();
-    assert!(why.starts_with("Sent to bob. Not sent to carol, frank"), "{why}");
+    assert_eq!(again(ann).unwrap(), waits);
     let row = &ann.mail(&Mail::Drafts).unwrap()[0];
     assert_eq!((&row["had"], row["to"].as_str(), row["maybeSent"].as_bool()), (&json!(["bob"]), Some("bob, carol, frank"), Some(true)));
     assert_eq!(the_one(ann, true)["people"]["to"], json!(["bob"]), "Sent names who has it");
@@ -234,7 +233,7 @@ fn a_mail_to_one_made_one_to_several_reaches_the_first_once() {
     pump(&w.svc, &w.mail, now());
     let t = text("bob", "", "", "at ten");
     lose.store(LOSE_ANSWER, Ordering::SeqCst);
-    go(ann, &t, keep(ann, &t)).unwrap_err();
+    assert_eq!(go(ann, &t, keep(ann, &t)).unwrap()["waits"], true);
     others.iter().for_each(receive);
     let both = DraftText { cc: "carol".into(), ..t };
     let draft = keep(ann, &both);

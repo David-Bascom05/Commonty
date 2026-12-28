@@ -15,15 +15,21 @@ use commonty_mail::summary::Summary;
 use commonty_mail_box::{signed, Answer, Hold};
 use commonty_accounts_worker::service::State;
 use commonty_app_core::spam;
-use serde_json::json;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 pub(crate) enum Sent {
     // delivered to all; why the sender's copy was not kept, if it was not
     Done(Option<String>),
     // aliases: whose the mail service says each is, for the sender to confirm
     Aliases(BTreeMap<String, String>),
+    // the mail service gave no answer: the draft waits, and goes by itself
+    // (send_waiting). Sent twice, it arrives once
+    Later,
+    // it was discarded or changed before it went: nothing more goes
+    Stopped,
 }
 
 /// A mail as it was written: the names with commas between
@@ -161,8 +167,106 @@ impl Post<'_> {
 }
 
 /// Mail to members: each one's mail key looked up, all of it checked before
-/// anything goes (`check`: that alone), then a copy for each
+/// anything goes (`check`: that alone), then a copy for each. From a draft it
+/// waits where nothing answers, and an app that ended meanwhile goes on with it
 pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool) -> Result<Sent, String> {
+    let Some(draft) = draft.filter(|_| !check) else { return go(d, l, None, draft, check) };
+    let files: Vec<_> = l.files.iter().map(|f| (f.name.clone(), blake3::hash(&f.bytes).to_hex().to_string())).collect();
+    let of = drafts::content(l.to, l.cc, l.bcc, l.subject, l.body, &files);
+    if let Err(e) = drafts::wait(d, &draft.id, &of) {
+        eprintln!("mail: that a draft waits is not written down: {e}");
+    }
+    let went = go(d, l, Some((&of, false)), Some(draft), false);
+    // what is kept says something else: that never goes by itself
+    if matches!(went, Ok(Sent::Later)) && matches!(drafts::says(d, &draft.id, &of), Ok(false)) {
+        drafts::settled(d, &draft.id, &of);
+        return Err("The mail service did not answer: not sent".into());
+    }
+    settle(d, draft, &of, &went);
+    went
+}
+
+fn settle(d: &Device, draft: &DraftRef, of: &str, went: &Result<Sent, String>) {
+    // locked meanwhile, it waits on
+    if !matches!(went, Ok(Sent::Later | Sent::Stopped)) && d.account_key().is_ok() {
+        drafts::settled(d, &draft.id, of);
+    }
+}
+
+/// The mails that wait, sent if the mail service answers now, and one a call:
+/// the window says each time what it has in hand. How many went
+/// and still wait, and what the person has to look at
+pub(crate) fn send_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
+    // one at a time
+    let sitting = d.this_sitting().ok_or("locked")?;
+    if sitting.memory(|t: &mut Trying| std::mem::replace(&mut t.0, true)) != Some(false) {
+        return Ok(json!({ "sent": 0, "waiting": 1, "problems": [] }));
+    }
+    let out = try_waiting(d, but);
+    sitting.memory(|t: &mut Trying| t.0 = false);
+    out
+}
+
+/// Whether what waits is being sent now
+#[derive(Default)]
+struct Trying(bool);
+
+impl commonty_app_device::sitting::OfSitting for Trying {
+    const APP: &'static str = "mail";
+}
+
+fn try_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
+    let (mut sent, mut waiting, mut problems) = (0, 0, Vec::new());
+    let mut heard = true;
+    for id in drafts::waiting(d)? {
+        if !heard || sent > 0 || but.contains(&id) {
+            waiting += 1;
+            continue;
+        }
+        // as it is now: the one before it may have taken long
+        let (draft, t, of) = match drafts::still_waits(d, &id) {
+            Ok(Some(now)) => now,
+            Ok(None) => continue,
+            Err(e) => {
+                eprintln!("mail: waits, its draft cannot be read now: {e}");
+                waiting += 1;
+                continue;
+            }
+        };
+        let mut say = |why: String| problems.push(json!({ "id": draft.id, "why": why }));
+        let files = match drafts::attached(d, &t.files) {
+            Ok(files) => files,
+            Err(e) => {
+                eprintln!("mail: waits for an attached file: {e}");
+                waiting += 1;
+                continue;
+            }
+        };
+        let letter = Letter { to: &t.to, cc: &t.cc, bcc: &t.bcc, subject: &t.subject, body: &t.body, confirm: &BTreeMap::new(), files: &files };
+        let went = go(d, &letter, Some((&of, true)), Some(&draft), false);
+        settle(d, &draft, &of, &went);
+        match went {
+            Ok(Sent::Stopped) => {}
+            Ok(Sent::Done(kept)) => {
+                sent += 1;
+                if let Some(why) = kept {
+                    say(format!("Sent. The copy in Sent was not kept: {why}"));
+                }
+            }
+            Ok(Sent::Later) => {
+                heard = false;
+                waiting += 1;
+            }
+            Ok(Sent::Aliases(whose)) => say(format!("Not sent: {}", whose.iter().map(|(a, who)| format!("{a} reaches {who}")).collect::<Vec<_>>().join(", "))),
+            Err(why) => say(why),
+        }
+    }
+    Ok(json!({ "sent": sent, "waiting": waiting, "problems": problems }))
+}
+
+// `of`: what Send was pressed for (drafts::content), and whether it goes by
+// itself: then only while it still waits and says that
+fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>, check: bool) -> Result<Sent, String> {
     let account = &d.account_key()?;
     let key = d.with_client(|c| Ok(c.device_key()))?;
     if l.subject.chars().any(char::is_control) || l.subject.len() > 300 {
@@ -206,6 +310,8 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     let people = match reach(d, l, &all, &begun.had, key.clone())? {
         Reached::All(people) => people,
         Reached::Aliases(whose) => return Ok(Sent::Aliases(whose)),
+        Reached::Nobody if draft.is_some() || check => return Ok(Sent::Later),
+        Reached::Nobody => return Err("The mail service did not answer: not sent".into()),
     };
     let me = d.bound().map(|b| b.username).unwrap_or_default();
     let date = commonty_app_device::device::now();
@@ -220,7 +326,14 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     }
 
     let signer = Signer(key);
-    let agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        // (a large mail may take long to go up a slow line)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_send_body(Some(Duration::from_secs(20 * 60)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .build()
+        .into();
     let post = Post { d, account, signer: &signer, agent };
     let summary = Summary { subject: l.subject.to_string(), date: date.to_string(), received: date, ..Summary::default() };
     let st = d.fresh_state()?;
@@ -285,7 +398,7 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     // cut off before that the last time: the same copy, before more have it
     copied(&mut on)?;
     let mut missing: Vec<(&str, String)> = Vec::new();
-    let mut unknown = false;
+    let (mut unknown, mut stopped) = (false, false);
     for p in &people {
         // no answer from the service: the others would wait for none either
         if unknown {
@@ -294,6 +407,20 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
         }
         let whom = hex::encode(p.account);
         let raw = compose(&named(d, &all, &p.name), id_for("message-id", draft, &[&whom]))?;
+        if let Some((of, true)) = of {
+            match drafts::still_waits(d, &draft.id) {
+                Ok(Some(now)) if now.2 == of => {}
+                Ok(_) => {
+                    stopped = true;
+                    break;
+                }
+                Err(e) => {
+                    unknown = true;
+                    missing.push((&p.name, e));
+                    continue;
+                }
+            }
+        }
         match post.deliver(p, id_for("message", draft, &[&whom]), true, &summary, &raw) {
             Went::Arrived => {
                 #[cfg(all(test, unix))]
@@ -314,17 +441,22 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     if let Err(e) = copied(&mut on) {
         eprintln!("mail: that Sent has the copy is not written down: {e}");
     }
-    if missing.is_empty() {
-        drafts::delivered(d, &on.draft);
+    if missing.is_empty() && !stopped {
+        drafts::delivered(d, &on.draft, of.map_or("", |of| of.0));
         return Ok(Sent::Done(kept));
     }
-    if !unknown {
-        drafts::not_sent(d, &on.draft.id);
-        // nobody has it: it can be changed again
-        if first && on.begun.had.is_empty() {
-            on.begun = Default::default();
-            on.save()?;
-        }
+    if unknown {
+        eprintln!("mail: waits, no answer: {}", missing[0].1);
+        return Ok(Sent::Later);
+    }
+    drafts::not_sent(d, &on.draft.id);
+    // nobody has it: it can be changed again
+    if first && on.begun.had.is_empty() {
+        on.begun = Default::default();
+        on.save()?;
+    }
+    if stopped {
+        return Ok(Sent::Stopped);
     }
     let have = on.begun.had.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", ");
     let why = missing[0].1.clone();
@@ -336,6 +468,8 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
 }
 
 enum Reached {
+    // no answer from the services
+    Nobody,
     All(Vec<Person>),
     Aliases(BTreeMap<String, String>),
 }
@@ -356,12 +490,25 @@ fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::
     }
     let hold = d.mail_hold(key)?;
     let users = d.users()?;
-    let st = d.fresh_state()?;
+    let heard = users.answered();
+    let st = match d.fresh_state() {
+        Ok(st) => st,
+        Err(e) if users.answered() == heard => {
+            eprintln!("mail: waits, the users service gave no answer: {e}");
+            return Ok(Reached::Nobody);
+        }
+        Err(e) => return Err(e),
+    };
     let mut found = Vec::new();
     for (name, role) in new {
-        let at = match hold.call("lookup", json!({ "address": name }), 1 << 16)? {
-            Answer::Json(v) => v,
-            Answer::Bytes(_) => return Err("the mail service answered something else".into()),
+        let at = match hold.call("lookup", json!({ "address": name }), 1 << 16) {
+            Ok(Answer::Json(v)) => v,
+            Err(e) if hold.unheard() => {
+                eprintln!("mail: waits, the mail service gave no answer: {e}");
+                return Ok(Reached::Nobody);
+            }
+            Err(e) => return Err(e),
+            Ok(Answer::Bytes(_)) => return Err("the mail service answered something else".into()),
         };
         let routed = commonty_accounts::users::hex32(at["account"].as_str().unwrap_or_default()).ok();
         let account = if name.contains('.') {
@@ -497,19 +644,24 @@ pub(crate) mod stop {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
     use std::sync::Mutex;
-    // after how many copies, by the device's folder
-    static AT: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
+    type Then = Box<dyn FnOnce() -> Result<(), String> + Send>;
+    // after how many copies, and what happens there, by the device's folder
+    static AT: Mutex<BTreeMap<PathBuf, (usize, Then)>> = Mutex::new(BTreeMap::new());
     pub(crate) fn after(d: &Device, copies: usize) {
-        AT.lock().unwrap().insert(d.dir.clone(), copies);
+        then(d, copies, Box::new(|| Err("stopped".into())));
+    }
+    pub(crate) fn then(d: &Device, copies: usize, what: Then) {
+        AT.lock().unwrap().insert(d.dir.clone(), (copies, what));
     }
     pub(super) fn here(d: &Device) -> Result<(), String> {
         let mut at = AT.lock().unwrap();
-        let Some(n) = at.get_mut(&d.dir) else { return Ok(()) };
+        let Some((n, _)) = at.get_mut(&d.dir) else { return Ok(()) };
         *n -= 1;
         if *n > 0 {
             return Ok(());
         }
-        at.remove(&d.dir);
-        Err("stopped".into())
+        let (_, what) = at.remove(&d.dir).unwrap();
+        drop(at);
+        what()
     }
 }

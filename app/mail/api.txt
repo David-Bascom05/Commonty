@@ -49,6 +49,7 @@ crate::mail: pub use crate::words::WORDS
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records
 crate::send: impl Post<'_>
+crate::send: impl commonty_app_device::sitting::OfSitting for Trying
 crate::texts: impl OfSitting for Last
 crate::texts: impl OfSitting for Opened
 crate::texts: impl Search

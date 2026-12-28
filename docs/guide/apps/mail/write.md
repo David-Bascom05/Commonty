@@ -20,4 +20,5 @@ description: Send mail to one or several members.
 - It says the name is an alias: check the member it names, then click the button to send to them.
 - **Reply** is greyed out: the message says why, for example mail from outside cannot be answered.
 - Some have the mail and some do not: it is under **Drafts** and says who has it. **Send** goes to the others only.
+- You are offline: the mail is under **Drafts** as "Waiting to send" and goes by itself once you are online.
 - It says the copy in Sent was not kept: the mail went; only your copy is missing.

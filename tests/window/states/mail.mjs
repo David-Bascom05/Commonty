@@ -22,7 +22,7 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
-      people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
+      people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits, waits: window.__waits }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
@@ -31,6 +31,8 @@ const APP = `(() => {
         // the first went to several
         people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
         answer: { to: ["bob"], cc: [], bcc: [] }, answerAll: a.id === "1" ? { to: ["bob", "carol"], cc: ["jacob"], bcc: [] } : null },
+      send: a.do === "send" && ((window.__waits = Boolean(window.__away)) ? { ok: true, waits: true } : { ok: true }),
+      sendWaiting: a.do === "sendWaiting" && (a.but.includes("d1") ? { sent: 0, waiting: 1, problems: [] } : { sent: window.__waits && !window.__away ? 1 : 0, waiting: 0, problems: [], done: (window.__waits = Boolean(window.__waits && window.__away)) }),
       forward: a.do === "forward" && files.map((f) => ({ ...f, hash: "" })) })[a.do],
   };
   // what is written to is remembered: the labels, and what was asked for
@@ -187,7 +189,7 @@ await look({
         await p.run(`[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("plan.pdf")).querySelector("c-button button").click()`);
         await see(over, "a PDF does not open over the mail");
         const press = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
-        const acts = `window.__mail.filter((a) => a.do !== "list" && a.do !== "takeIn").length`;
+        const acts = `window.__mail.filter((a) => !["list", "takeIn", "sendWaiting"].includes(a.do)).length`;
         const had = await p.run(acts);
         for (const k of ["e", "j", "u", "!", "r", "x"]) { await press(k); await pause(); }
         if (!await p.run(`${over} && ${shows("A subject that", "2")}`) || await p.run(acts) !== had) found.push("a key acts on the mail behind a PDF");
@@ -404,8 +406,9 @@ await look({
       await see(`document.querySelector(".reply textarea").readOnly`, "a mail being sent can be typed in");
       await p.run(`import("./app.js").then((m) => m.go("addresses"))`);
       await see(`document.querySelector(".addresses")`, "Addresses does not open");
-      await p.run(`window.__held = null; window.__answer("the line is down")`);
+      await p.run(`window.__held = null; window.__fails = "send"; window.__why = "the line is down"`);
       await see(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("the line is down"))`, "a mail that was not sent, its screen left, is not said to be");
+      await p.run("window.__fails = null; window.__answer()");
       await mail();
       await open1();
       await answer();
@@ -434,6 +437,31 @@ await look({
       await p.run(`window.dispatchEvent(new CustomEvent("commonty-finish", { detail: [] }))`);
       await see(gone, "a mail that waits does not go when the app ends");
       await see(tells("Sent"), "a mail that went is not said to be sent");
+      // nothing answers: it waits, says so under Drafts, and goes by itself
+      await mail();
+      await open1();
+      await answer();
+      await writes("the whole answer");
+      await p.run(`window.__away = true; window.__held = "checkSend"; ${sending}`);
+      await see(tells("Sending"), "with no line a mail does not leave the screen");
+      await see(tells("Sends when you are online"), "a mail that waits does not say so");
+      await mail();
+      await press("Drafts");
+      await see(`document.querySelector(".items").innerText.includes("Waiting to send")`, "Drafts does not say what waits");
+      await p.run(`window.__away = false; window.__held = null; document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.dispatchEvent(new CustomEvent("commonty-reach", { detail: { offline: false } }))`);
+      await see(`${tells("Sent")} && !document.querySelector(".items").innerText.includes("Waiting to send")`, "what waited does not go once there is a line");
+      // one that waits and is discarded does not go while there is an Undo, and waits again after it
+      await p.run(`window.__waits = window.__away = true; window.__mail.push({ do: "draftSave", id: "d1", text: { to: "bob", cc: "", bcc: "", subject: "Half a letter", body: "as it waits", files: [] } }); import("./app.js").then((m) => m.go("compose", { draft: "d1" }))`);
+      await see(`document.querySelector("#compose-subject")?.value === "Half a letter"`, "a draft that waits does not open");
+      await p.run(`window.__from = window.__mail.length; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Discard")).click()`);
+      const since = (is) => `window.__mail.slice(window.__from).some((a) => ${is})`;
+      await see(since(`a.do === "draftHold" && a.id === "d1" && a.held`), "a mail that waits is not held when it is discarded");
+      await p.run(`window.__away = false; window.dispatchEvent(new CustomEvent("commonty-reach", { detail: { offline: false } }))`);
+      await see(since(`a.do === "sendWaiting"`), "what waits is not tried once there is a line");
+      if (!await p.run(`window.__mail.slice(window.__from).filter((a) => a.do === "sendWaiting").every((a) => a.but.includes("d1"))`)) found.push("a mail that waits goes after it was discarded");
+      await p.run(`[...document.querySelectorAll(".c-toast")].find((t) => t.textContent.includes("Draft discarded")).querySelector("button").click()`);
+      await see(since(`a.do === "draftHold" && a.id === "d1" && !a.held`), "a mail that waited does not wait again after Undo");
+      await p.run(`window.__waits = false; document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
       // Drafts are not filtered: no filter stands over them
       await mail();
       await press("Drafts");
