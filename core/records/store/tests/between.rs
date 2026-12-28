@@ -186,12 +186,21 @@ fn texts(db: &Db) -> BTreeSet<String> {
     db.list(&T, usize::MAX).into_iter().filter_map(|id| db.text(&T, id, TEXT)).collect()
 }
 
+#[derive(Clone, Default)]
+struct Less {
+    out: BTreeSet<u64>,
+    holds: BTreeSet<u64>,
+}
+
 struct World<'a> {
     place: &'a DirStore,
     /// a second box, in half the histories
     second: Option<&'a DirStore>,
     devices: Vec<RefCell<Device>>,
-    rng: RefCell<Rng>,
+    /// the steps left out, and those whose connection holds, as a history is
+    /// made smaller; and every step there was
+    less: &'a Less,
+    steps: RefCell<Vec<u64>>,
     did: RefCell<Vec<String>>,
     put_back: Cell<bool>,
     step: Cell<u64>,
@@ -201,22 +210,25 @@ struct World<'a> {
 }
 
 impl World<'_> {
-    fn below(&self, n: u64) -> u64 {
-        self.rng.borrow_mut().below(n)
-    }
     fn tell(&self, deep: usize, what: String) {
         self.did.borrow_mut().push(format!("{}{what}", "    ".repeat(deep)));
     }
     /// One thing done by a device that is not in the middle of something
-    fn act(&self, deep: usize) {
+    fn act(&self, deep: usize, id: u64) {
+        self.steps.borrow_mut().push(id);
+        if self.less.out.contains(&id) {
+            return;
+        }
+        // each step draws its own, so that another can be left out
+        let mut rng = Rng(id);
         let free: Vec<usize> = (0..self.devices.len()).filter(|i| self.devices[*i].try_borrow_mut().is_ok()).collect();
         if free.is_empty() {
             return;
         }
-        let i = free[self.below(free.len() as u64) as usize];
+        let i = free[rng.below(free.len() as u64) as usize];
         let mut d = self.devices[i].borrow_mut();
         let step = self.step.replace(self.step.get() + 1);
-        match self.below(100) {
+        match rng.below(100) {
             0..=11 => {
                 let next = step + 1;
                 let who = d.who;
@@ -228,7 +240,7 @@ impl World<'_> {
             }
             12..=15 if !d.shows.is_empty() => {
                 let shows: Vec<String> = d.shows.iter().cloned().collect();
-                let note = shows[self.below(shows.len() as u64) as usize].clone();
+                let note = shows[rng.below(shows.len() as u64) as usize].clone();
                 self.tell(deep, format!("{i} deletes {note}"));
                 let id = d.ids[&note];
                 let done = d.db().edit(&T, |e| e.delete(id));
@@ -284,15 +296,17 @@ impl World<'_> {
                 self.put_back.set(true);
             }
             what => {
-                let (then, cut) = (self.below(40), if self.below(3) == 0 { self.below(50) } else { u64::MAX });
-                let others = if deep < 2 && self.below(2) == 0 { 1 + self.below(6) } else { 0 };
+                let (then, cut) = (rng.below(40), if rng.below(3) == 0 { rng.below(50) } else { u64::MAX });
+                let holds = self.less.holds.contains(&id);
+                let cut = if holds { u64::MAX } else { cut };
+                let others = if deep < 2 && rng.below(2) == 0 { 1 + rng.below(6) } else { 0 };
                 let offers = what >= 90;
                 let line = Line {
                     to: self.place,
                     calls: Cell::new(0),
                     then: (then, RefCell::new((others > 0).then(|| -> Act { Box::new(move || {
                         // what goes wrong in there is said once the store is let go
-                        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (0..others).for_each(|_| self.act(deep + 1))));
+                        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (0..others).for_each(|n| self.act(deep + 1, Rng(id + 1 + n).below(u64::MAX)))));
                         if let Err(e) = done {
                             *self.wrong.borrow_mut() = Some(e);
                         }
@@ -301,7 +315,8 @@ impl World<'_> {
                 };
                 self.tell(deep, format!("{i} {} (others at {then}: {others}, cut at {cut})", if offers { "offers" } else { "syncs" }));
                 // the second box may be out of reach, from the start or from some call on
-                let cut = if self.second.is_some() && self.below(3) == 0 { self.below(50).saturating_sub(15) } else { u64::MAX };
+                let cut = if self.second.is_some() && rng.below(3) == 0 { rng.below(50).saturating_sub(15) } else { u64::MAX };
+                let cut = if holds { u64::MAX } else { cut };
                 let other = self.second.map(|to| Line { to, calls: Cell::new(0), then: (0, RefCell::new(None)), cut });
                 let boxes: Vec<&dyn PieceStore> = [&line as &dyn PieceStore].into_iter().chain(other.iter().map(|o| o as &dyn PieceStore)).collect();
                 if self.second.is_some() {
@@ -326,7 +341,7 @@ fn env(name: &str, or: u64) -> u64 {
     std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(or)
 }
 
-fn history(seed: u64, tell: bool) {
+fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     let d = tempfile::TempDir::new().unwrap();
     let place = DirStore::create_local(&d.path().join("box")).unwrap();
     let second = (env("BETWEEN_BOXES", 1 + seed % 2) == 2).then(|| DirStore::create_local(&d.path().join("second")).unwrap());
@@ -339,10 +354,10 @@ fn history(seed: u64, tell: bool) {
         })
         .collect();
     let copies = rng.below(3) == 0;
-    let world = World { place: &place, second: second.as_ref(), devices, rng: RefCell::new(rng), did: RefCell::default(), put_back: Cell::new(false), step: Cell::new(0), wrong: RefCell::default(), copies };
+    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), put_back: Cell::new(false), step: Cell::new(0), wrong: RefCell::default(), copies };
     let run = std::panic::AssertUnwindSafe(|| {
-        while world.step.get() < env("BETWEEN_STEPS", 50) {
-            world.act(0);
+        for _ in 0..env("BETWEEN_STEPS", 25) {
+            world.act(0, rng.below(u64::MAX));
         }
         let mut said = Vec::new();
         for round in 0..5 {
@@ -385,17 +400,71 @@ fn history(seed: u64, tell: bool) {
         }
     });
     if let Err(e) = std::panic::catch_unwind(run) {
+        STEPS.with(|s| *s.borrow_mut() = world.steps.take());
         if tell {
             println!("seed {seed}:\n  {}", world.did.borrow().join("\n  "));
         }
         std::panic::resume_unwind(e);
+    }
+    world.steps.take()
+}
+
+thread_local! {
+    /// the steps of the last history that went wrong
+    static STEPS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What went wrong, without its numbers
+fn goes_wrong(seed: u64, less: &Less) -> Option<(String, String)> {
+    let e = std::panic::catch_unwind(|| history(seed, false, less)).err()?;
+    let said = e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+    Some((said.chars().filter(|c| !c.is_ascii_digit()).take(30).collect(), said))
+}
+
+/// The smallest history that still goes wrong the same way
+fn smallest(seed: u64) -> Less {
+    // names of logs are drawn anew each time, so some go wrong only now and then
+    let same = |less: &Less, kind: &str| (0..env("BETWEEN_TRIES", 12)).any(|_| goes_wrong(seed, less).is_some_and(|w| w.0 == kind));
+    let mut less = Less::default();
+    let kind = (0..50).find_map(|_| goes_wrong(seed, &less)).expect("it does not go wrong").0;
+    loop {
+        let steps: Vec<u64> = STEPS.with(|s| s.borrow().clone()).into_iter().filter(|s| !less.out.contains(s)).collect();
+        let before = (less.out.len(), less.holds.len());
+        let mut size = steps.len().div_ceil(2);
+        while size > 0 {
+            for some in steps.chunks(size) {
+                let mut fewer = less.clone();
+                fewer.out.extend(some);
+                if fewer.out.len() > less.out.len() && same(&fewer, &kind) {
+                    less = fewer;
+                }
+            }
+            size /= 2;
+        }
+        for step in steps.iter().filter(|s| !less.out.contains(s)).copied().collect::<Vec<_>>() {
+            let mut fewer = less.clone();
+            if fewer.holds.insert(step) && same(&fewer, &kind) {
+                less = fewer;
+            }
+        }
+        if before == (less.out.len(), less.holds.len()) {
+            return less;
+        }
     }
 }
 
 #[test]
 fn others_act_in_the_middle_of_a_sync() {
     if let Ok(one) = std::env::var("BETWEEN_ONLY") {
-        return history(one.parse().unwrap(), true);
+        history(one.parse().unwrap(), true, &Less::default());
+        return;
+    }
+    if let Ok(one) = std::env::var("BETWEEN_SMALLEST") {
+        let seed = one.parse().unwrap();
+        let less = smallest(seed);
+        println!("SMALLEST");
+        (0..50).for_each(|_| drop(history(seed, true, &less)));
+        return;
     }
     let (from, n) = (env("BETWEEN_FROM", 0), env("BETWEEN_SEEDS", 60));
     let next = AtomicU64::new(from);
@@ -407,9 +476,7 @@ fn others_act_in_the_middle_of_a_sync() {
                 if seed >= from + n {
                     break;
                 }
-                if let Err(e) = std::panic::catch_unwind(|| history(seed, false)) {
-                    let said = e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-                    let kind: String = said.chars().filter(|c| !c.is_ascii_digit()).take(40).collect();
+                if let Some((kind, said)) = goes_wrong(seed, &Less::default()) {
                     wrong.lock().unwrap().entry(kind).or_insert((0, seed, said)).0 += 1;
                 }
             });
