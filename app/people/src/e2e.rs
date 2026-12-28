@@ -1624,8 +1624,8 @@ impl commonty_shared_notify::System for Screen {
 // unlock never, and somebody who is no friend tells nothing by inviting
 #[test]
 fn what_comes_is_told_once_and_a_strangers_server_never() {
-    let (w, p) = World::new(&["ann", "ben", "cat"]);
-    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let (w, p) = World::new(&["ann", "ben", "cat", "dan", "eve", "fay"]);
+    let (ann, ben, cat, dan, eve, fay) = (&p[0], &p[1], &p[2], &p[3], &p[4], &p[5]);
     let (tx, rx) = std::sync::mpsc::channel();
     assert!(ann.notes.set(commonty_shared_notify::Board::new(move || Some(std::boxed::Box::new(Screen(tx))))).is_ok());
     ann.locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1682,10 +1682,43 @@ fn what_comes_is_told_once_and_a_strangers_server_never() {
     look();
     assert!(none(), "told of what she asked for");
 
-    // the next sitting begins with what is there
-    ann.lock(commonty_app_core::lock::Why::Asked);
-    ann.unlock(Some("654321")).unwrap();
-    while rx.recv_timeout(Duration::from_millis(80)).is_ok_and(|s| s.ends_with("away")) {}
+    // what is there at the unlock is not told again; what came while locked is
+    dan.people(&Ask::Ask { person: id(ann) }).unwrap();
+    w.until(&[ann, dan], "dan asks", || names(ann, "asks") == ["dan"]);
     look();
-    assert!(none(), "told again after a lock");
+    assert!(said().starts_with("dan asks"));
+    let locked = |meanwhile: &dyn Fn(), unreached: &dyn Fn()| {
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        while rx.recv_timeout(Duration::from_millis(80)).is_ok_and(|s| s.ends_with("away")) {}
+        meanwhile();
+        ann.unlock(Some("654321")).unwrap();
+        crate::news::before(&ann.this_sitting().unwrap());
+        unreached();
+        assert!(none(), "told again after a lock");
+        w.reach(ann);
+    };
+    locked(&|| {
+        eve.people(&Ask::Ask { person: id(ann) }).unwrap();
+        w.until(&[eve], "it is sent", || sent(eve));
+    }, &|| {});
+    w.until(&[ann], "eve asks", || names(ann, "asks") == ["dan", "eve"]);
+    look();
+    assert_eq!(said(), "eve asks to be your friend: Accept or decline in Friends");
+    locked(&|| {}, &|| {});
+    look();
+    assert!(none(), "told again");
+
+    // on a device just signed in, what it reads first is what was there
+    locked(&|| {
+        fay.people(&Ask::Ask { person: id(ann) }).unwrap();
+        w.until(&[fay], "it is sent", || sent(fay));
+        // (only now: a round still under way at the lock may have written it again)
+        std::fs::remove_file(ann.dir.join("friends-looked")).unwrap();
+    }, &|| {
+        rounds(ann);
+        look();
+    });
+    w.until(&[ann], "fay asks", || names(ann, "asks") == ["dan", "eve", "fay"]);
+    look();
+    assert!(none(), "a first look is not news");
 }
