@@ -3,6 +3,7 @@
 //! here or another device, reaches nobody twice.
 use crate::mail::{devices_in, entry_of, last_list, message_file, MailExt, Signer};
 use crate::{drafts, lists, words};
+use commonty_accounts::users::Users;
 use commonty_accounts_core::log::Key;
 use commonty_app_core::commands::{DraftRef, Had, MailEntry, People, Role};
 use commonty_app_core::message::{self, Attached, MOST_PEOPLE};
@@ -493,7 +494,8 @@ fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::
     let heard = users.answered();
     let st = match d.fresh_state() {
         Ok(st) => st,
-        Err(e) if users.answered() == heard => {
+        // (another's question can have been answered meanwhile)
+        Err(e) if Users::unreachable(&e) || users.answered() == heard => {
             eprintln!("mail: waits, the users service gave no answer: {e}");
             return Ok(Reached::Nobody);
         }
@@ -551,6 +553,10 @@ fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::
         }
         let verified = users.verified_mail_key(&st, &account);
         d.save_seen_keys(&users)?;
+        if let Some(e) = verified.as_ref().err().filter(|e| Users::unreachable(e)) {
+            eprintln!("mail: waits, the users service gave no answer: {e}");
+            return Ok(Reached::Nobody);
+        }
         let (gen, key) = verified.map_err(|e| format!("{name}: {e}"))?;
         if !at["mail"].is_null() && at["mail"]["key"].as_str() != Some(hex::encode(key).as_str()) {
             return Err(format!("the mail service holds another key for {name}: not sent"));
