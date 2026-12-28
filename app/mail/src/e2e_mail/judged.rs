@@ -173,3 +173,57 @@ fn mail_that_does_not_open_is_said_and_a_cut_emoji_or_no_time_hides_nothing() {
     ann.mail(&Mail::TakeIn).unwrap();
     assert_eq!(ann.mail(&Mail::List { filter: MailFilter::default() }).unwrap()["notOpened"], json!([]));
 }
+
+#[test]
+fn a_member_whose_keys_count_began_again_is_written_to_after_a_restart_too() {
+    use commonty_app_device::trust;
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = w.member("ann");
+    let (bob, _) = &w.member("bob");
+    let (public, gen, _) = bob.test_mail_key();
+    let to = bob.account_key().unwrap();
+    let send = |ann: &Device| ann.mail(&Mail::Send { to: "bob".into(), cc: String::new(), bcc: String::new(), subject: "x".into(), body: "y".into(), confirm: Default::default(), files: vec![], draft: None });
+    // the service has this key of bob's, as his device signed it
+    let has = |key: Key, seq: u64| {
+        let me = bob.with_client(|c| Ok(c.device_key())).unwrap();
+        let sig = me.sign(&commonty_accounts_worker::mailside::mail_key_bytes(&w.svc.lock().unwrap().owner(), &to, &me.public(), seq, gen, &key));
+        w.svc.lock().unwrap().serve_mail_key_unchecked(to, commonty_accounts_worker::mailside::MailKey { gen, key: hex::encode(key), seq, by: hex::encode(me.public()), sig: hex::encode(sig) });
+        pump(&w.svc, &w.mail, now());
+    };
+    let again = |ann: Device| {
+        ann.lock(Why::Asked);
+        drop(ann);
+        let ann = w.device("ann");
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        ann
+    };
+    has(public, 3);
+    send(&ann).unwrap();
+    let ann = again(ann);
+    has(public, 1);
+    send(&ann).unwrap();
+    // a key of the same generation that is not the one seen
+    let ann = again(ann);
+    has([9; 32], 1);
+    assert!(send(&ann).unwrap_err().contains("older"));
+    has(public, 4);
+    send(&ann).unwrap();
+    // an earlier version reads its file as ever, and moves its count on; what
+    // stands beside another count is not gone by
+    let file = ann.dir.join(trust::MAIL_KEYS);
+    let rows = trust::read(&ann.dir, trust::MAIL_KEYS, |r: (String, u64, u64)| Some(r)).unwrap();
+    assert_eq!(rows, [(hex::encode(to), 4, gen)]);
+    let ann = again(ann);
+    commonty_storage::kept::write_twice(&file, &serde_json::to_vec(&[(hex::encode(to), 6, gen)]).unwrap()).unwrap();
+    assert!(send(&ann).unwrap_err().contains("older"));
+    // damaged, it holds nothing up, and is whole again after
+    let ann = again(ann);
+    for f in commonty_storage::kept::twins(&ann.dir.join(trust::MAIL_KEYS_WHOLE)) {
+        std::fs::write(f, b"no rows").unwrap();
+    }
+    has(public, 7);
+    send(&ann).unwrap();
+    let whole = trust::read(&ann.dir, trust::MAIL_KEYS_WHOLE, |r: (String, u64, u64, String)| Some(r)).unwrap();
+    assert_eq!(whole, [(hex::encode(to), 7, gen, hex::encode(public))]);
+}
