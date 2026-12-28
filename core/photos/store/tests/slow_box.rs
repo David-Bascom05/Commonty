@@ -142,6 +142,9 @@ impl Blobs for Overtaken<'_> {
     fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
     fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
     fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    // these ask no box (`merged::change_on`, `merged::update_here`)
+    fn change(&self, n: &str, join: commonty_storage::merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> { self.mem.change(n, join, seen, before, mine) }
+    fn update_here(&self, n: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.mem.update_here(n, join, change) }
     fn age(&self) -> Option<i64> { Some(0) }
 }
 

@@ -121,7 +121,7 @@ impl PhotosMendExt for Device {
             // one that does not draw stays as it is
             let Ok(r) = commonty_photos_render::picture(&screen, 1) else { continue };
             let _one = crate::photos::writer();
-            match p.write().draw_again(b, &id, &r) {
+            match p.draw_again(b, &id, &r) {
                 Ok(()) => made += 1,
                 Err(e) => { eprintln!("photos: grid pictures stopped, {made} made: {e}"); return false; }
             }
