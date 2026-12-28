@@ -201,8 +201,15 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     }
     let stage: Stage = adapter::read_json(&credentials.join("stage"))?;
     stage.verify_manifest(&assignment)?;
-    let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, std::fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string()), now()?)?;
+    // whose key a private job was staged under, and whether it is of a run
+    // this box holds the pack of: root's word, in the unit's credentials
+    let owner = fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string());
+    let run = credentials.join("run").exists();
+    let check = || match run {
+        true => AuthorizedInput::verify_run(&stage.evidence, &assignment, &config.start_pins, owner.is_some(), now()?),
+        false => AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, owner.clone(), now()?),
+    };
+    let authorized = check()?;
     let input = authorized.input();
     // a label's current image is chosen once, here, and named in the output
     let image = config.installed.image(input)?.0.clone();
@@ -349,7 +356,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
             let image = config.installed.chosen(input, &request.image)?.name.clone().unwrap_or_else(|| request.image.clone());
             // a disk a job of a workflow, so jobs running side by side do not
             // replace each other's; a matrix's legs share their job's
-            let key = crate::cache::Store::job_key(&crate::cache::Store::key("", &wanted.repo, &image), &input.workflow, &input.job);
+            let key = crate::cache::Store::job_key(&crate::cache::Store::key("", &wanted.repo, &image), &input.workflow, &input.job_name);
             let at = attempt_data.join("cache.qcow2");
             match store.overlay(&key, &at, cfg.gib << 30) {
                 Ok(base) => Some((store, key, at, base, wanted.write)),
@@ -364,8 +371,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let attached = cache.as_ref().map(|(_, _, at, base, _)| (at.as_path(), base.path()));
     // Preparation may take longer than a grant's freshness window. Never turn
     // a once-valid staged grant into authority for a delayed first execution.
-    let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, std::fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string()), now()?)?;
+    let authorized = check()?;
     if cancelled.exists() {
         store.cancel_prepared()?;
         return Ok(());
@@ -388,10 +394,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
             write_cap,
         )
         .and_then(|output| store.candidate(output, &authorized));
-        if result.is_err() {
-            store.lost()?;
-        }
-        return result;
+        return ended(config, id, &mut store, result);
     }
     let engine = config.installed.engine(authorized.input(), &request.image)?;
     // which engine ran it, in the attempt unit's log
@@ -493,7 +496,14 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         }
         store.candidate(output, &authorized)
     })();
-    if result.is_err() {
+    ended(config, id, &mut store, result)
+}
+
+/// The attempt is over. One without a result says why first, so that it is
+/// not taken for one cut off with the box
+fn ended(config: &Config, id: &str, store: &mut AttemptStore, result: Result<(), String>) -> Result<(), String> {
+    if let Err(why) = &result {
+        atomic_write(&adapter::ended_mark(config, id), why.as_bytes())?;
         store.lost()?;
     }
     result

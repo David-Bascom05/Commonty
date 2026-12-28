@@ -9,6 +9,8 @@ pub mod runas;
 pub mod guest;
 #[cfg(unix)]
 pub mod host;
+#[cfg(unix)]
+pub mod machines;
 pub mod runner;
 pub mod transport;
 pub mod vm;
@@ -110,7 +112,21 @@ impl AuthorizedInput {
         owner: Option<String>,
         now: u64,
     ) -> Result<Self, String> {
-        let checked = commonty_ci_client::start::verify(evidence, assignment, pins, owner.as_deref(), now)?;
+        Self::matching(commonty_ci_client::start::verify(evidence, assignment, pins, owner.as_deref(), now)?, assignment)
+    }
+
+    /// An attempt of a run the box holds the pack of (machines.rs)
+    pub fn verify_run(
+        evidence: &commonty_ci_client::start::Evidence,
+        assignment: &JobAssignment,
+        pins: &commonty_ci_client::start::Pins,
+        own: bool,
+        now: u64,
+    ) -> Result<Self, String> {
+        Self::matching(commonty_ci_client::start::verify_run(evidence, assignment, pins, own, now)?, assignment)
+    }
+
+    fn matching(checked: commonty_ci_client::start::Checked, assignment: &JobAssignment) -> Result<Self, String> {
         let verified = checked.input();
         if verified.job != assignment.job
             || verified.requirements != assignment.requirements

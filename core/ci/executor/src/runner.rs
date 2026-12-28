@@ -19,6 +19,8 @@ use std::{
 
 /// How often one job is started again after power cuts
 const MOST_TRIES: u32 = 3;
+/// How long a job waits for a machine while the box is on
+const MOST_WAIT: u64 = 86_400;
 
 /// One leg of a job for the box's machines
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +39,8 @@ pub struct Start {
     pub secrets: BTreeSet<String>,
     pub resolved: Resolved,
     tries: u32,
+    /// when it could first begin
+    since: u64,
 }
 
 /// Where an attempt is, as the box's machines know it
@@ -48,13 +52,25 @@ pub enum At {
     /// begun, and cut off with the box
     Lost,
     Done(Conclusion, BTreeMap<String, String>),
+    /// begun, and over without a result though the box stayed on: why
+    Ended(String),
+}
+
+/// What came of asking for a machine
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Begun {
+    Yes,
+    /// not now: why. Asked again
+    Waits(String),
+    /// never here: why
+    No(String),
 }
 
 /// The box's machines
 pub trait Jobs {
     /// Begins an attempt; one begun already is left as it is. An error is
     /// tried again
-    fn start(&mut self, s: &Start) -> Result<(), String>;
+    fn start(&mut self, s: &Start) -> Result<Begun, String>;
     fn at(&mut self, id: &str) -> Result<At, String>;
     fn stop(&mut self, id: &str) -> Result<(), String>;
 }
@@ -64,6 +80,8 @@ pub struct Here<'a> {
     pub this_box: &'a str,
     pub own_box: bool,
     pub now: u64,
+    /// since when the box is on
+    pub up: u64,
     /// whether a key is a device the repository's owner lets start runs now
     pub counts: &'a dyn Fn(&[u8; 32]) -> bool,
 }
@@ -97,6 +115,7 @@ pub struct Runner<'a> {
     pack: &'a Pack,
     graphs: BTreeMap<String, Graph>,
     kept: Kept,
+    waiting: BTreeMap<String, String>,
 }
 
 fn attempt(run: &str, workflow: &str, job: &str, leg: usize, round: u32, tries: u32) -> String {
@@ -125,7 +144,7 @@ impl<'a> Runner<'a> {
                     flows.insert(f.path.clone(), Flow { progress, out: vec![], held: vec![], why: BTreeMap::new() });
                 }
                 let kept = Kept { run: run.clone(), round: 0, order: 0, approved: BTreeSet::new(), flows };
-                let new = Runner { at, pack, graphs, kept };
+                let new = Runner { at, pack, graphs, kept, waiting: BTreeMap::new() };
                 new.save()?;
                 return Ok(new);
             }
@@ -134,7 +153,7 @@ impl<'a> Runner<'a> {
         if kept.run != *run || !kept.flows.keys().eq(graphs.keys()) {
             return Err("the state here is another run's".into());
         }
-        Ok(Runner { at, pack, graphs, kept })
+        Ok(Runner { at, pack, graphs, kept, waiting: BTreeMap::new() })
     }
 
     fn save(&self) -> Result<(), String> {
@@ -168,6 +187,12 @@ impl<'a> Runner<'a> {
     /// Why a job of a workflow failed without running, if one did
     pub fn why(&self, workflow: &str, name: &str) -> Option<&str> {
         self.kept.flows.get(workflow)?.why.get(name).map(String::as_str)
+    }
+
+    /// The jobs that wait for a machine since the last `tick`, by their names,
+    /// each with what it waits for
+    pub fn waiting(&self) -> &BTreeMap<String, String> {
+        &self.waiting
     }
 
     /// The jobs that wait to be let into an environment, by their names
@@ -234,7 +259,11 @@ impl<'a> Runner<'a> {
                             continue;
                         }
                         At::Done(c, outputs) => (c, outputs),
-                        At::Never | At::Lost if stopped(&s) => (Conclusion::Cancelled, BTreeMap::new()),
+                        At::Never | At::Lost | At::Ended(_) if stopped(&s) => (Conclusion::Cancelled, BTreeMap::new()),
+                        At::Ended(why) => {
+                            state.why.insert(s.name.clone(), why);
+                            (Conclusion::Failure, BTreeMap::new())
+                        }
                         At::Never => match self.may_start(&s, here) {
                             Ok(()) => {
                                 begin.push(s.clone());
@@ -249,7 +278,7 @@ impl<'a> Runner<'a> {
                         At::Lost if s.tries < MOST_TRIES && self.pack.warrant.may_try_again(&s.workflow, &s.job) => {
                             let tries = s.tries + 1;
                             let id = attempt(&next.run, &s.workflow, &s.job, s.leg, next.round, tries);
-                            state.out.push(Start { id, tries, ..s });
+                            state.out.push(Start { id, tries, since: here.now, ..s });
                             moved = true;
                             continue;
                         }
@@ -271,7 +300,7 @@ impl<'a> Runner<'a> {
                         state.progress.report(&s.job, s.leg, Conclusion::Cancelled, BTreeMap::new())?;
                         moved = true;
                     } else if s.environment.as_ref().is_some_and(|e| next.approved.contains(&e.to_lowercase())) {
-                        state.out.push(s);
+                        state.out.push(Start { since: here.now, ..s });
                         moved = true;
                     } else {
                         state.held.push(s);
@@ -293,6 +322,7 @@ impl<'a> Runner<'a> {
                         secrets,
                         resolved: r.resolved,
                         tries: 0,
+                        since: here.now,
                     };
                     let waits = s.environment.as_ref().map(|e| e.to_lowercase()).is_some_and(|e| self.pack.waits.contains(&e) && !next.approved.contains(&e));
                     if waits {
@@ -308,13 +338,33 @@ impl<'a> Runner<'a> {
                 continue;
             }
             // each is on the disk since an earlier turn of this loop, or
-            // before a cut
+            // before a cut. One that fails keeps none of the others back
+            self.waiting.clear();
+            let (mut failed, mut refused) = (None, false);
             for s in &begin {
-                jobs.start(s)?;
+                match jobs.start(s) {
+                    Ok(Begun::Yes) => {}
+                    Ok(Begun::Waits(why)) => drop(self.waiting.insert(s.name.clone(), why)),
+                    Ok(Begun::No(why)) => {
+                        let state = self.kept.flows.get_mut(&s.workflow).ok_or("a workflow the run does not have")?;
+                        state.out.retain(|o| o.id != s.id);
+                        state.why.insert(s.name.clone(), why);
+                        state.progress.report(&s.job, s.leg, Conclusion::Failure, BTreeMap::new())?;
+                        refused = true;
+                    }
+                    Err(e) => failed = failed.or(Some(e)),
+                }
                 #[cfg(test)]
                 tests::cut()?;
             }
-            return Ok(());
+            if refused {
+                self.save()?;
+            }
+            match failed {
+                Some(e) => return Err(e),
+                None if refused => continue,
+                None => return Ok(()),
+            }
         }
     }
 
@@ -325,6 +375,9 @@ impl<'a> Runner<'a> {
             return Err("its environment or matrix comes from another job, so it gets no secret and may write nothing".into());
         }
         let digest = self.pack.flows.iter().find(|f| f.path == s.workflow).map(|f| commonty_ci_client::digest(&f.file)).unwrap_or_default();
+        if here.now.saturating_sub(s.since.max(here.up)) > MOST_WAIT {
+            return Err("no machine of the box was free for it within a day".into());
+        }
         w.may_start(
             &Asked {
                 this_box: here.this_box,
@@ -372,7 +425,7 @@ mod tests {
         *k == device().verifying_key().to_bytes()
     }
     fn here() -> Here<'static> {
-        Here { this_box: BOX, own_box: true, now: 1_500, counts: &hers }
+        Here { this_box: BOX, own_box: true, now: 1_500, up: 0, counts: &hers }
     }
 
     // `ships`: the jobs that publish
@@ -412,14 +465,19 @@ mod tests {
         fails: BTreeSet<String>,
         outputs: BTreeMap<String, BTreeMap<String, String>>,
         stopped: Vec<String>,
+        // the jobs no machine takes
+        says: BTreeMap<String, Begun>,
     }
     impl Jobs for Machines {
-        fn start(&mut self, s: &Start) -> Result<(), String> {
+        fn start(&mut self, s: &Start) -> Result<Begun, String> {
+            if let Some(b) = self.says.get(&s.name) {
+                return Ok(b.clone());
+            }
             if !self.at.contains_key(&s.id) {
                 self.at.insert(s.id.clone(), At::Running);
                 self.ran.push(s.clone());
             }
-            Ok(())
+            Ok(Begun::Yes)
         }
         fn at(&mut self, id: &str) -> Result<At, String> {
             Ok(self.at.get(id).cloned().unwrap_or(At::Never))
@@ -653,5 +711,41 @@ jobs:
             r.tick(&mut m, &then).unwrap();
             assert_eq!((m.names(), r.conclusion().unwrap()), (vec!["build"], Some(Conclusion::Failure)));
         }
+    }
+
+    #[test]
+    fn a_job_without_a_machine_waits_or_fails_and_keeps_no_other_back() {
+        let file = "on: push\njobs:\n  mac: {runs-on: macos-latest, steps: [{run: make}]}\n  big: {runs-on: nixos, steps: [{run: make}]}\n  a: {runs-on: nixos, steps: [{run: make}]}\n";
+        let d = tempfile::tempdir().unwrap();
+        let mut p = pack(file, &["mac", "big", "a"], &[]);
+        p.warrant.ends = 200_000;
+        p.warrant = p.warrant.clone().sign(&device());
+        let says = [("mac".to_string(), Begun::No("no such machine".into())), ("big".to_string(), Begun::Waits("full".into()))];
+        let mut m = Machines { says: says.into(), ..Default::default() };
+        let mut r = Runner::open(d.path(), &p).unwrap();
+        r.tick(&mut m, &here()).unwrap();
+        assert_eq!((m.names(), r.why(FLOW, "mac"), r.waiting()["big"].as_str()), (vec!["a"], Some("no such machine"), "full"));
+        m.end();
+        // a day that the box was off for is not one it waited
+        let late = 1_500 + MOST_WAIT + 1;
+        r.tick(&mut m, &Here { now: late, up: late, ..here() }).unwrap();
+        assert_eq!(r.conclusion().unwrap(), None);
+        r.tick(&mut m, &Here { now: late, ..here() }).unwrap();
+        assert_eq!(r.conclusion().unwrap(), Some(Conclusion::Failure));
+        assert!(r.why(FLOW, "big").unwrap().contains("within a day"));
+    }
+
+    // one the box itself saw end is not one that was cut off: it runs once
+    #[test]
+    fn a_job_that_ran_out_of_time_does_not_run_again() {
+        let d = tempfile::tempdir().unwrap();
+        let p = pack("on: push\njobs: {a: {runs-on: nixos, steps: [{run: make}]}}\n", &["a"], &[]);
+        let mut m = Machines::default();
+        let mut r = Runner::open(d.path(), &p).unwrap();
+        r.tick(&mut m, &here()).unwrap();
+        let id = m.ran[0].id.clone();
+        m.at.insert(id, At::Ended("CI deadline elapsed".into()));
+        r.tick(&mut m, &here()).unwrap();
+        assert_eq!((m.ran.len(), r.conclusion().unwrap(), r.why(FLOW, "a")), (1, Some(Conclusion::Failure), Some("CI deadline elapsed")));
     }
 }

@@ -1,0 +1,414 @@
+//! The box's machines for a run it holds the pack of (docs/design/ci.md, Runs
+//! on the box): each job leg `Runner` lets start becomes one attempt of the
+//! executor, in a VM of its own, as a job a device sends does. What the
+//! device would have made for it (the signed input, the sealed source, the
+//! keys) the box makes itself, once, and keeps until the job is over; the
+//! permit to start it is made anew each time, right after the warrant was
+//! asked, and stands for two minutes at most.
+use crate::{
+    adapter::{self, Action, Config},
+    atomic_write, guest,
+    runner::{At, Begun, Jobs, Start},
+    transport, Journal,
+};
+use commonty_ci_client::{
+    blob, digest, machine,
+    pack::{Flow, Pack},
+    private::{output_scope, PERMIT_SECONDS},
+    sign_grant, sign_input,
+    start::{Evidence, Permit, RUN},
+    transport::Stage,
+    Architecture, Grant, Input, Network, Signed, Target, Verdict, ENGINE_REV,
+};
+use commonty_ci_workflow::{
+    graph::{Conclusion, Resolved},
+    images::{self, Image},
+    report,
+};
+use commonty_control_worker::{
+    protocol::{start_scope, EffectClass, JobAssignment},
+    wire::Envelope,
+};
+use ed25519_dalek::SigningKey;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    path::{Path, PathBuf},
+};
+use zeroize::{Zeroize, Zeroizing};
+
+/// Beside the job's own time: its disk made before, its results kept after.
+/// The host ends a job that is over its time and says so; the unit's limit
+/// is for a host that hangs
+const MARGIN_MINUTES: u64 = 10;
+
+pub struct Machines<'a> {
+    pub config: &'a Config,
+    pub pack: &'a Pack,
+    /// the run's folder, where its `Runner` keeps its state: root's alone
+    pub dir: &'a Path,
+    /// what the pack's `source` names; for a run without one, a git bundle of
+    /// the commit, made from the public repository
+    pub source: &'a Path,
+    pub own_box: bool,
+    pub box_epoch: u64,
+    /// the box's OS release, as its CI record names it
+    pub release: &'a str,
+    pub now: u64,
+}
+
+/// What the box made for one attempt, the same each time it is asked for
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Made {
+    assignment: JobAssignment,
+    input: Signed,
+    #[serde(with = "commonty_ci_client::b64")]
+    manifest: Vec<u8>,
+    manifest_key: [u8; 32],
+    source: String,
+    source_length: u64,
+    source_key: [u8; 32],
+    output_key: [u8; 32],
+    subject: [u8; 32],
+}
+impl Drop for Made {
+    fn drop(&mut self) {
+        for key in [&mut self.manifest_key, &mut self.source_key, &mut self.output_key, &mut self.subject] {
+            key.zeroize();
+        }
+    }
+}
+
+fn random() -> Result<[u8; 32], String> {
+    let mut b = [0u8; 32];
+    getrandom::getrandom(&mut b).map_err(|e| e.to_string())?;
+    Ok(b)
+}
+
+/// The images a job may run on, the one it asks for first
+fn wanted<'i>(all: &'i [Image], flow: &Flow, s: &Start) -> Vec<&'i Image> {
+    match images::uses_emulator(&flow.file, &s.job) {
+        true => all.iter().filter(|i| i.name == "android").collect(),
+        false => images::candidates(all, &s.runs_on),
+    }
+}
+
+impl Machines<'_> {
+    fn at_path(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.json"))
+    }
+
+    fn made(&self, id: &str) -> Result<Option<Made>, String> {
+        match fs::read(self.at_path(id)).map(Zeroizing::new) {
+            Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| format!("what was made for a job cannot be read: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn ask(&self, a: &JobAssignment, action: Action) -> Result<String, String> {
+        let request = adapter::Request { assignment: a.clone(), subject: a.subject.clone(), action };
+        Ok(adapter::reconcile(self.config, &request)?.state)
+    }
+
+    /// The job as its workflow and the pack have it, on an image this box has
+    fn input(&self, s: &Start) -> Result<Result<Input, Begun>, String> {
+        let no = |why: &str| Ok(Err(Begun::No(why.into())));
+        let flow = self.pack.flows.iter().find(|f| f.path == s.workflow).ok_or("a workflow the run does not have")?;
+        let w = &self.pack.warrant;
+        if !s.secrets.is_empty() {
+            return no("a run on the box cannot be given secrets yet");
+        }
+        if s.resolved.artifacts.is_some() {
+            return no("a run on the box cannot hand on artifacts yet");
+        }
+        let all = images::builtin();
+        let mut wanted = wanted(&all, flow, s);
+        // those without a definition are machines nobody has yet
+        wanted.retain(|i| !i.definition.is_empty());
+        if wanted.is_empty() {
+            return Ok(Err(Begun::No(format!("there is no machine for {}", s.runs_on.join(", ")))));
+        }
+        if !self.own_box {
+            wanted.retain(|i| i.os == images::Os::Linux);
+            if wanted.is_empty() || images::needs_kvm(&flow.file, &s.job) {
+                return no("such a job runs on its owner's own box only");
+            }
+        }
+        let ready = |i: &&&Image| self.config.installed.images.values().any(|r| r.name.as_ref() == Some(&i.name) && !r.previous);
+        let Some(image) = wanted.iter().find(ready) else {
+            return Ok(Err(Begun::Waits(format!("the box has no {} image ready yet", wanted[0].name))));
+        };
+        let installed = &self.config.installed;
+        let most = images::Size {
+            cpu_millis: installed.maximum_cpu_millis,
+            memory_bytes: installed.maximum_memory_bytes,
+            scratch_bytes: installed.maximum_scratch_bytes,
+        };
+        let size = images::size(image, &s.runs_on, if self.own_box { machine::OWN_SIZE } else { machine::PUBLIC_SIZE }, Some(most));
+        let github = &flow.context.github;
+        let said = |name: &str| github[name].as_str().unwrap_or_default().to_string();
+        let event = said("event_name");
+        // the repository's cache goes by its name, as for a job a device sends
+        let name = w.repository.split_once('/').map_or("", |(_, name)| name);
+        let mut input = Input {
+            version: 1,
+            // no one can guess it, so no job sent to this box takes its place
+            job: hex::encode(random()?),
+            source: String::new(),
+            revision: w.commit.clone(),
+            workflow: s.workflow.clone(),
+            workflow_digest: digest(&flow.file),
+            job_name: s.job.clone(),
+            engine_revision: ENGINE_REV.into(),
+            target: Target { os: commonty_ci_client::Os::Linux, architecture: Architecture::X86_64, image: String::new(), entitlements: vec![] },
+            requirements: Default::default(),
+            timeout_seconds: machine::seconds(self.own_box, s.timeout_minutes),
+            private: !w.public,
+            deployment: false,
+            fork: w.outsider,
+            network: Network::Outbound,
+            effect: EffectClass::Unknown,
+            cache: if self.own_box && !w.public { machine::cache_of(name, &event, w.outsider, github) } else { None },
+            event,
+            branch: said("ref_name"),
+            secrets: vec![],
+            context: Some(flow.context.clone()),
+            actions: self.pack.actions.clone(),
+            resolved: Some(s.resolved.clone()).filter(|r| *r != Resolved::default()),
+        };
+        machine::on_own_box(&mut input, image, size, &self.config.target_key);
+        Ok(Ok(input))
+    }
+
+    /// The run's source sealed anew for this one job, with a key of its own.
+    /// Its plain bytes are on no disk
+    fn seal_source(&self, id: &str, job: &str, key: &[u8; 32]) -> Result<(String, u64), String> {
+        let source = self.pack.source.as_ref().ok_or("a private run without its source")?;
+        let whole = File::open(self.source).map_err(|e| e.to_string())?;
+        if whole.metadata().map_err(|e| e.to_string())?.len() != source.length || guest::stream_hash(&whole)? != source.digest {
+            return Err("the run's source is not the one its device sealed".into());
+        }
+        let inputs = self.config.spool.join("inputs");
+        fs::create_dir_all(&inputs).map_err(|e| e.to_string())?;
+        let partial = inputs.join(format!("{id}.run.partial"));
+        let out = File::create(&partial).map_err(|e| e.to_string())?;
+        let mut scope = [0u8; 32];
+        hex::decode_to_slice(job, &mut scope).map_err(|e| e.to_string())?;
+        let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
+        let (opened, sealed) = std::thread::scope(|t| {
+            let open = t.spawn(move || blob::open(std::io::BufReader::new(File::open(self.source).map_err(|e| e.to_string())?), writer, &source.key, &self.pack.source_scope()));
+            let sealed = blob::seal(reader, &out, key, &scope);
+            (open.join().unwrap_or_else(|_| Err("the source could not be opened".into())), sealed)
+        });
+        opened.and(sealed)?;
+        out.sync_all().map_err(|e| e.to_string())?;
+        let hash = guest::stream_hash(File::open(&partial).map_err(|e| e.to_string())?)?;
+        // read by the CI user's attempt unit, as what a device delivers is
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&partial, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+        }
+        fs::rename(&partial, inputs.join(&hash)).map_err(|e| e.to_string())?;
+        File::open(&inputs).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
+        Ok((hash, out.metadata().map_err(|e| e.to_string())?.len()))
+    }
+
+    fn make(&self, s: &Start, mut input: Input) -> Result<Made, String> {
+        let (manifest_key, source_key, output_key, subject) = (random()?, random()?, random()?, random()?);
+        let key = SigningKey::from_bytes(&subject);
+        let source_length;
+        (input.source, source_length) = match input.private {
+            true => self.seal_source(&s.id, &input.job, &source_key)?,
+            false => (format!("git:{}", input.revision), 0),
+        };
+        let signed = sign_input(&input, &key)?;
+        let manifest = commonty_ci_client::seal_input(&serde_json::to_vec(&signed).map_err(|e| e.to_string())?, &manifest_key, &input.job)?;
+        let assignment = JobAssignment {
+            id: 1,
+            job: input.job.clone(),
+            subject: hex::encode(key.verifying_key().as_bytes()),
+            attempt: 1,
+            generation: 1,
+            box_id: 1,
+            box_epoch: self.box_epoch,
+            contract: digest(b"commonty ci run on the box v1"),
+            release: self.release.into(),
+            manifest: digest(&manifest),
+            architecture: Some(input.architecture()),
+            capabilities: input.capabilities(),
+            requirements: input.requirements.clone(),
+            grants: vec![],
+            effect: input.effect,
+            checkpoint: None,
+            budget_minutes: input.timeout_seconds.div_ceil(60) + MARGIN_MINUTES,
+        };
+        let made = Made { assignment, input: signed, manifest, manifest_key, source: input.source.clone(), source_length, source_key, output_key, subject };
+        atomic_write(&self.at_path(&s.id), &Zeroizing::new(serde_json::to_vec(&made).map_err(|e| e.to_string())?))?;
+        Ok(made)
+    }
+
+    /// The box's word that this attempt may begin now
+    fn evidence(&self, made: &Made) -> Result<Evidence, String> {
+        let key = SigningKey::from_bytes(&made.subject);
+        let (a, pins) = (&made.assignment, &self.config.start_pins);
+        let input = digest(&serde_json::to_vec(&made.input).map_err(|e| e.to_string())?);
+        // never past the warrant's own end
+        let expires = (self.now + PERMIT_SECONDS).min(self.pack.warrant.ends);
+        let permit = Envelope {
+            fleet: pins.fleet.clone(),
+            audience: a.subject.clone(),
+            sender: 0,
+            epoch: 1,
+            sequence: self.now,
+            expires,
+            operation: RUN.into(),
+            payload: serde_json::to_string(&Permit {
+                assignment: a.id,
+                execute: true,
+                input: input.clone(),
+                scope: start_scope(a, &input)?,
+                target: Some(pins.target.clone()),
+                box_epoch: Some(a.box_epoch),
+                sequence: None,
+            })
+            .map_err(|e| e.to_string())?,
+            signature: String::new(),
+        }
+        .sign(&key)?;
+        let grant = Grant {
+            assignment: a.clone(),
+            input_digest: input,
+            target_key: pins.target.clone(),
+            issued: self.now,
+            expires,
+            eligibility_receipt: digest(permit.payload.as_bytes()),
+        };
+        Ok(Evidence { grant: sign_grant(&grant, &key)?, permit, input: made.input.clone() })
+    }
+
+    /// The outputs a job said, read from its sealed artifacts as they are
+    /// opened and no further than its report
+    fn outputs(&self, made: &Made, id: &str, artifacts: &str) -> Result<BTreeMap<String, String>, String> {
+        let file = File::open(self.config.spool.join("outputs").join(id).join(artifacts)).map_err(|e| e.to_string())?;
+        let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
+        std::thread::scope(|t| {
+            t.spawn(move || {
+                // ends early, with an error, once the report was read
+                let _ = blob::open(std::io::BufReader::new(file), writer, &made.output_key, &output_scope(&made.assignment.job, "artifacts"));
+            });
+            Ok(report::of_archive(reader).outputs)
+        })
+    }
+
+    /// The job's copy of the source, which nothing needs once it is over
+    fn clear(&self, made: &Made, id: &str) -> Result<(), String> {
+        let path = match made.source.starts_with("git:") {
+            true => transport::bundle_path(self.config, id),
+            false => self.config.spool.join("inputs").join(&made.source),
+        };
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Jobs for Machines<'_> {
+    fn start(&mut self, s: &Start) -> Result<Begun, String> {
+        if self.config.private_dir.join("draining").exists() {
+            return Ok(Begun::Waits("the box is about to be updated".into()));
+        }
+        let made = match self.made(&s.id)? {
+            Some(made) => made,
+            None => match self.input(s)? {
+                Ok(input) => {
+                    // the room is asked for before the source is sealed
+                    if let Some(waits) = self.full(&input.requirements)? {
+                        return Ok(waits);
+                    }
+                    if let Err(why) = (Input { source: "0".repeat(64), ..input.clone() }).validate() {
+                        return Ok(Begun::No(why));
+                    }
+                    let length = fs::metadata(self.source).map_err(|e| e.to_string())?.len();
+                    if length > input.requirements.scratch_bytes / 8 {
+                        return Ok(Begun::No("the repository is too large for the job's disk".into()));
+                    }
+                    self.make(s, input)?
+                }
+                Err(not) => return Ok(not),
+            },
+        };
+        if let Some(waits) = self.full(&made.assignment.requirements)? {
+            return Ok(waits);
+        }
+        let a = &made.assignment;
+        let id = adapter::id(a);
+        // the box takes note of the attempt, then its material, then runs it
+        self.ask(a, Action::Ensure)?;
+        let stage = Stage {
+            manifest: made.manifest.clone(),
+            manifest_key: made.manifest_key,
+            evidence: self.evidence(&made)?,
+            source_length: made.source_length,
+            source_key: made.source_key,
+            output_key: made.output_key,
+            secrets: vec![],
+        };
+        transport::stage_run(self.config, a, &stage, self.own_box, self.now)?;
+        if made.source.starts_with("git:") && !transport::bundle_path(self.config, &id).exists() {
+            let bundle = transport::Bundle { attempt: id, commit: self.pack.warrant.commit.clone(), path: self.source.into() };
+            transport::local_bundle(self.config, &bundle, self.now)?;
+        }
+        self.ask(a, Action::Ensure)?;
+        Ok(Begun::Yes)
+    }
+
+    fn at(&mut self, id: &str) -> Result<At, String> {
+        let Some(made) = self.made(id)? else { return Ok(At::Never) };
+        let a = &made.assignment;
+        let id = adapter::id(a);
+        let at = match self.ask(a, Action::Status)?.as_str() {
+            // its disk is being made, or it never came to run
+            "awaiting_input" | "prepared" if adapter::unit_active(self.config, &id)? => return Ok(At::Running),
+            "awaiting_input" | "prepared" => return Ok(At::Never),
+            "running" => return Ok(At::Running),
+            "cancelled" => At::Done(Conclusion::Cancelled, BTreeMap::new()),
+            "candidate" | "accepted" => {
+                let journal: Journal = adapter::read_json(&adapter::journal_path(self.config, a))?;
+                let output = journal.output.ok_or("a job is over without its result")?;
+                let conclusion = if output.verdict == Verdict::Verified { Conclusion::Success } else { Conclusion::Failure };
+                match self.outputs(&made, &id, &output.artifacts) {
+                    Ok(outputs) => At::Done(conclusion, outputs),
+                    Err(e) => At::Ended(format!("the job's results cannot be read: {e}")),
+                }
+            }
+            _ => match fs::read_to_string(adapter::ended_mark(self.config, &id)) {
+                Ok(why) => At::Ended(why),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => At::Lost,
+                Err(e) => return Err(e.to_string()),
+            },
+        };
+        self.clear(&made, &id)?;
+        Ok(at)
+    }
+
+    fn stop(&mut self, id: &str) -> Result<(), String> {
+        match self.made(id)? {
+            Some(made) => self.ask(&made.assignment, Action::Cancel).map(drop),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Machines<'_> {
+    /// Whether the box is too busy for a job of this size, with all it runs
+    fn full(&self, r: &commonty_control_worker::protocol::ResourceRequest) -> Result<Option<Begun>, String> {
+        let size = images::Size { cpu_millis: r.cpu_millis, memory_bytes: r.memory_bytes, scratch_bytes: r.scratch_bytes };
+        let room = adapter::load(self.config)?.takes(Some(transport::capacity_here(self.config)), size, !r.named.is_empty());
+        Ok((!room).then(|| Begun::Waits("the box runs other jobs".into())))
+    }
+}

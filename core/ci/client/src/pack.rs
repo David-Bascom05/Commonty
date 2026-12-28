@@ -136,6 +136,12 @@ fn read<T: DeserializeOwned>(domain: &[u8], bytes: &[u8], signer: impl Fn(&T) ->
 }
 
 impl Pack {
+    /// What the run's source is sealed for (`blob::seal`): this run alone
+    pub fn source_scope(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(format!("commonty-ci/run-source/v1\0{}", self.warrant.number).as_bytes()).into()
+    }
+
     /// Signed by the warrant's device, for anyone to read: a public run on
     /// another member's box
     pub fn public(&self, device: &dyn Subject) -> Result<Vec<u8>, String> {

@@ -10,10 +10,9 @@
 use crate::dispatch::{job_id, JobSpec, Queue};
 use commonty_ci_workflow::graph::{Concurrency, Conclusion, Graph, JobState, OnFailure, Progress, Ready, Resolved};
 use commonty_ci_workflow::images;
-use commonty_ci_workflow::report::{Report, FILE, FOLDER, MOST_REPORT};
+use commonty_ci_workflow::report::{Report, FOLDER};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize)]
@@ -758,27 +757,8 @@ impl Runs {
     }
 }
 
-/// The report a job's last step left in its artifacts; a box that sent none,
-/// or one that cannot be read, gave no outputs
 pub fn report_of(artifacts: &[u8]) -> Report {
-    let mut archive = tar::Archive::new(artifacts);
-    let Ok(entries) = archive.entries() else { return Report::default() };
-    for entry in entries {
-        let Ok(mut entry) = entry else { break };
-        let at_report = entry.path().is_ok_and(|p| {
-            let parts: Vec<_> = p.components().filter(|c| *c != std::path::Component::CurDir).map(|c| c.as_os_str()).collect();
-            parts == [FOLDER, FILE]
-        });
-        if !at_report || !entry.header().entry_type().is_file() {
-            continue;
-        }
-        let mut bytes = Vec::new();
-        if entry.by_ref().take(MOST_REPORT as u64 + 1).read_to_end(&mut bytes).is_err() {
-            break;
-        }
-        return Report::read(&bytes).unwrap_or_default();
-    }
-    Report::default()
+    commonty_ci_workflow::report::of_archive(artifacts)
 }
 
 /// What a run shows beside its log and artifacts, as a page of Markdown: the
@@ -1133,7 +1113,7 @@ jobs:
         header.set_size(body.len() as u64);
         header.set_mode(0o644);
         header.set_entry_type(tar::EntryType::Regular);
-        tar.append_data(&mut header, format!("{FOLDER}/{FILE}"), &body[..]).unwrap();
+        tar.append_data(&mut header, format!("{FOLDER}/{}", commonty_ci_workflow::report::FILE), &body[..]).unwrap();
         let page = summary(log.as_bytes(), &tar.into_inner().unwrap()).unwrap();
         assert_eq!(page, "## Annotations\n\n- **Error** (a.rs:3): broke\n\n## Outputs\n\n- `v`: 1\n\n# Built");
         assert_eq!(summary(b"", b""), None);

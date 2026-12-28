@@ -61,9 +61,10 @@ Decided by David in conversation, 2026-12-26: a run has no link to the app. Once
 it is started it runs on the box, and the app is just how you see it. Built so
 far: the warrant and its rules (`core/ci/core/src/warrant.rs`,
 `core/ci/workflow/src/warrant.rs`), the pack and the orders with all a box
-checks before it takes one (`core/ci/client/src/pack.rs`), and the part of the
-box that takes one run through its jobs (`core/ci/executor/src/runner.rs`),
-without its machines, artifacts and concurrency between runs. Nothing uses them
+checks before it takes one (`core/ci/client/src/pack.rs`), the part of the
+box that takes one run through its jobs (`core/ci/executor/src/runner.rs`) and
+the one that gives each job a VM (`core/ci/executor/src/machines.rs`), without
+secrets, artifacts between jobs and concurrency between runs. Nothing uses them
 yet. Where another section says that a device
 sends the next job, collects a result or runs a schedule, this one replaces it
 once it is built.
@@ -118,6 +119,19 @@ Private code runs only on the owner's own boxes, public code on any box.
 - **Attempts.** The box numbers a new attempt itself only for a job that names no
   secret and can write nothing, and at most three times. Any other that was cut
   off may have done its work already: it needs a device's order or a turn.
+- **Starting a job.** The box makes what a device would have sent: the job's
+  input from the pack, signed with a key of that attempt alone, and the source
+  sealed again for that job, never in the clear on a disk. The box writes the
+  permit itself, right after it asked the warrant, for two minutes at most; a
+  job that has not started by then has the warrant asked again. That permit
+  counts only where the box's own root hands it to the job's unit: one that is
+  delivered is refused. A private run's job starts only while the box is still
+  its owner's.
+- **No machine.** A job for a machine nobody has yet (a Mac) fails at once and
+  says so. One whose image is not ready, or for which the box is too busy,
+  waits, and fails after a day in which the box was on.
+- **Over its time.** A job the box itself saw end without a result has failed,
+  saying why. Only one that was cut off with the box runs again by itself.
 - **Any device.** Today the key a box takes jobs from is on the one device that
   added it. The box instead takes the account's own devices, which it reads
   from the account's chain in the storage it already has. A removed device's

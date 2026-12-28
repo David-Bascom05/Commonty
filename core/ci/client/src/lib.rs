@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod b64;
 pub mod blob;
+pub mod machine;
 pub mod private;
 pub mod public;
 pub mod oidc;

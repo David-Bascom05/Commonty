@@ -87,6 +87,31 @@ impl Checked {
     }
 }
 
+/// Whose word a start is
+enum By {
+    Controller,
+    Owner,
+    /// the box itself, for a job of a run whose warrant allows it; `own`: the
+    /// run is its owner's
+    Run { own: bool },
+}
+
+/// The permit a box writes itself for one attempt of a run it holds the pack
+/// of (docs/design/ci.md, Runs on the box), right after the warrant let the
+/// job start. It is signed with the attempt's own key, which the box made
+/// and keeps, so it counts only where the box's root says so: a delivery is
+/// never checked with this
+pub const RUN: &str = "box-run";
+
+pub fn verify_run(evidence: &Evidence, assignment: &JobAssignment, pins: &Pins, own: bool, now: u64) -> Result<Checked, String> {
+    evidence.permit.verify(&assignment.subject, &pins.fleet, &assignment.subject, now)?;
+    let permit: Permit = serde_json::from_str(&evidence.permit.payload).map_err(|e| e.to_string())?;
+    if evidence.permit.operation != RUN || !permit.execute || !assignment.grants.is_empty() {
+        return Err("not the box's own permit for a run".into());
+    }
+    bound(evidence, assignment, pins, By::Run { own }, now)
+}
+
 pub fn verify(
     evidence: &Evidence,
     assignment: &JobAssignment,
@@ -113,19 +138,24 @@ pub fn verify_preparation(
     now: u64,
 ) -> Result<Checked, String> {
     // the controller places public jobs; the box's owner sends private ones
-    let by_owner = match owner {
+    let by = match owner {
         Some(owner_key) if evidence.permit.operation == "owner-direct" => {
             evidence.permit.verify(owner_key, &pins.fleet, &assignment.subject, now)?;
-            true
+            By::Owner
         }
         _ => {
             evidence.permit.verify(&pins.controller, &pins.fleet, &assignment.subject, now)?;
             if evidence.permit.epoch != pins.controller_epoch || evidence.permit.operation != "client-v2" {
                 return Err("CI start permit has wrong controller incarnation".into());
             }
-            false
+            By::Controller
         }
     };
+    bound(evidence, assignment, pins, by, now)
+}
+
+/// What every permit must agree with, whoever signed it
+fn bound(evidence: &Evidence, assignment: &JobAssignment, pins: &Pins, by: By, now: u64) -> Result<Checked, String> {
     if evidence.permit.sender != 0 || evidence.permit.expires <= now {
         return Err("CI start permit is stale".into());
     }
@@ -149,10 +179,10 @@ pub fn verify_preparation(
     if permit.scope != start_scope(assignment, &input_digest)? {
         return Err("CI start permit names another assignment".into());
     }
-    let owner_sequence = if by_owner {
+    let owner_sequence = if !matches!(by, By::Controller) {
         if permit.target.as_deref() != Some(pins.target.as_str())
             || permit.box_epoch != Some(assignment.box_epoch)
-            || permit.sequence.is_none()
+            || permit.sequence.is_none() != matches!(by, By::Run { .. })
         {
             return Err("owner permit is for another box or epoch".into());
         }
@@ -165,14 +195,15 @@ pub fn verify_preparation(
         None
     };
     // Private code, deploys and secrets run only on the owner's hardware:
-    // only a permit the box's owner signed says this box is theirs.
+    // only a permit the box's owner signed, or a run of the owner's own,
+    // says this box is theirs.
     let placement = commonty_ci_core::Placement {
         visibility: if input.private {
             commonty_ci_core::Visibility::Private
         } else {
             commonty_ci_core::Visibility::Public
         },
-        owner_hardware: by_owner,
+        owner_hardware: matches!(by, By::Owner | By::Run { own: true }),
         deployment: input.deployment,
         fork: input.fork,
         material: if input.secrets.is_empty() {

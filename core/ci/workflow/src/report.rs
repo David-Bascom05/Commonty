@@ -5,7 +5,7 @@
 // that depend on jobs). Shared with the app's Git pages.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io::Read, path::Component};
 
 /// Where the report is in a job's artifacts archive
 pub const FOLDER: &str = ".commonty-report";
@@ -56,6 +56,29 @@ impl Report {
         }
         Ok(report)
     }
+}
+
+/// The report a job's last step left in its artifacts; a box that sent none,
+/// or one that cannot be read, gave no outputs
+pub fn of_archive(artifacts: impl Read) -> Report {
+    let mut archive = tar::Archive::new(artifacts);
+    let Ok(entries) = archive.entries() else { return Report::default() };
+    for entry in entries {
+        let Ok(mut entry) = entry else { break };
+        let at_report = entry.path().is_ok_and(|p| {
+            let parts: Vec<_> = p.components().filter(|c| *c != Component::CurDir).map(|c| c.as_os_str()).collect();
+            parts == [FOLDER, FILE]
+        });
+        if !at_report || !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if entry.by_ref().take(MOST_REPORT as u64 + 1).read_to_end(&mut bytes).is_err() {
+            break;
+        }
+        return Report::read(&bytes).unwrap_or_default();
+    }
+    Report::default()
 }
 
 fn unescape(s: &str, property: bool) -> String {
