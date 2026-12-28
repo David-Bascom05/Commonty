@@ -230,6 +230,12 @@ MAY = {
         "once a week: what purge and gc let go": "weekly",
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
+    "core/records/store/src/rejoin.rs": {
+        "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
+    },
+    "core/records/store/src/store.rs": {
+        "two listed devices agreed to the checkpoint over it, or the only one did, and this box gave that back whole, every page; what could not be read keeps it": "publish",
+    },
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
     "core/storage/net/src/bin/commonty-storage.rs": {OWN: "public"},
     "core/storage/net/src/bin/retention/custodian.rs": {
@@ -248,6 +254,9 @@ MAY = {
     "core/storage/net/src/public.rs": {
         "a newer record is published": "put_record",
         "no record or staging names it, all of them read, past the days old ones are kept": "sweep_checked",
+    },
+    "core/storage/net/src/records.rs": {
+        "a copy was put aside; and one put aside 90 days ago by the box's clock and the asking device's, no date ahead of now": "drop_one",
     },
     "core/storage/net/src/removed.rs": {CARRIES: "erase_space", "a signed decision that the account is erased": "erase_noted"},
     "core/storage/net/src/server.rs": {
