@@ -611,8 +611,10 @@ Built:
   purge (64 users by default, so at most 64 computers a box); its disk key
   is root's, copied to its tmpfs only while it runs. An order cut short (a
   power cut between the disks and the record) ends when it is asked again:
-  a step already done counts as done, and a rebuild starts from the system
-  disk it had set aside, whatever lies beside it, and so does a start.
+  a step already done counts as done. A rebuild writes the record with the
+  new system disk before the old one goes and before the start: before that,
+  a start or a rebuild begins from the disk set aside, whatever lies beside
+  it, and after it from the new one.
 - One lock over the record, held only to check an order and to write down
   what it did; the work runs outside it, one order at a time per computer,
   so a slow or hostile guest holds up only its own computer. Every talk
@@ -675,7 +677,8 @@ Built:
   (`book::Placement`, `commonty network placement v1`, at most two days).
   Proved in Lean (`proofs/model/Network/Admission.lean`): nothing from a
   key that carries no node; the source is always the sender's own node; a
-  player reaches only the server; someone the users log dropped, or a
+  player reaches only the server, and a guest only its open ports, which are
+  none until the box is told them; someone the users log dropped, or a
   guest whose grant was revoked, is never heard. The `network-vm` test:
   two homes behind NAT, VM to VM by name, a Postgres standby replicating
   across homes, a laptop through its TUN and a tablet through the app's
@@ -1152,7 +1155,8 @@ stable, and changes are noted here.
     version stays as a high-water mark (on disk too), so an old list is
     stale when the server is placed again.
   - Limits: one record is at most 48 KiB, so the guests ledger signed whole
-    holds about 150 grants before it needs pages.
+    holds about 150 grants; it becomes one record a server (games.md, How
+    a guest's device reaches its server).
 - The attach socket (`vm::serve_attach`) is what the compute service calls
   (Interfaces for other services); its file belongs to the compute
   service's group only.

@@ -17,6 +17,7 @@ crate::attach: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::attach: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub v6: String
 crate::attach: impl Settings
 crate::attach: impl Settings :: pub fn check(&self) -> Result<(), String>
+crate::attach: pub fn open(attach: &Path, nic: &Nic, tcp: &[u16], udp: &[u16]) -> Result<bool, String>
 crate::attach: pub fn request(attach: &Path, nic: &Nic) -> Result<(Settings, OwnedFd), String>
 crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os
 crate::computer: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Debian
@@ -103,6 +104,7 @@ crate::host: impl Host :: pub fn begin(&mut self, order: Order) -> Result<Job, S
 crate::host: impl Host :: pub fn came_back(&mut self, boot: &str, system: &str) -> &'static str
 crate::host: impl Host :: pub fn finish(&mut self, id: &str, what: Option<&str>, done: Result<(Change, Value), String>) -> Result<Value, String>
 crate::host: impl Host :: pub fn is_busy(&self, id: &str) -> bool
+crate::host: impl Host :: pub fn keep(&mut self, r: Record) -> Result<(), String>
 crate::host: impl Host :: pub fn open(config: Config) -> Result<Host, String>
 crate::host: impl Host :: pub fn stale(&self, envelope: &Envelope) -> bool
 crate::host: impl Host :: pub fn status(&self) -> Value
@@ -112,7 +114,7 @@ crate::host: impl Host :: pub fn uid(&self, id: &str) -> Option<u32>
 crate::host: impl Host :: pub fn wanted(&self) -> Vec<String>
 crate::host: impl Host :: pub fn with_time(mut self, time: TimeFn) -> Host
 crate::host: impl Job
-crate::host: impl Job :: pub fn run(&self) -> Result<(Change, Value), String>
+crate::host: impl Job :: pub fn run(&self, keep: &dyn Fn(Record) -> Result<(), String>) -> Result<(Change, Value), String>
 crate::host: pub const BEHIND: &str
 crate::host: pub const NOTICE: &str
 crate::host: pub enum Change

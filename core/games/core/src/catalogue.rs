@@ -5,7 +5,7 @@
 use crate::idle::AutoStop;
 use crate::spec::{AUTO_STOP_MAX, AUTO_STOP_MIN, BACKUP_EVERY, BACKUP_MAX, BACKUP_MIN};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The catalogue this tree carries.
 pub const BUNDLED: &str = include_str!("catalogue.json");
@@ -128,13 +128,178 @@ pub enum Ours {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Mods {
     pub source: ModSource,
-    // where mods go, under the server's folder
+    // where mods go, under the server's folder; none for mods named by id
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
     // Modrinth's loader name (fabric, forge, neoforge, paper), or Thunderstore's community
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub community: Option<String>,
+    // the file that says which build of the game is installed: Unreal's
+    // `.version`, JSON, the number in its `Changelist`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    #[serde(default)]
+    pub players: Playing,
+    // how a mod lies in the folder, and what its files end in; none said: any
+    #[serde(default)]
+    pub kind: Lies,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ext: Vec<String>,
+    // the game loads only the mods this file names
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<ModList>,
+    // or only those named here, among what else the file says: `{id}` is the
+    // name a mod has in the folder
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tell: Vec<Tell>,
+    // the server fetches its mods itself, told which by id
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ids: Option<ModIds>,
+}
+
+/// Mods a game's server fetches itself, and how it is told which.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ModIds {
+    pub site: Site,
+    /// all of these say the same mods
+    pub tell: Vec<Tell>,
+    /// their order matters
+    #[serde(default)]
+    pub ordered: bool,
+    /// the install script fetches them, each into this folder (`{id}` in it):
+    /// it runs again when they change
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched: Option<String>,
+}
+
+/// Where an id is from.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Site {
+    Steam,
+    CurseForge,
+    ModIo,
+    /// Arma Reforger's own Workshop
+    Reforger,
+}
+
+impl Site {
+    /// Digits, or Reforger's sixteen hex: nothing a config file or a startup
+    /// line could read as anything else
+    pub fn is_id(self, s: &str) -> bool {
+        match self {
+            Site::Reforger => s.len() == 16 && s.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)),
+            _ => (1..=20).contains(&s.len()) && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()),
+        }
+    }
+}
+
+/// One place that names a server's mods. Files are under the server's folder,
+/// a setting in their path written `{{VAR}}`; what else stands in them stays.
+/// `make` is what a file that is not there starts as; none: the game makes it
+/// at its first start, and the mods wait for that.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "as", rename_all = "lowercase")]
+pub enum Tell {
+    /// a variable of the startup line or the install script
+    Var { var: String, sep: String },
+    /// `line` for each, `{id}` in it: under the first line that begins with
+    /// `under`, or at the end. `empty` is that block as one line and what
+    /// closes it, for a block still empty
+    Lines {
+        file: String,
+        line: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        under: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        empty: Option<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        make: Option<String>,
+    },
+    /// all in one line that begins with `key`
+    Key {
+        file: String,
+        key: String,
+        sep: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        make: Option<String>,
+    },
+    /// a JSON array at `at` (dots between keys): of numbers, or of objects
+    /// with the id and the mod's name under these two keys
+    Json {
+        file: String,
+        at: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        named: Option<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        make: Option<String>,
+    },
+    /// Space Engineers' `<ModItem>`s
+    Items { file: String },
+    /// Project Zomboid's second list: the names each item says itself, in the
+    /// `mod.info` files it brought to `at`; `log` says which game version runs
+    Names { file: String, key: String, sep: String, at: String, log: String },
+}
+
+impl Tell {
+    pub fn file(&self) -> Option<&str> {
+        match self {
+            Tell::Var { .. } => None,
+            Tell::Lines { file, .. } | Tell::Key { file, .. } | Tell::Json { file, .. } | Tell::Items { file } | Tell::Names { file, .. } => Some(file),
+        }
+    }
+}
+
+/// How a mod lies in its folder.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Lies {
+    /// a folder of its own, or one file
+    #[default]
+    Package,
+    /// loose files straight in it: one of the first ending, with those of the
+    /// others that share its name
+    Files,
+    /// each file as it came, archives too
+    Whole,
+}
+
+/// The file in which a game names its mods.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ModList {
+    pub file: String,
+    pub form: ListForm,
+    /// their order in it matters
+    #[serde(default)]
+    pub ordered: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ListForm {
+    /// a file's name on each line
+    Files,
+    /// its name without the ending on each line
+    Stems,
+    /// the same in a JSON array
+    Json,
+}
+
+/// What those who play need of a server's mods on their own computers.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Playing {
+    /// the same mods, at the same versions
+    Same,
+    /// each mod's page says whether it is needed
+    #[default]
+    Some,
+    /// nothing: they are the server's alone
+    None,
+    /// nothing by hand: the server sends them to who joins
+    Sent,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -142,8 +307,12 @@ pub struct Mods {
 pub enum ModSource {
     Modrinth,
     Thunderstore,
+    // ficsit.app, Satisfactory's
+    Ficsit,
     // files dropped or linked only
     Files,
+    // named by id: the server fetches them itself
+    Ids,
 }
 
 /// RCON as Valve's Source protocol, spoken by the runner on the VM's loopback.
@@ -214,6 +383,69 @@ pub fn bundled() -> Catalogue {
 impl Catalogue {
     pub fn game(&self, id: &str) -> Option<&Game> {
         self.games.iter().find(|g| g.id == id)
+    }
+}
+
+/// The ports players need, by the names the eggs give them. A name in neither
+/// list is closed to guests and fails a test here, so that a new game's port
+/// is never open to them unread (games.md, How a guest's device reaches its
+/// server).
+pub const PLAYERS: &[&str] = &[
+    "SERVER_PORT", "QUERY_PORT", "SERVER_QUERY_PORT", "STEAM_QUERY_PORT", "VR_QUERY_PORT", "QPORT", "STEAM_PORT", "STEAM_MASTER_PORT",
+    "SERVER_STEAMPORT", "BEACON_PORT", "BLOBSYNC_PORT", "CUBEPORT", "DIRECT_CONNECTION_PORT", "PING_PORT", "QUEUE_PORT", "RELIABLE_PORT",
+    "SERVER_COMM_PORT", "STARTING_PORT", "ENDING_PORT", "UPDATE_PORT",
+    // Eco's own pages, which its game opens for elections and the economy
+    "WEB_PORT",
+];
+/// Its admin's, the server's own way out, and what playing does without
+pub const CLOSED: &[&str] = &[
+    "RCON_PORT", "RCPORT", "VR_RCON_PORT", "TELNET_PORT", "ECHO_PORT", "WEB_ADMIN_PORT", "REMOTEAPI_PORT", "METRICS_PORT", "SHUTDOWN_PORT",
+    "VAC_PORT", "SRCDS_CPORT", "APP_PORT", "TV_PORT",
+];
+
+/// What starts a server of the engine before Source: it takes its admin's
+/// commands over UDP on the game's own port
+const HLDS: &[&str] = &["hlds_run", "svends_run"];
+const ADMIN_START: &str = "+rcon_password {{RCON_PASSWORD}}";
+
+/// Long enough, letters and digits alone (its start line takes nothing else
+/// whole), and no common one or a few characters over and over
+fn is_strong(v: &str) -> bool {
+    let kinds: BTreeSet<char> = v.chars().collect();
+    v.len() >= 12 && v.chars().all(|c| c.is_ascii_alphanumeric()) && kinds.len() >= 6 && !crate::settings::is_common(v)
+}
+
+/// What starts a Source game's server, in its startup line
+const SOURCE: &[&str] = &["srcds", "cs2"];
+
+impl Game {
+    /// The ports its guests reach, TCP and UDP. RCON and the like speak TCP:
+    /// a number they share with the game's own stays open for UDP alone
+    pub fn open_ports(&self) -> (Vec<u16>, Vec<u16>) {
+        let server = self.ports.get("SERVER_PORT").copied().unwrap_or(0);
+        let all = || self.ports.iter().map(|(k, p)| (k, *p)).chain(self.implicit_ports.iter().map(move |(k, off)| (k, server.saturating_add(*off))));
+        let plays = |k: &str| PLAYERS.contains(&k);
+        let udp: BTreeSet<u16> = all().filter(|(k, p)| plays(k) && *p != 0).map(|(_, p)| p).collect();
+        let shut: BTreeSet<u16> = all().filter(|(k, _)| !plays(k)).map(|(_, p)| p).chain(self.rcon.as_ref().map(|r| r.port)).collect();
+        // Source answers RCON over TCP on every port of its own, and is played over UDP
+        let source = SOURCE.iter().any(|s| self.recipe.startup.contains(s));
+        let tcp = if source { vec![] } else { udp.difference(&shut).copied().collect() };
+        (tcp, udp.into_iter().collect())
+    }
+
+    /// Whether it takes its admin's commands where its players join
+    pub fn admin_where_players_join(&self) -> bool {
+        HLDS.iter().any(|h| self.recipe.startup.contains(h))
+    }
+
+    /// Why no guest may reach a server of this game with this environment,
+    /// for its owner to read: only its admin password keeps a guest from its
+    /// admin's commands, and it is not strong, or not known here
+    pub fn guests_closed(&self, env: &BTreeMap<String, String>) -> Option<&'static str> {
+        if !self.admin_where_players_join() || self.recipe.startup.contains(ADMIN_START) && env.get("RCON_PASSWORD").is_some_and(|p| is_strong(p)) {
+            return None;
+        }
+        Some("Guests can't join yet. This game takes admin commands where players join, so it needs a strong admin password first: at least 12 letters and digits, under Settings.")
     }
 }
 
@@ -291,7 +523,27 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
         return bad("a world folder");
     }
     if let Some(m) = &g.mods {
-        if !is_inside(&m.folder) {
+        let ending = |e: &String| !e.is_empty() && e.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.');
+        if !m.ext.iter().all(ending) || (m.kind == Lies::Files && m.ext.is_empty()) || m.list.as_ref().is_some_and(|l| !is_inside(&l.file)) {
+            return bad("the mods' files");
+        }
+        // a variable stands where a name would
+        let path = |p: &str| is_inside(&p.replace("{{", "").replace("}}", "").replace("{id}", "0"));
+        let told = |t: &Tell| t.file().is_none_or(path) && match t {
+            Tell::Var { var, .. } => is_var(var),
+            Tell::Lines { line, .. } => line.contains("{id}"),
+            Tell::Names { at, log, .. } => path(at) && at.contains("{id}") && path(log),
+            _ => true,
+        };
+        let ids = |i: &ModIds| !i.tell.is_empty() && i.fetched.as_ref().is_none_or(|p| path(p) && p.contains("{id}")) && i.tell.iter().all(told);
+        // files are named in a line, a key or a JSON list
+        if !m.tell.iter().all(|t| told(t) && matches!(t, Tell::Lines { .. } | Tell::Key { .. } | Tell::Json { .. })) || (!m.tell.is_empty() && m.source != ModSource::Files) {
+            return bad("the mods' names in its files");
+        }
+        if (m.source == ModSource::Ids) != m.ids.is_some() || !m.ids.as_ref().is_none_or(ids) {
+            return bad("the mods' ids");
+        }
+        if (m.ids.is_none() && !is_inside(&m.folder)) || m.build.as_ref().is_some_and(|b| !is_inside(b)) {
             return bad("the mods folder");
         }
     }
@@ -317,6 +569,62 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_port_is_the_players_or_closed_to_guests() {
+        let c = parse(BUNDLED).unwrap();
+        assert!(PLAYERS.iter().all(|p| !CLOSED.contains(p)));
+        for g in &c.games {
+            for k in g.ports.keys().chain(g.implicit_ports.keys()) {
+                assert!(PLAYERS.contains(&k.as_str()) || CLOSED.contains(&k.as_str()), "{}: is {k} for players (PLAYERS) or not (CLOSED)?", g.id);
+            }
+            let (tcp, udp) = g.open_ports();
+            assert!(udp.contains(&g.ports["SERVER_PORT"]), "{}", g.id);
+            for (k, p) in &g.ports {
+                assert!(!CLOSED.contains(&k.as_str()) || !tcp.contains(p), "{}: {k}", g.id);
+            }
+            assert!(g.rcon.as_ref().is_none_or(|r| !tcp.contains(&r.port)), "{}", g.id);
+        }
+        // Valheim answers one above its own
+        let (_, udp) = c.game("valheim").unwrap().open_ports();
+        let at = c.game("valheim").unwrap().ports["SERVER_PORT"];
+        assert!(udp.contains(&at) && udp.contains(&(at + 1)));
+        let (tcp, _) = c.game("minecraft").unwrap().open_ports();
+        assert_eq!(tcp, [25565]);
+        // Source games: RCON is TCP on the game's own port
+        for id in ["counter-strike-2", "counter-strike-source", "left-4-dead-2", "team-fortress-2-classic"] {
+            assert_eq!(c.game(id).unwrap().open_ports(), (vec![], vec![27015]), "{id}");
+        }
+        // the engine before it takes them over UDP there: for guests only
+        // with a password that is known, and strong
+        let with = |p: &str| BTreeMap::from([("RCON_PASSWORD".to_string(), p.to_string())]);
+        let mut found = vec![];
+        for g in &c.games {
+            if g.guests_closed(&BTreeMap::new()).is_some() {
+                found.push(g.id.as_str());
+                for weak in ["", "changeme", "short1", "aaaaaaaaaaaaaaaa", "abababababab", "with a space in it"] {
+                    assert!(g.guests_closed(&with(weak)).is_some(), "{}: {weak:?}", g.id);
+                }
+                assert!(g.guests_closed(&with("k7Rm2xPq9TzL4c")).is_none(), "{}", g.id);
+                // one is made for a new server
+                let env = crate::settings::environment(g, &BTreeMap::new(), &mut {
+                    let mut n = 7u8;
+                    move |b: &mut [u8]| b.iter_mut().for_each(|x| { n = n.wrapping_mul(31).wrapping_add(17); *x = n; })
+                }).unwrap();
+                assert!(g.guests_closed(&env).is_none(), "{}: {:?}", g.id, env.get("RCON_PASSWORD"));
+                // a member's own game of that engine that never says it to the game
+                let mut own = g.clone();
+                own.recipe.startup = own.recipe.startup.replace(ADMIN_START, "");
+                assert!(own.guests_closed(&with("k7Rm2xPq9TzL4c")).is_some(), "{}", g.id);
+            }
+        }
+        assert_eq!(found, ["custom-hlds-engine-game", "custom-rehlds-engine-game", "sven-co-op"]);
+        assert!(c.games.iter().filter(|g| g.recipe.startup.contains("hlds") || g.recipe.startup.contains("svends")).count() == found.len());
+        // a member's own game with a port of another name: closed
+        let mut own = c.game("minecraft").unwrap().clone();
+        own.ports.insert("MAP_PORT".into(), 8123);
+        assert_eq!(own.open_ports().0, [25565]);
+    }
 
     #[test]
     fn the_bundled_catalogue_holds() {

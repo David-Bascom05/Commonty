@@ -77,6 +77,16 @@ HIDE = {
     "RCON_PASS",
     "ADMIN_PASSWORD",
 }
+ADMIN_PASSWORD = {
+    "var": "RCON_PASSWORD",
+    "label": "Admin password",
+    "help": "The game takes its admin's commands where its players join, so guests can join only while this is strong: at least 12 letters and digits. One is made for a new server. Set it here and not in server.cfg, whose own would count instead.",
+    "kind": "password",
+    "default": "",
+    "editable": True,
+    "required": False,
+    "max_len": 64,
+}
 PORTS = re.compile(r"PORT$|^PORT_|_PORT_")
 APP_VARS = ("SRCDS_APPID", "APP_ID", "APPID", "STEAM_APPID")
 
@@ -279,6 +289,15 @@ for repo, folder in folders:
         if not PORTS.search(v["env_variable"]) and v["env_variable"] not in named:
             named.add(v["env_variable"])
             settings.append(setting(v))
+    files = jsonish(cfg.get("files"), {})
+    # an engine that takes its admin's commands on the game's own port
+    # (catalogue.rs, `guests_closed`): the password is Commonty's to know
+    if extra.get("admin_password"):
+        settings.append(ADMIN_PASSWORD)
+        startup += " +rcon_password {{RCON_PASSWORD}}"
+        for path, spec in files.items():
+            if path.endswith("server.cfg"):
+                spec["find"]["rcon_password"] = 'rcon_password "{{env.RCON_PASSWORD}}"'
     ports = {k: None for k in vars_ if PORTS.search(k)}
     ports["SERVER_PORT"] = None
     for k in ports:
@@ -317,7 +336,7 @@ for repo, folder in folders:
             "startup": extra.get("startup", startup),
             "ready": ready,
             "stop": cfg.get("stop") or "^C",
-            "files": jsonish(cfg.get("files"), {}),
+            "files": files,
             "install": (d.get("scripts") or {}).get("installation", {}).get("script") or "",
         },
         "settings": settings,
@@ -364,6 +383,7 @@ def library(g):
         "disk_bytes": g["disk_bytes"],
         "free": g["memory_mib"] <= FREE_MIB and g["cores"] <= 2,
         "mods": (g.get("mods") or {}).get("source"),
+        "modded": (g.get("mods") or {}).get("players", "some") if g.get("mods") else None,
         "settings": [s for s in g["settings"] if s["editable"]],
         "auto_stop": g["auto_stop"],
         "backup_secs": g["backup_secs"],
@@ -374,3 +394,6 @@ with open(os.path.join(app_dir, "library.json"), "w") as f:
     json.dump([library(g) for g in games], f, separators=(",", ":"), sort_keys=True)
     f.write("\n")
 print(len(games), "games,", sum(g["cover"] for g in games), "with covers,", sum(g["wine"] for g in games), "under Wine")
+
+# what each takes for mods
+subprocess.run([sys.executable, os.path.join(here, "mods.py")], check=True)

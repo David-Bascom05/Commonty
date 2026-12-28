@@ -3,7 +3,7 @@
 //! know when it is ready, take commands, and stop it the egg's way.
 use crate::confined::Folder;
 use crate::console::Console;
-use crate::{files, players};
+use crate::{files, ids, players, shipped};
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
 use commonty_games_core::state::Status;
@@ -92,7 +92,14 @@ impl Server {
             env.insert("WINEDEBUG".into(), "-all".into());
             env.insert("DISPLAY".into(), ":99".into());
         }
+        if let Some(i) = self.by_id() {
+            ids::variables(&self.folder, i, &mut env);
+        }
         env
+    }
+
+    fn by_id(&self) -> Option<&commonty_games_core::catalogue::ModIds> {
+        self.spec.game.mods.as_ref()?.ids.as_ref()
     }
 
     fn command(&self, script: &str) -> Command {
@@ -144,16 +151,21 @@ impl Server {
     const INSTALLED: &'static str = ".commonty-installed";
 
     /// The egg's install script, once, and again only when the owner asks
-    /// for updates on start. `chown`, `apt` and `apt-get` do nothing and
+    /// for updates on start or the mods it fetches changed. `chown`, `apt` and `apt-get` do nothing and
     /// `sudo` runs its command: the VM is the game's alone, already set up.
     pub fn install(&self) -> Result<(), String> {
-        if self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
+        let anew = match self.by_id() {
+            Some(i) => ids::refetch(&self.folder, i).map_err(|e| e.to_string())?,
+            None => false,
+        };
+        if !anew && self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
             return Ok(());
         }
         self.say(Status::Installing);
         let script = self.spec.game.recipe.install.replace("\r\n", "\n").replace('\r', "\n");
         let stubs = "chown() { :; }; apt() { :; }; apt-get() { :; }; sudo() { \"$@\"; }\nexport -f chown apt apt-get sudo\n";
         self.console.push("== installing");
+        shipped::begin(&self.folder).map_err(|e| e.to_string())?;
         let mut child = self.command(&format!("{stubs}{script}")).stdin(Stdio::null()).spawn().map_err(|e| format!("the install could not start: {e}"))?;
         let readers = self.pipe_output(&mut child, None, None);
         let status = child.wait().map_err(|e| e.to_string())?;
@@ -163,12 +175,26 @@ impl Server {
         if !status.success() {
             return Err(format!("the install script failed ({status})"));
         }
+        shipped::end(&self.folder).map_err(|e| e.to_string())?;
         self.folder.write(Self::INSTALLED, b"").map_err(|e| e.to_string())?;
+        if let Some(i) = self.by_id() {
+            ids::fetched(&self.folder, i).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
     pub fn configure(&self) {
         let env = self.environment();
+        if let Some(i) = self.by_id() {
+            for p in ids::tell(&self.folder, i, &env) {
+                self.console.push(&format!("== mods {p}"));
+            }
+        }
+        if let Some(m) = self.spec.game.mods.as_ref().filter(|m| !m.tell.is_empty()) {
+            for p in ids::tell_names(&self.folder, &m.tell, &crate::mods::on(&self.folder, m), &env) {
+                self.console.push(&format!("== mods {p}"));
+            }
+        }
         for p in files::rewrite_all(&self.folder, &self.spec.game.recipe.files, &env) {
             self.console.push(&format!("== config {p}"));
         }
@@ -299,6 +325,14 @@ impl Server {
 
     pub fn stopping(&self) -> bool {
         *self.stopping.lock().unwrap()
+    }
+
+    /// One that gave up may be started again, with all its tries
+    pub fn try_anew(&self) {
+        if matches!(self.status(), Status::Failed { .. }) {
+            let _ = std::fs::remove_file(self.layout.state.join("tries"));
+            self.say(Status::Stopped);
+        }
     }
 
     /// A try that came to nothing; true while another is allowed.

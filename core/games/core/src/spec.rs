@@ -4,7 +4,7 @@
 //! `Settings`; the box checks them here, makes the server's environment once
 //! (so a password made for it stays), and keeps both as `Kept`. A spec is
 //! made from the kept settings and the catalogue, never from what the VM says.
-use crate::catalogue::{self, Catalogue, Game};
+use crate::catalogue::{self, Catalogue, Game, ModSource, Mods};
 use crate::idle::AutoStop;
 use crate::settings::{self, Env};
 use serde::{Deserialize, Serialize};
@@ -19,19 +19,77 @@ pub const BACKUP_MIN: u64 = 5 * 60;
 pub const BACKUP_MAX: u64 = 24 * 3600;
 
 /// What the box hands the VM: the game's recipe, the server's settings, and
-/// when it stops itself and backs its world up.
+/// when it stops itself and backs its world up. A server's runner is as old
+/// as the server: it is given this as `Told`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(from = "Told", into = "Told")]
 pub struct Spec {
     pub game: Game,
     pub env: Env,
-    #[serde(default)]
     pub update_on_start: bool,
     // the memory the VM was given, for the eggs' SERVER_MEMORY
     pub memory_mib: u32,
-    #[serde(default)]
     pub auto_stop: AutoStop,
-    #[serde(default = "backup_every")]
     pub backup_every_secs: u64,
+}
+
+/// A spec as it is written for a runner of any release. A runner refuses a
+/// spec whole for one word in `game` it can't read, and its server does not
+/// start; what is beside `game` it passes over. So `game` stays what every
+/// released runner reads (tests/runner_v*.rs), and what came later goes beside
+/// it, where a runner that can't read it goes without.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Told {
+    game: Game,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mods: Option<Value>,
+    env: Env,
+    #[serde(default)]
+    update_on_start: bool,
+    memory_mib: u32,
+    #[serde(default)]
+    auto_stop: AutoStop,
+    #[serde(default = "backup_every")]
+    backup_every_secs: u64,
+}
+
+/// A game's mods as the runners of 0.46 to 0.48 know them
+fn first_known(m: &Mods) -> Option<Mods> {
+    matches!(m.source, ModSource::Modrinth | ModSource::Thunderstore | ModSource::Files).then(|| Mods {
+        source: m.source,
+        folder: m.folder.clone(),
+        loader: m.loader.clone(),
+        community: m.community.clone(),
+        build: None,
+        players: Default::default(),
+        kind: Default::default(),
+        ext: vec![],
+        list: None,
+        tell: vec![],
+        ids: None,
+    })
+}
+
+impl From<Spec> for Told {
+    fn from(s: Spec) -> Told {
+        let mods = s.game.mods.as_ref().and_then(|m| serde_json::to_value(m).ok());
+        let game = Game { mods: s.game.mods.as_ref().and_then(first_known), ..s.game };
+        Told { game, mods, env: s.env, update_on_start: s.update_on_start, memory_mib: s.memory_mib, auto_stop: s.auto_stop, backup_every_secs: s.backup_every_secs }
+    }
+}
+
+impl From<Told> for Spec {
+    fn from(t: Told) -> Spec {
+        let mut game = t.game;
+        if let Some(mods) = t.mods {
+            // of a newer box: mods this runner can't read are none here, and the game runs
+            game.mods = serde_json::from_value(mods).ok();
+            if catalogue::check_game(&game).is_err() {
+                game.mods = None;
+            }
+        }
+        Spec { game, env: t.env, update_on_start: t.update_on_start, memory_mib: t.memory_mib, auto_stop: t.auto_stop, backup_every_secs: t.backup_every_secs }
+    }
 }
 
 fn backup_every() -> u64 {
@@ -78,7 +136,7 @@ pub fn defaults(game: &Game) -> (AutoStop, u64) {
     (game.auto_stop, game.backup_secs)
 }
 
-fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String> {
+pub fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String> {
     match choice {
         Choice::Catalogue(id) => catalogue.game(id).ok_or_else(|| format!("no game {id:?} in the catalogue")),
         Choice::Custom(g) => {
@@ -122,9 +180,21 @@ pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, rando
     Ok(Kept { settings: Settings { settings: chosen, ..new }, env })
 }
 
+// a setting the catalogue got after this server was made has no value here:
+// a config file's line for it stays as its owner has it
+fn leave_unset(game: &mut Game, env: &Env) {
+    let unset: Vec<String> = game.settings.iter().filter(|s| !env.contains_key(&s.var)).map(|s| format!(".{}}}}}", s.var)).collect();
+    for file in game.recipe.files.as_object_mut().into_iter().flat_map(|f| f.values_mut()) {
+        if let Some(find) = file.get_mut("find").and_then(Value::as_object_mut) {
+            find.retain(|_, v| !v.as_str().is_some_and(|v| unset.iter().any(|u| v.contains(u))));
+        }
+    }
+}
+
 /// The spec for the server's next start.
 pub fn spec(catalogue: &Catalogue, kept: &Kept, memory_mib: u32) -> Result<Spec, String> {
-    let game = game_of(catalogue, &kept.settings.game)?.clone();
+    let mut game = game_of(catalogue, &kept.settings.game)?.clone();
+    leave_unset(&mut game, &kept.env);
     let (auto, every) = defaults(&game);
     let s = &kept.settings;
     Ok(Spec {
@@ -160,14 +230,18 @@ pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String> {
     let secrets: Vec<Value> = settings::secrets(game, &kept.env).into_iter().map(|(label, value)| json!({"label": label, "value": value})).collect();
     let (auto, every) = defaults(game);
     let s = &kept.settings;
-    Ok(json!({
+    let mut shown = json!({
         "game": match &s.game { Choice::Catalogue(id) => json!({"catalogue": id}), Choice::Custom(g) => json!({"custom": g.id}) },
         "settings": values,
         "secrets": secrets,
         "update_on_start": s.update_on_start,
         "auto_stop": {"enabled": s.auto_stop.unwrap_or(auto.enabled), "after_secs": s.auto_stop_after_secs.unwrap_or(auto.after_secs)},
         "backup_every_secs": s.backup_every_secs.unwrap_or(every),
-    }))
+    });
+    if let Some(why) = game.guests_closed(&kept.env) {
+        shown["guests_closed"] = json!(why);
+    }
+    Ok(shown)
 }
 
 #[cfg(test)]
@@ -251,6 +325,19 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_newer_than_the_server_leaves_its_config_line_alone() {
+        let c = bundled();
+        let new = serde_json::from_value(json!({"game": {"catalogue": "sven-co-op"}, "settings": {}, "update_on_start": false})).unwrap();
+        let mut k = configure(&c, None, new, &mut rng()).unwrap();
+        let line = |k: &Kept| spec(&c, k, 1024).unwrap().game.recipe.files["svencoop/server.cfg"]["find"].clone();
+        assert!(line(&k)["rcon_password"].is_string() && line(&k)["hostname"].is_string());
+        assert!(shown(&c, &k).unwrap()["guests_closed"].is_null());
+        k.env.remove("RCON_PASSWORD");
+        assert!(line(&k)["rcon_password"].is_null() && line(&k)["hostname"].is_string());
+        assert!(shown(&c, &k).unwrap()["guests_closed"].is_string());
+    }
+
+    #[test]
     fn a_made_password_stays_across_changes_and_is_shown_apart() {
         let c = bundled();
         let g = c.game("minecraft").unwrap();
@@ -269,5 +356,21 @@ mod tests {
         // another game starts afresh
         let k3 = configure(&c, Some(&k2), Settings { game: Choice::Catalogue("terraria".into()), ..mc(&[]) }, &mut rng()).unwrap();
         assert!(k3.settings.settings.is_empty(), "nothing of the other game's form is kept");
+    }
+
+    #[test]
+    fn a_spec_is_read_back_as_it_was_and_mods_of_a_later_release_cost_only_the_mods() {
+        let c = bundled();
+        for g in &c.games {
+            let s = Spec { game: g.clone(), env: Env::new(), update_on_start: true, memory_mib: 4096, auto_stop: AutoStop::default(), backup_every_secs: 900 };
+            let v = serde_json::to_value(&s).unwrap();
+            assert_eq!(serde_json::from_value::<Spec>(v.clone()).unwrap(), s, "{}", g.id);
+            for later in [json!({"source": "a-later-site"}), json!({"source": "files", "folder": "../out"}), json!(7)] {
+                let mut v = v.clone();
+                v["mods"] = later;
+                let got: Spec = serde_json::from_value(v).unwrap();
+                assert_eq!(got, Spec { game: Game { mods: None, ..g.clone() }, ..s.clone() });
+            }
+        }
     }
 }

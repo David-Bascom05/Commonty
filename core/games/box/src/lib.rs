@@ -22,12 +22,13 @@
 //   sealed (XChaCha20-Poly1305) under a key derived from the computer's own
 //   disk key, opened only to make a spec or serve a piece.
 
+use commonty_compute_box::attach;
 use commonty_compute_box::computer::Os;
 use commonty_compute_box::games::{ASLEEP_COPY, ASLEEP_META, SETTINGS};
 use commonty_compute_box::host::{self, Config, Host, Record, State};
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp;
-use commonty_games_core::catalogue::Catalogue;
+use commonty_games_core::catalogue::{Catalogue, Game};
 use commonty_games_core::spec::{self, Kept, Settings};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -50,6 +51,7 @@ pub const PIECE: u64 = 4 << 20;
 pub const COPY_MAX: u64 = 2 << 30;
 /// how often each running server's status is read
 pub const WATCH_EVERY: Duration = Duration::from_secs(5);
+pub const OPEN_EVERY: Duration = Duration::from_secs(30);
 const STATUS_WAIT: Duration = Duration::from_secs(5);
 /// a server whose status keeps failing is looked at less often, up to this
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
@@ -107,6 +109,9 @@ pub struct Games {
     running: Arc<Mutex<usize>>,
     // servers whose status failed: how many times, and when to look again
     failing: Mutex<BTreeMap<String, (u32, Instant)>>,
+    // why a server's last rebuild failed, until the next one or a restart of
+    // this service
+    not_rebuilt: Mutex<BTreeMap<String, String>>,
 }
 
 impl Default for Games {
@@ -118,6 +123,7 @@ impl Default for Games {
             queued: Default::default(),
             running: Default::default(),
             failing: Default::default(),
+            not_rebuilt: Default::default(),
         }
     }
 }
@@ -172,6 +178,19 @@ impl Games {
         let held = self.channels.take(id, wait).ok_or("the server is busy")?;
         let slot = self.slot().ok_or("the box is busy")?;
         Ok((queued, held, slot))
+    }
+
+    /// A rebuild's end, or its beginning (`None`)
+    fn rebuilt(&self, id: &str, failed: Option<&str>) {
+        let mut n = self.not_rebuilt.lock().unwrap_or_else(|p| p.into_inner());
+        match failed {
+            Some(why) => n.insert(id.into(), why.into()),
+            None => n.remove(id),
+        };
+    }
+
+    fn not_rebuilt(&self, id: &str) -> Option<String> {
+        self.not_rebuilt.lock().unwrap_or_else(|p| p.into_inner()).get(id).cloned()
     }
 
     /// Whether a server's status is due a look now
@@ -265,7 +284,7 @@ pub fn deadline(req: &Value) -> Duration {
     Duration::from_secs(match req["do"].as_str() {
         // a stop is the game's minute, then the world copied
         Some("stop" | "save" | "rollback" | "restore" | "whitelist" | "backup-read" | "backup-write") => 180,
-        Some("mod-install") => 120,
+        Some("mod-install" | "mod-write") => 120,
         _ => 30,
     })
 }
@@ -492,9 +511,37 @@ fn asleep_piece(c: &Config, id: &str, save: u64, offset: u64) -> Result<Value, S
 }
 
 /// A running server's runner told its spec, when it says it has none
+// the ports the running game's guests reach, as its spec had them: settings
+// saved since count from the next start, like the rest of them
+fn ports_path(c: &Config, id: &str) -> PathBuf {
+    host::dirs(c, id).disks.join("game-ports")
+}
+
+type Ports = (Vec<u16>, Vec<u16>);
+
+fn ports_given(c: &Config, id: &str, game: &Game, env: &commonty_games_core::settings::Env) -> Result<(), String> {
+    let ports: Ports = if game.guests_closed(env).is_some() { Default::default() } else { game.open_ports() };
+    host::replace_file(&ports_path(c, id), json!(ports).to_string().as_bytes(), host::own_uid(), 0o600)
+}
+
+/// TCP and UDP; None for a server with no settings yet
+fn ports_now(c: &Config, id: &str, catalogue: &Catalogue) -> Result<Option<Ports>, String> {
+    match fs::read(ports_path(c, id)) {
+        Ok(b) => return serde_json::from_slice(&b).map(Some).map_err(|e| format!("game-ports: {e}")),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
+    // started before its ports were noted
+    let Some(k) = kept(c, id)? else { return Ok(None) };
+    let game = spec::game_of(catalogue, &k.settings.game)?;
+    Ok(Some(if game.admin_where_players_join() { Default::default() } else { game.open_ports() }))
+}
+
 fn give_spec(c: &Config, r: &Record, catalogue: &Catalogue) -> Result<(), String> {
     let Some(k) = kept(c, &r.settings.id)? else { return Ok(()) };
     let spec = spec::spec(catalogue, &k, memory_mib(r))?;
+    // no game runs in it while it waits for this
+    ports_given(c, &r.settings.id, &spec.game, &spec.env)?;
     ask(c, r, &json!({"do": "spec", "spec": spec}), STATUS_WAIT, STATUS_CAP).map(|_| ())
 }
 
@@ -568,7 +615,40 @@ fn each_alone(games: &Games, list: Vec<Record>, f: impl Fn(Record, Held) + Send 
     }
 }
 
+/// Each game server's open ports said to the box's network, which closes the
+/// rest to guests (games.md, How a guest's device reaches its server). Said
+/// again every OPEN_EVERY: that service may have started since. The faults, in
+/// words
+pub fn say_ports(host: &Mutex<Host>, catalogue: &Catalogue) -> Vec<String> {
+    let (c, list) = {
+        let h = host.lock().unwrap_or_else(|p| p.into_inner());
+        let list: Vec<Record> = h.state.computers.values().filter(|r| r.settings.os == Os::Games && r.running && r.trashed.is_none()).cloned().collect();
+        (h.config.clone(), list)
+    };
+    let one = |r: &Record| -> Result<(), String> {
+        let Some((tcp, udp)) = ports_now(&c, &r.settings.id, catalogue)? else { return Ok(()) };
+        for n in &r.settings.networks {
+            attach::open(&c.attach, n, &tcp, &udp)?;
+        }
+        Ok(())
+    };
+    list.iter().filter_map(|r| one(r).err().map(|e| format!("game server {}: its ports for guests: {e}", r.settings.id))).collect()
+}
+
 pub fn watch(host: Arc<Mutex<Host>>, games: Arc<Games>) {
+    // on a thread of its own: a slow network service holds up no server
+    let (h, g) = (host.clone(), games.clone());
+    std::thread::spawn(move || {
+        let mut before = vec![];
+        loop {
+            let faults = say_ports(&h, &g.catalogue);
+            if faults != before {
+                faults.iter().for_each(|f| eprintln!("{f}"));
+                before = faults;
+            }
+            std::thread::sleep(OPEN_EVERY);
+        }
+    });
     loop {
         look(&host, &games);
         std::thread::sleep(WATCH_EVERY);
@@ -626,6 +706,9 @@ pub enum Verb {
     Backups,
     BackupGet { save: u64, offset: u64 },
     BackupPut { offset: u64, bytes_b64: String, end: bool },
+    /// a new system disk from the box's games image, with its runner; the
+    /// game, its world, its backups and its settings stay
+    Rebuild,
 }
 
 /// One ask on `game.sock`: `{"node":"name.owner","req":<runner request>}`
@@ -654,7 +737,7 @@ pub fn parse(line: &str) -> Result<Ask, String> {
 }
 
 /// One ask on `game.sock`, answered
-pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
+pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
     let r = parse(line).and_then(|a| {
         let (c, r, busy) = {
             let h = host::lock(host);
@@ -693,6 +776,28 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
                 ask(&c, &r, &req, deadline(&req), LINE_MAX)
             }
             (Some(Verb::BackupPut { .. }), _) => Err("start the server to put a backup back".into()),
+            (Some(Verb::Rebuild), _) if busy => Err("the server is busy with an order".into()),
+            (Some(Verb::Rebuild), _) if !host::behind(&c.images, &r) => Err("this server's system is its box's newest already".into()),
+            (Some(Verb::Rebuild), _) => {
+                let (host, games, id) = (host.clone(), games.clone(), id.clone());
+                games.rebuilt(&id, None);
+                // its VM is shut down first, which takes longer than an ask may
+                std::thread::spawn(move || {
+                    let Err(e) = host::work_as(&host, None, |h| h.begin(Order::Rebuild { id: id.clone(), os: None, wipe: false })) else { return };
+                    eprintln!("game server {id}: not rebuilt: {e}");
+                    games.rebuilt(&id, Some(&e));
+                    // the app had its game save and stop for this. In a VM that
+                    // never went off it runs again; one brought up again runs it
+                    // by itself
+                    if host::running(&c, &id) {
+                        let _place = games.channels.take(&id, QUEUE_WAIT);
+                        if let Err(e) = ask(&c, &r, &json!({"do": "start"}), STATUS_WAIT, STATUS_CAP) {
+                            eprintln!("game server {id}: its game not started again: {e}");
+                        }
+                    }
+                });
+                Ok(json!({"rebuilding": true}))
+            }
             (None, Some(req)) if up => {
                 let v = ask(&c, &r, &req, deadline(&req), LINE_MAX)?;
                 if req["do"] == "status" {
@@ -700,12 +805,14 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
                     let waiting = v["spec"] == false && k.is_none();
                     let mut v = told(v, waiting)?;
                     v["game"] = game_of(k.as_ref());
+                    v["renew"] = json!(host::behind(&c.images, &r));
+                    v["rebuildFailed"] = json!(games.not_rebuilt(&id));
                     return Ok(v);
                 }
                 Ok(v)
             }
             (None, Some(req)) if req["do"] == "status" => {
-                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy, "game": game_of(kept(&c, &id)?.as_ref())}))
+                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy, "game": game_of(kept(&c, &id)?.as_ref()), "renew": host::behind(&c.images, &r), "rebuildFailed": games.not_rebuilt(&id)}))
             }
             (None, Some(_)) if busy => Err("the server is busy with an order".into()),
             (None, Some(_)) => Err(if r.asleep { "the server is asleep" } else { "the server is not running" }.into()),
@@ -1148,6 +1255,44 @@ mod tests {
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
     }
 
+    // guests' ports are those of the game that runs, not of settings saved
+    // while it does
+    #[test]
+    fn guests_ports_are_the_running_games() {
+        let c = scratch_config("ports");
+        let g = commonty_games_core::catalogue::bundled();
+        let id = "g1";
+        fs::create_dir_all(host::dirs(&c, id).disks).unwrap();
+        fs::create_dir_all(c.state.join("keys")).unwrap();
+        fs::write(c.state.join("keys").join(id), hex::encode([7u8; 32])).unwrap();
+        assert_eq!(ports_now(&c, id, &g).unwrap(), None);
+        let save = |game: &str, env: &[(&str, &str)]| {
+            let mut k = spec::configure(&g, None, serde_json::from_value(json!({ "game": { "catalogue": game }, "settings": {}, "update_on_start": false })).unwrap(), &mut random).unwrap();
+            k.env.extend(env.iter().map(|(a, b)| (a.to_string(), b.to_string())));
+            keep(&c, id, &k).unwrap();
+            k
+        };
+        let start = |k: &Kept| {
+            let s = spec::spec(&g, k, 1024).unwrap();
+            ports_given(&c, id, &s.game, &s.env).unwrap();
+        };
+        let now = || ports_now(&c, id, &g).unwrap().unwrap();
+        // one that runs since before: its game's ports, or closed where only a password guards it
+        save("valheim", &[]);
+        assert!(now().1.contains(&2456));
+        save("sven-co-op", &[]);
+        assert_eq!(now(), (vec![], vec![]));
+        let weak = save("sven-co-op", &[("RCON_PASSWORD", "hunter2")]);
+        start(&weak);
+        assert_eq!(now(), (vec![], vec![]));
+        // a strong one saved, the game not started again: still the weak one's
+        let strong = save("sven-co-op", &[]);
+        assert_eq!(now(), (vec![], vec![]));
+        start(&strong);
+        assert!(now().1.contains(&27015));
+        fs::remove_dir_all(c.state.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn what_cannot_be_removed_fails_the_wipe() {
         let cfg = scratch_config("wipe");
@@ -1167,9 +1312,52 @@ mod tests {
         r.asleep = false;
         h.state.computers.insert(id.into(), r);
         let job = h.begin(Order::Rebuild { id: id.into(), os: None, wipe: true }).unwrap();
-        let e = job.run().err().unwrap();
+        let e = job.run(&|_| Ok(())).err().unwrap();
         assert!(e.contains(ASLEEP_COPY), "{e}");
         assert_eq!((fs::read(dir.join("root.qcow2")).unwrap(), fs::read(dir.join("home.qcow2")).unwrap()), (b"root".to_vec(), b"home".to_vec()));
+        let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
+    }
+
+    // the box tells of a newer games image, and only then puts a server on it,
+    // its /home never touched
+    #[test]
+    fn a_server_is_rebuilt_only_when_its_box_has_a_newer_system() {
+        let cfg = scratch_config("rebuild");
+        let id = "1111111111111111";
+        let dir = host::dirs(&cfg, id).disks;
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("root.qcow2"), b"root").unwrap();
+        fs::write(dir.join("home.qcow2"), b"home").unwrap();
+        fs::write(cfg.images.join("games-2.qcow2"), b"image").unwrap();
+        std::os::unix::fs::symlink(cfg.images.join("games-2.qcow2"), cfg.images.join("games.qcow2")).unwrap();
+        let newest = format!("games-{}.qcow2", host::image_tag(&cfg.images, Os::Games).unwrap());
+        let host = Arc::new(Mutex::new(Host::open(cfg.clone()).unwrap()));
+        let games = Arc::new(Games::default());
+        let made_from = |image: &str| {
+            let mut r = record(id, Os::Games, "craft.dana");
+            (r.running, r.asleep, r.backing) = (false, false, image.into());
+            host::lock(&host).state.computers.insert(id.into(), r);
+        };
+        let ask = |line: &str| game(&host, &games, line);
+        let (status, rebuild) = (r#"{"node":"craft.dana","req":{"do":"status"}}"#, r#"{"node":"craft.dana","box":{"do":"rebuild"}}"#);
+        made_from(&newest);
+        assert_eq!(ask(status)["ok"]["renew"], false);
+        assert!(ask(rebuild)["error"].as_str().unwrap().contains("newest already"));
+        made_from("games-0.qcow2");
+        assert_eq!(ask(status)["ok"]["renew"], true);
+        assert_eq!(ask(rebuild)["ok"]["rebuilding"], true);
+        // there is no qemu-img here: it fails, and the server is as it was
+        let until = Instant::now() + Duration::from_secs(20);
+        while !cfg.state.join("images").join(&newest).exists() || host::lock(&host).is_busy(id) || !dir.join("root.qcow2").exists() {
+            assert!(Instant::now() < until, "still at it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!((fs::read(dir.join("root.qcow2")).unwrap(), fs::read(dir.join("home.qcow2")).unwrap()), (b"root".to_vec(), b"home".to_vec()));
+        // its owner is told why
+        while ask(status)["ok"]["rebuildFailed"].is_null() {
+            assert!(Instant::now() < until, "never said");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
     }
 }

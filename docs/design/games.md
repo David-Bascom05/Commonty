@@ -80,8 +80,8 @@ opened on any router.
   it boots.
 - The network's relay is boxes, not Cloudflare (compute.md, Networking), so
   game traffic stays off Cloudflare's terms. A guest's device is served by
-  our relays on the pass its invite made (transport.md, Relays); the host
-  box's own check of the guest's key keeps it to its servers.
+  our relays (How a guest's device reaches its server); the host box's own
+  check of the guest's key keeps it to its servers.
 
 ## Guests
 
@@ -161,6 +161,136 @@ hack: Git's guests use it later (git.md, Who may post).
   ends a guest account. The names log's code is proved too
   (`proofs/code/README.md`, log).
 
+## How a guest's device reaches its server
+
+Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule is
+built; the others are not yet. A guest's device gets one server's game ports
+and what its page shows, for as long as the owner lets it, and nothing else
+of the fleet.
+
+What a guest's key may reach:
+
+- At the box its server runs on: packets to and from that server's join
+  ports, and three asks about that server (`status`, `players`, `mods`:
+  the access table's `Join`). Storage, the feed, computers, other servers,
+  the console and the settings refuse it, as they do now
+  (`only_network`, `game.rs` `needs`).
+- The join ports are the catalogue's ports of that game, TCP and UDP, less
+  the ones an admin uses (RCON, telnet, web admin, remote API, metrics,
+  shutdown), which the catalogue names as closed. A port name that is
+  neither is a failing test, so a new game's port is never open unread. A
+  game that speaks RCON on its own port, as Source games do, is open there
+  for UDP, which is what they play over, and closed for TCP. The engine before
+  it (`hlds_run`, `svends_run`: the two custom HLDS games and Sven Co-op)
+  takes admin commands over UDP there, so its password is a setting of ours,
+  made strong for a new server and given to the game at its start. While the
+  one the running game was given is weak or missing, all ports are closed to
+  guests; while the one in its settings is, the Players tab says why in place
+  of "Invite a guest" (`Game::guests_closed`). A password the owner puts in a config file of the
+  game's own, or types into its console, is not seen. The VM itself has no firewall (`core/games/guest.nix`): the box's router
+  holds the rule, `rules::guest_may`, for a guest's node only. Members keep
+  what they reach.
+- A packet from a guest is taken when it is TCP or UDP to an open port, and
+  one to a guest when it is from an open port, so a server cannot reach
+  into a guest's device either. A first fragment must hold its ports; later
+  fragments pass, as they are nothing without the first. Everything else is
+  dropped, ping too.
+- The games service tells the router each server's open ports every half
+  minute (`attach::open`, a line of its own on the attach socket). A server
+  whose ports the router does not know is closed to guests, never open. A port a mod opens by itself (a web
+  map, voice chat) is closed to guests until the catalogue names it.
+- At any box, one more ask: "my servers".
+
+"My servers":
+
+- The guest's device sends its account's chain and, just after it took an
+  invite, the signed ledger the accept was answered with. The box takes
+  both as records (`Keeper::take`, the checks every record gets) and passes
+  them to the other boxes, so the server's own box knows the device before
+  it connects.
+- The answer names only servers the guest reaches now, by the rule the
+  networks are made with (`records::networks`). For each: the controller's
+  signed placement, the server's address and the device's own on that
+  network, and the signed relay records of the box it runs on. No home
+  address, no users log, no ledger, no other guest's chain. A guest who
+  reaches nothing is answered with an empty list, the same as a stranger.
+- The device checks the placement's signature and that it names a server
+  the guest accepted, and the box against the signed boxes list. It makes
+  its network of those two nodes alone. It asks again when a connection
+  ends and twice a day (a placement lasts 36 hours), so a server that moved
+  is found.
+- First contact, while no box knows the device: through the storage
+  Worker's relay, which passes this one ask and nothing else for a key that
+  is no member's. The chain in it must be at a root in force in the users
+  Worker's signed roots table and list the key that signed. At most 20 an
+  hour a device and 2,000 an hour for all guests together, counted apart
+  from members' budgets, so guests cannot spend theirs. After that the
+  device reaches the boxes through our relays.
+
+The ledger:
+
+- One signed record a server instead of one for all (`{thing, version,
+  grants}`, names key, a higher version replaces a lower): no limit of 150
+  grants for the whole fleet, and an accept or a leave is answered with
+  that one server's record. So a guest's device can read the names and keys
+  of the guests of a server it was invited to, whom its page shows playing,
+  and of no other. One server's record holds about 250 guests; the accept
+  past that is refused with the reason, a revoke never.
+- A box takes the whole ledger until it has seen a record for a server,
+  and from then on that server's record alone, so boxes of two releases
+  agree on who was removed.
+
+The relays:
+
+- No pass any more. A guest's device shows its own account's chain, as a
+  member's does. A relay serves it while the records its box holds have it
+  on some game server's network (`records::networks`: the grant, the
+  inviter still a member who may invite there, the guest not removed). A
+  relay with no log or no ledger serves no guest. The inviter's device need
+  not be on.
+- A relay cannot hold a guest to one box (iroh forwards to any key); each
+  box's own check does. What a guest gains at another box is a refused
+  connection. The byte rate a key is the members'.
+
+Taking it back:
+
+- A revoke, a leave, the inviter's removal and the loss of their right to
+  invite all end the same way: the guest is on no network of that server.
+  The box that hears it drops the next packet, closes the open connection
+  within a tenth of a second (`follow_records`), refuses the asks, and has
+  the runner kick the player. A relay closes the key at its next sweep, two
+  seconds at most, if it was the guest's last server.
+- The device that revokes sends the record to the server's own box first,
+  then to the others by the feed. The page says "Removed" only once the
+  server's box has answered that it holds the record; until then it says
+  that the box has not heard yet.
+- A box that missed it learns it from any box it links to, and reads the
+  ledger itself when it starts, when it is back on the internet and every
+  six hours. It asks the storage Worker, which knows the fleet's boxes and
+  asks the users Worker; the names key's signature is checked at the box.
+  A box that is cut off from everything keeps a guest who is on its own
+  home network until then.
+- The names a guest once saw and the address of a server stay known to
+  them; the address leads nowhere.
+
+Proved, when built (`proofs/model`): a guest's packet is taken only to an
+open port of a server that grants it now, and none after a revoke
+(`Network/Admission.lean`); a relay admits a guest only while the ledger
+grants it something, and after a sweep serves none it does not
+(`Transport/Trust.lean`, in place of the pass).
+
+The invite link: `https://<domain>/guest#<code>` and the add-device link
+open the app by themselves (Android, Linux, Windows, macOS), and the web
+page has a button that does. Opening fills the link in on the right screen;
+the person presses the button. The page never sends what is after the `#`,
+and the app takes exactly these paths, so a repository's address
+(`commonty://<user>/<repo>`) stays what it is.
+
+Order: the ports rule (a box part); the ledger a server; "my servers" and
+the relays (box, both Workers); the app; the link. Guests reach a server
+only once the boxes have the release with all box parts, and the app says so
+until then.
+
 ## The catalogue
 
 Decided 2026-12-08 (David).
@@ -230,8 +360,17 @@ its config like any other setting.
 
 - A server's world is the set of folders its game saves in, named per game
   in the catalogue (Minecraft's `world/`, Valheim's `worlds_local/`,
-  Satisfactory's `SaveGames/`), or the whole server folder for a game the
-  catalogue does not know.
+  Satisfactory's `SaveGames/`). For a game without such folders in the
+  catalogue it is every file that its install did not put there or that has
+  changed since (`core/games/runner/src/shipped.rs`): the runner notes each
+  file's size and time of last change when the install ends. In doubt a
+  file is in the backup, and a server installed before there was such a note
+  is backed up whole.
+- A backup also holds the server's mods and the settings files its recipe
+  names. A roll back puts those back only where they are missing: it takes no
+  mod away and changes none, on or off, whatever its version.
+- A backup of more than 2 GB is not taken into storage: the box can't hand it
+  out whole. It stays on the server, and the Worlds tab says so.
 - After each backup the owner's app takes it from the box into the owner's
   storage, encrypted like any file, keeping history (storage.md, History):
   every backup a version of `.commonty/games/<server id>/world.zip`, changed
@@ -376,6 +515,13 @@ Decided 2026-12-08 (David).
 - CurseForge later: its API needs a key and has its own terms.
 - Modrinth and Thunderstore need no key; the app asks them directly, with
   an identifying User-Agent as their terms ask.
+- Satisfactory's mods come from ficsit.app (David, 2026-12-26: "we need mod
+  support for all games"). Its API needs no key; its terms (read 2026-12-26)
+  allow it to any application that is not closed-source, and forbid
+  downloading far more than is usual: a file is fetched once for each time a
+  person adds it, and nothing is mirrored. Only versions with a LinuxServer
+  file for the build of the game the server runs are offered, and SML, the
+  loader, comes along as the dependency it is.
 
 ## Running a server
 
@@ -463,13 +609,87 @@ Built:
   lines name variables, never values), who may do what at a server (a
   guest joins and nothing more), chipping in and the allowance, auto-stop
   and the backup period with each game's defaults, and the state words.
+- Satisfactory's mods (`core/games/mods/src/ficsit.rs`): the newest version of
+  each that everything on the server allows (a mod's dependencies, and what
+  the mods already there require of them), one that fits left as it is.
+  The runner answers `mods` with the game's build, the number
+  in `Changelist` of `Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version`
+  (JSON, written by Unreal; ficsit.app's own ficsit-cli 0.7.1 reads the same),
+  and takes a mod of up to 256 MB in pieces (`mod-write`),
+  checks the whole's sha256, unpacks it beside the mod folder with the rules
+  every archive has, names it as its `.uplugin` is named and moves it in
+  whole, in the place of an older one. A redirect of a download is followed
+  only to a source's own hosts. With that file missing or without
+  such a number, or a mod whose `GameVersion` asks for another build, the box
+  refuses before it touches the server's folder. Tested with the real SML
+  3.12.1 and Smart! 35.1.8 from ficsit.app (2026-12-26, the two by-hand tests
+  in `core/games/mods` and `core/games/runner`), in a folder laid out like a
+  server's; not yet in one that Steam installed.
+- Mods by file (`core/games/catalogue/mods.json`, `core/games/runner/src/mods.rs`,
+  `app/games/src/games_mods.rs`): on the Mods tab a person drops or picks a
+  file, a zip or a folder. mods.json says for each of the 147 games where mods
+  go, what they end in and how they lie (`package`: a folder of its own;
+  `files`: loose files, a .pak with its .ucas and .utoc as one mod; `whole`:
+  the archive itself), what the person must still set (`say`), or why the
+  server takes none (`no`). A game with none of these says that mods can't be
+  added here yet. The box unpacks and checks: a mod folder can hold the game's
+  own files, so the box keeps which it put in (`.commonty/mods.json`) and
+  lists, switches, replaces and removes only those. Where a game loads only
+  what its own list names (Conan Exiles' modlist.txt, tModLoader's
+  enabled.json, Soldat's mapslist.txt) the box keeps that list, and for Conan
+  Exiles the order. Where the names stand among other settings (Wreckfest,
+  Onset, Luanti; mods.json, `tell`) they are written before each start, as
+  mods by id are. The folders come from each game's documentation; none has
+  been tried on a real server yet. Not covered: games that need a line in
+  their own config or a loader the catalogue does not install.
+- Mods by id (`core/games/mods/src/named.rs`, `core/games/runner/src/ids.rs`):
+  17 games whose server fetches its mods itself take a mod's id, or its page's
+  address where that has the id, pasted on the Mods tab. The app asks Steam
+  for a Workshop item's name, without a key, and refuses one of another game;
+  Steam not answering keeps none out. The box keeps the ids
+  (`.commonty/mod-ids.json`) and before each start writes them where the game
+  reads them (mods.json, `ids`: lines, a key, a JSON list, a variable of the
+  startup), beside what the person wrote there; only what it wrote is taken
+  out again. A change is used after a restart, when the game fetches it: the
+  tab says so. Neither the app nor the box downloads these mods. None has been
+  tried with a real game yet. Not built: sources that need an account or key.
+- A server keeps the runner it was made with, and its box may be many
+  releases newer. The runner refuses a description it can't read, and then
+  its server does not start, so `game` in a spec stays in the words of the
+  oldest runner in use, and what came later goes beside it (`spec.rs`,
+  `Told`). `core/games/core/tests/runner_v0_48.rs` reads today's description
+  of every game with 0.48's own code. Where that runner knows no mods for a
+  game, the Mods tab says that mods come with a new server.
+- Rebuild (`Job::rebuild` in `core/compute/box/src/host.rs`, the box's verb
+  in `core/games/box`): the box puts a server on its newest games image, with
+  that image's runner. /home stays, so the game, its world, backups, settings
+  and mods do. The box does it by itself, for the server's owner only, and
+  only while it has a newer image (`renew` in the status); the controller
+  takes no rebuild of a game server. The app has the game save and stop first.
+  In the app it is hidden (`Source::rebuilds`) until `games-rebuild-vm`, which
+  rebuilds a server made by 0.48, has passed: until then the Mods tab says the
+  line above. What could go wrong, and what keeps it from doing so:
+  - The power goes, or the new system does not come up: the new disk is made
+    beside the old one, then the record is written with it, then the old one
+    goes, then the server starts. A box that comes back goes by its record.
+    `again.rs`: a VM that does not come up then does when asked, and the power
+    lost on either side of the record.
+  - No room for the image, or a copy that fails: free space is looked at
+    before the copy, no piece of it stays, the VM is never turned off and its
+    game is started again. The owner is told why (`rebuildFailed`).
+  - No new disk can be made, or the record can't be written: the server runs
+    again on its old disk.
+  - The server's files belong to nobody it knows: the `container` user is
+    number 999 in the image (`guest.nix`), as 0.46 to 0.48 gave it.
+  - Someone else asks: the box takes the verb from the server's owner alone.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by
   community, a package's latest version and its dependencies (the BepInEx
   pack left to the game's egg); every file fetched only over https from
   the sources' own hosts, capped in size, and checked against the sha512
-  Modrinth lists. Tested on recorded answers.
+  Modrinth lists. For a modpack's server the loader and game version are
+  those of the pack its settings name. Tested on recorded answers.
 - The runner in the VM image (`core/games/runner`,
   `commonty-game-runner`; the image `core/games/guest.nix`): the egg's
   install script once (again only with "update on start"), with `apt`,
@@ -658,13 +878,9 @@ Built:
 
 Not yet:
 
-- A guest's device reaching the fleet. Its relay pass (the inviter's device
-  signs it for a day at most, `relay_gate.rs`) has no way to the guest yet;
-  a box lets in only devices of members it serves and network-only keys,
-  and a network-only key takes the network's packets alone, so a guest's
-  device can neither follow a box's feed (its chain and the ledger offered,
-  the records of its servers taken) nor ask a server's status. The OS does
-  not open the link in the app: it is pasted.
+- A guest's device reaching the fleet, and the link opening the app: designed
+  (How a guest's device reaches its server), not built. Today the link is
+  pasted, and the relays still ask for a pass nothing hands to the guest.
 - The signed guests ledger (guests and their grants) is still one record
   and grows with every accepted guest: past about 150 grants it outgrows
   the feed's 48 KiB record and needs pages (compute.md, Limits). The users
@@ -682,7 +898,6 @@ Not yet:
   and an invite list carried with a chip-in held to the request's size
   (about 200 accounts).
 - A custom server from an egg or a
-  Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
-  MB a file from the app), dropped or linked mod files, the players'
+  Dockerfile, mod files by link, the players'
   modpack code, scheduled restarts, logs kept in
   storage, and everything else.
