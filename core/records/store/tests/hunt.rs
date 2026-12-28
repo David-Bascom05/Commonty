@@ -2625,3 +2625,64 @@ fn a_folder_put_back_from_before_a_checkpoint_asks_only_for_what_is_missing() {
     let right = counts == [113; 2] && asked.is_empty() || counts == [13; 2] && asked == [("plays".into(), 100)];
     assert!(right && texts == ["changed on the copy"; 2], "of 113 plays there are {counts:?}, the person is asked for {asked:?}; the note reads {texts:?}");
 }
+
+/// The disk has no room for one moment, as a device writes down who may write;
+/// the app stays open, and there is room again at once. A checkpoint made
+/// then holds for the others, and the next device's notes are shown
+#[test]
+fn who_may_write_could_not_be_written_down_once() {
+    let mut wrong = Vec::new();
+    for joins in ["the device itself", "another"] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let home = d.path().join("a");
+        let (mut a, mut b) = (open(&home, 11), open(&d.path().join("b"), 12));
+        add(&mut a, "of a, first");
+        add(&mut b, "of b");
+        let (list, kept) = (home.join("access"), d.path().join("kept"));
+        if joins == "another" {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut b, &boxes, days(1));
+        }
+        // nothing can be put in its place while a folder is there
+        let was = list.exists();
+        if was {
+            fs::rename(&list, &kept).unwrap();
+        }
+        fs::create_dir(&list).unwrap();
+        fs::write(list.join("in the way"), b"").unwrap();
+        let first = a.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string());
+        fs::remove_dir_all(&list).unwrap();
+        if was {
+            fs::rename(&kept, &list).unwrap();
+        }
+        assert!(first.is_err(), "it could be written");
+        let mut said = Vec::new();
+        for _ in 0..2 {
+            said.push(a.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string()));
+        }
+        a.refresh().unwrap();
+        if joins == "another" && a.list(&T, 10).len() != 2 {
+            wrong.push(format!("{joins}: a shows {} of 2 after {said:?}", a.list(&T, 10).len()));
+        }
+        a.checkpoint(&boxes).unwrap();
+        for _ in 0..2 {
+            said.push(a.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string()));
+            if joins == "another" {
+                sync(&mut b, &boxes, days(1));
+            }
+        }
+        add(&mut a, "of a, later");
+        said.push(a.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string()));
+        let mut new = open(&d.path().join("new"), 14);
+        said.push(new.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string()));
+        new.refresh().unwrap();
+        let (shown, all) = (new.list(&T, 10).len(), if joins == "another" { 3 } else { 2 });
+        if shown != all {
+            // the phone it was on is lost: is it on the box at all?
+            wrong.push(format!("{joins}: a new device shows {shown} of {all}, the syncs said {said:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
