@@ -18,6 +18,12 @@ pub struct Settings {
     pub migrated: bool,
 }
 
+/// Held while a small file of this folder is read, changed and written
+pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Settings {
     // kept twice: the numbers in it are how an old answer is known
     pub fn read(dir: &Path) -> Result<Settings, String> {
@@ -42,8 +48,7 @@ impl Settings {
     // Read, changed and written with no other change of this process between:
     // reads beside each other note what they saw. Written when `f` says so
     pub fn change(dir: &Path, f: impl FnOnce(&mut Settings) -> bool) -> Result<(), String> {
-        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = alone();
         let mut s = Settings::read(dir)?;
         if f(&mut s) { s.write(dir) } else { Ok(()) }
     }
