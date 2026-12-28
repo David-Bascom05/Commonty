@@ -130,6 +130,14 @@ To clear out the empty sides of a scan, choose **Pick blank pages**. Look at wha
 - Pictures into a PDF: in Files, pick the JPEG or PNG pictures, right-click one and choose **Make a PDF**. Each becomes a page, in the order of the list.
 - Pages into pictures: open the PDF, then choose **More** and **Save pages as pictures**. Say which pages, choose **PNG** or **JPEG**, then **Save**. The pictures are saved beside the PDF.
 
+## Files attached to a PDF
+
+A PDF can carry other files inside it. Open it, then choose **More** and **Attached files**.
+
+- To take a copy out, choose **Save**. It is saved in Files, beside the PDF.
+- To put one in, choose **Attach a file**. Each can be up to 50 MB.
+- To take one out of the PDF, choose **Remove**, then **Remove** again. The version from before still has it.
+
 ## Crop pages
 
 1. Choose **Crop** in the bar.

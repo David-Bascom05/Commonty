@@ -19,7 +19,7 @@ use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
 use commonty_pdf::image::jpeg_of;
-use commonty_pdf_edit::{album, MOST_ALBUM, blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -544,6 +544,16 @@ impl Viewer {
         if let Some(which) = runs(&action["run"]) {
             return self.run(which, &action["run"], cancel);
         }
+        if !action["detach"].is_null() {
+            let n = action["detach"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or(Refused::OtherFile)?;
+            let make = std::panic::AssertUnwindSafe(|| detach(&self.doc, n, cancel));
+            let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+                Refused::Cannot("it is signed") => Failure::Fixed("This PDF is signed. Removing a file would break the signature."),
+                Refused::Cannot(_) => Failure::Fixed("Something else in this PDF uses this file."),
+                e => e.into(),
+            })?;
+            return Viewer::of(new, cancel);
+        }
         if !action["details"].is_null() {
             let to: [String; 4] = serde_json::from_value(action["details"].clone()).map_err(|_| Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| tell(&self.doc, &to, cancel));
@@ -719,6 +729,34 @@ impl Viewer {
             Refused::Unchanged => Failure::Fixed("This PDF would hardly get smaller."),
             e => e.into(),
         })
+    }
+
+    /// The files attached to it, for the window: what the PDF says of them
+    pub fn files(&self, cancel: &Cancel) -> Result<Value, Failure> {
+        let read = std::panic::AssertUnwindSafe(|| attached(&self.doc, cancel));
+        let all = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)??;
+        Ok(all.iter().map(|a| json!({ "name": a.name, "about": a.about, "size": a.size, "page": a.page })).collect())
+    }
+
+    /// The `n`th of them: the name the PDF gives it, not one to write to, and its bytes
+    pub fn file(&self, n: usize, cancel: &Cancel) -> Result<(String, Vec<u8>), Failure> {
+        let read = std::panic::AssertUnwindSafe(|| {
+            let name = attached(&self.doc, cancel)?.into_iter().nth(n).ok_or(Refused::OtherFile)?.name;
+            Ok((name, attachment(&self.doc, n, cancel)?))
+        });
+        std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::Cannot(_) => Failure::Fixed("This attached file is damaged."),
+            e => e.into(),
+        })
+    }
+
+    /// It with one more file attached
+    pub fn with_file(&self, name: &str, bytes: &[u8], cancel: &Cancel) -> Result<Viewer, Failure> {
+        if bytes.len() > MOST_ATTACHED {
+            return Err(Failure::Fixed("Up to 50 MB can be attached at a time."));
+        }
+        let make = std::panic::AssertUnwindSafe(|| attach(&self.doc, name, bytes, cancel));
+        Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
 
     /// A copy without what it carries that its pages do not show
@@ -1001,7 +1039,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "details" | "blanks" | "places" | "compare" | "compareLook" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "attached" | "details" | "blanks" | "places" | "compare" | "compareLook" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -1074,6 +1112,10 @@ impl Sessions {
                 v.totals(action).map_err(|e| e.to_string())
             }
             // what the file says of itself, and how much it carries unseen
+            Some("attached") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                Ok(json!({ "files": v.files(&Cancel::new()).map_err(|e| e.to_string())? }))
+            }
             Some("details") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let read = std::panic::AssertUnwindSafe(|| details(&v.doc, &Cancel::new()).map_err(Failure::from));

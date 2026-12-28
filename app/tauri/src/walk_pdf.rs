@@ -239,6 +239,17 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         let made = viewer.made_lighter(action["low"] == true, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "name": "photo (smaller).pdf", "was": photo().len(), "now": made.len(), "signed": false }));
     }
+    if action["do"] == "attach" || action["do"] == "detach" {
+        let id = action["session"].as_u64().ok_or("no session")?;
+        let (viewer, cancel) = (sessions().get(id).ok_or("this PDF is not open")?, commonty_pdf::Cancel::new());
+        let new = if action["do"] == "detach" { viewer.changed(&json!({ "detach": action["n"] }), &Default::default(), &cancel) } else { viewer.with_file("receipt.pdf", &file(2), &cancel) }.map_err(|e| e.to_string())?;
+        let (pages, files) = (new.info().sizes(), new.files(&cancel).map_err(|e| e.to_string())?);
+        return Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false, "files": files }));
+    }
+    if action["do"] == "attachment" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        return Ok(json!({ "name": viewer.file(action["n"].as_u64().ok_or("no such file")? as usize, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?.0 }));
+    }
     if action["do"] == "addable" {
         let mut all = vec!["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"];
         if action["pictures"] == true {

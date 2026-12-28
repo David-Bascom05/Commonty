@@ -114,7 +114,7 @@ impl<'a> Guest<'a> {
     fn new(doc: &'a Document, root: ObjId, cancel: &'a Cancel, nth: usize) -> Result<Guest<'a>, Refused> {
         let (own, pages) = whole_tree(doc, cancel)?;
         let r = Rewrite::new(doc, cancel);
-        let mut names: HashMap<Vec<u8>, Object> = r.part("Names").map(|n| r.name_tree(&n)).unwrap_or_default().into_iter().collect();
+        let mut names: HashMap<Vec<u8>, Object> = r.part("Names").map(|n| r.name_tree(&n, "Dests")).unwrap_or_default().into_iter().collect();
         names.extend(r.part("Dests").into_iter().flatten().map(|(k, v)| (k.0, v)));
         let (cat, catalog) = r.catalog();
         Ok(Guest { doc, cancel, nth, pages, catalog, behind: HashSet::from([own.num, cat]), root, names, of: HashMap::new(), todo: vec![], called: HashMap::new() })
