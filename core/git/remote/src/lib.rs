@@ -42,6 +42,7 @@ pub mod schedules;
 pub mod serve;
 pub mod talk;
 
+pub mod stars;
 pub mod storage;
 pub mod shared;
 
