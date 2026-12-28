@@ -154,7 +154,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: S
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tags { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tree { repo: String, reference: Option<String>, path: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool, lose_missing: bool}
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Watch { owner: Option<String>, repo: String, level: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Watch { owner: Option<String>, repo: String, number: Option<u64>, level: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Workflows { repo: String, reference: Option<String>}
 crate::app: impl Handed
 crate::app: impl Handed :: pub fn read(which: &str, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Handed, String>
@@ -187,6 +187,7 @@ crate::app: impl Local :: pub fn with_person(mut self, name: &str) -> Local
 crate::app: impl Local :: pub fn with_pieces(mut self, pieces: std::sync::Arc<dyn Pieces>) -> Local
 crate::app: impl Local :: pub fn with_shapes(mut self, draw: impl Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local
 crate::app: impl Local :: pub fn with_site(mut self, url: &str) -> Local
+crate::app: impl Local :: pub fn with_theirs(mut self, t: crate::notify::Theirs) -> Local
 crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local
 crate::app: impl Local :: pub fn writer(&self) -> &str
 crate::app: impl Ops
@@ -204,6 +205,7 @@ crate::app: pub struct Local :: pub github_api: String
 crate::app: pub struct Local :: pub names: Option<std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>>
 crate::app: pub struct Local :: pub names_key: Option<crate::record::Key>
 crate::app: pub struct Local :: pub site: Option<String>
+crate::app: pub struct Local :: pub theirs: Option<crate::notify::Theirs>
 crate::app: pub struct Local :: pub username: String
 crate::app: pub trait Pieces: Send + Sync
 crate::app: pub trait Pieces: Send + Sync :: fn held(&self) -> Option<Handed>
@@ -568,8 +570,12 @@ crate::mirrors: pub fn used(kept: &Path)
 crate::mirrors: pub fn using() -> RwLockReadGuard<'static, ()>
 crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Watch
 crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Watch :: All
+crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Watch :: Custom([bool; KINDS.len()])
 crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Watch :: Ignore
 crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Watch :: Participating
+crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Theirs
+crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Theirs :: pub place: String
+crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Theirs :: pub said: heard::Said
 crate::notify: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Kept
 crate::notify: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Kept :: pub read: u64
 crate::notify: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Kept :: pub stars: bool
@@ -586,20 +592,38 @@ crate::notify: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Event :: pub ti
 crate::notify: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Event :: pub title: String
 crate::notify: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Event :: pub what: &'static str
 crate::notify: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Event :: pub why: &'static str
+crate::notify: impl From<Watch> for String
 crate::notify: impl Kept
 crate::notify: impl Kept :: pub fn load(local: &Local) -> Kept
 crate::notify: impl Kept :: pub fn save(&self, local: &Local) -> Result<(), String>
-crate::notify: pub fn events_of(owner: &str, repo: &str, fold: &collab::Fold, me: &Key, username: &str, watch: Watch) -> Vec<Event>
+crate::notify: impl TryFrom<String> for Watch
+crate::notify: impl Watch
+crate::notify: impl Watch :: pub fn of(word: &str) -> Option<Watch>
+crate::notify: impl Watch :: pub fn word(&self) -> String
+crate::notify: pub const KINDS: [&str; 5]
+crate::notify: pub fn choose(c: &mut dyn Storage, place: &str, number: Option<u64>, level: &str) -> Result<(), String>
+crate::notify: pub fn events_of(owner: &str, repo: &str, fold: &collab::Fold, me: &Key, username: &str, watch: Watch, threads: &BTreeMap<u64, bool>) -> Vec<Event>
+crate::notify: pub fn forget(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::notify: pub fn key_of(owner: &str, repo: &str) -> String
+crate::notify: pub fn level(c: &dyn Storage, local: &Local, owner: &str, repo: &str, number: Option<u64>) -> Value
 crate::notify: pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value
 crate::notify: pub fn mentions(text: &str, username: &str) -> bool
 crate::notify: pub fn read_up_to(local: &Local, upto: u64) -> Result<(), String>
+crate::notify: pub fn renamed(c: &mut dyn Storage, local: &Local, from: &str, to: &str) -> Result<(), String>
 crate::notify: pub fn set_stars(local: &Local, on: bool) -> Result<(), String>
-crate::notify: pub fn set_watch(local: &Local, owner: &str, repo: &str, w: Watch) -> Result<(), String>
 crate::notify: pub fn stars_told(local: &Local) -> bool
 crate::notify: pub fn together(answers: Vec<Value>, most: usize) -> Value
 crate::notify: pub fn took_part(local: &Local, owner: &str, repo: &str)
-crate::notify: pub fn watch_of(local: &Local, owner: &str, repo: &str) -> Watch
+crate::notify: pub mod heard
+crate::notify::heard: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Said
+crate::notify::heard: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Said :: pub threads: BTreeMap<u64, bool>
+crate::notify::heard: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Said :: pub watch: Option<Watch>
+crate::notify::heard: pub fn all(c: &dyn Storage) -> BTreeMap<String, Said>
+crate::notify::heard: pub fn forget(c: &mut dyn Storage, place: &str) -> Result<(), String>
+crate::notify::heard: pub fn of(c: &dyn Storage, place: &str) -> Said
+crate::notify::heard: pub fn renamed(c: &mut dyn Storage, from: &str, to: &str) -> Result<(), String>
+crate::notify::heard: pub fn thread(c: &mut dyn Storage, place: &str, number: u64, follow: Option<bool>) -> Result<(), String>
+crate::notify::heard: pub fn watch(c: &mut dyn Storage, place: &str, w: Watch) -> Result<(), String>
 crate::order: impl Order for NotThere
 crate::order: pub const NOT_THERE: &str
 crate::order: pub const REPO_CONTEXT: &[u8]
@@ -1065,6 +1089,7 @@ crate::signed: pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Ve
 crate::signed: pub fn for_move<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, to: &str, key: &dyn KeySigner) -> Result<Moved, String>
 crate::signed: pub fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, R>
 crate::signed: pub fn newest_of<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, most: usize) -> BTreeMap<String, R>
+crate::signed: pub fn newest_signed<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, (R, Key)>
 crate::signed: pub fn put<R: Record>(a: &mut dyn Area, r: &R, key: &dyn KeySigner) -> Result<(), String>
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: const DIR: &'static str

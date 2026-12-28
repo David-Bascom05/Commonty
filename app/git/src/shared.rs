@@ -152,6 +152,14 @@ fn shared_once(d: &Device, namespace: Namespace, action: commonty_git::app::Acti
     let names_key = users.pinned_names_key().ok();
     let counter = Arc::new(crate::git::Counter { users: users.clone(), account, device: device.clone() });
     let may_write = allows(&chain.access, &account, &scope, Rung::Write);
+    // what the member hears of is theirs, not the space's: kept in their own
+    // files, by the repository's id
+    let place = format!("{}/{}", hex::encode(record), namespace.thing);
+    if let Action::Watch { number, level: Some(level), .. } = &action {
+        d.with_client_mut(|c| commonty_git::notify::choose(c, &place, *number, level))?;
+    }
+    let said = d.with_client(|c| Ok(commonty_git::notify::heard::of(c, &place)))?;
+    let theirs = commonty_git::notify::Theirs { place, said };
     let dir = d.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
     let answer = d.with_shared(namespace, need != Rung::Read, |content| {
         // this device's own copy may still have it by a name it lost
@@ -163,7 +171,7 @@ fn shared_once(d: &Device, namespace: Namespace, action: commonty_git::app::Acti
             let sitting = d.this_sitting();
             move || sitting.as_ref()?.stands()
         }).with_pieces(crate::local::pieces(d)).with_shapes(crate::local::shapes(d))
-            .with_counter(counter, names_key).with_names(people.clone()).with_person(&writer);
+            .with_counter(counter, names_key).with_names(people.clone()).with_person(&writer).with_theirs(theirs);
         let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?.with_people(people);
         if need == Rung::Read { storage = storage.reading(); }
         // counted before it is answered: nothing counts a shared one behind

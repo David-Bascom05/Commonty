@@ -756,14 +756,54 @@ function starBox(p, host, repo) {
   return button;
 }
 
-// how closely the person follows a repository (git.md, Notifications)
-const HEARD = [{ value: "all", label: "All activity" }, { value: "participating", label: "Participating and mentions" }, { value: "ignore", label: "Ignore" }];
+// how closely the person follows a repository (git.md, Notifications): a word,
+// custom's with the kinds that are on ("custom-issues-releases")
+const HEARD = [{ value: "all", label: "All activity" }, { value: "participating", label: "Participating and mentions" }, { value: "custom", label: "Custom" }, { value: "ignore", label: "Ignore" }];
+const KINDS = [["issues", "Issues"], ["pulls", "Pull requests"], ["releases", "Releases"], ["pushes", "Pushes"], ["runs", "Failed runs"]];
+const levelOf = (word) => word.split("-")[0];
+
+// custom's switches: `save` gets the new word
+function kindsOf(word, save) {
+  const on = new Set(word.split("-").slice(1));
+  return el("div", { className: "kinds" }, KINDS.map(([kind, label]) => {
+    const c = el("c-check", { label, checked: on.has(kind) });
+    c.addEventListener("change", () => { if (c.checked) on.add(kind); else on.delete(kind); save(["custom", ...KINDS.map(([k]) => k).filter((k) => on.has(k))].join("-")); });
+    return c;
+  }));
+}
 
 function watchBox(p, host) {
   if (host.web) return null;
   const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of", options: HEARD });
-  host.data.watch(p.owner, p.repo).then((w) => { pick.value = w.level; }).catch(() => {});
-  pick.addEventListener("change", () => host.data.watch(p.owner, p.repo, pick.value).then(() => host.toast("Watching changed"), (e) => host.fail(e)));
+  const panel = el("div", { className: "pop kinds-pop", role: "dialog", ariaLabel: "What you hear of" });
+  const which = popup(el("button", { type: "button", className: "gbtn", ariaHasPopup: "dialog", text: "Choose" }), panel);
+  let kept = "";
+  const show = (word) => { kept = word; pick.value = levelOf(word); which.hidden = levelOf(word) !== "custom"; };
+  const draw = () => panel.replaceChildren(kindsOf(kept, save));
+  // the newest choice is the one that stays
+  let last = Promise.resolve();
+  function save(word) {
+    const before = kept;
+    show(word);
+    last = last.then(() => host.data.watch(p.owner, p.repo, word)).then(() => host.toast("Watching changed"), (e) => { if (kept === word) { show(before); draw(); } host.fail(e); });
+  }
+  which.hidden = true;
+  host.data.watch(p.owner, p.repo).then((w) => { show(w.level); draw(); }).catch(() => {});
+  pick.addEventListener("change", () => { save(pick.value); draw(); });
+  return el("span", { className: "watch-box" }, icon("bell", 16), pick, which);
+}
+
+// one conversation, whatever its repository's level
+const THREAD = [{ value: "usual", label: "As the repository" }, { value: "follow", label: "Follow" }, { value: "mute", label: "Mute" }];
+function threadWatch(p, host) {
+  if (host.web) return null;
+  const pick = el("c-select", { label: "What you hear of this conversation", bare: true, size: "small", disabled: true, options: THREAD });
+  let kept = "usual";
+  host.data.watchThread(p.owner, p.repo, p.number).then((w) => { kept = w.thread; pick.update({ value: kept, disabled: false }); }).catch(() => {});
+  pick.addEventListener("change", () => {
+    const level = pick.value;
+    host.data.watchThread(p.owner, p.repo, p.number, level).then(() => { kept = level; host.toast({ follow: "Following", mute: "Muted" }[level] ?? "As the repository"); }, (e) => { pick.value = kept; host.fail(e); });
+  });
   return el("span", { className: "watch-box" }, icon("bell", 16), pick);
 }
 
@@ -780,13 +820,13 @@ function notifications(p, host, root) {
   host.data.stars().then((s) => { tell.checked = s.tell; tell.disabled = false; }).catch(() => { tell.hidden = true; });
   tell.addEventListener("change", () => host.data.stars({ tell: tell.checked }).then(() => host.go(to.notifications()), (e) => { tell.checked = !tell.checked; host.fail(e); }));
   root.append(el("main", { className: "git-page notif-page" }, el("div", { className: "tools" }, el("h1", { text: "Notifications" }), el("span", { className: "grow" }), tell, read), list));
-  const WHY = { yours: "Yours", mention: "Mentioned", participating: "Participating", watching: "Watching" };
+  const WHY = { yours: "Yours", mention: "Mentioned", participating: "Participating", following: "Following", watching: "Watching" };
   hear(host, (n) => {
     read.hidden = !n.unread;
     list.replaceChildren(...(n.items.length ? n.items.map((i) => link(noticeOf(i), { className: `nrow${i.unread ? " unread" : ""}` },
-      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.what === "starred" ? "star" : !i.number ? "warn" : i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
+      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(NOTICE[i.what] ?? (!i.number ? "warn" : i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue"), 18)),
       el("span", { className: "what" },
-        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.number || i.what === "starred" ? i.what : "failed"} `, el("span", { className: "ttl", text: i.title }), i.number ? el("span", { className: "num", text: ` #${i.number}` }) : null),
+        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.number || NOTICE[i.what] ? i.what : "failed"} `, el("span", { className: "ttl", text: i.title }), i.number ? el("span", { className: "num", text: ` #${i.number}` }) : null),
         i.text ? el("span", { className: "snip", text: i.text, title: i.text }) : null,
         el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
       i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
@@ -795,8 +835,12 @@ function notifications(p, host, root) {
   }, (e) => list.replaceChildren(wrong(e)));
 }
 
-// where a notice leads: its thread; a star, its repository; a failed run, its runs
-const noticeOf = (i) => (i.number ? (i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number) : (i.what === "starred" ? to.repo : to.actions)(i.owner, i.repo));
+// what is told of no thread, and its icon; a failed run is the rest
+const NOTICE = { starred: "star", released: "box", pushed: "commit" };
+// where a notice leads: its thread; a star, its repository; a release, a
+// branch's commits; a failed run, its runs
+const noticeOf = (i) => (i.number ? (i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number)
+  : i.what === "pushed" ? to.commits(i.owner, i.repo, i.title, "") : ({ starred: to.repo, released: to.releases }[i.what] ?? to.actions)(i.owner, i.repo));
 
 // another member's public repository, forked under the person's own name
 // (git.md, Forks): the original's name unless they give another
@@ -1778,10 +1822,18 @@ const sideNav = (sections, on, at) => el("nav", { className: "settings-side", ar
 // what is heard from a repository, saved as it is chosen
 function hearing(title, host, owner, name) {
   const pick = el("c-select", { label: `Hear of ${name}`, bare: true, size: "small", disabled: true, options: HEARD });
+  const which = el("div", { className: "which", hidden: true });
   let kept = "";
-  const { row, save } = setting(title, pick, () => { pick.value = kept; });
-  pick.addEventListener("change", () => { const level = pick.value; save(async () => { await host.data.watch(owner, name, level); kept = level; }); });
-  host.data.watch(owner, name).then((w) => { kept = w.level; pick.update({ value: w.level, disabled: false }); }).catch((e) => says(row.querySelector(".said"), e));
+  const show = (word) => {
+    pick.value = levelOf(word);
+    which.hidden = levelOf(word) !== "custom";
+    which.replaceChildren(...(which.hidden ? [] : [kindsOf(word, keep)]));
+  };
+  const { row, save } = setting(title, pick, () => show(kept));
+  function keep(word) { save(async () => { await host.data.watch(owner, name, word); kept = word; }); }
+  row.append(which);
+  pick.addEventListener("change", () => { const word = pick.value; show(word); keep(word); });
+  host.data.watch(owner, name).then((w) => { kept = w.level; pick.update({ disabled: false }); show(kept); }).catch((e) => says(row.querySelector(".said"), e));
   return row;
 }
 
@@ -2141,6 +2193,7 @@ function thread(p, host, root) {
     // the site shows the changes under the conversation (site/public.js)
     const tabbed = pull && !host.threadBelow;
     let change = null;
+    const bell = threadWatch(p, host);
     const tabs = (t) => el("c-tabs", { active: p.files ? "files" : "talk", tabs: [
       { key: "talk", label: "Conversation", href: to.pull(p.owner, p.repo, p.number) },
       ...((t.revisions ?? []).length ? [{ key: "files", label: "Files", href: to.pullFiles(p.owner, p.repo, p.number) }] : [])] });
@@ -2170,7 +2223,8 @@ function thread(p, host, root) {
           t.headRepo
             ? link(to.tree(t.headRepo.split("/")[0], t.headRepo.split("/")[1], t.head, ""), { className: "mono", text: `${t.headRepo}:${t.head}` })
             : link(to.tree(p.owner, p.repo, t.head, ""), { className: "mono", text: t.head }), " into ",
-          link(to.tree(p.owner, p.repo, t.base, ""), { className: "mono", text: t.base })) : null);
+          link(to.tree(p.owner, p.repo, t.base, ""), { className: "mono", text: t.base })) : null,
+        el("span", { className: "grow" }), bell);
 
       const labels = el("div", { className: "tlabels" }, ...labelChips(t.labels, t.canManage ? (l) => set("label", "off", l, `Removed ${l}`) : null));
       if (t.canManage) {
@@ -2676,6 +2730,7 @@ export function appData(call, me, onChange) {
     notifications: () => call({ do: "notifications" }),
     readNotifications: (upto) => call({ do: "notificationsRead", upto }),
     watch: (o, r, level) => call({ do: "watch", owner: whose(o), repo: r, level: level ?? null }),
+    watchThread: (o, r, number, level) => call({ do: "watch", owner: whose(o), repo: r, number, level: level ?? null }),
     fork: (o, r, name) => wrote(call({ do: "fork", owner: o, repo: r, name: name || null })),
     ...ciData(call, wrote),
     deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),

@@ -684,17 +684,27 @@ rulesets are no key's action.
   mentions, ignore, or custom (releases only, and so on).
 - Email optional for each kind, off by default.
 - Made on the device from the signed records it syncs.
-- Built (2026-12-08), in the app: the bell on Git's home with what is
-  unread, the Notifications page (newest first, Mark all as read) and a
-  Watch choice on each repository (all activity, participating and
-  mentions, or ignore; the member's own repositories all by default,
-  others' participating). A member hears of their own repositories, the
+- Built, in the app: the bell on Git's home with what is unread, the
+  Notifications page (newest first, Mark all as read), and a Watch choice on
+  each repository: all activity, participating and mentions, custom (what
+  they take part in, and a switch each for issues, pull requests, releases,
+  pushes and failed runs) or ignore. The member's own repositories are all by
+  default, others' and an organisation's participating. A member hears of the
   threads they opened, commented in, reviewed or were asked to review or
-  assigned to wherever they are, and @mentions of them as a word; never of
-  what they did themselves. Others' repositories are looked in once the
-  member wrote in them or watches them. Read up to a time kept on the device
-  (`notify.json`). Not yet: phone and desktop pop-ups, custom watching
-  (releases only and so on) and email.
+  assigned to, wherever they are, and of @mentions of them as a word; never of
+  what they did themselves. One conversation can be followed or muted on its
+  page, whatever its repository's level.
+- Others' repositories are looked in once the member wrote in them or said
+  something of them. Their releases and pushes are read from the site, only
+  where they are heard. A push is told while it is its branch's newest.
+- The choices are in the member's own private storage, one empty file each
+  (`git/~heard/<owner>/<repo>/watch-<word>`, `.../<number>-follow`), so every
+  device goes by them; of two made apart the later counts. They go with a
+  repository to its new name and are deleted with it. An organisation's are
+  under its record and the repository's id. A choice an older version kept on
+  one device (`notify.json`) counts there until another is made.
+- Read up to a time, and what the member wrote in elsewhere, are kept on the
+  device (`notify.json`). Not yet: phone and desktop pop-ups, and email.
 
 ### How the records are built
 

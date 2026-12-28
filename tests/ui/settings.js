@@ -244,6 +244,21 @@ const TESTS = {
     must(p.asked("watch").at(-1).join() === "watch,ann,garden,all" && level === "all", "not saved");
     await choose("ignore");
     must(pick.value === "all", `shows ${pick.value} though it was refused`);
+    // custom: a switch for each kind, and no more once it is not custom
+    must(box.querySelector(".which").hidden, "switches though not custom");
+    await choose("custom");
+    const kinds = () => [...box.querySelectorAll(".which c-check")];
+    must(kinds().length === 5 && kinds().every((c) => !c.checked), "not five switches, all off");
+    for (const label of ["Releases", "Issues"]) { kinds().find((c) => c.textContent === label).querySelector("input").click(); await settle(60); }
+    must(level === "custom-issues-releases", `kept ${level}`);
+    await choose("all");
+    must(box.querySelector(".which").hidden && level === "all", "the switches stay");
+  },
+  async "custom watching is shown as it was kept"() {
+    await page("notifications", { watch: () => ({ level: "custom-pulls-runs" }) });
+    must(box.querySelector(".setting c-select").value === "custom", "not custom");
+    const on = [...box.querySelectorAll(".which c-check")].filter((c) => c.checked).map((c) => c.textContent).join();
+    must(on === "Pull requests,Failed runs", `on: ${on}`);
   },
 };
 
