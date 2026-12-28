@@ -2734,7 +2734,7 @@ impl Client {
             told: self.told.clone(),
             taken: self.taken.clone(),
             left_seen: self.left_seen.clone(),
-            left: Default::default(),
+            left: self.left.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
             saved: self.saved,
             unsaved: self.unsaved,

@@ -147,15 +147,16 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The lines a client has read, and what they came to
-#[derive(Default)]
-pub(crate) struct Read(Mutex<Lines>);
+/// The lines a client has read, and what they came to; shared with its read
+/// copies, so a line is read once
+#[derive(Clone, Default)]
+pub(crate) struct Read(Arc<Mutex<Lines>>);
 
 #[derive(Default)]
 struct Lines {
     // by path, which has the line's hash: read once. None: no line
     read: BTreeMap<String, Option<Line>>,
-    came_to: Option<(Signers, Stays)>,
+    came_to: Option<(Signers, BTreeSet<String>, Stays)>,
 }
 
 impl Client {
@@ -170,27 +171,32 @@ impl Client {
     fn stays(&self, now: &Signers) -> Stays {
         let mut l = self.left.0.lock().unwrap_or_else(|e| e.into_inner());
         let paths: BTreeSet<String> = self.list_under(FOLDER).into_iter().filter(|f| !f.conflict && f.size <= (140 + 64 + 32 * MOST) as u64).map(|f| f.path).take(MOST_LINES).collect();
-        let had = l.read.len();
-        l.read.retain(|p, _| paths.contains(p));
-        let mut changed = l.read.len() != had;
-        for p in paths {
-            if l.read.contains_key(&p) {
-                continue;
-            }
-            // one not here yet is asked for again the next time
-            let Ok(b) = self.get(&p) else { continue };
-            let line = checked(&b, &now.owner, &p);
-            l.read.insert(p, line);
-            changed = true;
-        }
-        if !changed {
-            if let Some((_, stays)) = l.came_to.as_ref().filter(|(s, _)| s == now) {
-                return stays.clone();
+        for p in &paths {
+            if !l.read.contains_key(p) {
+                // one not here yet is asked for again the next time
+                let Ok(b) = self.get(p) else { continue };
+                l.read.insert(p.clone(), checked(&b, &now.owner, p));
             }
         }
-        let stays = Stays::of(l.read.values().flatten(), now);
-        l.came_to = Some((now.clone(), stays.clone()));
+        let paths: BTreeSet<String> = paths.into_iter().filter(|p| l.read.contains_key(p)).collect();
+        if let Some((_, _, stays)) = l.came_to.as_ref().filter(|(s, p, _)| s == now && *p == paths) {
+            return stays.clone();
+        }
+        let stays = Stays::of(paths.iter().filter_map(|p| l.read.get(p)?.as_ref()), now);
+        l.came_to = Some((now.clone(), paths, stays.clone()));
         stays
+    }
+
+    /// Whether this record of a device that left stays: from what is here,
+    /// asking no box
+    pub fn left_counts(&self, device: &Key, record: &Hash) -> bool {
+        self.stays(&self.signers()).has(device, record)
+    }
+
+    /// How many lines are known: another number, and what was refused before
+    /// may count now
+    pub fn left_lines(&self) -> usize {
+        self.list_under(FOLDER).len()
     }
 
     /// Before `device` is taken off: what public files the boxes name now, so
