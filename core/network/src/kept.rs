@@ -11,8 +11,9 @@
 //   held (storage's own rule), and used only at the root the log holds;
 // - an organisation's access record, a page of signed changes at a time, each
 //   with the users Worker's word on its place, folded as every device does;
-// - the guests ledger, signed whole by the users Worker's names key, a newer
-//   version replacing an older;
+// - the guests ledger, signed by the users Worker's names key, a newer version
+//   replacing an older: whole, and one record a server. Of one server's
+//   guests the higher version of the two is the word;
 // - a game server's invite list (who manages it, which members it invited),
 //   signed by a device of its owner or of a manager of the owning
 //   organisation, a newer version replacing an older;
@@ -33,6 +34,7 @@ use commonty_accounts_core::access::{self, Kind as AccessKind};
 use commonty_accounts_core::log;
 use commonty_accounts_core::signin;
 use commonty_accounts_guests::{Grant, Guest, Guests};
+use commonty_accounts_worker::guestbook::{short_key_of, ServerGuests, SERVER_DOMAIN};
 use commonty_accounts_worker::orgs::{placed_by, Checker, Stored};
 use commonty_accounts_worker::service::{check_more, State};
 use commonty_accounts_worker::wire::{heads_part, Record, SignedHead};
@@ -50,6 +52,8 @@ const INVITES: &[u8] = b"commonty network invites v1\0";
 pub const PAGE: usize = 32;
 /// one record, encoded, at most
 pub const MOST: usize = 48 << 10;
+// a server's record the Worker signs is one every node takes
+const _: () = assert!(commonty_accounts_worker::guestbook::MOST_SERVER_BYTES <= MOST);
 /// records kept of each kind, at most: far above a fleet's
 const MOST_CHAINS: usize = 100_000;
 const MOST_RECORDS: usize = 10_000;
@@ -73,6 +77,9 @@ pub enum Rec {
     Access { id: String, from: u64, changes: Vec<Stored> },
     /// the ledger's JSON (`Ledger`) and the names key's signature, hex
     Guests { body: String, sig: String },
+    /// one game server's guests' JSON (`ServerGuests`) and the names key's
+    /// signature, hex
+    GuestsAt { body: String, sig: String },
     /// a game server's invite list's JSON (`Invites`), the signing device's
     /// key and its signature, hex
     Invites { body: String, by: String, sig: String },
@@ -98,7 +105,7 @@ impl Rec {
             Rec::Log { .. } => 0,
             Rec::Chain { .. } => 1,
             Rec::Access { .. } => 2,
-            Rec::Guests { .. } => 3,
+            Rec::Guests { .. } | Rec::GuestsAt { .. } => 3,
             // after placements: a list stands only for a server placed
             Rec::Placement(_) => 4,
             Rec::Invites { .. } => 5,
@@ -223,6 +230,59 @@ pub fn sign_guests(names: &SigningKey, ledger: &Ledger) -> Rec {
     Rec::Guests { body, sig: hex::encode(names.sign(&m).to_bytes()) }
 }
 
+/// One server's guests signed with the users Worker's names key.
+pub fn sign_server_guests(names: &SigningKey, s: &ServerGuests) -> Rec {
+    let body = serde_json::to_string(s).expect("a server's guests serialise");
+    let mut m = SERVER_DOMAIN.to_vec();
+    m.extend_from_slice(body.as_bytes());
+    Rec::GuestsAt { body, sig: hex::encode(names.sign(&m).to_bytes()) }
+}
+
+/// The records in the users Worker's answer about guests: one ledger, or
+/// several records (`guests-list`).
+pub fn guest_records(answer: &serde_json::Value) -> Vec<Vec<u8>> {
+    match answer["k"].as_str() {
+        Some("guests") => vec![answer.to_string().into_bytes()],
+        Some("guests-list") => answer["records"].as_array().into_iter().flatten().map(|r| r.to_string().into_bytes()).collect(),
+        _ => vec![],
+    }
+}
+
+// a server's guests as held: the record and what it says
+struct At {
+    version: u64,
+    guests: Guests,
+    rec: Rec,
+}
+
+fn at_of(s: &ServerGuests) -> Option<Guests> {
+    let mut out = Guests::default();
+    for x in &s.grants {
+        let guest = short_key_of(&x.guest)?;
+        out.guests.push(Guest { key: guest, name: x.name.clone(), joined: x.at });
+        out.grants.push(Grant { guest, thing: s.thing.clone(), by: short_key_of(&x.by)?, at: x.at });
+    }
+    Some(out)
+}
+
+// The guests as all records held say: of each server the newer of the whole
+// ledger and its own record (their versions are one count)
+fn guests_now(whole: Option<&(Ledger, Guests, Rec)>, at: &BTreeMap<String, At>) -> Guests {
+    let version = whole.map_or(0, |(l, _, _)| l.version);
+    let mut out = whole.map(|(_, g, _)| g.clone()).unwrap_or_default();
+    let own: BTreeMap<&String, &At> = at.iter().filter(|(_, a)| a.version > version).collect();
+    out.grants.retain(|g| !own.contains_key(&g.thing));
+    for a in own.values() {
+        out.grants.extend(a.guests.grants.iter().cloned());
+        for g in &a.guests.guests {
+            if !out.guests.iter().any(|x| x.key == g.key) {
+                out.guests.push(g.clone());
+            }
+        }
+    }
+    out
+}
+
 /// Whose word each record needs: fleet.json's usersOwner and adminKeys (the
 /// log), usersNamesKey (access changes' places, the guests ledger) and
 /// controlKey (placements).
@@ -288,6 +348,10 @@ struct Held {
     // by the record's id
     access: BTreeMap<Key, Checker>,
     guests: Option<(Ledger, Guests, Rec)>,
+    // by thing: the newest record of that server's guests, kept with none left
+    guests_at: BTreeMap<String, At>,
+    // what the two say together (`guests_now`)
+    guests_now: Guests,
     // by thing: the newest invite list
     invites: BTreeMap<String, (Invites, Rec)>,
     // by thing: the highest invite list version ever taken, kept after the
@@ -462,6 +526,8 @@ impl Keeper {
                 chains: BTreeMap::new(),
                 access: BTreeMap::new(),
                 guests: None,
+                guests_at: BTreeMap::new(),
+                guests_now: Guests::default(),
                 invites: BTreeMap::new(),
                 invite_marks: Marks::default(),
                 placements: BTreeMap::new(),
@@ -892,6 +958,26 @@ impl Keeper {
                     return Err(Refused::Stale);
                 }
                 h.guests = Some((ledger, g, Rec::Guests { body, sig }));
+                h.guests_now = guests_now(h.guests.as_ref(), &h.guests_at);
+                Ok(())
+            }
+            Rec::GuestsAt { body, sig } => {
+                let names = self.names.ok_or(Refused::Forged)?;
+                let mut s = [0u8; 64];
+                hex::decode_to_slice(&sig, &mut s).map_err(|_| Refused::Malformed)?;
+                let mut m = SERVER_DOMAIN.to_vec();
+                m.extend_from_slice(body.as_bytes());
+                names.verify_strict(&m, &Signature::from_bytes(&s)).map_err(|_| Refused::Forged)?;
+                let said: ServerGuests = serde_json::from_str(&body).map_err(|_| Refused::Malformed)?;
+                commonty_accounts_guests::thing_owner(&said.thing).ok_or(Refused::Malformed)?;
+                let guests = at_of(&said).ok_or(Refused::Malformed)?;
+                match h.guests_at.get(&said.thing) {
+                    Some(a) if a.version >= said.version => return Err(Refused::Stale),
+                    None if h.guests_at.len() >= MOST_CHAINS => return Err(Refused::Stale),
+                    _ => {}
+                }
+                h.guests_at.insert(said.thing, At { version: said.version, guests, rec: Rec::GuestsAt { body, sig } });
+                h.guests_now = guests_now(h.guests.as_ref(), &h.guests_at);
                 Ok(())
             }
             Rec::Invites { body, by, sig } => {
@@ -1062,6 +1148,7 @@ impl Keeper {
         if let Some((_, _, r)) = &h.guests {
             out.push(r.encode());
         }
+        out.extend(h.guests_at.values().map(|a| a.rec.encode()));
         // placements first: a list stands only for a server placed
         out.extend(h.placements.values().map(|(_, s)| Rec::Placement(s.clone()).encode()));
         out.extend(h.invites.values().map(|(_, r)| r.encode()));
@@ -1079,7 +1166,10 @@ impl Keeper {
     /// no ledger is held.
     pub fn guest_reaches(&self, device: &Key, thing: &str) -> Option<bool> {
         let h = self.held();
-        let (_, g, _) = h.guests.as_ref()?;
+        if h.guests.is_none() && h.guests_at.is_empty() {
+            return None;
+        }
+        let g = &h.guests_now;
         let names = &h.log.st.names;
         let kind = |k: &Key, guest: bool| {
             !log::is_removed(names, k)
@@ -1093,8 +1183,10 @@ impl Keeper {
     /// guest's newest chain lists it; then the log (every member reads it), and of
     /// the rest only what makes up the networks its account is on: the chains
     /// of the people on them, the placements of what runs on them, the access
-    /// records of the organisations it belongs to, and the guests ledger when
-    /// it is on a game server's network.
+    /// records of the organisations it belongs to, and the guests of the game
+    /// servers whose networks it is on, or that are its own. A member's on such
+    /// a network gets the whole ledger too, for a device of an earlier release;
+    /// a guest's never does.
     pub fn for_device(&self, device: &Key, now: u64) -> Vec<Vec<u8>> {
         let accounts = self.accounts_of(device);
         let nets = crate::records::networks(&self.facts(now));
@@ -1125,9 +1217,15 @@ impl Keeper {
         }
         let game = mine.iter().any(|n| n.kind == crate::rules::Kind::Game);
         let guest = accounts.iter().any(|k| log::account_of(&h.log.st.names.accounts, k).is_some_and(|i| log::is_guest_account(&h.log.st.names.accounts[i])));
-        if let (true, Some((_, _, r))) = (game || guest, &h.guests) {
+        if let (true, Some((_, _, r))) = (game && !guest, &h.guests) {
             out.push(r.encode());
         }
+        let on_game = |thing: &str| {
+            let id = crate::addr::NetId::of("game", thing.as_bytes());
+            mine.iter().any(|n| n.kind == crate::rules::Kind::Game && n.id == id)
+        };
+        let owned = |thing: &str| commonty_accounts_guests::thing_owner(thing).is_some_and(|o| owners.contains(&hex::encode(o)));
+        out.extend(h.guests_at.iter().filter(|(t, _)| on_game(t) || !guest && owned(t)).map(|(_, a)| a.rec.encode()));
         for (p, s) in h.placements.values() {
             let on = mine.iter().any(|n| n.nodes.iter().any(|x| x.hosted && x.name == p.name && hex::encode(x.carrier.0) == p.carrier));
             // a tombstone of one of its own things, or its organisations':
@@ -1160,7 +1258,7 @@ impl Keeper {
     /// How long the log held is, and how many records of each other kind.
     pub fn counts(&self) -> (usize, usize, usize, bool, usize) {
         let h = self.held();
-        (h.log.records.len(), h.chains.len(), h.access.len(), h.guests.is_some(), h.placements.len())
+        (h.log.records.len(), h.chains.len(), h.access.len(), h.guests.is_some() || !h.guests_at.is_empty(), h.placements.len())
     }
 
     /// The invite lists held.
@@ -1304,7 +1402,7 @@ impl Records for Keeper {
     }
 
     fn guests(&self) -> Guests {
-        self.held().guests.as_ref().map(|(_, g, _)| g.clone()).unwrap_or_default()
+        self.held().guests_now.clone()
     }
 }
 

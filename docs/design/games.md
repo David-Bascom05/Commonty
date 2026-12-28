@@ -163,8 +163,8 @@ hack: Git's guests use it later (git.md, Who may post).
 
 ## How a guest's device reaches its server
 
-Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule is
-built; the others are not yet. A guest's device gets one server's game ports
+Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule and
+the ledger a server are built; the others are not yet. A guest's device gets one server's game ports
 and what its page shows, for as long as the owner lets it, and nothing else
 of the fleet.
 
@@ -222,16 +222,23 @@ What a guest's key may reach:
 
 The ledger:
 
-- One signed record a server instead of one for all (`{thing, version,
-  grants}`, names key, a higher version replaces a lower): no limit of 150
-  grants for the whole fleet, and an accept or a leave is answered with
-  that one server's record. So a guest's device can read the names and keys
+- One signed record a server beside the one for all (`{thing, version,
+  grants}`, `guestbook::ServerGuests`, names key, a higher version replaces a
+  lower): no limit of 150 grants for the whole fleet, and a guest's accept or
+  leave is answered with that one server's record, never the whole ledger;
+  the feed sends a guest's device no more either. So a guest's device can read the names and keys
   of the guests of a server it was invited to, whom its page shows playing,
   and of no other. One server's record holds about 250 guests; the accept
   past that is refused with the reason, a revoke never.
-- A box takes the whole ledger until it has seen a record for a server,
-  and from then on that server's record alone, so boxes of two releases
-  agree on who was removed.
+- A server's record carries the whole ledger's version of when its guests
+  last changed, so of the two the higher version is the newer word on that
+  server, whichever came first (`kept::guests_now`), and boxes of two
+  releases agree on who was removed. The record of a server whose last guest
+  left stays, empty.
+- Members' devices read and offer both, for boxes of an earlier release know
+  only the whole one. It goes once no box or app needs it.
+- Until "my servers" is built, a guest taken off a server is off its network
+  at once, but their own app still lists it.
 
 The relays:
 
@@ -874,11 +881,11 @@ Not yet:
 - A guest's device reaching the fleet, and the link opening the app: designed
   (How a guest's device reaches its server), not built. Today the link is
   pasted, and the relays still ask for a pass nothing hands to the guest.
-- The signed guests ledger (guests and their grants) is still one record
-  and grows with every accepted guest: past about 150 grants it outgrows
-  the feed's 48 KiB record and needs pages (compute.md, Limits). The users
-  Worker keeps it beside the guests' list and holds an accept back (never a
-  revoke, cancel or leave) once that nears the storage's 2 MB value.
+- The whole guests ledger goes on beside the servers' records for boxes and
+  apps of an earlier release, which past about 150 grants take no newer one
+  (compute.md, Limits). The users Worker keeps it beside the guests' list
+  and holds an accept back (never a revoke, cancel or leave) once that nears
+  the storage's 2 MB value.
 - Organisations' servers at the controller: joining by Read and settings
   and console by Manage are the box's, from the access records it holds
   (above); the controller makes servers for members only. What it would
