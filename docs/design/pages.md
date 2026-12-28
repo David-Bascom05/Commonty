@@ -563,6 +563,12 @@ keeps Owner.
   known stays as it is.
 - An option has the colour of its place in the list, or one that was chosen:
   `colours` in the column, by the option.
+- A date's cell is its day, as every version knows it. Its time, its reminder and its
+  end are in the cell behind it, `<column>*`, with the day they were put beside:
+  `[day, "2026-12-28T15:00/60", "2026-12-30T17:00"]`, written as the dates in a text
+  are. Where an older version writes another day, that day holds and the rest is
+  passed over. The window has them as `at` and `until` (`when.js`). Rows remind as
+  the dates in a text do, by the clock of the place the reader is in.
 - A status is a `select` with `groups` beside its options: of an option, "doing" or
   "done"; one that is not in it is still to do. A version without it shows a select
   and keeps `groups`. A view whose `by` is "stage" has the three as its groups, and a
@@ -1343,7 +1349,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 156 are the same, 38 differ, 103 are missing. A pull request that closes
+297 lines: 157 are the same, 38 differ, 102 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1713,7 +1719,7 @@ then the rest from the top.
 | Options renamed, moved and coloured from the cell | missing | the column's panel does it |
 | Status with its three groups | differs | a new row has none until one is chosen, and no filter by a group |
 | Date | same |  |
-| Date with an end, a time, a reminder | missing |  |
+| Date with an end, a time, a reminder | same |  |
 | Person | same |  |
 | Files | same |  |
 | Checkbox | same |  |

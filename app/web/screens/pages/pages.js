@@ -30,6 +30,7 @@ import { besideOf, heldOf, hidden, laid, NARROW, ordered, partsOf, placed, summe
 import { BY, canGroup, SCALES } from "./groups.js";
 import { TONES } from "../../shared/kit/tones.js";
 import { groupedBy, datesOf, views } from "./views.js";
+import { atOf, whenOf, whenSeen } from "./when.js";
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
@@ -304,6 +305,7 @@ function cellSeen(col, v, state) {
   if (col.type === "relation") return linkedTo(state, col, v).join(", ") || null;
   if (col.type === "checkbox") return v ? `✓ ${col.name}` : null;
   if (dressed(col)) return inWords(col, v);
+  if (v.at) return whenSeen(v);
   if (v.date != null) return new Date(v.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return namesOf(v).join(", ") || null;
 }
@@ -419,8 +421,24 @@ function cellInput(page, col, row, state) {
   const l = LINKED[kind], to = l ? el("c-iconbutton", { icon: l.icon, size: "small", label: l.label, onclick: () => l.go(l.at(i.value)) }) : null;
   const seen = dressed(col) ? el("span", { className: "dbseen", ariaHidden: "true" }) : null;
   // (not over what has been typed since)
-  put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = form === "date" ? dayOf(v) : (v ?? ""); had = i.value; bare(); };
+  put = (v) => { if (cells.open === take) { had = undefined; return; } when?.(v); i.value = form === "date" ? dayOf(v) : (v ?? ""); had = i.value; bare(); };
+  // a day is typed; one with a time, an end or a reminder is words, and pressing them asks for all of it
+  let when = null, days = null;
+  if (form === "date") {
+    const ask = (anchor) => import("../../shared/editor/askdate.js").then((m) => m.askDate(anchor, { now: atOf(row.cells[col.id]), until: row.cells[col.id]?.until, ends: true, done: (at, until) => {
+      const v = whenOf(at, until);
+      cells.open = null;
+      save(v, v ? whenSeen(v) : "");
+      put(v);
+      days.dispatchEvent(new Event("change", { bubbles: true }));
+    } })).catch(fail);
+    const words = el("button", { type: "button", className: "dbpick", ariaLabel: col.name, ariaHasPopup: "dialog", onclick: () => ask(words) }); // a cell of a table, which the kit has not
+    const more = el("c-iconbutton", { icon: "clock", size: "small", label: "Time, end and reminder", onclick: () => ask(more) });
+    days = el("div", { className: "dburl dbwhen" });
+    when = (v) => { words.textContent = v?.at ? whenSeen(v) : ""; days.replaceChildren(...(v?.at ? [words] : [i, more])); };
+  }
   put(cell);
+  if (days) return days;
   return to ? el("div", { className: "dburl" }, i, to) : seen ? el("div", { className: "dbnum" }, i, seen) : i;
 }
 // the columns of words that lead somewhere: what in them does, and where to
@@ -2204,6 +2222,7 @@ export const pages = {
         main.querySelector(".pbody").append(from);
         linkedFrom(page, from);
         if (p.focus) main.querySelector(".ptitle")?.focus();
+        if (p.row) openRow(page, { id: p.row, cells: {} });
         return;
       }
       await reads.next(async () => {

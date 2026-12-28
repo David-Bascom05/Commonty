@@ -32,6 +32,8 @@ Click a column's name for what can be done with it. **Change** has its name, its
 
 A **Status** is a choice whose options stand in three groups: to do, in progress and complete. **Change** has a list for each. In **Turn into**, a **Select** becomes one and keeps its options.
 
+A **Date** can have a time, a last day and a reminder: point at the cell and press the clock. In the calendar and the timeline such a row lies on all of its days.
+
 The **Format** of a number can be money or a percentage: 0.5 is 50%. **Show as** draws it as a bar or a ring, full at the number under **Full at**.
 
 **Colours** gives each choice of a column its own colour. These are for the open tab only:

@@ -672,8 +672,8 @@ setInterval(async () => {
 // what the dates in Pages remind of
 const reminding = reminders({
   ask: () => window.__TAURI__.core.invoke("pages", { action: { do: "reminders" } }),
-  async say({ page, block, text, title }) {
-    const close = await toast(`Reminder: ${text || title || "Untitled"}`, "stays", [["Open", () => { close(); go("pages", { page, at: { block } }); }]]);
+  async say({ page, block, row, text, title }) {
+    const close = await toast(`Reminder: ${text || title || "Untitled"}`, "stays", [["Open", () => { close(); go("pages", { page, ...(row ? { row } : { at: { block } }) }); }]]);
   },
 });
 // (asked again at the next look: an error every quarter minute would be no help)

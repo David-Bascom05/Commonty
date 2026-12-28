@@ -8,6 +8,7 @@ import { carry } from "../../kit/carry.js";
 import { paintOf } from "./filter.js";
 import { kindOf } from "./grid.js";
 import { canPut, DAY, daysOf, groupsOf, linesOf, marksOf, putInto, SCALES, spanOf, startOf, stepped } from "./groups.js";
+import { moved, resized } from "./when.js";
 
 const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
 const today = () => { const n = new Date(); return Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()); };
@@ -135,7 +136,7 @@ export function views({ edit, openRow, newRow, menu, seen, tag, src, drop }) {
 
   // a day further: every date of the row that the view shows
   const shift = (page, r, { from, until }, by, redraw, only = null) => {
-    const edits = [from, until].filter((c, i, l) => c && l.indexOf(c) === i && (only === null || c === only) && r.cells[c.id]?.date != null).map((c) => ({ do: "set_cell", row: r.id, prop: c.id, value: { date: r.cells[c.id].date + by * DAY } }));
+    const edits = [from, until].filter((c, i, l) => c && l.indexOf(c) === i && (only === null || c === only) && r.cells[c.id]?.date != null).map((c) => ({ do: "set_cell", row: r.id, prop: c.id, value: moved(r.cells[c.id], by) }));
     if (by && edits.length) change(page, edits, redraw);
   };
 
@@ -190,6 +191,8 @@ export function views({ edit, openRow, newRow, menu, seen, tag, src, drop }) {
     const days = Math.min(Math.round((hi - lo) / DAY) + 1, 8000), wide = `width:${days * px}px`, at = (ms) => Math.round((ms - lo) / DAY) * px;
     const side = v.beside === true;
     const barOf = ({ r, a, b }) => {
+      // its days are those of the one cell, and not from one column to the other
+      const own = r.cells[dates.from.id]?.date != null && (!dates.until || r.cells[dates.until.id]?.date == null) && (!dates.until || r.cells[dates.from.id].until !== undefined);
       const short = (Math.round((b - a) / DAY) + 1) * px < 160;
       const bar = el("button", { type: "button", className: `tlbar${short ? " short" : ""}${tone(d, v, r)}`, title: `${word(a, { day: "numeric", month: "short", year: "numeric" })} to ${word(b, { day: "numeric", month: "short", year: "numeric" })}`, // a bar with its ends
         style: `left:${at(a)}px;width:${(Math.round((b - a) / DAY) + 1) * px}px`, onclick: () => openRow(page, r) }, el("span", { text: nameOf(r) }));
@@ -217,16 +220,17 @@ export function views({ edit, openRow, newRow, menu, seen, tag, src, drop }) {
           setTimeout(() => document.removeEventListener("click", stop, true));
           if (!keepIt || !by) return;
           if (!end) { shift(page, r, dates, by, redraw); return; }
+          if (own) { change(page, [{ do: "set_cell", row: r.id, prop: dates.from.id, value: resized(r.cells[dates.from.id], end, by) }], redraw); return; }
           // (the first day may stand in either column)
           const [x, y] = [dates.from, dates.until].map((c) => r.cells[c.id]?.date);
           const c = x == null || y == null ? (end === "a" ? dates.from : dates.until) : (end === "a") === (x <= y) ? dates.from : dates.until;
-          change(page, [{ do: "set_cell", row: r.id, prop: c.id, value: { date: (end === "a" ? a : b) + by * DAY } }, ...(x == null || y == null ? [{ do: "set_cell", row: r.id, prop: (c === dates.from ? dates.until : dates.from).id, value: { date: end === "a" ? b : a } }] : [])], redraw);
+          change(page, [{ do: "set_cell", row: r.id, prop: c.id, value: r.cells[c.id] ? moved(r.cells[c.id], by) : { date: (end === "a" ? a : b) + by * DAY } }, ...(x == null || y == null ? [{ do: "set_cell", row: r.id, prop: (c === dates.from ? dates.until : dates.from).id, value: { date: end === "a" ? b : a } }] : [])], redraw);
         };
         const on = [["pointermove", move], ["pointerup", () => done(true)], ["pointercancel", () => done(false)], ["keydown", (k) => { if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); done(false); } }], ["selectstart", (s) => s.preventDefault()]];
         for (const [type, f] of on) document.addEventListener(type, f, true);
       });
       drag(bar, null);
-      if (dates.until) for (const end of ["a", "b"]) { const h = el("i", { className: `tlend ${end}`, ariaHidden: "true" }); drag(h, end); bar.append(h); }
+      for (const end of ["a", "b"]) { const h = el("i", { className: `tlend ${end}`, ariaHidden: "true" }); drag(h, end); bar.append(h); }
       return bar;
     };
     const names = side ? (x) => el("button", { type: "button", className: "tlname", text: x ? nameOf(x.r) : "", onclick: x ? () => openRow(page, x.r) : null }) : () => null; // the table beside the bars

@@ -55,7 +55,8 @@ impl Pages {
             let Some(d) = self.pages.get(&id) else { continue };
             let now = d.version();
             let found = was.remove(&id).filter(|(v, _)| *v == now).unwrap_or_else(|| (now, reminds(d)));
-            all.extend(found.1.iter().map(|(b, words, v)| json!({ "page": n.page, "title": n.title, "block": self.known_as(&id, b), "text": words, "date": v })));
+            let of = if n.kind == "database" { "row" } else { "block" };
+            all.extend(found.1.iter().map(|(b, words, v)| json!({ "page": n.page, "title": n.title, of: self.known_as(&id, b), "text": words, "date": v })));
             self.reminds.insert(id, found);
         }
         json!({ "reminders": all })

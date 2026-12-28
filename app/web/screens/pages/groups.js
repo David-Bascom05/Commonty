@@ -2,6 +2,7 @@
 // is put into one. A row with several values stands in the group of each
 "use strict";
 
+import { lastOf } from "./when.js";
 import { isStatus, kindOf, STAGES, stageOf } from "./grid.js";
 
 export const DAY = 86_400_000;
@@ -83,7 +84,7 @@ export function stepped(at, span, n) {
 }
 // when a row is: its first and last day by the two columns; null without a day
 export function spanOf(r, from, until) {
-  const a = r.cells[from]?.date, b = until ? r.cells[until]?.date : null;
+  const a = r.cells[from]?.date, b = (until ? r.cells[until]?.date : null) ?? lastOf(r.cells[from]);
   if (a == null && b == null) return null;
   return { a: Math.min(a ?? b, b ?? a), b: Math.max(a ?? b, b ?? a) };
 }

@@ -220,8 +220,10 @@ mod tests {
     // and all its columns can say of themselves, with two kinds an older app does not know
     fn price() -> Value { json!({ "name": "Cost", "type": "number", "format": "eur", "show": "bar", "whole": 12.5, "about": "With tax" }) }
     fn status() -> Value { json!({ "name": "Step", "type": "select", "options": ["Idea", "Doing", "Done"], "colours": { "Done": "pink" }, "groups": { "Doing": "doing", "Done": "done" } }) }
+    // (2026-12-28, with a time, an end and a reminder)
+    fn day() -> Value { json!({ "date": 1_798_416_000_000i64, "at": "2026-12-28T15:00/60", "until": "2026-12-30T17:00" }) }
     fn more() -> Value {
-        json!([{ "do": "add_column", "column": "zs", "def": status() }, { "do": "set_cell", "row": "r1", "prop": "zs", "value": "Doing" }, { "do": "set_column", "column": "n", "def": price() }, { "do": "add_column", "column": "ze", "def": { "name": "Mail", "type": "text", "as": "email" } }, { "do": "add_column", "column": "zp", "def": { "name": "Phone", "type": "text", "as": "phone" } },
+        json!([{ "do": "add_column", "column": "zt", "def": { "name": "When", "type": "date" } }, { "do": "set_cell", "row": "r1", "prop": "zt", "value": day() }, { "do": "add_column", "column": "zs", "def": status() }, { "do": "set_cell", "row": "r1", "prop": "zs", "value": "Doing" }, { "do": "set_column", "column": "n", "def": price() }, { "do": "add_column", "column": "ze", "def": { "name": "Mail", "type": "text", "as": "email" } }, { "do": "add_column", "column": "zp", "def": { "name": "Phone", "type": "text", "as": "phone" } },
             { "do": "set_cell", "row": "r1", "prop": "ze", "value": "ann@example.org" }, { "do": "set_cell", "row": "r1", "prop": "zp", "value": "+45 12 34 56 78" }])
     }
 
@@ -300,6 +302,7 @@ mod tests {
             if sort != Value::Null { s["name"] = json!("Stage"); }
             for (k, v) in s.as_object().unwrap() { assert_eq!(&of("zs")[k], v, "{k}"); }
             assert_eq!(r["rows"][0]["cells"]["zs"], "Doing");
+            assert_eq!((&r["rows"][0]["cells"]["zt"], &r["rows"][0]["with"]["zt"]), (&json!({ "date": day()["date"] }), &day()));
             let mut n = price();
             n["id"] = json!("n");
             if !sort.is_null() { n["name"] = json!("Price"); }
