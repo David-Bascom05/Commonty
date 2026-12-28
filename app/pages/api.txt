@@ -58,6 +58,8 @@ crate::pages: pub struct Pages
 crate::pages: pub struct Pages :: pub prefs: Prefs
 crate::pages: pub use files::
 crate::pages: pub use sync_::
+crate::pages::both: impl Pages
+crate::pages::both: impl There
 crate::pages::comments: impl Pages
 crate::pages::comments: impl Pages :: pub fn owned_by(&mut self, devices: Vec<DeviceKey>)
 crate::pages::comments: pub const MAX_COMMENT: usize
