@@ -255,3 +255,17 @@ fn a_merge_counts_for_no_one_and_a_person_is_one_address() {
     let said = serde_json::to_string(&repo.about(None, "main").unwrap()).unwrap();
     assert!(!said.contains("example.com"), "{said}");
 }
+
+// While a copy is being made a folder's list can be missing: the paths of the
+// others are given, and that some are not
+#[test]
+fn paths_known_so_far_say_when_more_are_coming() {
+    let (t, _) = made();
+    let whole = |r: &Repo| r.paths_here(None, "main").unwrap();
+    let all: Vec<String> = ["README.md", "docs/notes.txt", "logo.bin", "src/lib.rs"].map(String::from).to_vec();
+    assert_eq!(whole(&Repo::open(t.path()).unwrap()), (all.clone(), false));
+    let docs = git(t.path(), &["rev-parse", "HEAD:docs"]);
+    std::fs::remove_file(t.path().join(".git/objects").join(&docs[..2]).join(&docs[2..])).unwrap();
+    let here: Vec<String> = all.into_iter().filter(|p| !p.starts_with("docs/")).collect();
+    assert_eq!(whole(&Repo::open(t.path()).unwrap()), (here, true));
+}

@@ -404,6 +404,9 @@ Both go back before the fleet grows: the worst day above counts on them.
   storage relay's ban decisions (120 s), the mail directory's word on an
   account (30 s). Each is signed or checked by its reader: a kept one can
   be late, never wrong.
+- A box asking for an allowance key while `ALLOWANCE_SEED` is not set is told
+  so by the users Worker itself (`answers.rs`), without the object. Nothing is
+  kept of it: the first request after the seed is set reaches the object.
 - No Durable Object request per page view: public sites route from what the
   Worker kept for a minute.
 - Only changed rows are written: an alerts report rewrites `seen` alone; a
