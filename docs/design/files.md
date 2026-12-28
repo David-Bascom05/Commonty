@@ -303,14 +303,18 @@ goes with the space's next round, also after a restart.
   `.commonty/computers/`, a computer's backups, were they in a space), say
   who has them, take them back or put anything there (given.rs, `an_apps`;
   `what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back`).
-- Take back deletes from the space what this person put there, by the signed
-  author of each file, and only the very file that was shown. What others added
-  stays. What someone opened or saved before, they may keep. Cut off, it is
-  kept sealed on this device (`shared/taken`), shown as gone, and goes with a
-  later round.
-  **Open, before `SPACE_WRITES` goes on:** that author is whoever saved the file
-  last, so one who only changed another's file counts as having put it there.
-  Nothing in the entry says who added it first.
+- Take back deletes from the space what this device put there, and only the
+  very file that was shown. A space names who saved a file last, not who added
+  it, so the device keeps a sealed note of its own of what it added
+  (`shared/added`, added.rs). Someone's change to such a file leaves it this
+  device's. Where another file may have come under its name, the space having
+  had more than one edit since this device last looked, the note is let go and
+  the file stays. The person's other devices know nothing of it, and take
+  nothing back (`a_file_another_person_changed_is_taken_back_by_who_added_it_alone`).
+  What is not added from here stays. What someone opened or saved before, they
+  may keep. Cut off, it is kept sealed on this device (`shared/taken`), shown
+  as gone, and goes with a later round. **Before `SPACE_WRITES` goes on:** this
+  holds, as nothing in the space itself keeps one person from another's file.
 - Nothing new is stored in a space: a file given or taken back is the same
   edit of its list as in app 0.14. That version shows a given file and opens
   it, and no longer shows one that was taken back. It offers neither itself.

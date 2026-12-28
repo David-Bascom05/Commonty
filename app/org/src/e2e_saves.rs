@@ -25,6 +25,11 @@ fn a_shared_save_on(kind: Kind) {
 }
 
 fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
+    a_shared_save_on_with(kind, &[], |ann, _, id| then(ann, id))
+}
+
+// with a device of each of `others` beside Ann's, on the same boxes
+fn a_shared_save_on_with(kind: Kind, others: &[&str], then: impl FnOnce(&Device, &[Device], &str)) {
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
@@ -42,55 +47,62 @@ fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
     let laptop = SigningKey::from_bytes(&[6; 32]);
     let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
 
-    let dir = tmp.path().join("ann");
-    let ann = Device::with_parts(
-        &dir,
-        Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
-        Config {
-            transport: Arc::new(Http::new(&url)),
-            owner: Some(owner_key),
-            admins: vec![admin_public.clone()],
-            boxes: vec![],
-            mail_url: None,
-            mail_keys: vec![],
-            names_key: Some(names_key),
-            users_url: None,
-            storage_url: None,
-            storage_key: None,
-            transport_relays: Vec::new(),
-            domain: "commonty.org".into(),
-        },
-        None,
-        None,
-    );
-    commonty_app_device::testing::space_writing(&ann, true);
-    let secret = new_secret().unwrap();
-    users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
-    ann.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();
-    ann.test_sign_up(Some(Zeroizing::new("654321".into()))).unwrap();
+    let join = |name: &str| {
+        let dir = tmp.path().join(name);
+        let d = Device::with_parts(
+            &dir,
+            Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
+            Config {
+                transport: Arc::new(Http::new(&url)),
+                owner: Some(owner_key),
+                admins: vec![admin_public.clone()],
+                boxes: vec![],
+                mail_url: None,
+                mail_keys: vec![],
+                names_key: Some(names_key),
+                users_url: None,
+                storage_url: None,
+                storage_key: None,
+                transport_relays: Vec::new(),
+                domain: "commonty.org".into(),
+            },
+            None,
+            None,
+        );
+        commonty_app_device::testing::space_writing(&d, true);
+        let secret = new_secret().unwrap();
+        users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+        d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
+        d.test_sign_up(Some(Zeroizing::new("654321".into()))).unwrap();
+        d
+    };
+    let ann = join("ann");
+    let others: Vec<Device> = others.iter().map(|n| join(n)).collect();
 
     // three boxes of the fleet, known to the device as the storage Worker
     // would name them, and reached as the app reaches any box
-    let owner = ann.test_storage_root();
+    let owners: Vec<_> = others.iter().chain([&ann]).map(Device::test_storage_root).collect();
     let boxes: Vec<(u64, String)> = (1..=3u8)
         .map(|n| {
             let key = SigningKey::from_bytes(&[20 + n; 32]);
             let public = key.verifying_key().to_bytes();
             let gate = box_gate(public, owner_key, names_key, &url);
-            (place_id(&public), serve_box(&rt, &tmp.path().join(format!("box{n}")), kind, owner, gate, key))
+            (place_id(&public), serve_box(&rt, &tmp.path().join(format!("box{n}")), kind, &owners, gate, key))
         })
         .collect();
     // a box takes nothing signed in the second it started
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    ann.with_client_mut(|c| {
+    let know = |d: &Device| d.with_client_mut(|c| {
         for (place, spec) in &boxes {
             c.know_box(*place, spec, "box").map_err(|e| e.to_string())?;
         }
-        ann.net.connect(c);
+        d.net.connect(c);
         c.sync().map_err(|e| e.to_string())?;
         Ok(())
     })
     .unwrap();
+    know(&ann);
+    others.iter().for_each(know);
 
     let found: Org = serde_json::from_value(json!({ "do": "found", "name": "acme", "kind": "work" })).unwrap();
     let id = ann.org(&found).unwrap()["id"].as_str().unwrap().to_string();
@@ -105,7 +117,7 @@ fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
         let said: serde_json::Value = serde_json::from_slice(&std::fs::read(list).unwrap()).unwrap();
         assert!(said["roots"].as_array().is_some_and(|r| !r.is_empty()), "an empty list kept: {}", list.display());
     }
-    then(&ann, &id);
+    then(&ann, &others, &id);
 }
 
 // Files still waiting to be sent (saved offline, or refused at the time) go
@@ -303,6 +315,44 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         ask(json!({ "do": "share", "names": ["lake/"], "space": id })).unwrap();
         settled();
         assert!(there().contains(&"lake/a.txt".to_string()), "{:?}", there());
+    });
+}
+
+// Who only changed another's file did not add it, and takes nothing back; who
+// added it still does. Unsure whether it is the same file, it is left alone
+#[test]
+fn a_file_another_person_changed_is_taken_back_by_who_added_it_alone() {
+    a_shared_save_on_with(Kind::Plain, &["ben"], |ann, others, id| {
+        let ben = &others[0];
+        let key = hex::encode(ann.fresh_state().unwrap().account_named("ben").unwrap());
+        ann.org(&serde_json::from_value(json!({ "do": "grant", "id": id, "who": { "person": key }, "rung": "write", "at": { "service": "files" }, "pin": "654321" })).unwrap()).unwrap();
+        ben.shared_maintenance().unwrap();
+        ann.shared_maintenance().unwrap();
+        let ask = |d: &Device, a: serde_json::Value| d.files(&serde_json::from_value(a).unwrap());
+        let find = |d: &Device, n: &str| d.shared_things(id).unwrap().into_iter().find(|t| t.name == n);
+        let mine = |d: &Device, n: &str| ask(d, json!({ "do": "who", "items": [{ "thing": find(d, n).unwrap().namespace, "name": n }], "space": id })).unwrap();
+        let back = |d: &Device, files: &serde_json::Value| ask(d, json!({ "do": "takeBack", "files": files, "space": id }));
+        // changed by Ben: Ann's still
+        assert_eq!(mine(ann, "plan.txt")["mine"].as_array().unwrap().len(), 1);
+        ben.shared_save_file(id, "plan.txt", b"the plan, corrected").unwrap();
+        let there = find(ann, "plan.txt").unwrap();
+        assert_eq!(there.size, 19);
+        let w = mine(ben, "plan.txt");
+        assert_eq!((&w["mine"], &w["others"]), (&json!([]), &json!(1)), "Ben added nothing");
+        // nor when he asks for it all the same
+        back(ben, &json!([{ "thing": there.namespace, "name": "plan.txt", "size": there.size, "time": there.time }])).unwrap();
+        assert!(find(ann, "plan.txt").is_some(), "Ben took Ann's file");
+        let w = mine(ann, "plan.txt");
+        assert_eq!(w["others"], 0, "{w}");
+        back(ann, &w["mine"]).unwrap();
+        assert!(find(ann, "plan.txt").is_none(), "Ann takes it back");
+        // taken away and another put there while Ann's device was not looking
+        ann.shared_save_file(id, "two.txt", b"Ann's").unwrap();
+        let two = find(ann, "two.txt").unwrap();
+        let namespace = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing: two.namespace.unwrap() };
+        ben.with_shared(namespace.clone(), true, |c| { c.remove("two.txt")?; c.commit().map(|_| ()) }).unwrap();
+        ben.with_shared(namespace, true, |c| { c.put("two.txt", b"Ben's", 7)?; c.commit().map(|_| ()) }).unwrap();
+        assert_eq!(mine(ann, "two.txt")["mine"], json!([]), "it may be another's");
     });
 }
 

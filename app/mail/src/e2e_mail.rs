@@ -703,7 +703,7 @@ fn mail_taken_in_on(kind: Kind, protected: bool) {
     let public = key.verifying_key().to_bytes();
     let names_public = Speaker::public(&names);
     let box_dir = tmp.path().join("box");
-    let spec = serve_box(&rt, &box_dir, kind, owner, box_gate(public, owner_key, names_public, &url), key);
+    let spec = serve_box(&rt, &box_dir, kind, &[owner], box_gate(public, owner_key, names_public, &url), key);
     // a box takes nothing signed in the second it started
     std::thread::sleep(std::time::Duration::from_millis(1100));
     ann.with_client_mut(|c| {

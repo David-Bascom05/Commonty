@@ -21,6 +21,7 @@ pub mod feed;
 pub mod downloads;
 pub mod files;
 pub mod files_open;
+mod added;
 pub mod given;
 pub mod guest_words;
 pub mod hooks;

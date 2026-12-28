@@ -192,7 +192,11 @@ impl Device {
                     },
                     Err(e)=>return Err(e.to_string()),
                 }
+                let files=namespace.service=="files";
+                if files { crate::added::looked(&self.dir,device.as_ref(),account,&content); }
+                let edits=content.edits();
                 let result=run(&mut content,client,&device);
+                if files && content.edits()!=edits { crate::added::looked(&self.dir,device.as_ref(),account,&content); }
                 let kept = (|| -> Result<(), String> { if writing {
                     let bytes=content.export_recovery_roots()?;
                     if bytes.len()>commonty_storage::recovery::MAX_ENVELOPE/8{return Err("shared root checkpoint exceeds auxiliary metadata budget".into());}
@@ -354,8 +358,8 @@ pub type Readers = (String, Vec<(String, bool)>);
 /// Whether a person may put files into a shared space, or take them out again:
 /// the window offers it only then, and every way in asks `space_writes`, the
 /// drive and the terminal too. On once large spaces keep their lists in parts,
-/// and once a space's file says who first added it: until then a person who
-/// only changed another's file could take it back (`Device::take_back`)
+/// and only while a file is taken back by the device that added it alone
+/// (added.rs): a space names who saved a file last, not who added it
 pub(crate) const SPACE_WRITES: bool = false;
 
 impl Device {
@@ -807,6 +811,7 @@ impl Device {
         let namespace=intent.edit.as_ref().unwrap().namespace.clone();
         let second=self.second_said(intent.time);
         let complete=self.with_shared_client(namespace,true,|content,_,device|{
+            let before:std::collections::BTreeSet<String>=content.entries().into_iter().map(|e|e.name).collect();
             content.set_second(&second);
             content.set_recovery_work_budget(8<<20);
             if intent.progress.is_none(){
@@ -824,7 +829,8 @@ impl Device {
                 }
                 if !progress.complete(){return Ok(false);}
                 if intent.chain!=intent.source.chain{return Err("queued source commitment mismatch".into());}
-                content.finish_streaming_edit(&progress)?;content.commit()?;Ok(true)
+                content.finish_streaming_edit(&progress)?;content.commit()?;
+                crate::added::added(&self.dir,device.as_ref(),intent.account,content,&before);Ok(true)
             })();
             // A failed final admission may mean staged pieces disappeared.
             // Keep the encrypted source and rebuild from it on a later turn.

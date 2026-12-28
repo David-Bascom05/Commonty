@@ -706,7 +706,7 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
     files.look({ details: false });
     device.asked = []; await press("lake", "Take back"); await until("the question", () => document.querySelector(".c-popup"));
     const text = document.querySelector(".c-popup").textContent;
-    check("what goes, for whom, and what stays", ["Take lake back from ourfamily?", "1 file.", "deleted there for everyone, for good", "What others added stays."].every((s) => text.includes(s)), text);
+    check("what goes, for whom, and what stays", ["Take lake back from ourfamily?", "1 file.", "deleted there for everyone, for good", "What was not added from this device stays."].every((s) => text.includes(s)), text);
     check("asked before it is done", !device.asked.some((a) => a.do === "takeBack"), device.asked);
     document.querySelector(".c-popup .c-btn.danger").click(); await until("asked", () => device.asked.some((a) => a.do === "takeBack"));
     check("exactly one's own", JSON.stringify(device.asked.find((a) => a.do === "takeBack").files) === JSON.stringify(gave), device.asked);
@@ -714,7 +714,7 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
     // nothing of one's own in it: told, and nothing is asked for
     whose = { mine: [], others: 1 }; device.asked = [];
     click("lake/b.txt"); await press("lake/b.txt", "Take back");
-    await until("told", () => document.body.textContent.includes("Only who added it can take it back"));
+    await until("told", () => document.body.textContent.includes("Only the device that added it can take it back"));
     check("nothing asked", !device.asked.some((a) => a.do === "takeBack") && !document.querySelector(".c-popup"), device.asked);
   } finally { doing.list = list; delete device.more.who; delete device.more.takeBack; await pickSpace(null); go("files"); }
 };

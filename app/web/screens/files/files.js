@@ -266,14 +266,14 @@ export const files = {
         yes.disabled = false; yes.focus();
       }, (e) => { p.close(); fail(e); });
     };
-    // out of the space again: what this person put there, and that alone
+    // out of the space again: what this device put there, and that alone
     const takeBack = (l) => {
       const s = currentSpace();
       store.who(l, s.id).then(async ({ mine: files, others }) => {
-        if (!files.length) { fail("Only who added it can take it back"); return; }
+        if (!files.length) { fail("Only the device that added it can take it back"); return; }
         const { confirmPopup } = await import("../../kit/popup.js");
         confirmPopup({ title: `Take ${l.length === 1 ? base(l[0].name) : l.length} back from ${s.title}?`, yes: "Take back", danger: true,
-          text: [l.some((t) => t.folder) ? `${files.length} ${files.length === 1 ? "file" : "files"}.` : "", "It is deleted there for everyone, for good. Who opened it may keep a copy.", others ? "What others added stays." : ""].filter(Boolean).join(" "),
+          text: [l.some((t) => t.folder) ? `${files.length} ${files.length === 1 ? "file" : "files"}.` : "", "It is deleted there for everyone, for good. Who opened it may keep a copy.", others ? "What was not added from this device stays." : ""].filter(Boolean).join(" "),
           onyes: () => { picked.clear(); store.takeBack(files, s.id); } });
       }).catch(fail);
     };
