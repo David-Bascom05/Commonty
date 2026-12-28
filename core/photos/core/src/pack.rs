@@ -60,8 +60,11 @@ pub fn table(pack: &[u8]) -> Result<Table, String> {
     }).collect()
 }
 
-/// The pictures a pack holds, each with its entry id.
-pub fn tiles(pack: &[u8]) -> Result<Vec<([u8; 32], Vec<u8>)>, String> {
+/// Pictures, each with its entry id.
+pub type Tiles = Vec<([u8; 32], Vec<u8>)>;
+
+/// The pictures a pack holds.
+pub fn tiles(pack: &[u8]) -> Result<Tiles, String> {
     Ok(table(pack)?.into_iter().map(|(id, r)| (id, pack[r].to_vec())).collect())
 }
 

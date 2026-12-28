@@ -16,7 +16,7 @@ use crate::{joined, marks};
 use commonty_photos_core::index::{self, Entry};
 use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
-use commonty_photos_core::pack::{self, Size};
+use commonty_photos_core::pack::{self, Size, Tiles};
 use commonty_photos_core::recipe::Recipe;
 use commonty_photos_core::{exif, fingerprint, mp4, raw};
 pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
@@ -248,9 +248,6 @@ pub struct Photos {
 /// What a freeing pass did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Freed { pub left_trash: usize, pub originals: usize }
-
-// a month's tiles of one size: entry id and picture
-type Tiles = Vec<([u8; 32], Vec<u8>)>;
 
 // JSON has no "not a number": an entry with such a place would not read again
 fn on_earth(p: &core::Place) -> bool { p.lat.is_finite() && p.lon.is_finite() }
@@ -950,7 +947,7 @@ impl Photos {
         Ok(out.into_iter().flatten().collect())
     }
 
-    fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Vec<([u8; 32], Vec<u8>)>) -> Result<(), String> {
+    fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Tiles) -> Result<(), String> {
         let key = format!("{}/{month}", size.name());
         let prefix = format!("photos/p/{key}-");
         // the last pack in storage now, not at this device's last look:
@@ -999,7 +996,7 @@ impl Photos {
         Ok(())
     }
 
-    fn write_packs(&mut self, b: &dyn Blobs, size: Size, month: u32, mut kept_names: Vec<String>, first: usize, all: Vec<([u8; 32], Vec<u8>)>) -> Result<(), String> {
+    fn write_packs(&mut self, b: &dyn Blobs, size: Size, month: u32, mut kept_names: Vec<String>, first: usize, all: Tiles) -> Result<(), String> {
         let key = format!("{}/{month}", size.name());
         let old = self.packs.names.get(&key).cloned().unwrap_or_default();
         let sizes: Vec<([u8; 32], usize)> = all.iter().map(|(id, t)| (*id, t.len())).collect();
