@@ -590,10 +590,13 @@ impl Viewer {
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
 
-    /// This PDF with numbers or a watermark over its pages, or without: `{ "kind", "text", .. }`, no `"text"` takes them off
+    /// This PDF with numbers or a watermark over its pages, or without: `{ "kind", "text", .. }`, no `"text"` takes them off.
+    /// A watermark may be a `"picture"`, one held (`hold`), in the place of words
     fn run(&self, which: Runs, to: &Value, cancel: &Cancel) -> Result<Viewer, Failure> {
         let whole = |k: &str| to[k].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or(Refused::TooMuch);
+        let photo = to["picture"].as_u64().map(|n| self.photos().get(n as usize).cloned().ok_or(Refused::OtherFile)).transpose()?;
         let what = match (to["text"].as_str(), which) {
+            (None, Runs::Watermark) if photo.is_some() => photo.map(|photo| Running::Picture { photo }),
             (None, _) => None,
             (Some(text), Runs::Watermark) => Some(Running::Watermark { text: text.into() }),
             (Some(text), Runs::Numbers) => Some(Running::Numbers {
@@ -1259,6 +1262,7 @@ fn shown(f: &Field) -> Value {
 }
 
 /// A field to put on a page: `{ "page", "box", "name", "required", "kind" }`, a choice with its `"options"`,
+/// a round button with its `"answer"` (those of one name are one field),
 /// a total with what it adds up in `"sum"`: `{ "there": of }` or `{ "new": its place among these }`
 fn making(m: &Value) -> Option<Made> {
     let of = |o: &Value| match (o["there"].as_u64(), o["new"].as_u64()) {
@@ -1270,6 +1274,7 @@ fn making(m: &Value) -> Option<Made> {
         "text" => Making::Text { lines: false },
         "lines" => Making::Text { lines: true },
         "tick" => Making::Tick,
+        "one" => Making::One(m["answer"].as_str()?.into()),
         "choice" => Making::Choice(serde_json::from_value(m["options"].clone()).ok()?),
         "total" => Making::Total(m["sum"].as_array()?.iter().map(of).collect::<Option<_>>()?),
         _ => return None,

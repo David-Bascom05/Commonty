@@ -123,7 +123,7 @@ button { font: inherit; color: inherit; }
 .i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); }
 .i-highlight { --i: url(icons/highlight.svg); } .i-text { --i: url(icons/text.svg); } .i-stamp { --i: url(icons/stamp.svg); }
 .i-sign { --i: url(icons/sign.svg); } .i-print { --i: url(icons/print.svg); } .i-download { --i: url(icons/download.svg); }
-.i-fill { --i: url(icons/fill.svg); } .i-retype { --i: url(icons/retype.svg); } .i-repicture { --i: url(icons/repicture.svg); } .i-redact { --i: url(icons/redact.svg); }
+.i-fill { --i: url(icons/fill.svg); } .i-retype { --i: url(icons/retype.svg); } .i-spread { --i: url(icons/spread.svg); } .i-repicture { --i: url(icons/repicture.svg); } .i-redact { --i: url(icons/redact.svg); }
 .i-bold { --i: url(icons/bold.svg); } .i-italic { --i: url(icons/italic.svg); } .i-underline { --i: url(icons/underline.svg); } .i-comments { --i: url(icons/comments.svg); } .i-strike { --i: url(icons/strike.svg); } .i-link { --i: url(icons/link.svg); } .i-tone { --i: url(icons/tone.svg); }
 .i-at { --i: url(icons/at.svg); } .i-comment { --i: url(icons/comment.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
 .i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); } .i-select { --i: url(icons/select.svg); } .i-highlighter { --i: url(icons/highlighter.svg); } .i-arrow { --i: url(icons/arrow.svg); } .i-rect { --i: url(icons/rect.svg); } .i-ellipse { --i: url(icons/ellipse.svg); }

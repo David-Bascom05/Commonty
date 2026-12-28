@@ -3,15 +3,17 @@
 // here again.
 //
 //   pageNumbers({ ask, count, had, onSaved })
-//   pageWatermark({ ask, had, onSaved })
+//   pageWatermark({ ask, had, picture, onSaved })
 //
 // - count: how many pages there are
 // - had: whether the PDF has some already
+// - picture(n): the address of a picture the shell holds
 // - onSaved({ session, pages, beside }, says): the PDF is saved with them, or without
 "use strict";
 
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
+import { choosePicture } from "./add.js";
 
 const SAYS = [["{n}", "1"], ["Page {n}", "Page 1"], ["{n} of {of}", "1 of 9"], ["Page {n} of {of}", "Page 1 of 9"], ["{n:6}", "000001"]];
 const PLACES = ["Bottom left", "Bottom middle", "Bottom right", "Top left", "Top middle", "Top right"];
@@ -77,11 +79,29 @@ export function pageNumbers({ ask, count, had, onSaved }) {
   for (const f of [words, from, first]) enter(f);
 }
 
-export function pageWatermark({ ask, had, onSaved }) {
+export function pageWatermark({ ask, had, picture, onSaved }) {
+  let got = null;            // the picture chosen, which the shell holds
   const words = el("c-field", { label: "Words", placeholder: "Draft", maxlength: 60 });
+  const shows = el("div");
+  const none = el("div");
+  const chooses = el("c-button", { label: "Choose a picture", variant: "secondary", size: "tiny", onclick: () => choosePicture(ask, (one) => {
+    got = one;
+    none.replaceChildren();
+    shows.replaceChildren(el("img", { className: "pdfv-mild", alt: "The picture chosen", src: picture(one.picture) }));
+    chooses.label = "Choose another";
+  }) });
+  const drawn = el("div", { className: "pdfv-ask", hidden: true }, shows, none, chooses);
+  const which = el("c-choice", { cols: 1, value: "words", options: [
+    { value: "words", label: "Words", line: "Large and pale, from corner to corner." },
+    { value: "picture", label: "A picture", line: "Pale, in the middle, such as a logo." }] });
+  which.addEventListener("change", (e) => { words.hidden = e.detail === "picture"; drawn.hidden = !words.hidden; });
   const { enter } = asked({ title: "Watermark", kind: "watermark", had, ask, onSaved, says: "Every page has the watermark.", offs: "The watermark is taken off.", first: words,
-    body: el("div", { className: "pdfv-ask" }, el("p", { className: "c-popup-text", text: "Large pale words go across every page. The page can still be read under them." }), words),
+    body: el("div", { className: "pdfv-ask" }, which, words, drawn),
     text() {
+      if (which.value === "picture") {
+        if (!got) none.replaceChildren(el("c-notice", { tone: "warn", text: "Choose a picture first." }));
+        return got && { picture: got.picture };
+      }
       if (!words.value.trim()) { words.error = "Type the words."; words.focus(); return null; }
       return { text: words.value.trim() };
     } });

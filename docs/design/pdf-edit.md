@@ -59,6 +59,8 @@ also after the page's text was changed. Taken off, the file is written anew with
   page that closes a state it never opened is refused, with its number.
 - They stand upright as the page is shown, however it is turned. After pages were moved or taken out they are put on anew.
 - Numbers of another program are part of the page to us: Edit text or Redact takes them off.
+- A watermark is words from corner to corner, or one picture (JPEG or PNG) for all pages, as wide or high as three fifths of the page, upright and pale.
+  A PDF has one of the two. Edit pictures does not offer it: it is taken off where it was put on.
 - A signed PDF is refused.
 
 ## The contents list (`contents.rs`)
@@ -242,14 +244,16 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign h
   in any other way says so on the screen.
 - What the file has shows in the page's picture. The kit's field over it is seen through until it is typed in or
   holds something not saved, or the file has a value and no look for it.
-- **Add fields** (`made.rs`, `app/web/shared/pdf/make.js`) puts on a text box of one line or more, a tick box, a list, and a total
+- **Add fields** (`made.rs`, `app/web/shared/pdf/make.js`) puts on a text box of one line or more, a tick box, round buttons, a list, and a total
   of others, and takes any field off. The total is that same line, so other programs add it up too. A name is made one of a kind,
   as a form asks. Fields are in Helvetica with a thin grey edge. Taking off one with an answer writes the file anew without it.
   A signed PDF is refused.
 - `flat.rs` makes a form part of its pages, in a copy (Save with the form fixed, under More): what each field shows is drawn into the page, in its own
   look or, where the file has none, in ours. Fields, their scripts, signatures and hidden answers go, and the file is written anew without them. A button
   meant for the screen alone is left out. Comments stay as they are. An answer that cannot be drawn is refused, with its page, and never dropped.
-- One of several to tick, and other fonts and colours for a field, are not built.
+- Round buttons of which one can be on are one field: each is put on with its answer, those with the same question belong together, and one
+  alone is not saved. The question, and whether it must be answered, is the same for all of them. An answer can be taken back in Commonty.
+- Other fonts and colours for a field are not built.
 
 ## A password (`lock.rs`)
 
@@ -332,13 +336,14 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | | Acrobat | Stirling PDF | Commonty |
 |---|---|---|---|
 | Read, search, zoom, contents list, links | yes | yes | same |
+| Two pages side by side, full screen | yes | ? | same, not full screen on every phone |
 | Pages turned, moved, taken out | yes | yes | same |
 | PDFs joined | yes | yes | same |
 | Pages taken into a PDF of their own | yes | yes | same |
 | Split into many files, by pages, size or bookmarks | yes | yes | same, not by size |
 | Crop | yes | yes, white edges by itself | different: by hand |
 | Page numbers, also with leading zeros and words | yes | yes | same (`running.rs`) |
-| Watermark | words or a picture | words or a picture | different: words |
+| Watermark | words or a picture | words or a picture | same: words across the page or a picture in its middle |
 | Bookmarks made, renamed, moved | yes | yes | same (`contents.rs`) |
 | Two versions compared | yes | yes | same, also with earlier versions the file has here (`compare.rs`) |
 | Text of the page changed | yes | yes | different: a line or a paragraph; not slanted, not in a drawing |
@@ -346,7 +351,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Pictures of the page moved, sized or taken out | yes | ? | same, but for those inside a drawing (`shifted.rs`) |
 | Highlights, notes, drawing, shapes, stamps, answers | yes | yes | same |
 | Forms filled in | yes | yes | same, with sums; no other scripts are run |
-| Form fields made | yes | ? | different: no "one of several" buttons |
+| Form fields made | yes | ? | same, but for the fonts and colours of a field |
 | Form made part of the page | yes | yes | same, in a copy (`flat.rs`) |
 | Signed by drawing | yes | yes | same |
 | Signed with a certificate | yes | yes | waits for the owner |
@@ -383,16 +388,12 @@ the core with its own tool in the window, **large** several of those, or a chang
 | Text in other than Western Europe's letters, when it is typed | ? | not built, waits for the owner: a font | middle |
 | Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
 | Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
-| Two pages side by side | Acrobat | not built: one below the other | small |
-| Full screen | Acrobat | not built | small |
 | Small pages at the side while reading | ? | partly built: they are in the Pages view, which takes the place of the page | small |
-| Form buttons of which only one can be picked | Acrobat ? | filled in, not made | small |
 | Fonts and colours of a form field | ? | not built: one font, one look | small |
 | Links put on a page, changed or taken off | ? | not built: links are followed | middle |
 | Any words at the top or bottom of each page | Acrobat | partly built: words before a page number | small |
 | Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
 | The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
-| A picture as a watermark | both | not built | small |
 | White edges cropped by themselves | Stirling PDF | not built: cropped by hand | small |
 | Split by size | both | not built: by pages or by the contents list | small |
 | A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |

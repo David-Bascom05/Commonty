@@ -13,7 +13,7 @@ use commonty_storage::client::Client;
 use commonty_storage::VersionId;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One thing asked of Files
 #[derive(Deserialize)]
@@ -350,7 +350,8 @@ fn gone(c: &Client) -> Vec<(String, commonty_storage::client::Listed)> {
 
 fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) -> Result<Value, String> {
     let mut taken = taken(&entries(c));
-    let (mut back, mut beside, mut got) = (Vec::new(), Vec::new(), Vec::new());
+    let in_trash: BTreeSet<VersionId> = c.deleted().iter().map(|l| l.version).collect();
+    let (mut back, mut beside, mut again, mut got) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for g in items {
         let id = version_of(&g.version).ok_or("which file?")?;
         // only what the person deleted: never an app's file, nor another's name
@@ -360,6 +361,14 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
         let shown = names::shown(&stored);
         if !arranges && stored != shown {
             return Err(format!("{shown}: made by a newer Commonty, and put back there"));
+        }
+        // out of Trash it is the file it was, beside another of its name a
+        // conflict copy; only where a folder has the name it gets one of its own
+        if in_trash.contains(&id) && !(arranges && taken.contains(&format!("{shown}/"))) {
+            again.push(id);
+            taken.insert(shown.clone());
+            got.push(shown);
+            continue;
         }
         let to = free(&shown, &taken);
         // at its own place again, if nothing took the name
@@ -379,7 +388,16 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
             make(c, &format!("{bare}/"))?;
         }
     }
-    c.restore_beside(&back, &beside).map_err(|e| e.to_string())?;
+    c.restore_beside(&back, &beside, &again).map_err(|e| e.to_string())?;
+    // storage names the copies among them
+    let there = c.list();
+    let called: BTreeMap<VersionId, String> = names::persons(there.iter().map(|l| (l.name.as_str(), l.path.as_str()))).zip(&there)
+        .filter_map(|(shown, l)| Some((c.version(l.version)?.parent?, shown?))).collect();
+    for (name, g) in got.iter_mut().zip(items) {
+        if let Some(n) = version_of(&g.version).filter(|v| again.contains(v)).and_then(|v| called.get(&v)) {
+            name.clone_from(n);
+        }
+    }
     Ok(json!({ "names": got }))
 }
 
@@ -880,6 +898,34 @@ mod tests {
         ask(&d, json!({ "do": "newFolder", "name": "trip/b.txt" })).unwrap();
         assert_eq!(ask(&d, json!({ "do": "putBack", "items": [{ "name": t[0]["name"], "version": t[0]["version"] }] })).unwrap()["names"], json!(["trip/b (2).txt"]));
         assert_eq!(d.view("trip/b (2).txt").unwrap().text.as_deref(), Some("trip/b.txt"));
+    }
+
+    // a file and a copy another device made of it: each by itself in Trash, and
+    // back as what it was, one by one or both by Undo, renaming on or off
+    #[test]
+    fn a_deleted_copy_is_in_trash_by_itself_and_comes_back_as_it_was() {
+        for arranges in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = opened(tmp.path());
+            crate::testing::arranging(&d, arranges);
+            put(&d, &["plan.txt"]);
+            crate::testing::typed_elsewhere(&d, "plan.txt", b"another's");
+            let both = || all(&d).into_iter().map(|n| (d.view(&n).unwrap().text.unwrap(), n)).collect::<Vec<_>>();
+            let before = both();
+            let names: Vec<String> = before.iter().map(|b| b.1.clone()).collect();
+            assert_eq!(names.len(), 2);
+            for gone in &names {
+                ask(&d, json!({ "do": "delete", "names": [gone] })).unwrap();
+                let t = trash(&d);
+                assert_eq!((t.as_array().unwrap().len(), &t[0]["name"], all(&d).len()), (1, &json!("plan.txt"), 1), "{gone}");
+                let back = ask(&d, json!({ "do": "putBack", "items": [{ "name": t[0]["name"], "version": t[0]["version"] }] })).unwrap();
+                assert_eq!((back["names"].clone(), both(), trash(&d)), (json!([gone]), before.clone(), json!([])), "{gone}");
+            }
+            let undo = ask(&d, json!({ "do": "delete", "names": names })).unwrap()["undo"].clone();
+            assert_eq!((trash(&d).as_array().unwrap().len(), all(&d).len()), (2, 0));
+            assert_eq!(ask(&d, undo).unwrap()["names"], json!(names));
+            assert_eq!((both(), trash(&d)), (before, json!([])));
+        }
     }
 
     // a folder called like an app's, part of it where an earlier version put

@@ -192,6 +192,7 @@ crate::made: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Of :: New(usi
 crate::made: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Of :: There(u32)
 crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making
 crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: Choice(Vec<String>)
+crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: One(String)
 crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: Text { lines: bool }
 crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: Tick
 crate::made: #[derive(Clone, Debug, PartialEq)] pub enum Making :: Total(Vec<Of>)
@@ -317,6 +318,7 @@ crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Nu
 crate::running: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Runs :: Watermark
 crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running
 crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Numbers { text: String, top: bool, side: u8, size: f64, from: usize, first: u32}
+crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Picture { photo: Arc<Photo> }
 crate::running: #[derive(Clone, Debug, PartialEq)] pub enum Running :: Watermark { text: String }
 crate::running: impl Running
 crate::running: impl Runs
