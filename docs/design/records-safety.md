@@ -56,7 +56,7 @@ as one that holds less; only the unfinished end of a last write is cut. Recovery
 does without a damaged `state` or `access` as it does without a missing one.
 Rests on *Crypto*. Code: `disk.rs` `next`; `files.rs` `check`; `checkpoint.rs`.
 Today: tested, for every bit of a journal and a bad bit in each byte of the other
-files (`hunt.rs`, `damage.rs`). **Was false**: 29.
+files (`hunt.rs`, `damage.rs`). **Was false**: 29, 51.
 
 **A4. After a sync to disk has failed, nothing is confirmed that rests on what
 that sync was to keep.**
