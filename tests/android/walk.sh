@@ -28,6 +28,9 @@ why() {
     $adb shell "su 0 sh -c 'ls -l /data/anr; for f in /data/anr/*; do head -150 \$f; done'" 2>/dev/null
     $adb shell top -b -n 1 -m 12 2>/dev/null
     $adb shell 'cat /proc/meminfo | head -5' 2>/dev/null
+    # the screens started and closed lately, by whom, and what the app's page said
+    $adb logcat -d -v time -s ActivityTaskManager:I ActivityManager:W chromium:I Console:I 2>/dev/null | tail -40
+    $adb shell dumpsys activity activities 2>/dev/null | grep -E "topResumedActivity|Hist  #" | head -8
   } | sed 's/^/  why: /' >&2 || true
 }
 
@@ -110,6 +113,9 @@ seen() { log | grep -qF -- "$1"; }
 # phone is still waking is lost, and the PIN then goes nowhere
 awake_power() { $adb shell dumpsys power | grep -q "mWakefulness=Awake"; }
 awake() { awake_power && $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+# Android's lock screen says it is up before it takes a key, and one sent then
+# is lost: asked for again while the pad is not there
+pin_pad() { screen_says "com.android.systemui:id/pinEntry" || { $adb shell input keyevent KEYCODE_MENU; false; }; }
 set_pin() {
   $adb shell locksettings set-pin 1111 >&2
   $adb shell input keyevent KEYCODE_SLEEP
@@ -118,8 +124,7 @@ set_pin() {
   $adb shell input keyevent KEYCODE_WAKEUP
   lock_screen() { awake_power && $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
   most=30 until_ok "the lock screen" lock_screen
-  $adb shell input keyevent KEYCODE_MENU
-  most=30 until_ok "the PIN pad" screen_says "com.android.systemui:id/pinEntry"
+  most=30 until_ok "the PIN pad" pin_pad
   $adb shell input text 1111
   $adb shell input keyevent KEYCODE_ENTER
   most=30 until_ok "the emulator unlocked" awake
