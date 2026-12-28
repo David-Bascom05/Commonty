@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import {
@@ -8,7 +8,7 @@ import {
 } from './arc.js';
 import { local } from './local.mjs';
 import worker, {
-  CONTEXT, MOST, MOST_SEALED_HEAD, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
+  CONTEXT, encodeHead, MOST, MOST_FROM_ONE, MOST_LISTED, MOST_SEALED_HEAD, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
   makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex, smallOrder, verify, canonical,
 } from './worker.js';
 
@@ -925,6 +925,115 @@ test('a subject cut in the middle of a character stays one the app can read', as
   const o = await messageOf(env, ANN, id);
   const { subject } = JSON.parse(asText((await openSealed(annMail.secret, encodeSealed(o.head, o.pieces))).json));
   assert.equal(subject, `${'x'.repeat(997)}\uFFFD`);
+});
+
+test('a list holds the oldest messages, and a box comes to the newer ones while no device takes any', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await call(env, annPhone, 'fetchers', { account: ANN, boxes: [{ key: annBox.pub, at: now(), removed: false }] });
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  const store = env.HOLD.get(ANN);
+  const [first] = [...store.kept.entries()].filter(([k]) => k.startsWith('m:')).map(([, m]) => m);
+  store.kept.delete(`m:${first.id}`);
+  // ids in no order of time, sizes and generations as long as they get
+  const id = (n) => hex(createHash('sha256').update(String(n)).digest()).slice(0, 32);
+  const all = MOST_LISTED * 2 + 10;
+  for (let n = 0; n < all; n += 1) store.kept.set(`m:${id(n)}`, { ...first, id: id(n), at: first.at + n, gen: Number.MAX_SAFE_INTEGER, size: MOST, from: 'member', acks: [] });
+  const ask = async (who) => (await call(env, who, 'list', { account: ANN }))[1];
+  const ids = (from, to) => Array.from({ length: to - from }, (_, i) => id(from + i));
+  let listed = await ask(annBox);
+  assert.deepEqual(listed.map((m) => m.id), ids(0, MOST_LISTED));
+  assert.ok(JSON.stringify(listed).length < 1024 * 1024, 'what a box takes of a list');
+  // the box keeps them and says so; nobody opens the app
+  const keep = (l) => l.forEach((m) => store.kept.get(`m:${m.id}`).acks.push(annBox.pub));
+  assert.equal((await call(env, annBox, 'ack', { account: ANN, id: listed[0].id }))[0], 200);
+  keep(listed.slice(1));
+  listed = await ask(annBox);
+  assert.deepEqual(listed.map((m) => m.id), ids(MOST_LISTED, 2 * MOST_LISTED));
+  keep(listed);
+  // the last ten, then what it has already, the oldest first
+  assert.deepEqual((await ask(annBox)).map((m) => m.id), [...ids(all - 10, all), ...ids(0, MOST_LISTED - 10)]);
+  // one who has said nothing still gets the oldest
+  assert.deepEqual((await ask(annPhone)).map((m) => m.id), ids(0, MOST_LISTED));
+});
+
+// a member's app may send any bytes, sealed or only in that form
+const sealedOf = (summary, pieces) => encodeSealed(encodeHead({
+  id: crypto.getRandomValues(new Uint8Array(16)), gen: 2, enc: new Uint8Array(32), summary: new Uint8Array(summary),
+}), pieces.map((n) => new Uint8Array(n)));
+async function delivered(env, who, sealed) {
+  const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', sealed)));
+  const message = JSON.stringify({ op: 'deliver', at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(8))), to: 'ann', sha256: digest });
+  const signed = JSON.stringify({ key: who.pub, message, sig: hex(who.sign(encoder.encode(CONTEXT + message))) });
+  return (await worker.fetch(new Request('https://mail/mail/deliver', { method: 'POST', body: sealed, headers: { 'x-commonty-signed': signed, 'content-length': String(sealed.length) } }), env)).status;
+}
+
+// the same table as core/mail/box/tests/round.rs; CI puts the file beside this one
+const limits = JSON.parse(readFileSync(['./limits.json', '../../core/mail/box/tests/limits.json']
+  .map((p) => new URL(p, import.meta.url)).find(existsSync)));
+test('what no box takes is not let in, and all that a box takes is', async () => {
+  for (const { what, summary, pieces, taken } of limits) {
+    const { env } = service();
+    await publish(env, ANN_AND_BOB());
+    const status = await delivered(env, bobPhone, sealedOf(summary, pieces.flatMap(([n, size]) => Array(n).fill(size))));
+    assert.equal(status === 200, taken, `${what}: ${status}`);
+    assert.equal((await call(env, annPhone, 'list', { account: ANN }))[1].length, Number(taken), what);
+    if (!taken) assert.deepEqual([...env.HOLD.get(ANN).kept.keys()].filter((k) => /^[hmp]:|^from:/.test(k)), [], what);
+  }
+});
+
+test('messages a box refuses each time hide none that it would take', async () => {
+  for (const pieces of [26, 0]) {
+    const { env } = service();
+    await publish(env, ANN_AND_BOB());
+    const store = env.HOLD.get(ANN);
+    // let in before there was a check: older than the good one, and as many again after it
+    const bad = (n, at) => {
+      const id = hex(createHash('sha256').update(`bad ${n}`).digest()).slice(0, 32);
+      store.kept.set(`m:${id}`, { id, gen: 2, size: MOST, pieces, at, complete: true, acks: [], took: false, from: 'member' });
+    };
+    await call(env, annPhone, 'fetchers', { account: ANN, boxes: [{ key: annBox.pub, at: now(), removed: false }] });
+    for (let n = 0; n < 6000; n += 1) bad(n, now());
+    later(1);
+    await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+    later(1);
+    let rounds = 0;
+    for (let got = false; !got; rounds += 1) {
+      assert.ok(rounds < 3, 'the good one never came');
+      for (let n = 0; n < 1000; n += 1) bad(6000 + rounds * 1000 + n, now());
+      const [, listed] = await call(env, annBox, 'list', { account: ANN });
+      assert.equal(listed.length, MOST_LISTED);
+      const good = listed.find((m) => m.from === 'outside');
+      if (good) got = (await call(env, annBox, 'ack', { account: ANN, id: good.id }))[0] === 200;
+    }
+    assert.equal(rounds, pieces ? 2 : 1);
+    assert.equal([...store.kept.keys()].filter((k) => k.startsWith('m:')).length, 6001 + rounds * 1000, 'nothing is deleted for it');
+  }
+});
+
+test('one member has so many messages waiting here and no more, until a device takes some', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  for (let n = 0; n < MOST_FROM_ONE; n += 1) {
+    later(1);
+    assert.equal(await delivered(env, bobPhone, sealedOf(0, [16])), 200);
+    if (n % 200 === 0) await publish(env, ANN_AND_BOB(2 + n));
+  }
+  assert.equal(await delivered(env, bobPhone, sealedOf(0, [16])), 429);
+  // another's still come, from inside and from outside
+  assert.equal(await delivered(env, annPhone, sealedOf(0, [16])), 200);
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  const [, listed] = await call(env, annPhone, 'list', { account: ANN });
+  assert.equal(listed.length, MOST_FROM_ONE + 2);
+  assert.deepEqual((await call(env, annPhone, 'ack', { account: ANN, id: listed[0].id }))[1], { dropped: true });
+  assert.deepEqual([await delivered(env, bobPhone, sealedOf(0, [16])), await delivered(env, bobPhone, sealedOf(0, [16]))], [200, 429]);
+  // all taken: nothing is left of the count
+  for (const m of (await call(env, annPhone, 'list', { account: ANN }))[1]) {
+    later(1);
+    if (now() % 500 === 0) await publish(env, ANN_AND_BOB(now()));
+    await call(env, annPhone, 'ack', { account: ANN, id: m.id });
+  }
+  assert.deepEqual([...env.HOLD.get(ANN).kept.keys()].filter((k) => /^[hmp]:|^from:/.test(k)), []);
 });
 
 test('no message is kept whose head a box or a device would not take', async () => {
