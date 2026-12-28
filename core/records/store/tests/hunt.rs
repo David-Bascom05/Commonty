@@ -1965,6 +1965,7 @@ fn one_who_left_and_keeps_a_hole_open_writes_no_more() {
     }
     let shown: Vec<String> = a.list(&T, 50).into_iter().filter_map(|id| a.text(&T, id, A)).filter(|t| t.contains("after it left")).collect();
     assert!(shown.is_empty(), "written by one who left, and shown to the others: {shown:?}; its log ends at {:?}", a.store().unwrap().chain().access.cut(&c.store().unwrap().log()).map(|x| x.0));
+    assert!(a.store().unwrap().chain().access.cut(&c.store().unwrap().log()).is_some(), "its removal still waits");
 }
 
 /// The box loses links of the list, and a device writes, whose sync the network
@@ -2219,4 +2220,73 @@ fn a_stray_file_holds_no_removal_up() {
 #[test]
 fn a_stray_file_beside_a_batch_put_right_loses_nothing() {
     assert_eq!(removed_unread("a batch, and a stray file", "off the account"), Ok(()));
+}
+
+/// One who left holds a batch back until it has, and then puts another in its
+/// place, or another there and at the next, written from a copy of its folder:
+/// neither counts. The batch held back does, for the one after it names it
+#[test]
+fn one_who_left_puts_no_other_batch_where_one_is_waited_for() {
+    let mut wrong = Vec::new();
+    for others in 0..3 {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let aside = Once(DirStore::create_local(&d.path().join("aside")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let of_c = SigningKey::from_bytes(&[13; 32]).verifying_key().to_bytes();
+        let gone = left.clone();
+        let accepts = move |s: &[u8; 32]| if *s == of_c && gone.load(std::sync::atomic::Ordering::SeqCst) { Standing::Before } else { Standing::Now };
+        let mut a = Db::open(&d.path().join("a"), keys(11), Box::new(accepts), Indexes::default()).unwrap();
+        let (home, twin) = (d.path().join("c"), d.path().join("twin"));
+        let mut c = open(&home, 13);
+        add(&mut c, "as a member");
+        for _ in 0..2 {
+            sync(&mut c, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        let log = c.store().unwrap().log();
+        let dir = keys(13).log_dir(&log);
+        let new = |on: &Once, before: &[String]| -> Vec<String> {
+            let mut names: Vec<String> = on.list(&dir).unwrap().into_iter().filter(|n| !before.contains(n)).collect();
+            names.sort();
+            names
+        };
+        let before = place.list(&dir).unwrap();
+        for n in place.list("").unwrap() {
+            aside.put(&n, &place.get(&n).unwrap()).unwrap();
+        }
+        drop(c);
+        copy(&home, &twin);
+        let mut c = open(&home, 13);
+        for text in ["held back", "waited for"] {
+            add(&mut c, text);
+            sync(&mut c, &boxes, days(1));
+        }
+        let hole = new(&place, &before).remove(0);
+        let held_back = place.get(&hole).unwrap();
+        place.delete(&hole).unwrap();
+        left.store(true, std::sync::atomic::Ordering::SeqCst);
+        sync(&mut a, &boxes, days(2));
+        let mut c = open(&twin, 13);
+        for _ in 0..others {
+            add(&mut c, "after it left");
+            sync(&mut c, &[&aside], days(2));
+        }
+        for name in new(&aside, &before) {
+            place.put(&name, &aside.get(&name).unwrap()).unwrap();
+        }
+        sync(&mut a, &boxes, days(3));
+        sync(&mut a, &boxes, days(4));
+        place.put(&hole, &held_back).unwrap();
+        sync(&mut a, &boxes, days(5));
+        sync(&mut a, &boxes, days(6));
+        let mut shown: Vec<String> = a.list(&T, 10).into_iter().filter_map(|id| a.text(&T, id, A)).collect();
+        shown.sort();
+        let cut = a.store().unwrap().chain().access.cut(&log).map(|x| x.0);
+        if shown != ["as a member", "held back", "waited for"] || cut.is_none() {
+            wrong.push(format!("{others} other batches: shown {shown:?}, its log ends at {cut:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
