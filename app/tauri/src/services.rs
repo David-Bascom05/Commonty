@@ -35,6 +35,7 @@ pub fn register() {
     commonty_app_people::register();
     commonty_app_files::register();
     commonty_app_ai::register();
+    crate::news::register();
 }
 
 /// An answer's words, told to the page as they are written

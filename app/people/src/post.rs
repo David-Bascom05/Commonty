@@ -74,6 +74,10 @@ pub(crate) fn run(sitting: &Sitting) {
         if let Err(e) = round(sitting) {
             eprintln!("people: {e}");
         }
+        // what came is told also when something could not be sent
+        if let Err(e) = crate::news::tell(sitting) {
+            eprintln!("people: what is new is told at the next look: {e}");
+        }
     }
 }
 

@@ -60,6 +60,22 @@ week, and everything is taken away the same way (tests:
   friends show. What a friend showed goes when the friendship ends, and when
   they have not said it for 30 days.
 
+## Told outside the window
+
+Three things are said as notifications ([notifications.md](notifications.md)), each with a
+switch on the Friends page, for this device (`app/people/src/news.rs`, `app/tauri/src/news.rs`):
+
+- somebody asks to be a friend: opens Friends, and goes again once it is answered or taken back;
+- a friend put this person on the invite list of their game server: opens the server's page.
+  Not said to who joined it themselves from Friends' servers;
+- a friend shared an album with this person: opens the album.
+
+What was there at the unlock is not news, except an album: Photos' own list on the device
+says which it had. Nothing else is kept for it. An invitation or an album from anybody who is
+no friend is never said: whoever knows a username can put it on their server's list, under a
+name they choose. Tests: `what_comes_is_told_once_and_a_strangers_server_never`,
+`an_album_shared_with_somebody_is_new_to_them_once`.
+
 ## How it works
 
 The list is in the owner's own storage, one sealed file for each of their devices,

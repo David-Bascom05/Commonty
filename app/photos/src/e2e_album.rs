@@ -297,3 +297,173 @@ fn a_shared_change_members_see_is_never_said_to_have_failed() {
     }
     assert!(told > 0, "no write failed after the change was made");
 }
+
+// The users service as it is, but one record's changes hold one that this
+// version cannot read
+struct Newer {
+    http: Http,
+    record: Arc<std::sync::Mutex<String>>,
+}
+
+impl commonty_accounts::transport::Transport for Newer {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<commonty_accounts::transport::Answer, String> {
+        let mut answer = self.http.call(method, path, body)?;
+        let of = serde_json::from_slice::<Value>(body).ok().and_then(|b| b["record"].as_str().map(String::from)).unwrap_or_default();
+        if path == "/v1/access/read" && of == *self.record.lock().unwrap() {
+            let mut v: Value = serde_json::from_slice(&answer.body).unwrap();
+            for c in v["changes"].as_array_mut().unwrap() {
+                c["op"] = json!(r#"{"do":"somethingNew"}"#);
+            }
+            answer.body = v.to_string().into_bytes();
+        }
+        Ok(answer)
+    }
+}
+
+// Two families, and the record of one cannot be read here: the other's album
+// is still looked after and its live feed followed, whichever is listed first;
+// and the upkeep says what it could not do
+#[test]
+fn a_space_that_cannot_be_read_never_stops_the_others_upkeep() {
+    crate::register();
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let owner_key = [5; 32];
+    let (admin, admin_public) = ssh_key(tmp.path());
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&users, &admin, Speaker::public(&first));
+    users.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let newer = Arc::new(std::sync::Mutex::new(String::new()));
+    let device = |boxes: &[BoxRec]| {
+        let dir = tmp.path().join("ann");
+        Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
+            transport: Arc::new(Newer { http: Http::new(&url), record: newer.clone() }), owner: Some(owner_key), admins: vec![admin_public.clone()], boxes: boxes.to_vec(),
+            mail_url: None, mail_keys: vec![], names_key: Some(names_key), users_url: None, storage_url: None, storage_key: None,
+            transport_relays: Vec::new(), domain: "commonty.org".into(),
+        }, None, None)
+    };
+    let ann = device(&[]);
+    let secret = new_secret().unwrap();
+    users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+    ann.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();
+    ann.test_sign_up(pin()).unwrap();
+    let boxes: Vec<BoxRec> = (1..=2u8).map(|n| {
+        let key = SigningKey::from_bytes(&[20 + n; 32]);
+        let public = key.verifying_key().to_bytes();
+        let gate = box_gate(public, owner_key, names_key, &url);
+        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
+    }).collect();
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    ann.with_client_mut(|c| {
+        for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
+        ann.net.connect(c);
+        Ok(())
+    }).unwrap();
+    let family = |name: &str| {
+        let id = ann.org(&serde_json::from_value::<Org>(json!({ "do": "found", "name": name, "kind": "family" })).unwrap()).unwrap()["id"].as_str().unwrap().to_string();
+        ann.photos(&json!({ "do": "sharedNew", "org": id, "name": "Lake" })).unwrap();
+        id
+    };
+    let both = [family("oaks"), family("elms")];
+    drop(ann);
+    for (bad, good) in [(0, 1), (1, 0)] {
+        // a start with nothing in hand, and the pass due at once
+        *newer.lock().unwrap() = String::new();
+        let ann = device(&boxes);
+        ann.unlock(Some(PIN)).unwrap();
+        *newer.lock().unwrap() = both[bad].clone();
+        ann.feed.set_shared(Default::default());
+        let _ = std::fs::remove_file(ann.dir.join("shared/maintenance-cycle.json"));
+        let said = ann.shared_maintenance();
+        let followed = |id: &str| ann.feed.readers().keys().any(|p| p.starts_with(&format!("s/{id}/")));
+        assert!(followed(&both[good]), "the readable one: {said:?}");
+        assert!(!followed(&both[bad]));
+        assert!(said.is_err_and(|e| e.contains("access record")), "what could not be done is said");
+    }
+}
+
+// An album somebody else shares is new to a member once; one's own, and what
+// was there before this device had a list of them, never
+#[test]
+fn an_album_shared_with_somebody_is_new_to_them_once() {
+    crate::register();
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let owner_key = [5; 32];
+    let (admin, admin_public) = ssh_key(tmp.path());
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&users, &admin, Speaker::public(&first));
+    users.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let signed_up = |name: &str| {
+        let dir = tmp.path().join(name);
+        let d = Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
+            transport: Arc::new(Http::new(&url)), owner: Some(owner_key), admins: vec![admin_public.clone()], boxes: vec![],
+            mail_url: None, mail_keys: vec![], names_key: Some(names_key), users_url: None, storage_url: None, storage_key: None,
+            transport_relays: Vec::new(), domain: "commonty.org".into(),
+        }, None, None);
+        let secret = new_secret().unwrap();
+        users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+        d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
+        d.test_sign_up(pin()).unwrap();
+        d
+    };
+    let (ann, ravi) = (signed_up("ann"), signed_up("ravi"));
+    let boxes: Vec<BoxRec> = (1..=2u8).map(|n| {
+        let key = SigningKey::from_bytes(&[20 + n; 32]);
+        let public = key.verifying_key().to_bytes();
+        let gate = box_gate(public, owner_key, names_key, &url);
+        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
+    }).collect();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    for d in [&ann, &ravi] {
+        d.with_client_mut(|c| {
+            for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
+            d.net.connect(c);
+            Ok(())
+        }).unwrap();
+    }
+    let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
+    let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
+    let share = |name: &str| ann.photos(&json!({ "do": "sharedNew", "org": family, "name": name })).unwrap()["album"].as_str().unwrap().to_string();
+    let old = share("Old");
+    org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
+    // what a sync does with shared spaces, on both, until ravi reads `album`
+    let reads = |album: &str| {
+        for _ in 0..20 {
+            for d in [&ravi, &ann, &ravi] { let _ = d.shared_maintenance(); }
+            if ravi.photos(&json!({ "do": "sharedSync", "album": album })).is_ok() { return; }
+            let _ = ann.photos(&json!({ "do": "sharedSync", "album": album }));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("ravi never read the album");
+    };
+    reads(&old);
+    assert_eq!(ravi.shared_new().unwrap(), [], "there before the first list");
+    let lake = share("Lake");
+    reads(&lake);
+    let new = crate::photos_albums::NewAlbum { album: lake, name: "Lake".into(), by: ann.account_key().unwrap() };
+    assert_eq!(ravi.shared_new().unwrap(), [new]);
+    assert_eq!(ravi.shared_new().unwrap(), []);
+    assert_eq!(ann.shared_new().unwrap(), [], "one's own");
+}

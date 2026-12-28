@@ -209,6 +209,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("lock", json!({})),
         ("leave", json!({ "holds": false, "go": null })),
         ("activity", json!({})),
+        ("notices", json!({ "action": { "do": "pressed" } })),
+        ("notices", json!({ "action": { "do": "screen", "app": "mail" } })),
         ("set_setting", json!({ "name": "idleMinutes", "value": 30 })),
         ("my_boxes", json!({})),
         ("rename_box", json!({ "id": key, "name": "x" })),
@@ -360,7 +362,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("crash", &["next", "send", "discard", "always"]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
-        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
+        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "modAdd", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
             "session", "open", "month", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",

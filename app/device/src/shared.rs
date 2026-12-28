@@ -55,6 +55,20 @@ impl Device {
 }
 
 impl Device {
+    /// Whether a new thing of this kind can be made in the record now: the users
+    /// service, every app its people use and all of this account's boxes take it.
+    /// A screen offers it once this says so, by itself (accounts.md, The access record)
+    pub fn takes_kind(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> Result<bool, String> {
+        let users = self.users()?;
+        let account = self.account_key()?;
+        let stores: Vec<_> = self.with_client(|c| {
+            users.access_read(record, &account, &Way(c.device_key()))?;
+            Ok(c.cat.boxes.iter().map(|b| c.store(b.place).cloned()).collect())
+        })?;
+        Ok(users.everybody_knows(record, kind)
+            && !stores.is_empty()
+            && stores.iter().all(|s| s.as_ref().is_some_and(|s| s.takes_later_kinds().unwrap_or(false))))
+    }
     /// How many shared changes were made whose copy this device could not
     /// keep: more after a change than before it says so of that one
     pub fn shared_unkept(&self) -> u64 {
@@ -383,7 +397,7 @@ impl Device {
             Err(e)=>return Err(e.to_string()),
         }
         let account = self.account_key()?;
-        let (listed, readers) = self.with_client_lent(|client| {
+        let (listed, readers, failed) = self.with_client_lent(|client| {
             let device = client.device_key();
             self.shared_inbox_key(device.as_ref(), account)?;
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
@@ -409,7 +423,15 @@ impl Device {
             ring.set_persist(persist.clone());
             ring.publish(self.cfg.transport.as_ref())?;
             let records = users.access_mine(&account, way.as_ref(), now())?;
-            for entry in &records { ring.sync(&users, self.cfg.transport.as_ref(), &entry.record)?; }
+            // a record that cannot be read or synced stops its own upkeep, never the
+            // other spaces'; without the users service at all, everything waits
+            let mut failed: std::collections::BTreeMap<Key, String> = std::collections::BTreeMap::new();
+            for entry in &records {
+                if let Err(error) = ring.sync(&users, self.cfg.transport.as_ref(), &entry.record) {
+                    users.info()?;
+                    failed.insert(entry.record, error);
+                }
+            }
             persist(ring.save())?;
             if users.state()?.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()) {
                 save_archive(client, account, &device.public(), &ring.export_keys())?;
@@ -419,7 +441,11 @@ impl Device {
             let mut listed = Vec::new();let mut listed_bytes=0usize;
             let mut readers = std::collections::BTreeMap::new();
             for entry in &records {
-                let chain = users.access_read(&entry.record, &account, way.as_ref())?;
+                if failed.contains_key(&entry.record) { continue; }
+                let chain = match users.access_read(&entry.record, &account, way.as_ref()) {
+                    Ok(chain) => chain,
+                    Err(error) => { users.info()?; failed.insert(entry.record, error); continue; }
+                };
                 for service in [Service::Files, Service::Git, Service::Photos, Service::Movies] {
                     if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
                     let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
@@ -439,9 +465,15 @@ impl Device {
                     }
                 }
             }
-            Ok((listed, readers))
+            Ok((listed, readers, failed))
         })?;
+        // a space passed over this time keeps the live feed it had
+        let mut readers = readers;
+        for (prefix, seed) in self.feed.readers() {
+            if failed.keys().any(|record| prefix.starts_with(&format!("s/{}/", hex::encode(record)))) { readers.entry(prefix).or_insert(seed); }
+        }
         self.feed.set_shared(readers);
+        crate::hooks::shared_listed(self);
         // the preview keys of the spaces followed now (notify.rs)
         #[cfg(target_os = "android")]
         {
@@ -511,7 +543,8 @@ impl Device {
         atomic_write(&self.dir.join("shared"),"maintenance-cycle.json",&bytes,None).map_err(|e|e.to_string())?;
         let protection=cycle.status(&names);
         atomic_write(&self.dir.join("shared"),"protection.json",&serde_json::to_vec(&protection).map_err(|e|e.to_string())?,None).map_err(|e|e.to_string())?;
-        self.shared_outbox()
+        self.shared_outbox()?;
+        match failed.into_values().next() { Some(error) => Err(error), None => Ok(()) }
     }
 
     pub(crate) fn shared_protection_status(&self)->Option<commonty_app_core::commands::SharedProtection>{

@@ -92,6 +92,10 @@ crate::photos_agent: pub trait PhotosAgentExt
 crate::photos_agent: pub trait PhotosAgentExt :: fn photos_agent(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
 crate::photos_agent: pub trait PhotosAgentExt :: fn photos_agent_served(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
 crate::photos_agent: pub trait PhotosAgentExt :: fn photos_album_names(&self) -> Vec<Value>
+crate::photos_albums: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NewAlbum
+crate::photos_albums: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NewAlbum :: pub album: String
+crate::photos_albums: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NewAlbum :: pub by: Key
+crate::photos_albums: #[derive(Clone, Debug, PartialEq, Eq)] pub struct NewAlbum :: pub name: String
 crate::photos_albums: impl Default for SharedTiles
 crate::photos_albums: impl OfSitting for Albums
 crate::photos_albums: impl OfSitting for SharedTiles
@@ -109,7 +113,10 @@ crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_cache_put(&self, na
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_card(&self, v: &Value) -> Value
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_listed_too(&self, v: &Value) -> Result<(), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_members(&self, ns: &Namespace) -> Result<Value, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_new(&self) -> Result<Vec<NewAlbum>, String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_read(&self, ns: &Namespace) -> Result<(Value, Option<Key>), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_refresh(&self) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep(&self, s: &Sitting, album: &str, key: &str, bytes: &[u8])

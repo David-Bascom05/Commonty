@@ -43,7 +43,7 @@ impl commonty_git::order::Order for MemoryOrder {
 
 // the worlds' order, one for the process: every world's owner has it, put
 // back before each action, as a lock or a restart takes it away
-fn ordered(owner: &[u8; 32]) {
+pub(crate) fn ordered(owner: &[u8; 32]) {
     static ORDER: std::sync::OnceLock<std::sync::Arc<MemoryOrder>> = std::sync::OnceLock::new();
     if !commonty_git::order::is_set(owner) {
         commonty_git::order::set(owner, Some(ORDER.get_or_init(Default::default).clone()));

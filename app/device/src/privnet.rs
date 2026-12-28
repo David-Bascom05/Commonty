@@ -236,6 +236,21 @@ impl Privnet {
         Some(ServerList { invited: keys(&list.invited), managers: keys(&list.managers) })
     }
 
+    /// The game servers of others whose invite list, as this device holds it,
+    /// names `me`: each owner and the server's name. A list stays when the
+    /// server is on no box for a while
+    pub fn invited_to(&self, me: &[u8; 32]) -> Vec<([u8; 32], String)> {
+        let hex = hex::encode(me);
+        let lists = self.held().map(|k| k.all()).unwrap_or_default();
+        lists.iter().filter_map(|r| match kept::Rec::decode(r) {
+            Some(kept::Rec::Invites { body, .. }) => serde_json::from_str::<kept::Invites>(&body).ok(),
+            _ => None,
+        }).filter(|l| l.invited.contains(&hex) || l.managers.contains(&hex)).filter_map(|l| {
+            let owner = commonty_accounts_guests::thing_owner(&l.thing).filter(|o| o != me)?;
+            Some((owner, l.thing.splitn(3, ':').nth(2)?.to_string()))
+        }).collect()
+    }
+
     /// Whether the controller has `owner`'s server `name` on a box now, as far
     /// as this device was told
     pub fn has_server(&self, owner: &[u8; 32], name: &str) -> bool {

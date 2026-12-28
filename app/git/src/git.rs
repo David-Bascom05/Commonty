@@ -250,6 +250,14 @@ fn first_copy(device: &Device, me: &str, repo: &str, action: &Action) -> Option<
     local.early(action)
 }
 
+// The front of a large repository, once (commonty_git's front.rs): made beside
+// whatever has the client, which is held only to write it. When a sync has the
+// client it is left for the next look
+fn front(device: &Device, local: &commonty_git::app::Local, repo: &str) -> Result<(), String> {
+    let Some(made) = device.git_beside(|c| local.front(c, repo))? else { return Ok(()) };
+    device.git_behind(|c| local.keep_front(c, repo, &made)).unwrap_or(Ok(false)).map(|_| ())
+}
+
 // The first copies a fresh look left out, made behind its answer one after
 // another; one opened meanwhile has its own (`first_copy`) and is passed over
 fn copies_behind(device: &Device, me: &str) {
@@ -458,7 +466,7 @@ impl GitExt for Device {
         }
         let me = me.to_string();
         self.behind("git", move |sitting| {
-            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+            let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
             let d = sitting.device();
             let local = local(d, &d.dir.join("git"), &me);
             let whole = whole_for(d, &local);
@@ -474,6 +482,13 @@ impl GitExt for Device {
             }
             if repo.is_none() {
                 stars_follow(d, &me);
+            }
+            drop(one);
+            // a phone only reads
+            if let Some(r) = repo.as_ref().filter(|_| !cfg!(target_os = "android")) {
+                if let Err(e) = front(d, &local, r) {
+                    eprintln!("git: {r}: its front not kept: {e}");
+                }
             }
         });
     }

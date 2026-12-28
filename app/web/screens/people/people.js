@@ -7,9 +7,10 @@
 import "../../kit/choice.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
-import { invoke, status, go, here, when, toast, fail, friendsWait } from "../../app.js";
+import { invoke, status, go, here, when, toast, fail, friendsWait, refresh, settingsWrite } from "../../app.js";
 import { avatar } from "../../shared/people/avatar.js";
 import { drawQr } from "../signin/signin.js";
+import { noteSwitches } from "../../shared/notify/switches.js";
 
 const people = (action) => invoke("people", { action });
 const games = (action) => invoke("games", { action });
@@ -237,6 +238,9 @@ function draw() {
   if (parts.who.value !== l.who) parts.who.value = l.who;
 }
 
+// this device's own switches (docs/design/notifications.md)
+const setHere = (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh, (e) => { fail(e); throw e; });
+
 const friends = {
   frame: "app",
   service: "Friends",
@@ -270,7 +274,10 @@ const friends = {
       parts.lists,
       mePart(),
       el("section", { className: "sect" }, el("h2", { text: "Who can ask me" }), parts.who,
-        el("p", { className: "hint", text: "Being friends shares nothing by itself. A game server shows to friends only when you turn that on." })));
+        el("p", { className: "hint", text: "Being friends shares nothing by itself. A game server shows to friends only when you turn that on." })),
+      el("section", { className: "sect", dataset: { part: "notes" } }, el("h2", { text: "Notifications" }),
+        el("div", { className: "card" }, noteSwitches({ app: "friends", kinds: [["asks", "Someone asks to be your friend"], ["servers", "A friend invites you to a game server"], ["albums", "A friend shares an album with you"]],
+          settings: status?.settings ?? {}, set: setHere }))));
     queueMicrotask(draw);
     this.load().then(() => this.again(page));
     readServers(page);

@@ -680,7 +680,8 @@ rulesets are no key's action.
   assigned to wherever they are, and @mentions of them as a word; never of
   what they did themselves. Others' repositories are looked in once the
   member wrote in them or watches them. Read up to a time kept on the device
-  (`notify.json`). Not yet: phone and desktop pop-ups, custom watching
+  (`notify.json`). Not yet: phone and desktop pop-ups (to be said through
+  notifications.md's part), custom watching
   (releases only and so on) and email.
 
 ### How the records are built
@@ -1152,7 +1153,19 @@ the search) waits for the copy. A folder is drawn before who changed each
 entry last is known, and Go to file finds the paths known so far, says that
 more are coming, and asks again. A pack pushed before 2026-12-26 is in
 git's own order, a folder's list beside its files: there the front page is
-as quick, and the other folders fill in as the copy comes. Nothing but these reads ever sees the cuts, and they go once the
+as quick, and the other folders fill in as the copy comes, until a device
+that has the whole copy and may push has written its front once more
+(`front.rs`): one small pack of its commits, newest folders and files of up
+to 256 KB, at most a twentieth of the repository and small enough to be
+taken in first (4 MiB). It is made once, behind the page, for private
+repositories only, from what is there already, and is a pack like any other:
+nothing is changed or removed, and 0.14 reads the repository as before. Two
+devices that make it at once leave two of them. Measured 2026-12-26 with 320
+MB in the old order on the line below: folders, Go to file and code went from
+58 s to 0.7 s with a front of 3.9 MB, made in 0.1 s. A line that drops in
+the large pack leaves the branches with files missing: the search index and
+the counts made meanwhile are made again once more is here, and those an app
+before this kept are made again once (`whole.rs`). Nothing but these reads ever sees the cuts, and they go once the
 copy is whole. git names an object by its hash, and the branches' tips are
 signed, so a cut needs no check of its own. No count of commits is shown
 while some are missing. The list of repositories is drawn from their records

@@ -1608,3 +1608,84 @@ fn what_waits_is_said_to_wait_for_a_box_only_without_one() {
     assert_eq!(list(ann)["away"], false);
     w.until(&[ann, ben], "it goes", || names(ben, "asks") == ["ann"] && sent(ann));
 }
+
+// The notifications this device is shown, and those taken away again
+struct Screen(std::sync::mpsc::Sender<String>);
+impl commonty_shared_notify::System for Screen {
+    fn show(&mut self, n: &commonty_shared_notify::Shown) {
+        self.0.send(format!("{}: {}", n.title, n.text)).unwrap();
+    }
+    fn take(&mut self, keys: &[String]) {
+        self.0.send(format!("{} away", keys.len())).unwrap();
+    }
+}
+
+// An ask and a friend's invitation are told once each, what was there at the
+// unlock never, and somebody who is no friend tells nothing by inviting
+#[test]
+fn what_comes_is_told_once_and_a_strangers_server_never() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert!(ann.notes.set(commonty_shared_notify::Board::new(move || Some(std::boxed::Box::new(Screen(tx))))).is_ok());
+    ann.locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst);
+    let look = || crate::news::tell(&ann.this_sitting().unwrap()).unwrap();
+    let said = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let none = || rx.recv_timeout(Duration::from_millis(80)).is_err();
+    // as `owner`'s box tells ann's: which devices are the owner's, and the list
+    let hears = |owner: &Device, name: &str| {
+        placed(&w, ann, owner, name);
+        owner.fresh_state().unwrap();
+        owner.offer_records();
+        let chain = owner.with_client(|c| Ok(commonty_network::kept::chain_record(c.account()))).unwrap();
+        // (what ann holds already is refused as stale)
+        ann.privnet.held().unwrap().take(&[owner.feed.offered(), vec![chain]].concat(), now());
+        let list = (owner.account_key().unwrap(), name.to_string());
+        assert!(ann.privnet.invited_to(&ann.account_key().unwrap()).contains(&list), "the list is with ann");
+    };
+    let invites = |owner: &Device, name: &str| {
+        placed(&w, owner, owner, name);
+        let key = owner.with_client(|c| Ok(c.device_key())).unwrap();
+        owner.privnet.sign_invites(&owner.account_key().unwrap(), name, &[ann.account_key().unwrap()], &[], key.as_ref()).unwrap();
+        hears(owner, name);
+    };
+    befriend(&w, ann, ben, &[ann, ben]);
+    while rx.try_recv().is_ok() {}
+    invites(ben, "craft");
+    look();
+    assert_eq!(said(), "ben invited you to a game server: craft");
+    look();
+    invites(cat, "free-money");
+    look();
+    assert!(none(), "told twice, or of a stranger's server");
+
+    cat.people(&Ask::Ask { person: id(ann) }).unwrap();
+    w.until(&[ann, cat], "cat asks", || names(ann, "asks") == ["cat"]);
+    look();
+    assert_eq!(said(), "cat asks to be your friend: Accept or decline in Friends");
+    look();
+    assert!(none());
+    // answered: it goes
+    ann.people(&Ask::Block { person: id(cat) }).unwrap();
+    look();
+    assert_eq!(said(), "1 away");
+    assert!(none());
+
+    // a friend's server that ann joins by herself is no invitation
+    placed(&w, ben, ben, "midgard");
+    show(ben, true);
+    w.until(&[ann, ben], "ann sees it", || seen(ann).iter().any(|s| s.contains("midgard")));
+    join(ann);
+    let on = || ben.privnet.server_list(&ben.account_key().unwrap(), "midgard").is_some_and(|l| l.invited.contains(&ann.account_key().unwrap()));
+    w.until(&[ann, ben], "ann is let in", on);
+    hears(ben, "midgard");
+    look();
+    assert!(none(), "told of what she asked for");
+
+    // the next sitting begins with what is there
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    ann.unlock(Some("654321")).unwrap();
+    while rx.recv_timeout(Duration::from_millis(80)).is_ok_and(|s| s.ends_with("away")) {}
+    look();
+    assert!(none(), "told again after a lock");
+}

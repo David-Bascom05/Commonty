@@ -12,6 +12,7 @@ crate: pub mod device
 crate: pub mod dispatch
 crate: pub mod early
 crate: pub mod environments
+crate: pub mod front
 crate: pub mod gitcli
 crate: pub mod gixops
 crate: pub mod helper
@@ -493,6 +494,12 @@ crate::environments: pub fn set(c: &mut dyn Storage, repo: &str, environment: En
 crate::environments: pub fn sift(c: &mut dyn Storage, queue: &crate::dispatch::Queue, jobs: Vec<crate::dispatch::JobSpec>) -> Result<Sifted, String>
 crate::environments: pub fn waiting(c: &mut dyn Storage, queue: &crate::dispatch::Queue, repo: &str) -> Result<Vec<Waiting>, String>
 crate::environments: pub type Sifted = (Vec<crate::dispatch::JobSpec>, Vec<(crate::dispatch::JobSpec, String)>)
+crate::front: impl Front
+crate::front: impl Front :: pub fn id(&self) -> &str
+crate::front: impl Local
+crate::front: impl Local :: pub fn front(&self, c: &mut dyn Storage, repo: &str) -> Result<Option<Front>, String>
+crate::front: impl Local :: pub fn keep_front(&self, c: &mut dyn Storage, repo: &str, front: &Front) -> Result<bool, String>
+crate::front: pub struct Front
 crate::gitcli: #[derive(Clone, Default)] pub struct Git
 crate::gitcli: #[derive(Clone, Default)] pub struct Git :: pub dir: Option<PathBuf>
 crate::gitcli: impl Drop for KeptPack

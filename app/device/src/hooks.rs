@@ -76,6 +76,8 @@ pub trait Service: Sync + Send {
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
     }
+    /// The shared spaces this account reads were listed anew (Feed::readers)
+    fn shared_listed(&self, _device: &Device) {}
     /// Files of these services (by name) came from another device, or were
     /// changed on this one by another app: what the service keeps of its own beside the storage is read again, before the
     /// window is told
@@ -653,6 +655,10 @@ pub(crate) fn changed_here(device: &Device, changed: &ChangedBy) {
         let (what, d) = (format!("synced {others:?}"), device.clone());
         ask(name, SYNC, &device.dir, what.clone(), &[&what], move || in_sitting(&d, sitting, name, s, || s.synced(&d, &others))).until(end, WAIT_BEHIND);
     }
+}
+
+pub fn shared_listed(device: &Device) {
+    tell_sitting(device, SYNC, "shared_listed", WAIT_BEHIND, |s, d| s.shared_listed(d));
 }
 
 pub fn records_changed(device: &Device) {

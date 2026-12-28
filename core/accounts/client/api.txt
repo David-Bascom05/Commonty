@@ -24,6 +24,7 @@ crate::access: impl Users :: pub fn access_mine(&self, account: &Key, by: &dyn S
 crate::access: impl Users :: pub fn access_read(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<Chain, String>
 crate::access: impl Users :: pub fn access_seen(&self) -> Vec<(Key, u64, String)>
 crate::access: impl Users :: pub fn access_state(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<(Access, u64), String>
+crate::access: impl Users :: pub fn everybody_knows(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> bool
 crate::access: impl Users :: pub fn found(&self, account: &Key, by: &dyn Speaker, name: &str) -> Result<Key, String>
 crate::access: impl Users :: pub fn remember_access(&self, kept: &[(Key, u64, String)])
 crate::budget: impl Drop for Before

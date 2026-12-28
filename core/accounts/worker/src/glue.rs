@@ -132,7 +132,7 @@ impl Users {
                 }
             }
         }
-        Ok(serde_json::json!({ "record": p.record, "count": p.count, "changes": changes }).to_string())
+        Ok(serde_json::json!({ "record": p.record, "count": p.count, "changes": changes, "knows": p.knows }).to_string())
     }
 
     async fn store(&self, mut w: Writes) -> Result<()> {
