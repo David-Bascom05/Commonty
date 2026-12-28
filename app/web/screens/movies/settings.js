@@ -7,6 +7,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail, size, toast } from "../../app.js";
 import { currentSpace } from "../../space.js";
+import * as kept from "../../here.js";
 import { appSettings, section, toggle, select } from "../appsettings.js";
 
 const ask = (action) => invoke("movies", { action: { space: null, ...action } });
@@ -44,11 +45,13 @@ export const moviesSettings = appSettings({ app: "movies", label: "Movies", load
     autoRemove: Boolean(l.downloads?.autoRemove), ahead: l.downloads?.ahead || 2 };
   const save = (change) => { Object.assign(p, change); ask({ do: "prefs", ...change }).catch(fail); };
   const langs = LANGUAGES.includes(p.language) || !p.language ? LANGUAGES : [p.language, ...LANGUAGES];
-  const held = Object.values(l.downloads?.videos ?? {}).length;
-  const here = el("c-row", { icon: "laptop", title: "On this device", meta: held ? `${held} video${held === 1 ? "" : "s"}` : "Nothing downloaded" });
-  ask({ do: "downloads" }).then((d) => {
-    if (d.videos.length) here.update({ meta: `${d.videos.length} video${d.videos.length === 1 ? "" : "s"} · ${size(d.bytes)}` });
-  }).catch(() => {});
+  const videos = (n, bytes) => (n ? `${n} video${n === 1 ? "" : "s"}${bytes ? ` · ${size(bytes)}` : ""}` : "Nothing downloaded");
+  const here = el("c-row", { icon: "laptop", title: "On this device", meta: videos(currentSpace() ? Object.values(l.downloads?.videos ?? {}).length : 0) });
+  // the person's own are kept as every app keeps things; a family's by Movies
+  const count = currentSpace()
+    ? ask({ do: "downloads" }).then((d) => [d.videos.length, d.bytes])
+    : kept.read().then(() => { const mine = kept.kept().things.filter((t) => t.app === "movies"), sum = (k) => mine.reduce((n, t) => n + (t[k] ?? 0), 0); return [sum("files"), sum("have")]; });
+  count.then(([n, bytes]) => here.update({ meta: videos(n, bytes) })).catch(() => {}); // the row stands without its size
   return [
     section("Posters and details", el("c-row", { icon: "film", title: "Look up posters and details", meta: "Asks TMDB with a title and its year only",
       end: toggle("Look up posters and details", p.lookup, (on) => save({ lookup: on })) })),
