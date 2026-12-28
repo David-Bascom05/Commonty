@@ -58,6 +58,7 @@ const doing = {
     device.things.push(...device.things.filter((t) => has(t.name, n)).map((t) => ({ ...t, name: made + t.name.slice(n.length) })));
     return [made];
   }) }),
+  search: () => ({ hits: [], more: false, left: 0 }),
   putBack: ({ items, folders }) => { device.things.push(...items); device.folders.push(...folders); return { names: [] }; },
 };
 const answers = {
@@ -120,6 +121,35 @@ async function fresh(things, folders = []) {
 }
 
 const tests = {
+  // before anything is done that Undo is offered for: it has the same place
+  async "a file is found by what is in it, with the line, after those found by name"() {
+    await fresh(["b.txt", "lake.txt", "a.txt"]);
+    const { go } = await import("/app.js");
+    const line = (name, line, more = {}) => ({ name, size: 1, time: now, line, number: 1, page: null, sheet: null, row: null, ...more });
+    let left = 1;
+    device.more.search = ({ query }) => ({ hits: query === "lake" ? [line("a.txt", "Out on the lake <b>today</b>", { page: 3 }), line("lake.txt", "The Lake")] : [], more: false, left });
+    go("files", { view: "search", query: "lake" });
+    await until("the line", () => names().length === 2);
+    check("by name first", names().join() === "lake.txt,a.txt", names());
+    check("the line and its page, as text", row("a.txt").querySelector(".found-line").textContent === "Page 3Out on the lake <b>today</b>" && row("a.txt").querySelectorAll(".found-line b").length === 1, row("a.txt").innerHTML);
+    check("a row is as high as the list gives it", row("a.txt").offsetHeight >= 60, row("a.txt").offsetHeight);
+    check("what is not read yet is said", document.querySelector(".fs-foot").textContent === "1 file not read yet", document.querySelector(".fs-foot").textContent);
+    left = 0;
+    await until("asked again, and all is read", () => document.querySelector(".fs-foot").hidden);
+    // nothing of one search stays for the next
+    const field = document.querySelector("c-header .search input"), type = (t) => { field.value = t; field.dispatchEvent(new Event("input", { bubbles: true })); };
+    type("lakes");
+    check("a line without the word goes at once", names().length === 0, names());
+    await until("nothing", () => document.querySelector(".fs-none"));
+    // a search the device gave up for a newer one is asked again
+    let given = 0;
+    device.more.search = () => (given++ ? { hits: [line("b.txt", "xyz")], more: false, left: 0 } : { old: true });
+    type("xyz");
+    await until("asked again", () => names().join() === "b.txt");
+    go("files");
+    await until("all of them", () => names().length === 3);
+    check("no lines but in a search", !document.querySelector(".found-line"));
+  },
   "where the device stores no folders or new names, none are offered, and files still come in and go": async () => {
     await fresh(["In/a.txt", "b.txt"]);
     const list = doing.list;
@@ -347,6 +377,8 @@ const tests = {
     check("what is found again stays", row("lake.txt") === kept);
     check("the field keeps its focus, on the same page", same());
     type("nothing has this name");
+    // once the device has looked inside the files too
+    await until("that nothing is found", () => document.querySelector(".fs-none"));
     check("it says so", document.querySelector(".fs-none")?.textContent === "Nothing found", document.querySelector(".fs-body").textContent.slice(0, 80));
     const enter = () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     type("");
@@ -525,7 +557,7 @@ tests["photos are shown by their names, opened, and changed nowhere here"] = asy
     // one of the person's own is called the same: Delete is for theirs alone
     go("files", { view: "search", query: "lake" }); await until("both kinds", () => names().length === 3);
     click(id(1)); key("Delete"); key("F2"); await frame();
-    check("a photo is not deleted or renamed", !device.asked.length && !document.querySelector(".fs-name") && device.things.length === 2, device.asked);
+    check("a photo is not deleted or renamed", device.asked.every((a) => a.do === "search") && !document.querySelector(".fs-name") && device.things.length === 2, device.asked);
     go("files", { view: "apps", folder: dir }); await until("the photos again", () => names().length === 2);
     row(id(1)).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await until("the viewer", () => document.querySelector(".ph-viewer .ph-fact"));

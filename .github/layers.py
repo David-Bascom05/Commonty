@@ -38,6 +38,8 @@ LAYERS = {
     "core/accounts": CORE,
     "core/transport": CORE,
     "core/feed": CORE,
+    # friends: who said yes to whom, and what travels between them
+    "core/people": CORE,
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
     "core/network": CORE,
@@ -50,6 +52,8 @@ LAYERS = {
     "core/loopback": CORE,
     # reads and draws PDFs for Pages, Files and Mail alike (docs/design/pdf.md): it uses nothing of the apps
     "core/pdf": CORE,
+    # the words in a file, for every app's search (docs/design/search.md)
+    "core/words": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,
     # what every app's Monty tools are written against

@@ -22,11 +22,18 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
       takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
-      // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
-      look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
-        attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
+        token: "tok", attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
+  };
+  // the picture's bytes by its address: a dot, thirty of its bytes at a time
+  const bytes = Uint8Array.from(atob(DOT), (c) => c.charCodeAt(0)), was = window.fetch;
+  window.__parts = [];
+  window.fetch = async (url, how) => {
+    if (!String(url).includes("tok/ev/mail/")) return was(url, how);
+    const at = Number(/\\d+/.exec(how.headers.Range)[0]), end = Math.min(at + 30, bytes.length);
+    window.__parts.push([String(url).split("/").pop(), at].join(" "));
+    return new Response(bytes.slice(at, end), { status: 206, headers: { "content-range": "bytes " + at + "-" + (end - 1) + "/" + bytes.length } });
   };
   // what is written to is remembered: the labels, and what was asked for
   window.__mail = [];
@@ -165,21 +172,28 @@ await look({
       await drops(`"dropped"`);
       await see(`document.querySelectorAll(".reply .attached button").length === 2`, "a second drop does not add to the first");
       await p.run(`[...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Discard").click()`);
-      // a file with a viewer is looked at in place, a PDF over the mail; one without is only saved
+      // a file with a viewer is looked at over the mail; one without is only saved
       await row("2");
       const views = `[...document.querySelectorAll(".file-chip c-button")].map((b) => b.label).filter((l) => l !== "Save").join()`;
       await see(`${views} === "View,View"`, "the PDF and the picture, and only they, do not offer View");
-      const look = `[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("roof.png")).querySelector("c-button").button.click()`;
-      await p.run(look);
-      await see(`document.querySelector(".looked c-preview")?.dataset.state === "done" && ${views} === "View,Hide"`, "an attached picture is not shown");
-      if (await p.run(`window.__mail.filter((a) => a.do === "look").map((a) => a.from).join()`) !== "0,30") found.push("a file is not read in its pieces");
-      await p.run(look);
-      if (!await p.run(`!document.querySelector(".looked").checkVisibility() && ${views} === "View,View"`)) found.push("the picture does not close");
+      const over = `Boolean(document.querySelector(".file-over"))`, bar = (l) => `document.querySelector('.fv-bar [aria-label="${l}"]')`;
+      const view = (name) => p.run(`[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("${name}")).querySelector("c-button button").click()`);
+      await view("roof.png");
+      await see(`document.querySelector(".file-over c-preview")?.dataset.state === "done" && document.querySelector(".fv-bar .name").textContent === "roof.png" && document.querySelector(".fv-bar .count").textContent === "2 of 2"`, "an attached picture is not shown");
+      if (await p.run(`window.__parts.splice(0).join()`) !== ["0", "30", "60"].map((at) => `322031 ${at}`).join()) found.push("a file is not read in its parts, by its message and place");
+      if (!await p.run(`${bar("Next")}.disabled && !${bar("Previous")}.disabled`)) found.push("the last file offers a next one, or no way to the one before");
+      await p.run(`${bar("Save")}.click()`);
+      await see(`window.__mail.some((a) => a.do === "save" && a.id === "2" && a.index === 1)`, "Save over a file does not save that one");
+      await p.run(`${bar("Back")}.click()`);
+      if (!await p.run(`!${over} && ${shows("A subject that", "2")}`)) found.push("Back does not close the file and leave the message");
+      // Back of the phone and of the header too, and another screen
+      await view("roof.png");
+      await p.run(`import("./app.js").then(async (m) => { window.__took = (await import("./screens/mail/mail.js")).mail.back(); })`);
+      await see(`window.__took === true && !${over} && ${shows("A subject that", "2")}`, "the device's Back does not close the file alone");
       // a PDF covers the mail: no key acts on what is behind it, Esc closes it
       if (width >= 1000) {
-        const over = `Boolean(document.querySelector(".pdf-over"))`;
-        await p.run(`(() => { const T = window.__TAURI__.core, was = T.invoke; T.convertFileSrc = () => "data:,"; T.invoke = async (c, a) => c === "open_mail_pdf" ? "s1" : c === "pdf" ? window.__lockedPdf && a.action.do === "info" ? { locked: true } : a.action.do === "unlock" ? { open: false } : { title: "plan", pages: [{ w: 612, h: 792 }], links: [], lines: [], form: false, contents: null } : was(c, a); })()`);
-        await p.run(`[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("plan.pdf")).querySelector("c-button button").click()`);
+        await p.run(`(() => { const T = window.__TAURI__.core, was = T.invoke; T.convertFileSrc = () => "data:,"; T.invoke = async (c, a) => c === "open_mail_pdf" ? "s1" : c === "pdf" && a.action.do === "close" ? void (window.__shutPdf = (window.__shutPdf ?? 0) + 1) : c === "pdf" ? window.__lockedPdf && a.action.do === "info" ? { locked: true } : a.action.do === "unlock" ? { open: false } : { title: "plan", pages: [{ w: 612, h: 792 }], links: [], lines: [], form: false, contents: null } : was(c, a); })()`);
+        await view("plan.pdf");
         await see(over, "a PDF does not open over the mail");
         const press = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
         const acts = `window.__mail.filter((a) => a.do !== "list" && a.do !== "takeIn").length`;
@@ -191,13 +205,14 @@ await look({
           await see(`!${over} && ${shows("A subject that", "2")}`, "Esc does not close the PDF and leave the message");
         }
         // one with a password asks for it over the mail, and can be closed without it
-        await p.run(`window.__lockedPdf = true; [...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("plan.pdf")).querySelector("c-button button").click()`);
-        const bar = `[...document.querySelectorAll(".pdfv-tools button")].filter((b) => b.checkVisibility()).map((b) => b.ariaLabel).join()`;
-        await see(`Boolean(document.querySelector(".pdfv-locked input")) && ${bar} === "Close"`, "a PDF with a password does not ask for it over the mail");
+        await p.run(`window.__lockedPdf = true`);
+        await view("plan.pdf");
+        const tools = `[...document.querySelectorAll(".pdfv-tools button")].filter((b) => b.checkVisibility()).map((b) => b.ariaLabel).join()`;
+        await see(`Boolean(document.querySelector(".pdfv-locked input")) && !${tools}`, "a PDF with a password does not ask for it over the mail");
         await p.run(`(() => { const f = document.querySelector(".pdfv-locked c-field"); f.value = "tulip-42"; document.querySelector(".pdfv-locked c-button button").click(); })()`);
         await see(`document.querySelector(".pdfv-locked .wrong")?.textContent.includes("not the password") && !document.querySelector(".pdfv-locked input").value`, "a wrong password is not said, or stays in the field");
-        await p.run(`document.querySelector(".pdfv-close button").click()`);
-        await see(`!${over}`, "a PDF with a password does not close");
+        await p.run(`${bar("Back")}.click()`);
+        await see(`!${over} && window.__shutPdf >= 2`, "a PDF with a password does not close");
       }
       // archived: out of the inbox, in the Archive, and back by Undo
       await mail();

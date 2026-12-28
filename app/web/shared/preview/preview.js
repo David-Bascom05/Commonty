@@ -27,6 +27,7 @@ for (const e of ["drl", "xln", "exc"]) KINDS[e] = "drill";
 KINDS.dxf = "dxf"; KINDS.dwg = "dwg";
 for (const e of ["kicad_pcb", "kicad_mod", "kicad_sch", "kicad_sym"]) KINDS[e] = e;
 for (const e of ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"]) KINDS[e] = "image";
+KINDS.xlsx = KINDS.xlsm = "xlsx"; KINDS.ods = "ods"; KINDS.docx = KINDS.docm = "docx"; KINDS.odt = "odt";
 export function kindOf(name) {
   const end = /\.([a-z0-9_]+)$/i.exec(name)?.[1].toLowerCase();
   return Object.hasOwn(KINDS, end) ? KINDS[end] : null;
@@ -160,15 +161,15 @@ function instead(bytes, plain) {
 // by the app (core/shapes), where the app can; `beside(path)` the bytes of
 // another file, of the same version as this one; `fill`: it has all the room of
 // where it is put, and that place saves the file; `none(why)` makes the element shown
-// where it can't be drawn after all. null: no viewer for this
-export function preview({ id, name, size, text, bytes, shapes, plain, link, beside, fill, none }) {
+// where it can't be drawn after all; `found`: what a search found in it (shared/file/found.js), to begin there. null: no viewer for this
+export function preview({ id, name, size, text, bytes, shapes, plain, link, beside, fill, none, found }) {
   const kind = kindOf(name), made = MADE.has(kind);
   if (!kind || (made && !shapes)) return null;
   if (kind === "fg" && shapes) {
     const code = () => preview({ id, name, size, text, bytes, plain, link, fill });
     return one(`${id} ${name} 3D`, { kind: "step", name, size, text: "Code", made: true, file: bytes, now: shapes, plain: code, as: instead(bytes, code), fill });
   }
-  return one(`${id} ${name}`, { kind, name, size, text, made, file: bytes, now: made ? shapes : bytes, plain, link, beside, fill, none });
+  return one(`${id} ${name}`, { kind, name, size, text, made, file: bytes, now: made ? shapes : bytes, plain, link, beside, fill, none, found });
 }
 
 // a change of a file: `old` and `now` are the ways to its bytes, null where

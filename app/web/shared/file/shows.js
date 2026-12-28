@@ -10,6 +10,7 @@ import { markdown } from "../../kit/markdown.js";
 import { mountPdf, roomOf } from "../pdf/pdf.js";
 import { preview } from "../preview/preview.js";
 import { play } from "../video/video.js";
+import { bring, saidIn, unmark } from "./found.js";
 import { hasWords, isDrawn, languageOf } from "./kinds.js";
 
 const lastOf = (path) => path.slice(path.lastIndexOf("/") + 1);
@@ -74,11 +75,11 @@ export async function drawn(stage, file) {
   const url = await file.url?.(), words = hasWords(file.name) && file.text;
   if (!url) { if (words) { await text(stage, file); return undefined; } throw new Error("not here"); }
   // the text is asked for when it is looked at
-  const plain = () => {
+  const plain = file.plain ?? (() => {
     const at = el("div", { className: "fv-page plain" });
     file.text().then((t) => { at.textContent = t; }, (e) => says(at, e));
     return at;
-  };
+  });
   // a photo too large for the page, or of a kind it can't read: as the device draws it
   const own = isDrawn(file.name) ? await file.picture?.() : null;
   const none = own ? (why) => {
@@ -87,21 +88,33 @@ export async function drawn(stage, file) {
     return at;
   } : undefined;
   const shapes = await file.shapes?.();
-  const p = preview({ id: file.id, name: file.name, size: file.size, text: Boolean(words), plain: words ? plain : undefined, fill: true, none,
+  const p = preview({ id: file.id, name: file.name, size: file.size, text: Boolean(words || file.plain), plain: words || file.plain ? plain : undefined, link: file.link, fill: true, none, found: file.found,
     bytes: () => whole(url, DRAWN), shapes: shapes ? () => whole(shapes, DRAWN) : undefined,
     beside: file.beside ? async (path) => { const at = await file.beside(path); return at ? whole(at, DRAWN) : null; } : undefined });
   if (!p) throw new Error("not shown here");
   stage.replaceChildren(p);
-  return () => p.end();
+  // a document is brought to its line once it is drawn; sheets and tables, of
+  // which only what is in view is on the page, go there themselves
+  if (!file.found) return () => p.end();
+  const done = new MutationObserver(() => { if (p.dataset.state === "done") { done.disconnect(); bring(p, file.found); } });
+  done.observe(p, { attributeFilter: ["data-state"] });
+  return () => { done.disconnect(); unmark(); p.end(); };
 }
 
 export async function pdf(stage, file) {
   if (!file.pdf) throw new Error("not here");
-  const shown = mountPdf(stage, { title: lastOf(file.name), ...(await file.pdf(roomOf(stage))), saves: false });
+  const shown = mountPdf(stage, { title: lastOf(file.name), ...(await file.pdf(roomOf(stage))), saves: false, found: file.found && { page: file.found.page, query: saidIn(file.found) } });
   return Object.assign(() => shown.close(), { holds: shown.holds, save: shown.save });
 }
 
 const words = (file) => { if (!file.text) throw new Error("not here"); return file.text(); };
-export const text = async (stage, file) => { stage.replaceChildren(el("div", { className: "fv-page plain", text: await words(file) })); };
-export const code = async (stage, file) => { stage.replaceChildren(el("c-code", { className: "fv-page", text: await words(file), language: languageOf(file.name) })); };
-export const markdownText = async (stage, file) => { stage.replaceChildren(el("article", { className: "fv-page md" }, markdown(await words(file)))); };
+// text on the page, at the line a search found
+function page(stage, file, e) {
+  stage.replaceChildren(e);
+  if (!file.found) return undefined;
+  bring(e, file.found);
+  return unmark;
+}
+export const text = async (stage, file) => page(stage, file, el("div", { className: "fv-page plain", text: await words(file) }));
+export const code = async (stage, file) => page(stage, file, el("c-code", { className: "fv-page", text: await words(file), language: languageOf(file.name) }));
+export const markdownText = async (stage, file) => page(stage, file, el("article", { className: "fv-page md" }, markdown(await words(file))));

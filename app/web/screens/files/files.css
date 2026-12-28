@@ -36,6 +36,11 @@
 .fs-row .nm { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fs .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .fs-row .where { flex-shrink: 40; min-width: 0; font-size: var(--t-sm); color: var(--ink-5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* found by what is in it: its line under its name */
+.fs-row.said { height: 64px; grid-template-rows: 1fr 1fr; }
+.fs-row.said > :not(.nm):not(.found-line) { grid-row: 1 / 3; }
+.fs-row.said .nm { align-self: end; padding-bottom: 1px; } .fs-row.said .found-line { grid-column: 2; grid-row: 2; align-self: start; }
+.fs-card .found-line { display: block; padding: 0 12px 12px; }
 .fs-row .when, .fs-row .sz { font-size: var(--t-sm); color: var(--ink-4); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .fs-row .sz { text-align: right; }
 .fs-more { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; cursor: pointer; opacity: 0; }
@@ -118,6 +123,7 @@
   .fs-row .fs-name { grid-row: 1 / 3; align-self: center; }
   .fs-row .when { grid-column: 2; grid-row: 2; align-self: start; font-size: var(--t-sm); }
   .fs-row .sz { display: none; }
+  .fs-row.said > .when { display: none; }
   .fs-row:has(.when:empty) .nm { grid-row: 1 / 3; align-self: center; }
   .fs-row .fs-more, .fs-row > .fs-small { grid-column: 3; grid-row: 1 / 3; width: 40px; height: 40px; }
   .fs-row > .fs-small { width: auto; height: 32px; justify-self: end; }

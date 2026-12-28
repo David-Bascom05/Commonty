@@ -807,6 +807,7 @@ in
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
+        cp ${../core/mail/box/tests/limits.json} mail/limits.json
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
@@ -836,6 +837,7 @@ in
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
         cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs
+        cp ${../core/accounts/worker/src/allowance.rs} repo/core/accounts/worker/src/allowance.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
         cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
@@ -1005,6 +1007,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # friends: the list, and what travels between two people
+  people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
@@ -1279,6 +1283,10 @@ in
 
   # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
   games-vm = vm "games" "games-vm" { };
+  # mods in a server's VM: files and ids, and nothing out of the game's folder
+  games-mods-vm = vm "games" "games-mods-vm" { };
+  # a server made by box release 0.48 rebuilt on this one: all of it there, cut short too
+  games-rebuild-vm = vm "games" "games-rebuild-vm" { timeout = 1800; };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };

@@ -27,6 +27,7 @@ adopt("preview-table", `
 .pv-table .was { color: var(--del); margin-right: 8px; }
 .pv-notes { margin: 0; padding: 8px 14px; max-height: 118px; overflow: auto; border-bottom: 1px solid var(--line); color: var(--ink-3); font-size: var(--t-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pv-notes div { min-height: 1.5em; } .pv-notes .new { background: var(--add-bg); color: var(--add-ink); } .pv-notes .gone { background: var(--del-bg); color: var(--del-ink); }
+.pv-table .found { background: var(--mark); }
 .pv-table .left-out { background: var(--panel); color: var(--ink-4); }
 `);
 
@@ -34,6 +35,7 @@ const count = (n, one, many) => `${n.toLocaleString("en")} ${n === 1 ? one : man
 
 export function make({ of, root, body, size, offer, ask, plainly }) {
   let all = null, way = "all", lefts = [], first = 0, drawnAs = "", soon = 0, looks = null, asked = 0, late = 0;
+  let found = -1; // the row a search found, its header being 0
   const kept = new Map();
   const top = el("div", { className: "r top", role: "row" }), rows = el("div", { role: "rowgroup" }), inner = el("div", { className: "all" }, top, rows);
   const box = el("div", { className: "pv-table", role: "table", tabIndex: 0, ariaLabel: of.name, onscroll: () => later() }, inner);
@@ -85,17 +87,18 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
         const got = block(b, l)?.[i - b];
         if (got === undefined) continue;
         if (got === null) { made.classList.add("left-out"); if (!made.firstChild) made.append(number("⋯")); continue; }
-        const [n, said, cells] = got;
+        const [n, is, cells] = got;
         if (!made.firstChild) made.append(number(String(n)));
-        if (said === "new" || said === "gone") made.classList.add(said);
+        if (is === "new" || is === "gone") made.classList.add(is);
         for (let c = Math.max(left, l); c < Math.min(right, l + COLUMNS); c++) {
-          const v = cells[c - l], column = said === "gone" || said === "new" ? "" : ` ${all.columns[c].said}`;
+          const v = cells[c - l], column = is === "gone" || is === "new" ? "" : ` ${all.columns[c].said}`;
           const e = Array.isArray(v)
             ? el("span", { className: `${kind(c)} is`, role: "cell", title: `${v[0]} → ${v[1]}` }, el("del", { className: "was", text: v[0] || "empty" }), v[1] || "empty") // c, num alone
             : el("span", { className: `${kind(c)}${column}`, role: "cell", text: v, title: v });
           made.append(place(e, c));
         }
       }
+      if (i + 1 === found && way === "all") made.classList.add("found");
     }
     rows.replaceChildren(...out);
   }
@@ -113,6 +116,15 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
         due(-1);
         const key = `${data.way} ${data.from} ${data.left}`;
         if (kept.has(key)) { kept.set(key, data); if (data.way === way) { drawnAs = ""; later(); } }
+        return false;
+      }
+      if (data.is === "found") {
+        due(-1);
+        found = data.row;
+        // a third down
+        if (found > 0 && found <= all.shown) box.scrollTop = found * HIGH - box.clientHeight / 3;
+        drawnAs = "";
+        later();
         return false;
       }
       all = data;
@@ -135,6 +147,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
         offer(changed || added || gone ? [["changes", "Changes"], ["all", "All rows"]] : [["all", "All rows"]]);
       }
       root.view = { box };
+      if (of.found && !all.count) { due(1); ask({ line: of.found.number }); }
       return "done";
     },
     show(next) {

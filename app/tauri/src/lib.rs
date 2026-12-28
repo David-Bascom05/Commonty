@@ -35,6 +35,7 @@ mod webdata;
 mod walk_org;
 mod walk_files;
 mod walk_games;
+mod walk_people;
 mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
@@ -97,6 +98,8 @@ fn handler() -> Handler {
         commands::open_thing,
         commands::open_pdf,
         commands::open_mail_pdf,
+        commands::open_git_pdf,
+        commands::file_token,
         commands::unlock,
         commands::lock,
         commands::leave,
@@ -138,6 +141,7 @@ fn handler() -> Handler {
         commands::git_save,
         commands::projects,
         commands::passwords,
+        commands::people,
         commands::explain,
         commands::files,
     ]);
@@ -263,7 +267,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, and Files, uploads.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -272,6 +276,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                 tauri::DragDropEvent::Drop { paths, .. } => {
                     let device = window.state::<Device>();
                     movies::dropped(&device, paths.clone());
+                    commonty_app_games::games_mods::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
                     device.upload_dropped(paths.clone());
                     "'dropped'"
@@ -298,6 +303,8 @@ const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     smoke::began();
+    // before a thread or a process of the window's begins
+    commonty_app_device::openfiles::raise();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
     commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);
@@ -378,7 +385,7 @@ pub fn run() {
                 let kind = path.split('/').nth(2).unwrap_or_default().to_string();
                 // a shared album's video: "/<token>/a/<album>/m/<id>"
                 let shared = kind == "a" && path.split('/').nth(4) == Some("m");
-                if kind == "m" || kind == "mv" || kind == "mc" || kind == "fv" || kind == "fs" || shared {
+                if kind == "m" || kind == "mv" || kind == "mc" || matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "gv" | "gs") || shared {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),
@@ -404,8 +411,8 @@ pub fn run() {
                     let (start, len) = photos::range(asked.as_deref());
                     let found = if walk::on() { walk::video(&path, start, len) }
                         else if kind == "mv" { device.movie_bytes(&path, start, len) }
-                        else if kind == "fv" { opened::part(&device, &path, start, len) }
-                        else if kind == "fs" { opened::shapes(&device, &path) } else { device.video_bytes(&path, start, len) };
+                        else if matches!(kind.as_str(), "fv" | "ev" | "gv" | "gs") { opened::part(&device, &path, start, len) }
+                        else if kind == "fs" || kind == "es" { opened::shapes(&device, &path) } else { device.video_bytes(&path, start, len) };
                     let answer = match found {
                         Ok(p) => cors(tauri::http::Response::builder())
                             .status(206)
@@ -416,7 +423,7 @@ pub fn run() {
                             .header("cache-control", "no-store")
                             .body(p.bytes),
                         // why a file is not shown, for the file viewer to say
-                        Err(e) => cors(tauri::http::Response::builder()).status(416).body(if matches!(kind.as_str(), "fv" | "fs") { e.into_bytes() } else { Vec::new() }),
+                        Err(e) => cors(tauri::http::Response::builder()).status(416).body(if matches!(kind.as_str(), "fv" | "fs" | "ev" | "es" | "gv" | "gs") { e.into_bytes() } else { Vec::new() }),
                     };
                     if let Ok(a) = answer { responder.respond(a); }
                     return;

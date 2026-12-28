@@ -77,6 +77,8 @@ export const undoable = () => undone;
 export function watch(f) { watchers.add(f); return () => watchers.delete(f); }
 const tell = (sent) => { for (const f of watchers) f(sent); };
 const ask = (action) => invoke("files", { action });
+/** The files that say every word of `query` inside, each with its line */
+export const inside = (query) => ask({ do: "search", query });
 
 // where a file goes by `pairs`, [from, to] with a folder's slash after it and
 // no `to` for what goes away: itself if it stays, null if it is gone. A map by

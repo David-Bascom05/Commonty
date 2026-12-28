@@ -3,10 +3,11 @@
 "use strict";
 
 import { el, icon } from "../kit/dom.js";
-import { invoke, status, go, when, fail, hasScreen } from "../app.js";
+import { invoke, status, go, when, fail, hasScreen, asks } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
-import { built, appOn, catalog, inHomeOrder, setHomeOrder, SPACE_APPS } from "../apps.js";
+import { built, appOn, catalog, inHomeOrder, setHomeOrder, friendsTile, SPACE_APPS } from "../apps.js";
 import { arrange } from "../kit/arrange.js";
+import { lineOf, together } from "../shared/file/found.js";
 import { shareState } from "./monty-w9.js";
 
 function greeting() {
@@ -36,12 +37,15 @@ function evenRows(apps) {
   if (apps.style.maxWidth !== max) apps.style.maxWidth = max;
 }
 let rows = null;
+// the page's Friends tile, drawn as Friends begins to work and as asks come
+let friends = null;
+window.addEventListener("commonty-friends", () => friends?.());
 
 export const home = {
   frame: "app",
   service: "Commonty",
   search: false,
-  leave() { unshare?.(); unshare = null; rows?.disconnect(); rows = null; },
+  leave() { unshare?.(); unshare = null; rows?.disconnect(); rows = null; friends = null; },
   render() {
     // what Monty may know of this page: Home, and the apps that are off
     unshare?.();
@@ -67,12 +71,27 @@ export const home = {
       && (SPACE_APPS.includes(a.key) ? hasService(a.key) : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
       ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
+    const asking = el("span", { className: "count", hidden: true });
+    const people = app(friendsTile.key, friendsTile.icon, friendsTile.name, friendsTile.tile, friendsTile.screen, asking);
+    friends = () => {
+      asking.textContent = String(asks);
+      asking.hidden = !asks;
+      asking.ariaLabel = `${asks} waiting`;
+      // the person's own, in no organisation's space
+      if (asks === null || org) { people.remove(); return; }
+      if (people.parentNode) return;
+      const after = inHomeOrder([...shown, friendsTile]);
+      const next = after[after.indexOf(friendsTile) + 1];
+      apps.insertBefore(people, next ? apps.querySelector(`[data-key=${next.key}]`) : apps.querySelector(":scope > .said"));
+      evenRows(apps);
+    };
     // arranged by hand: the apps not shown here keep their places
     arrange(apps, (keys) => {
       let i = 0;
-      const all = inHomeOrder(catalog).map((a) => a.key);
+      const all = inHomeOrder([...catalog, friendsTile]).map((a) => a.key);
       setHomeOrder(all.map((k) => (keys.includes(k) ? keys[i++] : k))).catch(fail);
     });
+    friends();
     // the games library and its covers, read while Home is up, so Games opens drawn
     if (shown.some((a) => a.key === "games")) import("./games/games.js").then((g) => g.warm()).catch(() => {});
     // and Photos' first screen, so it opens drawn (photos.js, warm)
@@ -160,7 +179,7 @@ export const search = {
     };
     const hit = (space, name, title, sub, at, onclick) => el("button", { type: "button", className: "hit", onclick },
       icon(name), el("span", { className: "what" }, el("b", { text: title, title }), el("span", { text: sub, title: sub }),
-        spaces.length > 1 ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: at }));
+        space && spaces.length > 1 ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: at }));
     const show = (service, rows) => { if (rows.length) list(service).append(...rows); };
     const jobs = [];
     if (selected.some((s) => !s.id) && status.account && appOn("mail", null)) {
@@ -172,6 +191,20 @@ export const search = {
           })));
       }));
     }
+    // Photos opens on all of them, so one line says how many
+    if (selected.some((s) => !s.id) && appOn("photos", null)) {
+      const view = `search/${q}`;
+      jobs.push(invoke("photos", { action: { do: "open", view } }).then((o) => {
+        const n = o.summary.reduce((sum, m) => sum + m.count, 0);
+        if (n) show("Photos", [hit(own ?? selected[0], "photos", n === 1 ? "1 photo" : `${n.toLocaleString()} photos`, "", "", () => go("photos", { view, query: q }))]);
+      }));
+    }
+    // Pages looks through every page there is, of all spaces, at once
+    if (selected.some((s) => !s.id) && appOn("pages", null)) {
+      jobs.push(invoke("pages", { action: { do: "search", query: q } }).then((answer) => {
+        show("Pages", (answer.hits ?? []).map((h) => hit(own ?? selected[0], "pages", h.title || "Untitled", h.snippet, "", () => go("pages", { page: h.id }))));
+      }));
+    }
     // Games is the person's own
     if (selected.some((s) => !s.id) && appOn("games", null)) {
       list("Games");
@@ -181,18 +214,45 @@ export const search = {
         })));
       }));
     }
+    // friends by any part of their name, and whoever has this exact username
+    if (selected.some((s) => !s.id) && asks !== null) {
+      list("People");
+      const said = { friend: "Your friend", asked: "Asked to be your friend", wants: "Asks to be your friend", blocked: "Blocked" };
+      const name = q.replace(/^@/u, "").toLowerCase();
+      jobs.push(Promise.all([invoke("people", { action: { do: "list" } }),
+        invoke("people", { action: { do: "find", name, here: true } }).catch(() => null), // nobody has it: friends alone show
+      ]).then(([l, one]) => {
+        const found = l.friends.filter((f) => f.name && [f.name, f.face?.name ?? ""].some((n) => n.toLowerCase().includes(name)))
+          .map((f) => ({ ...f, state: "friend" }));
+        if (one && !one.me && !found.some((f) => f.id === one.id)) found.unshift(one);
+        show("People", found.length ? found.map((f) => hit(null, "person", f.name, said[f.state] ?? "Add as a friend", "", () => go("friends", { find: f.name })))
+          : [hit(null, "person", "Add a friend", "By username or link", "", () => go("friends"))]);
+      }));
+    }
     for (const space of selected) {
       if (looks(space, "files")) {
         list("Files");
-        jobs.push(invoke("list_things", { space: space.id ?? "" }).then((things) => {
-          const found = things.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
-          show("Files", found.slice(0, 50).map((t) => {
-            const cut = t.name.lastIndexOf("/");
-            return hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
-              await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace });
-            });
+        const things = invoke("list_things", { space: space.id ?? "" });
+        const rows = (some) => some.slice(0, 50).map((t) => {
+          const cut = t.name.lastIndexOf("/");
+          const row = hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
+            await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace, found: t.found });
+          });
+          if (t.found) { row.classList.add("said"); row.append(lineOf(t.found)); }
+          return row;
+        });
+        // by name at once, and the person's own by what is in them once that is looked through
+        let named = [];
+        const first = things.then((l) => { named = rows(together(l, null, q)); show("Files", named); });
+        jobs.push(first);
+        if (!space.id) {
+          jobs.push(Promise.all([things, invoke("files", { action: { do: "search", query: q } }), first]).then(([l, answer]) => {
+            const all = rows(together(l, answer, q));
+            // a row already there stays under the pointer, but for its line
+            named.forEach((r, i) => { if (all[i].classList.contains("said")) r.replaceWith(all[i]); });
+            show("Files", all.slice(named.length));
           }));
-        }));
+        }
       }
       if (looks(space, "git")) {
         if (only !== "all") list("Git");

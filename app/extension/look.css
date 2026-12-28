@@ -58,6 +58,8 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .keep input:focus-visible, .keep select:focus-visible { outline: 3px solid #E0A21B; outline-offset: -1px; }
 .keep footer { display: flex; justify-content: flex-end; gap: 8px; }
 .never { margin-right: auto; padding: 0 4px; }
+#kinds { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+#kinds legend { font-size: 14px; font-weight: 700; padding: 0; margin-bottom: 8px; }
 .sites { display: grid; gap: 2px; }
 .sites h2 { font-size: 14px; margin: 4px 0; }
 .sites div { display: flex; align-items: center; gap: 8px; }

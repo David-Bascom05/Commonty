@@ -495,3 +495,111 @@ fn a_second_delete_while_the_first_still_waits_removes_both() {
     let c = synced(&w, "laptop");
     assert!(c.list().iter().any(|l| l.path == "git/.deleted/garden/gone-33554432"), "every box confirmed");
 }
+
+// numbers for issues as the users service gives them, one after another; the
+// laptop's key stands in for the names key
+struct Numbers(Arc<dyn DeviceKey>, PathBuf);
+
+impl commonty_git::talk::Counter for Numbers {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        let n = std::fs::read_to_string(&self.1).map_or(0, |t| t.parse().unwrap()) + 1;
+        std::fs::write(&self.1, n.to_string()).unwrap();
+        Ok((n, self.0.sign(&commonty_git::talk::number_message(rid, n, subject))))
+    }
+}
+
+// what the app does on the laptop, its boxes as they are
+fn does(w: &World, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    let mut c = commonty_git_testing::open(&w.p("laptop")).unwrap();
+    let key = c.device_key();
+    let names = key.public();
+    let action = serde_json::from_value(action).unwrap();
+    commonty_git::app::Local::new(&w.p("laptop/app-git"), "ann").with_counter(Arc::new(Numbers(key, w.p("numbers"))), Some(names)).run(&mut c, action)
+}
+
+fn titles(w: &World) -> Vec<String> {
+    let all = does(w, serde_json::json!({ "do": "issues", "repo": "garden", "kind": "issue" })).unwrap();
+    let mut t: Vec<String> = all["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect();
+    t.sort();
+    t
+}
+
+// the batches of comments a box holds
+fn talk(w: &World, b: &str) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    files(&w.p(b), &mut all);
+    all.retain(|f| f.parent().is_some_and(|d| d.ends_with("pub/garden/talk")));
+    all
+}
+
+fn say(w: &World, title: &str) {
+    does(w, serde_json::json!({ "do": "newIssue", "repo": "garden", "title": title, "body": "" })).unwrap();
+}
+
+fn private(w: &World, without: bool) -> Result<serde_json::Value, String> {
+    does(w, serde_json::json!({ "do": "visibility", "repo": "garden", "public": false, "loseMissing": without }))
+}
+
+/// A comment one box alone holds is not left behind while that box is away
+#[test]
+fn going_private_waits_for_the_box_that_has_a_comment() {
+    let Some(_) = bin_dir() else { return };
+    let w = World::new();
+    garden(&w, &Arc::new(MemoryOrder::default()));
+    say(&w, "Which beans");
+    w.away("box1");
+    say(&w, "Which peas");
+    w.back("box1");
+    assert_eq!((talk(&w, "box1").len(), talk(&w, "box2").len()), (1, 2));
+    w.away("box2");
+    for change in [private(&w, false), does(&w, serde_json::json!({ "do": "rename", "repo": "garden", "to": "orchard" }))] {
+        let e = change.unwrap_err();
+        assert!(e.contains(commonty_git::talk::WITHOUT) && e.contains("1 of your boxes"), "{e}");
+    }
+    // nothing changed: it is public, and takes a push
+    w.commit("laptop", "a", "peas.txt", b"peas");
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    w.back("box2");
+    private(&w, false).unwrap();
+    assert_eq!(titles(&w), ["Which beans", "Which peas"]);
+}
+
+/// A box that was away gets the comments it missed
+#[test]
+fn a_box_that_was_away_is_given_the_comments_too() {
+    let Some(_) = bin_dir() else { return };
+    let w = World::new();
+    garden(&w, &Arc::new(MemoryOrder::default()));
+    say(&w, "Which beans");
+    w.away("box1");
+    say(&w, "Which peas");
+    w.back("box1");
+    // one that is not its owner's is not carried
+    let one = talk(&w, "box2").remove(0);
+    let made = b"not signed by anyone";
+    std::fs::write(one.with_file_name(blake3::hash(made).to_hex().to_string()), made).unwrap();
+    assert_eq!(w.repair("laptop", "garden"), 1);
+    assert_eq!(talk(&w, "box1").len(), 2);
+    // and one box alone is then enough
+    w.away("box2");
+    private(&w, true).unwrap();
+    assert_eq!(titles(&w), ["Which beans", "Which peas"]);
+}
+
+/// What a box lists and cannot give stops it once, and only until its owner
+/// goes on without it
+#[test]
+fn a_comment_no_box_gives_back_does_not_keep_a_repository_public() {
+    let Some(_) = bin_dir() else { return };
+    let w = World::new();
+    garden(&w, &Arc::new(MemoryOrder::default()));
+    say(&w, "Which beans");
+    std::fs::write(talk(&w, "box2")[0].with_file_name("ab".repeat(32)), b"damaged").unwrap();
+    let e = private(&w, false).unwrap_err();
+    assert!(e.contains(commonty_git::talk::WITHOUT) && e.contains("1 of the comments"), "{e}");
+    w.commit("laptop", "a", "peas.txt", b"peas");
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    assert!(private(&w, false).is_err());
+    private(&w, true).unwrap();
+    assert_eq!(titles(&w), ["Which beans"]);
+}
