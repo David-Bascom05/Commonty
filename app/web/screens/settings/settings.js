@@ -278,11 +278,13 @@ function fleetBoxes() {
     shown = true;
     const row = el("c-row", {
       icon: "key", title: "Your key for box records",
-      badge: v.published ? "Published" : undefined, badgeTone: "green",
-      action: v.published ? undefined : "Publish",
+      badge: v.published ? "Published" : v.publishing ? "Publishing" : undefined, badgeTone: v.published ? "green" : "grey",
+      action: v.published || v.publishing ? undefined : "Publish",
+      // its device has a key of its own that no other device can read with
+      meta: v.olderApp ? "A device with an older Commonty published another key. Update Commonty there, then publish this one." : undefined,
     });
     row.onaction = async () => {
-      try { await invoke("control", { action: { do: "publishKey" } }); toast("Key published"); await draw(); }
+      try { if (await invoke("control", { action: { do: "publishKey" } })) toast("Key published"); await draw(); }
       catch (e) { fail(e); }
     };
     key.replaceChildren(row);
@@ -306,6 +308,12 @@ function fleetBoxes() {
       return r;
     }));
   };
+  // the key was published behind the page
+  const again = (e) => {
+    if (!list.isConnected) window.removeEventListener("commonty-changed", again);
+    else if (e.detail?.services?.includes("settings")) draw();
+  };
+  window.addEventListener("commonty-changed", again);
   invoke("control", { action: { do: "adminBoxesKept" } }).then((v) => { if (v && !shown) render(v); }).catch(() => {}).finally(draw);
   return el("div", {}, section("Box records", key), section("Boxes in the fleet", list));
 }

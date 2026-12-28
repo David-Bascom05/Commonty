@@ -1,8 +1,8 @@
 # Box keys
 
 Every current device of an account can look after the account's boxes, and
-every current device of an admin can read whose a box is. **Nothing here is
-built.** Only the app changes: no box and no Worker. It builds on accounts.md
+every current device of an admin can read whose a box is. Only the app
+changes: no box and no Worker. It builds on accounts.md
 (Ownership) and storage.md (what a removal does to the storage's keys).
 
 ## The design

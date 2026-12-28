@@ -401,13 +401,16 @@ answer checked against fleet.json's `controlKey`):
   as this account's. The Worker gives the box's key and the admins' published
   keys; the app checks those against the names log itself, signs the
   ownership record, seals it to exactly those keys, and makes a key for the
-  box, kept on this device only (sealed to the device key, `ownership.rs`).
+  box, kept with the account's others (`box_keys.rs`,
+  docs/design/box-keys.md): every device of the account has it.
   Refused while no admin has published a key.
-- `joined`: the boxes this device added, each with its lifecycle, when it
+- `joined`: the account's boxes, whichever device added them, each with its lifecycle, when it
   last reported and its release (`box-status`, asked with the box's own key).
-- `change { key, change }`: pause, resume or retire one of them.
-- Admins: `publishKey` makes this device's key for box records and publishes
-  it; `adminBoxes` lists the fleet's joined boxes, whose each is read from the
+- `change { key, change }`: pause, resume or retire one of them. A retired one
+  leaves the list on every device.
+- Admins: `publishKey` has the account's key for box records published, at
+  once or, when only this device has it yet, after the sync that takes it to a
+  box; after a removal a new one is published by itself; `adminBoxes` lists the fleet's joined boxes, whose each is read from the
   record sealed to this admin and judged against the names log, and re-seals
   records to the current admins on the way, only to keys the names log backs
   and only when the Worker's list is exactly those; `removeBox { key }` takes
