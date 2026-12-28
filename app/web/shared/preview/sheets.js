@@ -191,8 +191,8 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       s.justifyContent = { left: "flex-start", center: "center", right: "flex-end" }[how];
       if (l.wrap) said.style.textAlign = how;
       if (l.down) s.alignItems = l.down === "top" ? "flex-start" : "center";
-      if (cell.stale) s.color = "#6b7280";
-      to.title = cell.stale ? "Not worked out here: Excel does when it opens the file" : cell.text.replaceAll("\0", " ").trim();
+      if (cell.stale || cell.kept) s.color = "#6b7280";
+      to.title = cell.stale ? "Not worked out here: Excel does when it opens the file" : cell.kept ? "As last saved. It is not worked out here: Excel does when it opens the file" : cell.text.replaceAll("\0", " ").trim();
       if (cell.link) { const a = el("a", { role: "link", tabIndex: 0, onclick: () => where(a, cell.link), onkeydown: (k) => { if (k.key === "Enter") { k.preventDefault(); where(a, cell.link); } } }, said); to.append(a); to.title = cell.link; } else to.append(said);
     }
     return { e, on, spans };

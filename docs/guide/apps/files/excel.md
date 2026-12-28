@@ -20,7 +20,7 @@ Type numbers, dates, money and percent as you would in Excel: `1,200`, `12/24/20
 
 Drag over the cells, or hold Shift and click the last one. Then copy, cut or paste as anywhere else, or press Delete to empty them. You can paste from and to Excel and other programs.
 
-To repeat a formula or a value, choose the cells from it down and press Ctrl+D, or to the right and press Ctrl+R. A formula you copy looks at the cells next to its new place.
+To repeat a formula or a value, choose the cells from it down and press Ctrl+D, or to the right and press Ctrl+R. A formula you copy looks at the cells next to its new place. When you cut cells and paste them elsewhere, the formulas that use them follow.
 
 ## Type a formula
 
@@ -30,7 +30,9 @@ If Commonty can't take a formula, it says why, and what you typed stays in the c
 
 ## When a cell shows ?
 
-Commonty can't work out that result, for example because the formula uses a function it doesn't know. Excel works it out when it opens the file.
+Commonty can't work out that result. Excel works it out when it opens the file.
+
+If a formula uses a function Commonty doesn't know, the cell keeps the result that was last saved, in gray. It may be out of date until you open the file in Excel.
 
 ## What can't be changed here
 

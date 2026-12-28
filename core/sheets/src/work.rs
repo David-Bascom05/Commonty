@@ -183,7 +183,7 @@ impl Book {
                     Ok(value) => Cell { value, stale: false, wait: false, ..cell.clone() },
                     Err(_) => Cell { stale: true, wait: false, ..cell.clone() },
                 };
-                self.stale = self.stale + usize::from(new.stale) - usize::from(cell.stale);
+                self.counted(Some(&cell), Some(&new));
                 let was = Cell { wait: false, ..cell };
                 if new != was {
                     self.first.entry(key).or_insert(Some(was));

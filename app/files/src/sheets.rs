@@ -115,7 +115,8 @@ fn order_of(s: &str) -> Result<Order, String> {
     }
 }
 
-// each cell as [row, column, what it holds, style, 1 where it is out of date],
+// each cell as [row, column, what it holds, style, 1 where it is out of date
+// and 2 where it shows what was last saved],
 // by the name of its sheet: a change may reach hundreds of thousands
 fn told(book: &Book, c: &Changed) -> Value {
     let mut sheets: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
@@ -127,9 +128,9 @@ fn told(book: &Book, c: &Changed) -> Value {
             Holds::Bool(b) => json!(b),
             Holds::Error(s) => json!({ "error": s }),
         };
-        sheets.entry(book.sheet_name(x.sheet)).or_default().push(json!([x.row, x.column, holds, x.style, u8::from(x.stale)]));
+        sheets.entry(book.sheet_name(x.sheet)).or_default().push(json!([x.row, x.column, holds, x.style, u8::from(x.stale) + u8::from(x.kept)]));
     }
-    json!({ "at": c.at.map(|(s, r, k)| json!([book.sheet_name(s), r, k])), "sheets": sheets, "styles": c.styles, "undo": c.undo, "redo": c.redo, "unsaved": c.unsaved, "stale": c.stale })
+    json!({ "at": c.at.map(|(s, r, k)| json!([book.sheet_name(s), r, k])), "sheets": sheets, "styles": c.styles, "undo": c.undo, "redo": c.redo, "unsaved": c.unsaved, "stale": c.stale, "kept": c.kept })
 }
 
 /// The file as its next version: made and read back first, then given to

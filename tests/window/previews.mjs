@@ -114,8 +114,8 @@ window.show = async (name, other) => {
 const APP = `() => {
   const cells = new Map(), steps = [];
   let done = 0, kept = 0;
-  const get = (k) => cells.get(k) ?? null, change = (to) => { const out = {}; for (const [k, v] of to) { cells.set(k, v); const [s, r, c] = k.split("|"); (out[s] ??= []).push([Number(r), Number(c), v?.stale ? null : v, 0, v?.stale ? 1 : 0]); } return out; };
-  const said = (sheets, at) => ({ sheets, at, styles: [], undo: done > 0, redo: done < steps.length, unsaved: done !== kept, stale: [...cells.values()].filter((v) => v?.stale).length });
+  const get = (k) => cells.get(k) ?? null, change = (to) => { const out = {}; for (const [k, v] of to) { cells.set(k, v); const [s, r, c] = k.split("|"); (out[s] ??= []).push([Number(r), Number(c), v?.kept ?? (v?.stale ? null : v), 0, v?.kept ? 2 : v?.stale ? 1 : 0]); } return out; };
+  const said = (sheets, at) => ({ sheets, at, styles: [], undo: done > 0, redo: done < steps.length, unsaved: done !== kept, stale: [...cells.values()].filter((v) => v?.stale).length, kept: [...cells.values()].filter((v) => v?.kept).length });
   window.asked = [];
   window.app = async (ask) => {
     window.asked.push(ask);
@@ -126,7 +126,7 @@ const APP = `() => {
       if (ask.cells.some((c) => c[2] === "x")) throw "This can't be typed here.";
       if (ask.cells.some((c) => c[2] === "=1+")) throw "This formula can't be read. Look at its brackets, commas and quotes.";
       const to = [];
-      for (const [r, c, t] of ask.cells) { const n = Number(t); to.push([[ask.sheet, r, c].join("|"), t === "" ? null : Number.isNaN(n) ? t : n]); if (c === 1) to.push([[ask.sheet, r, 2].join("|"), { stale: true }]); }
+      for (const [r, c, t] of ask.cells) { const n = Number(t); to.push([[ask.sheet, r, c].join("|"), t === "" ? null : Number.isNaN(n) ? t : n]); if (c === 1) to.push([[ask.sheet, r, 2].join("|"), r === 11 ? { stale: true, kept: 41.5 } : { stale: true }]); }
       steps.length = done;
       steps.push({ at: [ask.sheet, ...ask.cells[0].slice(0, 2)], to, from: to.map(([k]) => [k, get(k)]) });
       done++;
@@ -439,6 +439,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await clip("paste", `${had[0]}\t${had[1]}\r\n${had[2]}\t${had[3]}\r\n`);
     await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'B12:C13'", "put in again");
     hold(await asked("copy") === '[{"sheet":"Budget","area":[7,2,8,3],"cut":false}]' && await asked("paste") === '[{"sheet":"Budget","area":[11,1,11,1]}]', `cells copied here go on as they are: ${await asked("copy")} ${await asked("paste")}`);
+    hold(await cell(12, "C") === "41.5" && (await p.run("p.querySelector('.pv-line-said').textContent")).includes("in gray as last saved") && await p.run("[...p.querySelectorAll('.c')].some((e) => e.innerText === '41.5' && getComputedStyle(e).color === 'rgb(107, 114, 128)' && e.title.startsWith('As last saved'))"), `a result kept from before shows, and that it is: ${await cell(12, "C")} ${await p.run("p.querySelector('.pv-line-said').textContent")}`);
     await p.run(`p.querySelector('.over').dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true, cancelable: true }))`);
     await p.until("window.asked.some((a) => a.do === 'fill')", "filled down");
     hold(await asked("fill") === '[{"sheet":"Budget","area":[11,1,12,2],"across":false}]', `Ctrl+D fills down: ${await asked("fill")}`);

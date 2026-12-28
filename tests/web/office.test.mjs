@@ -220,6 +220,12 @@ test("cells changed since a sheet was read stand among the others, and are copie
   // a number without a format goes over with all its digits; lines and quotes in quotes
   grid.put([[41, 0, 'say "hi"\nnow', 0, 0]]);
   assert.equal(grid.words(40, 0, 41, 1), '0.1234567890123\t\n"say ""hi""\nnow"\t');
+  // what was last saved, though it is out of date: its value, and that it is
+  grid.put([[3, 2, 7, 1, 2]]);
+  const kept = grid.block(0, 64, 0, 32).find((x) => x.r === 3 && x.c === 2);
+  assert.deepEqual([kept.text, kept.kept, kept.stale], ["$7.00", true, undefined]);
+  grid.put([[3, 2, 8, 1, 0]]);
+  assert.equal(grid.block(0, 64, 0, 32).find((x) => x.r === 3 && x.c === 2).kept, undefined);
   // a style made since
   book.style(99, 0, 9);
   // and one with a format of the file's own: money

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 mod book;
 mod eval;
+mod follow;
 mod formula;
 mod functions;
 mod graph;

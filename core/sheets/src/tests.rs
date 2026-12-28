@@ -145,11 +145,11 @@ fn a_result_out_of_date_is_never_left_in_the_file() {
     let budget = || book(&[("Budget", &unknown(BUDGET)), ("Next", r#"<sheetData><row r="1"><c r="A1"><f>Budget!B4*2</f><v>4000</v></c></row></sheetData>"#)], &[], "");
     let mut b = Book::open(budget()).unwrap();
     let c = set(&mut b, 0, &[("B1", "1300")]).unwrap();
-    // the total, the share of it, and the other sheet's twice of it
+    // the total, which shows what was last saved; the share of it, and the other sheet's twice of it
     let stale: Vec<_> = c.cells.iter().filter(|c| c.stale).map(|c| (c.sheet, c.row, c.column)).collect();
     assert_eq!((stale, c.stale), (vec![(0, 1, 2), (0, 3, 1), (1, 0, 0)], 3));
     let new = b.save().unwrap();
-    assert!(file(&new, SHEET).contains(r#"<c r="B4"><f>UNHEARD(B1:B3)</f></c>"#) && file(&new, SHEET).contains(r#"<c r="C2" s="1"><f>B2/B$4</f></c>"#));
+    assert!(file(&new, SHEET).contains(r#"<c r="C2" s="1"><f>B2/B$4</f></c>"#));
     assert!(file(&new, "xl/workbook.xml").contains(r#"</sheets><calcPr fullCalcOnLoad="1"/></workbook>"#));
     // Excel's list of them still holds: no formula is gone
     assert!(file(&new, "xl/calcChain.xml").contains("B4"));
@@ -305,7 +305,7 @@ fn a_formula_over_several_cells_goes_out_of_date_as_a_whole() {
     assert_eq!(set(&mut b, 0, &[("F9", "1")]).unwrap().stale, 0);
     assert_eq!(set(&mut b, 0, &[("A3", "4")]).unwrap().stale, 4);
     let xml = file(&b.save().unwrap(), SHEET);
-    assert!(xml.contains(r#"<c r="B1"><f t="array" ref="B1:B3">UNHEARD(A1:A3)</f></c>"#) && xml.contains(r#"<c r="B3"/>"#), "{xml}");
+    assert!(xml.contains(r#"<c r="B1"><f t="array" ref="B1:B3">UNHEARD(A1:A3)</f><v>2</v></c>"#) && xml.contains(r#"<c r="B3"><v>6</v></c>"#) && xml.contains(r#"<c r="D1"><f>B3+1</f></c>"#), "{xml}");
 }
 
 #[test]
@@ -429,7 +429,7 @@ fn sheet_of(all: &[&str]) -> Vec<u8> {
     let cells = Book::open(book(&[("S", GROUND)], &[], "")).unwrap();
     let around = crate::graph::Around { sheets: &cells.sheets, names: &cells.names, tables: &cells.tables };
     let rows: String = all.iter().enumerate().map(|(i, f)| {
-        let (f, _) = crate::formula::typed(f, i as u32 + 9, 7, &around, 0).unwrap_or_else(|e| panic!("{f}: {e}"));
+        let (f, _) = crate::formula::typed(f, i as u32 + 9, 7, &around, 0, &crate::formula::Uses::new()).unwrap_or_else(|e| panic!("{f}: {e}"));
         format!(r#"<row r="{}"><c r="H{}"><f>{}</f></c></row>"#, i + 10, i + 10, crate::xml::escaped(&f))
     }).collect();
     book(&[("S", &GROUND.replace("</sheetData>", &format!("{rows}</sheetData>")))], &[], "")
@@ -572,7 +572,7 @@ fn cells_are_copied_as_they_are_and_their_formulas_go_along() {
     b.copy(0, area("B4:B4"), true).unwrap();
     set(&mut b, 0, &[("B4", "")]).unwrap();
     b.paste(1, area("C3:C3"), NOW).unwrap();
-    assert_eq!(b.formula(1, 2, 2).unwrap(), "SUM(B1:B3)");
+    assert_eq!(b.formula(1, 2, 2).unwrap(), "SUM(Budget!B1:B3)");
     // past the first row there is nothing
     b.copy(0, area("C2:C2"), false).unwrap();
     assert!(b.paste(0, area("A1:A1"), NOW).unwrap_err().0.contains("edge"));
@@ -592,6 +592,195 @@ fn cells_are_copied_as_they_are_and_their_formulas_go_along() {
         assert!(b.copy(0, wrong, false).is_err() && b.paste(0, wrong, NOW).is_err() && b.fill(0, wrong, true, NOW).is_err());
     }
     assert!(b.paste(0, area("A1:XFD1048576"), NOW).is_err());
+}
+
+#[test]
+fn a_function_not_known_here_keeps_what_was_last_saved() {
+    let sheet = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" s="1"><f>_xlfn.UNHEARD(A1,2)</f><v>0.5</v></c><c r="C1"><f>B1*2</f><v>1</v></c><c r="D1" t="str"><f>_xludf.OTHER(A1)</f><v>as &lt;it&gt; was</v></c></row><row r="5"><c r="H5"><f>_xlfn.WEBSERVICE("x")</f><v>1</v></c></row></sheetData>"#;
+    let old = book(&[("S", sheet)], &[], "");
+    let mut b = Book::open(old.clone()).unwrap();
+    let c = set(&mut b, 0, &[("A1", "5")]).unwrap();
+    let kept: Vec<_> = c.cells.iter().filter(|c| c.kept).map(|c| (c.column, c.value.clone(), c.stale)).collect();
+    // what is worked out of it is not known, and never left standing
+    assert_eq!((kept, c.stale, c.kept), (vec![(1, number(0.5), true), (3, text("as <it> was"), true)], 3, 2));
+    let new = b.save().unwrap();
+    // its cell stays letter by letter, and Excel is asked to work it out
+    assert_eq!(file(&new, SHEET), file(&old, SHEET).replace("<v>1</v></c><c r=\"B1\"", "<v>5</v></c><c r=\"B1\"").replace("<f>B1*2</f><v>1</v>", "<f>B1*2</f>"));
+    assert!(file(&new, "xl/workbook.xml").contains("fullCalcOnLoad"));
+    // typed as the file has it, but for its cells; there is nothing it last was
+    assert!(set(&mut b, 0, &[("B2", "=unheard(A1,3)")]).unwrap().cells.iter().any(|c| c.row == 1 && c.stale && !c.kept));
+    assert!(file(&b.save().unwrap(), SHEET).contains(r#"<c r="B2"><f>_xlfn.UNHEARD(A1,3)</f></c>"#));
+    for (f, why) in [("=UNHEARD(A1)", "as many arguments"), ("=NEVER(A1)", "function"), ("=WEBSERVICE(\"y\")", "function")] {
+        assert!(set(&mut b, 0, &[("B3", f)]).unwrap_err().0.contains(why), "{f}");
+    }
+    // cut, it goes along with what it last was; its cells too
+    b.copy(0, area("A1:B1"), true).unwrap();
+    set(&mut b, 0, &[("A1", ""), ("B1", "")]).unwrap();
+    b.paste(0, area("F3:F3"), NOW).unwrap();
+    assert_eq!((said(&b, "G3"), value(&b, 0, "G3"), said(&b, "C1"), said(&b, "D1")), ("=UNHEARD(F3,2)".into(), number(0.5), "=G3*2".into(), "=_xludf.OTHER(F3)".into()));
+    let new = b.save().unwrap();
+    assert!(file(&new, SHEET).contains(r#"<c r="G3" s="1"><f>_xlfn.UNHEARD(F3,2)</f><v>0.5</v></c>"#), "{}", file(&new, SHEET));
+    while b.undo().undo {}
+    assert_eq!((b.kept, b.stale, file(&b.save().unwrap(), SHEET)), (0, 0, file(&old, SHEET)));
+    // the 0 of a program that works nothing out is no result
+    let bare = sheet.replace("<v>0.5</v>", "<v>0</v>");
+    let mut b = Book::open(book(&[("S", &bare)], &[], r#"<calcPr calcId="1" fullCalcOnLoad="1"/>"#)).unwrap();
+    let c = set(&mut b, 0, &[("G1", "5")]).unwrap();
+    assert_eq!((c.kept, c.cells.iter().find(|c| (c.row, c.column) == (0, 1)).map(|c| (c.stale, c.kept))), (2, Some((true, false))));
+}
+
+fn cut_to(b: &mut Book, sheet: usize, from: &str, to: (usize, &str)) -> Result<Changed, Refused> {
+    let a = area(from);
+    b.copy(sheet, a, true).unwrap();
+    let empty: Vec<_> = (a.top..=a.bottom).flat_map(|r| (a.left..=a.right).map(move |c| (r, c, String::new()))).collect();
+    b.set(sheet, &empty, Order::Mdy, NOW).unwrap();
+    b.paste(to.0, area(to.1), NOW)
+}
+
+#[test]
+fn formulas_follow_cells_that_were_cut() {
+    let old = file(&budget(), SHEET);
+    let mut b = Book::open(budget()).unwrap();
+    // the total goes: its share, and the other sheet's twice of it, find it; its own cells stay
+    let c = cut_to(&mut b, 0, "B4:B4", (0, "E7")).unwrap();
+    assert_eq!((said(&b, "E7"), said(&b, "C2"), b.formula(1, 0, 0).unwrap(), c.stale), ("=SUM(B1:B3)".into(), "=B2/E$7".into(), "Budget!E7*2".into(), 0));
+    assert_eq!((value(&b, 0, "C2"), value(&b, 1, "A1")), (number(0.4), number(4000.0)));
+    // onto another sheet, and what it looks at after it
+    cut_to(&mut b, 0, "E7:E7", (1, "C3")).unwrap();
+    assert_eq!((b.formula(1, 2, 2).unwrap(), said(&b, "C2"), b.formula(1, 0, 0).unwrap()), ("Budget!B1:B3".replace("Budget", "SUM(Budget") + ")", "=B2/Next!C$3".into(), "Next!C3*2".into()));
+    cut_to(&mut b, 0, "B1:B3", (0, "G1")).unwrap();
+    assert_eq!((b.formula(1, 2, 2).unwrap(), said(&b, "C2"), value(&b, 0, "C2")), ("SUM(Budget!G1:G3)".into(), "=G2/Next!C$3".into(), number(0.4)));
+    let new = b.save().unwrap();
+    let again = Book::open(new.clone()).unwrap();
+    assert_eq!((again.formula(1, 0, 0).unwrap(), value(&again, 1, "A1")), ("Next!C3*2".into(), number(4000.0)));
+    if let Some(there) = libreoffice(&new, 2) {
+        assert!(there[1].starts_with("\"4000\""), "{}", there[1]);
+    }
+    while b.undo().undo {}
+    assert_eq!((b.unsaved(), file(&b.save().unwrap(), SHEET)), (false, old));
+
+    // put in again after that was taken back: they follow again. A second time they stay with the first
+    let mut b = Book::open(budget()).unwrap();
+    cut_to(&mut b, 0, "B1:B1", (0, "B3")).unwrap();
+    b.undo();
+    b.paste(0, area("E1:E1"), NOW).unwrap();
+    assert_eq!(value(&b, 0, "E1"), number(1200.0));
+    let was = said(&b, "B4");
+    b.paste(0, area("E9:E9"), NOW).unwrap();
+    assert_eq!(said(&b, "B4"), was);
+    // copied, or cut where it could not be taken out: nothing follows
+    let mut b = Book::open(budget()).unwrap();
+    for cut in [false, true] {
+        b.copy(0, area("B4:B4"), cut).unwrap();
+        b.paste(0, area("E7:E7"), NOW).unwrap();
+        assert_eq!(said(&b, "C2"), "=B2/B$4");
+    }
+}
+
+/// Cells that formulas of real files look at, cut and put below all else: every
+/// result stays what it was, or is said to be out of date, and the file is saved and read again
+/// SHEETS_REAL=<folder> cargo test --release -p commonty-sheets real_ -- --nocapture
+#[test]
+fn real_workbooks_come_to_the_same_once_cells_were_moved() {
+    let Ok(dir) = std::env::var("SHEETS_REAL") else { return };
+    let (mut moved, mut dated, mut refused, mut wrong) = (0, 0, BTreeMap::new(), Vec::new());
+    for f in std::fs::read_dir(dir).unwrap() {
+        let path = f.unwrap().path();
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let Ok(first) = Book::open(bytes.clone()) else { continue };
+        // what formulas look at, and of that some areas which each of them looks at whole or not at all
+        let (mut areas, mut looked) = (BTreeSet::new(), Vec::new());
+        for (s, sheet) in first.sheets.iter().enumerate() {
+            for (c, column) in sheet.columns.iter().enumerate() {
+                for (r, x) in column.rows.iter().zip(&column.cells).filter(|(_, x)| x.formula != 0) {
+                    if let Some(t) = &first.formulas[x.formula as usize].tree {
+                        t.each(&mut |e| if let crate::formula::Expr::Ref(e) = e {
+                            let on = e.sheet.as_ref().map_or(Some(s), |n| first.sheets.iter().position(|s| s.low == **n));
+                            areas.extend(on.zip(e.at(*r, c as u32)).map(|(s, a)| (s, a.top, a.left, a.bottom, a.right)));
+                        });
+                    }
+                }
+            }
+        }
+        for (s, t, l, b, r) in &areas {
+            let whole = |(s2, t2, l2, b2, r2): &(usize, u32, u32, u32, u32)| s2 != s || t2 > b || b2 < t || l2 > r || r2 < l || (t2 >= t && b2 <= b && l2 >= l && r2 <= r);
+            if looked.len() < 6 && (b - t) < 500 && (r - l) < 50 && first.sheets[*s].file.is_some() && areas.iter().all(whole) {
+                looked.push((*s, crate::Area { top: *t, left: *l, bottom: *b, right: *r }));
+            }
+        }
+        for (s, from) in looked {
+            let mut b = Book::open(bytes.clone()).unwrap();
+            // (what the file has may be from another day, or another program's: compared once it was worked out)
+            if b.set(s, &[(1_048_000, from.left, "1".into())], Order::Mdy, NOW).is_err() {
+                continue;
+            }
+            b.copy(s, from, true).unwrap();
+            let all = |b: &Book| b.sheets.iter().enumerate().flat_map(|(s, x)| x.columns.iter().enumerate().flat_map(move |(c, k)| k.rows.iter().zip(&k.cells).map(move |(r, x)| ((s, *r, c as u32), x.clone())))).collect::<BTreeMap<_, _>>();
+            let was = all(&b);
+            let to = crate::Area { top: 1_047_100, bottom: 1_047_100 + from.bottom - from.top, ..from };
+            let empty: Vec<_> = (from.top..=from.bottom).flat_map(|r| (from.left..=from.right).map(move |c| (r, c, String::new()))).collect();
+            let done = b.set(s, &empty, Order::Mdy, NOW).and_then(|_| b.paste(s, to, NOW));
+            if let Err(why) = done {
+                *refused.entry(why.0).or_insert(0) += 1;
+                continue;
+            }
+            moved += 1;
+            for (k, x) in all(&b).iter().filter(|(_, x)| x.formula != 0) {
+                let old = &was[&if k.0 == s && to.holds(k.1, k.2) { (s, k.1 - to.top + from.top, k.2) } else { *k }];
+                let same = match (&old.value, &x.value) { (Value::Number(a), Value::Number(b)) => (a - b).abs() <= 1e-9 * a.abs().max(1.0), (a, b) => a == b };
+                if !old.stale && x.stale {
+                    dated += 1;
+                }
+                if !old.stale && !x.stale && !same && !b.formulas[x.formula as usize].again {
+                    wrong.push(format!("{path:?} {k:?} ={}: {:?}, was {:?}, {from:?}", b.text_of(x.formula, k.1, k.2), x.value, old.value));
+                }
+            }
+            if let Err(why) = b.save() {
+                wrong.push(format!("{path:?}: {why}"));
+            }
+        }
+    }
+    println!("{moved} moved, {dated} results not known here out of date, refused {refused:?}");
+    assert!(wrong.is_empty(), "{} otherwise:\n{}", wrong.len(), wrong[..wrong.len().min(20)].join("\n"));
+}
+
+#[test]
+fn an_area_follows_the_end_that_was_cut_as_in_excel() {
+    let f = |cut: &str, to: &str, sum: &str| {
+        let sheet = format!(r#"<sheetData><row r="1"><c r="B1"><v>1</v></c><c r="Z1"><f>{sum}</f><v>1</v></c></row></sheetData>"#);
+        let mut b = Book::open(book(&[("S", &sheet), ("It's", "<sheetData/>")], &[], "")).unwrap();
+        let (on, to) = to.strip_prefix('!').map_or((0, to), |t| (1, t));
+        cut_to(&mut b, 0, cut, (on, to)).unwrap();
+        said(&b, "Z1")
+    };
+    for (cut, to, sum, is) in [
+        // its last row further down, or up; its first
+        ("B5:B5", "B9", "SUM(B2:B5)", "=SUM(B2:B9)"), ("B5:B5", "B3", "SUM(B2:B5)", "=SUM(B2:B4)"), ("A2:C2", "A1", "SUM($B$2:B5)", "=SUM($B$1:B5)"), ("B2:B3", "B3", "SUM(B2:B5)", "=SUM(B3:B5)"),
+        // across
+        ("D2:D2", "F2", "SUM(B2:D2)", "=SUM(B2:F2)"), ("B1:B3", "A1", "SUM(B2:D2)", "=SUM(A2:D2)"),
+        // past the other end, out of line, from the middle, or half of it: as it was
+        ("B5:B5", "B1", "SUM(B2:B5)", "=SUM(B2:B5)"), ("B5:B5", "C5", "SUM(B2:B5)", "=SUM(B2:B5)"), ("B3:B3", "B9", "SUM(B2:B5)", "=SUM(B2:B5)"), ("B2:B5", "E2", "SUM(B2:C5)", "=SUM(B2:C5)"), ("B5:B5", "!B5", "SUM(B2:B5)", "=SUM(B2:B5)"),
+        // whole, however it is written
+        ("B2:C5", "D3", "SUM(C$5:$B2)+B:B+S!B2", "=SUM(E$6:$D3)+B:B+S!D3"), ("B2:B5", "!A1", "SUM( B2 : B5 )", "=SUM( 'It''s'!A1:A4 )"), ("B2:B5", "D2", "SUM('It''s'!B2:B5,B2)&\"B2\"", "=SUM('It''s'!B2:B5,D2)&\"B2\""),
+        // in what is not known here too
+        ("B2:B2", "D2", "[1]S!B2+(B2,B3)", "=[1]S!B2+(D2,B3)"),
+    ] {
+        assert_eq!(f(cut, to, sum), is, "{sum}, {cut} to {to}");
+    }
+    // one formula many share: each follows for itself, and the others stay
+    let shared = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B3" si="0">A1*2</f><v>2</v></c></row><row r="2"><c r="A2"><v>2</v></c><c r="B2"><f t="shared" si="0"/><v>4</v></c></row><row r="3"><c r="A3"><v>3</v></c><c r="B3"><f t="shared" si="0"/><v>6</v></c></row></sheetData>"#;
+    let mut b = Book::open(book(&[("S", shared)], &[], "")).unwrap();
+    cut_to(&mut b, 0, "A1:A1", (0, "D1")).unwrap();
+    assert_eq!((said(&b, "B1"), said(&b, "B2"), said(&b, "B3")), ("=D1*2".into(), "=A2*2".into(), "=A3*2".into()));
+    let back = Book::open(b.save().unwrap()).unwrap();
+    assert_eq!((said(&back, "B1"), said(&back, "B3"), value(&back, 0, "B3")), ("=D1*2".into(), "=A3*2".into(), number(6.0)));
+    // what can't follow is said, and nothing is put in
+    let names = r#"<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1:$A$1</definedName><definedName name="Rate">S!$A$2</definedName></definedNames>"#;
+    let array = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="A2"><v>2</v></c><c r="B1"><f t="array" ref="B1">SUM(A3:A4*2)</f><v>0</v></c></row></sheetData>"#.replace(r#"<c r="A2"><v>2</v></c>"#, "");
+    let mut b = Book::open(book(&[("S", &array)], &[], names)).unwrap();
+    assert!(cut_to(&mut b, 0, "A2:A2", (0, "D2")).unwrap_err().0.contains("have a name"));
+    assert!(cut_to(&mut b, 0, "A3:A4", (0, "D3")).unwrap_err().0.contains("several cells"));
+    cut_to(&mut b, 0, "A1:A1", (0, "D1")).unwrap();
 }
 
 #[test]

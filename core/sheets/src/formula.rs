@@ -3,6 +3,7 @@
 //! the formula is in, so that a thousand rows of one formula are one tree
 use crate::graph::Around;
 use crate::{functions, Refused};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub(crate) const ROWS: u32 = 1_048_576;
@@ -170,7 +171,7 @@ fn row(b: &[u8]) -> Option<(Coord, usize)> {
     (n <= ROWS).then_some((Coord { fixed, n: n as i32 - 1 }, at + long))
 }
 /// "$B$2" at the start, as places on the sheet
-fn cell(b: &[u8]) -> Option<(Coord, Coord, usize)> {
+pub(crate) fn cell(b: &[u8]) -> Option<(Coord, Coord, usize)> {
     let (c, n) = column(b)?;
     let (r, m) = row(b.get(n..)?)?;
     Some((r, c, n + m))
@@ -599,9 +600,24 @@ impl Expr {
 
 const UNREAD: Refused = Refused("This formula can't be read. Look at its brackets, commas and quotes.");
 
+/// By its name, a function not known here: as the file writes it, with its `(`,
+/// and with how many arguments
+pub(crate) type Uses = HashMap<String, (String, BTreeSet<usize>)>;
+
+/// The functions of a formula that are not known here, each as it is written
+pub(crate) fn strangers(s: &str) -> Vec<(String, String)> {
+    let parts = cut(s).unwrap_or_default();
+    parts.iter().filter(|p| p.part == Part::Call).filter_map(|p| {
+        let there = &s[p.from..p.to];
+        let name = there[..there.len() - 1].to_uppercase().trim_start_matches("_XLFN.").trim_start_matches("_XLWS.").to_string();
+        (!functions::is_known(&name)).then(|| (name, there.to_string()))
+    }).collect()
+}
+
 /// A formula as a person typed it, without its "=": as it goes into the file,
-/// and its tree. Only one that Excel is sure to open too
-pub(crate) fn typed(s: &str, r: u32, c: u32, around: &Around, of: usize) -> Result<(String, Expr), Refused> {
+/// and its tree. Only one that Excel is sure to open too. `uses`: the functions
+/// not known here that the file has
+pub(crate) fn typed(s: &str, r: u32, c: u32, around: &Around, of: usize, uses: &Uses) -> Result<(String, Expr), Refused> {
     let s = s.trim();
     let parts = cut(s).filter(|p| !p.is_empty()).ok_or(UNREAD)?;
     let mut out = String::with_capacity(s.len());
@@ -610,8 +626,12 @@ pub(crate) fn typed(s: &str, r: u32, c: u32, around: &Around, of: usize) -> Resu
         match p.part {
             Part::Call => {
                 let name = text[..text.len() - 1].to_uppercase();
-                let name = name.trim_start_matches("_XLFN.");
+                let name = name.trim_start_matches("_XLFN.").trim_start_matches("_XLWS.");
                 if !functions::is_known(name) {
+                    if let Some((there, _)) = uses.get(name) {
+                        out.push_str(there);
+                        continue;
+                    }
                     return Err(Refused("This formula uses a function that can't be worked out here yet."));
                 }
                 out.push_str(if functions::is_later(name) { "_xlfn." } else { "" });
@@ -638,6 +658,7 @@ pub(crate) fn typed(s: &str, r: u32, c: u32, around: &Around, of: usize) -> Resu
             Expr::Name(n) if around.name(of, n).is_none() => Some("This formula has a name that is not in this file."),
             Expr::Ref(Ref { sheet: Some(n), .. }) if around.sheet(n).is_none() => Some("This formula names a sheet that is not in this file."),
             Expr::Table(n, part) if n.is_empty() || part.trim_start().starts_with('@') || around.table(n, (of, r, c)).is_none() => Some("Write a part of a table as Table[Column], or Table[[#This Row],[Column]] for one row."),
+            Expr::Call(n, args) if !functions::is_known(n) => (!uses.get(&**n).is_some_and(|u| u.1.contains(&args.len()))).then_some("The function this formula uses can only be typed here with as many arguments as elsewhere in the file."),
             Expr::Call(n, args) => functions::unfit(n, args),
             _ => None,
         };

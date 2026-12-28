@@ -1,7 +1,8 @@
 //! The file written anew: only changed cells are put into their sheet, and
 //! every other byte of the sheet, and every other file of the package, stays.
 //! A result out of date is taken out: none is better than a wrong one, and
-//! Excel and LibreOffice work it out when they open the file. What was made is
+//! Excel and LibreOffice work it out when they open the file. Only that of a
+//! function not known here stays as it was last saved. What was made is
 //! read back and compared before anyone gets it
 use crate::book::{Book, Cell, Column};
 use crate::formula::{letters, Area};
@@ -21,6 +22,8 @@ enum Sum {
 }
 struct Edit {
     cell: Cell,
+    /// what was last saved stays, though it is out of date
+    kept: bool,
     sum: Sum,
 }
 
@@ -36,6 +39,10 @@ impl Book {
                 continue;
             }
             let (old, new) = (was.as_ref().map_or(0, |c| c.formula), now.map_or(0, |c| c.formula));
+            let kept = now.is_some_and(|c| self.keeps(c));
+            if kept && now.zip(was.as_ref()).is_some_and(|(n, w)| (n.formula, n.style, &n.value) == (w.formula, w.style, &w.value)) {
+                continue;
+            }
             if old != new {
                 chain = true;
                 let f = &self.formulas[old as usize];
@@ -46,13 +53,13 @@ impl Book {
             let sum = if new == 0 { Sum::None } else if new == old { Sum::Same } else { Sum::Text(self.text_of(new, *r, *c)) };
             let cell = now.cloned().unwrap_or_default();
             looks = looks || self.styles.made(cell.style).is_some();
-            edits[*s].insert((*r, *c), Edit { cell, sum });
+            edits[*s].insert((*r, *c), Edit { cell, kept, sum });
         }
         for (s, f) in lost {
             for (c, column) in self.sheets[s].columns.iter().enumerate() {
                 for (r, cell) in column.rows.iter().zip(&column.cells).filter(|(_, x)| x.formula == f) {
                     let at = (*r, c as u32);
-                    edits[s].insert(at, Edit { cell: cell.clone(), sum: Sum::Text(self.text_of(f, at.0, at.1)) });
+                    edits[s].insert(at, Edit { cell: cell.clone(), kept: self.keeps(cell), sum: Sum::Text(self.text_of(f, at.0, at.1)) });
                 }
             }
         }
@@ -90,7 +97,7 @@ impl Book {
         let one = |s: usize, r: u32, c: u32| {
             let (old, new_) = (self.sheets[s].get(r, c).cloned().unwrap_or_default(), new.sheets[s].get(r, c).cloned().unwrap_or_default());
             let sum = |b: &Book, x: &Cell| (x.formula != 0).then(|| b.text_of(x.formula, r, c));
-            (if old.stale { new_.value == Value::Empty } else { old.value == new_.value }) && old.style == new_.style && sum(self, &old) == sum(new, &new_)
+            (if old.stale && !self.keeps(&old) { new_.value == Value::Empty } else { old.value == new_.value }) && old.style == new_.style && sum(self, &old) == sum(new, &new_)
         };
         let all = |book: &Book| book.sheets.iter().enumerate().all(|(s, x)| x.columns.iter().enumerate().all(|(c, Column { rows, .. })| rows.iter().all(|r| one(s, *r, c as u32))));
         self.sheets.len() == new.sheets.len() && all(self) && all(new)
@@ -111,7 +118,7 @@ fn written(p: &str, at: (u32, u32), e: &Edit, was: bool, own: &str) -> String {
         Sum::Text(s) => format!("<{p}f>{}</{p}f>", escaped(s)),
     };
     let (kind, value) = match &c.value {
-        _ if c.stale => ("", String::new()),
+        _ if c.stale && !e.kept => ("", String::new()),
         Value::Empty => ("", String::new()),
         Value::Number(n) => ("", format!("<{p}v>{}</{p}v>", if *n != 0.0 && !(1e-9..1e20).contains(&n.abs()) { format!("{n:E}") } else { n.to_string() })),
         Value::Bool(b) => (" t=\"b\"", format!("<{p}v>{}</{p}v>", u8::from(*b))),

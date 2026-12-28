@@ -58,7 +58,7 @@ export function cellsOf(text) {
 export function editing({ of, ask, body, root, tools, over, view }) {
   let at = null, session = null, summed = null, ended = false; // at: { r, c, r2, c2 }, chosen from and to
   let now = null; // what is being typed: { was, bar, moves }
-  let known = { text: "", fixed: null, key: "" }, state = { undo: false, redo: false, unsaved: false, stale: 0 };
+  let known = { text: "", fixed: null, key: "" }, state = { undo: false, redo: false, unsaved: false, stale: 0, kept: 0 };
   let busy = 0, asked = 0, words = null, dragging = false, then = null; // then: chosen once its sheet is there
   let taken = null; // copied here: { text, rows, columns }; the app holds the cells themselves
 
@@ -105,7 +105,8 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     note_stale();
   }
   function note_stale() {
-    if (state.stale) note(`${results(state.stale)} not worked out here, shown as “?”. Excel works ${state.stale === 1 ? "it" : "them"} out when it opens the file.`);
+    const kept = state.kept ?? 0, none = state.stale - kept;
+    if (state.stale) note(`${none ? `${results(none)} not worked out here, shown as “?”. ` : ""}${kept ? `${results(kept)} not worked out here, shown in gray as last saved. ` : ""}Excel works ${state.stale === 1 ? "it" : "them"} out when it opens the file.`);
     else said.replaceChildren();
   }
 
@@ -226,7 +227,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   function paste(text) {
     // copied here, and nothing since: the cells themselves, with their formulas and looks
     if (taken && plain(text) === plain(taken.text)) {
-      const times = (all, one) => (all % one ? 1 : all / one), [t, l, b, r] = area(), s = view.sheet();
+      const times = (all, one) => (all % one || taken.cut ? 1 : all / one), [t, l, b, r] = area(), s = view.sheet();
       changes({ do: "paste", area: [t, l, b, r] });
       at = { r: t, c: l, r2: Math.min(s.shown - 1, t + taken.rows * times(b - t + 1, taken.rows) - 1), c2: Math.min(s.lefts.length - 2, l + taken.columns * times(r - l + 1, taken.columns) - 1) };
       view.redraw();
@@ -310,7 +311,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     e.preventDefault();
     if (!words?.text && words?.text !== "") { tell(words ? "One moment: these cells are still being read." : "That is more cells than can be copied at once."); return; }
     e.clipboardData.setData("text/plain", words.text);
-    const mine = taken = { text: words.text, rows: bottom() - top() + 1, columns: right() - left() + 1 }, what = { do: "copy", sheet: view.name(), area: area(), cut: gone };
+    const mine = taken = { text: words.text, rows: bottom() - top() + 1, columns: right() - left() + 1, cut: gone }, what = { do: "copy", sheet: view.name(), area: area(), cut: gone };
     turn(async () => { try { await asks(what); } catch (e) { if (taken === mine) taken = null; throw e; } });
     if (gone) clear();
   }

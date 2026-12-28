@@ -21,6 +21,7 @@ export class Grid {
     this.column = new Grow(Uint16Array, MOST_CELLS, TOO_MANY);
     this.kind = new Grow(Uint8Array, MOST_CELLS, TOO_MANY);
     this.style = new Grow(Uint32Array, MOST_CELLS, TOO_MANY);
+    this.kept = new Set(); // cells that show what was last saved, though it is out of date
     this.value = new Grow(Float64Array, MOST_CELLS, TOO_MANY);
     this.rows = new Grow(Uint32Array, MOST_ROWS, TOO_MANY); // the rows there are
     this.first = new Grow(Uint32Array, MOST_ROWS + 1, TOO_MANY); // and the first cell of each
@@ -84,12 +85,14 @@ export class Grid {
     return lo < end && this.column.a[lo] === c ? lo : -1;
   }
   // Cells changed since it was read, each [row, column, what it holds, style, 1
-  // where it is out of date]. Answers whether the sheet needs more room
+  // where it is out of date, 2 where it shows what was last saved]. Answers whether the sheet needs more room
   put(list) {
     const fresh = [];
     for (const [r, c, holds, style, stale] of list) {
       let kind = EMPTY, value = 0;
-      if (stale) kind = STALE;
+      const key = r * MOST_COLUMNS + c;
+      if (stale === 2) this.kept.add(key); else this.kept.delete(key);
+      if (stale === 1) kind = STALE;
       else if (typeof holds === "number") { kind = NUMBER; value = holds; } else if (typeof holds === "boolean") { kind = YES; value = Number(holds); }
       else if (holds !== null) { kind = typeof holds === "string" ? SAID : WRONG; value = this.said.push(typeof holds === "string" ? holds : holds.error) - 1; }
       const i = this.#at(r, c);
@@ -142,7 +145,7 @@ export class Grid {
   #cell(i, r, c, more) {
     const kind = this.kind.a[i], style = this.style.a[i], said = kind === EMPTY ? { text: "" } : this.text(kind, this.value.a[i], style);
     const text = said.text.length > LONGEST ? `${said.text.slice(0, LONGEST)}…` : said.text;
-    return { r, c, text, look: style, ...(said.colour ? { colour: said.colour } : {}), ...(kind === NUMBER ? { number: said.general ? this.value.a[i] : true } : kind === YES || kind === WRONG || kind === STALE ? { middle: true, ...(kind === STALE ? { stale: true } : {}) } : {}), ...more };
+    return { r, c, text, look: style, ...(said.colour ? { colour: said.colour } : {}), ...(kind === NUMBER ? { number: said.general ? this.value.a[i] : true } : kind === YES || kind === WRONG || kind === STALE ? { middle: true, ...(kind === STALE ? { stale: true } : {}) } : {}), ...(this.kept.size && this.kept.has(r * MOST_COLUMNS + c) ? { kept: true } : {}), ...more };
   }
   // The cells of rows `from` to `to`, columns `left` to `right`, with the text
   // before them that runs into them and the merged ones that reach into them

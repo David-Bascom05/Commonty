@@ -13,10 +13,19 @@ a file is shown is previews.md's.
   other programs. Within the file a copy keeps looks, every digit, and formulas,
   which mean the cells as far from them as before; Ctrl+D and Ctrl+R put the
   first row or column chosen into the others.
+- What is cut and put elsewhere takes the formulas that mean it along, on every
+  sheet, as in Excel: an area that was cut whole goes with it; one that lost its
+  first or last rows or columns reaches to where they are now, unless they went
+  past its other end or out of line (`core/sheets/src/follow.rs`). A formula that
+  meant the cells written over goes on meaning that place, where Excel puts
+  `#REF!`. Cells that have a name in the file, or that a formula over several
+  cells uses, can't be moved so, which is said. Charts and rules for looks keep
+  the place they had.
 - A formula is typed after `=`, in English, with commas. It stands in the look
   of what it adds up. One that is refused says why and stays in its cell to be put
   right: it can't be read, it has a name, a sheet or a function not known here, it
-  needs its own result.
+  needs its own result. A function not known here that the file already uses may
+  be typed with as many arguments as there; it shows "?".
 - What is typed is what Excel makes of it: a number, a share, money, a day in
   the order of the region, TRUE, an error, else words. A day in a cell without a
   format gets the look of one. `'` before anything keeps it as words.
@@ -40,6 +49,9 @@ a file is shown is previews.md's.
   a function not known, words that may be a day in some region, the order of words
   with accents, lookups in lists that are out of order, circles, more than 60
   million cells looked at for one change.
+- A formula with a function not known here goes on showing what was last saved,
+  in gray and counted above the sheet; what is worked out of it shows "?". The 0 of
+  a program that works nothing out is no such result.
 - Undo puts back the results that were there; it works nothing out.
 
 ## What is saved
@@ -56,7 +68,9 @@ a file is shown is previews.md's.
 - A result that depends on a changed cell and could not be worked out is out
   of date. It is shown as "?", counted above the sheet, and left out of the file,
   and the file asks to be worked out when it is opened: Excel and LibreOffice do.
-  A wrong number is never left standing.
+  The one exception is a formula with a function not known here: its cell stays
+  letter by letter, last result too. Whoever opens the file in a program that does
+  not work it out sees that older result, with no sign that it is one.
 - What depends on what is read from the formulas, names and tables. A formula
   that can't be read, or that finds its cells as it goes (`INDIRECT`, `OFFSET`),
   counts as depending on everything.
@@ -75,11 +89,12 @@ as any other.
 |---|---|---|
 | a change damages the file: a cell lost, a formula, a chart, a macro | only the changed cells are put in, all else is copied; read back and compared before it is kept; the version before stays | `a_changed_cell_is_all_that_differs`, `a_formula_many_cells_share_outlives_its_first_cell` (core/sheets), `a_save_is_a_new_version_and_the_one_before_stays` (app/files) |
 | other programs can't open it, or read other values in it | the order and names of the format are kept, and LibreOffice opens what the test saved | `libreoffice_reads_what_was_saved` (core/sheets) |
-| a number that is no longer true is believed | what depends on a change is found, and is worked out again or left out | `what_a_formula_reaches_is_found_in_every_way_it_can_name_a_cell`, `a_result_out_of_date_is_never_left_in_the_file` |
+| a number that is no longer true is believed | what depends on a change is found, and is worked out again or left out; what stays from before is gray and counted | `what_a_formula_reaches_is_found_in_every_way_it_can_name_a_cell`, `a_result_out_of_date_is_never_left_in_the_file`, `a_function_not_known_here_keeps_what_was_last_saved` |
+| cells moved leave formulas that mean other cells | every formula is looked through, and follows by one rule; what can't follow refuses the move | `formulas_follow_cells_that_were_cut`, `an_area_follows_the_end_that_was_cut_as_in_excel`, `real_workbooks_come_to_the_same_once_cells_were_moved` |
 | a result is worked out otherwise than Excel does | each function against LibreOffice and Excel's own words; a file's formula only once it comes to the file's result; else "?" | `every_function_comes_to_what_libreoffice_says`, `where_libreoffice_does_otherwise_excels_way_is_taken`, `a_formula_that_does_not_come_to_the_files_own_result_is_never_trusted` |
 | a formula typed makes a file that Excel calls broken | what Excel would not take is refused, with all that was typed with it | `a_formula_excel_would_not_take_is_refused_and_changes_nothing` |
 | a formula that never ends, or fills the memory | cells looked at, parts within parts, names within names and texts have an end; circles are found | `a_hostile_formula_ends_and_takes_no_room` |
-| a formula fetches or tells something: `WEBSERVICE`, another file | no such function is known, no other file is read | `a_formula_excel_would_not_take_is_refused_and_changes_nothing` |
+| a formula fetches or tells something: `WEBSERVICE`, another file | no such function is known, or can be typed though the file has it; no other file is read | `a_formula_excel_would_not_take_is_refused_and_changes_nothing`, `a_function_not_known_here_keeps_what_was_last_saved` |
 | a hostile file: endless tags, a package that swells, cells out of order, a formula in formulas without end | the package is read with limits, no outside names, no entities; two million cells; formulas nest 100 deep; safe Rust | `a_damaged_or_hostile_file_is_refused` |
 | another cell is changed than the one seen: the file was replaced since it was drawn, or two sheets have one name | the bytes changed must have the sum of the bytes shown; a sheet is named, and two of one name refuse the file | `what_another_device_saved_meanwhile_is_kept_beside_it` (app/files) |
 | another device's change is overwritten | saved beside it, both kept and said | the same |

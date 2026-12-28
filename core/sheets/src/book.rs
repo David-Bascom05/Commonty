@@ -1,5 +1,6 @@
 //! An open workbook: its cells, what is typed into them, and back again
-use crate::formula::{self, Area, Expr, COLUMNS, ROWS};
+use crate::follow::{self, Move, Sheets};
+use crate::formula::{self, Area, Expr, Uses, COLUMNS, ROWS};
 use crate::graph::{Around, Graph};
 use crate::load::{self, Loaded};
 use crate::package::Package;
@@ -19,6 +20,8 @@ const KEPT: usize = 2_000_000;
 const LONGEST: usize = 32_767;
 const NONE: Refused = Refused("There is no such cell.");
 const MANY: Refused = Refused("That is more cells than can be changed at once.");
+/// functions that fetch or run something: never typed here, whatever the file has
+const REACHES_OUT: [&str; 4] = ["WEBSERVICE", "RTD", "CALL", "REGISTER.ID"];
 /// the year where the clock says none
 pub(crate) const FALLBACK: i64 = 2026;
 
@@ -44,17 +47,28 @@ pub(crate) struct Formula {
     pub(crate) over: Option<Area>,
     /// it is another each time: TODAY, RAND
     pub(crate) again: bool,
+    /// it uses a function not known here
+    pub(crate) strange: bool,
 }
 impl Formula {
     pub(crate) fn none() -> Formula {
         Formula::of("".into(), (0, 0), None)
     }
     pub(crate) fn of(text: Arc<str>, at: (u32, u32), tree: Option<Expr>) -> Formula {
-        let mut again = false;
+        let (mut again, mut strange, mut read) = (false, false, tree.is_some());
         if let Some(t) = &tree {
-            t.each(&mut |e| again = again || matches!(e, Expr::Call(n, _) if functions::is_new_each_time(n)));
+            t.each(&mut |e| match e {
+                Expr::Call(n, _) => {
+                    again = again || functions::is_new_each_time(n);
+                    strange = strange || !functions::is_known(n);
+                }
+                Expr::Unknown => read = false,
+                _ => {}
+            });
         }
-        Formula { text, at, tree, shared: None, over: None, again }
+        // what can't be read as a tree may still name one
+        strange = strange || (!read && !formula::strangers(&text).is_empty());
+        Formula { text, at, tree, shared: None, over: None, again, strange }
     }
 }
 
@@ -140,6 +154,9 @@ pub struct Shown {
     pub style: u32,
     /// its result is out of date and is not in the file until Excel works it out
     pub stale: bool,
+    /// out of date, but `value` is what was last saved, and stays in the file:
+    /// its formula uses a function not known here
+    pub kept: bool,
 }
 
 /// What a change came to
@@ -156,6 +173,8 @@ pub struct Changed {
     pub unsaved: bool,
     /// results out of date, on all sheets
     pub stale: usize,
+    /// those of them that show what was last saved
+    pub kept: usize,
 }
 
 /// A cell as it is typed
@@ -196,6 +215,8 @@ pub struct Book {
     saved: u64,
     steps_made: u64,
     pub(crate) stale: usize,
+    pub(crate) kept: usize,
+    uses: Option<Uses>,
     /// cells whose formula was tried on the file's own cells; those that came
     /// to something else, and their formulas
     pub(crate) tried: HashSet<Key>,
@@ -215,6 +236,8 @@ struct Held {
     columns: u32,
     /// cut, not copied: its formulas mean the same cells as before
     cut: bool,
+    /// the step in which the formulas that mean its cells followed them
+    followed: Option<u64>,
     cells: Vec<(u32, u32, Cell)>,
 }
 
@@ -242,7 +265,7 @@ impl Book {
                 }
             }
         }
-        Ok(Book { package, main, styles_file, sheets, styles, formulas, names, tables, from_1904, undone, exact, first: BTreeMap::new(), graph: None, steps: Vec::new(), done: 0, base: 0, saved: 0, steps_made: 0, stale, tried: HashSet::new(), doubted: HashSet::new(), odd: HashSet::new(), pending, again, held: None })
+        Ok(Book { package, main, styles_file, sheets, styles, formulas, names, tables, from_1904, undone, exact, first: BTreeMap::new(), graph: None, steps: Vec::new(), done: 0, base: 0, saved: 0, steps_made: 0, stale, kept: 0, uses: None, tried: HashSet::new(), doubted: HashSet::new(), odd: HashSet::new(), pending, again, held: None })
     }
 
     /// The sheet of this name
@@ -305,6 +328,9 @@ impl Book {
             return Err(MANY);
         }
         let mut after: BTreeMap<Key, Option<Cell>> = BTreeMap::new();
+        if self.uses.is_none() && cells.iter().any(|c| c.2.starts_with('=')) {
+            self.uses = Some(self.uses());
+        }
         for (r, c, text) in cells {
             if let Some(why) = self.fixed(sheet, *r, *c) {
                 return Err(why);
@@ -320,7 +346,7 @@ impl Book {
                     continue;
                 }
                 let around = Around { sheets: &self.sheets, names: &self.names, tables: &self.tables };
-                let (text, tree) = formula::typed(f, *r, *c, &around, sheet)?;
+                let (text, tree) = formula::typed(f, *r, *c, &around, sheet, self.uses.as_ref().unwrap_or(&Uses::new()))?;
                 if shape == Shape::General {
                     style = self.look(&tree, (sheet, *r, *c)).and_then(|id| self.styles.with(style, id)).unwrap_or(style);
                 }
@@ -349,12 +375,38 @@ impl Book {
             let new = (value != Value::Empty || (there && style != 0)).then_some(Cell { value, style, ..Cell::default() });
             after.insert((sheet, *r, *c), new);
         }
-        self.apply(after, now)
+        self.apply(after, now, &HashSet::new())
+    }
+
+    // the functions of the file that are not known here
+    fn uses(&self) -> Uses {
+        let mut out = Uses::new();
+        for f in self.formulas.iter().filter(|f| f.strange && f.over.is_none()) {
+            let there: HashMap<String, String> = formula::strangers(&f.text).into_iter().collect();
+            if let Some(t) = &f.tree {
+                t.each(&mut |e| if let Expr::Call(n, args) = e {
+                    if let Some(as_written) = there.get(&**n).filter(|_| !REACHES_OUT.contains(&&**n)) {
+                        out.entry(n.to_string()).or_insert_with(|| (as_written.clone(), BTreeSet::new())).1.insert(args.len());
+                    }
+                });
+            }
+        }
+        out
     }
 
     /// Cells copied, to be put elsewhere as they are, with their looks and formulas
     pub fn copy(&mut self, sheet: usize, area: Area, cut: bool) -> Result<(), Refused> {
-        self.held = Some(self.hold(sheet, area, cut)?);
+        let held = self.hold(sheet, area, cut)?;
+        if cut {
+            // not trusted there, not trusted where it goes: once cut it can't be tried any more
+            let run = Run::new(0.0);
+            for (r, c, x) in held.cells.iter().filter(|(_, _, x)| x.formula != 0) {
+                if !self.sure((sheet, area.top + r, area.left + c), &run) {
+                    self.odd.insert(x.formula);
+                }
+            }
+        }
+        self.held = Some(held);
         Ok(())
     }
     fn hold(&self, sheet: usize, a: Area, cut: bool) -> Result<Held, Refused> {
@@ -368,14 +420,22 @@ impl Book {
                 cells.push((column.rows[i] - a.top, c as u32 - a.left, column.cells[i].clone()));
             }
         }
-        Ok(Held { from: (sheet, a.top, a.left), rows: a.bottom.saturating_sub(a.top) + 1, columns: a.right.saturating_sub(a.left) + 1, cut, cells })
+        Ok(Held { from: (sheet, a.top, a.left), rows: a.bottom.saturating_sub(a.top) + 1, columns: a.right.saturating_sub(a.left) + 1, cut, followed: None, cells })
     }
 
     /// What was copied, put in from the first cell of `to`, and as often as it
-    /// goes into it. Formulas mean the cells as far from them as before
+    /// goes into it. Formulas mean the cells as far from them as before. What
+    /// was cut is put in once, and every formula goes on meaning the same cells
     pub fn paste(&mut self, sheet: usize, to: Area, now: f64) -> Result<Changed, Refused> {
-        let held = self.held.take().ok_or(Refused("There is nothing copied."))?;
-        let out = self.lay(&held, sheet, to, now);
+        let mut held = self.held.take().ok_or(Refused("There is nothing copied."))?;
+        // where they were is empty by now, and they are nowhere else yet
+        let gone = held.cut && held.cells.iter().all(|(r, c, _)| self.sheets[held.from.0].get(held.from.1 + r, held.from.2 + c).is_none_or(|x| x.formula == 0 && x.value == Value::Empty));
+        let follow = gone && !held.followed.is_some_and(|id| self.steps[..self.done].iter().any(|s| s.id == id));
+        let made = self.steps_made;
+        let out = self.lay(&held, sheet, to, now, follow);
+        if follow && out.is_ok() && self.steps_made > made {
+            held.followed = Some(self.steps_made);
+        }
         self.held = Some(held);
         out
     }
@@ -389,15 +449,15 @@ impl Book {
             return Ok(self.told(&[]));
         }
         let held = self.hold(sheet, first, false)?;
-        self.lay(&held, sheet, rest, now)
+        self.lay(&held, sheet, rest, now, false)
     }
 
-    fn lay(&mut self, held: &Held, sheet: usize, to: Area, now: f64) -> Result<Changed, Refused> {
+    fn lay(&mut self, held: &Held, sheet: usize, to: Area, now: f64, follow: bool) -> Result<Changed, Refused> {
         if !to.is_real() {
             return Err(NONE);
         }
         // once, but where whole copies of it fill what is chosen
-        let times = |all: u32, one: u32| if all % one == 0 { all / one } else { 1 };
+        let times = |all: u32, one: u32| if all % one == 0 && !held.cut { all / one } else { 1 };
         let (down, across) = (times(to.bottom.saturating_sub(to.top) + 1, held.rows), times(to.right.saturating_sub(to.left) + 1, held.columns));
         let (rows, columns) = (u64::from(down) * u64::from(held.rows), u64::from(across) * u64::from(held.columns));
         if rows * columns > AT_ONCE as u64 {
@@ -411,8 +471,10 @@ impl Book {
         let cells: HashMap<(u32, u32), &Cell> = held.cells.iter().map(|(r, c, x)| ((*r, *c), x)).collect();
         // of cells joined to one only the first can hold anything
         let joined: Vec<Area> = s.merged.iter().filter(|m| m.top < to.top + rows && m.bottom >= to.top && m.left < to.left + columns && m.right >= to.left).copied().collect();
-        let mut after = BTreeMap::new();
+        let (mut after, mut quiet) = (BTreeMap::new(), HashSet::new());
         let run = Run::new(now);
+        let from = Area { top: held.from.1, left: held.from.2, bottom: held.from.1 + held.rows - 1, right: held.from.2 + held.columns - 1 };
+        let by = follow.then_some(Move { from: (held.from.0, from), to: (sheet, to.top, to.left) });
         for r in 0..rows {
             for c in 0..columns {
                 let (at, from) = ((sheet, to.top + r, to.left + c), (r % held.rows, c % held.columns));
@@ -438,12 +500,12 @@ impl Book {
                     }
                     let text = self.text_of(new.formula, was.1, was.2);
                     if held.cut {
-                        let tree = formula::read(&text, at.1, at.2);
-                        self.formulas.push(Formula::of(text.into(), (at.1, at.2), tree));
-                        let odd = self.odd.contains(&new.formula);
-                        new.formula = self.formulas.len() as u32 - 1;
-                        if odd {
-                            self.odd.insert(new.formula);
+                        let text = self.followed(&text, (was.0, sheet), by.as_ref()).unwrap_or(text);
+                        new.formula = self.like(new.formula, text, at);
+                        // what was last saved goes along with it
+                        if self.formulas[new.formula as usize].strange {
+                            after.insert(at, Some(new));
+                            continue;
                         }
                     } else if !text.contains("#REF!") && self.text_of(new.formula, at.1, at.2).contains("#REF!") {
                         return Err(Refused("A formula copied there would need cells past the edge of the sheet."));
@@ -453,11 +515,98 @@ impl Book {
                 after.insert(at, Some(new));
             }
         }
-        self.apply(after, now)
+        if let Some(by) = by {
+            for (key, new) in self.follow(&by, &run)? {
+                if let std::collections::btree_map::Entry::Vacant(e) = after.entry(key) {
+                    e.insert(Some(new));
+                    quiet.insert(key);
+                }
+            }
+        }
+        self.apply(after, now, &quiet)
     }
 
-    // these cells as they are to be, then every result they reach
-    fn apply(&mut self, mut after: BTreeMap<Key, Option<Cell>>, now: f64) -> Result<Changed, Refused> {
+    fn followed(&self, text: &str, sheets: (usize, usize), by: Option<&Move>) -> Option<String> {
+        let find = |n: &str| self.sheets.iter().position(|s| s.low == n);
+        follow::followed(text, sheets, &Sheets { find: &find, name: &|s| follow::before(&self.sheets[s].name) }, by)
+    }
+    // a formula in place of another, trusted as much
+    fn like(&mut self, old: u32, text: String, at: Key) -> u32 {
+        let tree = formula::read(&text, at.1, at.2);
+        self.formulas.push(Formula::of(text.into(), (at.1, at.2), tree));
+        let new = self.formulas.len() as u32 - 1;
+        if self.odd.contains(&old) {
+            self.odd.insert(new);
+        }
+        new
+    }
+
+    // every formula that means cells that were moved, as it is to be
+    fn follow(&mut self, by: &Move, run: &Run) -> Result<Vec<(Key, Cell)>, Refused> {
+        // a name would go on standing for the empty cells
+        for (_, tree) in self.names.iter().filter(|((_, n), _)| !n.to_uppercase().starts_with("_XLNM.")) {
+            let mut hit = false;
+            if let Some(t) = tree {
+                t.each(&mut |e| hit = hit || self.means(e, (usize::MAX, 0, 0), by));
+            }
+            if hit {
+                return Err(Refused("These cells have a name in this file, which can't go along with them here. Undo, then copy them instead."));
+            }
+        }
+        let mut found = Vec::new();
+        for (s, sheet) in self.sheets.iter().enumerate() {
+            for (c, column) in sheet.columns.iter().enumerate() {
+                for (r, x) in column.rows.iter().zip(&column.cells).filter(|(_, x)| x.formula != 0) {
+                    let (key, f) = ((s, *r, c as u32), &self.formulas[x.formula as usize]);
+                    let at = f.over.map_or(key, |a| (s, a.top, a.left));
+                    let mut hit = f.tree.is_none();
+                    if let Some(t) = &f.tree {
+                        t.each(&mut |e| hit = hit || matches!(e, Expr::Unknown) || self.means(e, at, by));
+                    }
+                    if !hit {
+                        continue;
+                    }
+                    let text = if f.over.is_some() { f.text.to_string() } else { self.text_of(x.formula, key.1, key.2) };
+                    let Some(text) = self.followed(&text, (s, s), Some(by)) else { continue };
+                    if f.over.is_some() {
+                        return Err(Refused("A formula over several cells uses these cells, and can't follow them here. Undo, then copy them instead."));
+                    }
+                    if found.len() >= AT_ONCE {
+                        return Err(MANY);
+                    }
+                    found.push((key, x.clone(), text));
+                }
+            }
+        }
+        Ok(found.into_iter().map(|(key, old, text)| {
+            if !self.sure(key, run) {
+                self.odd.insert(old.formula);
+            }
+            let formula = self.like(old.formula, text, key);
+            (key, Cell { formula, ..old })
+        }).collect())
+    }
+    fn means(&self, e: &Expr, at: Key, by: &Move) -> bool {
+        let Expr::Ref(r) = e else { return false };
+        let sheet = r.sheet.as_ref().map_or(Some(at.0), |n| self.sheets.iter().position(|s| s.low == **n));
+        sheet.zip(r.at(at.1, at.2)).is_some_and(|(s, a)| by.after(s, a).is_some())
+    }
+
+    /// Out of date, but shown and saved as it last was: a function not known
+    /// here worked it out. (Not the 0 of a program that works nothing out)
+    pub(crate) fn keeps(&self, c: &Cell) -> bool {
+        c.stale && self.formulas[c.formula as usize].strange && c.value != Value::Empty && !(self.undone && c.value == Value::Number(0.0))
+    }
+    pub(crate) fn counted(&mut self, was: Option<&Cell>, new: Option<&Cell>) {
+        let is = |c: Option<&Cell>| (usize::from(c.is_some_and(|c| c.stale)), usize::from(c.is_some_and(|c| self.keeps(c))));
+        let (was, new) = (is(was), is(new));
+        self.stale = self.stale + new.0 - was.0;
+        self.kept = self.kept + new.1 - was.1;
+    }
+
+    // these cells as they are to be, then every result they reach. `quiet`:
+    // formulas nobody typed, never a reason to refuse it
+    fn apply(&mut self, mut after: BTreeMap<Key, Option<Cell>>, now: f64, quiet: &HashSet<Key>) -> Result<Changed, Refused> {
         // typed as it was: nothing changed
         after.retain(|(s, r, c), new| {
             let old = self.sheets[*s].get(*r, *c);
@@ -489,7 +638,7 @@ impl Book {
         for (s, r, c) in &todo {
             before.entry((*s, *r, *c)).or_insert_with(|| self.sheets[*s].get(*r, *c).cloned());
         }
-        if let Err(why) = self.work(&todo, &typed, &Run::new(now)) {
+        if let Err(why) = self.work(&todo, &typed.difference(quiet).copied().collect(), &Run::new(now)) {
             self.put(&before.into_iter().collect::<Vec<_>>());
             self.pending = pending;
             return Err(why);
@@ -539,8 +688,8 @@ impl Book {
         for ((s, r, c), new) in cells {
             let column = self.sheets[*s].column(*c);
             let was = column.get(*r).cloned();
-            self.stale = self.stale + usize::from(new.as_ref().is_some_and(|c| c.stale)) - usize::from(was.as_ref().is_some_and(|c| c.stale));
             column.put(*r, new.clone());
+            self.counted(was.as_ref(), new.as_ref());
             self.first.entry((*s, *r, *c)).or_insert(was);
         }
     }
@@ -564,13 +713,14 @@ impl Book {
     fn told(&self, keys: &[Key]) -> Changed {
         let cells: Vec<Shown> = keys.iter().map(|(s, r, c)| {
             let cell = self.sheets[*s].get(*r, *c).cloned().unwrap_or_default();
-            Shown { sheet: *s, row: *r, column: *c, value: cell.value, style: cell.style, stale: cell.stale }
+            let kept = self.keeps(&cell);
+            Shown { kept, sheet: *s, row: *r, column: *c, value: cell.value, style: cell.style, stale: cell.stale }
         }).collect();
         let mut new: Vec<u32> = cells.iter().map(|c| c.style).collect();
         new.sort_unstable();
         new.dedup();
         let styles = new.into_iter().filter_map(|n| self.styles.made(n).map(|(like, id)| (n, like, id))).collect();
-        Changed { cells, styles, at: None, undo: self.done > 0, redo: self.done < self.steps.len(), unsaved: self.unsaved(), stale: self.stale }
+        Changed { cells, styles, at: None, undo: self.done > 0, redo: self.done < self.steps.len(), unsaved: self.unsaved(), stale: self.stale, kept: self.kept }
     }
 
     /// Differs from what was last saved
