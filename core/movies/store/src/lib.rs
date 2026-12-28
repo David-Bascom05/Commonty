@@ -181,8 +181,19 @@ pub struct Download {
 /// Sends files to the library's storage with the library not held.
 pub struct Adder {
     fp_key: [u8; 32],
-    // the originals the library holds, by fingerprint
+    // the originals the library holds, by fingerprint where this device added them
     prints: BTreeMap<String, String>,
+    // and all of them by length: each original, and the video it is unless that is in Trash
+    sizes: BTreeMap<u64, Vec<(String, Option<Added>)>>,
+}
+
+/// A video and its title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Added {
+    pub video: String,
+    pub title: String,
+    /// it was in the library already, byte for byte: nothing was added
+    pub already: bool,
 }
 
 /// A file sent: in storage, with no entry yet.
@@ -191,6 +202,7 @@ pub struct Sent {
     content: String,
     // its bytes are a copy that was in the library already
     shares: bool,
+    already: Option<Added>,
     print: String,
     len: u64,
     subtitles: Vec<(String, String)>,
@@ -199,7 +211,11 @@ pub struct Sent {
 
 impl Adder {
     /// The file's original (the same bytes are kept once) and its subtitles.
-    pub fn send(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: &Adding) -> Result<Sent, String> {
+    /// One that is in the library, not in Trash, is not sent.
+    pub fn send(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: &Adding) -> Result<Sent, String> { self.send_as(b, open, a, false) }
+
+    // `again`: a second entry of the same bytes is wanted
+    fn send_as(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: &Adding, again: bool) -> Result<Sent, String> {
         Movies::writable(b)?;
         let io = |e: std::io::Error| format!("{}: {e}", a.name);
         let (mut fp, mut hash, mut len) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64);
@@ -216,8 +232,12 @@ impl Adder {
         let head = kept::stored_head(len, hash.finalize().as_bytes());
         // the same bytes are kept once: only when the stored copy's own
         // header (its length and hash, read back) says they are the same
-        let same = self.prints.get(&print).filter(|c| b.get_range(&original(c), 0, kept::HEAD as u64).is_ok_and(|h| h == head)).cloned();
+        let sized = self.sizes.get(&len).map(Vec::as_slice).unwrap_or_default();
+        let mut may: Vec<&String> = self.prints.get(&print).into_iter().collect();
+        for (c, _) in sized { if !may.contains(&c) { may.push(c); } }
+        let same = may.into_iter().find(|c| b.get_range(&original(c), 0, kept::HEAD as u64).is_ok_and(|h| h == head)).cloned();
         let shares = same.is_some();
+        let already = if again { None } else { same.as_ref().and_then(|s| sized.iter().find_map(|(c, v)| if c == s { v.clone() } else { None })) };
         let content = match same {
             Some(c) => c,
             None => {
@@ -230,19 +250,20 @@ impl Adder {
         let id = random_id()?;
         // each subtitle its own object, before the entry naming it
         let (mut subtitles, mut texts) = (Vec::new(), Vec::new());
-        for (n, (lang, text)) in a.subtitles.iter().enumerate().take(32) {
+        for (n, (lang, text)) in a.subtitles.iter().enumerate().take(if already.is_some() { 0 } else { 32 }) {
             if text.len() > commonty_movies_core::subtitles::MOST_FILE { continue; }
             b.put(&subtitle_name(&id, n), text.as_bytes())?;
             subtitles.push((lang.clone(), subtitle_name(&id, n)));
             texts.push(text.clone());
         }
-        Ok(Sent { id, content, shares, print, len, subtitles, texts })
+        Ok(Sent { id, content, shares, already, print, len, subtitles, texts })
     }
 }
 
 /// Add a file, holding the library only for the moment its entry is made: it
-/// is read, and films play, while the file goes up. Its video and title.
-pub fn add(lib: &std::sync::RwLock<Movies>, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, now: i64) -> Result<(String, String), String> {
+/// is read, and films play, while the file goes up. One that is there already,
+/// byte for byte, is not added again; another version of a film is.
+pub fn add(lib: &std::sync::RwLock<Movies>, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, now: i64) -> Result<Added, String> {
     loop {
         let adder = lib.read().unwrap_or_else(|e| e.into_inner()).adder();
         let sent = adder.send(b, open, &a)?;
@@ -589,25 +610,32 @@ impl Movies {
     /// library is free while the file is read and goes up.
     pub fn adder(&self) -> Adder {
         let held: std::collections::BTreeSet<&str> = self.local.lib.videos.values().flat_map(|v| std::iter::once(&v.content).chain(&v.copy)).map(String::as_str).collect();
-        Adder { fp_key: self.fp_key, prints: self.local.prints.iter().filter(|(_, c)| held.contains(c.as_str())).map(|(p, c)| (p.clone(), c.clone())).collect() }
+        let lib = &self.local.lib;
+        let mut sizes: BTreeMap<u64, Vec<(String, Option<Added>)>> = BTreeMap::new();
+        for v in lib.videos.values() {
+            let shown = v.trashed.is_none() && lib.titles.get(&v.title).is_some_and(|t| t.trashed.is_none());
+            sizes.entry(v.size).or_default().push((v.content.clone(), shown.then(|| Added { video: v.id.clone(), title: v.title.clone(), already: true })));
+        }
+        Adder { fp_key: self.fp_key, sizes, prints: self.local.prints.iter().filter(|(_, c)| held.contains(c.as_str())).map(|(p, c)| (p.clone(), c.clone())).collect() }
     }
 
     /// The entry of a file sent, and its title if it has none yet. `None`: the
     /// stored copy it was to share left the library meanwhile, and may be
     /// freed; it is sent again.
-    pub fn enter(&mut self, b: &dyn Blobs, sent: Sent, a: Adding, now: i64) -> Result<Option<(String, String)>, String> {
+    pub fn enter(&mut self, b: &dyn Blobs, sent: Sent, a: Adding, now: i64) -> Result<Option<Added>, String> {
         Self::writable(b)?;
         if sent.shares && !self.local.lib.refers(&sent.content) { return Ok(None); }
+        if let Some(there) = sent.already { return Ok(self.local.lib.videos.get(&there.video).is_some_and(|v| v.trashed.is_none()).then_some(there)); }
         let title = self.title_for(b, a.kind, &a.title, a.year, now)?;
         let id = self.enter_in(b, sent, a, &title, now)?;
-        Ok(Some((id, title)))
+        Ok(Some(Added { video: id, title, already: false }))
     }
 
     /// Add a file to a title: its original first (kept once, however often the
     /// same bytes are added), then its entry.
     pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, title: &str, now: i64) -> Result<String, String> {
         if !self.local.lib.titles.contains_key(title) { return Err("no such title".into()); }
-        let sent = self.adder().send(b, open, &a)?;
+        let sent = self.adder().send_as(b, open, &a, true)?;
         self.enter_in(b, sent, a, title, now)
     }
 

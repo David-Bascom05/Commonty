@@ -26,3 +26,24 @@ fn a_removed_film_is_listed_and_comes_back() {
     assert_eq!(films(), [id]);
     assert!(trash().is_empty());
 }
+
+// picked again once it is in: said, and no second film or version
+#[test]
+fn a_film_added_twice_is_there_once() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = that_knows(tmp.path(), KNOWN[0]);
+    let mut already = Vec::new();
+    for _ in 0..2 {
+        d.movies_import_picked(vec![crate::e2e_no_wait::film(tmp.path())], false).unwrap();
+        d.movies_import_run(&json!({ "titles": [{ "at": 0 }] })).unwrap();
+        let st = d.movies_import_state();
+        assert_eq!((&st["done"], &st["errors"]), (&json!(1), &json!([])));
+        already.push(st["already"].clone());
+    }
+    assert_eq!(already, [json!([]), json!(["Quiet Test (2024).mp4"])]);
+    let home = d.movies(&json!({ "do": "open" })).unwrap();
+    assert_eq!(home["films"].as_array().unwrap().len(), 1);
+    let title = d.movies(&json!({ "do": "title", "id": home["films"][0] })).unwrap();
+    assert_eq!(title["videos"].as_array().map(Vec::len), Some(1), "{title}");
+}
