@@ -538,6 +538,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
     paint();
     // what the jump needs that is not here is asked for now, while what is here is made ready for it
     playing?.stop?.ahead?.(t);
+    hold(t);
     try {
       // (moved on meanwhile: made ready for where it goes now)
       for (;;) {
@@ -553,6 +554,52 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
     clearTimeout(landing);
     landing = setTimeout(landAgain, 3000);
   };
+  // the window holds the film at `t`, and a little on
+  const has = (t) => { const b = video.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= t + NEAR && b.end(i) > t + 0.5) return true; return false; };
+  // The picture a jump leaves stands over the film until the new place's first
+  // one is there: the window lets its own go as a jump begins, and showed black
+  // (green, on some graphics chips) for as long as the new place took to come.
+  // It is taken hold of before the jump, which costs nothing, and drawn (10 to
+  // 30 ms in software) once the jump is under way and waits for the film. A jump
+  // to what is loaded is there at once and has none
+  const before = el("canvas", { className: "mv-before", hidden: true, ariaHidden: "true" });
+  let shot = null;
+  const drop = () => { shot?.close(); shot = null; };
+  const take = () => {
+    drop();
+    if (video.readyState < 2 || !video.videoWidth || !video.requestVideoFrameCallback) return;
+    // (the window gives none now and then, or knows no such thing: black, as it was)
+    try { shot = new VideoFrame(video); } catch { /* none */ }
+  };
+  // onto an empty canvas: never a picture of an earlier place
+  const drawShot = () => {
+    if (!shot) return false;
+    const [fw, fh] = [shot.displayWidth, shot.displayHeight];
+    const scale = Math.min(1, Math.max(overlay.clientWidth / fw, overlay.clientHeight / fh) * devicePixelRatio);
+    const [w, h] = [fw, fh].map((n) => Math.max(1, Math.round(n * scale)));
+    const g = before.getContext("2d");
+    if (before.width !== w || before.height !== h) { before.width = w; before.height = h; } else g.clearRect(0, 0, w, h);
+    g.drawImage(shot, 0, 0, w, h);
+    drop();
+    return true;
+  };
+  // (still up from a jump that has not come through: it is what was last seen)
+  const hold = (t) => { if (before.hidden && !has(t)) take(); };
+  video.addEventListener("seeking", () => {
+    if (!drawShot()) return;
+    before.hidden = false;
+    const told = (_, frame) => {
+      if (before.hidden) return;
+      // (one still of the place left, or on the way, is not the new one)
+      const past = frame.mediaTime - wanted;
+      if (past >= -0.1 && past <= 1) before.hidden = true;
+      else video.requestVideoFrameCallback(told);
+    };
+    video.requestVideoFrameCallback(told);
+  });
+  // the first one drawn takes the window far longer than the next: drawn unseen
+  // once the film plays
+  video.addEventListener("playing", () => setTimeout(() => { if (before.hidden && !video.seeking && leaving === null) { take(); drawShot(); } }, 1000), { once: true });
   // A jump that has not landed though its place is held: now and then the
   // window's player got no picture of it for good (WebKitGTK 2.52, AV1). Made
   // again, to where the bar is now, and if that does not land either, the
@@ -560,9 +607,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   let landing = 0;
   const landAgain = (tried = false) => {
     if (playing?.video !== video || !video.seeking) return;
-    const b = video.buffered;
-    let held = false;
-    for (let i = 0; i < b.length; i++) held ||= b.start(i) <= wanted + NEAR && b.end(i) > wanted + 0.5;
+    const held = has(wanted);
     if (held && tried && beginAgain("a jump did not land")) return;
     if (held) {
       wanted = nextSeek ?? wanted;
@@ -598,7 +643,11 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
   const pictureOut = () => Promise.race([told, new Promise((ok) => setTimeout(ok, 250))]);
   video.addEventListener("seeked", () => {
     trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
-    if (!video.seeking) clearTimeout(landing);
+    if (!video.seeking) {
+      clearTimeout(landing);
+      // landed and no picture told of: what the window shows is shown
+      setTimeout(() => { if (!video.seeking && leaving === null) before.hidden = true; }, 250);
+    }
     if (nextSeek === null) return;
     // the next one only once this one's picture is out: a jump begun in the
     // moment the last had landed hung the window's player for good (AV1, the
@@ -902,7 +951,7 @@ function play(t, v, resume, convert = false, burn = null, paused = false, track 
       nextWide));
   controls.prepend(title);
   const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name, tabIndex: -1 },
-    video, subsLine,
+    video, before, subsLine,
     el("div", { className: "mv-p-top" },
       btn({ className: "mv-ic close", ariaLabel: "Close", onclick: () => stopPlaying() }, icon("x"))),
     note, controls);
