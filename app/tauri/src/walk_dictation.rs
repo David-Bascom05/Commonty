@@ -55,7 +55,7 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
     let asked = |name: &str| action[name].as_str().unwrap_or_default().to_string();
     let has = |v: &Value, q: &str| ["title", "text"].iter().any(|k| v[*k].as_str().unwrap_or_default().to_lowercase().contains(&q.to_lowercase()));
     match asked("do").as_str() {
-        "state" => Ok(json!({ "account": s.account, "device": s.device, "vocabulary": s.vocabulary, "counts": { "history": s.history.len(), "library": s.texts.len() } })),
+        "state" => Ok(json!({ "account": s.account, "device": s.device, "vocabulary": s.vocabulary, "apps": [{ "app": "Slack", "key": "slack", "lines": false }, { "app": "thunderbird", "key": "thunderbird", "lines": true }], "counts": { "history": s.history.len(), "library": s.texts.len() } })),
         "models" => Ok(json!({ "models": [
             model("small", "Whisper small", 190_085_487, s.model, true, "speech, in 99 languages. Makes many mistakes in Chinese"),
             model("ears", "Qwen3-ASR 0.6B", 1_019_142_080, false, false, "fewer mistakes, in 30 languages. The one to choose for Chinese, with 22 dialects"),

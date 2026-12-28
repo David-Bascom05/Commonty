@@ -35,6 +35,13 @@ fn typeable(c: char) -> bool {
     }
 }
 
+/// The text on one line: a space for every line break, of whatever kind, and none at its end. What goes anywhere a line break may
+/// run what was typed or send it, typed or pasted.
+pub fn on_one_line(text: &str) -> String {
+    let breaks = |c: char| matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+    text.split(breaks).map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// Text to type, as actions. In `Code` mode and for terminals no line break
 /// is ever typed (a line break there runs what was typed); elsewhere a line
 /// break the text carries is a Return.
@@ -146,6 +153,13 @@ mod tests {
         let code = plan("ls -la\nrm -rf /\n", Mode::Code);
         assert!(!code.contains(&Action::Return), "{code:?}");
         assert_eq!(texts(&code), "ls -la rm -rf /");
+    }
+
+    #[test]
+    fn on_one_line_there_is_no_line_break_of_any_kind() {
+        assert_eq!(on_one_line("ls -la\nrm x\r\n\n a\u{2028}b\u{85}c\r"), "ls -la rm x a b c");
+        assert_eq!(on_one_line("\n"), "");
+        assert_eq!(on_one_line("你好"), "你好");
     }
 
     #[test]

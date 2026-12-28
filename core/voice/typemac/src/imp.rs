@@ -224,14 +224,11 @@ pub fn type_plan(plan: &[Action]) -> Result<(), Error> {
     Ok(())
 }
 
-/// The name of the app in front, as the person knows it ("KeePassXC"); never a window's title. A terminal is named by its
-/// bundle id: its name is in the person's language.
+/// The name of the app in front, as the person knows it ("KeePassXC"); never a window's title.
 pub fn active_app() -> Option<String> {
     let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
-    if let Some(id) = app.bundleIdentifier().map(|i| i.to_string()).filter(|i| commonty_voice::settings::is_terminal(i)) {
-        return Some(id);
-    }
-    app.localizedName().map(|n| n.to_string())
+    let (id, shown) = (app.bundleIdentifier().map(|i| i.to_string()), app.localizedName().map(|n| n.to_string()));
+    commonty_voice::settings::mac_app(id.as_deref(), shown.as_deref())
 }
 
 /// The general pasteboard, for the paste fallback: text in and out, the text placed marked

@@ -386,6 +386,7 @@ crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub clean_up_chinese: bool
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub edited: u64
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub history: Retention
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub line_breaks: BTreeMap<String, bool>
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub modes: Vec<AppMode>
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub recordings: Auto
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub subtitles_for_movies: bool
@@ -400,16 +401,19 @@ crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub languages: Vec<String>
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub microphone: Option<String>
 crate::settings: impl Account
+crate::settings: impl Account :: pub fn join_line_breaks(&mut self)
 crate::settings: impl Account :: pub fn merge(self, other: Account) -> Account
 crate::settings: impl Account :: pub fn mode_for(&self, app: Option<&str>) -> Option<Mode>
+crate::settings: impl Account :: pub fn takes_lines(&self, app: Option<&str>) -> bool
 crate::settings: impl Default for Account
 crate::settings: impl Default for Device
 crate::settings: impl Device
 crate::settings: impl Device :: pub fn defaults(mac: bool) -> Device
 crate::settings: pub const DIR: &str
 crate::settings: pub const FOLDER: &str
+crate::settings: pub fn app_key(app: &str) -> String
 crate::settings: pub fn is_terminal(app: &str) -> bool
-crate::settings: pub fn takes_return(app: Option<&str>) -> bool
+crate::settings: pub fn mac_app(id: Option<&str>, shown: Option<&str>) -> Option<String>
 crate::spoken: pub fn apply(s: &str) -> String
 crate::text: pub fn is_chinese(lang: Option<&str>, text: &str) -> bool
 crate::text: pub fn is_cjk(c: char) -> bool
@@ -441,6 +445,7 @@ crate::typing: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Return
 crate::typing: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Text(String)
 crate::typing: pub const CHUNK: usize
 crate::typing: pub const MOST: usize
+crate::typing: pub fn on_one_line(text: &str) -> String
 crate::typing: pub fn paste_through(clip: &mut dyn Clipboard, text: &str, paste: impl FnOnce() -> bool) -> bool
 crate::typing: pub fn plan(text: &str, mode: Mode) -> Vec<Action>
 crate::typing: pub fn strategy(layer: &Layer, text: &str) -> Option<Strategy>

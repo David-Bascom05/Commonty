@@ -69,6 +69,10 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
     ...a.modes.map((m) => el("c-row", { icon: "laptop", title: m.app, meta: m.never ? "Never dictated into" : "",
       end: m.never ? null : select(`Mode for ${m.app}`, MODES, m.mode, (x) => { m.mode = x; saveAccount({ modes: a.modes }); }) })));
 
+  const lines = el("div", { className: "card rows" },
+    ...(s.apps ?? []).map((x) => el("c-row", { icon: "laptop", title: x.app,
+      end: toggle(`Line breaks in ${x.app}`, x.lines, (on) => { a.line_breaks = { ...a.line_breaks, [x.key]: on }; saveAccount({}); }) })));
+
   return [
     section("What is said",
       el("c-row", { icon: "mic", title: "Clean up", meta: "Punctuation, fillers and self-corrections, by a model on this device",
@@ -90,6 +94,7 @@ export const dictationSettings = appSettings({ app: "dictation", label: "Dictati
       el("c-row", { icon: "plus", title: "Add a word", end: word, action: "Add", onclick: addWord }),
       el("c-row", { icon: "plus", title: "Add a correction", end: el("span", { className: "dic-fix" }, heard, written), action: "Add", onclick: addFix }))),
     a.modes.length ? block("Apps", apps) : null,
+    s.apps?.length ? block("Line breaks", lines) : null,
   ];
 } });
 
