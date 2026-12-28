@@ -30,7 +30,7 @@
 .folder.addr .name { font-family: var(--mono); }
 .folder.manage { font-weight: 600; color: var(--green); }
 .folders .rule { height: 1px; background: var(--line); margin: 12px 4px; flex-shrink: 0; }
-.folders c-keep { margin: 0 12px; }
+.folders c-keep { margin: 0 2px; }
 .folders .head { padding: 0 12px 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
 
 .list { width: 300px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--paper); border-right: 1px solid var(--line); min-height: 0; }

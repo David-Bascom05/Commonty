@@ -5,9 +5,9 @@
 
 const KINDS = [
   { key: "all", label: "All", icon: "all" },
-  { key: "login", label: "Logins", icon: "key" },
+  { key: "login", label: "Logins", icon: "password" },
   { key: "passkey", label: "Passkeys", icon: "passkey" },
-  { key: "card", label: "Cards", icon: "password" },
+  { key: "card", label: "Cards", icon: "card" },
   { key: "note", label: "Notes", icon: "file" },
   { key: "identity", label: "Identities", icon: "person" },
 ];

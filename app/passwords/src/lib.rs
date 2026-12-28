@@ -33,6 +33,10 @@ impl Service for Passwords {
     fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
         passwords_here::kept_files(device, id)
     }
+    // after a sync: the files of attachments no entry names any more
+    fn client_synced(&self, device: &Device, _: &Client) {
+        passwords::let_files_go(device);
+    }
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {
         passwords::synced(&device.dir);
