@@ -2,7 +2,7 @@
 // not count here, nothing is moved or deleted that it may name (git.md, Public
 // and private). In this process, two devices of one owner and two boxes.
 use commonty_git::{caches, ci, environments, left_out, packages, record, releases, repo, secrets};
-use commonty_git_core::collab::{Body, Field, Set};
+use commonty_git::talk::{Body, Field, Set};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};

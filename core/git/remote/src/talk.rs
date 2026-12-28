@@ -15,12 +15,12 @@
 use crate::area::Area;
 use crate::record::{hex, id_of, unhex32, Key, Meta};
 use commonty_git_core::collab::{
-    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header, Body,
+    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header,
     Header, Open, Rec, Ref, MOST_PAYLOAD,
 };
 use commonty_git_core::wire::Out;
 // what the number counter signs, for a counter of the app's own tests
-pub use commonty_git_core::collab::number_message;
+pub use commonty_git_core::collab::{number_message, Body, Field, Set};
 use commonty_storage::keys::{KeySigner, Signers};
 use ed25519_dalek::{Signature, VerifyingKey};
 

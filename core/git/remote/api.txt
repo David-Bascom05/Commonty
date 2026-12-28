@@ -573,8 +573,8 @@ crate::left_out: pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doin
 crate::left_out: pub fn write_down(c: &mut commonty_storage::client::Client, judged: &[Judged]) -> Result<(), String>
 crate::left_out: pub struct Judged
 crate::left_out: pub struct Judged :: pub ask: BTreeMap<Id, String>
-crate::left_out: pub struct Judged :: pub device: Key
 crate::left_out: pub struct Judged :: pub stay: BTreeSet<Id>
+crate::left_out: pub struct Judged :: pub waited: Waiting
 crate::left_out: pub struct Judged :: pub whole: bool
 crate::left_out: pub struct Over<'a>
 crate::lfs: impl Transfer
@@ -1157,4 +1157,4 @@ crate::talk: pub fn ticket_ok(names_key: &Key, rid: &[u8; 16], author: &Key, o: 
 crate::talk: pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool
 crate::talk: pub trait Counter
 crate::talk: pub trait Counter :: fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String>
-crate::talk: pub use commonty_git_core::collab::number_message
+crate::talk: pub use commonty_git_core::collab::
