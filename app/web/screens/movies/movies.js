@@ -329,6 +329,7 @@ async function openTitle(id, at, quiet = false) {
     going ? outline("Start over", () => play(t, next, false)) : null,
     download,
     outline(t.listed ? "On my list" : "Add to my list", () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail)),
+    may() && r.apart?.length ? outline("Put these episodes together", () => putTogether(r.apart)) : null,
     may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
   const copy = el("div", { className: "mv-t-copy" },
     el("h2", { id: "mv-t-title", text: t.name }),
@@ -376,8 +377,8 @@ async function openTitle(id, at, quiet = false) {
   if (next) warm([next]);
 }
 function onTitleKey(e) {
-  // the player over the card has Esc for itself
-  if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player")) { e.stopPropagation(); closeRibbon(); }
+  // the player or a popup over the card has Esc for itself
+  if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player, .c-popup")) { e.stopPropagation(); closeRibbon(); }
 }
 // Download a film or a season to this device (movies.md, Downloads); a
 // second press takes it off again
@@ -448,6 +449,34 @@ function under(on) {
   if (!m) return;
   m.inert = on;
   m.classList.toggle("under", on);
+}
+
+// Episodes that came in as a show each ("S01E01 Pilot"), put into one. Two of
+// the same number are of two shows: only the first of them is ticked
+function putTogether(videos) {
+  const name = el("c-field", { label: "Name of the show", required: true, maxlength: 199 });
+  const seen = new Set();
+  const rows = videos.map((v) => {
+    const at = `${v.season ?? 1} ${v.episode ?? v.id}`, first = !seen.has(at);
+    seen.add(at);
+    return el("c-check", { label: `S${v.season ?? 1} E${v.episode ?? "?"}`, line: v.file, checked: first });
+  });
+  const save = el("c-button", { label: "Put together", variant: "primary", onclick: async () => {
+    const picked = videos.filter((_, i) => rows[i].checked).map((v) => v.id);
+    name.error = name.value.trim() ? null : "Give the show a name";
+    if (name.error || !picked.length) return;
+    save.disabled = true;
+    try {
+      const r = await ask({ do: "together", videos: picked, name: name.value.trim() });
+      p.close();
+      closeRibbon();
+      ask({ do: "lookup" }).catch(() => {});
+      await behind();
+      openTitle(r.id);
+    } catch (e) { fail(e); save.disabled = false; }
+  } });
+  const p = popup({ title: "Put these episodes together", body: [name, el("div", { className: "mv-apart" }, ...rows)],
+    foot: [el("c-button", { label: "Cancel", onclick: () => p.close() }), save] });
 }
 
 async function remove(t) {

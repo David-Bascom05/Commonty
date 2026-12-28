@@ -99,10 +99,11 @@ pub(crate) fn show_folder(folders: &[&str]) -> Option<Parsed> {
 }
 
 // the season and episode are the first thing the name says: "S01E01 Pilot.mkv"
-fn names_no_show(name: &str) -> bool {
-    let base = res().ext.replace(name, "");
-    res().ep.find(&base).is_some_and(|m| clean(&base[..m.start()]).is_empty())
-}
+fn names_no_show(name: &str) -> bool { is_mark(&res().ext.replace(name, "")) }
+
+/// A title that is an episode's mark and no show's name ("S01E01 Pilot"), as an
+/// episode was given that came in when its folder was not asked for the show.
+pub fn is_mark(title: &str) -> bool { res().ep.find(title).is_some_and(|m| clean(&title[..m.start()]).is_empty()) }
 
 /// A file with the folders it came in, nearest last ("Shows/Bonanza/Season 1"):
 /// a season folder gives the season, and its parent (or the file's own

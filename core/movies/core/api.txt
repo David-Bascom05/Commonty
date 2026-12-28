@@ -77,6 +77,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Video :: pub unread: Vec<(String, String)>
 crate::library: impl Library
 crate::library: impl Library :: pub fn after<'a>(&'a self, video: &Video) -> Option<&'a Video>
+crate::library: impl Library :: pub fn apart(&self, show: &str) -> Vec<&Video>
 crate::library: impl Library :: pub fn continuing<'a>(&'a self, records: &Records) -> Vec<Shown<'a>>
 crate::library: impl Library :: pub fn episodes(&self, show: &str) -> Vec<&Video>
 crate::library: impl Library :: pub fn expired(&self, now: i64, days: u32) -> Vec<&Video>
@@ -141,6 +142,7 @@ crate::name: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deseriali
 crate::name: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Parsed :: pub year: Option<u32>
 crate::name: impl Parsed
 crate::name: impl Parsed :: pub fn is_episode(&self) -> bool
+crate::name: pub fn is_mark(title: &str) -> bool
 crate::name: pub fn key(t: &str) -> String
 crate::name: pub fn parse(name: &str) -> Parsed
 crate::name: pub fn parse_in(folders: &[&str], name: &str) -> Parsed

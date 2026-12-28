@@ -30,6 +30,54 @@ fn adding(name: &str, size: u64) -> Adding {
 
 fn bytes(n: usize, seed: u8) -> Vec<u8> { (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect() }
 
+// Episodes that came in as a show each become one, for everyone in the family,
+// and each person's own place goes with its episode
+#[test]
+fn episodes_apart_are_put_together_and_places_go_with_them() {
+    let (lib, mine, theirs) = (Mem::default(), Mem::default(), Mem::default());
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let mut m = Movies::open(dirs[0].path(), [1; 32], [2; 32], "family1").unwrap();
+    let add = |m: &mut Movies, name: &str, title: &str, seed: u8, now: i64| {
+        let file = bytes(4096, seed);
+        let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(file.clone()))) };
+        let t = m.title_for(&lib, Kind::Show, title, None, now).unwrap();
+        (t.clone(), m.add_file(&lib, &open, adding(name, 4096), &t, now).unwrap())
+    };
+    let (two_t, two) = add(&mut m, "S01E02 Death on Sun Mountain.mkv", "S01E02 Death on Sun Mountain", 1, 100);
+    let (one_t, one) = add(&mut m, "S01E01 A Rose for Lotta.mkv", "S01E01 A Rose for Lotta", 2, 101);
+    let (named, _) = add(&mut m, "Maverick S01E01.mkv", "Maverick", 3, 102);
+    let ids = |m: &Movies, t: &str| m.library().apart(t).iter().map(|v| v.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&m, &two_t), [two.clone(), one.clone()], "the one that is open first");
+    assert!(ids(&m, &named).is_empty(), "a show with a name is offered nothing");
+
+    // another member stopped in the second episode, on their own device
+    let mut kid = Movies::open(dirs[1].path(), [4; 32], [2; 32], "family1").unwrap();
+    kid.refresh(&lib, &Mine(&theirs)).unwrap();
+    kid.set_place(&Mine(&theirs), &two, Place::new(600, Some(3000), 200, "tablet"), true).unwrap();
+    m.set_place(&Mine(&mine), &one, Place::new(700, Some(3000), 201, "laptop"), true).unwrap();
+
+    assert!(m.together(&lib, &[one.clone(), "nothing".into()], "Bonanza").is_err());
+    let show = m.together(&lib, &[one.clone(), two.clone()], "Bonanza").unwrap();
+    assert_eq!(show, one_t);
+    assert_eq!(m.library().shows().iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Bonanza", "Maverick"]);
+    assert_eq!(m.library().episodes(&show).iter().map(|v| v.id.clone()).collect::<Vec<_>>(), [one.clone(), two.clone()]);
+    assert!(ids(&m, &show).is_empty(), "offered once");
+    assert_eq!(m.library().continuing(m.records())[0].video.unwrap().id, one);
+
+    kid.refresh(&lib, &Mine(&theirs)).unwrap();
+    assert_eq!(kid.library().shows().len(), 2);
+    assert_eq!(kid.records()[&show].places[&two].at, 600, "their place went with it");
+    assert_eq!(kid.library().continuing(kid.records())[0].title.name, "Bonanza");
+    kid.send_unsent(&Mine(&theirs)).unwrap();
+    assert!(theirs.list("movies/p/family1/").unwrap().iter().any(|(n, _)| n.ends_with(&show)));
+
+    // one that comes in so later goes to the show that is there
+    let (late_t, late) = add(&mut m, "S01E03.mkv", "S01E03", 4, 300);
+    assert_eq!(ids(&m, &late_t), [late.clone()]);
+    assert_eq!(m.together(&lib, &[late], "bonanza").unwrap(), show);
+    assert_eq!(m.library().episodes(&show).len(), 3);
+}
+
 #[test]
 fn add_play_and_progress_stays_personal() {
     let dir = tempfile::tempdir().unwrap();

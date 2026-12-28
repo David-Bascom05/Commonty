@@ -465,6 +465,7 @@ impl MoviesExt for Device {
                     Kind::Film => (lib.videos_of(id).collect(), lib.film_file(id)),
                 };
                 Ok(json!({ "title": title_json(&m, t, now), "seasons": lib.seasons(id),
+                    "apart": lib.apart(id).iter().map(|v| json!({ "id": v.id, "season": v.season, "episode": v.episode, "file": v.name })).collect::<Vec<_>>(),
                     "videos": videos.iter().map(|v| video_json(&m, v, now)).collect::<Vec<_>>(), "next": next.map(|v| &v.id) }))
             }
             "subtitle" => {
@@ -577,6 +578,13 @@ impl MoviesExt for Device {
                     m.set_details(b, &id, Details { looked: 0, found: None })
                 })?;
                 Ok(json!({ "ok": true }))
+            }
+            // episodes that came in as a show each, put under the one name
+            "together" => {
+                let name = action["name"].as_str().map(str::trim).filter(|n| !n.is_empty() && n.len() < 200).ok_or("say the name")?.to_string();
+                let videos: Vec<String> = action["videos"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                let show = self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).together(b, &videos, &name))?;
+                Ok(json!({ "id": show }))
             }
             "still" => {
                 // a frame the window took from the film, for a title TMDB does not know
@@ -1267,7 +1275,7 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Valu
         "recent": lib.recent(RECENT).iter().map(|t| &t.id).collect::<Vec<_>>(),
         "shows": lib.shows().iter().map(|t| &t.id).collect::<Vec<_>>(),
         "films": lib.films().iter().map(|t| &t.id).collect::<Vec<_>>(),
-        "listed": commonty_movies_core::progress::listed(m.records()),
+        "listed": commonty_movies_core::progress::listed(m.records()).into_iter().filter(|t| lib.videos_of(t).next().is_some()).collect::<Vec<_>>(),
         "next": next, "film": films,
         "credit": meta::credit(lib.titles().filter_map(|t| m.details(&t.id)), now),
         "converts": converts,

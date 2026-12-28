@@ -96,6 +96,7 @@ crate: impl Movies :: pub fn store_record_as(mine: &Mine, name: &progress::Perso
 crate: impl Movies :: pub fn stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
 crate: impl Movies :: pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usize) -> Result<(String, String), String>
 crate: impl Movies :: pub fn title_for(&mut self, b: &dyn Blobs, kind: Kind, name: &str, year: Option<u32>, now: i64) -> Result<String, String>
+crate: impl Movies :: pub fn together(&mut self, b: &dyn Blobs, videos: &[String], name: &str) -> Result<String, String>
 crate: impl Movies :: pub fn trash(&mut self, b: &dyn Blobs, title: &str, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn trash_days(&self) -> u32
 crate: impl Movies :: pub fn unread(&self) -> usize

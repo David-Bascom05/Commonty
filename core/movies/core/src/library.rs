@@ -197,6 +197,19 @@ impl Library {
             .find(|t| kind == Kind::Show || t.year.is_none() || parsed.year.is_none() || t.year == parsed.year)
     }
 
+    /// The episodes that each came in as a show of its own, this one's first, as
+    /// their names say no show: none where this is a show with a name.
+    pub fn apart(&self, show: &str) -> Vec<&Video> {
+        let mut out: Vec<&Video> = Vec::new();
+        for t in self.titles().filter(|t| t.kind == Kind::Show) {
+            let eps = self.episodes(&t.id);
+            if !eps.is_empty() && eps.iter().all(|v| name::is_mark(&v.parsed.title)) { out.extend(eps); }
+        }
+        if !out.iter().any(|v| v.title == show) { return vec![]; }
+        out.sort_by(|a, b| (a.title != show).cmp(&(b.title != show)).then(a.season.cmp(&b.season)).then(a.episode.cmp(&b.episode)).then(a.added.cmp(&b.added)).then(a.id.cmp(&b.id)));
+        out
+    }
+
     /// Trash: a title and its files, or one file.
     pub fn trash_title(&mut self, id: &str, now: i64) -> Result<(), String> {
         self.titles.get_mut(id).ok_or("no such title")?.trashed = Some(now);
