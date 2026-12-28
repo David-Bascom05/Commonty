@@ -128,6 +128,12 @@ fn step(d: &Device, sitting: &Sitting, drops: &Drops, w: &Waiting, dir: &Path) -
 fn add(d: &Device, sitting: &Sitting, batch: Vec<Here>, dir: &Path) -> Result<(), String> {
     d.sync_now().ok_or("another sync is under way")??;
     crate::photos::read_again(d);
+    // the open library draws them, however far this comes
+    struct Tell<'a>(&'a Device);
+    impl Drop for Tell<'_> {
+        fn drop(&mut self) { self.0.tell_page("photos"); }
+    }
+    let _tell = Tell(d);
     for Here { w, head, got } in batch {
         if !sitting.now() { return Ok(()); }
         if !filed(d, &w.adder)?.items.contains_key(&w.item) {
