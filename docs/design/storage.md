@@ -990,6 +990,15 @@ What a box does for a phone's add key ([add-key.md](add-key.md)). No phone
 makes one yet: this is the boxes' part, `core/storage/net/src/adders.rs`, by
 the rule in `core/storage/store/src/adder.rs`.
 
+The phone's side is in two files that no phone calls yet. In
+`core/storage/store/src/granting.rs` an unlocked phone signs its add key's next
+grant and picks up to three boxes, in different homes where it can. In
+`core/storage/store/src/sending.rs` a locked one sends a file to them part by
+part, the header last, and goes on where it stopped. Once all of those boxes
+hold it, or two for a day, the phone drops the file's key. It reaches a box
+directly or over the transport (`core/storage/net/src/drops.rs`), never through
+the Cloudflare relay.
+
 - One of the account's devices puts the grant at `adders/<add key>` in the
   account's space, signed by the phone it is for. The box takes it only from
   a device that is in the account now, and only with a higher number than the
@@ -1008,14 +1017,6 @@ the rule in `core/storage/store/src/adder.rs`.
 - The account's devices list, read and delete parts as they do all else in
   their space. They put none there.
 
-The phone's side is in two files that no phone calls yet. In
-`core/storage/store/src/granting.rs` an unlocked phone signs its add key's next
-grant and picks up to three boxes, in different homes where it can. In
-`core/storage/store/src/sending.rs` a locked one sends a file to them part by
-part, the header last, and goes on where it stopped. Once all of those boxes
-hold it, or two for a day, the phone drops the file's key. It reaches a box
-directly or over the transport (`core/storage/net/src/drops.rs`), never through
-the Cloudflare relay.
 How an unlocked device files them in is in `core/storage/store/src/filing.rs`.
 Nothing calls it yet. It finds the finished uploads of add keys that a device
 of the account granted, and reads each part from any box that has it whole.
