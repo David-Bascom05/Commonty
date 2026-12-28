@@ -321,7 +321,7 @@ pub struct Copy {
 }
 
 /// The index of the member's records while Passwords is open
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Vault {
     pub items: BTreeMap<String, Value>,
     pub folders: BTreeMap<String, Value>,
@@ -902,9 +902,10 @@ impl std::io::Read for StoredFile {
     }
 }
 
-/// Memory as a store, for tests and for the window's previews
+/// Memory as a store, for tests and for the window's previews: the files, the
+/// second versions beside them, and whether it takes nothing more (a full disk)
 #[derive(Default)]
-pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>);
+pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>, pub std::sync::atomic::AtomicBool);
 
 impl Store for MemoryStore {
     fn load(&self) -> Result<Vec<Stored>, String> {
@@ -913,6 +914,10 @@ impl Store for MemoryStore {
         Ok(v)
     }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        // told to be a full disk
+        if self.2.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the disk is full".into());
+        }
         self.0.lock().unwrap().insert(name.to_string(), bytes.to_vec());
         Ok(())
     }

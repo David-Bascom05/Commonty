@@ -690,6 +690,9 @@ Two ways in, both writing ordinary records:
   Vaultwarden: export from any Bitwarden app there as JSON and import it
   here, organisations' items included, each going to a folder the member
   picks.
+- An import is stored in one step and is in the list only then. One that could
+  not be stored leaves nothing there, says so until it is run again, and the
+  file that was read waits for that.
 - Bitwarden's own importers, through `/api/ciphers/import`: the desktop app
   and extension parse dozens of formats themselves and send the result.
 - Both show what will be added before writing it, skip exact duplicates of
