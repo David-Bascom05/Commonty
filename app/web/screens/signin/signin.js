@@ -543,3 +543,20 @@ export const locked = {
     }));
   },
 };
+
+// the screens app.js opens by name
+export const screens = {
+  welcome,
+  typeCode,
+  login,
+  approve,
+  securityKey,
+  recovery,
+  join,
+  pickName,
+  guestName,
+  recoveryShow,
+  recoveryCheck,
+  locked,
+  screenLock,
+};

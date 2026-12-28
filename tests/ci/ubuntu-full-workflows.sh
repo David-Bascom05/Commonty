@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# By hand: by hand: a booted image and the network
 # Real workflows from popular public repositories in the full Ubuntu image
 # (core/ci/images/ubuntu-full), the way a job runs them: the image booted
 # as the executor boots it, the pinned engine run as `runner` through the

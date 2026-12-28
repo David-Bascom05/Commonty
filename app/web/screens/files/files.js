@@ -15,7 +15,9 @@ import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as store from "./store.js";
 import { base, parent, join, within } from "./store.js";
 
+import { file } from "./view.js";
 export { file } from "./view.js";
+import { filesSettings } from "./settings.js";
 export { filesSettings } from "./settings.js";
 
 // what this screen is made of beside what every screen has, asked for as it opens
@@ -610,4 +612,11 @@ export const files = {
     return page;
   },
   back() { return this.backNow?.() ?? false; },
+};
+
+// the screens app.js opens by name
+export const screens = {
+  files,
+  file,
+  filesSettings,
 };

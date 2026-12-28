@@ -255,7 +255,7 @@ def asked(base, head):
     return between(base, head) if base else None
 
 
-APP_YML, WALK_RS = ".github/workflows/app.yml", "app/tauri/src/walk.rs"
+APP_YML = ".github/workflows/app.yml"
 APP_JOBS = {"linux", "walk-build", "walk", "platforms", "platforms-lint", "android"}
 
 
@@ -272,51 +272,22 @@ def jobs_changed(base, head):
     return changed if was and top == still and changed <= APP_JOBS else None
 
 
-def steps_changed(base, head):
-    """The sections of the walk's steps that differ in walk.rs; None: something else in it does"""
-    def of(commit):
-        text = git("show", f"{commit}:{WALK_RS}") or ""
-        starts = {n: s for table in re.findall(r"(?ms)^const \w+_SECTIONS: .*?^\];", text) for n, s in re.findall(r'\("(\w+)", "([\w-]+)"\)', table)}
-        rest, steps, at = [], [], None
-        for line in text.splitlines():
-            step = re.match(r'        s\("(\w+)", ', line)
-            if re.match(r"fn (desktop|phone)\(\) -> Vec<Step> \{", line):
-                at = "shell"
-            elif line.startswith("}"):
-                at = None
-            elif at and step:
-                at = starts.get(step[1], at)
-            if at and line.startswith("        ") and (step or steps and steps[-1][0] == at):
-                steps.append((at, line))
-            else:
-                rest.append(line)
-        return rest, steps
-    (rest, was), (still, now) = of(base), of(head)
-    if not was or rest != still:
-        return None
-    changed = {s for s in {s for s, _ in was + now} if [t for a, t in was if a == s] != [t for a, t in now if a == s]}
-    # every section starts from the shell, and the organisation's from Settings
-    return None if "shell" in changed else changed | ({"org"} if "settings" in changed else set())
-
-
 @functools.cache
 def units_of(base, head):
     """What the app's jobs test of a change (units.plan). A file they all share
     counts for what differs in it: the lock and the manifest for the crates that
-    use it, app.yml for its jobs, walk.rs for its steps"""
+    use it, app.yml for its jobs"""
     files = asked(base, head)
     if files is None:
         return {**units.plan(None, NAMES, DEPS), "desktop": list(DESKTOP), "files": None, "jobs": set()}
-    whole, walked = set(), {}
+    whole = set()
     if APP_YML in files and (jobs := jobs_changed(base, head)) is not None:
         files, whole = [f for f in files if f != APP_YML], jobs
     if needs(files, SETUP):
         whole = whole | {"linux"}
     if {*files} & {*SHARED[:2]} and (reached := shared(base, head, DIRS.values(), own=True)) is not None:
         files = [f for f in files if f not in SHARED[:2]] + [f"{d}/Cargo.toml" for d in reached]
-    if WALK_RS in files and (some := steps_changed(base, head)) is not None:
-        walked = {WALK_RS: some}
-    plan, all_of = units.plan(files, NAMES, DEPS, walked), units.plan(None, NAMES, DEPS)
+    plan, all_of = units.plan(files, NAMES, DEPS), units.plan(None, NAMES, DEPS)
     desktop = list(DESKTOP) if whole & {"platforms", "platforms-lint"} else desktop_units(plan)
     if "linux" in whole:
         plan = {**plan, "units": all_of["units"], "audits": []}

@@ -1430,3 +1430,10 @@ export const addresses = {
   },
   back() { go("mail"); return true; },
 };
+
+// the screens app.js opens by name
+export const screens = {
+  mail,
+  compose,
+  addresses,
+};

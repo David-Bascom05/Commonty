@@ -116,16 +116,14 @@ class Shared(unittest.TestCase):
         self.assertEqual(jobs, changes.APP_JOBS | {"changes", "app-required", "caches"})
 
     def test_a_step_of_the_walk_walks_its_section(self):
-        rs = changes.WALK_RS
-        for step, sections in {"Music": {"music"}, "GitHome": {"git"}, "VideoHevc": {"photos"}, "PhonePhotos": {"photos"},
-                               "SettingsAccount": {"settings", "org"}}.items():
-            out = self.app({rs: (f'        s("{step}", "', f'        s("{step}", " ')})
-            self.assertEqual(out["walk"], sections, step)
-            self.assertEqual((out["linux"], out["platforms"]), (["commonty-app"], []), step)
-        # the shell's steps, a table, a helper, the walk itself: all
-        for edit in (('        s("Login", "', '        s("Login", " '), ('("Music", "music")', '("Music", "movies")'),
-                     ('window.__w = {', 'window.__w = { '), ("fn total() -> usize {", "fn total() -> usize { ")):
-            self.assertEqual(self.app({rs: edit})["walk"], set(units.SECONDS), edit)
+        for section in units.SECTIONS[1:]:
+            asked = {section} | ({"org"} if section == "settings" else set())
+            rs = f"{units.WALK}/{section}.rs"
+            out = self.app({rs: ("//! ", "//!  ")})
+            self.assertEqual((out["walk"], out["linux"], out["platforms"]), (asked, ["commonty-app"], []), rs)
+        # the shell's steps and the walk itself: all
+        for rs, edit in {f"{units.WALK}/shell.rs": ('s("Login", "', 's("Login", " '), f"{units.WALK}.rs": ("window.__w = {", "window.__w = { ")}.items():
+            self.assertEqual(self.app({rs: edit})["walk"], set(units.SECONDS), rs)
 
     def test_the_lock_starts_the_crates_that_use_what_changed(self):
         lock = there("Cargo.lock")

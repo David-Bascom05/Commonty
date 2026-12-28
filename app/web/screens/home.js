@@ -210,3 +210,9 @@ export const search = {
     return results;
   },
 };
+
+// the screens app.js opens by name
+export const screens = {
+  home,
+  search,
+};

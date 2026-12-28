@@ -17,7 +17,7 @@ ALLOWED = [re.compile(p) for p in (
     r"^app/git/src/gitworld\.rs$",
     r"^app/git/src/lib\.rs$",
     r"^app/git/src/e2e_[a-z_]+\.rs$",
-    r"^app/tauri/src/walk[a-z_]*\.rs$",
+    r"^app/tauri/src/walk(/[a-z]+|[a-z_]*)\.rs$",
     r"^app/tauri/src/agenttest\.rs$",
     r"^core/git/testing/",
 )]

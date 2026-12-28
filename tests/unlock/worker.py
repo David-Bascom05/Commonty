@@ -1,3 +1,4 @@
+# By hand: superseded by workers/unlock/worker.js
 # What the unlock service does, for tests: it keeps each box's half, and gives
 # it only to a request that box's TPM signed, from where it last was or where
 # it was since approved, and never while marked stolen. /test/* stands in for

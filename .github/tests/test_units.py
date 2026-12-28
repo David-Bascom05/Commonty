@@ -118,7 +118,9 @@ class Units(unittest.TestCase):
         self.assertEqual(plan("app/tauri/src/commands.rs")["sections"], units.SECTIONS)
 
     def test_a_walk_fixture_walks_its_section(self):
-        self.assertEqual(plan("app/tauri/src/walk_movies.rs")["sections"], ["shell", "movies"])
+        for f in ("movies", "files", "git", "photos", "passwords"):
+            if os.path.exists(os.path.join(units.ROOT, f"app/tauri/src/walk_{f}.rs")):
+                self.assertEqual(plan(f"app/tauri/src/walk_{f}.rs")["sections"], ["shell", f])
         self.assertEqual(plan("app/tauri/src/walk.rs")["sections"], units.SECTIONS)
 
     def test_files_read_from_outside_touch_their_readers(self):
@@ -155,11 +157,12 @@ class Units(unittest.TestCase):
                 self.assertIn(n, units.WALKED, n)
 
     def test_the_sections_are_the_walks(self):
-        with open(os.path.join(units.ROOT, "app/tauri/src/walk.rs")) as f:
-            walk = f.read()
-        line = next(x for x in walk.splitlines() if x.startswith("pub const SECTIONS"))
-        self.assertEqual(line, "pub const SECTIONS: &[&str] = &[" + ", ".join(f'"{s}"' for s in units.SECTIONS) + "];")
-
+        # a file a section, each with its place in the walk, the shell first
+        there = {f[:-3] for f in os.listdir(os.path.join(units.ROOT, units.WALK)) if f.endswith(".rs")}
+        self.assertEqual((set(units.SECTIONS), units.SECTIONS[0]), (there, "shell"))
+        for f in there:
+            self.assertEqual(plan(f"{units.WALK}/{f}.rs")["sections"],
+                             units.SECTIONS if f == "shell" else [s for s in units.SECTIONS if s in {"shell", f} | ({"org"} if f == "settings" else set())], f)
 
 
 class Shards(unittest.TestCase):

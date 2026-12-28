@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# By hand: a tuned adapter's acceptance on the laptop (tests/monty/tuning)
 # Run a tuned GGUF through the set and take it only if it is no worse than the
 # base on the Commonty set (and, for a member's adapter, on theirs: pass their
 # cases folder as the third argument, laid out like tests/monty).

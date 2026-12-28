@@ -80,7 +80,7 @@ HARMLESS = {
     "app/tauri/src/drive/read.rs": 2,
     "app/tauri/src/headless.rs": 1,
     "app/tauri/src/livecheck.rs": 2,
-    "app/tauri/src/walk.rs": 6,
+    "app/tauri/src/walk/photos.rs": 6,
     "app/tauri/src/webdata.rs": 2,
     "app/updater/src/updater.rs": 1,
     "core/ci/executor/src/adapter.rs": 4,

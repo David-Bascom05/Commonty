@@ -894,3 +894,10 @@ export const guestServer = {
     return root;
   },
 };
+
+// the screens app.js opens by name
+export const screens = {
+  games,
+  gameServer,
+  guestServer,
+};

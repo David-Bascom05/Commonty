@@ -350,15 +350,15 @@ exports, saying which screen and parameters open a file.
    | the command's name | `COMMANDS` in `app/core/src/commands.rs`, and in the same order `app/isolation/index.js`, without which each call fails |
    | what it answers while locked | `app/tauri/src/doortest.rs`: each action in `calls()`, and those a locked app may answer in `OPEN` (`save`, `save_now`, `remove`, `waiting`), with why |
    | the app's name | `APPS` and `BUILT` in `app/core/src/apps.rs` |
-   | the screen | `app/web/screens/<app>/`; in `app/web`: `app.js` (its import, and `screens`), `apps.js` (name, icon), `index.html` (its sheet), `screens/home.css` (a tile colour of its own) |
+   | the screen | `app/web/screens/<app>/`; in `app/web`: `app.js` (its import, and `...<app>.screens`: each module says its own), `apps.js` (name, icon), `index.html` (its sheet), `screens/home.css` (a tile colour of its own) |
 
 4. CI. The walk opens every screen of the real window on made-up answers and
    looks at what is drawn; an app has a section of it:
 
    | What | Where |
    |---|---|
-   | the steps, and the command's made-up answer | `app/tauri/src/walk_<app>.rs`, named in `walk.rs`: `SECTIONS`, `DESKTOP_SECTIONS`, `walk_apps`, `answer` |
-   | which change walks it, and for how long | `.github/units.py`: `SECTIONS`, `WALKED`, `SCREENS`, `WALK_FILES`; `.github/walk-shards.py`: `SECONDS` |
+   | the steps, the command's made-up answer, how long they take | `app/tauri/src/walk/<app>.rs`, found by itself; `walk_apps` in `walk.rs` |
+   | which change walks it | found by its name; `.github/units.py` only for what more than one section shows |
    | the crate's tests | `app/package.nix`; `.github/workflows/app.yml`, three times |
 
 5. Then, and after each later change of a dependency or a `pub` item:

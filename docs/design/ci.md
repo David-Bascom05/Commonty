@@ -1348,7 +1348,7 @@ a unit's api.txt, tests/contract*.rs,     that unit and every unit above it
 app/web/screens/<service>/                the walk's <service> section
 app/web/shared/<part>/                    the sections of the screens that load it
 other app/web, app/isolation              the whole walk
-walk.rs: steps of a section               that section
+app/tauri/src/walk/<section>.rs           that section (settings: org too; shell: all)
 app.yml: a job                            that job, whole
 Cargo.toml, Cargo.lock                    the crates whose outside crates changed,
                                           and every unit above them
@@ -1369,6 +1369,15 @@ The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up,
 Home, the offline banner, locking) and one section a service. Each starts from
 Home, so it holds alone; `NEEDS` names the one that relies on another
 (`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
+
+A section is one file, `app/tauri/src/walk/<section>.rs`, and is listed nowhere:
+the build finds it (`app/tauri/build.rs`), and so does `units.py`. Its `PART`
+holds its steps with their place in the walk (between two places there is always
+room), its made-up account's answers, its helpers on the page, and
+`//! Seconds:` says how long it takes on a machine. `walk.rs` is what walks
+them, and the little they share. A file that two sections need runs only its
+own section on a pull request; the release's run walks everything.
+
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
 splits them over up to five machines of about equal time (`shards`); each
 walks the shell and its share. One of them, counted as such, also runs the

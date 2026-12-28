@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# By hand: a GPU
 """LoRA fine-tune of a small decision model on monty-gen's examples.
 
 Loss is on the target only: the prompt (the screen, the lists, the message) is

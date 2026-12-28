@@ -9,34 +9,45 @@
 # skipped, and run in the release's run (changes.py).
 # Tests: .github/tests/test_units.py
 import os
+import re
 import tomllib
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-# The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"]
+# The walk's sections are its files (app/tauri/src/walk/<section>.rs), in the
+# order it walks them; "shell" always walks. A new one is found by itself, with
+# the crate, the screens and the made-up answers of its name; what is another
+# section's as well is listed below
+WALK = "app/tauri/src/walk"
+
+
+def walk_files():
+    """{section: its file's text}, in the walk's order"""
+    out = {}
+    for f in os.listdir(os.path.join(ROOT, WALK)):
+        if f.endswith(".rs"):
+            with open(os.path.join(ROOT, WALK, f), encoding="utf-8") as t:
+                out[f[:-3]] = t.read()
+    return dict(sorted(out.items(), key=lambda kv: (int(re.search(r"\bdesktop: &\[\((\d+)", kv[1])[1]), kv[0])))
+
+
+WALKS = walk_files()
+SECTIONS = list(WALKS)
+
+
+def named(pattern):
+    """{path: [section]} of what bears a section's name"""
+    return {pattern.format(s): [s] for s in SECTIONS if os.path.exists(os.path.join(ROOT, pattern.format(s)))}
+
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
 # crate is every section when its own code changes, the shell alone when it
 # runs only as a dependent
-WALKED = {
+WALKED = {f"commonty-app-{s}": [s] for s in SECTIONS if os.path.exists(os.path.join(ROOT, "app", s, "Cargo.toml"))} | {
     "commonty-app": ["shell"],
     "commonty-app-core": SECTIONS,
     "commonty-app-device": ["settings", "files"],
-    "commonty-app-files": ["files"],
-    "commonty-app-photos": ["photos"],
-    "commonty-app-movies": ["movies"],
-    "commonty-app-mail": ["mail"],
-    "commonty-app-git": ["git"],
-    "commonty-app-computers": ["computers"],
-    "commonty-app-passwords": ["passwords"],
-    "commonty-app-games": ["games"],
-    "commonty-app-org": ["org"],
-    "commonty-app-pages": ["pages"],
-    "commonty-app-music": ["music"],
-    "commonty-app-projects": ["projects"],
-    "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
     "commonty-app-updater": ["shell"],
@@ -44,24 +55,11 @@ WALKED = {
 
 # the window's pages: a service's screens are its section's; the rest of
 # the pages (app.js, the kit, styles, fonts) are every section's
-SCREENS = {
-    "app/web/screens/ai": ["ai"],
-    "app/web/screens/computers": ["computers"],
+SCREENS = named("app/web/screens/{}") | {
     "app/web/screens/images": ["computers"],
-    "app/web/screens/files": ["files"],
-    "app/web/screens/games": ["games"],
-    "app/web/screens/git": ["git"],
-    "app/web/screens/mail": ["mail"],
-    "app/web/screens/movies": ["movies"],
-    "app/web/screens/pages": ["pages"],
-    "app/web/screens/passwords": ["passwords"],
-    "app/web/screens/photos": ["photos"],
-    "app/web/screens/music": ["music"],
-    "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
     "app/web/screens/settings/projects.js": ["settings", "projects"],
-    "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
@@ -74,20 +72,16 @@ SCREENS |= {"app/web/shared/preview": ["git", "mail"], "app/web/shared/photo": [
             "app/web/licences": ["settings"], "app/web/whatsnew.txt": ["settings"]}
 PAGES = ["app/web", "app/isolation"]
 
-# the walk's own files: its fixtures of one service, else every section
-WALK_FILES = {
-    "app/tauri/src/walk_ai.rs": ["ai"],
-    "app/tauri/src/walk_movies.rs": ["movies"],
-    "app/tauri/src/walk_games.rs": ["games"],
-    "app/tauri/src/walk_pages.rs": ["pages"],
+# the walk's own files: a section's steps and its made-up answers are that
+# section's; the shell's, which every walk starts with, are every section's
+WALK_FILES = named("app/tauri/src/walk_{}.rs") | {
+    # organisations' steps start from Settings
+    "app/tauri/src/walk/settings.rs": ["settings", "org"],
     "app/tauri/src/walk_pdf.rs": ["files"],
-    "app/tauri/src/walk_music.rs": ["music"],
-    "app/tauri/src/walk_projects.rs": ["projects"],
-    "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_ssh.rs": ["computers"],
-    "app/tauri/src/walk_org.rs": ["org"],
 }
-WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
+WALK_FILES = {k: v for k, v in named(WALK + "/{}.rs").items() if v != ["shell"]} | WALK_FILES
+WALK_ALL = ["app/tauri/src/walk.rs", WALK + "/shell.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
             "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
 
@@ -214,10 +208,8 @@ def promise(f, d):
     return rel in ("api.txt", "Cargo.toml", "build.rs") or (rel.startswith("tests/contract") and rel.endswith(".rs"))
 
 
-def plan(files, names, deps, walked=None):
-    """What a change runs. files None: everything (main, tags, an unknown range).
-    walked: the sections of a file of the whole walk of which only some steps changed"""
-    walked = walked or {}
+def plan(files, names, deps):
+    """What a change runs. files None: everything (main, tags, an unknown range)."""
     dirs = sorted(deps)
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
@@ -256,7 +248,7 @@ def plan(files, names, deps, walked=None):
         if f in WALK_FILES:
             sections.update(WALK_FILES[f])
         if f in WALK_ALL:
-            sections.update(walked.get(f, SECTIONS))
+            sections.update(SECTIONS)
     walk = bool(sections)
     if walk:
         sections.add("shell")
@@ -274,13 +266,11 @@ def plan(files, names, deps, walked=None):
 
 
 # The walk over up to SHARDS machines side by side: seconds each section took
-# in one whole walk, to share them out evenly; only the balance depends on
-# these. Measured on GitHub's machines, 2026-12-26, run 52003770257 (Movies
-# with its player's own window); ai's in a cloud session
+# in one whole walk, to share them out evenly; only the balance depends on these
 SHARDS = 5
-SECONDS = {"mail": 35, "photos": 228, "movies": 231, "files": 154, "git": 103, "settings": 81, "games": 87,
-           "computers": 66, "org": 10, "passwords": 143, "pages": 138, "projects": 181, "music": 107,
-           "ai": 90}
+# `//! Seconds:` in the section's file; one that does not say counts as a middling one
+UNMEASURED = 200
+SECONDS = {s: int(m[1]) if (m := re.search(r"(?m)^//! Seconds: (\d+)$", t)) else UNMEASURED for s, t in WALKS.items() if s != "shell"}
 # the tests beside the walk, on the first machine: the window that comes back
 # and the locked app (42), Developer settings (173), hostile mail (86)
 AGENT = 301

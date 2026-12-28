@@ -43,3 +43,9 @@ export const bugReport = {
       what, copy, shown);
   },
 };
+
+// the screens app.js opens by name
+export const screens = {
+  whatsNew,
+  bugReport,
+};

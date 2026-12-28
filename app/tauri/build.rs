@@ -41,6 +41,7 @@ fn main() {
         .collect();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("web_scripts.rs");
     std::fs::write(out, format!("pub const SCRIPTS: &[(&str, &str)] = &[\n{list}];\n")).unwrap();
+    walk_parts();
     own_symbols();
     commit();
     // our sources' texts, for an error's own words (core's phrases.rs)
@@ -50,6 +51,22 @@ fn main() {
     }
     let phrases = commonty_app_core::phrases::collect(&root);
     std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("phrases.txt"), phrases).unwrap();
+}
+
+// The walk's sections are the files of src/walk: found, so that a new one is
+// listed nowhere (src/walk.rs, Part)
+fn walk_parts() {
+    let dir = here().join("src/walk");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut names: Vec<String> = std::fs::read_dir(&dir).expect("src/walk").map(|e| e.expect("src/walk").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let mut out: String = names.iter().map(|n| format!("#[path = {:?}]\nmod {n};\n", dir.join(format!("{n}.rs")).display().to_string())).collect();
+    out += &format!("pub const SECTIONS: &[&str] = &{names:?};\n");
+    out += &format!("const PARTS: &[(&str, Part)] = &[{}];\n", names.iter().map(|n| format!("({n:?}, {n}::PART)")).collect::<Vec<_>>().join(", "));
+    std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("walk_parts.rs"), out).unwrap();
 }
 
 // The app carries its own SQLite, and the system's libraries it loads (NSS

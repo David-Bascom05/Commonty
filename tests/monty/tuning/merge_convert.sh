@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# By hand: a tuned adapter's acceptance on the laptop (tests/monty/tuning)
 # Merge a LoRA adapter into its base and make the GGUFs.
 #   merge_convert.sh BASE ADAPTER_DIR OUT_DIR LLAMA_CPP_DIR
 set -euo pipefail

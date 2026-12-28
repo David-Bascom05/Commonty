@@ -32,3 +32,8 @@ export const docs = {
   // the header's search button on a phone
   onSearch() { screen?.find(); },
 };
+
+// the screens app.js opens by name
+export const screens = {
+  docs,
+};

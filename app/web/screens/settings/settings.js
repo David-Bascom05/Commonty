@@ -1274,3 +1274,26 @@ export const closedAccount = {
       restore));
   },
 };
+
+// the screens app.js opens by name
+export const screens = {
+  settings,
+  devOn,
+  addDevice,
+  addPasskey,
+  addKey,
+  password,
+  changePin,
+  addBox,
+  closeAccount,
+  closedAccount,
+  licences,
+  replaceRecovery,
+  checkRecovery,
+  askRecovery,
+  finishAskRecovery,
+  cancelAskRecovery,
+  finishRecovery,
+  decideRemoval,
+  renewRecovery,
+};

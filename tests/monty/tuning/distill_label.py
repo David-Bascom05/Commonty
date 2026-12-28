@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# By hand: a GPU and a teacher model
 """Ask a large teacher model (a llama-server on 127.0.0.1) for phrasings of
 what members say, one batch per registry entry, and write them as cases for
 `monty-gen from-cases`. The teacher is shown only the entry's id, title and

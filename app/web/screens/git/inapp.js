@@ -76,3 +76,8 @@ export const git = {
     return true;
   },
 };
+
+// the screens app.js opens by name
+export const screens = {
+  git,
+};

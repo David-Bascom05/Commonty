@@ -1,3 +1,4 @@
+# By hand: a debugging script, not a test
 box.start()
 box.wait_for_unit("multi-user.target")
 image = box.succeed("python3 -c \"import json; print([i['path'] for i in json.load(open('/etc/commonty-ci/config.json'))['installed']['images'].values()][0])\"").strip()

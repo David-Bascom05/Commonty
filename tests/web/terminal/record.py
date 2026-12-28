@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# By hand: as root: runs vim, htop and tmux
 # Records what real programs print, for tests/web/terminal.test.mjs: each one
 # run in an 80 by 24 terminal with nothing of this computer around it, its
 # keys typed, its bytes kept as they came (<name>.bytes), and the screen tmux

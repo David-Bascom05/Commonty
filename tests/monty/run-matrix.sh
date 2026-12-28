@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# By hand: the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
 # Every GGUF in a folder through monty-bench, results under OUT/<model>/.
 #   tests/monty/run-matrix.sh MODELS_DIR OUT_DIR [extra llama-server flags]
 # Needs llama-server on PATH and a built monty-bench. Run it through lapcap on

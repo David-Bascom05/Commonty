@@ -35,9 +35,9 @@ ELSEWHERE = {
 }
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
-BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
-            "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "photos",
-            "projects-monty", "provenance", "updates"}
+BY_CARGO = {"app-audit", "provenance", "updates"}
+# and every package built with its tests
+WITH_TESTS = re.compile(r"(?m)^  ([\w-]+) = pkgs\.callPackage \S+ \{ runTests = true; \};")
 
 # checks no workflow runs, and why. A VM test or a name a workflow builds needs
 # no entry
@@ -72,70 +72,48 @@ FOUND = {
     "tests/web": (".github/tests/test_web.py", '"tests/web"'),
 }
 
-# every other test file, and the line that runs it: (file with the line, line)
-FILES = {
-    "workers/*/*.test.mjs": ("tests/default.nix", None),  # in a `node --test` line
-    ".github/tests/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
-    ".github/release/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
-    ".github/storage/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
-    ".github/runner/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
-    "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
-    "tests/extension/details.test.mjs": (".github/tests/test_web.py", "tests/extension/details.test.mjs"),
-    "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
-    "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
-    "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
-    "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
-    "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
-    "tests/prebuilt.sh": None,  # used by nothing any more, to be deleted
-    "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
-    "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
-    "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
-    "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
-    "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
-    "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
-    "tests/kit/picker.sh": ("tests/default.nix", "${./kit/picker.sh}"),
-    "tests/errors/errors.sh": ("tests/default.nix", "${./errors/errors.sh}"),
-    "tests/web/lists-test.sh": ("tests/default.nix", "${./web/lists-test.sh}"),
-    # helpers and scripts a person runs, not tests of their own
-    "tests/photos/samples.sh": (".github/workflows/package.yml", "bash tests/photos/samples.sh"),
-    "tests/movies/walk-film.sh": ("app/check-native-ui.sh", "tests/movies/walk-film.sh"),
-    "tests/fixtures/test-library/make.sh": None,  # makes a fixture
-    "tests/android/signin.sh": None,  # sourced by walk.sh
-    "tests/android/after.sh": None,  # sourced by walk.sh
-    "tests/android/walk.sh": None,  # the android-vm check, above
-    "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
-    "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
-    "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
-    "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
-    "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
-    # the box's programs as the updater's simulator stands in for them
-    "tests/updates/sim/fake.sh": (".github/workflows/app.yml", "tests/updates/sim/sim.py"),
-    "tests/disks/sim/fake.sh": (".github/workflows/os.yml", "tests/disks/sim/sim.py"),
-}
-
-# scripts under tests/ that nothing runs, and why not: everything else under
-# tests/ that is Python or JavaScript is read by a check (a VM test's
-# <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
-UNUSED = {
-    # makes the recordings that tests/web/terminal.test.mjs reads
-    "tests/web/terminal/record.py": "by hand, as root: runs vim, htop and tmux",
-    # a debugging run of the Windows guest that ends by raising; no check
-    # names it
-    "tests/ci/ci-vm-windows-debug.py": "a debugging script, not a test",
-    # the unlock service's first stand-in; the VM tests run the real Worker
-    # (tests/disks/worker.nix) and nothing has read this since
-    "tests/unlock/worker.py": "superseded by workers/unlock/worker.js",
-    # a tuned adapter's making, on the laptop with a GPU and a teacher model
-    # (tests/monty/tuning/README.md)
-    "tests/monty/tuning/distill_label.py": "by hand: a GPU and a teacher model",
-    "tests/monty/tuning/train_lora.py": "by hand: a GPU",
-}
+# what starts tests: the workflows, the checks' list, and what app.yml walks with
+STARTS = ["tests/default.nix", "app/check-native-ui.sh"]
+# folders whose test_*.py os.yml finds and runs
+PYTHON = "for d in tests release runner storage"
 
 TEST = re.compile(r"#\[(tokio::)?test\b|proptest!")
 
 
 def text(path):
     return (ROOT / path).read_text()
+
+
+def reached(files):
+    """The files that something which runs names: a script by its folder and
+    name, or by its name alone from its own folder or when no other has it.
+    Comments name nothing"""
+    todo = [w for w in files if w in STARTS or w.startswith(".github/workflows/")]
+    todo += [f for f in files if re.fullmatch(r"\.github/(tests|release|runner|storage)/test_\w+\.py", f) and PYTHON in text(".github/workflows/os.yml")]
+    seen, rest = set(todo), {f for f in files if f.startswith(("tests/", "workers/", "proofs/", ".github/"))}
+    of = {}
+    for f in rest:
+        of.setdefault(os.path.basename(f), []).append(f)
+    while todo:
+        at = todo.pop()
+        # this file's own lists run nothing
+        if not at.endswith((".nix", ".sh", ".py", ".yml", ".mjs", ".js")) or at == ".github/tests/test_checks_run.py":
+            continue
+        said = re.sub(r"(?m)(^|\s)(#|//).*$", "", (ROOT / at).read_text(errors="replace"))
+        for path in set(re.findall(r"[\w./-]*\w", said)):
+            folder, _, name = path.rpartition("/")
+            for f in of.get(name, ()):
+                beside = os.path.dirname(f) == os.path.dirname(at) or len(of[name]) == 1
+                if f not in seen and (beside or folder and os.path.basename(folder) == f.split("/")[-2]):
+                    seen.add(f)
+                    todo.append(f)
+    return seen
+
+
+def by_hand(f):
+    """Why nobody but a person runs it, as the script itself says at its top"""
+    said = re.search(r"(?m)^# By hand: (.+)$", "\n".join(text(f).splitlines()[:12]))
+    return said and said[1]
 
 
 def workflows():
@@ -170,7 +148,8 @@ class Checks(unittest.TestCase):
         missing = sorted(n for n, vm in checks().items()
                          if not vm and n not in ran and n not in ELSEWHERE and n not in ALLOWED
                          # built by the VM tests that boot them
-                         and n not in BUILT_BY_VM_TESTS and n not in BY_CARGO)
+                         and n not in BUILT_BY_VM_TESTS and n not in BY_CARGO
+                         and n not in WITH_TESTS.findall(text("tests/default.nix")))
         self.assertEqual(missing, [], "add each to a workflow (nixchecks.py), or say why not")
 
     def test_the_lists_hold_only_what_is_there(self):
@@ -198,30 +177,23 @@ class Checks(unittest.TestCase):
 
 class Files(unittest.TestCase):
     def test_every_test_file_is_run(self):
-        found = set()
-        for pattern in ("**/*.test.mjs", "**/test_*.py", "**/*_test.py", "tests/**/*.sh", ".github/**/test_*.py"):
-            found |= {os.path.relpath(f, ROOT) for f in glob.glob(f"{ROOT}/{pattern}", recursive=True)}
-        found = {f for f in found if not {"node_modules", "target"} & set(f.split("/"))}
+        files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-co", "--exclude-standard"], capture_output=True, text=True, check=True).stdout.split("\n")
+        files = [f for f in files if f and (ROOT / f).is_file()]
         for where, line in FOUND.values():
             self.assertIn(line, text(where))
-        listed = [f for f in FILES if f.endswith(".test.mjs") and any(f.startswith(d + "/") for d in FOUND)]
-        self.assertEqual(listed, [], "found and run by themselves now: take these lines out, and their cp and node --test in tests/default.nix")
-        for f in sorted(found):
-            if f.endswith(".test.mjs"):
+        ran = reached(files)
+        for f in files:
+            name = os.path.basename(f)
+            if name.endswith(".test.mjs"):
                 self.assertIn("node:test", text(f), f"{f} holds no test node would run")
                 if any(f.startswith(d + "/") for d in FOUND):
                     continue
-            rule = [p for p in FILES if pathlib.PurePath(f).match(p)]
-            self.assertTrue(rule, f"nothing runs {f}: add the job, and it here")
-            if FILES[rule[0]] is None:
+            elif not (re.fullmatch(r"test_.*\.py|.*_test\.py", name) or f.startswith("tests/") and name.endswith(".sh")):
                 continue
-            where, line = FILES[rule[0]]
-            if line is None:
-                folder_file = "/".join(f.split("/")[-2:])
-                run = " ".join(l for l in text(where).splitlines() if "node --test" in l)
-                self.assertIn(folder_file, run, f)
-            else:
-                self.assertIn(line, text(where), f)
+            if by_hand(f):
+                self.assertFalse(f in ran, f"{f} is run by a check now: take its By hand line out")
+                continue
+            self.assertTrue(f in ran, f"nothing runs {f}: name it in a check or a workflow, or say at its top `# By hand: ` and why")
 
     def test_every_script_under_tests_is_read_by_a_check(self):
         default = text("tests/default.nix")
@@ -241,11 +213,9 @@ class Files(unittest.TestCase):
             stem = parts[-1].rsplit(".", 1)[0]
             used = (len(parts) == 3 and ((parts[1], stem) in pairs or stem in scripts)) or any(
                 parts[-1] in t and g != f for g, t in readers.items())
-            if f in UNUSED:
-                self.assertFalse(used, f"{f} is read by a check now: take it off UNUSED")
-            elif not used:
+            if not used and not by_hand(f):
                 left.append(f)
-        self.assertEqual(left, [], "nothing reads these: a check, or UNUSED with why not")
+        self.assertEqual(left, [], "nothing reads these: a check, or `# By hand: ` and why at its top")
 
     def test_every_crate_s_tests_are_run(self):
         ran = set(re.findall(r"-p (commonty[a-z-]*)", workflows()))
