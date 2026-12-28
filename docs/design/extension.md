@@ -4,10 +4,13 @@ Status: the first piece is built: choose a login field, press a login in the
 menu, and it is filled; the same from the popup. And a login sent is offered
 for saving, a changed password for updating; one-time codes are filled in
 fields that ask for one; a field for a new password is offered a strong one;
-the popup looks through all logins; a right-click on a field fills or saves a
-login where the finder saw none. For Chrome, Chromium, Edge
+the popup looks through all logins, opens a site and fills it there in one
+press, and copies a user name, password or code; after a login the menu for
+its code comes up by itself; a right-click on a field fills or saves a
+login where the finder saw none; a card or an address is filled in a page's
+own form after a yes in Commonty. For Chrome, Chromium, Edge
 and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
-plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
+plan. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
 
 **Version 1** fills user names, passwords, one-time codes, passkeys, cards
 and addresses; offers to save and to update; makes passwords; shows a list
@@ -63,7 +66,7 @@ Each has a test of that name before the part ships: in
 | Look-alike names | Compared letter for letter; a name in mixed alphabets is shown in its plain `xn--` form. Nothing fits, so nothing is offered | `look_alike_is_not_offered` |
 | Filling unasked | Never without a press: a script in a page, an advert's too, can read a field once filled, so filling at load would hand over logins nobody meant to use | `nothing_before_a_press` |
 | Hidden fields and frames | Only fields that are drawn; the menu names what it fills. In a frame of another site: nothing yet; later, that frame's own site only, after a question in the browser's own window naming both sites | `hidden_and_foreign_frames` |
-| Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in the browser's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
+| Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in Commonty's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
 | The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box after a person's press in a field, and from whether it stays and how high it is, whether there is a login for this site and about how many; not whose, nor any word of them | `page_learns_no_item` |
 | Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever. A login just sent is held in the worker's memory, three minutes at most, until it is answered for; the question itself never gets the password | `no_secret_before_press` |
 | Another program poses as the browser | The app reads from the system who asks. The command must be started by the browser, with no other program between, for our extension's name. Not told apart: a script the browser starts that turns into our command (`exec`), see below | `started_by_the_browser` |
@@ -71,7 +74,17 @@ Each has a test of that name before the part ships: in
 | A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
 | The browser asks for everything | More than 30 different sites in a minute, or 30 different logins in an hour: the app's own window asks, also at "Allow everything"; after a no, nothing new for a minute. More than ten different logins in a minute are refused without a question. Tabs that come back ask nothing: only a press does | `a_rush_is_stopped`, `many_logins_in_an_hour_are_asked_about`, `a_browsers_questions_are_asked_at_every_level`, `fifty tabs at once` |
 | A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
-| The popup's search reads every name | It answers with eight at most, by name, user name and website alone, without a secret. More than 100 different logins in an hour are asked about in the app, also at "Allow everything". One found for another site opens that site and is never filled on this one | `a_search_through_everything_is_asked_about`, `a_search_says_no_secret_and_fills_nothing_elsewhere` |
+| A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
+| What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
+| A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, naming that site whole and what it gets; only the parts in sight; https only; one height | `a_card_is_given_after_a_yes_each_time`, `the_question_says_all_that_is_given`, `a_sites_owner_is_set_apart`, `a_card_goes_over_https_or_to_this_computer_alone`, `a field nobody sees is neither asked for nor filled`, `a_frame_gets_a_card_by_its_own_name`, `a frame the browser does not vouch for, or nobody sees, gets no card`, `a_site_learns_no_card_and_gets_none_unasked` |
+| A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
+| A page asks without a press whether a passkey of its own is here | Nothing before a press, one request for each, and every no alike in words and time | `a_page_that_asks_silently_learns_nothing` |
+| A site has a passkey made for another, or without anyone knowing | For its own name alone, after a press on the page and one on the question; kept before the site hears of it | `one_is_made_for_the_very_site_alone`, `no passkey is made unasked, for another site, or after a no` |
+| A site is told the person was proven when nobody was | Only by the PIN given for that one request | `a_passkey_signs_for_its_site_and_says_proven_only_after_the_pin` |
+| Something of a login is stored in the browser | Settings alone, read back whole | `what is stored` |
+| A form is sent that a person did not mean to send | Off until it is chosen; one clear button, everything filled, else left | `signs in by itself only once that is chosen` |
+| A page brings up the menu for a code | Only in the tab, on the very site, and within three minutes of a login with codes being filled there; once, for that login alone; filled by a press like any other. What the extension keeps for it is the login's id | `the code after a login comes up by itself` |
+| The popup's search reads every name | It answers with eight at most, by name, user name and website (with its path) alone, without a secret. More than 100 different logins in an hour are asked about in the app, also at "Allow everything". One found for another site opens that site and is never filled on this one | `a_search_through_everything_is_asked_about`, `a_search_says_no_secret_and_fills_nothing_elsewhere` |
 | A page tries passwords by sending its form again and again: whether the question to save comes up shows if one was right | Ten logins sent on one site in a minute are compared, whatever came of them; then no question comes up. So a page can try ten a minute, for as long as a person goes on pressing there, on the logins of its own site and of a host it is inside of, or that is inside it; never on one that asks for the PIN | `a_page_cannot_guess_a_password`, `a_site_has_ten_logins_a_minute_compared` |
 | Something is written among the passwords made | From a browser only one made for it since Passwords was opened, once it is used | `a_browser_keeps_only_a_password_that_was_made_for_it` |
 | A bad update | Below | `package_is_the_source` |
@@ -97,10 +110,102 @@ takes a second signature of ours, so a stolen store account is not enough: we
 turn that on. No code is fetched. The files shipped are the source, unbuilt,
 so anyone can compare them.
 
+**Cards and addresses** belong to no site, so any site could try for one:
+
+- **A press in the field** brings up the first (favourites first), with a
+  card's last four digits or a person's name; the others after one more press.
+- **The person is asked every time in Commonty's own window**, which names the
+  site and each thing it gets, the security code, phone and e-mail too; the
+  PIN as well for one that asks for it. A press taken by a trick in the page
+  gives nothing. A yes is for one entry, those parts and that site, once,
+  within 30 seconds; after a no that site has no more questions for a minute.
+- **The site's name is shown whole**, wrapped, never cut, and the part that
+  says whose it is set apart: the last two words, or three as in `shop.co.uk`,
+  as there is no public list of endings yet. A name in another script is shown
+  in its `xn--` form, so one that looks like another does not pass for it.
+- **Only the parts the form shows** leave the app: no security code for a form
+  without a field for it. A field that is faded, cut off, moved away or under
+  something else is not asked for, and not filled; one in the background's own
+  colour, or under something that lets presses through, is not told from others,
+  so the question names what it would get. Passport and national numbers are never offered.
+- **Over https alone**, or on this computer itself: a name in the house is
+  whoever's answers to it.
+- **In a payment company's frame**, as many shops have it, cards alone, and
+  only where the shop and the company are both on https. The question says
+  who gets the card, the company, and the shop it is shown on; a no holds both
+  back. Whose frame and whose page it is are the browser's record of who sent
+  the message; a sandboxed frame has no site, and one inside another frame is
+  not looked at: both get nothing. Such a frame is often as low as its one
+  field, so the menu is drawn in the window's page. The frame says a word made
+  for this once to that page, and the browser says which frame it came from; it
+  must be in sight. After one yes each frame of that very site on the page
+  gets what its own fields show, and no other frame gets anything.
+- **What a page can notice**: that some card or address is kept, once a person
+  presses in such a field, and after a press on "Others" that there is more
+  than one; not how many, the menu being always as high.
+- Dates go in as the field writes them; in a list the entry that says the same
+  is chosen, months and countries in the page's language too, or none.
+
+**Passkeys**: signing in with one that is kept in a login. A script of ours in
+the page (`passkeys.js`) takes the page's call and asks; the page can see and
+change that script, so nothing it says is believed:
+
+- **Whose site it is** comes from the browser's own record of the frame that
+  asked, never from the page or our script in it. The app holds the name the
+  page wants a passkey for against that site: itself or one it is under, over
+  https. Only the window's own page is answered, no frame in it.
+- **The key** stays in the app, which writes what is signed itself, the site's
+  name in it. The browser gets the signature.
+- **Only after a press on the page**, one request for each, within five
+  seconds. A page that asks by itself gets nothing, and the app is not asked:
+  it would know its visitors by their passkeys, signed out too.
+- **Every no is the same**: none here, not pressed, not allowed, locked. The
+  same answer, after the same 0.7 seconds; then the browser's own window.
+- **A press** in our question picks the passkey, by the rules of the menu.
+- **"The person is proven"** is told to the site only after the PIN was given
+  in Commonty's window for that one request, tied to it by its challenge. A
+  site that insists on it, or a login that asks for its PIN, asks each time.
+- **None that fits, locked, "Another way"**, or a request without a window
+  (under a field, by itself): the browser's own window, as without us.
+
+**Making one** goes the same way, by the same rules: only after a press on the
+page, every no alike, the site by the browser's word.
+
+- **The question** names the site and the user name the site gives, and says
+  where it is kept: that person's login for this very site, or a new one.
+- **Kept first**, then the site hears of it. If it cannot be saved, there is none.
+- **For the exact site only**, until there is a public list of domain endings:
+  `www.shop.example` cannot have one for `shop.example`. The browser's own
+  window comes up there, as it does for a security key.
+- The site gets the public half, and no word of what made it. "The person is
+  proven" is said as above, after the PIN for that one request.
+
+**A copied password** is put on the clipboard by the app and taken off again
+by it after 90 seconds, if nothing else was copied since (passwords.md,
+Copying): a browser lets an extension do the second only with leave to read
+all that is copied, which is not asked for. The password does not come to the
+browser at all. Locked, closed, not running, or on a desktop that lets only
+the window in front copy, the popup says so and nothing is copied.
+
+**Settings** (`settings.js`) are the one thing the extension stores, in the
+browser on this computer: whether it signs in by itself, off until a person
+turns it on in the popup; and the names of the sites where a person pressed
+"Not on this site", as `shop.example`, never a page's address. There no menu,
+code or question to save comes by itself, and the app is not asked; the popup
+and a right-click work as before. It is taken back in the popup's settings;
+the browser clears the name from its file some time later. No login or search
+is kept. A test reads all that is stored after every other test, by the
+browser's word and in its files.
+
+**Signing in by itself**: after a press has filled a form whole, the form's own
+button is pressed. Not when something else there is empty, when more than one
+button could be meant ("Sign in with ..." never is), for a made password, or
+for fields named by hand; then the form is filled and left.
+
 **Permissions**: reading and changing pages on all sites (to find fields;
 the browser words it frighteningly, so the first start explains it before);
 `nativeMessaging` (the app); `scripting` (the finder only where there is a
-field); `storage` (options, no item); `contextMenus` (a right-click on a field). Asked only when wanted:
+field); `contextMenus` (a right-click on a field). `storage` (settings, no item). Asked only when wanted:
 `privacy`, to turn off the browser's own saving. Not history, tabs or traffic.
 
 ## Browsers
