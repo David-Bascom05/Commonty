@@ -10,8 +10,8 @@ def order(o):
     env = box.succeed(f"echo {shlex.quote(json.dumps(o))} | sign-order {seq[0]}").strip()
     return json.loads(box.succeed(f"echo {shlex.quote(env)} | commonty-compute-box order {CONF}"))
 
-def settings(cid, name, node):
-    return dict(id=cid, name=name, os="nixos", cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
+def settings(cid, name, node, os="nixos"):
+    return dict(id=cid, name=name, os=os, cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
                 homeBytes=GIB, where="any", nested=False, networks=[dict(network=net, node=node)])
 
 def inside(uid, cid, cmd, stdin="-"):
@@ -118,3 +118,23 @@ with subtest("a computer left running starts again once the network's socket com
     # the one that worked
     events = [e["what"] for e in now("craft.alice")["ok"]["events"]]
     assert events[-1] == "started" and "failed" in events, events
+
+with subtest("a new game server comes up, and its runner answers"):
+    order(dict(do="delete", id=B))
+    order(dict(do="purge", id=B))
+    order(dict(do="create", settings=settings(B, "b", "replica.blog.alice", os="games"), user="dana", ssh_keys=[key]))
+    # the guest's console, which QEMU keeps nowhere: read from its first line
+    box.succeed(f"systemd-run --unit guest-console --setenv=PATH=/run/current-system/sw/bin -- sh -c 'until socat -u UNIX-CONNECT:/run/commonty-compute/{B}/vm/console.sock STDOUT 2>/dev/null; do sleep 0.1; done'")
+    retry(lambda _: started(B), timeout_seconds=120)
+    ask = shlex.quote(json.dumps(dict(node="replica.blog.alice", req=dict(do="status"))))
+    end = time.monotonic() + 300
+    # no settings were given: once it answers, it waits for them
+    while (a := json.loads(box.succeed(f"echo {ask} | commonty-compute-box game {CONF}"))).get("ok", {}).get("waiting") != "no settings yet":
+        if time.monotonic() > end:
+            box.execute("journalctl --no-pager -o cat -u guest-console | tail -n 300 >&2")
+            raise Exception(f"its runner does not answer: {a}")
+        time.sleep(1)
+    assert a["ok"]["vm"] is True and a["ok"]["spec"] is False, a
+    # its files are on the home disk, made at this first start, and its own
+    box.succeed(inside(62501, B, "findmnt -n -o SOURCE,FSTYPE /home") + " | grep -Eq '^/dev/vdb +ext4'")
+    box.succeed(inside(62501, B, "stat -c %U /home/container") + " | grep -qx container")

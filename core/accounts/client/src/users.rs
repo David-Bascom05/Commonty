@@ -129,6 +129,8 @@ pub struct Users {
     // changes are taken only with its word on their place
     pub(crate) names_key: Mutex<Option<Key>>,
     // each record as checked so far: only what is new is checked again
+    // how many kinds of things everybody in a record can take, as the service last said
+    pub(crate) kinds_known: Mutex<std::collections::BTreeMap<Key, u8>>,
     pub(crate) access_checked: Mutex<std::collections::BTreeMap<Key, commonty_accounts_worker::orgs::Checker>>,
 }
 
@@ -183,6 +185,7 @@ impl Users {
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
             access_seen: Mutex::new(std::collections::BTreeMap::new()),
             content_seen: Mutex::new(std::collections::BTreeMap::new()),
+            kinds_known: Mutex::new(std::collections::BTreeMap::new()),
             access_checked: Mutex::new(std::collections::BTreeMap::new()),
             names_key: Mutex::new(None),
         }

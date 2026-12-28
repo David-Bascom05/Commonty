@@ -24,6 +24,7 @@ crate: pub mod kept
 crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
+crate: pub mod openfiles
 crate: pub mod ownership
 crate: pub mod plans
 crate: pub mod played
@@ -261,6 +262,8 @@ crate::device: impl Device :: pub fn client_inner(&self, first: bool) -> Result<
 crate::device: impl Device :: pub fn file_exists(&self, name: &str) -> Result<bool, String>
 crate::device: impl Device :: pub fn get_file(&self, name: &str) -> Result<Vec<u8>, String>
 crate::device: impl Device :: pub fn git_address(&self) -> std::sync::MutexGuard<'_, Option<Served>>
+crate::device: impl Device :: pub fn hand_over(&self)
+crate::device: impl Device :: pub fn heard_whole(&self) -> Option<std::time::Instant>
 crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner>
 crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String>
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
@@ -392,7 +395,6 @@ crate::feed: #[derive(Default, Debug, Clone, PartialEq, Eq)] pub struct Pending 
 crate::feed: impl Drop for Running
 crate::feed: impl Feed
 crate::feed: impl Feed :: #[cfg(any(test, target_os = "android"))] pub fn signal(&self, p: Pending)
-crate::feed: impl Feed :: #[cfg(target_os = "android")] pub fn readers(&self) -> BTreeMap<String, Zeroizing<[u8; 32]>>
 crate::feed: impl Feed :: #[cfg(target_os = "android")] pub fn set_push(&self, handle: Vec<u8>)
 crate::feed: impl Feed :: pub fn follow(&self, transport: Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>, boxes: Vec<NodeAddr>, storage: Option<String>, client: &Client)
 crate::feed: impl Feed :: pub fn following(&self) -> Option<NodeKey>
@@ -400,6 +402,7 @@ crate::feed: impl Feed :: pub fn following_since(&self) -> Option<Instant>
 crate::feed: impl Feed :: pub fn offer(&self, gather: impl FnOnce() -> Vec<Vec<u8>>)
 crate::feed: impl Feed :: pub fn offered(&self) -> Vec<Vec<u8>>
 crate::feed: impl Feed :: pub fn reader(&self, prefix: &str) -> Option<Zeroizing<[u8; 32]>>
+crate::feed: impl Feed :: pub fn readers(&self) -> BTreeMap<String, Zeroizing<[u8; 32]>>
 crate::feed: impl Feed :: pub fn set_keeper(&self, k: Option<Arc<commonty_network::kept::Keeper>>)
 crate::feed: impl Feed :: pub fn set_reader(&self, prefix: String, seed: Zeroizing<[u8; 32]>)
 crate::feed: impl Feed :: pub fn set_shared(&self, readers: BTreeMap<String, Zeroizing<[u8; 32]>>)
@@ -624,6 +627,8 @@ crate::online: pub const MAIL: &str
 crate::online: pub const STORAGE: &str
 crate::online: pub const USERS: &str
 crate::online: pub fn answers(base: &str) -> bool
+crate::openfiles: #[cfg(not(target_os = "linux"))] pub fn raise()
+crate::openfiles: #[cfg(target_os = "linux")] pub fn raise()
 crate::ownership: impl Device
 crate::ownership: impl Device :: pub fn ban_account(&self, target: &[u8; 32]) -> Result<(), String>
 crate::ownership: impl Device :: pub fn ownership_open(&self, key: &dyn DeviceKey, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>
@@ -793,6 +798,7 @@ crate::shared: impl Device :: pub fn shared_save_file(&self, record:&str, name:&
 crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Result<Vec<commonty_app_core::commands::Thing>, String>
 crate::shared: impl Device :: pub fn shared_unkept(&self) -> u64
 crate::shared: impl Device :: pub fn shared_view(&self, name: &str, thing: Option<&str>) -> Result<commonty_app_core::commands::View, String>
+crate::shared: impl Device :: pub fn takes_kind(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> Result<bool, String>
 crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_device<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>

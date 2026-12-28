@@ -230,11 +230,13 @@ impl GuestsExt for Device {
         let mut s = self.guest_server_of(account, thing)?;
         let node = s["address"].as_str().unwrap_or_default().trim_end_matches(".internal").to_string();
         let status = self.game_ask(thing, &node, json!({ "do": "status" }));
+        let game = status.as_ref().and_then(|v| crate::games::catalogue().game(v["game"].as_str()?));
         s["state"] = crate::games::guests_state(status.as_ref());
         s["up"] = json!(status.as_ref().is_some_and(|v| v["vm"] == true));
         if status.is_some() {
             s["online"] = self.game_ask(thing, &node, json!({ "do": "players" })).map_or(Value::Null, |v| v["players"].clone());
-            s["mods"] = self.game_ask(thing, &node, json!({ "do": "mods" })).map(|v| v["mods"].clone()).unwrap_or(json!([]));
+            s["mods"] = self.game_ask(thing, &node, json!({ "do": "mods" })).map(|v| crate::games::mods_shown(game, &v)).unwrap_or(json!([]));
+            s["modded"] = json!(game.and_then(|g| g.mods.as_ref()).map(|m| m.players));
         }
         Ok(s)
     }

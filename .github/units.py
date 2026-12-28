@@ -41,6 +41,8 @@ WALKED = {
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
     "commonty-app-updater": ["shell"],
+    # nothing in the window uses it yet: its page brings a section of its own
+    "commonty-app-backup": ["shell"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of
@@ -90,7 +92,8 @@ WALK_FILES = {
     "app/tauri/src/walk_org.rs": ["org"],
     "app/tauri/src/walk_people.rs": ["shell"],
 }
-WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
+WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
+            "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
 
 # files outside a crate that crates read: the units they touch
@@ -277,14 +280,15 @@ def plan(files, names, deps, walked=None):
 
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
-# these. Measured on GitHub's machines, 2026-12-26 (Movies with its player's
-# own window); ai's in a cloud session
+# these. Measured on GitHub's machines, 2026-12-26, run 52003770257 (Movies
+# with its player's own window); ai's in a cloud session
 SHARDS = 5
-SECONDS = {"mail": 65, "photos": 330, "movies": 325, "files": 220, "git": 290, "settings": 230, "games": 165,
-           "computers": 145, "org": 100, "passwords": 375, "pages": 520, "projects": 370, "music": 375,
+SECONDS = {"mail": 35, "photos": 228, "movies": 231, "files": 154, "git": 103, "settings": 81, "games": 87,
+           "computers": 66, "org": 10, "passwords": 143, "pages": 138, "projects": 181, "music": 107,
            "ai": 90}
-# the agent, locked-app and mail-frame tests, on the first machine
-AGENT = 130
+# the tests beside the walk, on the first machine: the window that comes back
+# and the locked app (42), Developer settings (173), hostile mail (86)
+AGENT = 301
 # organisations' steps start from Settings (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}
 

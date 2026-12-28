@@ -278,8 +278,21 @@ its config like any other setting.
 
 - A server's world is the set of folders its game saves in, named per game
   in the catalogue (Minecraft's `world/`, Valheim's `worlds_local/`,
-  Satisfactory's `SaveGames/`), or the whole server folder for a game the
-  catalogue does not know.
+  Satisfactory's `SaveGames/`). For a game without such folders in the
+  catalogue it is every file that its install did not put there or that has
+  changed since (`core/games/runner/src/shipped.rs`): the runner notes each
+  file's size and time of last change when the install ends. In doubt a
+  file is in the backup, and a server installed before there was such a note
+  is backed up whole. What a failed install fetched counts as the install's
+  if a try after it ends well, and as the server's own once the game has run
+  in between. Folders only tools write to (Steam's, Wine's and the like) are
+  left out; when the server has files of its own there, its console names
+  them.
+- A backup also holds the server's mods and the settings files its recipe
+  names. A roll back puts those back only where they are missing: it takes no
+  mod away and changes none, on or off, whatever its version.
+- A backup of more than 2 GB is not taken into storage: the box can't hand it
+  out whole. It stays on the server, and the Worlds tab says so.
 - After each backup the owner's app takes it from the box into the owner's
   storage, encrypted like any file, keeping history (storage.md, History):
   every backup a version of `.commonty/games/<server id>/world.zip`, changed
@@ -424,6 +437,13 @@ Decided 2026-12-08 (David).
 - CurseForge later: its API needs a key and has its own terms.
 - Modrinth and Thunderstore need no key; the app asks them directly, with
   an identifying User-Agent as their terms ask.
+- Satisfactory's mods come from ficsit.app (David, 2026-12-26: "we need mod
+  support for all games"). Its API needs no key; its terms (read 2026-12-26)
+  allow it to any application that is not closed-source, and forbid
+  downloading far more than is usual: a file is fetched once for each time a
+  person adds it, and nothing is mirrored. Only versions with a LinuxServer
+  file for the build of the game the server runs are offered, and SML, the
+  loader, comes along as the dependency it is.
 
 ## Running a server
 
@@ -511,13 +531,87 @@ Built:
   lines name variables, never values), who may do what at a server (a
   guest joins and nothing more), chipping in and the allowance, auto-stop
   and the backup period with each game's defaults, and the state words.
+- Satisfactory's mods (`core/games/mods/src/ficsit.rs`): the newest version of
+  each that everything on the server allows (a mod's dependencies, and what
+  the mods already there require of them), one that fits left as it is.
+  The runner answers `mods` with the game's build, the number
+  in `Changelist` of `Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version`
+  (JSON, written by Unreal; ficsit.app's own ficsit-cli 0.7.1 reads the same),
+  and takes a mod of up to 256 MB in pieces (`mod-write`),
+  checks the whole's sha256, unpacks it beside the mod folder with the rules
+  every archive has, names it as its `.uplugin` is named and moves it in
+  whole, in the place of an older one. A redirect of a download is followed
+  only to a source's own hosts. With that file missing or without
+  such a number, or a mod whose `GameVersion` asks for another build, the box
+  refuses before it touches the server's folder. Tested with the real SML
+  3.12.1 and Smart! 35.1.8 from ficsit.app (2026-12-26, the two by-hand tests
+  in `core/games/mods` and `core/games/runner`), in a folder laid out like a
+  server's; not yet in one that Steam installed.
+- Mods by file (`core/games/catalogue/mods.json`, `core/games/runner/src/mods.rs`,
+  `app/games/src/games_mods.rs`): on the Mods tab a person drops or picks a
+  file, a zip or a folder. mods.json says for each of the 147 games where mods
+  go, what they end in and how they lie (`package`: a folder of its own;
+  `files`: loose files, a .pak with its .ucas and .utoc as one mod; `whole`:
+  the archive itself), what the person must still set (`say`), or why the
+  server takes none (`no`). A game with none of these says that mods can't be
+  added here yet. The box unpacks and checks: a mod folder can hold the game's
+  own files, so the box keeps which it put in (`.commonty/mods.json`) and
+  lists, switches, replaces and removes only those. Where a game loads only
+  what its own list names (Conan Exiles' modlist.txt, tModLoader's
+  enabled.json, Soldat's mapslist.txt) the box keeps that list, and for Conan
+  Exiles the order. Where the names stand among other settings (Wreckfest,
+  Onset, Luanti; mods.json, `tell`) they are written before each start, as
+  mods by id are. The folders come from each game's documentation; none has
+  been tried on a real server yet. Not covered: games that need a line in
+  their own config or a loader the catalogue does not install.
+- Mods by id (`core/games/mods/src/named.rs`, `core/games/runner/src/ids.rs`):
+  17 games whose server fetches its mods itself take a mod's id, or its page's
+  address where that has the id, pasted on the Mods tab. The app asks Steam
+  for a Workshop item's name, without a key, and refuses one of another game;
+  Steam not answering keeps none out. The box keeps the ids
+  (`.commonty/mod-ids.json`) and before each start writes them where the game
+  reads them (mods.json, `ids`: lines, a key, a JSON list, a variable of the
+  startup), beside what the person wrote there; only what it wrote is taken
+  out again. A change is used after a restart, when the game fetches it: the
+  tab says so. Neither the app nor the box downloads these mods. None has been
+  tried with a real game yet. Not built: sources that need an account or key.
+- A server keeps the runner it was made with, and its box may be many
+  releases newer. The runner refuses a description it can't read, and then
+  its server does not start, so `game` in a spec stays in the words of the
+  oldest runner in use, and what came later goes beside it (`spec.rs`,
+  `Told`). `core/games/core/tests/runner_v0_48.rs` reads today's description
+  of every game with 0.48's own code. Where that runner knows no mods for a
+  game, the Mods tab says that mods come with a new server.
+- Rebuild (`Job::rebuild` in `core/compute/box/src/host.rs`, the box's verb
+  in `core/games/box`): the box puts a server on its newest games image, with
+  that image's runner. /home stays, so the game, its world, backups, settings
+  and mods do. The box does it by itself, for the server's owner only, and
+  only while it has a newer image (`renew` in the status); the controller
+  takes no rebuild of a game server. The app has the game save and stop first.
+  In the app it is hidden (`Source::rebuilds`) until `games-rebuild-vm`, which
+  rebuilds a server made by 0.48, has passed: until then the Mods tab says the
+  line above. What could go wrong, and what keeps it from doing so:
+  - The power goes, or the new system does not come up: the new disk is made
+    beside the old one, then the record is written with it, then the old one
+    goes, then the server starts. A box that comes back goes by its record.
+    `again.rs`: a VM that does not come up then does when asked, and the power
+    lost on either side of the record.
+  - No room for the image, or a copy that fails: free space is looked at
+    before the copy, no piece of it stays, the VM is never turned off and its
+    game is started again. The owner is told why (`rebuildFailed`).
+  - No new disk can be made, or the record can't be written: the server runs
+    again on its old disk.
+  - The server's files belong to nobody it knows: the `container` user is
+    number 999 in the image (`guest.nix`), as 0.46 to 0.48 gave it.
+  - Someone else asks: the box takes the verb from the server's owner alone.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by
   community, a package's latest version and its dependencies (the BepInEx
   pack left to the game's egg); every file fetched only over https from
   the sources' own hosts, capped in size, and checked against the sha512
-  Modrinth lists. Tested on recorded answers.
+  Modrinth lists. For a modpack's server the loader and game version are
+  those of the pack its settings name. Tested on recorded answers.
 - The runner in the VM image (`core/games/runner`,
   `commonty-game-runner`; the image `core/games/guest.nix`): the egg's
   install script once (again only with "update on start"), with `apt`,
@@ -730,7 +824,6 @@ Not yet:
   and an invite list carried with a chip-in held to the request's size
   (about 200 accounts).
 - A custom server from an egg or a
-  Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
-  MB a file from the app), dropped or linked mod files, the players'
+  Dockerfile, mod files by link, the players'
   modpack code, scheduled restarts, logs kept in
   storage, and everything else.

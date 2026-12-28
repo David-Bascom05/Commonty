@@ -609,6 +609,14 @@ fn answered(name: &str, ans: Answer) -> io::Error {
     }
 }
 
+impl RemoteStore {
+    // one thing a box says it can do, in the third word of its free-space answer
+    fn can(&self, feature: u64) -> io::Result<bool> {
+        let b = self.ok(Op::Free, "", 0, 0, vec![])?;
+        Ok(b.get(16..24).and_then(|w| w.try_into().ok()).map(u64::from_le_bytes).is_some_and(|f| f & feature != 0))
+    }
+}
+
 impl PieceStore for RemoteStore {
     fn ask_again(&self) {
         self.unreached.store(0, Ordering::Relaxed);
@@ -796,11 +804,13 @@ impl PieceStore for RemoteStore {
     // a box that says it takes chains from a checkpoint, in the free answer's
     // third word (older boxes say nothing, and do not)
     fn takes_checkpoints(&self) -> io::Result<bool> {
-        let b = self.ok(Op::Free, "", 0, 0, vec![])?;
-        Ok(b.get(16..24)
-            .and_then(|w| w.try_into().ok())
-            .map(u64::from_le_bytes)
-            .is_some_and(|f| f & commonty_storage::boxes::FEATURE_CHECKPOINTS != 0))
+        self.can(commonty_storage::boxes::FEATURE_CHECKPOINTS)
+    }
+    fn takes_later_kinds(&self) -> io::Result<bool> {
+        self.can(commonty_storage::boxes::FEATURE_KINDS)
+    }
+    fn takes_records(&self) -> io::Result<bool> {
+        self.can(commonty_storage::boxes::FEATURE_RECORDS)
     }
 
     // a box that answers with its total after its free bytes (older ones do not)

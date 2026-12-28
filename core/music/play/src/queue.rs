@@ -14,6 +14,8 @@ use std::sync::Arc;
 /// One stored file (an original or a small copy), able to open itself:
 /// the store's handle holding that file's own key, never the space's.
 pub trait FileHandle: Send + Sync {
+    /// `NotConnected`, here and at a read of what it opened: the network is
+    /// away. The player waits for it and goes on where it was.
     fn open(&self) -> io::Result<Arc<dyn RangeSource>>;
 }
 

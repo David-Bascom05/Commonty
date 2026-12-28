@@ -611,8 +611,10 @@ Built:
   purge (64 users by default, so at most 64 computers a box); its disk key
   is root's, copied to its tmpfs only while it runs. An order cut short (a
   power cut between the disks and the record) ends when it is asked again:
-  a step already done counts as done, and a rebuild starts from the system
-  disk it had set aside, whatever lies beside it, and so does a start.
+  a step already done counts as done. A rebuild writes the record with the
+  new system disk before the old one goes and before the start: before that,
+  a start or a rebuild begins from the disk set aside, whatever lies beside
+  it, and after it from the new one.
 - One lock over the record, held only to check an order and to write down
   what it did; the work runs outside it, one order at a time per computer,
   so a slow or hostile guest holds up only its own computer. Every talk
@@ -797,8 +799,9 @@ Built:
 - The `compute-storage` VM test: the real storage service (its router and
   attach socket, handed to the compute service's group) beside the real
   compute service; two computers on their owner's network, one reaching
-  the other's SSH by its `.internal` name through the guest agent, and a
-  purge that frees the disks and the user.
+  the other's SSH by its `.internal` name through the guest agent, a
+  purge that frees the disks and the user, and a new game server that comes
+  up on the games image, its runner answering.
 - The app's Computers pages (`app/web/screens/computers`,
   `app/tauri/src/computers.rs`, the window's `computers` command; the
   design David approved on 2026-12-15): a full-width grid of cards, each

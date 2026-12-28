@@ -24,6 +24,7 @@ crate::access: impl Users :: pub fn access_mine(&self, account: &Key, by: &dyn S
 crate::access: impl Users :: pub fn access_read(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<Chain, String>
 crate::access: impl Users :: pub fn access_seen(&self) -> Vec<(Key, u64, String)>
 crate::access: impl Users :: pub fn access_state(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<(Access, u64), String>
+crate::access: impl Users :: pub fn everybody_knows(&self, record: &Key, kind: commonty_accounts_core::access::Service) -> bool
 crate::access: impl Users :: pub fn found(&self, account: &Key, by: &dyn Speaker, name: &str) -> Result<Key, String>
 crate::access: impl Users :: pub fn remember_access(&self, kept: &[(Key, u64, String)])
 crate::budget: impl Drop for Before
@@ -58,11 +59,15 @@ crate::content: impl Users :: pub fn remember_content(&self, receipts: &[Receipt
 crate::ordered: impl Users
 crate::ordered: impl Users :: pub fn order_list(&self, account: &Key, by: &dyn Speaker, id: &Key, next: &Order) -> Result<(), String>
 crate::ordered: impl Users :: pub fn read_list(&self, account: &Key, id: &Key) -> Result<(Option<Order>, u64), String>
+crate::ownership: impl<'a> Judge<'a>
+crate::ownership: impl<'a> Judge<'a> :: pub fn new(users: &'a crate::users::Users, now: &'a commonty_accounts_worker::service::State, fleet: &Key) -> Judge<'a>
+crate::ownership: impl<'a> Judge<'a> :: pub fn owner(&mut self, record: &Record, box_key: &Key, accepted_at: u64) -> Result<Key, String>
 crate::ownership: pub fn open(copies: &[Sealed], secret: &SecretKey) -> Result<Record, String>
 crate::ownership: pub fn seal(record: &Record, admins: &[Key]) -> Result<Vec<Sealed>, String>
 crate::ownership: pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_worker::service::State, fleet: &Key) -> Result<Vec<Key>, String>
 crate::ownership: pub fn sign_admin_key(fleet: &Key, account: &Key, by: &dyn Speaker, public: &Key, at: u64) -> AdminKey
 crate::ownership: pub fn sign_record(fleet: &Key, box_key: &Key, account: &Key, by: &dyn Speaker, names_count: u64) -> Record
+crate::ownership: pub struct Judge<'a>
 crate::ownership: pub use commonty_accounts_worker::ownership::*
 crate::strength: #[derive(Debug, PartialEq, Eq)] pub enum Weak
 crate::strength: #[derive(Debug, PartialEq, Eq)] pub enum Weak :: Common

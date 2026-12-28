@@ -391,3 +391,27 @@ fn an_ask_two_boxes_have_is_taken_back_at_both() {
         assert_eq!(x.holds(&by), [hash(2)]);
     }
 }
+
+// An ask taken back on two devices of one person: the second one's is refused for
+// good where the first one's came before it, and holds up nothing after it
+#[test]
+fn an_ask_taken_back_on_another_device_already_is_done_with() {
+    let (rt, a) = (rt(), Box::new());
+    let stamp = stamps(1, al::month_of(now())).remove(0);
+    let by = key(20);
+    assert_eq!(a.leave(&by, Door::Stamp, Some(&stamp), &item(1)), Status::Ok);
+    assert_eq!(a.leave(&by, Door::Stamp, None, &item(2)), Status::Ok);
+    let back = body(Door::Stamp, None, &item(3));
+    assert_eq!(leave(&[a.reached(&rt)], None, &by, &me(), &back), Left::Gone);
+    let again = |boxes: &[Reached]| leave_again(boxes, None, &by, &me(), &back, &[hash(3)].into(), true);
+    assert_eq!(again(&[a.reached(&rt)]), Left::Gone);
+    // a silent box may have the ask unchanged: that one waits
+    let silent = Reached { key: key(9).verifying_key().to_bytes(), routes: vec![commonty_storage_net::remote::Route::Direct("http://127.0.0.1:1".into())] };
+    let left = again(&[a.reached(&rt), silent]);
+    assert!(matches!(left, Left::Later(_)), "{left:?}");
+    // a box that never had the ask holds nothing up
+    let b = Box::new();
+    assert_eq!(again(&[a.reached(&rt), b.reached(&rt)]), Left::Gone);
+    assert!(b.holds(&by).is_empty());
+    assert_eq!(a.holds(&by), [hash(2)]);
+}

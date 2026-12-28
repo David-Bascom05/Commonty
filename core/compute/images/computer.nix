@@ -5,7 +5,7 @@
 # rebuild keeps it), and the NICs from the first-boot seed
 # (core/compute/box/src/seed.rs): the internet's by DHCP, each private
 # network's static.
-{ lib, modulesPath, ... }:
+{ config, lib, modulesPath, ... }:
 {
   imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];
 
@@ -25,6 +25,12 @@
     autoResize = true;
     options = [ "nofail" "x-systemd.device-timeout=30s" ];
   };
+  # autoFormat and autoResize are options of the mount: an image that replaces
+  # the list keeps them
+  assertions = map (o: {
+    assertion = lib.elem o config.fileSystems."/home".options;
+    message = "/home's options leave out ${o}";
+  }) [ "x-systemd.makefs" "x-systemd.growfs" ];
 
   # the seed's network config, rendered for networkd: QEMU's network by
   # DHCP (its DNS relay would ask the box's resolvers, which the box

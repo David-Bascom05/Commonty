@@ -68,7 +68,8 @@ go to, comma separated; default `fcm.googleapis.com,ntfy.sh`).
 
 Email Routing on `commonty.org`: enable it, then one catch-all rule, action
 "Send to a Worker", `commonty-mail-v2`. No per-address rules: the Worker decides
-and bounces (`setReject`) what nobody holds. Email sending for notices: the
+and bounces (`setReject`) what nobody holds. An error it throws is a temporary
+refusal: the sender's server tries again. Email sending for notices: the
 `send_email` binding, from `NOTICE_FROM` on the same domain.
 
 Free plan: Durable Objects must be SQLite-backed (the migration above). A
@@ -160,7 +161,7 @@ harnesses (`serve.mjs` with `FAKE_CF=1`, Cloudflare's address list in memory).
   "devices": [hex Ed25519], "mail": {"gen": n, "key": hex X25519} | null}]}`.
   Not newer than the table held: 409 (the users Worker publishes again with a
   later `seq`). A name refused or moved: 422, which the users Worker never
-  skips (it asks again every 10 minutes). Taken only when `seq` grows and every name held before is still held by the
+  skips (it asks again after a minute, then after longer, to every 5 minutes). Taken only when `seq` grows and every name held before is still held by the
   same account. `mail.key` is `commonty_mail::keys::mail_public` of the
   account's current generation; an account without one receives nothing yet.
   Publish again whenever a device is added or removed, or the generation moves.
@@ -195,7 +196,9 @@ A member's devices (any device the table lists for `account`):
 
 A member's devices and the boxes it named:
 
-- `list {account}` → `[{id, gen, size, pieces, at, from}]`.
+- `list {account}` → `[{id, gen, size, pieces, at, from}]`, 5,000 at most: the
+  oldest first, those the asking box has acknowledged after all others. With
+  more left than that, the next answer goes on where this one ended.
 - `get {account, id, part}`: `-1` the head, `0..` the pieces, as bytes.
 - `ack {account, id}`: a box has it (dropped once two have, one if only one is
   named), or a device took it in (dropped at once).
