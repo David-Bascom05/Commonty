@@ -116,7 +116,7 @@ fn look_live(sitting: &Sitting) -> Result<bool, String> {
 // about as long as a box keeps an item, it may have missed the end of a friendship
 const LOOKED: &str = "friends-looked";
 
-fn looked(device: &Device) -> u64 {
+pub(crate) fn looked(device: &Device) -> u64 {
     let kept = commonty_storage::kept::read(&device.dir.join(LOOKED)).unwrap_or_else(|e| {
         eprintln!("people: when the inbox was last read is not known, so friends are told again: {e}");
         None

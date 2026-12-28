@@ -70,8 +70,10 @@ switch on the Friends page, for this device (`app/people/src/news.rs`, `app/taur
   Not said to who joined it themselves from Friends' servers;
 - a friend shared an album with this person: opens the album.
 
-What was there at the unlock is not news, except an album: Photos' own list on the device
-says which it had. Nothing else is kept for it. An invitation or an album from anybody who is
+What this device had at the unlock is not news. What came while the app was locked or closed
+is: the inbox is read only unlocked, so it is whatever the first look at the boxes adds. On a
+device just signed in nothing of that look is news. Of albums, Photos' own list on the device
+says which it had. Nothing is kept for any of it. An invitation or an album from anybody who is
 no friend is never said: whoever knows a username can put it on their server's list, under a
 name they choose. Tests: `what_comes_is_told_once_and_a_strangers_server_never`,
 `an_album_shared_with_somebody_is_new_to_them_once`.
