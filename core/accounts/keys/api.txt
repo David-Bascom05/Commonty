@@ -35,6 +35,7 @@ crate::content: impl FileEdit
 crate::content: impl FileEdit :: pub fn new(namespace: Namespace, name: &str, bytes: &[u8], time: u64) -> Result<Self, String>
 crate::content: impl KeyId
 crate::content: impl Opener
+crate::content: impl Opener :: pub fn chunk(&self) -> String
 crate::content: impl Opener :: pub fn read(&self, boxes: &[BoxStore]) -> Result<Vec<u8>, String>
 crate::content: impl Opener :: pub fn reader(&self) -> &Key
 crate::content: impl Opener :: pub fn size(&self) -> usize

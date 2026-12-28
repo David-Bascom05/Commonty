@@ -1,0 +1,581 @@
+//! What a box answers strangers: each threat of docs/design/links.md that a
+//! door meets, with a Worker and boxes in memory and a clock that is told.
+
+use commonty_buckets::public::{Chunk, Chunks};
+use commonty_links::door::*;
+use commonty_links::index::{digest, Index, Parts, MOST_LINKS};
+use commonty_links::link::{Key, Link};
+use commonty_links::pieces::{Pieces, ASKS_A_DAY, SHARE};
+use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+const ANN: Key = [1; 32];
+/// The Worker's clock is not the box's.
+const EPOCH: u64 = 1_700_000_000;
+
+#[derive(Default)]
+struct Cloud {
+    orders: Mutex<HashMap<Key, Order>>,
+    asked: AtomicU64,
+    away: AtomicBool,
+    now: AtomicU64,
+}
+
+#[derive(Clone, Default)]
+struct Users(Arc<Cloud>);
+
+impl Worker for Users {
+    fn orders(&self, accounts: &[Key]) -> Option<(Vec<Option<Order>>, u64)> {
+        assert!(accounts.len() <= GROUP);
+        self.0.asked.fetch_add(1, Ordering::SeqCst);
+        if self.0.away.load(Ordering::SeqCst) {
+            return None;
+        }
+        let orders = self.0.orders.lock().unwrap();
+        Some((accounts.iter().map(|a| orders.get(a).copied()).collect(), EPOCH + self.0.now.load(Ordering::SeqCst)))
+    }
+}
+
+struct World {
+    users: Users,
+    dir: tempfile::TempDir,
+}
+
+/// One link's parts: `packs` lengths, in chunks of a MiB as storage has them.
+fn parts(tag: &str, packs: &[u64]) -> Parts {
+    let mut n = 0;
+    let mut pack = |mut len: u64| {
+        let mut out = Vec::new();
+        while len > 0 {
+            let l = len.min(1 << 20);
+            n += 1;
+            let key = format!("{tag}/{n}/{l}");
+            out.push(Chunk { hash: hex::encode(digest(&bytes(&key))), len: l, key });
+            len -= l;
+        }
+        out
+    };
+    Parts { list: 0, next: packs.len() as u32, packs: (0..).zip(packs.iter().map(|l| pack(*l))).collect() }
+}
+
+/// A chunk's bytes, made from its key.
+fn bytes(key: &str) -> Vec<u8> {
+    let len: usize = key.rsplit('/').next().unwrap().parse().unwrap();
+    key.bytes().cycle().take(len).collect()
+}
+
+struct Boxes {
+    reads: Arc<AtomicU64>,
+    altered: Arc<AtomicBool>,
+}
+
+impl Chunks for Boxes {
+    fn chunk(&self, chunk: &Chunk) -> Option<Vec<u8>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        let mut b = bytes(&chunk.key);
+        if self.altered.load(Ordering::SeqCst) {
+            b[0] ^= 1;
+        }
+        Some(b)
+    }
+}
+
+impl World {
+    fn new() -> World {
+        World { users: Users::default(), dir: tempfile::tempdir().unwrap() }
+    }
+
+    fn door(&self, name: &str) -> Door {
+        Door::new(self.dir.path().join(name), Box::new(self.users.clone())).unwrap()
+    }
+
+    fn order(&self, account: Key, index: &Index) {
+        let order = Order { number: index.number, digest: digest(&index.bytes()), public: !index.links.is_empty() };
+        self.users.0.orders.lock().unwrap().insert(account, order);
+    }
+
+    /// Sent to the door, then ordered, as a device does.
+    fn publish(&self, doors: &[&Door], account: Key, index: &Index, all: &[&Parts]) {
+        for door in doors {
+            door.stage(&account, &index.bytes()).unwrap();
+            for p in all {
+                door.take_parts(&account, &p.bytes()).unwrap();
+            }
+            assert_eq!(door.stage(&account, &index.bytes()), Ok(vec![]), "all of it is there");
+        }
+        self.order(account, index);
+    }
+
+    fn at(&self, now: u64) -> u64 {
+        self.users.0.now.store(now, Ordering::SeqCst);
+        now
+    }
+
+    fn asked(&self) -> u64 {
+        self.users.0.asked.load(Ordering::SeqCst)
+    }
+}
+
+fn index(number: u64, links: &[(Key, &Parts, u64, Option<Key>)]) -> Index {
+    let links: BTreeMap<_, _> = links.iter().map(|(id, p, until, lock)| (hex::encode(id), p.entry(*until, *lock))).collect();
+    Index { number, links }
+}
+
+fn from(n: u32) -> IpAddr {
+    IpAddr::from(0x0a00_0000u32.wrapping_add(n).to_be_bytes())
+}
+
+fn ask(id: Key) -> Request<'static> {
+    Request { id, pack: None, from: 0, to: 10, proof: None, address: from(1) }
+}
+
+fn served(a: &Answer) -> bool {
+    matches!(a, Answer::Bytes(..))
+}
+
+#[test]
+fn a_link_serves_its_bytes_and_only_those() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[5000, (3 << 20) + 7]);
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None)]), &[&p]);
+    let now = w.at(100);
+    let Answer::Bytes(given) = door.serve(&Request { pack: Some(1), from: (1 << 20) - 5, to: (2 << 20) + 3, ..ask([9; 32]) }, now) else { panic!() };
+    assert_eq!((given.account, given.length), (ANN, (3 << 20) + 7), "how long the pack is comes with any part of it");
+    let spans: Vec<_> = given.chunks.iter().map(|(_, a, b)| (*a, *b)).collect();
+    assert_eq!(spans, [((1 << 20) - 5, 1 << 20), (0, 1 << 20), (0, 3)]);
+    for bad in [
+        Request { pack: Some(2), ..ask([9; 32]) },
+        Request { from: 4999, to: 5001, ..ask([9; 32]) },
+        Request { from: 9, to: 9, ..ask([9; 32]) },
+        Request { from: 9, to: 3, ..ask([9; 32]) },
+        Request { from: u64::MAX, to: u64::MAX, ..ask([9; 32]) },
+        Request { pack: Some(1), from: 0, to: MOST_BYTES + 1, ..ask([9; 32]) },
+        ask([8; 32]),
+    ] {
+        assert!(matches!(door.serve(&bad, now), Answer::Nothing), "{bad:?}");
+    }
+}
+
+#[test]
+fn an_ended_link_stops_on_every_box_also_one_that_was_away() {
+    let w = World::new();
+    let (here, away) = (w.door("here"), w.door("away"));
+    let (p, q) = (parts("p", &[5000]), parts("q", &[5000]));
+    let both = index(1, &[([9; 32], &p, 0, None), ([8; 32], &q, 0, None)]);
+    w.publish(&[&here, &away], ANN, &both, &[&p, &q]);
+    assert!(served(&here.serve(&ask([9; 32]), w.at(100))) && served(&away.serve(&ask([9; 32]), 100)));
+    // ended while one box cannot be told
+    let one = index(2, &[([8; 32], &q, 0, None)]);
+    w.publish(&[&here], ANN, &one, &[&q]);
+    let now = w.at(100 + FRESH);
+    assert!(matches!(here.serve(&ask([9; 32]), now), Answer::Nothing));
+    assert!(served(&here.serve(&ask([8; 32]), now)), "the other link goes on");
+    // the box that was away still has it all on its disk, and serves none of it
+    assert!(matches!(away.serve(&ask([9; 32]), now), Answer::Later(_)));
+    drop(away);
+    let back = w.door("away");
+    assert!(matches!(back.serve(&ask([9; 32]), w.at(5000)), Answer::Later(_)), "after a restart too");
+    // told at last
+    back.stage(&ANN, &one.bytes()).unwrap();
+    assert!(matches!(back.serve(&ask([9; 32]), w.at(5000 + ASK)), Answer::Nothing));
+    assert!(served(&back.serve(&ask([8; 32]), 5000 + ASK)));
+    assert!(!back.chunks().contains(&p.packs[&0][0].hash), "and it lets go of the ended link's bytes");
+    // the last one ended: nothing of the member's stays
+    w.order(ANN, &index(3, &[]));
+    assert!(matches!(back.serve(&ask([8; 32]), w.at(6000)), Answer::Nothing));
+    assert!(back.chunks().is_empty());
+}
+
+#[test]
+fn a_box_cut_off_from_the_worker_stops_within_ten_seconds() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[5000]);
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None)]), &[&p]);
+    assert!(served(&door.serve(&ask([9; 32]), w.at(100))));
+    w.users.0.away.store(true, Ordering::SeqCst);
+    assert!(served(&door.serve(&ask([9; 32]), 100 + FRESH)));
+    assert!(matches!(door.serve(&ask([9; 32]), 100 + FRESH + 1), Answer::Later(_)));
+    // and does not hammer it
+    let before = w.asked();
+    (0..100).for_each(|s| drop(door.serve(&ask([9; 32]), 200 + s)));
+    assert!(w.asked() - before <= 100 / ASK + 1);
+    w.users.0.away.store(false, Ordering::SeqCst);
+    assert!(served(&door.serve(&ask([9; 32]), w.at(400))));
+}
+
+#[test]
+fn a_member_who_is_none_for_a_while_is_not_served_and_loses_nothing() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[5000]);
+    let i = index(1, &[([9; 32], &p, 0, None)]);
+    w.publish(&[&door], ANN, &i, &[&p]);
+    assert!(served(&door.serve(&ask([9; 32]), w.at(100))));
+    w.users.0.orders.lock().unwrap().clear();
+    assert!(!served(&door.serve(&ask([9; 32]), w.at(100 + ASK))));
+    w.order(ANN, &i);
+    assert!(served(&door.serve(&ask([9; 32]), w.at(100 + 2 * ASK))));
+}
+
+#[test]
+fn a_door_that_cannot_read_an_index_does_not_start_without_it() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[5000]);
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None)]), &[&p]);
+    drop(door);
+    let (dir, name) = (w.dir.path().join("a"), format!("{}.next", hex::encode(ANN)));
+    // there, and not to be read as a file now
+    std::fs::rename(dir.join(&name), w.dir.path().join("aside")).unwrap();
+    std::fs::create_dir(dir.join(&name)).unwrap();
+    assert!(Door::new(dir.clone(), Box::new(w.users.clone())).is_err());
+    std::fs::remove_dir(dir.join(&name)).unwrap();
+    std::fs::rename(w.dir.path().join("aside"), dir.join(&name)).unwrap();
+    assert!(served(&w.door("a").serve(&ask([9; 32]), w.at(100))), "and none of its parts went meanwhile");
+}
+
+#[test]
+fn an_end_date_goes_by_the_workers_clock() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[5000]);
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, EPOCH + 105, None)]), &[&p]);
+    assert!(served(&door.serve(&ask([9; 32]), w.at(100))));
+    assert!(served(&door.serve(&ask([9; 32]), 104)));
+    assert!(matches!(door.serve(&ask([9; 32]), 105), Answer::Nothing), "to the second, with no new answer");
+}
+
+#[test]
+fn a_link_changes_without_a_moment_of_nothing() {
+    let w = World::new();
+    let door = w.door("a");
+    let (p, q) = (parts("p", &[5000]), parts("q", &[5000]));
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None)]), &[&p]);
+    assert!(served(&door.serve(&ask([9; 32]), w.at(100))));
+    let next = index(2, &[([9; 32], &p, 0, None), ([8; 32], &q, 0, None)]);
+    assert_eq!(door.stage(&ANN, &next.bytes()).unwrap(), [hex::encode(digest(&q.bytes()))]);
+    door.take_parts(&ANN, &q.bytes()).unwrap();
+    // sent and not ordered: the old one serves, the new one not yet
+    assert!(served(&door.serve(&ask([9; 32]), w.at(120))));
+    assert!(matches!(door.serve(&ask([8; 32]), 120), Answer::Later(_)));
+    w.order(ANN, &next);
+    assert!(served(&door.serve(&ask([9; 32]), w.at(121))));
+    let now = w.at(120 + ASK);
+    assert!(served(&door.serve(&ask([9; 32]), now)) && served(&door.serve(&ask([8; 32]), now)));
+    assert_eq!(door.stage(&ANN, &index(1, &[]).bytes()), Err(Refused::Old), "an old one is not taken back");
+}
+
+#[test]
+fn guessing_finds_nothing_and_ends_soon() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[5000]);
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None)]), &[&p]);
+    let mut nothing = 0;
+    for n in 0..5000u32 {
+        let mut id = [0; 32];
+        id[..4].copy_from_slice(&n.to_be_bytes());
+        match door.serve(&ask(id), w.at(3600 + u64::from(n) / 4)) {
+            Answer::Nothing => nothing += 1,
+            Answer::Later(_) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(nothing, MISSES);
+    assert!(w.asked() <= 1250 / ASK + 1, "guesses cost the Worker nothing more");
+    // others are not in the way, and one who guesses cannot change the last half of a home's address
+    let now = w.at(3600 + 1300);
+    assert!(served(&door.serve(&Request { address: from(2), ..ask([9; 32]) }, now)));
+    let home = |n: u128| IpAddr::from((0x2001_0db8u128 << 96 | n).to_be_bytes());
+    let answers = (0..u128::from(MISSES) + 1).map(|n| door.serve(&Request { address: home(n), ..ask([7; 32]) }, now + n as u64 / 100));
+    assert!(matches!(answers.last(), Some(Answer::Later(_))));
+}
+
+#[test]
+fn a_password_is_asked_for_and_guesses_are_few_whoever_tries() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[5000]);
+    let keys = Link::new().unwrap().keys(Some("correct horse"));
+    let right = keys.proof.unwrap();
+    w.publish(&[&door], ANN, &index(1, &[(keys.id, &p, 0, keys.lock())]), &[&p]);
+    let guesses: Vec<Key> = (0..WRONG).map(|n| [n as u8; 32]).collect();
+    let with = |proof, who| Request { proof, address: from(who), ..ask(keys.id) };
+    assert!(matches!(door.serve(&with(None, 1), w.at(0)), Answer::Password));
+    assert!(served(&door.serve(&with(Some(&right), 1), 0)));
+    // from many addresses
+    for n in 0..WRONG {
+        assert!(matches!(door.serve(&with(Some(&guesses[n as usize]), 100 + n), 1), Answer::Password));
+    }
+    assert!(matches!(door.serve(&with(Some(&[99; 32]), 500), 1), Answer::Later(_)));
+    assert!(matches!(door.serve(&with(Some(&right), 501), 1), Answer::Later(_)), "a right guess is not told either");
+    assert!(served(&door.serve(&with(Some(&right), 1), 1)), "who gave it before goes on");
+    assert!(matches!(door.serve(&with(Some(&[99; 32]), 1), 1), Answer::Later(_)), "but does not guess");
+    assert!(served(&door.serve(&with(Some(&right), 501), w.at(3600))));
+}
+
+#[test]
+fn very_many_readers_at_once_leave_room_for_others() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[5000]);
+    let links = [([9; 32], &p, 0, None), ([8; 32], &p, 0, None), ([7; 32], &p, 0, None)];
+    w.publish(&[&door], ANN, &index(1, &links), &[&p]);
+    w.at(0);
+    let mut seats = Vec::new();
+    // one address, then many
+    for _ in 0..50 {
+        if let Answer::Bytes(Given { seat: s, .. }) = door.serve(&ask([9; 32]), 0) {
+            seats.push(s);
+        }
+    }
+    assert_eq!(seats.len(), ADDRESS_SEATS);
+    for n in 0..1000 {
+        if let Answer::Bytes(Given { seat: s, .. }) = door.serve(&Request { address: from(10 + n), ..ask([9; 32]) }, 0) {
+            seats.push(s);
+        }
+    }
+    assert_eq!(seats.len(), LINK_SEATS);
+    assert!(served(&door.serve(&Request { address: from(2), ..ask([8; 32]) }, 0)), "another link has room");
+    for n in 0..1000 {
+        if let Answer::Bytes(Given { seat: s, .. }) = door.serve(&Request { address: from(2000 + n), ..ask([[8; 32], [7; 32]][n as usize % 2]) }, 0) {
+            seats.push(s);
+        }
+    }
+    assert_eq!(seats.len(), SEATS);
+    drop(seats);
+    assert!(served(&door.serve(&Request { address: from(5000), ..ask([9; 32]) }, 0)), "a seat given up is free");
+    // and one address that only asks and asks
+    let answered = (0..5000).filter(|_| served(&door.serve(&Request { address: from(9000), ..ask([9; 32]) }, 20))).count();
+    assert_eq!(answered as u32, WINDOW_REQUESTS);
+}
+
+// taken by its reader to the last byte
+fn all_sent(a: Answer) -> bool {
+    let Answer::Bytes(mut given) = a else { return false };
+    given.seat.sent(given.chunks.iter().map(|(_, a, b)| b - a).sum());
+    true
+}
+
+#[test]
+fn what_was_asked_for_and_not_sent_is_not_counted() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[MOST_BYTES]);
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None)]), &[&p]);
+    let ask = |n: u32| door.serve(&Request { to: MOST_BYTES, address: from(n), ..ask([9; 32]) }, w.at(100 + u64::from(n) / 2));
+    let times = (LINK_DAY / MOST_BYTES) as u32;
+    // someone who asks and hangs up, more often than the day has room for
+    assert!((0..2 * times).all(|n| served(&ask(n))));
+    // half of an answer sent is half of it counted
+    for n in 2 * times..4 * times - 1 {
+        let Answer::Bytes(mut given) = ask(n) else { panic!("{n}") };
+        given.seat.sent(MOST_BYTES / 2);
+    }
+    assert!(matches!(ask(4 * times), Answer::Later(_)), "no room for a whole one");
+}
+
+#[test]
+fn a_link_is_the_members_who_sent_it_first() {
+    let w = World::new();
+    let door = w.door("a");
+    let (p, q) = (parts("p", &[5000]), parts("q", &[5000]));
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None)]), &[&p]);
+    // a member who was given the link, and would answer for it
+    assert_eq!(door.stage(&[2; 32], &index(1, &[([9; 32], &q, 0, None)]).bytes()), Err(Refused::Taken));
+    let Answer::Bytes(given) = door.serve(&ask([9; 32]), w.at(100)) else { panic!() };
+    assert_eq!((given.account, given.chunks[0].0.clone()), (ANN, p.packs[&0][0].clone()));
+}
+
+#[test]
+fn a_link_lets_go_of_a_pack_and_the_others_keep_their_numbers() {
+    let w = World::new();
+    let door = w.door("a");
+    let mut p = parts("p", &[5000, 6000, 7000]);
+    w.publish(&[&door], ANN, &index(1, &[([9; 32], &p, 0, None)]), &[&p]);
+    let get = |pack, now| door.serve(&Request { pack, ..ask([9; 32]) }, w.at(now));
+    assert!(served(&get(Some(1), 100)));
+    // a file goes out of the folder: a new list in a pack of its own, and a gap
+    let gone = p.packs.remove(&1).unwrap();
+    p.packs.remove(&0);
+    p.packs.insert(3, parts("list", &[4096]).packs[&0].clone());
+    (p.list, p.next) = (3, 4);
+    w.publish(&[&door], ANN, &index(2, &[([9; 32], &p, 0, None)]), &[&p]);
+    let now = 100 + ASK;
+    assert!(served(&get(Some(2), now)) && matches!(get(Some(1), now), Answer::Nothing) && matches!(get(Some(0), now), Answer::Nothing));
+    let Answer::Bytes(list) = get(None, now) else { panic!() };
+    assert_eq!(list.length, 4096);
+    assert!(!door.chunks().contains(&gone[0].hash));
+}
+
+#[test]
+fn a_link_is_no_free_hosting() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[MOST_BYTES]);
+    let links: Vec<_> = (1..=4u8).map(|n| ([n; 32], &p, 0, None)).collect();
+    w.publish(&[&door], ANN, &index(1, &links), &[&p]);
+    let mut sent = [0u64; 5];
+    let day = 24 * 3600;
+    for n in 0..80_000u32 {
+        let link = (n % 4 + 1) as u8;
+        let address = from(n % 50_000);
+        let now = w.at(day + u64::from(n) / 2);
+        if all_sent(door.serve(&Request { to: MOST_BYTES, address, ..ask([link; 32]) }, now)) {
+            sent[usize::from(link)] += MOST_BYTES;
+        }
+    }
+    assert_eq!(sent.iter().sum::<u64>(), ACCOUNT_DAY, "all of a member's together");
+    let other = World::new();
+    let door = other.door("a");
+    other.publish(&[&door], ANN, &index(1, &links[..1]), &[&p]);
+    let one = |n: u32| all_sent(door.serve(&Request { to: MOST_BYTES, address: from(n), ..ask([1; 32]) }, other.at(day + u64::from(n) / 2)));
+    assert_eq!((0..40_000).filter(|n| one(*n)).count() as u64 * MOST_BYTES, LINK_DAY);
+    assert!(served(&door.serve(&ask([1; 32]), other.at(2 * day))), "and the next day again");
+}
+
+#[test]
+fn a_box_takes_only_so_much_and_only_what_an_index_names() {
+    let w = World::new();
+    let door = w.door("a");
+    let p = parts("p", &[5000]);
+    assert_eq!(door.take_parts(&ANN, &p.bytes()), Err(Refused::Unknown));
+    let i = index(1, &[([9; 32], &p, 0, None)]);
+    door.stage(&ANN, &i.bytes()).unwrap();
+    assert_eq!(door.take_parts(&ANN, &parts("q", &[5000]).bytes()), Err(Refused::Unknown));
+    assert_eq!(door.take_parts(&[2; 32], &p.bytes()), Err(Refused::Unknown), "nor another member's");
+    door.take_parts(&ANN, &p.bytes()).unwrap();
+    // too much, or not an index at all
+    let mut large = i.clone();
+    large.links.values_mut().for_each(|e| e.parts_len = 33 << 20);
+    let entry = p.entry(0, None);
+    let many = Index { number: 2, links: (0..=MOST_LINKS).map(|n| (hex::encode(digest(&n.to_be_bytes())), entry.clone())).collect() };
+    let mut all = Index { number: 2, links: many.links.iter().take(5).map(|(k, e)| (k.clone(), e.clone())).collect() };
+    all.links.values_mut().for_each(|e| e.parts_len = 32 << 20);
+    let mut path = i.clone();
+    path.links.values_mut().for_each(|e| e.parts = "../".repeat(21) + "x");
+    for bad in [large.bytes(), many.bytes(), all.bytes(), path.bytes(), b"{}".to_vec(), vec![b' '; 2 << 20]] {
+        assert_eq!(door.stage(&ANN, &bad), Err(Refused::Malformed));
+    }
+    // members: as many as it serves, and those never ordered make room
+    for n in 1..MOST_ACCOUNTS {
+        let who = digest(&n.to_be_bytes());
+        door.stage(&who, &index(1, &[(who, &p, 0, None)]).bytes()).unwrap();
+    }
+    let one_more = index(1, &[([3; 32], &p, 0, None)]).bytes();
+    assert_eq!(door.stage(&[3; 32], &one_more), Err(Refused::Full));
+    w.order(ANN, &i);
+    assert!(served(&door.serve(&ask([9; 32]), w.at(100))));
+    assert!(door.stage(&[3; 32], &one_more).is_ok());
+}
+
+#[test]
+fn the_cache_is_bounded_checks_what_it_keeps_and_spares_the_boxes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (reads, altered) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+    let new = |most| Pieces::new(dir.path().join("c"), most, 3, Box::new(Boxes { reads: reads.clone(), altered: altered.clone() })).unwrap();
+    let pieces = new(3 << 20);
+    let p = parts("p", &[6 << 20]);
+    let c = &p.packs[&0];
+    assert_eq!(pieces.read(&ANN, &c[0], 5, 20, 0).unwrap(), bytes(&c[0].key)[5..20]);
+    // many at once are one read of the boxes
+    std::thread::scope(|s| (0..16).for_each(|_| drop(s.spawn(|| pieces.read(&ANN, &c[1], 0, 9, 0).unwrap()))));
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    for chunk in c {
+        pieces.read(&ANN, chunk, 0, 1, 0).unwrap();
+        assert!(pieces.cached() <= 3 << 20);
+    }
+    let on_disk: u64 = std::fs::read_dir(dir.path().join("c")).unwrap().map(|f| f.unwrap().metadata().unwrap().len()).sum();
+    assert_eq!((on_disk, pieces.cached()), (3 << 20, 3 << 20));
+    // kept through a restart; damaged on the disk, it is read again
+    drop(pieces);
+    let pieces = new(3 << 20);
+    let before = reads.load(Ordering::SeqCst);
+    pieces.read(&ANN, &c[5], 0, 1, 0).unwrap();
+    assert_eq!(reads.load(Ordering::SeqCst), before);
+    std::fs::write(dir.path().join("c").join(&c[5].hash), b"other").unwrap();
+    assert_eq!(pieces.read(&ANN, &c[5], 0, 9, 0).unwrap(), bytes(&c[5].key)[..9]);
+    assert_eq!(reads.load(Ordering::SeqCst), before + 1);
+    // a box that alters is not passed on, nor kept
+    altered.store(true, Ordering::SeqCst);
+    assert!(pieces.read(&ANN, &c[0], 0, 9, 0).is_none());
+    altered.store(false, Ordering::SeqCst);
+    assert!(pieces.read(&ANN, &c[0], 0, 9, 0).is_some());
+    pieces.keep_only(&Default::default());
+    assert_eq!((pieces.cached(), std::fs::read_dir(dir.path().join("c")).unwrap().count()), (0, 0));
+    // the day's questions to the Worker by way of the boxes are bounded
+    let mut read = 0;
+    for n in 0..100_000u64 {
+        let key = format!("s/{n}/9");
+        let chunk = Chunk { hash: hex::encode(digest(&bytes(&key))), len: 9, key };
+        read += u64::from(pieces.read(&digest(&n.to_be_bytes()), &chunk, 0, 9, 50).is_some());
+    }
+    // the first of them was for the reads above
+    assert_eq!((read, pieces.asks()), (ASKS_A_DAY / 3 - 1, ASKS_A_DAY));
+}
+
+#[test]
+fn one_members_readers_leave_the_boxes_to_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let boxes = Boxes { reads: Arc::default(), altered: Arc::default() };
+    let pieces = Pieces::new(dir.path().join("c"), 1 << 20, 3, Box::new(boxes)).unwrap();
+    let mut n = 0;
+    let mut read = |account: &Key, now| {
+        n += 1;
+        let key = format!("s/{n}/9");
+        let chunk = Chunk { hash: hex::encode(digest(&bytes(&key))), len: 9, key };
+        pieces.read(account, &chunk, 0, 9, now).is_some()
+    };
+    // more new bytes than the boxes may be asked for, all day long
+    let greedy = (0..8000).filter(|i| read(&ANN, i * 10)).count() as u64;
+    assert_eq!(greedy * 3, ASKS_A_DAY / 2);
+    // five others still have all of their share
+    for other in 2..=6u8 {
+        let had = (0..1000).filter(|i| read(&[other; 32], i * 10)).count() as u64;
+        assert_eq!(had * 3, SHARE);
+    }
+}
+
+// docs/design/links.md, What it costs at Cloudflare: 100 links, each opened
+// 100 times a day, each opening reading for two minutes. Every link is another
+// member's, which is the most it can cost
+#[test]
+fn a_hundred_links_opened_a_hundred_times_a_day_stay_within_the_free_limit() {
+    let w = World::new();
+    let door = w.door("a");
+    let reads = Arc::new(AtomicU64::new(0));
+    let boxes = Boxes { reads: reads.clone(), altered: Arc::default() };
+    let pieces = Pieces::new(w.dir.path().join("c"), 1 << 30, 3, Box::new(boxes)).unwrap();
+    let accounts: Vec<Key> = (0..100u8).map(|n| [n + 1; 32]).collect();
+    for (n, account) in accounts.iter().enumerate() {
+        let p = parts(&n.to_string(), &[60_000]);
+        w.publish(&[&door], *account, &index(1, &[(*account, &p, 0, None)]), &[&p]);
+    }
+    // openings spread over the day by a fixed rule, twelve reads in each
+    let mut reading: Vec<(u64, usize, u32)> = (0..10_000u64)
+        .flat_map(|open| {
+            let start = open * 7919 % 86_280;
+            (0..12).map(move |r| (start + r * 10, (open % 100) as usize, open as u32))
+        })
+        .collect();
+    reading.sort();
+    let mut seen = 0;
+    for (now, link, who) in &reading {
+        let req = Request { address: from(*who), ..ask(accounts[*link]) };
+        w.at(*now);
+        let Answer::Bytes(given) = door.serve(&req, *now) else { panic!("refused at {now}") };
+        for (c, a, b) in &given.chunks {
+            assert!(pieces.read(&given.account, c, *a, *b, *now).is_some());
+        }
+        seen += 1;
+    }
+    let (door_asks, box_asks) = (w.asked(), pieces.asks());
+    println!("{seen} reads: {door_asks} questions of the door, {box_asks} of the boxes");
+    assert_eq!(seen, 120_000);
+    assert!(door_asks <= 86_400 / ASK, "{door_asks}");
+    assert_eq!(box_asks, 300, "each link's bytes are read from the boxes once");
+}

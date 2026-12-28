@@ -908,6 +908,10 @@ in
   # (docs/design/buckets.md)
   buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };
 
+  # links for people without Commonty: the seals, a door's limits, and a link
+  # over real boxes (docs/design/links.md)
+  links = pkgs.callPackage ../core/links/package.nix { runTests = true; };
+
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
   # Photos' rules: fingerprints, kept originals, the timeline index (docs/design/photos.md)
