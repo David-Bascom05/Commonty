@@ -36,6 +36,7 @@ WALKED = {
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
     "commonty-app-projects": ["projects"],
+    "commonty-app-people": ["shell"],
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
@@ -64,6 +65,7 @@ SCREENS = {
     "app/web/screens/settings/org.css": ["org"],
     "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
+    "app/web/screens/people": ["shell"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
@@ -89,6 +91,7 @@ WALK_FILES = {
     "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
     "app/tauri/src/walk_backups.rs": ["backups"],
+    "app/tauri/src/walk_people.rs": ["shell"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
             "app/check-native-ui.sh",

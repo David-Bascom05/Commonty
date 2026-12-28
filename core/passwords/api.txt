@@ -593,8 +593,10 @@ crate::vault: impl<'a> Buffered<'a> :: pub fn flush(&self) -> Result<(), String>
 crate::vault: impl<'a> Buffered<'a> :: pub fn new(inner: &'a dyn Store) -> Buffered<'a>
 crate::vault: pub const MOST_ATTACHMENT: u64
 crate::vault: pub const MOST_HELD: u64
+crate::vault: pub fn attachment_of(name: &str) -> Option<(&str, &str)>
 crate::vault: pub fn attachments(r: &Value) -> Vec<Value>
 crate::vault: pub fn iso(ms: i64) -> String
+crate::vault: pub fn names(entry: &[u8], att: &str) -> Option<bool>
 crate::vault: pub fn now_ms() -> i64
 crate::vault: pub fn parse_iso(s: &str) -> Option<i64>
 crate::vault: pub fn valid_attachment_id(s: &str) -> bool
