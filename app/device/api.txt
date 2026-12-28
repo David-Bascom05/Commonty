@@ -800,7 +800,7 @@ crate::shared: impl Device :: pub fn queue_shared_file(&self, record:&str, name:
 crate::shared: impl Device :: pub fn shared_choices(&self, record: &str) -> Result<Vec<serde_json::Value>, String>
 crate::shared: impl Device :: pub fn shared_maintenance(&self) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_namespaces(&self, record: &str, service: commonty_accounts_core::access::Service) -> Result<Vec<Namespace>, String>
-crate::shared: impl Device :: pub fn shared_readers(&self, record: &str, tops: &[String]) -> Result<Vec<(String, Vec<(String, bool)>)>, String>
+crate::shared: impl Device :: pub fn shared_readers(&self, record: &str, tops: &[String]) -> Result<Vec<Readers>, String>
 crate::shared: impl Device :: pub fn shared_save_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Result<Vec<commonty_app_core::commands::Thing>, String>
 crate::shared: impl Device :: pub fn shared_unkept(&self) -> u64
@@ -813,6 +813,7 @@ crate::shared: impl Going
 crate::shared: impl Speaker for Way
 crate::shared: impl crate::sitting::OfSitting for Going
 crate::shared: pub const ORGANISATIONS: bool
+crate::shared: pub type Readers = (String, Vec<(String, bool)>)
 crate::signin: #[cfg(any(test, feature = "testing"))] pub fn use_pinned()
 crate::signin: #[cfg(target_os = "android")] pub fn fleet_str(name: &str) -> Option<String>
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound
