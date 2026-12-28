@@ -439,7 +439,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
-        "list_things" | "open_thing" | "files" | "open_pdf" | "open_mail_pdf" | "pdf" => true,
+        "list_things" | "open_thing" | "files" | "here" | "open_pdf" | "open_mail_pdf" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -452,6 +452,8 @@ fn from_device(command: &str, args: &Value) -> bool {
         "emoji" => true,
         "control" => what == "adminBoxesKept",
         "computers" => what == "known",
+        // its chats and settings are records on the device; an answer is not
+        "ai" => matches!(what, "state" | "chats" | "open" | "draft" | "rename" | "pin" | "delete" | "set"),
         _ => false,
     }
 }
@@ -463,10 +465,16 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     if slow > 0 && !from_device(command, args) {
         std::thread::sleep(Duration::from_millis(slow));
     }
+    // no box and no service answers: only what the device has. Projects' records
+    // and Passwords' vault are on it (projects.md, passwords.md)
+    if world().offline && !from_device(command, args) && !matches!(command, "try_now" | "projects" | "passwords") {
+        return Err("the boxes did not answer".into());
+    }
     match command {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
+        "here" => crate::walk_here::here(&args["action"]),
         "files" => {
             let space = world().space.clone();
             match space {
@@ -2469,7 +2477,8 @@ fn desktop() -> Vec<Step> {
         s("FilesUndo", "__w.click('.fs-foot button', 'Undo')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Lake house') && [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('backup.py') && document.querySelector('.fs-foot').hidden"),
         s("FilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", "=document.querySelector('[data-id=\"birthday.mp4\"] .fs-bar')?.ariaValueNow === '50' && [...document.querySelectorAll('[data-id=\"bread.jpg\"] .fs-small')].map((b) => b.textContent).join() === 'Keep both,New version,Skip' && document.querySelector('.fs-sending b')?.textContent === '0 of 3'"),
         s("FilesUploadsStop", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click()", "=document.querySelector('.fs-sending').hidden && !document.querySelector('[data-id=\"birthday.mp4\"]')"),
-        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Move,Delete'"),
+        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Keep on this device,Move,Delete'"),
+        s("FilesKeep", "document.querySelector('.c-menu')?.remove(); document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Keep on this device'), 200)", "=(window.__note = [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id + (r.querySelector('.c-here') ? ' ' + r.querySelector('.c-here').className : '')).join()) && ['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'].every((n) => document.querySelector(`[data-id=\"${n}\"] .c-here.whole`)) && !document.querySelector('[data-id=\"backup.py\"] .c-here')"),
         s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", ".fs-grid .pic"),
         s("FilesTrash", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); __w.click('.fs c-sidebar button', 'Trash')", "=document.querySelector('.fs-row .t')?.textContent === 'old list.txt' && document.querySelector('.fs-row .fs-small')?.textContent === 'Put back'"),
         s("FilesPutBack", "__w.click('.fs-row .fs-small', 'Put back')", "=document.querySelector('.fs-none b')?.textContent === 'Trash is empty'"),
@@ -2690,6 +2699,17 @@ fn desktop() -> Vec<Step> {
         s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
+        // every app there is, the network gone: it opens, it shows what it has,
+        // and no error stands in its place. The list is the window's own, so a
+        // new app is in it (docs/design/storage.md, Kept on this device). That
+        // no box answered may stand in the console: here it is so
+        s("OfflineEveryApp", "(async () => { const [a, l] = await Promise.all([import('./app.js'), import('./apps.js')]); window.__off = null; const e0 = window.__errors.length; const bad = [], pause = (ms) => new Promise((r) => setTimeout(r, ms)); \
+          for (const app of l.built()) { document.querySelectorAll('.c-toast').forEach((t) => t.remove()); a.go(app.screen); \
+            const main = () => document.querySelector('main') ?? document.body, drawn = () => main().innerText.trim().length > 0; \
+            for (let i = 0; i < 30 && !drawn(); i++) await pause(100); await pause(500); \
+            const wrong = [...document.querySelectorAll('c-empty')].filter((e) => e._failure).map((e) => e.textContent).concat([...document.querySelectorAll('.c-toast')].filter((t) => t.matches('.error, [role=alert]')).map((t) => t.textContent)); \
+            if (!drawn()) bad.push(app.key + ' shows nothing'); if (wrong.length) bad.push(app.key + ': ' + wrong.join(' | ')); } \
+          a.go('home'); await pause(300); window.__errors.push(...window.__errors.splice(e0).filter((e) => e !== 'console.error: the boxes did not answer')); window.__off = bad; })()", "=window.__off && (window.__note = window.__off.join('; ') || 'every app opens') && !window.__off.length"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
         s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
@@ -2715,6 +2735,8 @@ fn desktop() -> Vec<Step> {
         // Settings, Storage (David 2026-12-14: missing in 0.13): what the
         // account stores, what this device keeps, and its uploads as they go
         s("SettingsStorage", "__w.click('c-sidenav button', 'Storage')", "=document.querySelector('.storage-tab .storage:not([hidden]) .meter') && document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && [...document.querySelectorAll('.storage-tab select')].some((x) => x.ariaLabel === 'Keep recently viewed')"),
+        s("SettingsKeptHere", "window.__TAURI__.core.invoke('here', { action: { do: 'keep', things: [{ app: 'files', id: 'Taxes 2026/', title: 'Taxes 2026' }] } }).then(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-sidenav button', 'Storage'), 200); })", "=[...document.querySelectorAll('.kept-here c-row')].some((r) => r.textContent.includes('Taxes 2026') && !r.querySelector('c-badge'))"),
+        s("SettingsStopKeeping", "[...document.querySelectorAll('.kept-here c-row')].filter((r) => r.textContent.includes('Taxes 2026')).forEach((r) => r.querySelector('.act').click())", "=![...document.querySelectorAll('.kept-here c-row')].some((r) => r.textContent.includes('Taxes 2026'))"),
         s("SettingsUploadsWaiting", "__w.world({ uploadsWaiting: 3, uploadsError: 'box-9b1c did not answer' })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === '3 waiting' && document.querySelector('.storage-tab c-row.uploads .meta')?.textContent === 'box-9b1c did not answer'"),
         s("SettingsUploadsDone", "__w.world({ uploadsWaiting: 0 })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && !document.querySelector('.storage-tab c-row.uploads .meta')"),
         s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('attic') && r.textContent.includes('Keep it on') && !r.querySelector('.act'))"),

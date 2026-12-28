@@ -4,6 +4,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { go } from "../../app.js";
+import { sizeOf } from "../../here.js";
 import { kindOf, viewerOf } from "./kinds.js";
 import { base, remove, spaceKey } from "./store.js";
 
@@ -35,7 +36,9 @@ export const file = {
     const mid = el("div", { className: "fv-mid" }, stage);
     const none = (t) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: base(t.name) }), el("span", { text: kindOf(t.name, true) }));
     const mayDrop = !spaceKey() && !p.page; // a page's file is the page's to delete
-    const failed = (e) => { import("../../kit/empty.js"); return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => show() }) })); };
+    const failed = (e, away) => { import("../../kit/empty.js"); return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, ...(away ? { icon: "download", title: "Not on this device" } : { failure: e }), action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => show() }) })); };
+    // one that is not here and that no box gave: no fault of the file's
+    const notHere = (t) => (t.namespace || spaceKey() ? Promise.resolve(false) : sizeOf([{ app: "files", id: t.name, title: base(t.name) }]).then((s) => s.have < s.bytes, () => false));
     let stop = null, turn = 0;
     this.unsaved = () => Boolean(stop?.holds?.());
     this.leave = () => { turn++; stop?.(); stop = null; };
@@ -51,7 +54,11 @@ export const file = {
       stage.replaceChildren();
       // what the app itself answered is said, and asked again; an Error is the
       // viewer's own: this file is not one it shows
-      const cannot = (e) => { if (mine === turn) stage.replaceChildren(e === undefined || e instanceof Error ? none(t) : failed(e)); };
+      const cannot = (e) => {
+        if (mine !== turn) return;
+        if (e === undefined || e instanceof Error) { stage.replaceChildren(none(t)); return; }
+        notHere(t).then((away) => { if (mine === turn) stage.replaceChildren(failed(e, away)); });
+      };
       const view = viewerOf(t.name);
       if (!view) { cannot(); return; }
       // drawn into a box of its own: one that comes late is in no page
