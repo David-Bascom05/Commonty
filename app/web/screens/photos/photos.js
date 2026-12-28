@@ -1186,15 +1186,17 @@ export const photoSettings = {
       el("div", { className: "ph-tools" },
         el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
         el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") })));
-    backup.classList.add("wide", "fill");
+    backup.classList.add("wide");
     backup.dataset.monty = "photos.backup-panel";
-    return el("div", { className: "ph-page ph-full" }, side("settings"), el("main", { className: "ph-main" },
+    const onDevice = card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
+      el("p", { text: "What is kept opens without a connection. New photos come by themselves." }));
+    onDevice.classList.add("wide");
+    return el("div", { className: "ph-page ph-full ph-grows" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,
+        onDevice,
         card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
-        card("On this device", ...[["timeline", "All photos"], ["favourites", "Favourites"]].map(([id, title]) => el("div", { className: "ph-line" }, el("span", { text: title }), here.button([{ app: "photos", id, title }]))),
-          el("p", { text: "What is kept opens without a connection. New photos come by themselves." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
   },
 };
