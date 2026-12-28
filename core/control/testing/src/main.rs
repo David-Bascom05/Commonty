@@ -43,6 +43,8 @@ const config :Workerd.Config = (
   services = [
     (name = "controller", worker = .controller),
     (name = "cloudflare", worker = .cloudflare),
+    # there is no way out of here
+    (name = "internet", worker = .cloudflare),
     (name = "disk", disk = (path = {disk}, writable = true)),
   ],
   sockets = [

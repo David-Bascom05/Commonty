@@ -245,7 +245,7 @@ class Asked(Case):
         shared, _, own = re.sub(r"(?m)#.*$", "", read("tests/default.nix")).partition("\nin\n{\n")
         self.assertNotRegex(shared, r"inputs\.(controller|released)")
         readers = [d for d in re.split(r"(?m)^  (?=[\w-]+ =)", own) if re.search(r"inputs\.(controller|released)|\(inputs\) released", d)]
-        self.assertEqual([re.match(r"[\w-]+", d)[0] for d in readers], ["control-way-back"])
+        self.assertEqual([re.match(r"[\w-]+", d)[0] for d in readers], ["control-way-back", "sites-old-controller"])
 
     def test_a_screen_starts_no_vm_test(self):
         for f in ("app/web/screens/music/music.js", "app/music/src/music.rs", "core/music/core/src/archive.rs", "core/photos/render/src/edit.rs",
