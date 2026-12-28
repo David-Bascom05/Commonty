@@ -23,17 +23,44 @@ tpm: dict[str, str] = {}
 MINUTE = 10
 
 
-def until(what, check, timeout=300):
+def within(check, timeout):
     end = time.time() + timeout
     while time.time() < end:
         if check():
-            return
+            return True
         time.sleep(0.5)
+    return bool(check())
+
+
+def until(what, check, timeout=300):
+    if within(check, timeout):
+        return
     told()
     for n, m in named.items():
         print(n, m.execute("journalctl -u commonty-storage --no-pager | tail -25")[1])
     print(cloud.execute("journalctl -u storage-worker --no-pager | tail -40")[1])
     raise Exception(f"timed out: {what}")
+
+
+# Box `n`'s asks of box `name` by the relay for its pieces and its room, by the
+# cloud's clock: all but the reach book's, which have holds of their own and which
+# the box names one by one when they are in vain
+def own_asks(n, name, asks):
+    its = [a for a in asks if a["by"] == boxes[n]["ip"] and a["to"] == boxes[name]["key"]]
+    skew = float(cloud.succeed("date +%s.%N")) - float(named[n].succeed("date +%s.%N"))
+    said = named[n].execute(f"journalctl -u commonty-storage --no-pager -o short-unix | grep 'reach book: not from {name}:' | cut -d' ' -f1")[1]
+    for line in said.split():
+        book = [a for a in its if a["status"] != 200 and -0.5 < float(line) + skew - a["at"] < 1]
+        if book:
+            its.remove(book[-1])
+    return its
+
+
+# How long the last of these asks in vain, one after the other, holds back the
+# next at the most: twice as long each time and up to half longer, or as long as
+# the Worker asked for (backoff.rs)
+def hold(vain):
+    return min(max(45 * 2 ** (len(vain) - 1), vain[-1]["wait"]), 1800)
 
 
 # what each box holds and last said, and its asks of each other box by the
@@ -53,17 +80,16 @@ def told():
         if e["until"] > 0:
             to = by_place.get(e.get("claimed") or e["target"])
             print(f"rebuild of {lease} by {by_key.get(e['holder'])} to {to}: not done, its lease ends in {e['until'] - now:.0f} s")
-    for n, b in boxes.items():
-        for other, o in boxes.items():
-            its = [a for a in asks if a["by"] == b["ip"] and a["to"] == o["key"]]
+    for n in boxes:
+        for other in boxes:
+            its = own_asks(n, other, asks)
             good = [a["at"] for a in its if a["status"] == 200]
             vain = [a for a in its if not good or a["at"] > good[-1]]
             if not vain:
                 continue
-            holds = [min(30 * 2**i, 1800) for i in range(len(vain))]
             print(
                 f"{n} asked {other} by the relay: last answer {f'{good[-1] - now:.0f} s' if good else 'never'}; in vain since "
-                + ", ".join(f"{a['at'] - now:.0f} s ({a['status']}, held {h} to {min(h * 3 // 2, 1800)} s)" for a, h in zip(vain, holds, strict=True))
+                + ", ".join(f"{a['at'] - now:.0f} s ({a['status']}, held {hold(vain[: i + 1])} s at most)" for i, a in enumerate(vain))
             )
 
 
@@ -313,6 +339,66 @@ def refusals_over(name):
         until(f"quiet after {n} started again", settled)
 
 
+# The box that rebuilds a piece of a lost one, by the rule (turn_of), of the
+# boxes left that hold a piece of its stripe
+def turn(piece, rest):
+    stripe, i = piece.rsplit(".", 1)
+    left = sorted((n for n in rest if any(p.startswith(f"{stripe}.") for p in pieces(n))), key=lambda n: int(boxes[n]["place"]))
+    return left[int(i) % len(left)]
+
+
+# Whether the released box `n` counts the lost `name` as gone, by its own status:
+# it asked it for its room in vain a second time, 600 s into the silence it counts
+def found_gone(n):
+    return json.loads(named[n].succeed("cat /var/lib/storage-key/last-round.json"))["behind"] > 0
+
+
+# For how many seconds more at the most box `n` may be holding back that ask:
+# until its last hold ends, and two rounds to send the next
+def holds_back(n, name, began):
+    now = float(cloud.succeed("date +%s.%N"))
+    asks = json.loads(cloud.succeed("curl -sf http://127.0.0.1:8787/test/asks"))
+    vain = [a for a in own_asks(n, name, asks) if a["status"] != 200 and a["at"] > now - (time.time() - began)]
+    return vain[-1]["at"] + hold(vain) + TWO_ROUNDS - now if vain else 0.0
+
+
+TWO_ROUNDS = 120
+
+
+# `name` is lost for 800 s and not all of `due`, pieces it held, are back.
+# Nothing may be lost for it: each is still on its disk, the stripe's others are
+# on two other boxes, and every file reads without it. More time is given for
+# one cause alone: a released box whose turn it is holds back the ask that would
+# tell it that `name` is gone. It counts silence 60 times faster here, but its
+# holds run in real seconds, and an ask for a piece can take the moment the one
+# for room waited for (the room's alone counts as silence): then that waits out
+# one hold more. Once it knows, it has two rounds
+def overdue(name, due, rest, began):
+    def back():
+        return due <= set().union(*(pieces(n) for n in rest))
+
+    on = {n: pieces(n) for n in rest}
+    missing = due - set().union(*on.values())
+    assert missing <= pieces(name), (name, "let go of", missing - pieces(name))
+    for p in missing:
+        others = [{n for n in rest if q in on[n]} for q in pieces_of(p) if q != p]
+        assert all(others) and len(set().union(*others)) >= 2, (p, others)
+    all_read()
+    turns = {turn(p, rest) for p in missing}
+    if not turns <= older or any(found_gone(n) for n in turns):
+        until(f"the pieces of {name} rebuilt", back, timeout=0)
+    for n in sorted(turns):
+        while not found_gone(n) and not back():
+            left = holds_back(n, name, began)
+            if left <= 0 or time.time() > began + 3600:
+                told()
+                raise Exception(f"{n} never asked {name} a second time in vain: {time.time() - began:.0f} s after {name} was lost it does not count it as gone")
+            print(f"{name} lost for {time.time() - began:.0f} s, {len(missing)} pieces not rebuilt: {n} (released) holds back its ask for {left - TWO_ROUNDS:.0f} s more at most")
+            within(lambda n=n: found_gone(n), 30)
+    until(f"the pieces of {name} rebuilt within two rounds after {', '.join(sorted(turns))} found it gone", back, timeout=TWO_ROUNDS)
+    print(f"{name} lost: all back after {time.time() - began:.0f} s")
+
+
 # one box lost: every piece it held is on another within the deadline, and
 # the leases that say who did it, each as its kind of box names a piece
 def lose(name, worker, again=True):
@@ -340,8 +426,10 @@ def lose(name, worker, again=True):
     #   315 s  three holds before that ask: 45 + 90 + 180
     #   360 s  the hold after it, before the ask that finds the box silent
     #   120 s  two rounds, up to 60 s each with direct routes that time out
-    # is 795 s
-    until(f"the pieces of {name} rebuilt", back(lost - set(held)), timeout=800)
+    # is 795 s; more only for the cause overdue names
+    due = lost - set(held)
+    if not within(back(due), 800):
+        overdue(name, due, rest, began)
     # or, where a box refuses one, two rounds after it no longer does
     if held:
         end = max(held.values())
