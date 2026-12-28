@@ -1618,6 +1618,15 @@ itself (`commonty-control-agent`'s private jobs; `private-run` does one
 without the controller). The app opens them with `private::open_results`. The app reads them, opens them, and stores the run's logs and
 artifacts (`commonty_git::ci::store`, Logs above).
 
+Once the run is stored and the job is off the device's list, the app takes the
+delivery and the source off the owner's boxes, and the results off the box
+that gave them back: that box names its results itself, so no other box is
+touched for them. The same goes for a job that failed, was stopped or was
+given up, and for a public job on the box it was placed on. A box that does
+not answer then keeps its files. A job whose results do not come holds up no
+other; when every box of the account answers that it has none, a day after the
+box said it was done, the job has failed.
+
 Notices, through the control Worker (`POST /v2/client`, each a signed
 `ClientRequest` under a challenge, types in `core/control/worker/src/jobs.rs`):
 

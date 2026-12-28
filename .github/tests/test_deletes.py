@@ -72,7 +72,13 @@ MAY = {
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
     "app/git/src/beside.rs": {CARRIES: "delete"},
-    "app/git/src/ci.rs": {OWN: "send_to_box store_run unrun_run"},
+    "app/git/src/ci.rs": {
+        OWN: "send_to_box store_run unrun_run",
+        # by itself: the run is stored and the list this job was on is saved
+        # without it; one it could not store stays, with its files. Results
+        # only on the box that gave them back
+        "a finished job's sealed files, after its run is stored or it failed": "clear_spent",
+    },
     "app/git/src/gitworld.rs": {CARRIES: "delete", OWN: "push_large"},
     "app/mail/src/drafts.rs": {
         ASKED: "remove",
@@ -149,6 +155,7 @@ MAY = {
     },
     "core/compute/program/src/main.rs": {OWN: "serve"},
     "core/control/agent/src/feed.rs": {"a note under /run of whose AI it is, said again each look; the controller answered just now, and without an answer it stays": "say_owner"},
+    "core/control/jobs/src/objects.rs": {CARRIES: "remove"},
     "core/control/agent/src/enrollment.rs": {SPENT: "refresh"},
     "core/control/agent/src/private.rs": {OWN: "start_public"},
     "core/control/worker/src/enrollment.rs": {"a tunnel or name no box of the record has": "sweep"},
