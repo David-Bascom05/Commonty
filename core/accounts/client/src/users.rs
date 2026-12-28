@@ -120,7 +120,8 @@ pub struct Users {
     answered: AtomicU64,
     // the newest (sequence, generation) of each member's mail key seen: an
     // older one, however well signed, is refused
-    seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
+    // the count and the generation, and the key when it was seen in this run
+    seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64, Option<Key>)>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
     pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
     pub(crate) content_seen: Mutex<std::collections::BTreeMap<String, commonty_accounts_worker::content::Receipt>>,
@@ -670,16 +671,17 @@ impl Users {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .map(|(k, (s, g))| (*k, *s, *g))
+            .map(|(k, (s, g, _))| (*k, *s, *g))
             .collect()
     }
 
     pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64)]) {
         let mut m = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
         for (k, s, g) in seen {
-            let e = m.entry(*k).or_insert((*s, *g));
-            if (*g, *s) > (e.1, e.0) {
-                *e = (*s, *g);
+            let e = m.entry(*k).or_insert((*s, *g, None));
+            // what this run saw itself is the newer of the same generation
+            if *g > e.1 || (*g == e.1 && *s > e.0 && e.2.is_none()) {
+                *e = (*s, *g, None);
             }
         }
     }
@@ -1317,15 +1319,17 @@ impl Users {
         }
         // never back: a replayed older key (an earlier generation, from a
         // device listed then) is refused once a newer one was seen. The count
-        // is within a generation: it starts again when the key goes with the
-        // device that published it
+        // starts again when the key goes with the device that published it: a
+        // newer generation counts whatever it is, and so does the same key;
+        // the count that is remembered is the one seen last
         let mut seen = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((s, g)) = seen.get(account) {
-            if (gen, seq) < (*g, *s) {
+        if let Some((s, g, k)) = seen.get(account) {
+            let same = *k == Some(key) || seq > *s || (seq == *s && k.is_none());
+            if gen < *g || (gen == *g && !same) {
                 return Err("that mail key is older than one seen before: not sent".into());
             }
         }
-        seen.insert(*account, (seq, gen));
+        seen.insert(*account, (seq, gen, Some(key)));
         Ok((gen, key))
     }
 

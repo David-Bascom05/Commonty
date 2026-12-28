@@ -95,7 +95,7 @@ fn a_new_devices_mail_is_from_its_member_as_soon_as_the_list_can_be_read() {
 }
 
 #[test]
-fn a_removed_devices_mail_is_from_its_member_and_a_strangers_is_not() {
+fn a_removed_devices_mail_is_its_members_with_a_mark_and_a_strangers_is_not() {
     let tmp = tempfile::tempdir().unwrap();
     let w = world(tmp.path());
     let (ann, ann_box) = &w.member("ann");
@@ -122,7 +122,11 @@ fn a_removed_devices_mail_is_from_its_member_and_a_strangers_is_not() {
     ann.mail(&Mail::TakeIn).unwrap();
     let l = all(ann, MailFilter::default());
     let of = |s: &str| l.iter().find(|e| e["subject"] == s).unwrap_or_else(|| panic!("{s}: {l:?}"));
-    assert_eq!((&of("Garden")["from"], &of("Garden")["canReply"]), (&json!("bob"), &json!(true)));
+    let garden = of("Garden");
+    assert_eq!((&garden["from"], &garden["label"], &garden["member"], &garden["canReply"]), (&json!("bob"), &json!("removed"), &json!(false), &json!(true)));
+    let m = open(ann, garden);
+    assert_eq!((&m["entry"]["label"], &m["answer"]["to"], &m["noReply"]), (&json!("removed"), &json!(["bob"]), &Value::Null), "{m}");
+    assert!(all(ann, MailFilter { members_only: true, ..MailFilter::default() }).is_empty(), "nobody vouches for it as theirs");
     assert_eq!((&of("Forged")["from"], &of("Forged")["label"], &of("Forged")["canReply"]), (&json!(""), &json!("unverified"), &json!(false)));
 }
 
