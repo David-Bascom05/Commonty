@@ -5,6 +5,7 @@ use commonty_app_core::commands::{self, Status, Thing, View};
 use commonty_app_core::lock::{Lock, Why};
 use commonty_app_core::names;
 use commonty_app_core::settings::Settings;
+use commonty_network::locked::service::Mine;
 use commonty_app_keystore::{self as keystore, KeyStore};
 use commonty_storage::client::Client;
 use commonty_storage::inbox;
@@ -783,6 +784,7 @@ impl Device {
         };
         let (holding, joining) = self.pending_view();
         let guest = self.bound().is_some_and(|b| b.guest);
+        let network_stays = self.privnet.drive.up();
         let crash_waiting = crate::crash::waiting(&settings);
         let files = self.status_files.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let lost = self.lost.with(|| self.sitting(), |l| l.clone()).flatten();
@@ -811,6 +813,8 @@ impl Device {
             developer: cfg!(desktop),
             apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
             guest,
+            network_stays,
+            network_tell: unlocked && network_stays && self.network_untold(),
             uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
@@ -1540,6 +1544,7 @@ impl Device {
     fn after_sync_timed(&self, client: &mut Client, steps: &mut Steps) -> Result<Vec<crate::hooks::BoxSeen>, String> {
         // apps turned on or off on another device, and this one's to keep
         self.sync_apps(client);
+        self.read_network_told(client);
         steps.done("apps");
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
@@ -1627,6 +1632,7 @@ impl Device {
         self.offer_records();
         self.privnet.run(self.net.router());
         self.homes_turn();
+        self.network_key_turn();
     }
 
     /// What this device holds for the private networks, offered to the box it
@@ -1634,7 +1640,12 @@ impl Device {
     pub fn offer_records(&self) {
         let (Ok(users), Ok(view)) = (self.users(), self.read_copy()) else { return };
         let me = view.device_key().public();
-        self.feed.offer(|| self.privnet.offered(&me, &users.records(), users.signed_head(), &users.access_held()));
+        let own = self.account_key().ok().zip(self.privnet.held());
+        self.feed.offer(|| {
+            let mut all = self.privnet.offered(&me, &users.records(), users.signed_head(), &users.access_held());
+            all.extend(own.and_then(|(account, k)| self.privnet.drive.record(&k, &Mine { account, device: me })));
+            all
+        });
     }
 
     /// The invite list of this account's game server `name`, signed by this

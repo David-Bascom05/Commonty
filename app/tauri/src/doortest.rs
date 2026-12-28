@@ -208,6 +208,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("unlock", json!({ "pin": pin })),
         ("lock", json!({})),
         ("leave", json!({ "holds": false, "go": null })),
+        ("network_off", json!({})),
         ("activity", json!({})),
         ("set_setting", json!({ "name": "idleMinutes", "value": 30 })),
         ("my_boxes", json!({})),
@@ -358,7 +359,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
-        ("network", &["status", "forward", "unforward", "system", "invites", "home", "homeScan", "homeSwitch"]),
+        ("network", &["status", "forward", "unforward", "system", "stays", "staysTold", "invites", "home", "homeScan", "homeSwitch"]),
         ("nas", &["all", "begin", "waiting", "allow", "set", "remove", "list", "save"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
         ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "modAdd", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
@@ -529,7 +530,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
 }
 
 /// Open calls whose whole answer while locked is fixed
-const ANSWERS: &[(&str, &str, &str)] = &[("opened_code", "", "null")];
+const ANSWERS: &[(&str, &str, &str)] = &[("opened_code", "", "null"), ("network_off", "", "null")];
 
 /// A command in `WHILE_LOCKED` runs while locked, and may refuse for a
 /// reason of its own. A new reason is read and added by hand, so no row

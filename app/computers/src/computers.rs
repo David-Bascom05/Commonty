@@ -753,8 +753,7 @@ impl ComputersExt for Device {
                 let (address, user) = self.computer_address(&name)?;
                 // on the member's network through the system: by name;
                 // otherwise ssh's ProxyCommand asks computers.connect
-                let router = self.net.router().map(|r| r.0);
-                let st = self.privnet.status(router.as_ref());
+                let st = self.network_status();
                 let system = st["networks"].as_array().into_iter().flatten()
                     .any(|n| n["kind"] == "member" && n["joined"].get("system").is_some());
                 Ok(Reply::Json(json!({ "host": address, "user": user, "proxy": !system })))
@@ -762,11 +761,8 @@ impl ComputersExt for Device {
             Request::ComputersConnect { name } => {
                 let (address, _) = self.computer_address(&name)?;
                 connected(&self.dir, &self.username()?, &name, commonty_app_device::device::now());
-                let (_, rt, _) = self.net.router().ok_or("not connected to the fleet")?;
-                let (stack, ip) = self.privnet.reach(&address).ok_or_else(|| format!("{name} is not on a network this device is on"))?;
-                Ok(Reply::Pipe(json!({ "host": address }), Box::new(move |from, into| {
-                    commonty_app_device::privnet::carry(&rt, &stack, (ip, 22).into(), from, into);
-                })))
+                let to = self.network_connect(&address, 22)?;
+                Ok(Reply::Pipe(json!({ "host": address }), Box::new(move |from, into| to.carry(from, into))))
             }
             Request::ComputersSign { data } => {
                 Ok(Reply::Json(login_signed(&data, &self.ssh_key()?)?))

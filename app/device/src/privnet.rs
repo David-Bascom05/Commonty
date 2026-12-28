@@ -9,7 +9,7 @@
 use commonty_app_network::Joins;
 pub use commonty_app_network::{carry, forward_name_ok, system_offered, Forward, Joined, Settings};
 #[cfg(target_os = "linux")]
-pub use commonty_app_network::helper;
+pub use commonty_app_network::{drive::carrying::started as service, helper};
 use commonty_network::home::Switch;
 use commonty_network::kept::{self, Keeper, Signers};
 use commonty_network::Router;
@@ -58,6 +58,13 @@ pub struct Privnet {
     invites: Mutex<BTreeMap<String, Vec<u8>>>,
     /// how this device joins its networks, and its forwards
     joins: Joins,
+    /// its network key, and the service that has the networks while locked
+    pub drive: commonty_app_network::drive::Drive,
+    /// the sitting of the last turn of the network key, and one more
+    pub turned: std::sync::atomic::AtomicU64,
+    /// whether the account says the person was told that it stays on; None
+    /// before a sync has looked
+    pub told: Mutex<Option<bool>>,
     /// devices at home switched and not yet with their box
     pub home: Switches,
 }
@@ -160,6 +167,7 @@ impl Privnet {
             #[cfg(target_os = "android")]
             commonty_app_network::set_phone(commonty_app_network::Phone { start: crate::android::vpn_start, stop: crate::android::vpn_stop });
             self.joins.open(dir);
+            self.drive.open(dir);
             self.home.read(dir);
         }
         k.clone()
@@ -299,8 +307,11 @@ impl Privnet {
         *running = Some(Running { endpoint, tasks: vec![follow, join] });
     }
 
-    /// On lock: the networks are left with the transport
+    /// On lock: the networks are left with the transport, and the app's own
+    /// connections over those the service has end
     pub fn stop(&self) {
+        #[cfg(target_os = "linux")]
+        self.drive.lock();
         self.run(None);
     }
 

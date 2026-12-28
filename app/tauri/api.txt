@@ -115,6 +115,7 @@ crate::commands: pub fn music(app: tauri::AppHandle, device: State<'_, Device>, 
 crate::commands: pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String>
 crate::commands: pub fn nas(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn network_off(device: State<'_, Device>) -> Result<(), String>
 crate::commands: pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String>
 crate::commands: pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String>
 crate::commands: pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String>
@@ -278,6 +279,9 @@ crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn guests(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn network(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn set(value: &Value)
+crate::walk_games: pub static STAYS: AtomicBool
+crate::walk_games: pub static TOLD: AtomicBool
+crate::walk_games: pub static WAITS: AtomicBool
 crate::walk_games: pub struct Stand
 crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String>

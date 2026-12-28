@@ -16,6 +16,7 @@ pub const COMMANDS: &[&str] = &[
     "unlock",
     "lock",
     "leave",
+    "network_off",
     "activity",
     "sign_in",
     "manage",
@@ -79,6 +80,9 @@ pub const WHILE_LOCKED: &[&str] = &[
     // said before the lock (lib.rs asks it at the close), and a question open
     // when the idle lock came could not be answered
     "leave",
+    // it only takes away: the private network that stays on ends, and its key
+    // with it (docs/design/network-locked.md)
+    "network_off",
 ];
 
 /// Where a signed-in device's QR code leads: the code is after the `#`, which
@@ -152,6 +156,11 @@ pub struct Status {
     pub apps: Vec<String>,
     /// the account is a guest's (docs/design/games.md, Guests)
     pub guest: bool,
+    /// the private network is up and stays so while Commonty is locked
+    /// (docs/design/network-locked.md), also shown while it is
+    pub network_stays: bool,
+    /// unlocked, it is, and the person has not been told yet
+    pub network_tell: bool,
     /// what this device still has to upload, and why it waits, if it does
     pub uploads: Uploads,
     /// a phone: Settings shows its lock screen's previews
@@ -786,7 +795,7 @@ mod tests {
     // longer is a decision (docs/design/testing/device-core.md)
     #[test]
     fn what_a_locked_window_may_call_is_listed() {
-        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
+        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code", "leave", "network_off"]);
         assert!(WHILE_LOCKED.iter().all(|c| COMMANDS.contains(c)));
     }
 

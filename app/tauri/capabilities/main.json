@@ -12,6 +12,7 @@
     "allow-unlock",
     "allow-lock",
     "allow-leave",
+    "allow-network-off",
     "allow-activity",
     "allow-sign-in",
     "allow-manage",

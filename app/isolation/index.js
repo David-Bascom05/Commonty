@@ -10,6 +10,7 @@ const allowed = new Set([
   "unlock",
   "lock",
   "leave",
+  "network_off",
   "activity",
   "sign_in",
   "manage",

@@ -247,11 +247,8 @@ impl GuestsExt for Device {
     fn guest_join(&self, account: &Key, thing: &str) -> Result<Value, String> {
         let s = self.guest_server_of(account, thing)?;
         let address = s["address"].as_str().unwrap_or_default().to_string();
-        let (stack, ip) = self.privnet.reach(&address).ok_or("not on the server's network yet: the app is still connecting")?;
-        let (_, rt, _) = self.net.router().ok_or("not connected")?;
-        commonty_app_device::net::off_runtime(|| rt.block_on(async move {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), stack.open(std::net::SocketAddr::new(ip, 1))).await;
-        }));
+        let to = self.network_connect(&address, 1).map_err(|_| "not on the server's network yet: the app is still connecting")?;
+        commonty_app_device::net::off_runtime(|| to.poke(std::time::Duration::from_secs(2)));
         Ok(json!({ "address": address }))
     }
 }

@@ -22,6 +22,7 @@ crate: pub mod homes
 crate: pub mod hooks
 crate: pub mod kept
 crate: pub mod net
+crate: pub mod network_key
 crate: pub mod notify
 crate: pub mod online
 crate: pub mod openfiles
@@ -596,6 +597,16 @@ crate::net: pub fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T
 crate::net: pub fn promptly<T>(f: impl FnOnce() -> T) -> T
 crate::net: pub fn relay(c: &Client) -> Option<String>
 crate::net: pub struct Reach
+crate::network_key: impl Device
+crate::network_key: impl Device :: #[cfg(target_os = "linux")] pub fn network_begins(&self, release: &str)
+crate::network_key: impl Device :: pub fn network_connect(&self, name: &str, port: u16) -> Result<Opened, String>
+crate::network_key: impl Device :: pub fn network_forward(&self, name: &str, port: u16) -> Result<Forward, String>
+crate::network_key: impl Device :: pub fn network_off(&self) -> Result<(), String>
+crate::network_key: impl Device :: pub fn network_status(&self) -> Value
+crate::network_key: impl Device :: pub fn network_stays(&self, on: bool) -> Result<(), String>
+crate::network_key: impl Device :: pub fn network_system(&self, on: bool) -> Result<(), String>
+crate::network_key: impl Device :: pub fn network_told(&self) -> Result<(), String>
+crate::network_key: impl Device :: pub fn network_unforward(&self, local: u16) -> Result<(), String>
 crate::notify: #[cfg(target_os = "android")] pub use phone::
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub authors: BTreeMap<String, String>
@@ -637,13 +648,16 @@ crate::played: pub struct Played
 crate::played: pub struct Played :: pub bytes: Vec<u8>
 crate::played: pub struct Played :: pub start: u64
 crate::played: pub struct Played :: pub total: u64
-crate::privnet: #[cfg(target_os = "linux")] pub use commonty_app_network::helper
+crate::privnet: #[cfg(target_os = "linux")] pub use commonty_app_network::
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct ServerList
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct ServerList :: pub invited: Vec<[u8; 32]>
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct ServerList :: pub managers: Vec<[u8; 32]>
 crate::privnet: #[derive(Clone, Default)] pub struct Switches
 crate::privnet: #[derive(Default)] pub struct Privnet
+crate::privnet: #[derive(Default)] pub struct Privnet :: pub drive: commonty_app_network::drive::Drive
 crate::privnet: #[derive(Default)] pub struct Privnet :: pub home: Switches
+crate::privnet: #[derive(Default)] pub struct Privnet :: pub told: Mutex<Option<bool>>
+crate::privnet: #[derive(Default)] pub struct Privnet :: pub turned: std::sync::atomic::AtomicU64
 crate::privnet: impl Drop for Running
 crate::privnet: impl Privnet
 crate::privnet: impl Privnet :: pub fn has_server(&self, owner: &[u8; 32], name: &str) -> bool

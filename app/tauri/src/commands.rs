@@ -125,6 +125,13 @@ pub fn lock(device: State<'_, Device>) {
     device.lock(Why::Asked)
 }
 
+/// The private network that stays on while Commonty is locked, turned off from
+/// the lock screen: it only takes away, and its key with it
+#[tauri::command(async)]
+pub fn network_off(device: State<'_, Device>) -> Result<(), String> {
+    device.network_off()
+}
+
 /// Whether the window holds something typed that could not be saved
 /// (leaving.rs), that the rest is "sent", and the person's yes to "close" or
 /// "quit" without it
@@ -1208,19 +1215,18 @@ pub fn people(device: State<'_, Device>, action: commonty_app_people::Ask) -> Re
 /// system once the person approves it
 #[tauri::command(async)]
 pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    let router = device.net.router().map(|r| r.0);
     let p = &device.privnet;
     match action["do"].as_str() {
-        Some("status") => Ok(p.status(router.as_ref())),
+        Some("status") => Ok(device.network_status()),
         Some("forward") => {
             let name = action["name"].as_str().ok_or("a forward names a name")?;
             let port = action["port"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or("a forward names a port")?;
-            let f = p.forward(name, port)?;
+            let f = device.network_forward(name, port)?;
             Ok(serde_json::json!({ "local": f.local }))
         }
         Some("unforward") => {
             let local = action["local"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or("which forward")?;
-            p.unforward(local)?;
+            device.network_unforward(local)?;
             Ok(serde_json::json!({ "ok": true }))
         }
         // asked in the window first; the system asks again in its own words
@@ -1228,7 +1234,17 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
             if !commonty_app_device::privnet::system_offered() {
                 return Err("this device joins the networks in the app only".into());
             }
-            p.set_system(action["on"].as_bool().unwrap_or(false))?;
+            device.network_system(action["on"].as_bool().unwrap_or(false))?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        // whether this device's own networks stay on while Commonty is locked
+        Some("stays") => {
+            device.network_stays(action["on"].as_bool().ok_or("on or off")?)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        // the person has read that they do
+        Some("staysTold") => {
+            device.network_told()?;
             Ok(serde_json::json!({ "ok": true }))
         }
         // the homes the account's boxes stand in: what is switched on there, a

@@ -68,7 +68,7 @@ async fn asked(t: Arc<dyn Transport>, addr: NodeAddr, ask: Ask, wait: Duration) 
 
 impl Device {
     // the account's boxes by key, with their names
-    fn home_boxes(&self) -> Result<Vec<(Key, String)>, String> {
+    pub(crate) fn home_boxes(&self) -> Result<Vec<(Key, String)>, String> {
         self.with_client(|c| {
             let on: BTreeSet<Key> = crate::boxes::seen(c).into_iter().filter(|b| !b.removed).map(|b| b.key).collect();
             let mut out: BTreeMap<Key, String> = BTreeMap::new();

@@ -1929,14 +1929,9 @@ impl Source for Live {
 
     fn poke(&self, address: &str, port: u16) -> Result<(), String> {
         let d = self.on()?;
-        let (router, rt, _) = d.net.router().ok_or("not connected to the fleet")?;
-        if let Some((stack, ip)) = d.privnet.reach(address) {
-            commonty_app_device::net::off_runtime(|| rt.block_on(async move {
-                if let Some((tx, mut rx)) = stack.open((ip, port).into()).await {
-                    let _ = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await;
-                    drop(tx);
-                }
-            }));
+        let (router, _, _) = d.net.router().ok_or("not connected to the fleet")?;
+        if let Ok(to) = d.network_connect(address, port) {
+            commonty_app_device::net::off_runtime(|| to.poke(Duration::from_secs(2)));
             return Ok(());
         }
         // joined through the system: the address straight

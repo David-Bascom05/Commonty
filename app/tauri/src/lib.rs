@@ -99,6 +99,7 @@ fn handler() -> Handler {
         commands::unlock,
         commands::lock,
         commands::leave,
+        commands::network_off,
         commands::activity,
         commands::sign_in,
         commands::manage,
@@ -299,6 +300,20 @@ const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // the private networks while Commonty is locked (docs/design/
+    // network-locked.md): first of all, as what limits this process to its own
+    // folder holds the thread it is set on, and those begun after
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.get(1).map(String::as_str) == Some("network-service") {
+            let ended = privnet::service(&args[2..]);
+            if let Err(e) = &ended {
+                eprintln!("network-service: {e}");
+            }
+            std::process::exit(ended.is_err().into())
+        }
+    }
     smoke::began();
     // before a thread or a process of the window's begins
     commonty_app_device::openfiles::raise();
@@ -498,6 +513,11 @@ pub fn run() {
             // the walk or the tests' made-up devices
             if !walk::on() && !agenttest::on() && !frametest::on() && !doortest::on() {
                 crash::start(&dir, &settings);
+            }
+            // the network's service is the real app's alone to start
+            #[cfg(target_os = "linux")]
+            if !TEST_MODES.iter().any(|m| std::env::args().any(|a| a == *m)) && !livecheck::on() {
+                device.network_begins(&app.package_info().version.to_string());
             }
             app.manage(device);
             services::tell_ai(app.handle().clone());
