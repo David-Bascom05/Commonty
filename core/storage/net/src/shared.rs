@@ -449,6 +449,9 @@ impl PieceStore for SharedStore {
     fn takes_records(&self) -> io::Result<bool> {
         self.reads.takes_records()
     }
+    fn takes_later_kinds(&self) -> io::Result<bool> {
+        self.reads.takes_later_kinds()
+    }
 }
 
 #[cfg(test)]
