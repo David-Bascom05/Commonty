@@ -4,7 +4,7 @@
 // dragging does not work in every app window. `over(x, y)`: the element there
 // that would take it, or null; it has the class "over" meanwhile, and `r`
 // "moved". `drop(place)`: let go on it. Esc puts it back
-const FAR = 5; // so many pixels are a drag and no press
+export const FAR = 5; // so many pixels are a drag and no press
 export function carry(r, { over, drop }) {
   r.addEventListener("pointerdown", (d) => {
     if (d.button || d.pointerType !== "mouse") return;
@@ -25,10 +25,12 @@ export function carry(r, { over, drop }) {
       const to = on;
       end();
       if (!far) return;
-      // it was no press on what it was held by
-      const stop = (c) => { c.preventDefault(); c.stopPropagation(); };
-      document.addEventListener("click", stop, { capture: true, once: true });
-      setTimeout(() => document.removeEventListener("click", stop, true));
+      // it was no press on what it was held by: the click of this release goes nowhere, the next press's does
+      const stop = (c) => { c.preventDefault(); c.stopPropagation(); off(); };
+      const off = () => { document.removeEventListener("click", stop, true); document.removeEventListener("pointerdown", off, true); };
+      document.addEventListener("click", stop, true);
+      document.addEventListener("pointerdown", off, true);
+      setTimeout(off);
       if (to) drop(to);
     };
     const key = (k) => { if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); end(); } };
