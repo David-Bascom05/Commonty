@@ -24,6 +24,10 @@ Select them, then use the [keys](shortcuts.md) for bold, italic, underline, code
 
 At the start of a line, `# `, `## `, `- `, `1. `, `[] ` and `> ` turn it into a heading, list, checkbox or quote. Turn this off in the menu at the top right, under Pages settings, with **Markdown shortcuts**.
 
+## Read a page offline
+
+The words of your pages are always on this device. To have the pictures and files too, open the page menu at the top right and choose **Keep on this device**. The pages inside it are kept with it. For all your pages, press **Download** in Pages settings.
+
 ## Related
 
 - [Organise pages](organise.md)
