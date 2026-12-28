@@ -329,11 +329,16 @@ impl Device {
         let account = hex::encode(self.account_key()?);
         let conflict = format!("{FILE} (conflict from ");
         let all: Vec<_> = client.list_under(FILE).into_iter().filter(|l| l.name == FILE || l.name.starts_with(&conflict)).collect();
-        let (mut stored, mut head) = (BoxKeys::of(&account), None);
+        let (mut stored, mut head, mut copies) = (BoxKeys::of(&account), None, Vec::new());
         for l in &all {
             let bytes = Zeroizing::new(client.get(&l.name).map_err(text)?);
             match BoxKeys::read(&bytes, &account) {
-                Stored::Ours(k) => stored.join(&k),
+                Stored::Ours(k) => {
+                    stored.join(&k);
+                    if l.name != FILE {
+                        copies.push(l.version);
+                    }
+                }
                 Stored::Later => return Err("written by a later version of the app, left as it is".into()),
                 Stored::Nothing => {}
             }
@@ -360,8 +365,8 @@ impl Device {
         if !there {
             client.put(FILE, &whole).map_err(text)?;
         }
-        // in the file now; by version, since a copy's name passes to another
-        let copies: Vec<_> = all.iter().filter(|l| l.name != FILE).map(|l| l.version).collect();
+        // only those read whole, which the file has now; by version, since a
+        // copy's name passes to another
         for v in &copies {
             client.delete_version(FILE, *v).map_err(text)?;
         }
@@ -505,7 +510,7 @@ mod tests {
         assert_eq!(k.step(Some((&two, 9_001)), 1, &landed, 200), Step::Nothing);
         // the earlier one goes once no record is sealed to it
         assert!(k.unused(&two, 1, &BTreeSet::from([one.clone()])).is_empty());
-        assert_eq!(k.unused(&two, 1, &none), [one.clone()]);
+        assert_eq!(k.unused(&two, 1, &none), [one]);
         // one made under the same generation, another device's: stays
         assert!(with(&[], &[(12, 1), (13, 1)]).unused(&two, 1, &none).is_empty());
         // whoever says it was made earlier is believed

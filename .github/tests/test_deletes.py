@@ -48,6 +48,7 @@ MAY = {
     },
     "app/device/src/account/add.rs": {ASKED: "stop_joining"},
     "app/device/src/android.rs": {OWN: "background_test keystore_test"},
+    "app/device/src/box_keys.rs": {"a conflict copy read whole, once the file has every key in it": "join_box_keys"},
     "app/device/src/crash.rs": {ASKED: "java_switch", SPENT: "adopt_java"},
     "app/device/src/emoji.rs": {ASKED: "emoji"},
     "app/device/src/files.rs": {ASKED: "files"},

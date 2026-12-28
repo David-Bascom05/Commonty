@@ -176,6 +176,19 @@ fn the_accounts_box_keys_outlive_a_lost_device() {
         assert_eq!(files, 1);
     }
 
+    // a damaged file, an empty one and another account's take nothing away
+    let theirs = serde_json::json!({ "version": 1, "account": "ab".repeat(32), "boxes": {}, "admin": {}, "gone": [], "replace": [] }).to_string();
+    for bad in [&b"{"[..], b"", theirs.as_bytes()] {
+        typed_elsewhere(&phone, commonty_app_device::box_keys::FILE, bad);
+        for d in [&phone, &laptop, &phone] {
+            synced(d);
+            assert_eq!(boxes(d), keys(&[21, 22, 23]));
+        }
+        let file = laptop.with_client(|c| c.get(commonty_app_device::box_keys::FILE).map_err(|e| e.to_string())).unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        assert_eq!(file["boxes"].as_object().unwrap().len(), 3, "the file is whole again");
+    }
+
     // two keys for one box: the controller names the earlier one, the later
     // is refused, and the request goes through on both devices
     let code = c.code(24);

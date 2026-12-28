@@ -836,7 +836,7 @@ impl Device {
         {
             let mut known = self.known_keys();
             let now_known = looked(&keys, generation, &known.landed);
-            known.looked = Some(now_known).filter(|_| sealed && standing != AdminKey::Waits);
+            known.looked = (sealed && standing != AdminKey::Waits).then_some(now_known);
         }
         let view = serde_json::json!({
             "published": matches!(standing, AdminKey::Published { .. } | AdminKey::Other { known: false }),
