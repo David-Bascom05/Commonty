@@ -432,7 +432,7 @@ impl Computers {
     }
 
     /// Whether an order `what` of `id` waits for its box still
-    fn game_order_waits(&self, k: &Kept, id: &str, what: &str, now: u64) -> bool {
+    pub(crate) fn game_order_waits(&self, k: &Kept, id: &str, what: &str, now: u64) -> bool {
         self.boxes.get(&k.box_id.to_string()).is_some_and(|o| {
             o.waiting.iter().filter(|w| w.live(now)).any(|w| {
                 serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
@@ -459,6 +459,8 @@ impl Computers {
             k.res = Res { cpu_millis: k.res.cpu_millis.max(b.res.cpu_millis), memory: k.res.memory.max(b.res.memory) };
             k.root_bytes = k.root_bytes.max(b.root_bytes);
             k.home_bytes = k.home_bytes.max(b.home_bytes);
+            // a computer's is told apart from what keeps it from running
+            k.resize_failed |= k.kind == crate::compute::KIND_COMPUTER;
             if k.failed.is_empty() {
                 k.failed = "its box never said whether it took the resize: kept at the larger size".into();
             }
@@ -722,6 +724,7 @@ mod tests {
             kvm: true,
             images: vec!["games".into(), "nixos".into()],
             jobs: Default::default(),
+            disk_free: None,
         }
     }
 

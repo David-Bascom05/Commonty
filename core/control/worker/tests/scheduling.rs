@@ -2824,6 +2824,26 @@ fn a_box_on_battery_is_kept_apart_from_what_it_observed() {
     assert!(!serde_json::to_string(&e).unwrap().contains("battery"));
 }
 
+#[test]
+fn a_boxs_free_disk_is_kept_apart_too_and_written_only_when_it_changes() {
+    use commonty_control_worker::protocol::free_said;
+    let (mut e, c) = setup();
+    let says = |compute_free| {
+        let mut r = quiet();
+        r.observed = Some(Observed { kvm: true, compute_free, ..Default::default() });
+        r
+    };
+    let gib = 1u64 << 30;
+    assert_eq!([0, gib - 1, 9 * gib, 57 * gib, 437 * gib, 1999 * gib].map(free_said), [0, 0, 9, 57, 430, 1900]);
+    e.report(&c, &envelope(&c, 1, 11, 1, 100, &says(Some(430))), 100, &key(1)).unwrap();
+    assert_eq!(e.compute_free.get(&1), Some(&430));
+    assert!(!serde_json::to_string(&e.state).unwrap().contains("compute_free"));
+    let text = |f| serde_json::to_string(&says(f)).unwrap();
+    assert!(e.heartbeat_only(1, &text(Some(430))) && !e.heartbeat_only(1, &text(Some(420))));
+    e.report(&c, &envelope(&c, 1, 11, 2, 160, &says(None)), 160, &key(1)).unwrap();
+    assert!(!serde_json::to_string(&e).unwrap().contains("compute_free"));
+}
+
 // the alarm's work in the same report forgets a box taken out, which the
 // report then must not read
 #[test]
@@ -2909,6 +2929,7 @@ fn beside_computers(shared: bool) -> (Engine, Config) {
             kvm: true,
             images: vec!["nixos".into()],
             jobs: Default::default(),
+            disk_free: None,
         };
         let ask = Ask {
             id: format!("{id:016x}"),

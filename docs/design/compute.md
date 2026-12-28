@@ -853,6 +853,22 @@ Built:
   placed there, and one a quarter core or a MiB larger is not (tested).
   `computer-change` also takes `restart` (a stop and a start) and
   `rebuild` (a new system disk, /home kept).
+- A larger disk (built 2026-12-28): `computer-change` with `resize` and
+  `disk`, the whole disk in bytes (whole GiB). It only grows; the system's
+  part and /home's follow the rule for a new one, neither ever smaller, and
+  cores and memory stay. One order goes to the box, which grows both disks
+  at once and never restarts for it: the guest grows its filesystems as it
+  starts. The app shows "after a restart" while the box's own events have the
+  resize after the last start (a reboot inside the computer is not seen
+  there). Until the box answers the old size is kept beside the new one: a
+  refusal puts it back (`resizeFailed`, with why in `failed`), no word of it
+  keeps the larger, as game servers do. One whose sizes the controller does
+  not know (made before it kept them) cannot be grown.
+- Room for disks: disks take space on the box only as they fill, and a new
+  computer is not measured against it. A box may say how much is free
+  (`Observed.compute_free`, GiB, two digits, so it is not written at each
+  change; the engine keeps it by box in `compute_free`): growth past it is
+  refused. A box that says nothing is not asked.
 - Game servers (built 2026-12-19, games.md, Built and not yet): placed by
   the same controller on the `games` image, from the same allowance; what
   a member chipped in to another's server leaves their own allowance, for

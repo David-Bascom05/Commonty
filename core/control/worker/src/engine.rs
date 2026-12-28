@@ -20,6 +20,11 @@ fn take_power(o: &mut crate::protocol::Observed) -> Option<Option<u8>> {
     std::mem::take(&mut o.on_battery).then_some(left)
 }
 
+/// The room for computers' disks a report says, taken out as its power is
+fn take_free(o: &mut crate::protocol::Observed) -> Option<u64> {
+    o.compute_free.take().filter(|g| *g <= 1 << 20)
+}
+
 /// How long a controller reply stands
 pub const REPLY_SECONDS: u64 = 90;
 /// Durable reports one box may send a minute. The agent sends one every 30
@@ -103,6 +108,10 @@ pub struct Engine {
     /// an unknown field here alone, and must open this state to be gone back to
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on_battery: BTreeMap<u64, Option<u8>>,
+    /// GiB free for computers' disks on each box that said it: here for the
+    /// same reason
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub compute_free: BTreeMap<u64, u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,6 +184,7 @@ impl Engine {
         Ok(Self {
             probe_cursor: 0,
             on_battery: BTreeMap::new(),
+            compute_free: BTreeMap::new(),
             fleet: crate::fleet::Registry::default(),
             accounts_count: 0,
             accounts_head: [0; 32],
@@ -381,7 +391,7 @@ impl Engine {
                             id: String,
                             #[serde(rename = "do")]
                             what: String,
-                            // a game server's resize
+                            // a game server's resize; a computer's names its disk alone
                             #[serde(default)]
                             cpu_millis: Option<u64>,
                             #[serde(default)]
@@ -402,7 +412,7 @@ impl Engine {
                         }
                         let change: Option<Change> = if matches!(req.operation.as_str(), "computer-change" | "game-change") {
                             let c: Change = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the change does not read"))?;
-                            if req.operation == "computer-change" && (c.cpu_millis.is_some() || c.memory.is_some() || c.disk.is_some()) {
+                            if req.operation == "computer-change" && (c.cpu_millis.is_some() || c.memory.is_some() || c.disk.is_some() != (c.what == "resize")) {
                                 return Err(refuse(400, "bad-request", "the change does not read"));
                             }
                             Some(c)
@@ -439,6 +449,8 @@ impl Engine {
                             "box": e.state.nodes.get(&k.box_id).map(|n| n.name.clone()).unwrap_or_default(),
                             "boxKey": k.box_key, "rootBytes": k.root_bytes, "homeBytes": k.home_bytes, "kind": k.kind, "ours": k.ours,
                             "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
+                            // `failed` is then why its disk was not made larger
+                            "resizeFailed": k.resize_failed,
                             "pending": e.compute.pending(id, k),
                             // its image has a newer version on its box (images.md, Computers)
                             "newerImage": e.state.nodes.get(&k.box_id).is_some_and(|n| n.observed.compute_behind.iter().any(|b| b == id)),
@@ -456,6 +468,7 @@ impl Engine {
                             kvm: n.observed.kvm,
                             images: n.observed.compute_images.clone(),
                             jobs: engine.state.jobs_beside_computers(n.id),
+                            disk_free: engine.compute_free.get(&n.id).map(|g| g << 30),
                         }).collect();
                         // the member's name on the networks
                         let member = || accounts.names.accounts.iter().find(|a| a.key == account)
@@ -575,7 +588,10 @@ impl Engine {
                             "computer-change" => {
                                 let c = change.ok_or("a change")?;
                                 engine.compute.may_change(&hex::encode(account), &c.id, &c.what, &boxes, &engine.compute_policy).map_err(|e| refuse(409, "not-changed", &e))?;
-                                let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
+                                let k = match c.disk {
+                                    Some(disk) => engine.compute.grow(&account, &member()?, &c.id, disk, &boxes, now),
+                                    None => engine.compute.change(&account, &c.id, &c.what, now),
+                                }.map_err(|e| refuse(409, "not-changed", &e))?;
                                 // in Trash it is off the network; back, on it again
                                 match c.what.as_str() {
                                     "delete" => engine.net.remove(&owner, &k.name, now),
@@ -1805,6 +1821,10 @@ impl Engine {
                     Some(left) => engine.on_battery.insert(req.sender, left),
                     None => engine.on_battery.remove(&req.sender),
                 };
+                match take_free(&mut observed) {
+                    Some(free) => engine.compute_free.insert(req.sender, free),
+                    None => engine.compute_free.remove(&req.sender),
+                };
                 engine.state.observe(req.sender, observed)?;
             }
             let unknown_applied: Vec<_> = report.applied.iter().copied().filter(|id|!engine.state.assignments.contains_key(id)).collect();
@@ -1933,6 +1953,7 @@ impl Engine {
         // new observations go through the durable path
         if report.observed.clone().is_some_and(|mut o| {
             take_power(&mut o) != self.on_battery.get(&box_id).copied()
+                || take_free(&mut o) != self.compute_free.get(&box_id).copied()
                 || self.state.nodes.get(&box_id).is_none_or(|n| n.observed != o)
         }) {
             return false;

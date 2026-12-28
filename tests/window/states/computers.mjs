@@ -9,14 +9,14 @@ const APP = `(() => {
   const now = Math.floor(Date.now() / 1000), GB = 2 ** 30;
   const one = (id, name, state, more) => ({ id, name, state, os: "nixos", cores: 2, memory: 4, system: 16, home: 32, box: "cellar", address: "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240", ours: true, ...more });
   const all = [one("a", "dev", "running"), one("b", "a-computer-with-a-name-of-forty-letters1", "failed", { ours: false, box: "a-box-with-a-longer-name", failed: "its box has no room for 4 GB more" }),
-    one("c", "build", "stopped", { cores: 0.25 }), one("d", "old", "trash")];
+    one("c", "build", "stopped", { cores: 0.25, notLarger: "its box, a-box-with-a-longer-name, has 40 GB of disk free" }), one("d", "old", "trash")];
   const images = [{ id: "nixos", name: "NixOS", base: "nixos" }, { id: "ubuntu", name: "Ubuntu", base: "ubuntu" }];
   const room = { nixos: { any: { cores: 8, memory: 24, box: "cellar" }, mine: null }, ubuntu: { any: { cores: 1, memory: 2, box: "attic" }, mine: null } };
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["computers"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     computers: (a) => ({ known: null, list: { computers: window.__mode === "full" ? all : [], room: window.__mode === "full" ? room : {}, images: window.__mode === "full" ? images : images.slice(0, 1) },
-      now: { running: true, since: now - 7200, cpu: 0.4, memory: { used: 3 * GB, total: 4 * GB }, system: { used: 5 * GB, total: 16 * GB }, home: { used: 30 * GB, total: 32 * GB },
+      now: { running: true, grown: true, since: now - 7200, cpu: 0.4, memory: { used: 3 * GB, total: 4 * GB }, system: { used: 5 * GB, total: 16 * GB }, home: { used: 30 * GB, total: 32 * GB },
         events: [{ what: "failed", why: "its box has no room for 4 GB more", at: now - 90 }, { what: "started", at: now - 7200 }] },
       reach: window.__mode === "full" ? { ports: [{ port: 3000, name: "node", here: 3000 }, { port: 5432, name: null, here: null }, { port: 8080, name: "a-program-with-a-very-long-name-of-forty-1", here: 49152 }] } : new Promise(() => {}),
       saves: window.__mode === "full" ? { saves: Array.from({ length: 40 }, (_, n) => ({ at: now - 3000 - n * 86400, save: String(n).padStart(16, "0") })), doing: "save", step: { what: "saving", done: 3, of: 8 }, bytes: 18 * GB, error: null }
@@ -42,6 +42,9 @@ await look({
     ["reach", "computer", { id: "a" }, "setTimeout(() => [...document.querySelectorAll('.cp-connect button')].find((b) => b.textContent === 'Open website or program')?.click(), 300);",
       { full: [["node", true], ["Port 5432", true], ["Another port", true], ["Disconnect", true], ["Connecting", false]] }],
     ["settings", "computersSettings"],
+    ["size", "computerSettings", { id: "a", tab: "general" }, "setTimeout(() => document.querySelector('.cp-under')?.scrollIntoView({ block: 'end' }), 300);", { full: [["Its system uses the new space after a restart.", true], ["Restart now", true], ["Larger disk", true], ["not made larger", false]] }],
+    ["size not made larger", "computerSettings", { id: "c", tab: "general" }, "setTimeout(() => document.querySelector('.cp-under')?.scrollIntoView({ block: 'end' }), 300);", { full: [["Its disk was not made larger: its box, a-box-with-a-longer-name, has 40 GB of disk free", true], ["Restart now", false]] }],
+    ["larger disk", "computerSettings", { id: "a", tab: "general" }, "setTimeout(() => [...document.querySelectorAll('.cp-made button')].find((b) => b.textContent === 'Larger disk')?.click(), 300);", { full: [["It has 48 GB now", true], ["Make larger", true]] }],
     ["backups", "computerSettings", { id: "a", tab: "backups" }, "", { full: [["Saving · 37%", true], ["Go back", true], ["Show all", true], ["40 backups, kept until you delete them", true], ["Delete all", true]] }],
     ["all backups", "computersSettings", { tab: "backups" }, "", { full: [["No longer here", true], ["Of a backup that is not finished", true]], empty: [["No backups yet", true]] }],
     ["one gone", "computersSettings", { tab: "backups", of: "z" }, "", { full: [["New computer", true], ["Go back", false]] }],

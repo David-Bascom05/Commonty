@@ -5,9 +5,10 @@
 
 import { el } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
+import { popup } from "../../kit/popup.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, refresh, settingsWrite, status, toast, when } from "../../app.js";
-import { amount, ask, askDelete, askReset, bar, busy, copyButton, fmt, gone, imagePicker, images, known, load, look, newComputer, nows, osName, partOf, pill, plural, put, room, sshLine, startsWith } from "./computers.js";
+import { amount, ask, askDelete, askReset, bar, busy, change, copyButton, disk, fmt, gone, imagePicker, images, known, load, look, newComputer, nows, osName, partOf, pill, plural, put, putOff, room, sshLine, startsWith } from "./computers.js";
 import { afterPurge, allBackupsTab, backupsTab } from "./backups.js";
 
 // a terminal of the app's own is on Linux and Mac (docs/design/terminal.md)
@@ -166,6 +167,32 @@ function sizeOf(c) {
     of("Memory", c.memory, live?.memory), of("System disk", c.system, live?.system), of("Home disk", c.home, live?.home));
 }
 
+// the largest disk the form for a new one offers too
+const DISK_MOST = 1024;
+function askLarger(c, draw) {
+  const has = Math.round(disk(c));
+  const size = amount("Disk", "GB", { min: has + 1, max: DISK_MOST, step: 1, value: Math.min(DISK_MOST, has * 2) }, () => { /* read when it is asked for */ });
+  const p = popup({ title: `Make ${c.name}'s disk larger`, className: "cp-pop",
+    body: el("div", { className: "cp-new" }, size,
+      el("p", { className: "cp-quiet", text: `It has ${has} GB now, and cannot be made smaller again.${c.state === "running" ? " Its system uses the new space after a restart." : ""}` })),
+    foot: [el("c-button", { label: "Cancel", variant: "secondary", onclick: () => p.close() }),
+      el("c-button", { label: "Make larger", onclick: () => { p.close(); putOff.delete(c.id); change(c, "resize", draw, { disk: size.value }); } })] });
+}
+
+// under its size: a larger disk, what came of it, and another of this size
+function madeOf(c, draw) {
+  const restart = c.state === "running" && !busy(c) && nows.get(c.id)?.grown && !putOff.has(c.id);
+  return el("div", { className: "cp-under" },
+    c.notLarger ? el("div", { className: "cp-made" }, el("p", { className: "cp-why", text: `Its disk was not made larger: ${c.notLarger}` })) : null,
+    restart ? el("div", { className: "cp-made" }, el("p", { className: "cp-quiet", text: "Its system uses the new space after a restart." }),
+      el("span", { className: "cp-both" }, button("Later", () => { putOff.add(c.id); draw(); }), button("Restart now", () => change(c, "restart", draw)))) : null,
+    el("div", { className: "cp-made" }, el("p", { className: "cp-quiet", text: "Its name, cores and memory are set when it is made." }),
+      el("span", { className: "cp-both" },
+        // how large it is may not be known of one made long ago
+        !gone(c) && c.system && c.home && disk(c) < DISK_MOST ? el("c-button", { label: "Larger disk", variant: "secondary", size: "small", disabled: busy(c), onclick: () => askLarger(c, draw) }) : null,
+        button("New computer this size", () => newComputer(c)))));
+}
+
 // what can be done to it: reset and put in Trash, or taken out of there
 function endings(c) {
   const did = (what, word) => () => ask({ do: what, id: c.id }).then(() => { toast(`${c.name} ${word}`); go("computers"); }, fail);
@@ -183,7 +210,7 @@ function endings(c) {
       end: el("c-button", { label: "Delete", variant: "danger", size: "small", onclick: () => askDelete(c) }) })));
 }
 
-function generalTab(c) {
+function generalTab(c, draw) {
   const end = endings(c);
   end.classList.add("cp-wide");
   return sections(
@@ -192,9 +219,7 @@ function generalTab(c) {
     section("Where it runs", rows(value("box", "Box", c.box || "Not known yet"),
       value("lock", "Hardware", c.ours ? "Yours" : "Another member's", c.ours ? "" : LESS_SECURE),
       value("person", "Allowance", c.ours || gone(c) ? "Takes none" : size(c)))),
-    el("section", { className: "sect cp-wide" }, el("h2", { text: "Size" }), el("div", { className: "card" }, sizeOf(c),
-      el("div", { className: "cp-made" }, el("p", { className: "cp-quiet", text: "Its name and size are set when it is made." }),
-        button("New computer this size", () => newComputer(c))))),
+    el("section", { className: "sect cp-wide" }, el("h2", { text: "Size" }), el("div", { className: "card" }, sizeOf(c), madeOf(c, draw))),
     end);
 }
 
@@ -216,12 +241,13 @@ export const computerSettings = {
   render(p) {
     const root = el("div", { className: "cp-one-set" });
     const params = { id: p.id, ...(p.tab ? { tab: p.tab } : {}) };
+    this.under = null;
     const draw = () => {
       const c = known.find((x) => x.id === p.id);
       // after this page is in its place, so the list is not put behind it
       if (!c) { setTimeout(() => go("computers")); return; }
       root.replaceChildren(shell({ screen: "computerSettings", params, title: c.name, of: c.name, up: () => go(gone(c) ? "computers" : "computer", { id: c.id }), upLabel: gone(c) ? "Computers" : "Overview", tabs: [
-        { key: "general", label: "General", icon: "gear", body: () => generalTab(c) },
+        { key: "general", label: "General", icon: "gear", body: () => generalTab(c, now) },
         { key: "backups", label: "Backups", icon: "clock", body: () => backupsTab(c) },
         { key: "access", label: "Access", icon: "key", body: () => oneAccessTab(c) }] }));
     };
@@ -231,6 +257,8 @@ export const computerSettings = {
       if (!c || !root.querySelector(".cp-parts")) return;
       put(root.querySelector(".cp-pill"), pill(c, nows.get(c.id)));
       put(root.querySelector(".cp-parts"), sizeOf(c));
+      const under = [c.notLarger, nows.get(c.id)?.grown, putOff.has(c.id), busy(c), c.state, disk(c)].join();
+      if (under !== this.under) { this.under = under; root.querySelector(".cp-under").replaceWith(madeOf(c, now)); }
     };
     const lookNow = () => { const c = known?.find((x) => x.id === p.id); if (c && !gone(c)) look(c).then(now); };
     clearInterval(this.ticker);

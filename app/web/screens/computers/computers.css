@@ -157,4 +157,5 @@
 .cp-part > b { font-size: var(--t-lg); font-weight: 600; }
 .cp-made { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; padding: 14px 24px; border-top: 1px solid var(--line-soft); }
 .cp-set .cp-made .cp-quiet { margin: 0; }
+.cp-both { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 720px) { .cp-set > .side .cp-back { display: none; } .cp-set > .side h1 { font-size: var(--t-lg); padding: 0; } .cp-pad, .cp-starts, .cp-meters, .cp-parts { padding: 18px 16px; } .cp-made { padding: 14px 16px; } }
