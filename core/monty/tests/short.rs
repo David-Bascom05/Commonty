@@ -212,7 +212,9 @@ fn a_free_answer_has_its_places_and_guides_taken_out_of_the_words() {
     assert!(matches!(run("It is kept there [files.trash].").0, Outcome::Answered { text, places, .. } if text == "It is kept there." && places.len() == 1));
     // made up: it leads nowhere, and is not shown
     assert!(matches!(run("So it is. [guide:made/up]").0, Outcome::Answered { text, guides, .. } if text == "So it is." && guides.is_empty()));
-    assert_eq!(run("[guide:made/up]").0, Outcome::Unclear);
+    for none in ["[guide:made/up]", "[films.every-one]", "[favourites]"] {
+        assert_eq!(run(none).0, Outcome::Unclear, "{none}");
+    }
     assert!(matches!(run("So it is. [files.made-up]").0, Outcome::Answered { text, places, .. } if text == "So it is." && places.is_empty()));
     // brackets that are only brackets stay
     let (o, told) = run("a[1] is b[i, and [x](y) [www.org] too");

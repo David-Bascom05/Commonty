@@ -252,6 +252,10 @@ pub fn free(text: &str, codes: &CodeTable, guides: &[Guide], whole: bool) -> Fre
             f.places.push(p.clone());
             f.words.clear();
         }
+        // or one it made up: no answer
+        if f.words.strip_prefix('[').and_then(|w| w.strip_suffix(']')).is_some_and(|w| w.starts_with(|c: char| c.is_ascii_lowercase()) && w.bytes().all(|b| b.is_ascii_lowercase() || b".-:/".contains(&b))) {
+            f.words.clear();
+        }
         f.places.truncate(3);
         f.guides.truncate(2);
     }
