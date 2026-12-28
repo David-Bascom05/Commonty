@@ -114,11 +114,20 @@ impl PieceStore for Line<'_> {
     commonty_storage::no_retention!();
 }
 
-fn open(dir: &Path, who: u8) -> Db {
+/// Who left the account, and which devices have heard of it
+type Left = Arc<Mutex<BTreeSet<(u8, u8)>>>;
+
+fn open(dir: &Path, who: u8, left: &Left) -> Db {
     let mut ring = Ring::default();
     ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
     let keys = Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[who; 32])), "personal");
-    let db = Db::open(dir, keys, Box::new(|_| Standing::Now), Indexes::default()).unwrap_or_else(|e| panic!("device {who} does not open: {e}"));
+    let left = left.clone();
+    let signers: Vec<[u8; 32]> = (11..15).map(|n| SigningKey::from_bytes(&[n; 32]).verifying_key().to_bytes()).collect();
+    let accepts = move |signer: &[u8; 32]| match signers.iter().position(|s| s == signer) {
+        Some(n) if left.lock().unwrap().contains(&(who, 11 + n as u8)) => Standing::Before,
+        _ => Standing::Now,
+    };
+    let db = Db::open(dir, keys, Box::new(accepts), Indexes::default()).unwrap_or_else(|e| panic!("device {who} does not open: {e}"));
     let mut store = db.store().unwrap();
     store.replica.flush_at = 3;
     store.replica.spare_pages = 0;
@@ -140,6 +149,8 @@ fn copy_dir(from: &Path, to: &Path) {
 struct Device {
     home: PathBuf,
     who: u8,
+    /// it left: what it shows and writes from then on is not looked at
+    gone: bool,
     db: Option<Db>,
     /// what it must show, and all it ever wrote
     shows: BTreeSet<String>,
@@ -163,6 +174,9 @@ impl Device {
         self.db.as_mut().unwrap()
     }
     fn look(&mut self, did: &str) {
+        if self.gone {
+            return;
+        }
         let shows = self.shows.clone();
         let db = self.db();
         let there = texts(db);
@@ -207,6 +221,9 @@ struct World<'a> {
     wrong: RefCell<Option<Box<dyn std::any::Any + Send>>>,
     /// folders are put back in this one
     copies: bool,
+    /// one leaves the account in this one, and is it so already
+    leaves: bool,
+    left: Left,
 }
 
 impl World<'_> {
@@ -234,7 +251,7 @@ impl World<'_> {
                 let who = d.who;
                 self.tell(deep, format!("{i} makes its page say {next}"));
                 let done = d.db().edit(&PAGES, |e| e.put([who; 16], TEXT, next.to_string()));
-                assert!(done.is_ok(), "device {i} may not rewrite: {done:?}");
+                assert!(done.is_ok() || d.gone, "device {i} may not rewrite: {done:?}");
                 (d.page, d.later) = (next, false);
                 d.look("rewriting");
             }
@@ -244,7 +261,7 @@ impl World<'_> {
                 self.tell(deep, format!("{i} deletes {note}"));
                 let id = d.ids[&note];
                 let done = d.db().edit(&T, |e| e.delete(id));
-                assert!(done.is_ok(), "device {i} may not delete: {done:?}");
+                assert!(done.is_ok() || d.gone, "device {i} may not delete: {done:?}");
                 d.shows.remove(&note);
                 d.ever.insert(note.clone());
                 d.deleted.insert(note);
@@ -258,8 +275,9 @@ impl World<'_> {
                     e.put(id, TEXT, &text);
                     id
                 });
-                assert!(done.is_ok(), "device {i} may not write: {done:?}");
-                d.ids.insert(text.clone(), done.unwrap());
+                assert!(done.is_ok() || d.gone, "device {i} may not write: {done:?}");
+                let Ok(id) = done else { return };
+                d.ids.insert(text.clone(), id);
                 d.shows.insert(text.clone());
                 d.wrote.insert(text);
                 d.look("writing");
@@ -267,13 +285,27 @@ impl World<'_> {
             30..=37 => {
                 self.tell(deep, format!("{i} counts"));
                 let done = d.db().edit(&T, |e| e.count(SONG, PLAYS, 1));
-                assert!(done.is_ok(), "device {i} may not count: {done:?}");
+                assert!(done.is_ok() || d.gone, "device {i} may not count: {done:?}");
                 d.counted += 1;
+            }
+            38..=40 if self.leaves && !d.gone => {
+                // the others hear of it one by one, the one who left never
+                let who = self.left.lock().unwrap().first().map(|l| l.1);
+                let who = who.or_else(|| {
+                    let other = free[rng.below(free.len() as u64) as usize];
+                    let mut other = self.devices[other].try_borrow_mut().ok()?;
+                    other.gone = true;
+                    Some(other.who)
+                });
+                if let Some(who) = who {
+                    self.tell(deep, format!("{i} hears that {} left", who - 11));
+                    self.left.lock().unwrap().insert((d.who, who));
+                }
             }
             38..=43 => {
                 self.tell(deep, format!("{i} opens again"));
                 drop(d.db.take());
-                d.db = Some(open(&d.home, d.who));
+                d.db = Some(open(&d.home, d.who, &self.left));
                 d.look("opening again");
             }
             44..=47 if self.copies => {
@@ -281,7 +313,7 @@ impl World<'_> {
                 drop(d.db.take());
                 copy_dir(&d.home, &d.home.with_extension("copy"));
                 d.copied = Some((d.shows.clone(), d.page, d.deleted.clone()));
-                d.db = Some(open(&d.home, d.who));
+                d.db = Some(open(&d.home, d.who, &self.left));
             }
             48..=50 if d.copied.is_some() => {
                 self.tell(deep, format!("{i} is put back from the copy"));
@@ -291,7 +323,7 @@ impl World<'_> {
                 let ever = d.ever.clone();
                 d.shows.retain(|n| !ever.contains(n));
                 d.later = true;
-                d.db = Some(open(&d.home, d.who));
+                d.db = Some(open(&d.home, d.who, &self.left));
                 d.look("being put back");
                 self.put_back.set(true);
             }
@@ -347,21 +379,29 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     let second = (env("BETWEEN_BOXES", 1 + seed % 2) == 2).then(|| DirStore::create_local(&d.path().join("second")).unwrap());
     let mut rng = Rng(seed);
     let n = 3 + rng.below(2);
+    let left = Left::default();
     let devices = (0..n)
         .map(|i| {
             let (home, who) = (d.path().join(i.to_string()), 11 + i as u8);
-            RefCell::new(Device { db: Some(open(&home, who)), home, who, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), copied: None })
+            RefCell::new(Device { db: Some(open(&home, who, &left)), home, who, gone: false, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), copied: None })
         })
         .collect();
     let copies = rng.below(3) == 0;
-    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), put_back: Cell::new(false), step: Cell::new(0), wrong: RefCell::default(), copies };
+    let leaves = env("BETWEEN_LEAVE", u64::from(rng.below(3) == 0)) == 1;
+    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), put_back: Cell::new(false), step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left };
     let run = std::panic::AssertUnwindSafe(|| {
         for _ in 0..env("BETWEEN_STEPS", 25) {
             world.act(0, rng.below(u64::MAX));
         }
         let mut said = Vec::new();
+        let gone = world.devices.iter().map(|d| (d.borrow().who, d.borrow().gone)).find(|d| d.1).map(|d| d.0);
+        if let Some(gone) = gone {
+            world.left.lock().unwrap().extend((11..15).filter(|who| *who != gone).map(|who| (who, gone)));
+        }
+        let stay: Vec<usize> = (0..world.devices.len()).filter(|i| !world.devices[*i].borrow().gone).collect();
+        let here = || stay.iter().map(|i| (*i, &world.devices[*i]));
         for round in 0..5 {
-            for (i, d) in world.devices.iter().enumerate() {
+            for (i, d) in here() {
                 let mut d = d.borrow_mut();
                 let line = Line { to: &place, calls: Cell::new(0), then: (0, RefCell::new(None)), cut: u64::MAX };
                 let boxes: Vec<&dyn PieceStore> = [&line as &dyn PieceStore].into_iter().chain(second.iter().map(|o| o as &dyn PieceStore)).collect();
@@ -373,25 +413,30 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
             }
         }
         // but for what one is asked about: that is not made again before it is answered
-        let asked: BTreeSet<Vec<u8>> = world.devices.iter().flat_map(|d| d.borrow_mut().db().unsent()).filter_map(|u| u.value).collect();
-        let must: BTreeSet<String> = world.devices.iter().flat_map(|d| d.borrow().shows.clone()).filter(|n| !asked.contains(n.as_bytes())).collect();
+        let asked: BTreeSet<Vec<u8>> = here().flat_map(|(_, d)| d.borrow_mut().db().unsent()).filter_map(|u| u.value).collect();
+        let must: BTreeSet<String> = here().flat_map(|(_, d)| d.borrow().shows.clone()).filter(|n| !asked.contains(n.as_bytes())).collect();
         let may: BTreeSet<String> = world.devices.iter().flat_map(|d| d.borrow().wrote.clone()).collect();
         let counted: u64 = world.devices.iter().map(|d| d.borrow().counted).sum();
-        let first = texts(world.devices[0].borrow_mut().db());
-        let gone: BTreeSet<String> = world.devices.iter().flat_map(|d| d.borrow().deleted.clone()).collect();
-        let pages: Vec<u64> = world.devices.iter().map(|d| { let mut d = d.borrow_mut(); let who = d.who; page(d.db(), who) }).collect();
-        for (i, d) in world.devices.iter().enumerate() {
+        let first = texts(here().next().unwrap().1.borrow_mut().db());
+        let deleted: BTreeSet<String> = here().flat_map(|(_, d)| d.borrow().deleted.clone()).collect();
+        let whose: Vec<u8> = here().map(|(_, d)| d.borrow().who).collect();
+        let pages: Vec<u64> = here().map(|(_, d)| { let mut d = d.borrow_mut(); let who = d.who; page(d.db(), who) }).collect();
+        for (i, d) in here() {
             let mut d = d.borrow_mut();
             let there = texts(d.db());
             let lacks: Vec<&String> = must.difference(&there).collect();
             assert!(lacks.is_empty(), "in the end device {i} lacks {lacks:?}; {said:?}");
             assert!(there.is_subset(&may) && there == first, "in the end device {i} shows others: {said:?}");
-            assert!(there.is_disjoint(&gone), "in the end device {i} shows what was deleted: {said:?}");
-            let theirs: Vec<u64> = (0..pages.len()).map(|p| page(d.db(), 11 + p as u8)).collect();
+            assert!(there.is_disjoint(&deleted), "in the end device {i} shows what was deleted: {said:?}");
+            let theirs: Vec<u64> = whose.iter().map(|who| page(d.db(), *who)).collect();
             assert!(theirs == pages, "in the end device {i} shows pages {theirs:?}, not {pages:?}; {said:?}");
             let total = d.db().total(&T, SONG, PLAYS);
             let asked = d.db().unsent();
-            if world.put_back.get() {
+            if gone.is_some() {
+                let least: u64 = here().map(|(at, o)| if at == i { d.counted } else { o.borrow().counted }).sum();
+                assert!(total <= counted || env("BETWEEN_KNOWN", 0) == 1, "in the end device {i} counts {total} of {counted}, one left; {said:?}");
+                assert!(total >= least || world.put_back.get(), "in the end device {i} counts {total}, not {least} and more, one left; {said:?}");
+            } else if world.put_back.get() {
                 assert!(total <= counted || env("BETWEEN_KNOWN", 0) == 1, "in the end device {i} counts {total} of {counted}; {said:?}");
             } else {
                 assert!(total == counted, "in the end device {i} counts {total} of {counted}; {said:?}");
