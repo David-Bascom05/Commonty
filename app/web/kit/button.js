@@ -14,6 +14,7 @@ class Button extends Kit {
     const i = this.opt("icon");
     if (this._busy) b.append(el("span", { className: "c-spin" })); else if (i) b.append(icon(i));
     b.append(el("span", { text: this.opt("label", "") }));
+    if (this.ariaLabel) b.ariaLabel = this.ariaLabel; // said in place of the label
     this.textContent = "";
     this.append(b);
     this.button = b;

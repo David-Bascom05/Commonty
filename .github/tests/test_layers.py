@@ -112,6 +112,7 @@ KEEPS = {
     "app/photos/src/photos_backup.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_albums.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/photos/src/photos_saves.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
     "app/photos/src/map.rs": (["W"], "no: the world map built into the app"),
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),

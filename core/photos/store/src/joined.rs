@@ -1,7 +1,7 @@
 //! An entry or an album as two devices left it, joined field by field from
 //! what both were made from, so a favourite on the phone and a caption typed
 //! on the computer are both kept. Fields this version does not know are kept.
-use commonty_photos_core::library::{Album, Item};
+use commonty_photos_core::library::{Album, Details, Item};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -61,6 +61,11 @@ pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
         _ if bt > at => y.cloned(),
         _ => greater(x, y),
     })
+}
+
+/// Two copies of an album's details: a field one changed is its value
+pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    join::<Details>(base, a, b, |_, _, x, y| greater(x, y))
 }
 
 /// Two copies of an album: photos either device put in are in it, and one

@@ -80,7 +80,7 @@ MAY = {
         CARRIES: "delete delete_one",
         "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
     },
-    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
+    "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "save_new settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
     "app/tauri/src/agent_kept.rs": {ASKED: "remove"},

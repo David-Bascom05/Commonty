@@ -10,7 +10,30 @@ import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { presses } from "./steps.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+
+// a turned video, fitted to its stage the other way round: when its size is
+// known, and whenever the stage changes size. It takes no room before it is
+// measured: at its full size it spills over the page, whose scroll bar then
+// makes the stage narrower, and wider again once the video is fitted
+export function fitTurned(stage, v, deg) {
+  const quarter = deg === 90 || deg === 270;
+  const pad = 32;
+  const fit = () => {
+    if (!stage.isConnected) { seen.disconnect(); return; }
+    const box = stage.getBoundingClientRect();
+    const [w, h] = [v.videoWidth, v.videoHeight];
+    const s = w && h ? Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h)) : 0;
+    v.style.width = `${w * s}px`;
+    v.style.height = `${h * s}px`;
+  };
+  const seen = new ResizeObserver(fit);
+  v.style.width = v.style.height = "0";
+  v.style.maxWidth = v.style.maxHeight = "none";
+  fit();
+  seen.observe(stage);
+  v.addEventListener("resize", fit);
+}
 
 // A stored video played in `stage` (the viewer's, or a shared album's):
 // the player readied from the grid when there is one, else made now; one
@@ -28,7 +51,7 @@ export function playIn(stage, url, id, opened, download) {
   stage.replaceChildren(v);
   const cannot = (why) => {
     if (stage.firstChild !== v) return;
-    const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
+    const save = el("c-button", { variant: "secondary", size: "small", label: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
     stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
     URL.revokeObjectURL(address);
   };
@@ -36,21 +59,7 @@ export function playIn(stage, url, id, opened, download) {
   // turned in the viewer when the window does not turn it: fitted to the
   // stage the other way round
   const turned = (deg) => {
-    const quarter = deg === 90 || deg === 270;
-    const pad = 32;
-    // fitted again whenever the stage changes size (a window made smaller)
-    const fit = () => {
-      if (!stage.isConnected) { seen.disconnect(); return; }
-      const box = stage.getBoundingClientRect();
-      const [w, h] = [v.videoWidth, v.videoHeight];
-      const s = Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h));
-      v.style.width = `${w * s}px`;
-      v.style.height = `${h * s}px`;
-    };
-    const seen = new ResizeObserver(fit);
-    v.style.maxWidth = v.style.maxHeight = "none";
-    fit();
-    seen.observe(stage);
+    fitTurned(stage, v, deg);
     v.style.transform = `rotate(${deg}deg)`;
     v.dataset.turned = String(deg);
     // the window's own controls would turn with the picture: these stay upright
@@ -71,6 +80,9 @@ export function playIn(stage, url, id, opened, download) {
 
 // One photo: its screen picture, already decoded when it was opened from
 // the grid, in the shared viewer; neighbours decoded ahead.
+// an album's photos as its page has them, for the way on and back in it
+const albumPhotos = async (album) => noted((await invoke("photos", { action: { do: "album", album } })).entries);
+
 export const photo = {
   frame: "app",
   service: "Photos",
@@ -86,6 +98,9 @@ export const photo = {
     const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
     const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("paint"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
     const view = p.view ?? "timeline";
+    // opened from an album: the ways on and back are that album's
+    const from = p.from;
+    const back = (else_) => (from ? go("photoAlbum", from) : go("photos", else_));
     let list = [], at = 0;
     // the stop of the video playing now, if one is
     let stopVideo = null;
@@ -100,7 +115,7 @@ export const photo = {
       forgetMonths();
     }, (on) => toast(on ? "Favourite" : "Not a favourite"), fail);
     const favourite = () => press(list[at], Boolean(list[at].flags & 1));
-    const close = () => go("photos", { view, at: photos.lastScroll });
+    const close = () => back({ view, at: photos.lastScroll });
     // with edits it is given as it shows; the original only when picked
     const phone = /Android/.test(navigator.userAgent); // no place to save to there yet
     const save = (button) => {
@@ -117,11 +132,11 @@ export const photo = {
         el("span", { className: "grow" }),
         "details",
         act("Favourite", "check", favourite),
-        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
+        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from })),
         ...(phone ? [] : [act("Download", "download", (e) => save(e.currentTarget))]),
-        act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
-        view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
-          : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
+        act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => back({ view }))),
+        view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => back({ view })))
+          : act("Move to Trash", "trash", () => change("trash").then(() => back({ view }))),
       ],
       step: (way) => { if (list[at + way]) show(at + way); },
       again: picture,
@@ -195,7 +210,7 @@ export const photo = {
     else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img, size(first)); shownNow(); } });
     // the month around it, for swiping; one not in that month (moved, or just
     // added) stays what is shown, alone, never replaced by another
-    ready().then(() => month(view, p.month)).catch((e) => { fail(e); return []; }).then((entries) => {
+    ready().then(() => (from ? albumPhotos(from.album) : month(view, p.month))).catch((e) => { fail(e); return []; }).then((entries) => {
       const i = entries.findIndex((e) => e.id === p.id);
       list = i >= 0 ? entries : [first];
       show(Math.max(0, i));
