@@ -659,7 +659,8 @@ fn a_purge_waits_under_any_name() {
         w.git("laptop", "n", &["push", "-q", "origin", "main"]);
         w.ask("laptop", Request::GitPublic { repo: name.into() }).unwrap();
         w.away("box2");
-        w.ask("laptop", Request::GitPrivate { repo: name.into(), lose_missing: false }).unwrap();
+        // its owner goes on without the box that is away
+        w.ask("laptop", Request::GitPrivate { repo: name.into(), lose_missing: true }).unwrap();
         w.back("box2");
         assert!(holds(&w, "box2", &peas[1000..1064]));
         repo::retry_purges(&mut synced(&w, "laptop"), &|_| Ok(0));
