@@ -880,11 +880,48 @@ async function remembered(p) {
     window.__shapes = {};
     return found; })()`);
 }
+// On a phone every page has the window to itself, the menu is one of them, and
+// the phone's own back goes one page back, not out of Projects
+async function onPhone(p, width) {
+  if (width > 720) return [];
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push("on a phone, " + what); };
+    const $ = (q) => document.querySelector(q), seen = (q) => Boolean($(q)?.offsetHeight), header = () => $("c-header").sub;
+    m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); window.__shapes = {};
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(400);
+    document.querySelectorAll('.pj-layout button')[0]?.click(); await wait(300);
+    no("the menu stands over a list", !seen(".pj-nav") && seen(".pj-list"));
+    no("a list's first row starts at " + Math.round($(".pj-row").getBoundingClientRect().top) + " px", $(".pj-row").getBoundingClientRect().top < 230);
+    no("the first group stands over its first row", [...document.querySelectorAll(".pj-group")].every((g) => { const r = g.getBoundingClientRect(), n = g.nextElementSibling?.getBoundingClientRect(); return !n || n.top >= r.bottom - 1; }));
+    no("the page's end shows what is behind it", $(".pj-page").getBoundingClientRect().bottom >= innerHeight - 1);
+    ($(".pj-menu button") ?? $(".pj-menu")).click(); await wait(100);
+    no("the menu does not take the window", seen(".pj-nav") && !seen(".pj-main") && header());
+    no("a team is not named in the menu", [...document.querySelectorAll(".pj-nav .pj-team")].some((e) => e.offsetHeight && e.textContent === "House"));
+    no("back from the menu does not close it", window.__back() && !seen(".pj-nav") && seen(".pj-list") && !header());
+    ($(".pj-menu button") ?? $(".pj-menu")).click(); await wait(100);
+    [...document.querySelectorAll(".pj-nav-item")].find((b) => b.textContent.startsWith("My issues")).click(); await wait(300);
+    no("the menu stays after a press", !seen(".pj-nav") && $(".pj-title")?.textContent === "My issues");
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(400);
+    $('.pj-row[data-id="i2"] .title, .pj-row[data-id="i2"]').click(); await wait(400);
+    no("an issue does not have the window", seen(".pj-issue-title") && !seen(".pj-nav") && header());
+    const kids = [...$(".pj-issue-head").children].filter((e) => e.offsetHeight).map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+    no("an issue's head is on two lines", Math.max(...kids) - Math.min(...kids) < 6);
+    no("back from an issue does not show its list", window.__back() && await wait(300).then(() => seen(".pj-list") && !header()));
+    no("back from a list does not leave Projects", !window.__back());
+    ($(".pj-create-one button") ?? $(".pj-create-one")).click(); await wait(400);
+    no("+ makes no issue", seen(".pj-create")); window.__back(); await wait(300);
+    // a long page goes down to its end, clear of Monty
+    window.__many = 60; m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(500);
+    const view = $("#view"), last = [...document.querySelectorAll(".pj-list .pj-row, .pj-list .pj-group")].at(-1); view.scrollTop = 1e6; await wait(100);
+    const end = last.getBoundingClientRect(); no("a list of 60 does not go down to its end: " + [view.scrollHeight, Math.round(end.bottom)], view.scrollHeight > 2000 && end.bottom <= innerHeight - 80 && end.bottom > 200);
+    window.__many = 0; (await import("./screens/projects/projects.js")).forgetSession();
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await onPhone(p, width), ...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

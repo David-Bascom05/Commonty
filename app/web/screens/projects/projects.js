@@ -225,6 +225,11 @@ export const screens = {
     },
     leave: () => { liftToast(false); document.removeEventListener("keydown", onKey); keysOn = false; },
     onSearch: (text) => openSearch(text),
+    // a phone's own back, and the arrow in the header there
+    back: () => {
+      if (root?.classList.contains("menu")) { onMenu(false); return true; }
+      return back();
+    },
     // changed on another device: asked again where the person is
     changed: (services) => { if (services.includes("projects")) refresh(); },
   },
@@ -279,7 +284,7 @@ function draw() {
   const stop = document.activeElement?.matches(STOPS) && root.contains(document.activeElement) ? stopId(document.activeElement) : null;
   const nav = drawNav();
   const main = el("section", { className: "pj-main", ariaLabel: "Issues" });
-  if (!home) main.append(el("div", { className: "pj-empty", text: "" }));
+  if (!home) main.append(el("div", { className: "pj-bar pj-waiting" }, el("h1", { className: "pj-title", text: BACK_WORD[place.kind] ?? (place.kind === "list" ? "Issues" : "Projects") })), el("div", { className: "pj-empty", text: "" }));
   else if (!home.teams.length) main.append(firstTeam());
   else if (besideInbox()) main.append(inbox.split(drawIssue()));
   else if (place.kind === "issue") main.append(drawIssue());
@@ -296,6 +301,7 @@ function draw() {
   else if (ex.EXTRA_KINDS.includes(place.kind)) main.append(ex.draw(place));
   else main.append(drawList());
   sayBroken(main);
+  onPhone(main);
   if (!swapAround(nav, main)) {
     held?.spot.replaceWith(held.node);
     if (held) putAway(held.node, false);
@@ -307,6 +313,28 @@ function draw() {
   showPicked(pickedPanel(), down);
   stopAt(stop);
   liftToast();
+}
+
+// the menu on a phone, or away; the header's arrow goes back from what is deeper in
+function onMenu(open) {
+  root.classList.toggle("menu", open);
+  const header = document.querySelector("c-header"), sub = open || Boolean(behind());
+  if (header && header.sub !== sub) header.update({ sub }); // drawn again only when it changes: a person may be typing in it
+}
+
+// On a phone each page has the window to itself: the side column is a page of
+// its own, behind the first button of every page that has none behind it
+function onPhone(main) {
+  const deep = Boolean(behind()), bar = main.querySelector(".pj-bar");
+  root.classList.toggle("alone", !home || deep || Boolean(bar)); // the first page, with no team yet, has the menu over it
+  onMenu(false);
+  if (deep || !bar) return;
+  bar.classList.add("first");
+  bar.prepend(el("c-iconbutton", { className: "pj-menu", icon: "menu", label: "Projects' pages", size: "small", onclick: () => {
+    onMenu(true);
+    root.querySelector(".pj-nav-item.on, .pj-nav-item")?.focus();
+  } }));
+  if (home && !home.guest) bar.append(el("c-iconbutton", { className: "pj-create-one", icon: "plus", label: "New issue (C)", size: "small", variant: "edge", onclick: () => createIssue() }));
 }
 
 // The list and the board of a page stay in it, the one not shown put away: a
@@ -1425,9 +1453,10 @@ function beside(d) {
 }
 
 function back() {
-  if (selected.size) { selected = new Set(); draw(); return; }
+  if (selected.size) { selected = new Set(); draw(); return true; }
   const to = behind();
   if (to) moveTo(to);
+  return Boolean(to);
 }
 
 // the page behind this one: every page that is not in the side column has one

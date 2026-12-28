@@ -195,7 +195,9 @@ wrong, unless encryption forces it. What comes next, in this order:
    (Notifications, below) while Commonty is unlocked; a phone that is locked
    or closed waits for the preview notes there.
 3. An issue linked to pages, files, photos and Git: built (Integrations).
-4. On a phone, the list and an issue as screens of their own.
+4. On a phone, the list and an issue as screens of their own: built. The
+   side column is a page too, behind the first button of every list; the
+   header's arrow and the phone's own back go one page back.
 
 Four need a new stored form that an older app skips, one PR each, each with
 a test of that: a project update changed, deleted or answered; projects from
