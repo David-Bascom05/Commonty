@@ -269,12 +269,20 @@ fn the_accounts_box_keys_outlive_a_lost_device() {
     for d in [&tablet, &phone] {
         assert_eq!(boxes(d), keys(&[22, 23, 24]));
     }
+    // one whose retiring was done there and its answer lost: the next look
+    // at the list lets go of it
+    c.engine.lock().unwrap().fleet.boxes.get_mut(&box_key(22)).unwrap().lifecycle = Lifecycle::Retired;
+    assert_eq!(phone.joined_boxes().unwrap().len(), 2);
+    for d in [&phone, &tablet] {
+        synced(d);
+        assert_eq!(boxes(d), keys(&[23, 24]));
+    }
     // the same box, forgotten there and added again
     c.engine.lock().unwrap().fleet.boxes.remove(&box_key(21));
     phone.claim_box(&c.code(21)).unwrap();
     for d in [&phone, &tablet] {
         synced(d);
-        assert_eq!(boxes(d), keys(&[21, 22, 23, 24]));
+        assert_eq!(boxes(d), keys(&[21, 23, 24]));
     }
 
     // an older app on another device publishes a secret of its own, by a clock

@@ -551,12 +551,25 @@ impl Device {
         Ok(sealed)
     }
 
-    /// The account's boxes, each as the controller has it now
+    /// The account's boxes, each as the controller has it now. One that is
+    /// retired there is done with, whichever way that was heard of
     pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String> {
         let control = Control::from_fleet()?;
-        Ok(self.added()?.iter().map(|a| self.joined_box(&control, a).unwrap_or(JoinedBox {
+        let mut list: Vec<JoinedBox> = self.added()?.iter().map(|a| self.joined_box(&control, a).unwrap_or(JoinedBox {
             key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0, on_battery: false, battery_percent: None, notice: None,
-        })).collect())
+        })).collect();
+        for b in list.extract_if(.., |b| b.lifecycle == "retired") {
+            self.done_with(&b.key)?;
+        }
+        Ok(list)
+    }
+
+    // a retired box's keys, gone on every device
+    fn done_with(&self, box_key: &str) -> Result<(), String> {
+        self.change_box_keys(|keys, _| {
+            keys.keys_of(box_key).iter().for_each(|(public, _)| keys.drop_key(public));
+            Ok(())
+        })
     }
 
     /// Pause, resume or retire a box of this account. A retired one is done
@@ -571,10 +584,7 @@ impl Device {
             serde_json::json!({ "box_key": box_key, "change": change }).to_string())?;
         let after = self.joined_box(&control, &a)?;
         if after.lifecycle == "retired" {
-            self.change_box_keys(|keys, _| {
-                keys.keys_of(box_key).iter().for_each(|(public, _)| keys.drop_key(public));
-                Ok(())
-            })?;
+            self.done_with(box_key)?;
         }
         Ok(after)
     }
