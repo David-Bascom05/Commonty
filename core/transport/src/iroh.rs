@@ -530,6 +530,9 @@ impl Transport for IrohTransport {
             let addr = endpoint_addr(&to, &ours)?;
             let conn = tokio::time::timeout(HANDSHAKE, self.ep.connect(addr, alpn)).await
                 .map_err(|_| Error::Unreachable("connection handshake timed out".into()))?.map_err(|e| {
+                if no_protocol(&e) {
+                    return Error::NoProtocol;
+                }
                 let s = e.to_string();
                 if s.contains("rejected") || s.contains(&REFUSED.to_string()) {
                     Error::Refused(s)
@@ -550,6 +553,18 @@ impl Transport for IrohTransport {
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move { self.ep.close().await })
     }
+}
+
+// the peer ended the handshake with TLS's no_application_protocol (120), which
+// QUIC carries as 0x100 and the alert
+fn no_protocol(e: &::iroh::endpoint::ConnectError) -> bool {
+    use ::iroh::endpoint::{ConnectError, ConnectingError, ConnectionError};
+    let source = match e {
+        ConnectError::Connection { source, .. } => source,
+        ConnectError::Connecting { source: ConnectingError::ConnectionError { source, .. }, .. } => source,
+        _ => return false,
+    };
+    matches!(source, ConnectionError::ConnectionClosed(c) if u64::from(c.error_code) == 0x100 + 120)
 }
 
 struct IrohConn {

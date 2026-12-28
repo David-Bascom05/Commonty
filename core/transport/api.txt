@@ -24,6 +24,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct RelaySpec :: pub 
 crate: #[derive(Debug)] pub enum Error
 crate: #[derive(Debug)] pub enum Error :: Closed(String)
 crate: #[derive(Debug)] pub enum Error :: Io(io::Error)
+crate: #[derive(Debug)] pub enum Error :: NoProtocol
 crate: #[derive(Debug)] pub enum Error :: Refused(String)
 crate: #[derive(Debug)] pub enum Error :: Unreachable(String)
 crate: #[derive(Default)] pub struct Roster

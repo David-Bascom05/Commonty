@@ -272,6 +272,8 @@ pub enum Path {
 pub enum Error {
     /// the peer's key is in no signed record, or it refused ours
     Refused(String),
+    /// the peer answered, and does not speak this protocol (an older version)
+    NoProtocol,
     /// no path to the peer
     Unreachable(String),
     /// the connection or the transport has ended
@@ -283,6 +285,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Refused(s) => write!(f, "refused: {s}"),
+            Error::NoProtocol => write!(f, "the peer does not speak this protocol"),
             Error::Unreachable(s) => write!(f, "unreachable: {s}"),
             Error::Closed(s) => write!(f, "closed: {s}"),
             Error::Io(e) => write!(f, "{e}"),
@@ -303,6 +306,7 @@ impl From<Error> for io::Error {
         match e {
             Error::Io(e) => e,
             Error::Refused(s) => io::Error::new(io::ErrorKind::PermissionDenied, s),
+            Error::NoProtocol => io::Error::new(io::ErrorKind::NotConnected, e),
             Error::Unreachable(s) => io::Error::new(io::ErrorKind::NotConnected, s),
             Error::Closed(s) => io::Error::new(io::ErrorKind::ConnectionAborted, s),
         }
