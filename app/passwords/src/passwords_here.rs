@@ -23,6 +23,15 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    // what Passwords tells the shared piece, and nothing else of
+    // `crate::register`: its server is one for the process, and a lock here
+    // would shut the one another test has open
+    struct KeptOnly;
+    impl commonty_app_device::hooks::Service for KeptOnly {
+        fn forget(&self, _: &Device, _: u64) {}
+        fn kept_files(&self, d: &Device, id: &str) -> Result<Option<Vec<String>>, String> { kept_files(d, id) }
+    }
+
     struct One(Device);
     impl crate::passwords::Shell for One {
         fn device(&self, f: &mut dyn FnMut(&Device)) { f(&self.0) }
@@ -54,7 +63,7 @@ mod tests {
 
     #[test]
     fn kept_passwords_have_their_files_with_no_box_and_off_lets_go() {
-        crate::register();
+        commonty_app_device::hooks::register("passwords", &KeptOnly);
         let tmp = tempfile::tempdir().unwrap();
         let (d, slow) = with_slow_box(&tmp.path().join("d"));
         // nothing stays only because it was opened
@@ -94,7 +103,7 @@ mod tests {
 
     #[test]
     fn only_all_of_it_is_kept() {
-        crate::register();
+        commonty_app_device::hooks::register("passwords", &KeptOnly);
         let tmp = tempfile::tempdir().unwrap();
         let (d, _slow) = with_slow_box(&tmp.path().join("d"));
         d.change_settings(|s| s.passwords = true).unwrap();
