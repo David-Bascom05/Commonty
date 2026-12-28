@@ -125,11 +125,12 @@ impl Drops {
     pub fn waiting(&self) -> Vec<Waiting> {
         let mut found: BTreeSet<(Key, [u8; 16])> = BTreeSet::new();
         for s in &self.stores {
-            let _ = each_name(s.as_ref(), DROPS, &mut |name| {
+            let r = each_name(s.as_ref(), DROPS, &mut |name| {
                 if let Some((adder, item, HEADER)) = drop_parts(name) {
                     found.extend(item_id(item).map(|id| (adder, id)));
                 }
             });
+            eprintln!("photos: scratch: a box lists {:?}, {} so far", r, found.len());
         }
         let mut from: HashMap<Key, Option<(By, u64)>> = HashMap::new();
         found
@@ -146,7 +147,9 @@ impl Drops {
     fn granted(&self, adder: &Key) -> Option<(By, u64)> {
         let mut removed = None;
         for s in &self.stores {
-            let Ok(b) = s.get(&format!("{ADDERS}/{}", hex(adder))) else { continue };
+            let got = s.get(&format!("{ADDERS}/{}", hex(adder)));
+            eprintln!("photos: scratch: the grant {:?}", got.as_ref().map(|b| b.len()));
+            let Ok(b) = got else { continue };
             let Ok(g) = Grant::open(&b) else { continue };
             if g.owner != self.owner || g.adder != *adder {
                 continue;

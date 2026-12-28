@@ -60,6 +60,7 @@ pub trait PhotosFilingExt {
 
 impl PhotosFilingExt for Device {
     fn photos_file_in(&self) {
+        eprintln!("photos: scratch: file in: unlocked {:?}, used {}, sitting {}", self.photos_unlocked(), used_here(self), self.this_sitting().is_some());
         if self.photos_unlocked().is_err() || !used_here(self) { return; }
         let Some(sitting) = self.this_sitting() else { return };
         if sitting.memory(|f: &mut Filing| std::mem::replace(&mut f.under_way, true)) != Some(false) { return; }
@@ -74,7 +75,10 @@ fn pass(d: &Device, sitting: &Sitting) -> Result<(), String> {
     let going = || sitting.now() && d.photos_unlocked().is_ok();
     let drops = d.with_client(|c| Ok(c.drops()))?;
     // a removed device's are not trusted to be photos
-    let all: Vec<Waiting> = drops.waiting().into_iter().filter(|w| matches!(w.from, By::Device(_))).collect();
+    eprintln!("photos: scratch: asking the boxes");
+    let found = drops.waiting();
+    eprintln!("photos: scratch: {} wait, {} of devices here", found.len(), found.iter().filter(|w| matches!(w.from, By::Device(_))).count());
+    let all: Vec<Waiting> = found.into_iter().filter(|w| matches!(w.from, By::Device(_))).collect();
     let dir = d.dir.join("photos").join("filing");
     tidy(&dir, &all);
     let (mut batch, mut size) = (Vec::new(), 0);
@@ -82,8 +86,8 @@ fn pass(d: &Device, sitting: &Sitting) -> Result<(), String> {
     for w in all {
         if !going() { return Ok(()); }
         match step(d, sitting, &drops, &w, &dir) {
-            Ok(None) => {}
-            Ok(Some(here)) => { size += here.head.len; batch.push(here); }
+            Ok(None) => eprintln!("photos: scratch: a step, nothing to add"),
+            Ok(Some(here)) => { eprintln!("photos: scratch: one brought here"); size += here.head.len; batch.push(here); }
             // one that can't be read stays where it is and holds back no other
             Err(e) => { bad += 1; if bad == 1 { eprintln!("photos: an upload is not filed in yet: {e}"); } }
         }
@@ -126,8 +130,11 @@ fn step(d: &Device, sitting: &Sitting, drops: &Drops, w: &Waiting, dir: &Path) -
 // Another device may have filed one in, and the person deleted the photo,
 // since its parts were asked for: a sync first, and the list as it is then
 fn add(d: &Device, sitting: &Sitting, batch: Vec<Here>, dir: &Path) -> Result<(), String> {
+    eprintln!("photos: scratch: a sync before adding");
     d.sync_now().ok_or("another sync is under way")??;
+    eprintln!("photos: scratch: synced");
     crate::photos::read_again(d);
+    eprintln!("photos: scratch: read again");
     for Here { w, head, got } in batch {
         if !sitting.now() { return Ok(()); }
         if !filed(d, &w.adder)?.items.contains_key(&w.item) {
@@ -142,7 +149,7 @@ fn add(d: &Device, sitting: &Sitting, batch: Vec<Here>, dir: &Path) -> Result<()
                 Bring::Parts(Box::new(move || Ok(Box::new(from.open()) as Box<dyn ReadSeek>)), up)
             };
             match d.photos_bring_with(vec![one], true)?.0.pop().ok_or("nothing added")?.0 {
-                Added::Entry { id, .. } => { sitting.memory(|f: &mut Filing| f.became.insert((w.adder, w.item), id)); }
+                Added::Entry { id, .. } => { eprintln!("photos: scratch: added"); sitting.memory(|f: &mut Filing| f.became.insert((w.adder, w.item), id)); }
                 Added::Failed(e) => return Err(e.rsplit(": ").next().unwrap_or_default().into()),
             }
         }

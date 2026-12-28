@@ -196,16 +196,19 @@ impl PhotosPhoneExt for Device {
         // one pass at a time, and none beside a run while locked: such a one
         // ends at its next part
         let Some(_one) = Passing::begin(&sitting) else { return };
+        eprintln!("photos: scratch: phone pass begins");
         phone.stop();
         let _turn = match crate::photos_locked::turn(&self.dir, true) {
             Ok(turn) => turn,
             Err(e) => return eprintln!("photos: no backup from this phone now: {e}"),
         };
+        eprintln!("photos: scratch: phone pass has its turn");
         // first what became of the files sent while locked
         if let Some(keys) = phone.keys() {
             if !self.phone_locked_settle(keys, now.max(0) as u64) { return; }
             phone.arm(read::<Settings>(self, SETTINGS).ok().filter(|s| s.on).map(|s| (s.wifi, s.charging)));
         }
+        eprintln!("photos: scratch: phone pass settled");
         let once = || {
             // off, nothing of the gallery is read
             if !read::<Settings>(self, SETTINGS)?.on { return Ok(true); }
