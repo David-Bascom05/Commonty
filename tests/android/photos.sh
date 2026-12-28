@@ -24,7 +24,8 @@ none_dropped || stuck "the unlocked app sent as a locked one does"
 $adb shell input keyevent KEYCODE_SLEEP
 most=60 until_ok "locked with the phone" no_service || stuck "not locked"
 most=30 until_ok "Android's job waiting" armed || stuck "no job"
-$adb shell run-as $pkg kill -9 "$($adb shell pidof $pkg | tr -d '\r')" >&2 || true
+# as Android ends one it wants the memory of; run-as may not send this signal
+$adb shell su 0 kill -9 "$($adb shell pidof $pkg | tr -d '\r')" >&2
 most=30 until_ok "the app's process gone" away || stuck "the app still runs"
 
 photo_on_phone DCIM/Camera walk-locked.png
