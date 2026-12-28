@@ -10,6 +10,8 @@ pub use direct::{Cached, Direct};
 
 #[path = "missing.rs"]
 mod missing;
+#[path = "filing.rs"]
+pub mod filing;
 #[path = "whole.rs"]
 mod whole;
 pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};

@@ -760,6 +760,7 @@ crate::client: pub fn request_join_in(dir: &Path, name: &str, key: &dyn DeviceKe
 crate::client: pub fn shortfall(eff: (u64, u64), target: (u64, u64)) -> String
 crate::client: pub fn show_version(v: &VersionId) -> String
 crate::client: pub fn stripe_names_on(store: &dyn PieceStore) -> Vec<(Hash, u32, u32)>
+crate::client: pub mod filing
 crate::client: pub struct Client
 crate::client: pub struct Client :: pub account_service: Option<Arc<dyn AccountService>>
 crate::client: pub struct Client :: pub arbiter: Arc<dyn repair::Arbiter>
@@ -848,6 +849,41 @@ crate::client::drive: impl Client :: pub fn rename_on(&mut self, from: &str, to:
 crate::client::drive: impl Client :: pub fn restore_all(&mut self, back: &[(String, VersionId)]) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn restore_beside(&mut self, back: &[(String, VersionId)], beside: &[(String, VersionId)]) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn version(&self, id: VersionId) -> Option<&Version>
+crate::client::filing: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By
+crate::client::filing: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By :: Device(Key)
+crate::client::filing: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum By :: Removed(Key)
+crate::client::filing: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Done
+crate::client::filing: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Done :: GivenUp
+crate::client::filing: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Done :: In
+crate::client::filing: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Filed
+crate::client::filing: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Filed :: pub ends: u64
+crate::client::filing: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Filed :: pub items: BTreeMap<[u8; 16], Done>
+crate::client::filing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting
+crate::client::filing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub adder: Key
+crate::client::filing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub from: By
+crate::client::filing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub item: [u8; 16]
+crate::client::filing: impl Client
+crate::client::filing: impl Client :: pub fn drops(&self) -> Drops
+crate::client::filing: impl Client :: pub fn filed(&self, adder: &Key) -> Result<Filed, Error>
+crate::client::filing: impl Client :: pub fn may_clear(&self, adder: &Key, item: &[u8; 16]) -> Result<Option<MayClear>, Error>
+crate::client::filing: impl Client :: pub fn note_given_up(&mut self, adder: &Key, ends: u64, item: [u8; 16]) -> Result<Filed, Error>
+crate::client::filing: impl Client :: pub fn note_in(&mut self, adder: &Key, ends: u64, item: [u8; 16], _file: &Whole) -> Result<Filed, Error>
+crate::client::filing: impl Client :: pub fn open_upload(&self, w: &Waiting, headers: &[Vec<u8>]) -> Result<Header, Error>
+crate::client::filing: impl Client :: pub fn stored(&self, name: &str) -> Result<Option<Stored>, Error>
+crate::client::filing: impl Drops
+crate::client::filing: impl Drops :: pub fn clear(&self, c: &MayClear) -> bool
+crate::client::filing: impl Drops :: pub fn headers(&self, w: &Waiting) -> Vec<Vec<u8>>
+crate::client::filing: impl Drops :: pub fn read(&self, h: &Header, each: &mut dyn FnMut(&[u8]) -> Result<(), Error>) -> Result<(), Error>
+crate::client::filing: impl Drops :: pub fn waiting(&self) -> Vec<Waiting>
+crate::client::filing: impl Filed
+crate::client::filing: impl Mergeable for Filed
+crate::client::filing: impl Stored
+crate::client::filing: impl Stored :: pub fn whole(&self) -> Option<Whole>
+crate::client::filing: pub const FILED: &str
+crate::client::filing: pub struct Drops
+crate::client::filing: pub struct MayClear
+crate::client::filing: pub struct Stored(Vec<Cached>)
+crate::client::filing: pub struct Whole(())
 crate::client::last_word: impl Client
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub bundle: Hash
