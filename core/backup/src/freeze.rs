@@ -172,16 +172,22 @@ impl Freezer {
                 Ok(()) => {}
                 // not frozen
                 Err(e) if e.raw_os_error() == Some(libc::EINVAL) => early = true,
-                Err(e) => failed = Some(e),
+                // still frozen, for all that is known: the second process and the
+                // end of this go on trying
+                Err(e) => {
+                    failed = Some(e);
+                    continue;
+                }
             }
             (self.step)();
             early |= self.states()[i].swap(FREE, SeqCst) == ENDED;
         }
-        let heard = self.told(b'T');
-        (self.step)();
         if let Some(e) = failed {
+            // and the time runs on
             return Err(Error::Refused(format!("a filesystem was not thawed: {e}")));
         }
+        let heard = self.told(b'T');
+        (self.step)();
         heard.map(|()| !early)
     }
 }
