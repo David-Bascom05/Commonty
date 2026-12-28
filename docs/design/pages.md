@@ -822,6 +822,10 @@ the document model in JavaScript).
   puts the later one there (`Doc::settle`), as an edit with the time of that text,
   so that a third device's is weighed by when it was written. Every device comes
   to the same one. Nothing is stored for it but that edit.
+- A column changed on two devices at once has what both did: each thing it says is
+  joined by itself, against what both started from, and options and colours one by
+  one. Only where both changed the same thing the later one stands. A column that
+  was deleted stays deleted.
 - Every text a cell or title had is in the engine's own history. The bar lists
   them between the times (`pages_written.rs`): a row's page has the row's cells, a
   table those of all its rows and its title, any other page its title. What gave

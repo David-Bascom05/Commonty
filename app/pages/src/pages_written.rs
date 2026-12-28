@@ -165,4 +165,25 @@ mod tests {
         assert_eq!(b.find(&db).unwrap().1.title, "Costs");
         assert!(a.handle(&json!({ "do": "history_put_back", "page": row, "of": "r1", "peer": 1, "counter": 0 })).is_err());
     }
+
+    #[test]
+    fn an_option_added_on_each_of_two_devices_stays() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let db = act(&mut a, json!({ "do": "add_page", "section": "private", "kind": "database" }))["id"].as_str().unwrap().to_string();
+        let room = |o: &[&str]| json!({ "name": "Room", "type": "select", "options": o });
+        act(&mut a, json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_column", "column": "s", "def": room(&["Hall"]) }, { "do": "add_row", "row": "r1" }, { "do": "add_row", "row": "r2" }] }));
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        act(&mut a, json!({ "do": "db_edit", "page": db, "edits": [{ "do": "set_column", "column": "s", "def": room(&["Hall", "Bath"]) }, { "do": "set_cell", "row": "r1", "prop": "s", "value": "Bath" }] }));
+        act(&mut b, json!({ "do": "db_edit", "page": db, "edits": [{ "do": "set_column", "column": "s", "def": room(&["Hall", "Attic"]) }, { "do": "set_cell", "row": "r2", "prop": "s", "value": "Attic" }] }));
+        for _ in 0..3 { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); }
+        for p in [&mut a, &mut b] {
+            let r = act(p, json!({ "do": "db_read", "page": db }));
+            let mut o: Vec<String> = serde_json::from_value(r["columns"].as_array().unwrap().iter().find(|c| c["id"] == "s").unwrap()["options"].clone()).unwrap();
+            o.sort();
+            assert_eq!(o, ["Attic", "Bath", "Hall"]);
+            assert_eq!((&r["rows"][0]["cells"]["s"], &r["rows"][1]["cells"]["s"]), (&json!("Bath"), &json!("Attic")));
+        }
+    }
 }
