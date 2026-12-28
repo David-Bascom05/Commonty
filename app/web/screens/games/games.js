@@ -736,6 +736,22 @@ const modsForPlayers = (needs, game) => el("p", { className: "spec", text: {
 const modName = (m) => [el("span", { text: m.version ? `${m.name} ${m.version}` : m.title ?? m.name }),
   m.page ? btn("Its page", () => { ask({ do: "modPage", url: m.page }).catch(fail); }) : null];
 
+// a code with which a player's mod manager gets these mods; one made before a
+// change is not shown any more
+function packCode(s, kept) {
+  const mods = JSON.stringify(s.mods);
+  const root = el("div", { className: "pack-code" });
+  const show = () => root.replaceChildren(kept.pack?.mods === mods
+    ? el("div", {},
+      copyable(kept.pack.code, "Code"),
+      el("p", { className: "spec", text: `In r2modman or Thunderstore Mod Manager: Import, From code. It brings these mods at these versions, and BepInEx.${kept.pack.byHand.length ? ` Not in the code: ${kept.pack.byHand.join(", ")}.` : ""}` }))
+    : btn("Make a pack code", async () => {
+      try { kept.pack = { mods, ...await ask({ do: "modCode", id: s.id }) }; show(); } catch (e) { fail(e); }
+    }));
+  show();
+  return root;
+}
+
 // the mods tab that takes what is dropped on the window (lib.rs keeps the
 // paths; the page only hears that something came)
 let modZone = null;
@@ -828,6 +844,7 @@ function modsSection(s, again) {
     !s.can.modsNow || g.mods === "files" ? null : g.mods === "ids" ? modById(s, g, kept, changed) : q, s.can.modsNow ? results : null, s.can.modsNow && s.can.modFiles ? modDrop(s, g, kept, changed) : null, s.can.modsNow ? restart : null,
     s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods || g.modded === "none" ? "On this server" : "Install these to play" }),
     s.mods.length ? modsForPlayers(g.modded, g.id) : null,
+    s.can.modCode && s.mods.length ? packCode(s, kept) : null,
     el("ul", { className: "plist" }, ...s.mods.map((m, i) => el("li", {}, ...modName(m),
       s.can.modsNow && g.modOrdered && i ? earlier(i) : null,
       s.can.modsNow ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),

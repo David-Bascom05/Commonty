@@ -551,6 +551,18 @@ Built:
   3.12.1 and Smart! 35.1.8 from ficsit.app (2026-12-26, the two by-hand tests
   in `core/games/mods` and `core/games/runner`), in a folder laid out like a
   server's; not yet in one that Steam installed.
+- The players' pack code (`mod_code` in `app/games/src/games_mods.rs`), for
+  Valheim and V Rising with BepInEx: on the Mods tab, for everyone who may
+  join. The app gives Thunderstore a profile in r2modman's form (the server's
+  name, its Thunderstore mods that are on with their versions, and the newest
+  BepInEx pack) and shows the code Thunderstore answers. Thunderstore keeps that
+  list for whoever has the code; nothing is given to it before the button is
+  pressed. A mod put in as a file is named beside the code. Not for Valheim
+  Plus, whose own mod is not on Thunderstore. Written from r2modman's form as
+  it was known, tested on stand-in answers: not yet tried with the real
+  Thunderstore or a real mod manager. Not built: the same for Modrinth, whose
+  app takes a file and no code, which needs each mod's address and hash from
+  the box.
 - Mods by file (`core/games/catalogue/mods.json`, `core/games/runner/src/mods.rs`,
   `app/games/src/games_mods.rs`): on the Mods tab a person drops or picks a
   file, a zip or a folder. mods.json says for each of the 147 games where mods
@@ -829,5 +841,5 @@ Not yet:
   (about 200 accounts).
 - A custom server from an egg or a
   Dockerfile, mod files by link, the players'
-  modpack code, scheduled restarts, logs kept in
+  modpack for Modrinth's games, scheduled restarts, logs kept in
   storage, and everything else.

@@ -114,6 +114,8 @@ pub trait Source: Send + Sync {
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String>;
     /// what Steam says of a Workshop item (commonty_games_mods::named)
     fn steam_item(&self, _: &str) -> Result<Vec<u8>, String> { Err("Steam did not answer".into()) }
+    /// a list of mods given to Thunderstore for a code (commonty_games_mods::thunderstore::share)
+    fn mods_share(&self, _: &str) -> Result<Vec<u8>, String> { Err("Thunderstore did not answer".into()) }
     /// Whether servers may be rebuilt from here: not until the VM test of a
     /// rebuild (tests/games/games-rebuild-vm.nix) has passed
     fn rebuilds(&self) -> bool { false }
@@ -892,6 +894,7 @@ impl Games {
         // its box has a newer system for it
         p["renew"] = json!(src.rebuilds() && heard.status["renew"] == true);
         p["rebuildFailed"] = heard.status["rebuildFailed"].clone();
+        p["can"]["modCode"] = json!(p["can"]["join"] == true && p["can"]["up"] == true && p["game"].as_str().and_then(commonty_games_mods::thunderstore::loader).is_some());
         p["can"]["modFiles"] = json!(cfg!(not(target_os = "android")) && p["can"]["mods"] == true && source != Some(ModSource::Ids));
         p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
         // whom the owner may be offered: people of the servers this account
@@ -1171,6 +1174,7 @@ impl Games {
             "modSearch" => self.mod_search(&*src, id, a["q"].as_str().unwrap_or_default()),
             "modInstall" => self.mod_install(&*src, id, a["mod"]["project"].as_str().unwrap_or_default()),
             "modAdd" => self.mod_add(&*src, id, a["mod"].as_str().unwrap_or_default()),
+            "modCode" => self.mod_code(&*src, id),
             "modDropped" => self.mods_put(&*src, id, &src.dropped()),
             what @ ("modSwitch" | "modRemove" | "modOrder") => {
                 let k = self.known(&*src, id)?;
@@ -1520,7 +1524,7 @@ impl Games {
         Ok(json!({ "joining": true }))
     }
 
-    fn mods_of(&self, src: &dyn Source, k: &Known) -> Result<(&'static Game, &'static commonty_games_core::catalogue::Mods), String> {
+    pub(crate) fn mods_of(&self, src: &dyn Source, k: &Known) -> Result<(&'static Game, &'static commonty_games_core::catalogue::Mods), String> {
         let game = if k.game.is_empty() { self.at(src, |st| st.game_heard(&k.id))? } else { k.game.clone() };
         let g = catalogue().game(&game).ok_or("a game the library does not know")?;
         Ok((g, g.mods.as_ref().ok_or("this game takes no mods")?))
@@ -1551,7 +1555,7 @@ impl Games {
     }
 
     /// What the server's box says of its mods now
-    fn mods_on(&self, src: &dyn Source, k: &Known) -> Result<Value, String> {
+    pub(crate) fn mods_on(&self, src: &dyn Source, k: &Known) -> Result<Value, String> {
         self.ask(src, k, node_ask(&k.node, json!({ "do": "mods" })), LOOK_WAIT).map_err(|e| {
             if e.contains(NO_MODS_THERE) { "this server was made before mods for this game: its Mods tab says how it gets them".into() } else { e }
         })
@@ -2041,6 +2045,11 @@ impl Source for Live {
         commonty_games_mods::named::ask(id).map_err(|e| e.to_string())
     }
 
+    fn mods_share(&self, zip_b64: &str) -> Result<Vec<u8>, String> {
+        self.on()?;
+        commonty_games_mods::thunderstore::share(zip_b64).map_err(|e| e.to_string())
+    }
+
     fn kept(&self) -> Result<Option<Vec<u8>>, String> {
         let d = self.on()?;
         read_sealed(&d.dir, d.read_copy()?.device_key().as_ref())
@@ -2161,6 +2170,8 @@ mod tests {
         // what the box says of its mods, and the mods sent to it
         mods: Mutex<Option<Result<Value, String>>>,
         sent: Mutex<Vec<Value>>,
+        // the lists of mods given to Thunderstore
+        shared: Mutex<Vec<String>>,
         over: std::sync::atomic::AtomicBool,
         kept: Mutex<Option<Vec<u8>>>,
         // what the box says to a form, and the forms it was given
@@ -2306,7 +2317,15 @@ mod tests {
             let app = match id { "222" => 108600, "444" => 4000, _ => return Err("away".into()) };
             Ok(json!({ "response": { "publishedfiledetails": [{ "result": 1, "consumer_app_id": app, "title": "Tools", "description": "Mod ID: Alpha\nMod ID: Beta" }] } }).to_string().into_bytes())
         }
+        fn mods_share(&self, zip: &str) -> Result<Vec<u8>, String> {
+            self.shared.lock().unwrap().push(zip.into());
+            Ok(br#"{"key":"0190a1b2-0000"}"#.to_vec())
+        }
         fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
+            if url == "https://thunderstore.io/api/experimental/package/denikson/BepInExPack_Valheim/" {
+                return Ok(json!({ "namespace": "denikson", "name": "BepInExPack_Valheim", "full_name": "denikson-BepInExPack_Valheim", "latest": {
+                    "version_number": "5.4.2202", "download_url": "https://thunderstore.io/package/download/denikson/BepInExPack_Valheim/5.4.2202/", "dependencies": [] } }).to_string().into_bytes());
+            }
             // two of ficsit.app's mods, SML larger than one piece
             let file = |r: &str| if r == "SML" { vec![7u8; 5 << 20] } else { b"smart".to_vec() };
             if let Some(r) = url.strip_prefix("https://api.ficsit.app/v1/version/") {
@@ -2455,6 +2474,28 @@ mod tests {
         assert_eq!(g.mod_install(&*src, id, "extra").unwrap_err(), "set the server's modpack in Settings first");
         form("zip", "latest");
         assert!(g.mod_install(&*src, id, "extra").unwrap_err().contains("drop a mod's file here"));
+    }
+
+    // the players' code holds the loader and the mods that are on, at their
+    // versions; a file from elsewhere is named instead
+    #[test]
+    fn a_pack_code_holds_the_mods_that_are_on() {
+        let (g, f, src) = fake(1);
+        let id = "00000000000000a1";
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": id, "name": "midgard", "game": "valheim-bepinex", "boxKey": hex::encode([2u8; 32]) }] })));
+        let on = |mods: Value| *f.mods.lock().unwrap() = Some(Ok(json!({ "mods": mods, "pieces": true })));
+        on(json!([{ "name": "A-Big-1.2.3", "on": true }, { "name": "A-Off-1.0.0", "on": false }, { "name": "Own.dll", "on": true }]));
+        assert_eq!(g.mod_code(&*src, id).unwrap(), json!({ "code": "0190a1b2-0000", "byHand": ["Own.dll"] }));
+        let zip = base64::engine::general_purpose::STANDARD.decode(f.shared.lock().unwrap().pop().unwrap()).unwrap();
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap().by_name("export.r2x").unwrap(), &mut said).unwrap();
+        let names: Vec<&str> = said.lines().filter_map(|l| l.strip_prefix("  - name: ")).collect();
+        assert_eq!(names, ["denikson-BepInExPack_Valheim", "A-Big"]);
+        assert!(said.contains("major: 5\n      minor: 4\n      patch: 2202\n"));
+        // nothing of Thunderstore's on: nothing is given to it
+        on(json!([{ "name": "Own.dll", "on": true }]));
+        assert!(g.mod_code(&*src, id).unwrap_err().contains("no code"));
+        assert!(f.shared.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -92,6 +92,7 @@ crate::games: pub trait Source: Send + Sync :: fn later(&self, f: Box<dyn FnOnce
 crate::games: pub trait Source: Send + Sync :: fn me(&self) -> Result<(String, [u8; 32]), String>
 crate::games: pub trait Source: Send + Sync :: fn members(&self) -> BTreeMap<String, String>
 crate::games: pub trait Source: Send + Sync :: fn mods_get(&self, url: &str) -> Result<Vec<u8>, String>
+crate::games: pub trait Source: Send + Sync :: fn mods_share(&self, _: &str) -> Result<Vec<u8>, String>
 crate::games: pub trait Source: Send + Sync :: fn names(&self) -> BTreeMap<String, String>
 crate::games: pub trait Source: Send + Sync :: fn now(&self) -> u64
 crate::games: pub trait Source: Send + Sync :: fn offers(&self) -> Vec<Invited>
@@ -118,6 +119,7 @@ crate::games_covers: pub fn recap(device: &Device)
 crate::games_covers: pub fn store_id(path: &str) -> Option<u32>
 crate::games_mods: #[derive(Default)] pub struct Dropped(Option<(Vec<PathBuf>, Instant)>)
 crate::games_mods: impl Games
+crate::games_mods: impl Games :: pub fn mod_code(&self, src: &dyn Source, id: &str) -> Result<Value, String>
 crate::games_mods: impl Games :: pub fn mods_put(&self, src: &dyn Source, id: &str, paths: &[PathBuf]) -> Result<Value, String>
 crate::games_mods: impl OfSitting for Dropped
 crate::games_mods: pub fn dropped(device: &Device, paths: Vec<PathBuf>)

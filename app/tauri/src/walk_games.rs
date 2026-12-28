@@ -468,6 +468,10 @@ impl Source for Stand {
         Ok(json!({ "response": { "publishedfiledetails": [{ "result": 1, "consumer_app_id": 108600, "title": "Better Towing", "description": "Mod ID: BetterTowing\nMod ID: BetterTowingTrailers" }] } }).to_string().into_bytes())
     }
 
+    fn mods_share(&self, _: &str) -> Result<Vec<u8>, String> {
+        Ok(br#"{"key":"0190a1b2-0000-7000-8000-000000000001"}"#.to_vec())
+    }
+
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
         // ficsit.app's answers, two mods of them
         if url.starts_with("https://api.ficsit.app/v2/query?") {
