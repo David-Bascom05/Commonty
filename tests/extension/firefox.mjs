@@ -9,6 +9,7 @@
 //   node tests/extension/firefox.mjs [--quick] [--shots <folder>] [--only <words of a test's name>]
 // FIREFOX and GECKODRIVER: where they are, else by the PATH
 import { execFileSync, spawn } from "node:child_process";
+import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { createServer as createPlain } from "node:http";
@@ -24,6 +25,7 @@ const built = join(process.env.CARGO_TARGET_DIR ?? join(root, "target"), "debug"
 const arg = (n) => process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : null;
 const only = arg("--only"), shots = arg("--shots"), quick = process.argv.includes("--quick");
 const rust = readFileSync(join(root, "app/agent/src/browser.rs"), "utf8");
+const passkey = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const [HOST, ID] = ["HOST", "FIREFOX_ID"].map((n) => rust.match(new RegExp(`${n}: &str = "([^"]+)"`))[1]);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const listen = (s) => new Promise((done) => s.listen(0, "127.0.0.1", () => done(s.address().port)));
@@ -32,7 +34,7 @@ const windows = process.platform === "win32", exe = windows ? ".exe" : "";
 // Windows names a host in the user's own registry: not in anybody's but CI's
 if (windows && !process.env.CI) throw Error("this would change your own registry: it runs in CI");
 const dir = mkdtempSync(join(tmpdir(), "commonty-fox-")), home = join(dir, "home"), socket = windows ? `\\\\.\\pipe\\commonty-fox-${process.pid}` : join(dir, "agent", "agent.sock");
-const env = { ...process.env, HOME: home, COMMONTY_AGENT: socket, MOZ_HEADLESS: "1", TMPDIR: dir };
+const env = { ...process.env, HOME: home, COMMONTY_AGENT: socket, MOZ_HEADLESS: "1", TMPDIR: dir, PASSKEY: passkey.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url") };
 const seen = []; // what the app was asked
 const inside = quick && await standIn(dir, (l) => seen.push(l));
 const cli = quick ? inside.command : realpathSync(join(built, `commonty-cli${exe}`));
@@ -58,6 +60,7 @@ const PAGES = {
   "/": page(form), "/none": page("<p>Words</p>"),
   "/later": page(`<button id="b" onclick='document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)})'>Sign in</button>`),
   "/code": page(`<label>Verification code <input id="u" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>`),
+  "/odd": page(`<div><label>Reference <input id="u" name="q1"></label><br><br><label>Security code <input id="p" type="password" name="q2" autocomplete="cc-csc"></label><button>Go</button></div>`),
   "/closed": page(`<div id="h"></div><script>const r = h.attachShadow({ mode: "closed" }); r.innerHTML = ${JSON.stringify(form)}; window.values = () => [r.querySelector("#u").value, r.querySelector("#p").value]; window.at = (s) => r.querySelector(s).getBoundingClientRect();</script>`),
   "/cover": page(`${form}${cover}`),
   "/cover-old": page(`${form}${cover}<script>c.showPopover()</script>`),
@@ -90,7 +93,7 @@ const say = (w) => inside ? inside.say(w) : new Promise((done) => { tell = done;
 
 // ---- the browser, by its own driver ----
 const free = createTcp(), port = await listen(free); free.close();
-const driver = spawn(process.env.GECKODRIVER ?? "geckodriver", ["--port", String(port), "--websocket-port", "0", ...(process.env.FIREFOX ? ["--binary", process.env.FIREFOX] : [])], { env, stdio: "ignore" });
+const driver = spawn(process.env.GECKODRIVER ?? "geckodriver", ["--port", String(port), "--websocket-port", "0", "--allow-system-access", ...(process.env.FIREFOX ? ["--binary", process.env.FIREFOX] : [])], { env, stdio: "ignore" });
 let session = "";
 const call = async (method, path, body) => {
   const r = await fetch(`http://127.0.0.1:${port}${session}${path}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) });
@@ -113,6 +116,8 @@ const up = async () => { const b = await until(async () => { const b = await box
 const none = async () => { await wait(700); assert.equal(await box(), null, "no menu"); };
 const row = async (n = 0) => { const b = await up(); await press(b.x + 60, b.y + 28 + n * 52); };
 const filled = async () => { await until(async () => (await values())[1], "filled"); return values(); };
+// in the browser's own window, for what is no page: its right-click menu, its bar, the popup
+const own = async (f) => { await call("POST", "/moz/context", { context: "chrome" }); try { return await f(); } finally { await call("POST", "/moz/context", { context: "content" }); } };
 const shot = async (name) => { if (shots) writeFileSync(join(shots, `firefox-${name}.png`), Buffer.from(await call("GET", "/screenshot"), "base64")); };
 const kept = () => seen.filter((l) => l.startsWith("keep"));
 
@@ -190,6 +195,61 @@ const TESTS = {
     const got = await run("return document.documentElement.outerHTML + JSON.stringify(performance.getEntries()) + [...document.querySelectorAll(':popover-open')].map((e) => String(e.shadowRoot) + JSON.stringify(e.dataset))");
     assert.ok(!/Ana|made-up|moreno|moz-extension/.test(got), "nothing of a login, nor our address");
   },
+  "the browser's right-click menu, on a field": async () => {
+    const choose = async (sel, what) => {
+      const r = await at(sel), x = Math.round(r.x + 40), y = Math.round(r.y + r.height / 2);
+      await call("POST", "/actions", { actions: [{ type: "pointer", id: "m", actions: [{ type: "pointerMove", x, y }, { type: "pointerDown", button: 2 }, { type: "pointerUp", button: 2 }] }] });
+      await until(() => own(() => run("return document.getElementById('contentAreaContextMenu').state === 'open'")), "the browser's menu");
+      // ours is a menu in that one
+      await own(() => run("document.getElementById('passwords_commonty_org-menuitem-0').openMenu(true); return null")); await wait(300);
+      await own(() => run("const e = document.getElementById(`passwords_commonty_org-menuitem-_${arguments[0]}`); e.closest('menupopup').activateItem(e); return null", what));
+    };
+    // a form the finder misses: nothing by itself, a login by hand
+    await visit("/odd"); await on("#p"); await none();
+    await choose("#p", "login"); await up(); await shot("right-click");
+    assert.deepEqual(await values(), ["", ""], "nothing before a press");
+    await row(0);
+    assert.deepEqual(await filled(), ["ana.moreno", "made-up-ana"]);
+    await visit("/odd", "https://evil.test"); await choose("#p", "login"); await up(); await row(0); await wait(400);
+    assert.deepEqual(await values(), ["", ""], "another site gets nothing");
+  },
+  "the popup, by its button and by its key": async () => {
+    const there = () => own(() => run("const b = [...document.querySelectorAll('.webextension-popup-browser')].find((b) => b.currentURI?.spec.endsWith('/popup.html')); if (!b || b.closest('panel').state !== 'open') return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }"));
+    const button = async () => {
+      await own(() => run("gUnifiedExtensions.togglePanel(new MouseEvent('click')); return null")); await wait(600);
+      const r = await own(() => run("const r = document.getElementById('passwords_commonty_org-BAP').getBoundingClientRect(); return { x: r.x, y: r.y, height: r.height }"));
+      await own(() => press(r.x + 40, r.y + r.height / 2));
+    };
+    // as the keys are on this system, by the manifest
+    const keys = JSON.parse(readFileSync(join(root, "app/extension/manifest.json"), "utf8")).commands._execute_action.suggested_key;
+    const down = (keys[{ linux: "linux", darwin: "mac" }[process.platform]] ?? keys.default).split("+").map((k) => ({ Ctrl: "\uE009", Command: "\uE03D", Shift: "\uE008" })[k] ?? k.toLowerCase());
+    const combination = () => own(() => call("POST", "/actions", { actions: [{ type: "key", id: "k", actions: [...down.map((value) => ({ type: "keyDown", value })), ...[...down].reverse().map((value) => ({ type: "keyUp", value }))] }] }));
+    for (const open of [button, combination]) {
+      await visit("/"); await open();
+      await until(there, "the popup"); await wait(900);
+      const b = await there();
+      // the first login of the site, under the search
+      for (let y = b.y + 100; !(await values())[1] && await there() && y < b.y + b.height; y += 16) { await own(() => press(b.x + 90, y)).catch(() => {}); await wait(300); }
+      assert.deepEqual(await filled(), ["ana.moreno", "made-up-ana"]);
+    }
+  },
+  "signs in with a passkey": async () => {
+    await visit("/none"); await press(300, 400);
+    await run(`window.got = null; navigator.credentials.get({ publicKey: { challenge: new TextEncoder().encode("made-up-challenge"), rpId: "library.test", userVerification: "preferred" } }).then((c) => { window.got = { ...c.toJSON(), is: c instanceof PublicKeyCredential }; }, (e) => { window.got = { error: e.name }; })`);
+    const b = await up(); await shot("passkey");
+    assert.ok(!seen.some((l) => l.startsWith("signed")), "nothing signed before the press");
+    await press(b.x + 80, b.y + 76);
+    const v = await until(() => run("return window.got"), "an outcome");
+    assert.equal(v.is, true, JSON.stringify(v));
+    const [data, client] = [v.response.authenticatorData, v.response.clientDataJSON].map((s) => Buffer.from(s, "base64url")), sha = (b) => createHash("sha256").update(b).digest();
+    assert.deepEqual(JSON.parse(client), { type: "webauthn.get", challenge: Buffer.from("made-up-challenge").toString("base64url"), origin: "https://library.test", crossOrigin: false });
+    assert.ok(verify("sha256", Buffer.concat([data, sha(client)]), passkey.publicKey, Buffer.from(v.response.signature, "base64url")));
+    // no frame and no other site has one
+    await visit("/none", "https://evil.test"); await press(300, 400);
+    await run(`window.got = null; navigator.credentials.get({ publicKey: { challenge: new Uint8Array(20), rpId: "library.test" } }).then(() => { window.got = "signed"; }, (e) => { window.got = e.name; })`);
+    assert.equal(await until(() => run("return window.got"), "the browser's no"), "SecurityError");
+    await none();
+  },
   "locked: said, and nothing filled": async () => {
     await visit("/"); await say("lock"); await on("#u"); await up(); await shot("locked");
     assert.deepEqual(await values(), ["", ""]);
@@ -207,7 +267,8 @@ try {
   session = `/session/${s.sessionId}`;
   await call("POST", "/moz/addon/install", { path: process.env.EXTENSION ?? join(root, "app/extension"), temporary: true });
   await wait(500);
-  for (const [name, f] of Object.entries(TESTS).filter(([name]) => !only || name.includes(only))) {
+  // the quick stand-in has no passkeys
+  for (const [name, f] of Object.entries(TESTS).filter(([name]) => !(quick && name.includes("passkey")) && (!only || name.includes(only)))) {
     n++; seen.length = 0;
     const began = performance.now();
     try { await f(); console.log(`ok   ${name}, ${((performance.now() - began) / 1000).toFixed(1)} s`); }
