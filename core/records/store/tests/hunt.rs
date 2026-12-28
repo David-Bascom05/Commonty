@@ -4258,3 +4258,160 @@ fn what_is_written_on_a_folder_put_back_outlasts_the_new_keys() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A guest is made a writer. Its folder was put back from a copy, so its sync
+/// closes its old log. At each call of that sync in turn another device syncs
+/// that still takes it for a guest, or for one who left, and may take what it
+/// said of the list off the box. In the end all know better: every note is there
+#[test]
+fn one_taken_for_a_guest_while_it_closes_its_log_loses_no_note() {
+    let of_c = SigningKey::from_bytes(&[13; 32]).verifying_key().to_bytes();
+    let mut wrong = Vec::new();
+    for (way, call) in (0..32).flat_map(|w| (w % 11..60).step_by(11).map(move |c| (w, c))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+        let boxes: Vec<&dyn PieceStore> = if on(0) { vec![&place, &second] } else { vec![&place] };
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let known = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut other = {
+            let known = known.clone();
+            let was = if on(1) { Standing::Before } else { Standing::Reads };
+            let accepts = move |s: &[u8; 32]| if *s == of_c && !known.load(std::sync::atomic::Ordering::SeqCst) { was } else { Standing::Now };
+            Db::open(&d.path().join("e"), keys(14), Box::new(accepts), Indexes::default()).unwrap()
+        };
+        let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&at, 13));
+        add(&mut a, "of a");
+        sync(&mut a, &boxes, days(1));
+        add(&mut c, "one");
+        if on(2) {
+            sync(&mut other, &boxes, days(1)); // it has joined already
+        }
+        sync(&mut c, &boxes, days(1));
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open(&at, 13);
+        for text in ["two", "three"] {
+            add(&mut c, text);
+            sync(&mut c, &boxes, days(1));
+        }
+        if on(3) {
+            sync(&mut a, &boxes, days(1));
+        }
+        drop(c);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut c = open(&at, 13);
+        add(&mut c, "four");
+        if on(4) {
+            add(&mut c, "five");
+        }
+        add(&mut other, "of e");
+        let acted = {
+            let act = || {
+                let _ = other.syncer().unwrap().sync_at(&boxes, days(1));
+                other.refresh().unwrap();
+                add(&mut other, "of e, again");
+                let _ = other.syncer().unwrap().sync_at(&boxes, days(1));
+            };
+            let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(act))) };
+            let all: Vec<&dyn PieceStore> = if on(0) { vec![&between, &second] } else { vec![&between] };
+            let _ = c.syncer().unwrap().sync_at(&all, days(1));
+            c.refresh().unwrap();
+            let acted = between.act.lock().unwrap().is_none();
+            acted
+        };
+        if !acted {
+            continue; // that sync makes fewer calls
+        }
+        known.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut said = Vec::new();
+        for round in 0..4 {
+            for (name, db) in [("c", &mut c), ("a", &mut a), ("e", &mut other)] {
+                if let Err(e) = db.syncer().unwrap().sync_at(&boxes, days(1)) {
+                    said.push(format!("round {round} {name}: {e}"));
+                }
+                db.refresh().unwrap();
+            }
+        }
+        let asked: BTreeSet<Vec<u8>> = c.unsent().into_iter().filter_map(|u| u.value).collect();
+        let mut must = vec!["of a", "one", "two", "three", "four", "of e", "of e, again"];
+        if on(4) {
+            must.push("five");
+        }
+        for (name, db) in [("c", &c), ("a", &a), ("e", &other)] {
+            let there: BTreeSet<String> = db.list(&T, 30).into_iter().filter_map(|id| db.text(&T, id, A)).collect();
+            let lacks: Vec<&&str> = must.iter().filter(|m| !there.contains(**m) && !asked.contains(m.as_bytes())).collect();
+            if !lacks.is_empty() {
+                wrong.push(format!("way {way:05b}, before call {call}: {name} lacks {lacks:?}; {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// Two boxes. A folder is copied, writes on and reaches the first box alone. The
+/// copy is put back, writes on, and reaches the second box alone. Then both are
+/// reached: what each self had sent is there on every device, or asked about
+#[test]
+fn what_two_selves_of_a_folder_sent_to_a_box_each_is_all_there() {
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+        let boxes: [&dyn PieceStore; 2] = [&place, &second];
+        let one: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&at, 13));
+        add(&mut a, "of a");
+        sync(&mut a, &boxes, days(1));
+        add(&mut c, "one");
+        if on(0) {
+            sync(&mut c, &boxes, days(1));
+        }
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open(&at, 13);
+        add(&mut c, "two");
+        if on(1) {
+            sync(&mut c, &one, days(1));
+        }
+        add(&mut c, "three");
+        sync(&mut c, &one, days(1));
+        if on(2) {
+            sync(&mut a, &boxes, days(1));
+        }
+        drop(c);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut c = open(&at, 13);
+        add(&mut c, "four");
+        if on(3) {
+            add(&mut c, "five");
+        }
+        let _ = c.syncer().unwrap().sync_at(&[&Going(&place, 0.into()), &second], days(1));
+        if on(4) {
+            sync(&mut a, &boxes, days(1));
+        }
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            for db in [&mut c, &mut a] {
+                said.extend(db.syncer().unwrap().sync_at(&boxes, days(1)).err().map(|e| e.to_string()));
+                db.refresh().unwrap();
+            }
+        }
+        let asked: BTreeSet<Vec<u8>> = c.unsent().into_iter().filter_map(|u| u.value).collect();
+        let must = ["of a", "one", "two", "three", "four", "five"];
+        for (name, db) in [("c", &c), ("a", &a)] {
+            let there: BTreeSet<String> = db.list(&T, 30).into_iter().filter_map(|id| db.text(&T, id, A)).collect();
+            let lacks: Vec<&&str> = must.iter().filter(|m| (on(3) || **m != "five") && !there.contains(**m) && !asked.contains(m.as_bytes())).collect();
+            if !lacks.is_empty() {
+                wrong.push(format!("way {way:05b}: {name} lacks {lacks:?}; {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
