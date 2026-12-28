@@ -4095,11 +4095,16 @@ const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === '
 const BAR_NORMAL: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90";
 // `filled`: the share of the screen's places with something in them while it is
 // dragged, a photo's 16 colours at least (18 to 29 % in a fast drag before
-// they were there first, 98 to 100 % since). `pictures`: with a picture: 3 to 6 % and 41
-// to 52 % with a read a tile, 14 to 28 % and 78 to 95 % by the screen's sheet,
-// on an idle machine and on one with every core taken
+// they were there first, 98 to 100 % since). `pictures`: with a picture. In a
+// jump 41 to 65 % with a read a tile, 78 to 95 % by the screen's sheet. In the
+// fast drag it has no limit: the hand is a screen on every 16 ms, so it says
+// how many sheets the machine makes in that time (9 to 39 %, and 20 with a
+// read a tile). What must hold there at any speed: the photos come with their
+// screen, not each by a read of its own (`alone`, 0 to 3 %, and 100 % with a read a
+// tile, on two to four cores, idle and with six programs beside it), and one
+// that came for a photo still standing is there in the next frame (`late`)
 #[cfg(target_os = "linux")]
-const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 10";
+const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.alone <= 10 && window.__bar.late === 0";
 #[cfg(target_os = "linux")]
 const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 65";
 
