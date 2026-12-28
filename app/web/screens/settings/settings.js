@@ -88,9 +88,11 @@ function tvs() {
     sect.hidden = !all.length;
     list.replaceChildren(...all.map((t) => {
       const row = el("c-row", {
-        icon: "cast", title: t.name, meta: "Plays your films and series", action: "Remove", danger: true,
+        icon: "cast", title: t.name, meta: t.pin ? "Plays your films and series · Asks for a PIN" : "Plays your films and series",
+        action: "Remove", danger: true, action2: t.pin ? "Change PIN" : "Set PIN",
         confirm: `${t.name} will stop playing within seconds.`,
       });
+      row.onaction2 = () => go("tvPin", { tv: t });
       row.onaction = async () => {
         try {
           await invoke("manage", { action: { do: "removeTv", key: t.key } });
@@ -1181,6 +1183,25 @@ export const changePin = {
     el("c-button", { label: "Save PIN", type: "submit", full: true })));
   },
   back() { go("settings", { tab: "device" }); return true; },
+};
+
+// the PIN a TV asks for (docs/design/tv.md, The PIN)
+export const tvPin = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render({ tv }) {
+    const set = (pin, said) => invoke("manage", { action: { do: "tvPin", key: tv.key, pin } }).then(() => {
+      toast(said);
+      go("settings", { tab: "account" });
+    });
+    const off = tv.pin ? el("c-button", { label: "Remove PIN", variant: "secondary", full: true, onclick: () => set(null, `${tv.name} will stop asking for a PIN`).catch(fail) }) : null;
+    return flowFrom("account", `PIN for ${tv.name}`, false, form(() => set(take("tv-pin"), `${tv.name} will ask for this PIN`),
+      el("p", { text: "The TV asks for it whenever Commonty is opened there. Choose another than your own devices' PIN: someone who takes the TV apart could find it out." }),
+      el("c-pin", { id: "tv-pin", label: "PIN for the TV", autofocus: true }),
+      el("c-button", { label: "Save PIN", type: "submit", full: true }), off));
+  },
+  back() { go("settings", { tab: "account" }); return true; },
 };
 
 // a box onto this account, by the name its screen shows; then waiting until

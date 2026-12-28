@@ -23,10 +23,10 @@ Status: this page is the design. What is built is said at its end.
   their pictures and where each was stopped on it, sealed under that key. Videos are held in memory while they
   play and never saved. There are no downloads on a TV.
 - **Letting it in:** the TV shows a code; a signed-in phone or computer scans
-  it, both show the same six digits, and the person presses Approve. No name,
-  PIN or password is ever typed on a TV.
+  it, both show the same six digits, and the person presses Approve. No name
+  or password is ever typed on a TV, and no PIN but its own.
 - **Locking:** a TV starts open, as anyone in the room may watch. A person can
-  set a PIN for it. The PIN keeps children and visitors out; it does not
+  set a PIN for it, on their phone or computer. The PIN keeps children and visitors out; it does not
   stop someone who takes the TV apart. Removing it does.
 - **Removing:** from any signed-in device, under Devices. Boxes refuse the TV
   within 10 seconds. The TV, once it hears, clears itself. No key of the
@@ -73,6 +73,8 @@ name, no title, and no key that opens anything.
 | A device long away writes to a TV removed since | the next pass is made only from the one the Worker names |
 | A device that has not caught up takes films back | it gives nothing until it took in all the others wrote |
 | A TV at work that no device knows of | it gets nothing until its record is on the boxes |
+| Someone with the remote tries PINs | five tries, then waits of 1, 5, 15 and 60 minutes, which neither a restart nor the TV's clock shortens |
+| Whoever takes the TV apart finds the PIN | it opens nothing but that TV, and the person is told to choose another than their devices' |
 | An old request sent again | a proof is for one box and one request, once (limited-keys.md) |
 
 Each gets its test with the part that meets it.
@@ -190,6 +192,29 @@ which would win over every later place; the film's length, whether it was seen
 and the TV's name are the person's own record of them; and an older place never
 moves a later one.
 
+### The PIN
+
+It is set, changed and taken away under Settings, Account, TVs, on any of the
+person's devices: so it is never set by whoever holds the remote, and one that
+was forgotten is set anew there. The TV has it with its next list, within
+minutes, and locks as it hears.
+
+What the TV gets is not the PIN but what checks it (Argon2id, 32 MiB, three
+passes, a salt for each PIN set: `app/device/src/tv_lock.rs`). The TV is asked
+for it whenever the app starts, once it was left for the TV's home screen or
+the TV was switched off, and after half an hour with no key pressed and no film
+playing. While it is locked the app itself, not its page, gives no title,
+picture, subtitle or part of a film, takes no note, and does not say whose TV
+it is (`app/device/src/on_tv.rs`). It still fetches a newer list, and hears of
+its removal.
+
+A try is counted on the TV's disk before it is looked at. The wait after too
+many is measured while the app runs and starts over with it. A list without a
+word on the PIN does not read, so no older app takes a PIN away by leaving it
+out. The list is sealed under a key the TV itself has: the PIN is no
+encryption, and six digits would not stand against a computer. It is for the
+living room.
+
 The app updates itself on a TV as on a phone (app.md, Getting it and updating):
 the same signed release, checked in the same way, and the system's installer
 asks. It is not asked while a film is open.
@@ -241,6 +266,7 @@ an Android TV emulator in `android-tv-vm` (`tests/android/tv.sh`), a run started
   player with subtitles; and its place among a TV's apps.
 - Where a film was stopped, kept on the TV and known on the other devices.
 - The app updating itself.
+- The PIN.
 
 Not yet, and needed before it is offered to people: a run on a real TV, an
 update on one with it. A TV whose Android is 32-bit takes a package of its own
@@ -248,4 +274,4 @@ update on one with it. A TV whose Android is 32-bit takes a package of its own
 signed with a release, and offered on no page yet. And later: films a TV cannot play as they
 are stored; choosing single
 titles for a TV (it gets all); telling a TV of a box added later; a film stored
-before files had chunk keys of their own, which waits; the PIN; reaching a box through a relay.
+before files had chunk keys of their own, which waits; reaching a box through a relay.

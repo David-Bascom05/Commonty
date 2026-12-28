@@ -361,6 +361,8 @@ pub struct TvView {
     pub key: String,
     pub name: String,
     pub added: u64,
+    /// it asks for a PIN
+    pub pin: bool,
 }
 
 /// What a sign-in step gives back to show
@@ -507,6 +509,8 @@ pub enum Manage {
     Tvs,
     /// a TV, cut off at every box within seconds
     RemoveTv { key: String },
+    /// the PIN a TV asks for; none: it asks for none
+    TvPin { key: String, pin: Option<Zeroizing<String>> },
     AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
     AddPasskey { pin: Option<Zeroizing<String>> },
     SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> },

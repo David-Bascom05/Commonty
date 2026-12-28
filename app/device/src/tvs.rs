@@ -4,6 +4,7 @@
 use crate::device::Device;
 use crate::signin::Speak;
 use commonty_accounts_core::log::Key;
+use crate::tv_lock::Lock;
 use commonty_app_core::commands::TvView;
 use commonty_storage::catalog::BoxRec;
 use commonty_storage_net::tv_give::{self, Brought, Giving, Signed, Tv};
@@ -28,6 +29,28 @@ pub struct Record {
     /// not named gave it nothing
     #[serde(default)]
     pub given: BTreeMap<String, Value>,
+    /// its PIN, if it has one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<Lock>,
+}
+
+/// The list on a TV's shelf. Both must be there to read: a list from which the
+/// PIN is missing by mistake is none
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Listed {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub lock: Option<Lock>,
+    /// what each app lists, in its own words
+    pub apps: BTreeMap<String, Value>,
+}
+
+impl Listed {
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        serde_json::to_vec(self).map_err(|e| e.to_string())
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Listed, String> {
+        serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    }
 }
 
 /// What a TV is told once it is let in, sealed to it alone
@@ -73,7 +96,7 @@ impl Device {
     }
 
     pub(crate) fn tv_views(&self) -> Result<Vec<TvView>, String> {
-        Ok(self.tvs()?.into_iter().map(|r| TvView { key: hex::encode(r.tv.key), name: r.name, added: r.added }).collect())
+        Ok(self.tvs()?.into_iter().map(|r| TvView { key: hex::encode(r.tv.key), name: r.name, added: r.added, pin: r.lock.is_some() }).collect())
     }
 
     /// The record of a TV about to be let in, not kept yet
@@ -84,7 +107,7 @@ impl Device {
             return serde_json::from_slice(&bytes).map_err(|_| "this TV's record does not read".into());
         }
         let now = now();
-        Ok(Record { name: name.to_string(), added: now, tv: Tv::new(*account, key, now)?, given })
+        Ok(Record { name: name.to_string(), added: now, tv: Tv::new(*account, key, now)?, given, lock: None })
     }
 
     /// Kept once the TV has its letter. Until then, and until `give_tv` finds
@@ -104,6 +127,17 @@ impl Device {
             })
         })?;
         serde_json::to_vec(&letter).map_err(|e| e.to_string())
+    }
+
+    /// A TV's PIN set, changed or, with None, taken away. The TV has it with
+    /// its next list
+    pub(crate) fn tv_pin(&self, key: &Key, pin: Option<&str>) -> Result<(), String> {
+        let bytes = self.get_file(&file(key))?;
+        let mut record: Record = serde_json::from_slice(&bytes).map_err(|_| "this TV's record does not read")?;
+        record.lock = pin.map(Lock::new).transpose()?;
+        self.keep_tv(&record)?;
+        self.sync_soon();
+        Ok(())
     }
 
     // known here: the users service has the TV as removed, so its record opens
@@ -134,13 +168,13 @@ impl Device {
         Ok(tv_give::notes(&record.tv, &stores).iter().filter_map(read).collect())
     }
 
-    /// Gives a TV what `make` puts on its shelf: the list, the items it names
-    /// and the stored objects it needs. Only after a sync that took everything
+    /// Gives a TV what `make` puts on its shelf: what each app lists, the items
+    /// that names and the stored objects it needs. Only after a sync that took everything
     /// in, and once the TV's record is on the boxes; None before that
     pub fn give_tv(
         &self,
         record: &Record,
-        make: impl FnOnce(&mut Giving) -> Result<(Vec<u8>, BTreeSet<String>, BTreeSet<Key>), String>,
+        make: impl FnOnce(&mut Giving) -> Result<(BTreeMap<String, Value>, BTreeSet<String>, BTreeSet<Key>), String>,
     ) -> Result<Option<Brought>, String> {
         let name = file(&record.tv.key);
         if self.view_age().is_none_or(|a| a > NEW) {
@@ -153,7 +187,8 @@ impl Device {
         let speak = Speak(me.as_ref());
         let signed = Signed(&users, &speak);
         let mut giving = Giving::start(&record.tv, &signed, &stores);
-        let (list, items, objects) = make(&mut giving)?;
+        let (apps, items, objects) = make(&mut giving)?;
+        let list = Listed { lock: record.lock.clone(), apps }.encode()?;
         let brought = giving.bring(&list, &items, objects)?;
         if brought == Brought::Removed {
             self.forget_tv(&record.tv.key)?;

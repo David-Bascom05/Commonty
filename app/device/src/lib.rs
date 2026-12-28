@@ -40,6 +40,7 @@ pub mod shared;
 pub mod signin;
 pub mod sitting;
 pub mod trust;
+mod tv_lock;
 pub mod tvs;
 pub mod uploads;
 

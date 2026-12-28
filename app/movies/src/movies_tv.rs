@@ -5,7 +5,7 @@
 use crate::movies::{fetch_art, opened, refresh, mem, send_unsent, MoviesExt, ME};
 use commonty_app_device::device::Device;
 use commonty_app_device::tvs::Record;
-use commonty_movies_store::tv::{Given, List, Making, Shelf, Stopped};
+use commonty_movies_store::tv::{Given, Making, Shelf, Stopped};
 use commonty_movies_store::Blobs;
 use commonty_storage::client::Client;
 use commonty_storage::shelf::ShelfKey;
@@ -48,6 +48,7 @@ fn made_of(c: &Client, record: &Record) -> [u8; 32] {
     };
     part(&record.tv.key);
     part(record.given.get("movies").map(|g| g.to_string()).unwrap_or_default().as_bytes());
+    part(&record.lock.as_ref().map(|l| l.salt).unwrap_or_default());
     c.cat.boxes.iter().for_each(|b| part(&b.place.to_be_bytes()));
     for l in c.list_under("movies/") {
         part(l.name.as_bytes());
@@ -129,7 +130,8 @@ fn give_one(device: &Device, record: &Record) -> Result<(), String> {
             all.objects.extend(shelf.objects);
             whole &= shelf.waiting.is_empty();
         }
-        Ok((List::encode(&all.list)?, all.items, all.objects))
+        let list = serde_json::to_value(&all.list).map_err(|e| e.to_string())?;
+        Ok(([("movies".to_string(), list)].into(), all.items, all.objects))
     })?;
     if whole && brought == Some(Brought::Whole) {
         mem(device, |m| m.tvs.insert(record.tv.key, now));

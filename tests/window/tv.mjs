@@ -55,6 +55,11 @@ const APP = `(() => {
   const code = { state: "code", code: "ABCD-EFGH-JKLM-NPQR", qr: Array.from({ length: 29 }, (_, y) => Array.from({ length: 29 }, (_, x) => ((x * y + x) % 3 ? "1" : "0")).join("")), name: "", check: "", said: "", number: null };
   window.__say = (s) => { window.__shows = { ...code, ...s }; };
   window.__say({});
+  window.__tries = 0;
+  // half an hour goes by when window.__on says so, and is looked at often
+  const now = Date.now.bind(Date), every = window.setInterval.bind(window);
+  Date.now = () => now() + (window.__on ?? 0);
+  window.setInterval = (f, ms) => every(f, ms === 15000 ? 100 : ms);
   window.__wrong = [];
   window.addEventListener("error", (e) => window.__wrong.push(String(e.message)));
   window.addEventListener("unhandledrejection", (e) => window.__wrong.push(String(e.reason)));
@@ -65,6 +70,12 @@ const APP = `(() => {
     if (action.do === "films") return { titles: window.__titles };
     if (action.do === "subtitles") return { vtt: "WEBVTT\\n\\n00:00.000 --> 06:40.000\\nHallo, " + action.item + "\\n" };
     if (action.do === "step") return { ms: 2000 };
+    if (action.do === "lock") { (window.__locks ??= []).push(action); if (window.__pin) window.__say({ state: "locked", wait: 0 }); }
+    if (action.do === "unlock") {
+      if (action.pin === window.__pin) { window.__say({ state: "in", name: "ann", number: 4 }); return { ok: true }; }
+      if (++window.__tries >= 2) window.__say({ state: "locked", wait: 61 });
+      return { ok: false };
+    }
     if (action.do === "place") (window.__places ??= []).push([action.file, action.at]);
     return { ok: true };
   } } };
@@ -235,6 +246,71 @@ for (const [width, height] of [[960, 540], [1280, 720]]) {
     await back();
   }
 
+  // ---- a PIN: asked for once the TV was left, in the middle of a film too
+  await p.run("document.querySelector('[data-key=\"Films/f0\"]').focus()");
+  await press("ok", "ok");
+  await p.until("document.querySelector('.tv-video')?.currentTime > 0.1", `${at}: plays before it is left`);
+  await p.run("document.querySelector('.tv-video').currentTime = 90");
+  await p.until("!document.querySelector('.tv-video').seeking && document.querySelector('.tv-video').currentTime > 89", `${at}: 90 s in`);
+  await p.run("window.__pin = '204816', Object.defineProperty(document, 'hidden', { value: true, configurable: true }), document.dispatchEvent(new Event('visibilitychange'))");
+  await has("the PIN", "h1", "This TV's PIN");
+  await p.run("delete document.hidden");
+  const lock = await p.run("window.__locks.at(-1)");
+  hold(lock.file === "v0" && lock.at >= 89, `${at}: where the film was goes with the lock: ${JSON.stringify(lock)}`);
+  hold(!/Film|Series|ann/.test(await p.run("document.body.innerText")) && !(await p.run("Boolean(document.querySelector('video, img'))")), `${at}: nothing of the films behind the PIN`);
+  hold((await back()) === false, `${at}: Back leaves the PIN to the TV`);
+  await good("pin");
+  // by the arrows: the pad's keys in their places
+  const pad = { 1: [0, 0], 2: [0, 1], 3: [0, 2], 4: [1, 0], 5: [1, 1], 6: [1, 2], 7: [2, 0], 8: [2, 1], 9: [2, 2] };
+  let here = [0, 0];
+  const digit = async (d) => {
+    const [row, col] = pad[d];
+    const go = [...Array(Math.abs(row - here[0])).fill(row > here[0] ? "down" : "up"), ...Array(Math.abs(col - here[1])).fill(col > here[1] ? "right" : "left")];
+    await press(...go, "ok");
+    here = [row, col];
+    hold((await focus()) === String(d), `${at}: the pad's ${d} (${await focus()})`);
+  };
+  hold((await focus()) === "1", `${at}: the pad starts at 1`);
+  for (const d of [5, 9, 1]) await digit(d);
+  hold((await p.run("document.querySelectorAll('.tv-dots .on').length")) === 3, `${at}: three digits in`);
+  await good("pin-part");
+  await press("down", "down", "down", "right");
+  hold((await focus()) === "Delete", `${at}: Delete (${await focus()})`);
+  await press("ok");
+  hold((await p.run("document.querySelectorAll('.tv-dots .on').length")) === 2, `${at}: one taken back`);
+  // and with a remote's own digits
+  const type = async (pin) => { for (const d of pin) await p.key(d, 48 + Number(d), d); };
+  await type("1111");
+  await has("wrong", ".tv-said", "not this TV's PIN");
+  await good("pin-wrong");
+  await type("222222");
+  await has("too many", ".tv-said", "Try again in 2 minutes");
+  await good("pin-wait");
+  await type("2048");
+  await p.run("window.__say({ state: 'locked', wait: 0 })");
+  await p.until("!document.querySelector('.tv-pad').hidden", `${at}: the pad is there again`);
+  hold((await p.run("document.querySelectorAll('.tv-dots .on').length")) === 0, `${at}: nothing is typed during a wait`);
+  await good("pin-again");
+  await type("204816");
+  await has("the films again", "h2", "Films");
+  // half an hour with no key pressed; a film that plays is watched
+  const locks = () => p.run("window.__locks.length");
+  await p.run("document.querySelector('[data-key=\"Films/f0\"]').focus()");
+  await press("ok", "ok");
+  await p.until("document.querySelector('.tv-video')?.currentTime > 0.1", `${at}: plays on`);
+  const before = await locks();
+  await p.run("window.__on = 31 * 60000");
+  await new Promise((r) => setTimeout(r, 500));
+  hold((await locks()) === before, `${at}: a film that plays is not locked away`);
+  await press("ok");
+  await p.until("document.querySelector('.tv-video').paused", `${at}: paused before it is left`);
+  await p.run("window.__on = 62 * 60000");
+  await has("the PIN after half an hour", "h1", "This TV's PIN");
+  await type("204816");
+  await has("the films once more", "h2", "Films");
+  await p.run("window.__pin = null");
+  await good("unlocked");
+
   // ---- removed while a film plays: nothing of the person's is left
   await p.run("document.querySelector('[data-key=\"Films/f0\"]').focus()");
   await press("ok", "ok");
@@ -244,7 +320,7 @@ for (const [width, height] of [[960, 540], [1280, 720]]) {
   hold(!/Film|Series|ann/.test(await p.run("document.body.innerText")) && !(await p.run("Boolean(document.querySelector('video, img'))")), `${at}: nothing is left of the films`);
   await good("removed");
   const asked = await p.run("[...new Set(window.__asked)].sort().join()");
-  hold(asked === "tv films,tv place,tv shows,tv step,tv stop,tv subtitles", `${at}: the page asks one command: ${asked}`);
+  hold(asked === "tv films,tv lock,tv place,tv shows,tv step,tv stop,tv subtitles,tv unlock", `${at}: the page asks one command: ${asked}`);
   await p.close();
 }
 hold(!ranges.includes("v1"), "a film that cannot play is not asked for");

@@ -7,7 +7,8 @@
 //! where something of it does not read, the TV shows a code.
 use crate::devkey::{HeldKey, KEY_GONE};
 use crate::signin::{self, Mailbox, Users};
-use crate::tvs::Letter;
+use crate::tv_lock::{self, Tries};
+use crate::tvs::{Letter, Listed};
 use commonty_app_keystore::KeyStore;
 use commonty_storage::adding::{self, tv, Ask, Offer};
 use commonty_storage::keys::{seal_to, DeviceKey, KeySigner};
@@ -25,6 +26,7 @@ const KEY: &str = "tv-key";
 const LETTER: &str = "letter";
 const ITEMS: &str = "items";
 const NOTE: &str = "note";
+const TRIES: &str = "tries";
 /// The users service's mailbox forgets what is in it after 15 minutes: a code
 /// is changed before that
 const CODE_FOR: Duration = Duration::from_secs(12 * 60);
@@ -35,7 +37,8 @@ const REMOVED: &str = "This TV was removed, and what it kept is gone.";
 /// What the TV's screen shows
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Shows {
-    /// "code", "check" (the digits to compare) or "in"
+    /// "code", "check" (the digits to compare), "locked" (its PIN is asked
+    /// for) or "in"
     pub state: &'static str,
     pub code: String,
     pub qr: Vec<String>,
@@ -44,13 +47,15 @@ pub struct Shows {
     pub check: String,
     /// why it is as it is, in words a person reads; often empty
     pub said: String,
+    /// seconds until the PIN may be tried again
+    pub wait: u64,
 }
 
-/// The list as last read, and what reads the rest
+/// The list as last read
 #[derive(Clone)]
 pub struct Shelf {
     pub number: u64,
-    pub list: Arc<Vec<u8>>,
+    pub list: Arc<Listed>,
 }
 
 struct Asking {
@@ -70,6 +75,24 @@ struct Let {
     note: BTreeMap<String, Value>,
     /// no box has it as it is now
     unsent: bool,
+    /// the PIN that was typed, by its salt: a new one locks at once
+    opened: Option<[u8; 16]>,
+    tries: Tries,
+    /// no try before this
+    until: Option<Instant>,
+}
+
+impl Let {
+    fn locked(&self) -> bool {
+        self.shelf.as_ref().and_then(|s| s.list.lock.as_ref()).is_some_and(|l| self.opened != Some(l.salt))
+    }
+
+    // whole seconds, rounded up: 0 is now. Only for the PIN they were at
+    fn wait(&self) -> u64 {
+        let at = self.shelf.as_ref().and_then(|s| s.list.lock.as_ref()).is_some_and(|l| self.tries.of == l.salt);
+        let left = self.until.filter(|_| at).map_or(Duration::ZERO, |u| u.saturating_duration_since(Instant::now()));
+        left.as_millis().div_ceil(1000) as u64
+    }
 }
 
 #[derive(Default)]
@@ -91,6 +114,8 @@ pub struct OnTv {
     stepping: Mutex<()>,
     // one note on its way at a time, so that an older one never lands last
     leaving: Mutex<()>,
+    // one try at the PIN at a time, or many at once would count as few
+    trying: Mutex<()>,
 }
 
 fn plain(e: impl std::fmt::Display) -> String {
@@ -101,7 +126,7 @@ impl OnTv {
     /// `dir`: the TV's own folder; `store`: where its key is kept, which must
     /// open with no person there
     pub fn new(dir: PathBuf, store: Box<dyn KeyStore>, users: FindUsers) -> OnTv {
-        OnTv { dir, store, users, now: Mutex::default(), stepping: Mutex::default(), leaving: Mutex::default() }
+        OnTv { dir, store, users, now: Mutex::default(), stepping: Mutex::default(), leaving: Mutex::default(), trying: Mutex::default() }
     }
 
     fn now(&self) -> MutexGuard<'_, Now> {
@@ -113,6 +138,7 @@ impl OnTv {
         let now = self.now();
         let said = now.said.clone();
         match (&now.let_in, &now.asking) {
+            (Some(l), _) if l.locked() => Shows { state: "locked", wait: l.wait(), said, ..Shows::default() },
             (Some(l), _) => Shows { state: "in", name: l.name.clone(), said, ..Shows::default() },
             (_, Some(Asking { offer: Some(o), check, .. })) if !check.is_empty() => {
                 Shows { state: "check", name: o.name.clone(), check: check.clone(), said, ..Shows::default() }
@@ -122,13 +148,62 @@ impl OnTv {
         }
     }
 
-    /// The list, once there is one
+    /// The list, once there is one. While the TV is locked there is none, nor
+    /// anything else of the person's
     pub fn shelf(&self) -> Option<Shelf> {
-        self.now().let_in.as_ref()?.shelf.clone()
+        self.now().let_in.as_ref().filter(|l| !l.locked())?.shelf.clone()
     }
 
     pub fn watching(&self) -> Option<Arc<Watching>> {
-        Some(self.now().let_in.as_ref()?.watching.clone())
+        Some(self.now().let_in.as_ref().filter(|l| !l.locked())?.watching.clone())
+    }
+
+    /// From here on the PIN is asked for, where there is one
+    pub fn lock(&self) {
+        if let Some(l) = &mut self.now().let_in {
+            l.opened = None;
+        }
+    }
+
+    /// The PIN typed; whether it was right. A try is counted, on the disk too,
+    /// before it is looked at: ending the app in the middle of one gains
+    /// nothing. Nor does the TV's clock, which anyone may set: a wait is
+    /// measured while the app runs, and starts over with it
+    pub fn unlock(&self, pin: &str) -> Result<bool, String> {
+        let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = {
+            let mut now = self.now();
+            let l = now.let_in.as_mut().ok_or("this TV is not let in")?;
+            if !l.locked() {
+                return Ok(true);
+            }
+            if l.wait() > 0 {
+                return Ok(false);
+            }
+            let lock = l.shelf.as_ref().and_then(|s| s.list.lock.clone()).ok_or("this TV has no PIN")?;
+            let wrong = l.tries.at(&lock).saturating_add(1);
+            self.keep_tries(l, Tries { of: lock.salt, wrong })?;
+            l.until = Instant::now().checked_add(tv_lock::wait(wrong));
+            lock
+        };
+        if !lock.opens(pin)? {
+            return Ok(false);
+        }
+        let mut now = self.now();
+        let l = now.let_in.as_mut().ok_or("this TV is not let in")?;
+        l.opened = Some(lock.salt);
+        l.until = None;
+        // the count is only lower than it might be: it opened all the same
+        if let Err(e) = self.keep_tries(l, Tries { of: lock.salt, wrong: 0 }) {
+            eprintln!("tv: the tries at its PIN are not set back: {e}");
+        }
+        Ok(!l.locked())
+    }
+
+    fn keep_tries(&self, l: &mut Let, tries: Tries) -> Result<(), String> {
+        kept::write(&self.dir.join(TRIES), &serde_json::to_vec(&tries).map_err(plain)?).map_err(plain)?;
+        l.tries = tries;
+        Ok(())
     }
 
     /// How long until the next `step`
@@ -200,15 +275,17 @@ impl OnTv {
         let shelf = ShelfKey::from_bytes(letter.shelf);
         let watching = Arc::new(Watching::new(letter.owner, &key.public(), shelf.clone(), stores.collect()));
         // its number keeps an older list out: a disk that fails is no empty one
-        let list = kept::read(&self.dir.join(LIST)).map_err(plain)?.and_then(|b| shelf.open_list(&b, 0).ok());
+        let list = kept::read(&self.dir.join(LIST)).map_err(plain)?.and_then(|b| shelf.open_list(&b, 0).ok()).and_then(|(n, l)| Some((n, Listed::decode(&l).ok()?)));
         // not known to have reached a box: sent once more. One that does not
         // open was another letter's
         let note = kept::read(&self.dir.join(NOTE)).map_err(plain)?.and_then(|b| serde_json::from_slice(&shelf.open_note(&b).ok()?).ok());
         let (unsent, note) = (note.is_some(), note.unwrap_or_default());
+        let tries: Tries = kept::read(&self.dir.join(TRIES)).map_err(plain)?.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let until = Instant::now().checked_add(tv_lock::wait(tries.wrong));
         let mut now = self.now();
         now.asking = None;
         now.said.clear();
-        now.let_in = Some(Let { note, unsent, name: letter.name, key: shelf, watching, shelf: list.map(|(number, l)| Shelf { number, list: Arc::new(l) }) });
+        now.let_in = Some(Let { note, unsent, opened: None, tries, until, name: letter.name, key: shelf, watching, shelf: list.map(|(number, l)| Shelf { number, list: Arc::new(l) }) });
         Ok(())
     }
 
@@ -293,6 +370,8 @@ impl OnTv {
             News::List { number, .. } if number == seen && seen > 0 => Ok(()),
             News::List { number, list } => {
                 let sealed = shelf_key.seal_list(number, &list).map_err(plain)?;
+                // one that does not read, its PIN with it, changes nothing
+                let list = Listed::decode(&list)?;
                 if let Some(l) = &mut self.now().let_in {
                     l.shelf = Some(Shelf { number, list: Arc::new(list) });
                 }
@@ -303,14 +382,14 @@ impl OnTv {
 
     /// What this TV has left for `app`
     pub fn note(&self, app: &str) -> Option<Value> {
-        self.now().let_in.as_ref()?.note.get(app).cloned()
+        self.now().let_in.as_ref().filter(|l| !l.locked())?.note.get(app).cloned()
     }
 
     /// Changes what this TV leaves for `app`: kept here at once, sealed, and
     /// brought to the boxes with `send_note` or the next step
     pub fn write_note(&self, app: &str, change: impl FnOnce(Option<Value>) -> Value) -> Result<(), String> {
         let mut now = self.now();
-        let l = now.let_in.as_mut().ok_or("this TV is not let in")?;
+        let l = now.let_in.as_mut().filter(|l| !l.locked()).ok_or("this TV is locked, or not let in")?;
         let left = change(l.note.remove(app));
         l.note.insert(app.to_string(), left);
         l.unsent = true;
@@ -357,6 +436,7 @@ impl OnTv {
         }
         gone(std::fs::remove_file(self.dir.join(LIST)))?;
         gone(std::fs::remove_file(self.dir.join(NOTE)))?;
+        gone(std::fs::remove_file(self.dir.join(TRIES)))?;
         // the last code shown (adding::ask leaves it for a device's join)
         gone(std::fs::remove_file(self.dir.join("joining")))?;
         gone(std::fs::remove_dir_all(self.dir.join(ITEMS)))
@@ -365,7 +445,7 @@ impl OnTv {
     /// An item the list names, opened. `keep`: it stays on this TV, sealed, for
     /// the next time (a picture); what plays a film does not
     pub fn item(&self, name: &str, keep: bool) -> Result<Vec<u8>, String> {
-        let watching = self.watching().ok_or("this TV is not let in")?;
+        let watching = self.watching().ok_or("this TV is locked, or not let in")?;
         // it names a file
         if name.len() != 64 || !name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return Err("not an item of a list".into());

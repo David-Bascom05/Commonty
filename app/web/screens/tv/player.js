@@ -98,6 +98,11 @@ function keep(p) {
   p.kept = Math.floor(at);
   p.place(at, p.of());
 }
+// the same, for the app to keep as it locks
+export const stoppedAt = () => {
+  const at = now ? Math.floor(now.target ?? now.video.currentTime) : 0;
+  return at > STARTED && !now.refused ? { file: now.f.id, at, paused: now.video.paused } : { paused: now?.video.paused };
+};
 // the remote's Home, or the TV switched off: nobody watches any more
 document.addEventListener("visibilitychange", () => { if (document.hidden) now?.video.pause(); });
 

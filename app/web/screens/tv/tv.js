@@ -1,14 +1,15 @@
 // The app on a TV (docs/design/tv.md, On the TV): the code that lets it in,
 // the films it was given, and the player, all by a remote's arrows, OK and
-// Back. Nothing is typed here. The page asks the app one command, "tv".
+// Back. Nothing is typed here but the TV's PIN, where it has one. The page asks the app one command, "tv".
 "use strict";
 
 import "../../kit/logo.js";
 import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
 import { drawQr } from "../../kit/qr.js";
+import { lockScreen } from "./pin.js";
 import { focus, focused, move } from "./remote.js";
-import { closePlayer, playerBack, playerKey, playing, playFilm } from "./player.js";
+import { closePlayer, playerBack, playerKey, playing, playFilm, stoppedAt } from "./player.js";
 
 const ask = (action) => window.__TAURI__.core.invoke("tv", { action });
 const base = (() => {
@@ -231,10 +232,24 @@ window.__back = () => {
 document.addEventListener("keydown", (e) => {
   if (playing()) { if (playerKey(e)) e.preventDefault(); return; }
   if (e.key.startsWith("Arrow")) { e.preventDefault(); move(root(), e.key); }
+  else if (locked?.key(e.key)) e.preventDefault();
   // held down, OK is one press
   else if (e.key === "Enter" && e.repeat) e.preventDefault();
   else if (e.key === "Escape" && window.__back()) e.preventDefault();
 });
+
+// ---- the PIN: asked for again once nobody is there. The app takes it as
+// locked where it has one, and only then
+
+const AWAY_MS = 30 * 60000;
+let locked = null, used = Date.now();
+const leave = () => ask({ do: "lock", ...stoppedAt() }).then(look).catch(logged);
+document.addEventListener("visibilitychange", () => { if (document.hidden) leave(); });
+document.addEventListener("keydown", () => { used = Date.now(); }, true);
+setInterval(() => {
+  if (playing() && !stoppedAt().paused) used = Date.now();
+  else if (Date.now() - used > AWAY_MS) { used = Date.now(); leave(); }
+}, 15000);
 
 // ---- what the app says, asked from its memory
 
@@ -247,13 +262,19 @@ async function look() {
     // a newer list waits for the film that plays, and for the title that is open
     if (shows?.state === "in" && (playing() || open)) return;
     films = s.number === null ? [] : (await ask({ do: "films" })).titles;
-    shows = s;
+    [shows, locked] = [s, null];
     draw();
+  } else if (s.state === "locked" && locked) {
+    locked.say(s.wait);
   } else {
     // removed: what it showed goes at once
     closePlayer(false);
-    [films, open, shows] = [[], null, s];
-    view.replaceChildren(letIn(s));
+    [films, open, shows, locked] = [[], null, s, null];
+    if (s.state === "locked") {
+      locked = lockScreen(s.wait, (pin) => ask({ do: "unlock", pin }).then(async (r) => { await look(); return r.ok; }));
+      view.replaceChildren(locked.page);
+      focused(view);
+    } else view.replaceChildren(letIn(s));
   }
   drawn = same;
 }

@@ -13,7 +13,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::signin::Mailbox;
 use commonty_app_device::on_tv::OnTv;
 use commonty_app_device::testing::*;
-use commonty_app_device::tvs::Letter;
+use commonty_app_device::tvs::{Letter, Listed};
 use commonty_app_keystore::KeyStore;
 use commonty_movies_store::tv::{stored_at, List};
 use commonty_storage::adding::{self, tv, Ask};
@@ -26,6 +26,11 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+// Movies' part of a TV's list
+fn films(l: &Listed) -> List {
+    serde_json::from_value(l.apps["movies"].clone()).unwrap()
+}
 
 struct Living {
     laptop: Device,
@@ -92,7 +97,7 @@ impl Living {
     }
     fn list(&self, letter: &Letter) -> Option<List> {
         let bytes = self.boxed().get(&format!("tv/{}/shelf/{LIST}", hex::encode(self.key.public()))).ok()?;
-        Some(List::decode(&ShelfKey::from_bytes(letter.shelf).open_list(&bytes, 0).unwrap().1).unwrap())
+        Some(films(&Listed::decode(&ShelfKey::from_bytes(letter.shelf).open_list(&bytes, 0).unwrap().1).unwrap()))
     }
     // syncs until `done`: the films follow a sync, behind it
     fn until(&self, what: &str, done: impl Fn() -> bool) {
@@ -133,7 +138,7 @@ fn a_tv_let_in_plays_the_films_until_it_is_removed() {
     let boxes = [(letter.boxes[0].place, l.boxed())].into();
     let tv = Watching::new(letter.owner, &l.key.public(), ShelfKey::from_bytes(letter.shelf), boxes);
     let News::List { list: seen, .. } = tv.list(0).unwrap() else { panic!("no list") };
-    assert_eq!(List::decode(&seen).unwrap(), list);
+    assert_eq!(films(&Listed::decode(&seen).unwrap()), list);
     let keys = tv.open(&file.keys, &tv.item(&file.keys).unwrap()).unwrap();
     let film = tv.film(&keys).unwrap();
     // as a player asks: a part at a time
@@ -250,14 +255,14 @@ impl Room {
         assert_eq!((tv.shows().state, tv.shows().name.as_str()), ("in", "david"));
         self.l.until("its list", || {
             tv.step().unwrap();
-            tv.shelf().is_some_and(|s| !List::decode(&s.list).unwrap().titles.is_empty())
+            tv.shelf().is_some_and(|s| !films(&s.list).titles.is_empty())
         });
     }
     // the list as the TV has it now
-    fn shelf(&self) -> Vec<u8> {
+    fn shelf(&self) -> List {
         let tv = self.tv();
         tv.step().unwrap();
-        tv.shelf().unwrap().list.to_vec()
+        films(&tv.shelf().unwrap().list)
     }
     fn kept(&self) -> Vec<Vec<u8>> {
         fn all(d: &std::path::Path, out: &mut Vec<Vec<u8>>) {
@@ -276,7 +281,7 @@ fn a_tv_shows_a_code_is_let_in_and_keeps_its_list_over_a_restart() {
     let r = Room::new();
     let tv = r.tv();
     r.lets_in(&tv);
-    let list = List::decode(&tv.shelf().unwrap().list).unwrap();
+    let list = films(&tv.shelf().unwrap().list);
     let file = &list.titles[0].files[0];
     let keys = tv.item(&file.keys, false).unwrap();
     let film = tv.watching().unwrap().film(&keys).unwrap();
@@ -300,7 +305,7 @@ fn a_tv_shows_a_code_is_let_in_and_keeps_its_list_over_a_restart() {
     let again = r.tv();
     let _ = again.step();
     assert_eq!(again.shows().state, "in");
-    assert!(List::decode(&again.shelf().unwrap().list).unwrap().titles == list.titles);
+    assert!(films(&again.shelf().unwrap().list).titles == list.titles);
 }
 
 #[test]
@@ -417,7 +422,7 @@ fn a_tv_s_page_gets_what_the_list_holds_and_nothing_once_it_is_removed() {
     assert!(page.bytes(id, whole.len() as u64, 1).is_err() && page.bytes("another", 0, 1).is_err());
 
     // the item with a film's keys is no picture and no subtitle, and is not named to the page
-    let list = List::decode(&r.shelf()).unwrap();
+    let list = r.shelf();
     let keys = &list.titles[0].files[0].keys;
     assert!(!films.to_string().contains(keys.as_str()));
     assert_eq!(page.picture(keys).unwrap_err(), "no such picture");
@@ -435,8 +440,10 @@ fn what_a_tv_keeps_of_a_title_goes_when_the_title_does() {
     let r = Room::new();
     let page = TvMovies::new(r.tv());
     r.lets_in(page.tv());
-    let title = List::decode(&r.shelf()).unwrap().titles.remove(0);
+    let title = r.shelf().titles.remove(0);
     let item = &title.files[0].keys;
+    // what an earlier start of the app left is gone through once
+    page.answer(&json!({ "do": "step" })).unwrap();
     page.tv().item(item, true).unwrap();
     let kept = r.dir().join("items").join(item);
     page.answer(&json!({ "do": "step" })).unwrap();
@@ -497,7 +504,7 @@ fn a_tvs_word_moves_no_place_it_may_not() {
     let r = Room::new();
     let tv = r.tv();
     r.lets_in(&tv);
-    let id = List::decode(&tv.shelf().unwrap().list).unwrap().titles[0].files[0].id.clone();
+    let id = films(&tv.shelf().unwrap().list).titles[0].files[0].id.clone();
     let now = commonty_app_device::device::now() as i64;
     let says = |places: serde_json::Value| {
         tv.write_note("movies", |_| json!({ "places": places })).unwrap();
@@ -516,4 +523,93 @@ fn a_tvs_word_moves_no_place_it_may_not() {
     assert_eq!(laptop_place(&r.l), mine, "no note at all");
     says(json!({ &id: { "at": 1, "when": now + 2 } }));
     assert_eq!(laptop_place(&r.l).unwrap().0, 1, "and a true one counts");
+}
+
+/// The TV started again: what is kept, read from its disk
+fn started(r: &Room) -> TvMovies {
+    let page = TvMovies::new(r.tv());
+    page.answer(&json!({ "do": "step" })).unwrap();
+    page
+}
+
+#[test]
+fn a_tv_with_a_pin_gives_nothing_until_it_is_typed() {
+    let r = Room::new();
+    let page = TvMovies::new(r.tv());
+    r.lets_in(page.tv());
+    let ask = |p: &TvMovies, a: serde_json::Value| p.answer(&a);
+    let state = |p: &TvMovies| ask(p, json!({ "do": "shows" })).unwrap()["state"].clone();
+    let films = ask(&page, json!({ "do": "films" })).unwrap();
+    let id = films["titles"][0]["files"][0]["id"].as_str().unwrap().to_string();
+    let item = r.shelf().titles[0].files[0].keys.clone();
+    page.bytes(&id, 0, 100).unwrap();
+    // it has none: leaving it locks nothing, and keeps where the film was
+    ask(&page, json!({ "do": "lock", "file": id, "at": 40 })).unwrap();
+    assert_eq!((state(&page), page.playing()), (json!("in"), true));
+    assert_eq!(ask(&page, json!({ "do": "films" })).unwrap()["titles"][0]["files"][0]["place"]["at"], 40);
+
+    // set on the laptop: the TV locks as it hears, with the film that plays
+    let key = r.l.laptop.manage(&Manage::Tvs).unwrap().tvs.unwrap()[0].key.clone();
+    let set = |pin: Option<&str>| r.l.laptop.manage(&Manage::TvPin { key: key.clone(), pin: pin.map(|p| p.to_string().into()) });
+    assert!(set(Some("12")).is_err());
+    set(Some("204816")).unwrap();
+    assert!(r.l.laptop.manage(&Manage::Tvs).unwrap().tvs.unwrap()[0].pin);
+    let until = |p: &TvMovies, what: &str| r.l.until(what, || { ask(p, json!({ "do": "step" })).unwrap(); state(p) == what });
+    until(&page, "locked");
+    let closed = |p: &TvMovies| {
+        assert_eq!(state(p), "locked");
+        for a in [json!({ "do": "films" }), json!({ "do": "place", "file": id, "at": 1 }), json!({ "do": "subtitles", "item": item })] {
+            assert!(ask(p, a.clone()).is_err(), "{a}");
+        }
+        assert!(p.bytes(&id, 0, 1).is_err() && p.picture(&item).is_err() && p.tv().item(&item, false).is_err());
+        assert!(p.tv().shelf().is_none() && p.tv().watching().is_none() && p.tv().note("movies").is_none() && !p.playing());
+        let shown = ask(p, json!({ "do": "shows" })).unwrap();
+        assert!(shown["name"] == "" && shown["number"].is_null(), "{shown}");
+    };
+    closed(&page);
+    let types = |p: &TvMovies, pin: &str| ask(p, json!({ "do": "unlock", "pin": pin })).unwrap()["ok"] == true;
+    assert!(!types(&page, "204817") && !types(&page, ""));
+    closed(&page);
+    assert!(types(&page, "204816"));
+    assert!(page.bytes(&id, 0, 100).is_ok() && ask(&page, json!({ "do": "films" })).unwrap() != json!(null));
+
+    // left: the film's place is kept, and the PIN asked for again
+    ask(&page, json!({ "do": "lock", "file": id, "at": 55 })).unwrap();
+    closed(&page);
+    assert!(types(&page, "204816"));
+    assert_eq!(ask(&page, json!({ "do": "films" })).unwrap()["titles"][0]["files"][0]["place"]["at"], 55);
+    // as after the app was ended, with no network too
+    drop(page);
+    r.offline.store(true, SeqCst);
+    let page = started(&r);
+    closed(&page);
+    r.offline.store(false, SeqCst);
+
+    // five wrong, over two starts of the app: none is taken, not the right one
+    // either, nor after another start
+    for _ in 0..3 { assert!(!types(&page, "111111")); }
+    drop(page);
+    let page = started(&r);
+    for _ in 0..2 { assert!(!types(&page, "111111")); }
+    let wait = |p: &TvMovies| ask(p, json!({ "do": "shows" })).unwrap()["wait"].as_u64().unwrap();
+    assert!((50..=60).contains(&wait(&page)));
+    assert!(!types(&page, "204816"));
+    drop(page);
+    let page = started(&r);
+    assert!((50..=60).contains(&wait(&page)) && !types(&page, "204816"));
+    closed(&page);
+
+    // forgotten: another is set, and is not held up by the tries at the last
+    set(Some("731905")).unwrap();
+    r.l.until("the new PIN", || { ask(&page, json!({ "do": "step" })).unwrap(); wait(&page) == 0 });
+    assert!(!types(&page, "204816"));
+    assert!(types(&page, "731905"));
+    // another PIN locks a TV that was open, and none opens one that was locked
+    set(Some("204816")).unwrap();
+    until(&page, "locked");
+    set(None).unwrap();
+    until(&page, "in");
+    page.bytes(&id, 0, 100).unwrap();
+    // neither PIN is on the TV's disk or in the record in words
+    assert!(r.kept().iter().all(|b| ["204816", "731905"].iter().all(|p| !b.windows(6).any(|w| w == p.as_bytes()))));
 }

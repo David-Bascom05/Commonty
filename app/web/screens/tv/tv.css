@@ -25,6 +25,15 @@
 .tv-words .tv-digits { font-size: var(--digits); letter-spacing: .12em; }
 .tv-gate canvas { width: 260px; height: 260px; flex-shrink: 0; border-radius: var(--r); }
 
+.tv-pad { display: grid; gap: var(--s3); flex-shrink: 0; }
+.tv-pad .tv-row > c-button { width: 84px; }
+.tv-pad .tv-row > c-button.wide { width: calc(2 * 84px + var(--s4)); }
+.tv-pad button { width: 100%; height: 58px; font-size: var(--t-lg); }
+.tv-pad .wide button { font-size: var(--t); }
+.tv-dots { display: flex; gap: var(--s4); margin: var(--s2) 0; }
+.tv-dots i { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--ink-3); }
+.tv-dots i.on { background: var(--amber); border-color: var(--amber); }
+
 .tv-library { height: 100%; display: flex; flex-direction: column; }
 .tv-top { position: relative; flex: 0 0 230px; }
 .tv-back { position: absolute; inset: 0; overflow: hidden; }

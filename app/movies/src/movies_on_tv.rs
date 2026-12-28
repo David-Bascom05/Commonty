@@ -4,9 +4,11 @@
 //! the list holds now, and for nothing else.
 use commonty_app_device::on_tv::{OnTv, Shelf};
 use commonty_app_device::played::Played;
+use commonty_app_device::tvs::Listed;
 use commonty_movies_store::tv::{stored_at, File, List, OnTv as Title, Stopped};
 use commonty_storage_net::film::Film;
 use commonty_storage_net::tv_watch::Watching;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -25,13 +27,15 @@ struct Playing {
 }
 
 /// A list as it came, and as it reads: read again only once it is another
-type Read = (Arc<Vec<u8>>, Arc<List>);
+type Read = (Arc<Listed>, Arc<List>);
 
 pub struct TvMovies {
     tv: OnTv,
     // the list opened, and the bytes it was opened from
     list: Mutex<Option<Read>>,
     playing: Mutex<Option<Playing>>,
+    // the list whose titles' pictures alone are kept here
+    tidied: Mutex<Option<u64>>,
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -44,7 +48,7 @@ fn pictures(l: &List) -> impl Iterator<Item = &String> {
 
 impl TvMovies {
     pub fn new(tv: OnTv) -> TvMovies {
-        TvMovies { tv, list: Mutex::default(), playing: Mutex::default() }
+        TvMovies { tv, list: Mutex::default(), playing: Mutex::default(), tidied: Mutex::default() }
     }
 
     #[cfg(test)]
@@ -55,7 +59,6 @@ impl TvMovies {
     /// One step on (`OnTv::step`), and how long until the next. It asks over
     /// the network
     fn step(&self) -> Duration {
-        let before = self.tv.shelf().map(|s| s.number);
         // said in the log by `step`; the next one tries again
         let _ = self.tv.step();
         let now = self.tv.shelf();
@@ -64,9 +67,10 @@ impl TvMovies {
             *held(&self.playing) = None;
         }
         // the pictures of titles that went, once a newer list was read
-        if now.as_ref().is_some_and(|s| Some(s.number) != before) {
+        if let Some(s) = now.filter(|s| Some(s.number) != *held(&self.tidied)) {
             if let Ok(l) = self.list() {
                 self.tv.keep_only(&pictures(&l).cloned().collect::<BTreeSet<_>>());
+                *held(&self.tidied) = Some(s.number);
             }
         }
         self.tv.pause()
@@ -78,7 +82,7 @@ impl TvMovies {
         if let Some((_, l)) = kept.as_ref().filter(|(of, _)| Arc::ptr_eq(of, &list)) {
             return Ok(l.clone());
         }
-        let l = Arc::new(List::decode(&list)?);
+        let l = Arc::new(List::deserialize(list.apps.get(APP).ok_or("this TV was given no films")?).map_err(|e| e.to_string())?);
         *kept = Some((list, l.clone()));
         Ok(l)
     }
@@ -90,6 +94,26 @@ impl TvMovies {
 
     fn stopped(&self) -> Stopped {
         self.tv.note(APP).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    }
+
+    // where a film is now, kept here
+    fn stop_at(&self, action: &Value) -> Result<(), String> {
+        let (l, file) = (self.list()?, action["file"].as_str().unwrap_or_default());
+        let at = action["at"].as_u64().and_then(|a| u32::try_from(a).ok()).ok_or("say where")?;
+        if !l.titles.iter().flat_map(|t| &t.files).any(|f| f.id == file) {
+            return Err("no such film".into());
+        }
+        self.tv.write_note(APP, |had| {
+            let mut stopped: Stopped = had.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+            stopped.stop(&l, file, at, commonty_app_device::device::now() as i64);
+            json!(stopped)
+        })
+    }
+
+    fn send(&self) {
+        if let Err(e) = self.tv.send_note() {
+            eprintln!("tv: where a film was stopped goes later: {e}");
+        }
     }
 
     /// The page's one question. All but "shows" and "films" may wait for the
@@ -111,21 +135,27 @@ impl TvMovies {
             // where a film is now: kept at once, then brought to the boxes. One
             // that does not get there goes with a later step
             "place" => {
-                let (l, file) = (self.list()?, action["file"].as_str().unwrap_or_default());
-                let at = action["at"].as_u64().and_then(|a| u32::try_from(a).ok()).ok_or("say where")?;
-                if !l.titles.iter().flat_map(|t| &t.files).any(|f| f.id == file) {
-                    return Err("no such film".into());
-                }
-                self.tv.write_note(APP, |had| {
-                    let mut stopped: Stopped = had.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-                    stopped.stop(&l, file, at, commonty_app_device::device::now() as i64);
-                    json!(stopped)
-                })?;
-                if let Err(e) = self.tv.send_note() {
-                    eprintln!("tv: where a film was stopped goes later: {e}");
-                }
+                self.stop_at(action)?;
+                self.send();
                 Ok(json!({ "ok": true }))
             }
+            // nobody is at the TV any more. Where a film was goes with it, as
+            // nothing is taken once it is locked
+            "lock" => {
+                if action["file"].is_string() {
+                    if let Err(e) = self.stop_at(action) {
+                        eprintln!("tv: where a film was stopped is not kept: {e}");
+                    }
+                }
+                self.tv.lock();
+                if self.tv.shelf().is_none() {
+                    *held(&self.list) = None;
+                    *held(&self.playing) = None;
+                }
+                self.send();
+                Ok(json!({ "ok": true }))
+            }
+            "unlock" => Ok(json!({ "ok": self.tv.unlock(action["pin"].as_str().unwrap_or_default())? })),
             "subtitles" => {
                 let (l, want) = (self.list()?, action["item"].as_str().unwrap_or_default());
                 if !l.titles.iter().flat_map(|t| &t.files).any(|f| f.subtitles.iter().any(|(_, i)| i == want)) {
