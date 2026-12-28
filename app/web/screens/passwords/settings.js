@@ -132,6 +132,12 @@ export const passwordsSettings = {
         });
         list.push(el("c-row", { icon: "key", title: "Fingerprint, then PIN", end: fp }));
       }
+      // a phone fills in other apps with the one app its own settings name
+      if (s.fills?.can) {
+        const f = el("c-row", { icon: "key", title: "Fill in apps and websites", meta: s.fills.on ? "On. Chrome also asks: its settings, Autofill services" : "Off", action: s.fills.on ? "Change" : "Turn on" });
+        f.onaction = () => { ask({ do: "fillSettings" }).catch(fail); };
+        list.push(f);
+      }
       // the Bitwarden apps are apart from keeping passwords: set up only by those who want them
       if (s.supported && !s.setUp) {
         const setUp = el("c-row", { icon: "laptop", title: "Bitwarden apps", action: "Set up" });
@@ -324,6 +330,12 @@ export const passwordsSettings = {
     };
     // its name and the way back are there from the start, whatever comes of it
     const start = (...more) => body.replaceChildren(head("Passwords settings", "Passwords", () => go("passwords")), ...more);
+    // back from the phone's settings: what was chosen there is shown
+    const back = () => {
+      if (!body.isConnected && last) return document.removeEventListener("visibilitychange", back);
+      if (!document.hidden && page === "main" && last?.fills) ask({ do: "status" }).then(draw).catch(fail);
+    };
+    document.addEventListener("visibilitychange", back);
     const read = () => {
       start();
       ask({ do: "status" }).then(draw).catch((e) => start(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })));

@@ -615,6 +615,42 @@ fn screen_reads_and_writes() {
 // the browser extension's two reads (extension.md): titles without a secret
 // for the browser's site, one login's values after a press, and a browser
 // that asks for one after another is stopped (a_rush_is_stopped)
+// a phone's app gets the login that names it, and no website or other app does
+#[test]
+fn a_phones_app_gets_its_own_login() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let app = |name: &str| api.screen(&json!({ "do": "fits", "app": name }));
+    assert!(app("org.shop.App").is_err(), "closed: nothing");
+    sign_in(&d, approve);
+    let save = |name: &str, uri: &str, more: Value| {
+        let mut item = json!({ "type": 1, "name": name, "login": { "username": "ana", "password": name.to_lowercase(), "uris": [{ "uri": uri }] } });
+        item.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].clone()
+    };
+    let id = save("Shop", "androidapp://org.shop.App", json!({}));
+    save("Web", "https://org.shop.app", json!({}));
+    let v = app("org.shop.App").unwrap();
+    assert_eq!((v["logins"].as_array().unwrap().len(), &v["logins"][0]["id"]), (1, &id));
+    assert!(!v.to_string().contains("\"shop\""), "no password before a press");
+    assert_eq!(api.screen(&json!({ "do": "fill", "app": "org.shop.App", "id": id })).unwrap()["password"], "shop");
+    for other in ["org.shop.app", "org.shop.App.evil"] {
+        assert_eq!(app(other).unwrap()["logins"], json!([]), "{other}");
+        assert!(api.screen(&json!({ "do": "fill", "app": other, "id": id, "near": true })).is_err(), "{other}");
+    }
+    assert!(api.screen(&json!({ "do": "fill", "origin": "https://org.shop.app", "id": id, "near": true })).is_err());
+    assert!(app("not an app").is_err() && api.screen(&json!({ "do": "fits", "origin": "androidapp://org.shop.App" })).is_err());
+    // one that asks for the PIN: after a yes for that very app
+    let id = save("Bank", "androidapp://org.bank.App", json!({ "reprompt": 1 }));
+    let fill = || api.screen(&json!({ "do": "fill", "app": "org.bank.App", "id": id })).unwrap();
+    assert_eq!(fill()["ask"]["what"], "pin");
+    api.screen(&json!({ "do": "answered", "what": "pin", "yes": true, "app": "org.shop.App", "id": id })).unwrap();
+    assert_eq!(fill()["ask"]["what"], "pin", "a yes for another app is none for this");
+    api.screen(&json!({ "do": "answered", "what": "pin", "yes": true, "app": "org.bank.App", "id": id })).unwrap();
+    assert_eq!(fill()["password"], "bank");
+    assert_eq!(fill()["ask"]["what"], "pin", "once");
+}
+
 #[test]
 fn a_browser_gets_one_sites_login_and_a_rush_is_stopped() {
     let d = device();

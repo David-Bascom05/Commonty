@@ -150,6 +150,16 @@ fn grant_error(what: &str) -> Response {
     Response::json(400, &json!({ "error": what, "error_description": what }))
 }
 
+// who asks for a login: a browser's site, or an app on this phone. The app only
+// ever says `app` itself (app/passwords, phone.rs): no program or browser can
+fn place(action: &Value) -> Result<crate::fit::Site, String> {
+    use crate::fit::Site;
+    match action["app"].as_str() {
+        Some(a) => Site::app(a).ok_or_else(|| "not an app".into()),
+        None => Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or_else(|| "not a site".into()),
+    }
+}
+
 fn vault_error(e: VaultError) -> Response {
     match e {
         VaultError::NotFound => error(404, &e.to_string()),
@@ -424,7 +434,7 @@ impl Api {
             // `ask` in an answer: what the app asks the person first; the
             // answer comes back as `answered`, and the request again
             Some("fits") => {
-                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let page = place(action)?;
                 if let Err(h) = o.rush.site(Instant::now(), &page.host) {
                     return crate::rush::say(h);
                 }
@@ -445,7 +455,7 @@ impl Api {
                 return Ok(json!({ "logins": logins }));
             }
             Some(what @ ("fill" | "code")) => {
-                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let page = place(action)?;
                 let id = id()?;
                 let r = o.vault.items.get(&id).ok_or("no such login")?;
                 let sure = action["near"] == true;
@@ -499,7 +509,7 @@ impl Api {
                     Some("logins") => o.rush.answered(now, Many::Logins, yes),
                     Some("found") => o.rush.answered(now, Many::Found, yes),
                     Some("pin" | "details" | "passkey" | "newPasskey") if yes => {
-                        let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                        let page = place(action)?;
                         let at = match action["what"].as_str() {
                             Some("details") => crate::details::Form::read(action)?.once(),
                             _ => action["challenge"].as_str().map_or(page.host.clone(), |c| crate::passkey::once(&page.host, c)),
@@ -595,7 +605,7 @@ impl Api {
             // a login just sent in the browser: known, changed or new; then
             // kept after a press, the password before it kept too
             Some("known") => {
-                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let page = place(action)?;
                 if let Err(h) = o.rush.site(Instant::now(), &page.host) {
                     return crate::rush::say(h);
                 }
@@ -605,7 +615,7 @@ impl Api {
                 return Ok(crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default()));
             }
             Some("keep") => {
-                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let page = place(action)?;
                 let (user, password) = (action["user"].as_str().unwrap_or_default(), action["password"].as_str().filter(|p| !p.is_empty()).ok_or("no password")?);
                 let now = Instant::now();
                 o.kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));

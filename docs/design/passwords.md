@@ -755,6 +755,35 @@ Android             copied by the page, and not taken away
 Tried on X11, and on GNOME 46 and KDE 5.27 under Wayland. A clipboard history that
 ignores the mark password managers use may keep it.
 
+### Filling on a phone
+
+Android shows what is on the screen to the one app the person chose for it in
+the phone's settings, and shows what that app answers under the field. Commonty
+is one to choose there; Settings, Passwords has a row that opens that setting.
+
+- The phone's side (`Fill.kt`) reads the fields and draws the answer. Which are
+  a login's (`core/passwords/src/form.rs`), whose the form is and what fits
+  (`fit.rs`) is decided in Rust, by the rules the browser extension has.
+- **Whose a form is:** in a browser the page's site, as the browser says it. A
+  browser is one on a list by name that also came with the phone, came from its
+  store, or is the person's own choice of browser. Any other app is itself,
+  whatever site it says a page in it has.
+- **An app's login** names the app as the Bitwarden apps write it
+  (`androidapp://org.example.app`), with capitals counted. No website fits an
+  app, and no app a website.
+- **Before a press** the system gets the names and user names of what fits, and
+  no password. After one the values go straight into the fields. A login that
+  asks for the PIN asks for the phone's own check first; one saved for another
+  host of the site, or a page without encryption, asks before it fills.
+- **Locked,** the one line is "Unlock Commonty", on fields that are a login's
+  by their own word. Nothing says whether anything fits.
+- Never filled: a new password, a card's code, another site's frame, a field
+  that is hidden or off, and Commonty's own.
+- **Not held off:** an app put on the phone from outside its store under the name
+  of one the person has a login for, while the real one is not there. Android
+  lets no two apps have one name.
+- Not yet: saving what was typed, one-time codes, passkeys.
+
 ### Passwords made
 
 A password made by the generator and used in a form is kept for a while, for

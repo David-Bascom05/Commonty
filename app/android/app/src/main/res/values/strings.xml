@@ -1,3 +1,11 @@
 <resources>
     <string name="app_name">Commonty</string>
+    <!-- filling in other apps (Fill.kt, FillActivity.kt) -->
+    <string name="fill_unlock">Unlock Commonty</string>
+    <string name="fill_saved_for">Saved for %1$s</string>
+    <string name="fill_other">“%1$s” is saved for %2$s. Fill it on %3$s?</string>
+    <string name="fill_open">%1$s is not encrypted: others on the way can read what you send. Fill it in?</string>
+    <string name="fill_yes">Fill</string>
+    <string name="fill_no">Cancel</string>
+    <string name="fill_none">No login saved for this</string>
 </resources>

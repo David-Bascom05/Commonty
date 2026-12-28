@@ -43,6 +43,7 @@ crate: pub mod details
 crate: pub mod draft
 crate: pub mod emergency
 crate: pub mod fit
+crate: pub mod form
 crate: pub mod hub
 crate: pub mod icons
 crate: pub mod import
@@ -235,11 +236,13 @@ crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Here
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Near(String)
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub app: bool
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub host: String
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub https: bool
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub port: u16
 crate::fit: impl Site
 crate::fit: impl Site :: pub fn address(&self) -> String
+crate::fit: impl Site :: pub fn app(name: &str) -> Option<Site>
 crate::fit: impl Site :: pub fn fits(&self, page: &Site) -> Option<Fit>
 crate::fit: impl Site :: pub fn open(&self) -> bool
 crate::fit: impl Site :: pub fn origin(s: &str) -> Option<Site>
@@ -259,6 +262,13 @@ crate::fit: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site)
 crate::fit: pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String>
 crate::fit: pub fn others(found: &[Value]) -> impl Iterator<Item = &str> + Clone
 crate::fit: pub fn values(r: &Value, page: &Site, sure: bool, proved: bool) -> Result<Value, String>
+crate::form: #[derive(Debug, PartialEq, Eq)] pub struct Form
+crate::form: #[derive(Debug, PartialEq, Eq)] pub struct Form :: pub password: Option<usize>
+crate::form: #[derive(Debug, PartialEq, Eq)] pub struct Form :: pub site: Site
+crate::form: #[derive(Debug, PartialEq, Eq)] pub struct Form :: pub user: Option<usize>
+crate::form: impl Field
+crate::form: impl Form
+crate::form: impl Form :: pub fn read(seen: &Value) -> Option<Form>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Bool(bool)

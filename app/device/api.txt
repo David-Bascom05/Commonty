@@ -95,11 +95,15 @@ crate::accountkey: impl Device :: pub fn username(&self) -> Result<String, Strin
 crate::allowance: impl Device
 crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
 crate::allowance: impl commonty_accounts::Speaker for Way
+crate::android: pub fn answer_fills(f: Fills) -> Result<(), String>
 crate::android: pub fn background_test()
+crate::android: pub fn confirm_fill(reason: &str) -> Result<(), String>
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>
 crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
+crate::android: pub fn fill_settings() -> Result<(), String>
+crate::android: pub fn fills() -> Result<Value, String>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()

@@ -68,8 +68,9 @@ object Presence {
         return c
     }
 
-    fun confirm(context: android.content.Context, reason: String): Result<Unit> {
-        val activity = MainActivity.activity() ?: return Result.failure(IllegalStateException("no window to ask in"))
+    // `over`: the window it is asked over; the app's own, where none is said
+    fun confirm(context: android.content.Context, reason: String, over: androidx.fragment.app.FragmentActivity? = null): Result<Unit> {
+        val activity = over ?: MainActivity.activity() ?: return Result.failure(IllegalStateException("no window to ask in"))
         val c = try {
             cipher(context)
         } catch (e: Exception) {
