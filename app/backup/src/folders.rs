@@ -723,7 +723,7 @@ mod tests {
         // gone since the scan: named, and the backup still commits
         let left = &load(&store, "a1", "300").unwrap().left_out;
         assert_eq!(left.len(), 1, "{left:?}");
-        assert_eq!(left[0].0, path_bytes(&d.path().join("pics/x.jpg")));
+        assert_eq!(left[0].0, path_bytes(&d.path().join("pics").join("x.jpg")));
         let root = &out.snapshot.roots[0];
         let a = find(&store, root, &[b"docs".to_vec(), b"a.txt".to_vec()]).unwrap().unwrap();
         let mut back = Vec::new();
