@@ -52,6 +52,12 @@ pub const MORE: &[Example] = &[
     ("a short text to say I am late", Err("Sorry, I am running ten minutes late. See you soon!")),
 ];
 
+/// How something is done, with the guide it is in, for a provider's model
+const HOW: &[(&str, &str, &str)] = &[
+    ("how do I add a folder of files?", "You can upload files and whole folders into Files.", "apps/files/upload"),
+    ("wie mache ich ein neues Album?", "In Fotos kannst du eigene Alben anlegen und Bilder hineinlegen.", "apps/photos/albums"),
+];
+
 /// What was less likely than this is not offered as a button
 const LIKELY: f64 = 0.05;
 
@@ -93,7 +99,9 @@ impl Form {
     }
 
     fn examples(self) -> impl Iterator<Item = &'static Example> {
-        EXAMPLES.iter().chain(if self == Form::Names { MORE } else { &[] })
+        EXAMPLES.iter().chain(if self == Form::Codes { &[] } else { MORE })
+            // to a provider, how a thing is done is its guide's
+            .filter(move |x| self != Form::Free || !x.0.starts_with("how do I"))
     }
 
     /// The start of the prompt: nothing in it is of the member
@@ -123,6 +131,9 @@ impl Form {
                 },
                 Err(words) => writeln!(p, "{m} => {words}"),
             };
+        }
+        for (m, words, id) in HOW.iter().filter(|(.., id)| self == Form::Free && guides.iter().any(|g| g.id == *id)) {
+            let _ = writeln!(p, "{m} => {words}\n[{GUIDE}{id}]");
         }
         p
     }
@@ -204,7 +215,8 @@ pub fn free(text: &str, codes: &CodeTable, guides: &[Guide], whole: bool) -> Fre
         let names: Vec<&str> = rest[1..end].split([' ', ',']).filter(|n| !n.is_empty()).collect();
         let guide = |n: &str| n.strip_prefix(GUIDE).and_then(|id| guides.iter().find(|g| g.id == id));
         // one made up in the same form is taken out too: it leads nowhere
-        let ours = |n: &str| codes.places.contains_key(n) || n.starts_with(GUIDE);
+        let app = |n: &str| n.split_once('.').is_some_and(|(app, page)| !page.is_empty() && page.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') && codes.places.keys().any(|k| k.split('.').next() == Some(app)));
+        let ours = |n: &str| codes.places.contains_key(n) || n.starts_with(GUIDE) || app(n);
         if names.is_empty() || !names.iter().all(|n| ours(n)) {
             f.words.push_str(&rest[..=end]);
         } else {

@@ -8,7 +8,7 @@
 //! A conversation is held for its sitting: a lock ends the answer being
 //! written and drops it. Each message, Stop and Close ends the one before.
 
-use commonty_ai::runtime::backend::{Done, Event, Flow, Finish, Job, Limits, Message, Role, Shape};
+use commonty_ai::runtime::backend::{Done, Event, Flow, Finish, Job, Level, Limits, Message, Role, Shape};
 use commonty_app_ai::boxes;
 use commonty_app_ai::by::{self, By};
 use commonty_app_device::sitting::{OfSitting, Sitting};
@@ -169,7 +169,7 @@ impl Generate for Mine<'_> {
 /// A request as a provider is asked it, with the limits of a chat
 fn far(r: &GenerateRequest) -> Job {
     match job(r) {
-        Job::Generate { messages, tools, slot, .. } => Job::Generate { messages, tools, limits: Limits { max_output: r.max_tokens as u32, ..Default::default() }, slot, shape: None, start: false },
+        Job::Generate { messages, tools, slot, .. } => Job::Generate { messages, tools, limits: Limits { max_output: r.max_tokens as u32, level: Some(Level::Quick), ..Default::default() }, slot, shape: None, start: false },
         other => other,
     }
 }
@@ -182,7 +182,7 @@ fn job(r: &GenerateRequest) -> Job {
         messages.insert(0, Message::text(Role::System, start.trim_end()));
     }
     let shape = (!r.grammar.is_empty()).then(|| Shape { grammar: r.grammar.clone(), choice: r.open.into() });
-    let limits = Limits { max_output: r.max_tokens as u32, temperature: Some(0.0), top_p: Some(1.0), seed: None };
+    let limits = Limits { max_output: r.max_tokens as u32, temperature: Some(0.0), top_p: Some(1.0), seed: None, level: None };
     Job::Generate { messages, tools: vec![], limits, slot: None, shape, start: !start.is_empty() }
 }
 

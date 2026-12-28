@@ -13,6 +13,16 @@ pub struct Turn {
     pub text: String,
 }
 
+/// How the page open now is told
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    /// a small model takes it for the answer
+    Untold,
+    Told,
+    /// for a message about it only
+    Aside,
+}
+
 #[derive(Clone, Debug)]
 pub struct RoutineLine {
     pub id: String,
@@ -32,8 +42,7 @@ pub struct PromptInput<'a> {
     pub message: &'a str,
     /// the short form's start (short.rs) in place of the decision's
     pub short: Option<String>,
-    /// the page open now is told; a small model takes it for the answer
-    pub page: bool,
+    pub page: Page,
     /// the most turns told of, and the most of each
     pub most: (usize, usize),
 }
@@ -125,8 +134,12 @@ pub fn build(i: &PromptInput) -> Built {
     if i.short.is_some() {
         // each word is read before the first is written
         let on = if i.state.summary.is_empty() { &i.state.title } else { &i.state.summary };
-        if i.page && !on.is_empty() {
-            let _ = writeln!(p, "(The page open now: {})", escape(on));
+        if i.page != Page::Untold && !on.is_empty() {
+            let _ = match i.page {
+                // a model that answers in words takes a page named by itself for the answer
+                Page::Aside => writeln!(p, "(If the message says \"this page\" or \"here\", it means {}. Else leave it out.)", escape(on)),
+                _ => writeln!(p, "(The page open now: {})", escape(on)),
+            };
         }
     } else {
         p.push_str("\nSCREEN\n");

@@ -62,7 +62,7 @@ impl Settings {
     }
     /// As a box's, for a provider's model
     pub fn at_a_provider() -> Settings {
-        Settings { away: true, max_output_tokens: 1500, ..Settings::on_a_box() }
+        Settings { away: true, max_output_tokens: 4000, ..Settings::on_a_box() }
     }
     fn form(&self) -> short::Form {
         if self.away { short::Form::Free } else if self.small { short::Form::Names } else { short::Form::Codes }
@@ -181,7 +181,7 @@ pub fn decide(
         hint,
         message: i.message,
         short: None,
-        page: true,
+        page: prompt::Page::Told,
         most: prompt::HISTORY,
     });
 
@@ -247,7 +247,11 @@ fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &A
         hint,
         message: i.message,
         short: Some(form.start(i.registry, &codes, i.guides)),
-        page: form != short::Form::Names,
+        page: match form {
+            short::Form::Names => prompt::Page::Untold,
+            short::Form::Free => prompt::Page::Aside,
+            short::Form::Codes => prompt::Page::Told,
+        },
         most: if s.away { (20, 4000) } else { prompt::HISTORY },
     });
     let (mut raw, tainted) = (String::new(), built.tainted);

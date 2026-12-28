@@ -180,7 +180,7 @@ fn a_provider_is_told_the_question_this_conversation_and_the_pages_name_only() {
     s.title = "Files".into();
     s.fields.push(commonty_monty::types::Field { name: "address".into(), value: "ann@example.org".into(), origin: commonty_monty::types::Origin::Member, share: commonty_monty::types::Share::Decide });
     let (_, prompt) = far(&s, "x", &mut String::new());
-    for has in ["how do I share it?", "earlier words", "The page open now: Files", "guide:apps/photos/share Share an album: Who sees an album.", "files.trash"] {
+    for has in ["how do I share it?", "earlier words", "it means Files.", "guide:apps/photos/share Share an album: Who sees an album.", "files.trash"] {
         assert!(prompt.contains(has), "{has}");
     }
     // in the form for his own box, a provider is not asked at all
@@ -211,10 +211,11 @@ fn a_free_answer_has_its_places_and_guides_taken_out_of_the_words() {
     // made up: it leads nowhere, and is not shown
     assert!(matches!(run("So it is. [guide:made/up]").0, Outcome::Answered { text, guides, .. } if text == "So it is." && guides.is_empty()));
     assert_eq!(run("[guide:made/up]").0, Outcome::Unclear);
+    assert!(matches!(run("So it is. [files.made-up]").0, Outcome::Answered { text, places, .. } if text == "So it is." && places.is_empty()));
     // brackets that are only brackets stay
-    let (o, told) = run("a[1] is b[i, and [x](y) too");
-    assert_eq!(told, "a[1] is b[i, and [x](y) too");
-    assert!(matches!(o, Outcome::Answered { text, .. } if text == "a[1] is b[i, and [x](y) too"));
+    let (o, told) = run("a[1] is b[i, and [x](y) [www.org] too");
+    assert_eq!(told, "a[1] is b[i, and [x](y) [www.org] too");
+    assert!(matches!(o, Outcome::Answered { text, .. } if text == "a[1] is b[i, and [x](y) [www.org] too"));
 }
 
 #[test]

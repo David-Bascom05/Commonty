@@ -7,7 +7,7 @@
 use crate::{ai, copies, held, keys, names, purge, tell, this_device, Brief, Https, APP};
 use commonty_ai::chat::new_id;
 use commonty_ai::chatgpt::{self as api, reach, Came, Fail, No, SignIn, Tokens, Why, ID, NAME};
-use commonty_ai::provider::Key;
+use commonty_ai::provider::{Http, Key};
 use commonty_ai::runtime::backend::{Done, Event, Flow, Job};
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::saves::{NotSaved, Stamp};
@@ -468,8 +468,8 @@ pub fn models(d: &Device) -> Result<Value, String> {
     Ok(json!({ "models": all.iter().map(|(m, _)| m).collect::<Vec<_>>(), "named": all.iter().cloned().collect::<std::collections::BTreeMap<_, _>>() }))
 }
 
-pub fn run(d: &Device, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Option<String>), String> {
-    with_token(d, |t| api::run(&Https, &reach(), t, model, job, out))
+pub fn run(d: &Device, http: &dyn Http, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Option<String>), String> {
+    with_token(d, |t| api::run(http, &reach(), t, model, job, out))
 }
 
 /// The salts of sign-ins that are over, taken from storage with their history

@@ -33,6 +33,8 @@ export const pinOf = (value) => {
   return provider === "own" ? { routes: ["own"] } : provider ? { provider, model } : {};
 };
 export const valueOf = (p) => (p?.provider ? `${p.provider}\n${p.model}` : p?.routes?.[0] === "own" ? "own" : "");
+// two keys of one name are told apart by their last characters
+export const keyName = (k) => (ai.state.keys.some((o) => o !== k && o.name === k.name) ? `${k.name} …${k.last4}` : k.name);
 // all that can answer: the person's box, this device's model, and each key's and plan's models, asked for once
 export async function answerers(failed = () => {}) {
   const box = readyBox(), own = readyModel();
@@ -42,7 +44,7 @@ export async function answerers(failed = () => {}) {
     if (!ai.names.has(k.id)) {
       try { ai.names.set(k.id, (await ask({ do: "models", key: k.id })).models); } catch { continue; }
     }
-    for (const m of ai.names.get(k.id)) opts.push({ value: `${k.id}\n${m}`, label: `${m} · ${k.name}` });
+    for (const m of ai.names.get(k.id)) opts.push({ value: `${k.id}\n${m}`, label: `${m} · ${keyName(k)}` });
   }
   if (ai.state?.chatgpt.signedIn) {
     if (!ai.names.has(CHATGPT)) {
@@ -74,7 +76,7 @@ export async function openChat(id) {
     // the words since are in its events; never fewer than are shown
     const text = words(w);
     const at = ai.live.get(w.id);
-    if (!at || at.text.length < text.length) ai.live.set(w.id, { chat: id, id: w.id, parent: w.parent, text });
+    if (!at || at.text.length < text.length) ai.live.set(w.id, { since: w.at * 1000, ...at, chat: id, id: w.id, parent: w.parent, text });
     records.delete(w.id);
     leaf = w.parent;
   }
@@ -112,6 +114,7 @@ window.addEventListener("commonty-ai", ({ detail: d }) => {
   const at = ai.live.get(d.id) ?? { chat: d.chat, id: d.id, text: "" };
   at.text = d.whole ?? at.text + (d.text ?? "");
   at.far = d.far ?? at.far;
+  at.thinking ||= Boolean(d.thinking);
   ai.live.set(d.id, at);
   ai.draw?.("words", at);
 });

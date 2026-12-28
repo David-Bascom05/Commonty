@@ -24,7 +24,7 @@ use commonty_ai::provider::{self, Http, Key, Request};
 use commonty_ai::chatgpt as api;
 use commonty_ai::route::{Candidate, Limit, Route, Settings};
 use commonty_ai::attest::Proof;
-use commonty_ai::runtime::backend::{Done, Event, Flow, Job, Limits, Message, Part, Role};
+use commonty_ai::runtime::backend::{Done, Event, Flow, Job, Level, Limits, Message, Part, Role};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::BufRead;
@@ -200,6 +200,42 @@ pub struct Https;
 /// The most a provider may take to list its models
 const LISTED: Duration = Duration::from_secs(20);
 
+/// A chat's, with when its request left and when the answer began, since Send was pressed
+struct Timed {
+    pressed: Instant,
+    asked: OnceLock<Duration>,
+    /// the last answer, and how many there were: a refused thinking level is asked again
+    answered: Mutex<(Option<(Duration, u16)>, u32)>,
+}
+
+impl Http for Timed {
+    fn send(&self, r: &Request) -> Result<(u16, Box<dyn BufRead + Send>), String> {
+        let _ = self.asked.set(self.pressed.elapsed());
+        let got = Https.send(r)?;
+        let mut a = held(&self.answered);
+        *a = (Some((self.pressed.elapsed(), got.0)), a.1 + 1);
+        Ok(got)
+    }
+}
+
+impl Timed {
+    /// Where the time of an answer went, ours or the provider's: a line of `ai.log`, with no word of the chat
+    fn log(&self, d: &Device, pin: &Limit, keys: &[Key], level: Level, rest: [(&str, Option<Duration>); 3]) {
+        let (Some(asked), Some(id)) = (self.asked.get(), &pin.provider) else { return };
+        let who = keys.iter().find(|k| k.id == *id).map_or(id.as_str(), |k| &k.provider);
+        let mut line = format!("{who} {} {level:?}: sent after {} ms", pin.model.as_deref().unwrap_or(""), asked.as_millis());
+        if let (Some((at, status)), n) = *held(&self.answered) {
+            line += &format!(", answered {status} at {} ms{}", at.as_millis(), if n > 1 { format!(" (asked {n} times)") } else { String::new() });
+        }
+        for (what, at) in rest {
+            if let Some(at) = at {
+                line += &format!(", {what} at {} ms", at.as_millis());
+            }
+        }
+        d.log_line("ai.log", &line);
+    }
+}
+
 /// The same, for a question whose answer is a word: over in ten seconds
 pub(crate) struct Brief;
 
@@ -270,7 +306,7 @@ impl Runner for AppRunner<'_> {
     fn run(&self, on: &Candidate, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String> {
         match on.route {
             Route::Provider if on.name == api::ID => {
-                let (done, id) = chatgpt::run(self.device, &on.model, job, out)?;
+                let (done, id) = chatgpt::run(self.device, self.http, &on.model, job, out)?;
                 Ok((done, Ran { provider_model: Some(on.model.clone()), request_id: id, name: Some(api::NAME.into()), ..Default::default() }))
             }
             Route::Provider => {
@@ -518,7 +554,7 @@ fn go_on(d: &Device) {
         let Ok(ch) = d.ai_chat(&chat_id) else { continue };
         let Some(r) = ch.records.get(&id).filter(|r| r.unfinished).cloned() else { continue };
         let meta = d.ai_meta(&chat_id);
-        if let Err(e) = write(d, &chat_id, &ch, meta.pin, r) {
+        if let Err(e) = write(d, &chat_id, &ch, &meta, r, Instant::now()) {
             eprintln!("AI: an answer did not go on: {e}");
         }
     }
@@ -638,7 +674,7 @@ impl AiDevice for Device {
                     "settings": self.ai_settings(),
                     "keys": self.ai_keys().iter().map(Key::view).collect::<Vec<_>>(),
                     "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
-                    "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
+                    "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": provider::has_levels(p) })).collect::<Vec<_>>(),
                     "endpoint": { "offered": endpoint::OFFERED, "port": endpoint::port(self) },
                     "chatgpt": chatgpt::state(self),
                     "local": local::state(self),
@@ -829,6 +865,8 @@ impl AiDevice for Device {
 
     /// A message sent: kept at once, answered behind, streamed to the window
     fn ai_send(&self, action: &Value) -> Result<Value, String> {
+        // `ago`: how long the page had it before it came here
+        let pressed = Instant::now().checked_sub(Duration::from_millis(action["ago"].as_u64().unwrap_or(0).min(60_000))).unwrap_or_else(Instant::now);
         let text = action["text"].as_str().unwrap_or("");
         if text.len() > MOST_TEXT {
             return Err("the message is too long".into());
@@ -859,6 +897,9 @@ impl AiDevice for Device {
         let mut meta = self.ai_load_meta(&chat_id).for_write(Meta::default())?;
         if let Some(pin) = action.get("pin").filter(|p| !p.is_null()) {
             meta.pin = serde_json::from_value(pin.clone()).map_err(|_| "the pin")?;
+        }
+        if let Some(t) = action["thorough"].as_bool() {
+            meta.thorough = t;
         }
         // a provider's model is named; with none, the most private route that answers
         if meta.pin.provider.is_some() && meta.pin.model.as_deref().is_none_or(str::is_empty) {
@@ -901,7 +942,7 @@ impl AiDevice for Device {
         }
         let answer_id = chat::new_id();
         let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at: now(), unfinished: true };
-        write(self, &chat_id, &ch, meta.pin.clone(), r)?;
+        write(self, &chat_id, &ch, &meta, r, pressed)?;
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
     }
 }
@@ -916,7 +957,9 @@ const KEPT_EVERY: Duration = Duration::from_secs(5);
 
 /// The answer `r` written, or gone on with, behind the window: its words told
 /// as they come, and saved whole at the end
-fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<(), String> {
+fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: Instant) -> Result<(), String> {
+    let pin = meta.pin.clone();
+    let level = if meta.thorough { Level::Thorough } else { Level::Quick };
     let question = r.parent.clone().ok_or("which question")?;
     let mut messages: Vec<Message> = ch.messages(&question);
     let so_far = r.message().joined();
@@ -952,13 +995,15 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
         }
         let mut pin = pin;
         here_first(&mut pin, &cands);
-        let runner = AppRunner { device: d, remember: true, keys: &keys, http: &Https };
+        let http = Timed { pressed, asked: OnceLock::new(), answered: Mutex::default() };
+        let runner = AppRunner { device: d, remember: true, keys: &keys, http: &http };
+        let (mut thinks, mut word) = (None, None);
         let mut said = so_far;
         if !said.is_empty() {
             tell(&json!({ "chat": w.chat, "id": id, "whole": said }));
         }
         let mut kept = Instant::now();
-        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: limits() };
+        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: Limits { level: Some(level), ..limits() } };
         let result = engine::answer(ask, &runner, &mut |e| {
             // once stopped, by the person or a lock, nothing more is added
             let stop = held(&w.stop);
@@ -966,9 +1011,14 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
                 return Flow::Stop;
             }
             if let Some(text) = match &e { Event::Text { text } if !text.is_empty() => Some(text), _ => None } {
+                word.get_or_insert_with(|| pressed.elapsed());
                 said.push_str(text);
                 held(&w.record).parts = vec![Part::Text { text: said.clone() }];
                 tell(&json!({ "chat": w.chat, "id": id, "text": text }));
+            }
+            if e == Event::Thinking && thinks.is_none() {
+                thinks = Some(pressed.elapsed());
+                tell(&json!({ "chat": w.chat, "id": id, "thinking": true }));
             }
             if let Event::Reading { read, all } = e {
                 tell(&json!({ "chat": w.chat, "id": id, "far": f64::from(read) / f64::from(all.max(1)) }));
@@ -982,6 +1032,7 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
             }
             Flow::Go
         });
+        http.log(d, &pin, &keys, level, [("thinks", thinks), ("first word", word), (if result.is_ok() { "whole" } else { "failed" }, Some(pressed.elapsed()))]);
         // the lock kept what there was, and the next unlock goes on from it
         if *held(&w.stop) == Some(Why::Locked) || !s.now() {
             return;
