@@ -16,10 +16,10 @@ const KINDS = [
 // "folder:<id>"), Weak or reused and Trash only when something is in it, and Shared links only where the link page exists
 // (they come from the link service; until then no such name is on the screen). Emergency access is not a
 // view: it is reached from Passwords' settings
-export function sections({ counts = {}, folders = [], weak = 0, trash = 0, links = null }) {
+export function sections({ counts = {}, folders = [], weak = 0, leaks = false, trash = 0, links = null }) {
   const out = KINDS.map((k) => ({ ...k, count: counts[k.key] ?? 0 }));
   for (const f of folders) out.push({ key: `folder:${f.id}`, label: f.name, icon: "folder", count: f.count ?? 0, group: "Folders" });
-  if (weak > 0) out.push({ key: "weak", label: "Weak or reused", icon: "warn", count: weak });
+  if (weak > 0) out.push({ key: "weak", label: leaks ? "Need changing" : "Weak or reused", icon: "warn", count: weak });
   if (trash > 0) out.push({ key: "trash", label: "Trash", icon: "trash", count: trash });
   if (links !== null) out.push({ key: "links", label: "Shared links", icon: "upload", count: links, group: "Share" });
   return out;
@@ -47,10 +47,11 @@ export function firstScreen({ extension = false } = {}) {
 export function passwordCheck(checks, id, names) {
   const weak = Boolean(checks?.weak?.includes(id));
   const same = (checks?.reused?.find((g) => g.includes(id)) ?? []).filter((x) => x !== id).map(names).filter(Boolean);
-  if (!weak && !same.length) return null;
+  const leaked = Boolean(checks?.leaked?.includes(id));
+  if (!weak && !same.length && !leaked) return null;
   const list = same.length > 3 ? `${same.slice(0, 3).join(", ")} and ${same.length - 3} more` : same.join(" and ").replace(/ and (?=.* and )/g, ", ");
-  return { short: [weak ? "Weak" : null, same.length ? "Reused" : null].filter(Boolean).join(", "),
-    text: [weak ? "This password is easy to guess." : null, same.length ? `The same password is on ${list}.` : null].filter(Boolean).join(" ") };
+  return { short: [leaked ? "Leaked" : null, weak ? "Weak" : null, same.length ? "Reused" : null].filter(Boolean).join(", "),
+    text: [leaked ? "This password is in a known leak: choose another one." : null, weak ? "This password is easy to guess." : null, same.length ? `The same password is on ${list}.` : null].filter(Boolean).join(" ") };
 }
 
 const WORD = { login: "login", passkey: "passkey", card: "card", note: "note", identity: "identity" };
@@ -70,7 +71,7 @@ export function emptyList({ category, query = "", rows }) {
   if (rows > 0) return null;
   if (query.trim()) return { line: `Nothing matches “${query.trim()}”`, action: "Clear search", does: "clear" };
   if (category === "trash") return { line: "Trash is empty", action: null, does: null };
-  if (category === "weak") return { line: "No weak or reused passwords", action: null, does: null };
+  if (category === "weak") return { line: "No passwords to change", action: null, does: null };
   if (category === "links") return { line: "No shared links yet", action: "Share a secret", does: "share" };
   if (category === "all") return { line: "Nothing here yet", action: "Add a login", does: "add" };
   if (category?.startsWith("folder:")) return { line: "Nothing in this folder yet", action: "Add a login", does: "add" };

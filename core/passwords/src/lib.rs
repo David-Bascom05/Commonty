@@ -21,6 +21,7 @@ pub mod import;
 pub mod sends;
 pub mod sharing;
 pub mod keys;
+pub mod leaks;
 pub mod passkey;
 pub mod recent;
 pub mod sso;

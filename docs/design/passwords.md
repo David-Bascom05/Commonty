@@ -745,6 +745,18 @@ the same password on another login, shared folders included, Trash not. Such an
 entry says so, with the names of the others that have the same one, and "Weak or
 reused" lists them, in the sidebar only while there are any.
 
+### Leaked passwords
+
+Only where a person turns on "Look for leaked passwords" in Passwords' settings,
+as it asks an outside service, haveibeenpwned.com (`core/passwords`, `leaks.rs`).
+It is given the first five characters of a password's SHA-1 and answers with
+every hash it knows that begins so, some hundreds; the device looks for its own
+among them. Neither a password nor a whole hash leaves the device, nor a name, a
+website or who asks beyond the address the question comes from. The answer is
+padded, so that its length says nothing on the line. What was found is kept in
+memory until Passwords closes. A lookup that fails says so: it is never taken
+for a password that did not leak.
+
 ### An unfinished entry
 
 What is typed in the Passwords screen and not saved, a new entry or one being

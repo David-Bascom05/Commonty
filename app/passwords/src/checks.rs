@@ -1,20 +1,37 @@
 //! Weak and reused passwords (passwords.md, What others have): worked out here,
 //! on the device, from the entries as the screen has them. Asks nobody, keeps
-//! nothing, and says which entries, never a password
+//! nothing, and says which entries, never a password. Leaked ones are asked
+//! after only where the person turned that on
 use commonty_accounts::strength;
+use commonty_passwords::{api::Api, leaks};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+// the logins looked at: their ids and passwords
+fn logins(items: &Value) -> Vec<(&str, &str, &Value)> {
+    let own = items["items"].as_array().into_iter().flatten().filter(|r| r["editable"] != false);
+    let shared = items["shared"].as_array().into_iter().flatten().flat_map(|f| f["items"].as_array().into_iter().flatten());
+    own.chain(shared)
+        .filter(|r| r["type"] == 1 && r["deletedDate"].is_null())
+        .filter_map(|r| Some((r["id"].as_str()?, r["login"]["password"].as_str().filter(|p| !p.is_empty())?, r)))
+        .collect()
+}
+
+/// `{ leaked: [id], more, failed }`: those in a known leak, some more of them
+/// asked now (core leaks.rs). Only where the person turned it on
+pub fn leaked(api: &Api, items: &Value, ask: &(dyn Fn(&str) -> Result<String, String> + Sync)) -> Result<Value, String> {
+    let all: Vec<_> = logins(items).into_iter().map(|(id, pw, _)| (id, leaks::hash(pw))).collect();
+    let (bad, more, failed) = api.leaked(&all.iter().map(|(_, h)| *h).collect::<Vec<_>>(), ask)?;
+    let ids: Vec<&str> = all.iter().filter(|(_, h)| bad.contains(h)).map(|(id, _)| *id).collect();
+    Ok(json!({ "leaked": ids, "more": more, "failed": failed }))
+}
 
 /// `{ weak: [id], reused: [[id]] }` of the answer the screen's `items` gets:
 /// logins only, not those in Trash, nor another device's version of one
 pub fn of(items: &Value) -> Value {
-    let own = items["items"].as_array().into_iter().flatten().filter(|r| r["editable"] != false);
-    let shared = items["shared"].as_array().into_iter().flatten().flat_map(|f| f["items"].as_array().into_iter().flatten());
     let mut by: BTreeMap<&str, Vec<(&str, &Value)>> = BTreeMap::new();
-    for r in own.chain(shared).filter(|r| r["type"] == 1 && r["deletedDate"].is_null()) {
-        if let (Some(id), Some(pw)) = (r["id"].as_str(), r["login"]["password"].as_str().filter(|p| !p.is_empty())) {
-            by.entry(pw).or_default().push((id, r));
-        }
+    for (id, pw, r) in logins(items) {
+        by.entry(pw).or_default().push((id, r));
     }
     let mut weak = Vec::new();
     let mut reused = Vec::new();

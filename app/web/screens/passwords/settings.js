@@ -143,6 +143,13 @@ export const passwordsSettings = {
         catch (err) { icons.checked = !on; fail(err); }
       });
       list.push(el("c-row", { icon: "globe", title: "Website icons", end: icons }));
+      const leaks = el("c-toggle", { label: "Look for leaked passwords", checked: Boolean(s.leaks) });
+      leaks.addEventListener("change", async (e) => {
+        const on = e.detail;
+        try { await invoke("set_setting", { name: "passwordsLeaks", value: on }); toast("Saved"); }
+        catch (err) { leaks.checked = !on; fail(err); }
+      });
+      list.push(el("c-row", { icon: "warn", title: "Look for leaked passwords", meta: "Asks haveibeenpwned.com with 5 characters of each password's hash, never the password", end: leaks }));
       if (s.fingerprintAvailable || s.fingerprint) {
         const fp = el("c-toggle", { label: "Fingerprint, then PIN", checked: s.fingerprint });
         fp.addEventListener("change", async (e) => {

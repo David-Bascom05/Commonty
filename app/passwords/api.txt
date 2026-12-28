@@ -5,9 +5,11 @@ crate: pub mod checks
 crate: pub mod icons
 crate: pub mod passwords
 crate: pub mod prelude
+crate::checks: pub fn leaked(api: &Api, items: &Value, ask: &(dyn Fn(&str) -> Result<String, String> + Sync)) -> Result<Value, String>
 crate::checks: pub fn of(items: &Value) -> Value
 crate::icons: impl Fetch for Web
 crate::icons: impl Resolver for PublicOnly
+crate::icons: pub fn leaks_with(prefix: &str) -> Result<String, String>
 crate::icons: pub struct Web
 crate::passwords: #[derive(Debug, Clone, Copy)] pub struct Renewed
 crate::passwords: #[derive(Debug, Clone, Copy)] pub struct Renewed :: pub unfinished: usize

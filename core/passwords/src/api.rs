@@ -91,6 +91,8 @@ struct Open {
     rush: crate::rush::Rush,
     /// when logins were kept from a browser, in the last minute
     kept: Vec<Instant>,
+    /// which passwords are in a known leak, by their hash (leaks.rs)
+    leaks: std::collections::HashMap<crate::leaks::Hash, bool>,
     // the passwords made for a browser since the opening, the newest last:
     // only one of these can be kept from there as used
     made: Vec<String>,
@@ -224,7 +226,7 @@ impl Api {
         let org_key = org_key(&keys);
         let opening = {
             let mut i = self.inner();
-            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default(), rush: Default::default(), kept: Vec::new(), made: Vec::new() });
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default(), rush: Default::default(), kept: Vec::new(), leaks: Default::default(), made: Vec::new() });
             self.opening.fetch_add(1, Ordering::SeqCst) + 1
         };
         if let Some(t) = until {
@@ -422,6 +424,19 @@ impl Api {
             // not read or written now: the next look does it, later
             let _ = crate::recent::age(dir, &o.keys.user_key, now);
         }
+    }
+
+    /// Which of these passwords' hashes are in a known leak, some more of them
+    /// asked now (leaks.rs), with nothing held while the service answers:
+    /// those known to be, whether more are left to ask, and why one failed
+    #[allow(clippy::type_complexity)]
+    pub fn leaked(&self, wanted: &[crate::leaks::Hash], ask: &(dyn Fn(&str) -> Result<String, String> + Sync)) -> Result<(Vec<crate::leaks::Hash>, bool, Option<String>), String> {
+        let known = self.inner().open.as_ref().ok_or("Passwords is closed")?.leaks.clone();
+        let (learned, more, failed) = crate::leaks::look(wanted, &known, ask);
+        let mut i = self.inner();
+        let o = i.open.as_mut().ok_or("Passwords is closed")?;
+        o.leaks.extend(learned);
+        Ok((wanted.iter().filter(|h| o.leaks.get(*h) == Some(&true)).copied().collect(), more, failed))
     }
 
     /// The Passwords screen's reads and writes (passwords.md, The Passwords

@@ -143,6 +143,8 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             "text": "made up", "link": "https://links.example/#made-up", "deletionDate": "2027-01-02T10:00:00.000Z", "accessCount": 1, "maxAccessCount": 3 }] })),
         // the first use holds nothing; a login saved is the walk's one item, Bank
         "items" if OPEN.load(Ordering::SeqCst) && !HAS.load(Ordering::SeqCst) => Ok(json!({ "items": [], "folders": [], "shared": [], "revision": 1 })),
+        // one of them in a leak, where the walk turned that on: nobody is asked
+        "leaks" => Ok(json!({ "leaked": ["50000000-0000-4000-8000-000000000000"], "more": false, "failed": null })),
         "checks" => Ok(commonty_app_passwords::checks::of(&passwords(&json!({ "do": "items" }))?)),
         "fifty" => {
             FIFTY.store(action["on"].as_bool().unwrap_or(false), Ordering::SeqCst);

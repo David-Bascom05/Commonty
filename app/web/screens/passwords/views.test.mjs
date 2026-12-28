@@ -29,6 +29,8 @@ test("a weak or reused password is said in words, with the others that have it",
   assert.equal(passwordCheck(null, "a", names), null);
   // the other one is gone since: nothing to say
   assert.equal(passwordCheck({ reused: [["a", "gone"]] }, "a", names), null);
+  assert.deepEqual(passwordCheck({ leaked: ["b"] }, "b", names), { short: "Leaked", text: "This password is in a known leak: choose another one." });
+  assert.equal(sections({ weak: 1, leaks: true }).find((x) => x.key === "weak").label, "Need changing");
   assert.ok(!sections({}).some((x) => x.key === "weak"));
   assert.equal(sections({ weak: 2 }).find((x) => x.key === "weak").count, 2);
 });

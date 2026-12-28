@@ -589,6 +589,7 @@ impl PasswordsExt for Device {
             let mut v = serde_json::to_value(p.status()).map_err(|e| e.to_string())?;
             v["on"] = serde_json::json!(on);
             v["minutes"] = serde_json::json!(minutes);
+            v["leaks"] = serde_json::json!(self.settings().passwords_leaks);
             v["icons"] = serde_json::json!(self.settings().passwords_icons);
             v["fingerprintAvailable"] = serde_json::json!(BIOMETRIC.get().is_some_and(|b| b.available()));
             v["fingerprint"] = serde_json::json!(self.settings().passwords_fingerprint);
@@ -675,6 +676,12 @@ impl PasswordsExt for Device {
             }
             // which passwords are weak or used twice (checks.rs)
             Some("checks") => Ok(crate::checks::of(&p.api().ok_or("the app is still starting")?.screen(&serde_json::json!({ "do": "items" }))?)),
+            // which are in a known leak, where the person turned that on: an outside service is asked
+            Some("leaks") if !self.settings().passwords_leaks => Err("looking for leaked passwords is off".into()),
+            Some("leaks") => {
+                let api = p.api().ok_or("the app is still starting")?;
+                crate::checks::leaked(api, &api.screen(&serde_json::json!({ "do": "items" }))?, &crate::icons::leaks_with)
+            }
             // the PIN step for a Bitwarden app's sign-in, asked in the window
             Some("approve") => {
                 let id = action["id"].as_str().ok_or("which sign-in")?;
