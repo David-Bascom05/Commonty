@@ -1507,7 +1507,7 @@ function pathOf(page) {
   const up = [];
   for (let n = tree.find((x) => x.id === page); n?.parent; ) { n = tree.find((x) => x.id === n.parent); if (n) up.unshift(n); }
   return up.length ? el("nav", { className: "ppath", ariaLabel: "This page is in" }, ...up.flatMap((n) => [n.own ? signOf.image(n) : "",
-    el("c-button", { variant: "quiet", icon: n.icon || n.own ? "" : n.kind === "database" ? "all" : "file", label: `${signOf.word(n)}${n.title || "Untitled"}`, onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })])) : null;
+    el("c-button", { variant: "quiet", icon: n.icon || n.own ? "" : n.kind === "database" ? "all" : "file", label: `${signOf.word(n)}${n.title || "Untitled"}`, title: n.title || "Untitled", onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })])) : null;
 }
 
 // ---- a table that stands in a page (its line has `inline`) ----
