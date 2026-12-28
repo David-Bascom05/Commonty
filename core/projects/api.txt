@@ -493,6 +493,7 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub at: i64
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub by: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub edited: bool
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub health: Health
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub project: String
@@ -753,6 +754,7 @@ crate::rules: pub fn shown_cycle(team: &Team, cycles: &[Cycle], issue: &Issue, t
 crate::rules: pub fn team_id(founder: &str, nonce: &str) -> String
 crate::rules: pub fn template_id(author: &str, nonce: &str) -> String
 crate::rules: pub fn to_archive(team: &Team, today: Date) -> Vec<(Key, Value)>
+crate::rules: pub fn update_id(author: &str, nonce: &str) -> String
 crate::rules: pub fn wanted_cycles(team: &Team, today: Date) -> Vec<(Key, Value)>
 crate::schedule: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)] pub enum Mode
 crate::schedule: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)] pub enum Mode :: Automatic
@@ -872,6 +874,7 @@ crate::store: impl Team
 crate::store: impl Team :: pub fn access(&self) -> &Arc<dyn Access>
 crate::store: impl Team :: pub fn activity(&self, id: &str) -> Vec<Activity>
 crate::store: impl Team :: pub fn allowed(&self, c: &Change) -> bool
+crate::store: impl Team :: pub fn answers(&self, update: &str) -> Vec<Comment>
 crate::store: impl Team :: pub fn called(&self, n: u64) -> Vec<String>
 crate::store: impl Team :: pub fn changes(&self) -> &[Change]
 crate::store: impl Team :: pub fn comments(&self, issue: &str) -> Vec<Comment>
@@ -914,6 +917,7 @@ crate::store: impl Team :: pub fn statuses(&self) -> Vec<Status>
 crate::store: impl Team :: pub fn templates(&self) -> Vec<Template>
 crate::store: impl Team :: pub fn tree(&self) -> Arc<HashMap<String, String>>
 crate::store: impl Team :: pub fn triage_status(&self) -> Option<String>
+crate::store: impl Team :: pub fn update_of(&self, id: &str) -> Option<&str>
 crate::store: impl Team :: pub fn updates(&self, project: &str) -> Vec<Update>
 crate::store: impl Team :: pub fn views(&self) -> Vec<View>
 crate::store: impl Team :: pub fn write(&mut self, device: &str, author: &str, position: u64, at: i64, writes: Vec<(Key, Value)>) -> Vec<Change>

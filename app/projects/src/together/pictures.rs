@@ -25,10 +25,12 @@ fn addresses(v: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-// not what was taken back, nor a comment as it read before it was changed
+// not what was taken back, nor a comment or an update as it read before it was
+// changed
 fn stands(t: &Team, c: &Change) -> bool {
     let of = |field: &str| t.reg(&Field::new(c.key.entity, &c.key.id, field));
-    let again = c.key.entity == Entity::Comment && c.key.field == "created" && of("text").is_some();
+    let again = c.key.entity == Entity::Comment && c.key.field == "created" && of("text").is_some()
+        || c.key.entity == Entity::Update && c.key.field == "update" && of("edited").is_some_and(|r| !r.value.is_null());
     of(&c.key.field).is_some_and(|r| r.stamp == c.stamp) && !again && of("deleted").is_none_or(|r| r.value != true)
 }
 

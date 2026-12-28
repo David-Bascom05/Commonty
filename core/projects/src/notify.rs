@@ -619,6 +619,31 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         let subbed = p.projects.get(&pr.id).map(|s| s.on).unwrap_or(lead);
         for u in team.updates(&pr.id) {
             updates_now.insert(u.id.clone());
+            // an answer is told to who posted the update, who answered it and
+            // who follows the project, and to anybody it names
+            let answers = team.answers(&u.id);
+            let in_it = subbed || u.by == me || answers.iter().any(|c| c.by == me);
+            for c in answers {
+                let new = comments_now.insert(c.id.clone()) && !seen.comments.contains(&c.id);
+                let named = words::mentions(&c.text).iter().any(means_me);
+                if first || !new || c.deleted || c.by == me || !(in_it || named) {
+                    continue;
+                }
+                let (kind, what) = if named { (NoteKind::Mentioned, "mentioned") } else { (NoteKind::Updates, "answered") };
+                made.push(Note {
+                    id: note_id(what, &tid, &c.id, ""),
+                    kind,
+                    what: what.into(),
+                    team: tid.clone(),
+                    project: Some(pr.id.clone()),
+                    issue: None,
+                    by: c.by.clone(),
+                    at: c.at,
+                    detail: excerpt(&c.text),
+                    popup: false,
+                    more: Default::default(),
+                });
+            }
             if first || seen.updates.contains(&u.id) || u.by == me || !subbed {
                 continue;
             }

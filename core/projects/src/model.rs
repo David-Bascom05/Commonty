@@ -362,6 +362,7 @@ pub struct Update {
     pub text: String,
     pub by: String,
     pub at: i64,
+    pub edited: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,6 +378,7 @@ pub struct Cycle {
 #[serde(rename_all = "camelCase")]
 pub struct Comment {
     pub id: String,
+    /// what it is about: an issue, or for an answer to one a project update
     pub issue: String,
     pub text: String,
     pub by: String,

@@ -65,6 +65,7 @@ fn made(key: &Key) -> Option<&'static str> {
     let gone = match (key.entity, key.field.as_str()) {
         (Entity::Relation, "relation") | (Entity::Link, "link") => "removed",
         (Entity::Issue | Entity::Comment | Entity::Time | Entity::Cost, "created")
+        | (Entity::Update, "update")
         | (Entity::View, "view" | "issue" | "initiative")
         | (Entity::Field, "def")
         | (Entity::Label | Entity::Status | Entity::Project | Entity::Milestone, "name") => "deleted",

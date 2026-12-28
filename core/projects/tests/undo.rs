@@ -117,6 +117,7 @@ fn every_action_is_undone_and_done_again() {
     let view = id(ask(w, json!({ "do": "saveView", "team": team, "name": "Bugs", "filter": "label:bug", "group": "status", "order": "manual", "layout": "list" })));
     let own = id(ask(w, json!({ "do": "saveView", "team": team, "mine": true, "name": "Mine", "filter": "", "group": "status", "order": "manual", "layout": "list" })));
     let tpl = json!({ "id": "", "title": "Water the plants", "repeat": { "every": "weeks", "weeks": 1, "weekday": 0 }, "from": "2026-03-01", "status": null, "assignee": null, "labels": [], "stopped": false });
+    let update = id(ask(w, json!({ "do": "postUpdate", "project": project, "health": "onTrack", "text": "Begun" })));
     let both = json!([a, b]);
     let all = vec![
         json!({ "do": "create", "team": team, "title": "Sweep", "project": project, "labels": ["bug"], "parent": a, "due": "2026-01-02" }),
@@ -152,6 +153,9 @@ fn every_action_is_undone_and_done_again() {
         json!({ "do": "milestone", "project": project, "name": "Moved in", "date": "2026-02-01" }),
         json!({ "do": "milestone", "project": project, "id": mile, "name": "Packed", "deleted": true }),
         json!({ "do": "postUpdate", "project": project, "health": "atRisk", "text": "Late" }),
+        json!({ "do": "editUpdate", "id": update, "health": "atRisk", "text": "Begun late" }),
+        json!({ "do": "answerUpdate", "id": update, "text": "Why?" }),
+        json!({ "do": "deleteUpdate", "id": update }),
         json!({ "do": "saveView", "team": team, "name": "Late", "filter": "due:<1d", "group": "none", "order": "due", "layout": "list" }),
         json!({ "do": "saveView", "team": team, "id": own, "name": "Mine", "filter": "label:bug", "group": "status", "order": "manual", "layout": "board" }),
         json!({ "do": "deleteView", "team": team, "id": view }),

@@ -70,6 +70,12 @@ fn a_team_goes_to_a_space_whole_and_what_was_taken_back_stays_behind() {
     let took = id(ask(&mut a, json!({ "do": "comment", "id": tiles, "text": "Secret taken back" })));
     ask(&mut a, json!({ "do": "deleteComment", "id": took, "issue": tiles }));
     ask(&mut a, json!({ "do": "favourite", "id": tiles, "on": true }));
+    let post = |a: &mut Workspace, text: &str| id(ask(a, json!({ "do": "postUpdate", "project": project, "health": "onTrack", "text": text })));
+    let (said, unsaid) = (post(&mut a, "Secret news"), post(&mut a, "Secret unsaid"));
+    ask(&mut a, json!({ "do": "editUpdate", "id": said, "health": "atRisk", "text": "Rain" }));
+    ask(&mut a, json!({ "do": "answerUpdate", "id": said, "text": "Until Friday" }));
+    ask(&mut a, json!({ "do": "answerUpdate", "id": unsaid, "text": "Secret answer" }));
+    ask(&mut a, json!({ "do": "deleteUpdate", "id": unsaid }));
     let before = a.teams[0].team.issue(&tiles).unwrap().clone();
 
     let new = id(at(&mut a, json!({ "do": "moveTeam", "team": team, "space": "fam" }), NOW + 60));
@@ -92,6 +98,9 @@ fn a_team_goes_to_a_space_whole_and_what_was_taken_back_stays_behind() {
     assert_eq!(said.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Red ones", "Or brown"]);
     assert_eq!(said[1].to.as_deref(), Some(said[0].id.as_str()));
     assert_eq!(said[0].at, NOW, "each with its own time");
+    let news = e.team.updates(&tiles2.project.clone().unwrap());
+    assert_eq!(news.iter().map(|u| (u.text.as_str(), u.by.as_str())).collect::<Vec<_>>(), [("Rain", "key-ann")]);
+    assert_eq!(e.team.answers(&news[0].id).iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Until Friday"]);
     let starred = favourites(&mut a);
     assert_eq!((starred.as_array().unwrap().len(), starred[0]["id"].as_str()), (1, Some(tiles2.id.as_str())), "{starred}");
     let next = make(&mut a, &new, "Gutter");

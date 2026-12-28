@@ -4,7 +4,7 @@
 //! there, each change with its own time. The team it was stays where it is,
 //! marked with where it went: nothing shows it while the new one is held.
 use super::*;
-use crate::rules::{comment_id, issue_id, occurrence_id, team_id, template_id};
+use crate::rules::{comment_id, issue_id, occurrence_id, team_id, template_id, update_id};
 use crate::store::{cost_id, rate_id, time_id, Change, Stamp};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -50,7 +50,8 @@ fn to_share(team: &Team, had: &BTreeMap<String, u64>, names: &Names, to: &Team) 
             Entity::Relation | Entity::Link => yes(c.key.entity, &c.key.id, "removed"),
             _ => false,
         };
-        own || of(c).is_some_and(|i| yes(Entity::Issue, &i, "deleted"))
+        let update = || team.reg(&Key::new(Entity::Comment, &c.key.id, "created"))?.value.get("update")?.as_str().map(|u| yes(Entity::Update, u, "deleted"));
+        own || of(c).is_some_and(|i| yes(Entity::Issue, &i, "deleted")) || c.key.entity == Entity::Comment && update() == Some(true)
     };
     let versions: HashSet<Stamp> = team.changes().iter().filter(|c| c.key.entity == Entity::Issue && c.key.field == "created").filter_map(|c| serde_json::from_value(c.value.get("version")?.clone()).ok()).collect();
     let told = |f: &str| f.starts_with("label:") || ["status", "priority", "assignee", "project", "milestone", "cycle", "parent", "due", "start", "estimate"].contains(&f);
@@ -77,6 +78,9 @@ fn to_share(team: &Team, had: &BTreeMap<String, u64>, names: &Names, to: &Team) 
         }
         let mut c = c.clone();
         if c.key.entity == Entity::Comment && c.key.field == "created" && team.reg(&Key::new(Entity::Comment, &c.key.id, "text")).is_some() {
+            c.value["text"] = json!("");
+        }
+        if c.key.entity == Entity::Update && c.key.field == "update" && team.reg(&Key::new(Entity::Update, &c.key.id, "edited")).is_some_and(|r| !r.value.is_null()) {
             c.value["text"] = json!("");
         }
         all.push(c);
@@ -119,6 +123,7 @@ impl Names {
             let made = match (c.key.entity, c.key.field.as_str(), text("nonce")) {
                 (Entity::Issue, "created", Some(x)) => Some((issue_id(&c.author, x), issue_id(&n.person(&c.author), x))),
                 (Entity::Comment, "created", Some(x)) => Some((comment_id(&c.author, x), comment_id(&n.person(&c.author), x))),
+                (Entity::Update, "update", Some(x)) => Some((update_id(&c.author, x), update_id(&n.person(&c.author), x))),
                 (Entity::Time, "created", Some(x)) => Some((time_id(&c.author, x), time_id(&n.person(&c.author), x))),
                 (Entity::Cost, "created", Some(x)) => Some((cost_id(&c.author, x), cost_id(&n.person(&c.author), x))),
                 (Entity::Template, _, Some(x)) => Some((template_id(author, x), template_id(&n.person(author), x))),

@@ -116,7 +116,7 @@ fn kept(device: &Device, g: &Given, me: &str) -> Vec<(Name, Part)> {
 fn to_hand(s: &Sitting, shared: &Shared, team: &str, project: &str, held: &[(Name, Part)]) -> Vec<Change> {
     let changes = || held.iter().flat_map(|(_, p)| &p.changes);
     let had: HashSet<Stamp> = changes().map(|c| c.stamp).collect();
-    let told: HashSet<String> = changes().filter(|c| matches!(c.key.entity, Entity::Issue | Entity::Comment)).map(|c| c.key.id.clone()).collect();
+    let told: HashSet<String> = changes().filter(|c| matches!(c.key.entity, Entity::Issue | Entity::Comment | Entity::Update)).map(|c| c.key.id.clone()).collect();
     let copy = s.memory(|o: &mut crate::Open| {
         let t = &o.ws.as_ref()?.teams.iter().find(|e| e.team.id == team)?.team;
         Some(t.copy_of(project, &told))
@@ -335,6 +335,7 @@ mod tests {
             change("gus", Entity::Issue, "created", mine.clone()),
             change("gus", Entity::Comment, "created", json!({ "issue": "x", "text": "hm" })),
             change("gus", Entity::Issue, "created", json!({ "nonce": "n", "project": "another" })),
+            change("gus", Entity::Update, "update", json!({ "project": PROJECT, "text": "no" })),
             change("gus", Entity::Label, "name", json!("mine")),
             change("ann", Entity::Issue, "title", json!("not hers")),
         ];
@@ -342,7 +343,7 @@ mod tests {
         assert_eq!(team.iter().map(|c| (c.author.as_str(), c.position)).collect::<Vec<_>>(), [("gus", 4), ("gus", 4)]);
         // the team takes a member's from the team, and a guest from here
         assert!(judged(&shared("ann", true), PROJECT, &name(1), said()).is_empty());
-        assert_eq!(judged(&shared("max", false), PROJECT, &name(1), said()).len(), 5);
+        assert_eq!(judged(&shared("max", false), PROJECT, &name(1), said()).len(), 6);
         assert_eq!(judged(&shared("max", false), PROJECT, &name(2), said()).len(), 2);
     }
 

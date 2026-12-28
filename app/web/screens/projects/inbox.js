@@ -36,7 +36,7 @@ export async function load(place) {
 
 const WHAT = {
   assigned: "assigned you", unassigned: "took you off", mentioned: "mentioned you", comment: "commented",
-  status: "changed the status", subIssue: "added a sub-issue", blocker: "closed a blocking issue", update: "posted an update", triage: "filed it for triage",
+  status: "changed the status", subIssue: "added a sub-issue", blocker: "closed a blocking issue", update: "posted an update", answered: "answered an update", triage: "filed it for triage",
 };
 
 function noteLine(n) {
@@ -116,7 +116,7 @@ function noteRow(n) {
     if (!n.read) noteDo([n], "read");
     if (n.project) ctx.moveTo({ kind: "project", team: n.team, project: n.project, from: { kind: "inbox" } });
   };
-  const name = n.title ?? n.projectName ?? "", said = ["comment", "mentioned", "update"].includes(n.what) ? n.detail : "";
+  const name = n.title ?? n.projectName ?? "", said = ["comment", "mentioned", "update", "answered"].includes(n.what) ? n.detail : "";
   return el("div", { className: `pj-note-row${n.read ? "" : " unread"}${n.issue && n.issue === ctx.open() ? " on" : ""}`, role: "row", tabIndex: -1, dataset: { note: n.id },
     title: `${n.byName} ${noteLine(n)}: ${n.key ? `${n.key} ` : ""}${name}${said ? ` · ${said}` : ""}`,
     onclick: (e) => { if (!e.target.closest("button")) open(); } },

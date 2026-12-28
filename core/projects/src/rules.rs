@@ -41,6 +41,12 @@ pub fn comment_id(author: &str, nonce: &str) -> String {
     made_id("commonty projects comment v1", &[author, nonce])
 }
 
+/// A project update's, so that nobody else's says who posted it. One posted by
+/// an app before this has an id of nobody's
+pub fn update_id(author: &str, nonce: &str) -> String {
+    made_id("commonty projects update v1", &[author, nonce])
+}
+
 /// An account's emoji on a comment, in the field `react:<account>`
 pub const REACT: &str = "react:";
 /// How many one account gives one comment

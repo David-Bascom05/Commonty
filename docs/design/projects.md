@@ -182,7 +182,8 @@ Templates           issues, recurring issues              projects from one
 Projects            page as a document, symbols, "/",     -
                     links, milestones, members, health,
                     listed by how far they are
-Project updates     health and text, notified             changing or deleting one, answering
+Project updates     health and text, notified, changed,   reactions to one
+                    deleted, answered
 Keyboard            every action, Find                    -
 ```
 
@@ -199,9 +200,8 @@ wrong, unless encryption forces it. What comes next, in this order:
    side column is a page too, behind the first button of every list; the
    header's arrow and the phone's own back go one page back.
 
-Four need a new stored form that an older app skips, one PR each, each with
-a test of that: a project update changed, deleted or answered; projects from
-a template; issues archived by a rule of the team's own; which groups are
+Three need a new stored form that an older app skips, one PR each, each with
+a test of that: projects from a template; issues archived by a rule of the team's own; which groups are
 folded.
 
 Open, not planned: chores that take turns, and a plain list for a household.
@@ -1342,6 +1342,13 @@ sections above:
 - An answer names the comment that began its thread (`to` in the comment's
   `created` value) and stands under it; one to a comment that is not there
   stands by itself, as every answer does in a version that does not know `to`.
+- A project update's id is made from who posted it and a nonce in it, so nobody
+  else's write says it is theirs; one posted before that is whose it was first.
+  A change of it is a field of its own, `edited` (`{health, text}`), and
+  deleting it is `deleted`: who posted it writes the first, they and whoever
+  manages the team the second. An answer is a comment whose `created` names
+  `update` where others name `issue`. A version that knows none of these shows
+  the update as it was posted, and keeps the rest.
 - A reaction is the field `react:<account>` of the comment: a list of emoji, up
   to 20. It counts only where that account wrote it, by a device of its own. A
   version that does not know it keeps the change and shows nothing.
@@ -1352,7 +1359,8 @@ sections above:
   device's disk at once, in storage behind that. A version that does not draw
   it shows its name. A picture on the web is not fetched.
 - A project's updates reach its lead unless they unfollow, and whoever
-  follows it.
+  follows it. An answer to one reaches them, who posted it, who answered it and
+  whoever it names.
 - The "dates moved" kind is in the settings; scheduling (the extras' pull
   request) makes those notifications.
 - The personal file is a versioned JSON form (On the app's saves). Two devices make the same note with

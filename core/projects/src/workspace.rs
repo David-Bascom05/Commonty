@@ -620,6 +620,8 @@ impl Workspace {
             "resource" => self.resource(a, now),
             "milestone" => self.milestone(a, now),
             "postUpdate" => self.post_update(a, now),
+            "editUpdate" | "deleteUpdate" => self.edit_update(a, now, what == "deleteUpdate"),
+            "answerUpdate" => self.answer_update(a, now),
             "project" => self.project_page(&s(a, "id"), now),
             "roadmap" => Ok(self.roadmap(now)),
             "cycles" => self.cycles(&s(a, "team"), now),
@@ -1056,8 +1058,11 @@ impl Workspace {
     }
 
     fn edit_comment(&mut self, a: &Value, now: i64, delete: bool) -> Result<Value, String> {
-        let issue = s(a, "issue");
-        let t = self.find(&issue)?;
+        // on an issue, or an answer to an update
+        let t = match a.get("update").and_then(|u| u.as_str()) {
+            Some(u) => self.update_team(u)?,
+            None => self.find(&s(a, "issue"))?,
+        };
         let id = s(a, "id");
         let w = if delete {
             (Key::new(Entity::Comment, &id, "deleted"), json!(true))
@@ -1262,10 +1267,50 @@ impl Workspace {
     fn post_update(&mut self, a: &Value, now: i64) -> Result<Value, String> {
         let project = s(a, "project");
         let t = self.project_team(&project)?;
-        let health: Health = serde_json::from_value(json!(s(a, "health"))).map_err(|_| "on track, at risk or off track")?;
-        let text = bounded(s(a, "text").trim().to_string(), MAX_TEXT, "An update")?;
-        let id = self.new_id();
-        self.write(t, now, vec![(Key::new(Entity::Update, &id, "update"), json!({ "project": project, "health": health, "text": text }))]);
+        let (health, text) = Self::said_how(a)?;
+        let nonce = self.new_id();
+        let id = rules::update_id(&self.teams[t].me, &nonce);
+        self.write(t, now, vec![(Key::new(Entity::Update, &id, "update"), json!({ "project": project, "health": health, "text": text, "nonce": nonce }))]);
+        Ok(json!({ "id": id }))
+    }
+
+    fn said_how(a: &Value) -> Result<(Health, String), String> {
+        let health = serde_json::from_value(json!(s(a, "health"))).map_err(|_| "on track, at risk or off track")?;
+        Ok((health, bounded(s(a, "text").trim().to_string(), MAX_TEXT, "An update")?))
+    }
+
+    fn update_team(&self, id: &str) -> Result<usize, String> {
+        self.teams.iter().position(|e| e.team.update_of(id).is_some()).ok_or_else(|| "That update is not here".to_string())
+    }
+
+    // what was posted stays as it was, and an app before this shows that: the
+    // change is a field of its own
+    fn edit_update(&mut self, a: &Value, now: i64, delete: bool) -> Result<Value, String> {
+        let id = s(a, "id");
+        let t = self.update_team(&id)?;
+        let w = if delete {
+            (Key::new(Entity::Update, &id, "deleted"), json!(true))
+        } else {
+            let (health, text) = Self::said_how(a)?;
+            if text.is_empty() {
+                return Err("Write something first".into());
+            }
+            (Key::new(Entity::Update, &id, "edited"), json!({ "health": health, "text": text }))
+        };
+        self.write(t, now, vec![w]);
+        Ok(json!({}))
+    }
+
+    fn answer_update(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let update = s(a, "id");
+        let t = self.update_team(&update)?;
+        let text = bounded(s(a, "text").trim().to_string(), MAX_TEXT, "A comment")?;
+        if text.is_empty() {
+            return Err("Write something first".into());
+        }
+        let nonce = self.new_id();
+        let id = rules::comment_id(&self.teams[t].me, &nonce);
+        self.write(t, now, vec![(Key::new(Entity::Comment, &id, "created"), json!({ "update": update, "text": text, "nonce": nonce }))]);
         Ok(json!({ "id": id }))
     }
 
@@ -1313,7 +1358,8 @@ impl Workspace {
                 json!({ "id": m.id, "name": m.name, "date": m.date, "issues": n, "done": done })
             })
             .collect();
-        let updates: Vec<Value> = team.updates(id).into_iter().map(|u| json!({ "id": u.id, "health": u.health, "text": u.text, "by": u.by, "name": self.name_of(&u.by), "at": u.at })).collect();
+        let updates: Vec<Value> = team.updates(id).into_iter().map(|u| json!({ "id": u.id, "health": u.health, "text": u.text, "by": u.by, "name": self.name_of(&u.by), "at": u.at, "edited": u.edited, "mine": u.by == self.teams[t].me,
+            "answers": team.answers(&u.id).into_iter().filter(|c| !c.deleted).map(|c| json!({ "id": c.id, "text": c.text, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "mine": c.by == self.teams[t].me })).collect::<Vec<_>>() })).collect();
         let mut info = self.project_json(t, &p);
         info["description"] = json!(p.description);
         Ok(json!({ "project": info, "milestones": milestones, "updates": updates, "team": self.team_meta(t), "today": day, "extras": team.extras(id) }))

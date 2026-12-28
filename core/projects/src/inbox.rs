@@ -28,13 +28,14 @@ fn say_of(n: &Value) -> Option<Say> {
     let (said, text) = match s(n, "what").as_str() {
         "assigned" => (format!("{by} assigned you {key}"), title),
         "unassigned" => (format!("{by} took you off {key}"), title),
-        "mentioned" => (format!("{by} mentioned you in {key}"), detail),
+        "mentioned" => (format!("{by} mentioned you in {}", if key.is_empty() { &project } else { &key }), detail),
         "comment" => (format!("{by} commented on {key}"), detail),
         "status" if !detail.is_empty() => (format!("{by} set {key} to {detail}"), title),
         "subIssue" if !detail.is_empty() => (format!("{by} added a sub-issue to {key}"), detail),
         "blocker" if !detail.is_empty() => (format!("{by} closed what blocked {key}"), detail),
         "triage" => (format!("{by} filed {key} for triage"), title),
         "update" => (format!("{by} posted an update on {project}"), detail),
+        "answered" => (format!("{by} answered an update on {project}"), detail),
         _ => (format!("{by} changed {key}"), title),
     };
     let from = json!({ "kind": "inbox" });
