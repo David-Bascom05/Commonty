@@ -63,6 +63,14 @@ fn a_title_is_put_in_changed_and_taken_out() {
 }
 
 #[test]
+fn the_other_account_of_itself_does_not_go_on_saying_the_old_title() {
+    for f in [table(&laden()), stream(&laden())] {
+        let d = put(&open(f), &say("New", "", "", "")).unwrap();
+        assert!(!told(d.data()).contains("SECRET1<"));
+    }
+}
+
+#[test]
 fn a_copy_without_what_is_unseen_has_none_of_it() {
     for f in [table(&laden()), stream(&laden())] {
         let d = put(&open(f), &say("SECRET11", "", "", "")).unwrap();

@@ -76,7 +76,7 @@ pub fn running(doc: &Document, pages: &[Page], which: Runs) -> bool {
 fn named(doc: &Document, page: &Page, which: Runs) -> bool {
     fonts(doc, page).contains_key(&key(which.tag()))
 }
-fn resources(doc: &Document, page: &Page) -> Dict {
+pub(crate) fn resources(doc: &Document, page: &Page) -> Dict {
     doc.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default()
 }
 fn fonts(doc: &Document, page: &Page) -> Dict {
@@ -216,7 +216,7 @@ fn filled(text: &str, n: u64, last: u64) -> String {
 }
 
 // the page's content as it names it
-fn own(doc: &Document, page: &Page) -> Vec<Object> {
+pub(crate) fn own(doc: &Document, page: &Page) -> Vec<Object> {
     let Some(c) = page.dict.get(&key("Contents")) else { return vec![] };
     match &*doc.resolve(c) {
         Object::Array(a) => a.clone(),
@@ -225,17 +225,17 @@ fn own(doc: &Document, page: &Page) -> Vec<Object> {
     }
 }
 
-fn plain(data: &[u8]) -> Stream {
+pub(crate) fn plain(data: &[u8]) -> Stream {
     Stream { dict: Dict::from([(key("Length"), Object::Int(data.len() as i64))]), data: StreamData::Owned(data.to_vec()) }
 }
-fn packed(data: &[u8]) -> Result<Object, Refused> {
+pub(crate) fn packed(data: &[u8]) -> Result<Object, Refused> {
     let mut s = plain(&deflated(data)?);
     s.dict.insert(key("Filter"), name("FlateDecode"));
     Ok(Object::Stream(s))
 }
 
 // how many states the content leaves open; none where it closes one it did not open
-fn left_open(ops: &[Op]) -> Option<usize> {
+pub(crate) fn left_open(ops: &[Op]) -> Option<usize> {
     ops.iter().try_fold(0usize, |n, o| match o.operator.as_slice() {
         b"q" => Some(n + 1),
         b"Q" => n.checked_sub(1),

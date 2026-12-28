@@ -17,7 +17,7 @@ pub(crate) const NEEDED: i64 = 1 << 1;
 pub(crate) const LINES: i64 = 1 << 12;
 const PASSWORD: i64 = 1 << 13;
 const RADIO: i64 = 1 << 15;
-const PUSH: i64 = 1 << 16;
+pub(crate) const PUSH: i64 = 1 << 16;
 pub(crate) const COMBO: i64 = 1 << 17;
 const TYPED: i64 = 1 << 18;
 const FILE: i64 = 1 << 20;
@@ -76,7 +76,7 @@ impl Chain {
         }
         (!out.is_empty()).then_some(Chain(out))
     }
-    fn get(&self, doc: &Document, k: &str) -> Option<Object> {
+    pub(crate) fn get(&self, doc: &Document, k: &str) -> Option<Object> {
         self.0.iter().find_map(|(_, d)| doc.dict_get(d, k)).map(|o| (*o).clone())
     }
     /// its whole name (12.7.3.2), by which a script calls it
@@ -94,7 +94,7 @@ impl Chain {
             _ => Some(text(doc, action.as_dict()?, "JS")),
         }
     }
-    fn int(&self, doc: &Document, k: &str) -> i64 {
+    pub(crate) fn int(&self, doc: &Document, k: &str) -> i64 {
         self.get(doc, k).and_then(|o| o.as_i64()).unwrap_or(0)
     }
     fn text(&self, doc: &Document, k: &str) -> String {
