@@ -21,6 +21,15 @@ A video plays when you open it.
 2. Click **Favourite** at the top. Point at a button to see its name.
 3. All your favourites are under **Favourites**.
 
+## Save a photo to your computer
+
+1. Open the photo.
+2. Click **Download** at the top.
+3. If you edited the photo, choose **With your edits** or **Original, without them**.
+4. Pick where to save it.
+
+With your edits it is saved as a new JPEG, without the camera and place the original has. A phone has no **Download** yet.
+
 ## If something goes wrong
 
 - A video says it cannot play here yet: click **Download** to save the original, and play it with another program.
