@@ -89,7 +89,8 @@ impl Device {
                 Err(_) => Vec::new(),
             },
         };
-        Ok(over(things, waiting))
+        // what Pages and Projects keep among them is theirs to show
+        Ok(over(things, waiting).into_iter().filter(|t| !crate::given::an_apps(&t.name)).collect())
     }
 
     /// One file of it, by its item's id: what waits here opens from here. No
