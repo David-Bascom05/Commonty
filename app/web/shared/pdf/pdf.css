@@ -127,6 +127,11 @@
 .pdfv .pdfv-lines button:hover { background: color-mix(in srgb, var(--navy) 10%, transparent); }
 .pdfv .pdfv-lines .pdfv-retyped { outline: 1px solid var(--navy); }
 .pdfv .pdfv-lines button:focus-visible { outline: 2px solid var(--navy); }
+.pdfv .pdfv-shift button { cursor: move; user-select: none; -webkit-user-select: none; }
+.pdfv .pdfv-shift button[hidden] { display: none; }
+.pdfv .pdfv-shift .pdfv-picked { outline: 2px solid var(--navy); touch-action: none; }
+.pdfv .pdfv-shift .pdfv-end { position: absolute; right: -7px; bottom: -7px; display: none; width: 14px; height: 14px; border: 2px solid var(--navy); border-radius: 50%; background: var(--paper); cursor: nwse-resize; }
+.pdfv .pdfv-shift .pdfv-picked .pdfv-end { display: block; }
 .pdfv-left { max-height: 30vh; overflow: auto; margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 /* where a signature is drawn, in a popup: outside the viewer's own box */
 .pdfv-ready { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }

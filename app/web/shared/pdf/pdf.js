@@ -18,7 +18,7 @@
 // - arrange: true where the app can save the PDF changed (the shell's `save`
 //   action knows the file); the bar then has the groups Mark up and Fill and
 //   sign (marks.js; for a PDF with a form Fill in, fill.js) and Arrange: Pages
-//   (arrange.js), Edit text (retype.js), Crop (crop.js), Add fields (make.js) and Redact (redact.js)
+//   (arrange.js), Edit text (retype.js), Edit pictures (shift.js), Crop (crop.js), Add fields (make.js) and Redact (redact.js)
 // - saves: false where the app has a Save of its own over the viewer; it calls save()
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
@@ -51,6 +51,7 @@ import { splitPdf } from "./split.js";
 import { pageNumbers, pageWatermark } from "./running.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
+import { pdfShift } from "./shift.js";
 
 const AT_ONCE = 3;         // pictures asked for at a time, as many as the app draws together
 const READ_AT_ONCE = 6;    // and with those of the page being read, which waits for no other
@@ -104,6 +105,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     { label: "Arrange", icon: "grid", things: [
       { label: "Pages", icon: "grid", open: openPages },
       { key: "retype", label: "Edit text", icon: "retype", open: openRetype },
+      { key: "shift", label: "Edit pictures", icon: "repicture", open: openShift },
       { key: "crop", label: "Crop", icon: "crop", open: openCrop },
       { key: "redact", label: "Redact", icon: "redact", open: openRedact }] },
   ];
@@ -511,6 +513,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.load(box, i, sizes[i]);
     make.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
+    shift.load(box, i, sizes[i]);
     if (!tileUrl) return;
     const sc = scaleFor(i, across);
     let st = state.get(i);
@@ -594,6 +597,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.unload(i);
     make.unload(i);
     retype.unload(i);
+    shift.unload(i);
     waits.delete(i);
     const st = state.get(i);
     if (!st) return;
@@ -798,7 +802,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   // the pages as they are with text changed and not saved yet
   let draft = null;
   const again = () => state.forEach((st, i) => { st.scale = 0; load(pages.children[i], i); });
-  const retype = pdfRetype(root, pages, {
+  const drafted = {
     ask,
     onDraft: (id) => { draft = id; again(); },
     onSaved: (id) => {
@@ -808,7 +812,17 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       again();
     },
     onDone: () => reading(),
-  });
+  };
+  const retype = pdfRetype(root, pages, drafted);
+  const shift = pdfShift(root, pages, drafted);
+  function openShift() {
+    begin(async () => {
+      if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. Changing its pictures would break the signature." })); return; }
+      reading("shift", shift);
+      shift.open();
+      state.forEach((_, i) => shift.load(pages.children[i], i, sizes[i]));
+    });
+  }
   function openRetype() {
     begin(async () => {
       if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. Changing its text would break the signature." })); return; }
@@ -1051,10 +1065,11 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     crop.close();
     make.close();
     retype.close();
+    shift.close();
     outline.close();
     state.clear();
     ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();
   }
-  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || crop.holds() || make.holds() || retype.holds() || outline.holds()) };
+  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || crop.holds() || make.holds() || retype.holds() || shift.holds() || outline.holds()) };
 }

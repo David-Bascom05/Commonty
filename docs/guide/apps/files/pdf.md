@@ -114,6 +114,14 @@ The lines of a paragraph are broken anew, as wide as they were. Nothing else on 
 
 Some text cannot be changed: a scan is a picture of its words, and text that is aslant, in a drawing or written from right to left is not offered yet. A signed PDF is left alone, as new words would break its signature.
 
+## Move or remove a picture on a page
+
+1. Open the PDF in Files and choose **Edit pictures**. The pictures that can be changed have a dashed frame.
+2. Drag a picture to its new place, or drag its corner to change its size. With a finger, tap it first. **Remove** takes it off the page.
+3. Choose **Save**. Until then, **Undo** takes the last change back.
+
+Text does not move out of the way. A picture that is part of a larger drawing has no frame, and one that is drawn together with what is around it can only be removed. A signed PDF is left alone.
+
 ## Move, turn and delete pages
 
 1. Open the PDF and choose **Pages**.
