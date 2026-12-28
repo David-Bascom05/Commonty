@@ -2942,3 +2942,236 @@ fn own_notes_stay_though_a_sync_breaks_off_after_another_joined() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A note and a play, made while no box answered, go up joined into one, and a
+/// checkpoint takes them. The folder is put back from a copy made just before:
+/// the play is not counted twice, nor is the person asked about it
+#[test]
+fn a_play_joined_and_settled_is_not_counted_again_by_a_folder_put_back() {
+    let mut wrong = Vec::new();
+    for (note, later) in [(false, false), (true, false), (false, true), (true, true)] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("a"), d.path().join("kept"));
+        let (mut a, mut b) = (open(&at, 11), open(&d.path().join("b"), 12));
+        let song = add(&mut a, "song");
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut b, &boxes, days(1));
+        }
+        if note {
+            add(&mut a, "a note");
+        }
+        a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        drop(a);
+        copy_dir(&at, &kept);
+        let mut a = open(&at, 11);
+        if later {
+            add(&mut a, "written after the copy");
+        }
+        sync(&mut a, &boxes, days(1));
+        a.checkpoint(&boxes).unwrap();
+        for _ in 0..2 {
+            sync(&mut b, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        assert!(b.store().unwrap().replica.settled().is_some(), "nothing settled");
+        assert_eq!(b.total(&T, song, PLAYS), 1);
+        drop(a);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut a = open(&at, 11);
+        for _ in 0..3 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut b, &boxes, days(1));
+        }
+        let (there, shared, asked) = (a.total(&T, song, PLAYS), b.total(&T, song, PLAYS), a.unsent().len());
+        if (there, shared) != (1, 1) {
+            wrong.push(format!("a note before it {note}, one after the copy {later}: {there} and {shared} plays of 1, {asked} asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A folder put back from before a checkpoint: a note written on it stays on
+/// the screen wherever its next sync breaks off, and more can be written
+#[test]
+fn a_note_on_a_folder_put_back_stays_wherever_the_sync_breaks_off() {
+    let mut wrong = Vec::new();
+    for (offers, calls) in (0..80).flat_map(|c| [(false, c), (true, c)]) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("a"), d.path().join("kept"));
+        let (mut a, mut b) = (open(&at, 11), open(&d.path().join("b"), 12));
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut b, &boxes, days(1));
+        }
+        drop(a);
+        copy_dir(&at, &kept);
+        let mut a = open(&at, 11);
+        add(&mut a, "one");
+        sync(&mut a, &boxes, days(1));
+        add(&mut b, "of b");
+        for _ in 0..2 {
+            b.checkpoint(&boxes).unwrap();
+            sync(&mut a, &boxes, days(1));
+        }
+        drop(a);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut a = open(&at, 11);
+        add(&mut a, "of a, two");
+        let own = |a: &Db| a.list(&T, 10).into_iter().filter_map(|id| a.text(&T, id, A)).filter(|t| t.starts_with("of a")).count();
+        let going = Going(&place, calls.into());
+        let said = match offers {
+            true => a.checkpoint(&[&going]),
+            false => a.syncer().unwrap().sync_at(&[&going], days(1)),
+        };
+        let said = said.map_err(|e| e.to_string());
+        a.refresh().unwrap();
+        let after = own(&a);
+        let more = a.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, "of a, three");
+        });
+        let shown = own(&a);
+        for _ in 0..3 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut b, &boxes, days(1));
+        }
+        let end = [a.list(&T, 10).len(), b.list(&T, 10).len()];
+        if (after, shown) != (1, 2) || more.is_err() || end != [4; 2] {
+            wrong.push(format!("offers {offers}, broken off after {calls}, {said:?}: {after} of 1; one more {:?}: {shown} of 2; in the end {end:?} of 4", more.map_err(|e| e.to_string())));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A box where another acts just before one call
+struct Between<'a> {
+    of: &'a dyn PieceStore,
+    left: std::sync::atomic::AtomicI64,
+    act: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
+}
+
+impl Between<'_> {
+    fn call(&self) -> &dyn PieceStore {
+        if self.left.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+            if let Some(act) = self.act.lock().unwrap().take() {
+                act();
+            }
+        }
+        self.of
+    }
+}
+
+impl PieceStore for Between<'_> {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.call().put(name, bytes)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.call().get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.call().get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.call().exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.call().delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.call().list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.of.free()
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        self.of.space()
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.of.disks()
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    fn takes_records(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
+}
+
+/// A folder is put back from an early copy. In the middle of its first sync,
+/// before any call, another device agrees to a checkpoint as the last one, and
+/// what had settled before goes off the box. What the person writes after that
+/// sync is not lost
+#[test]
+fn a_note_after_a_checkpoint_settled_in_the_middle_of_a_sync() {
+    let mut wrong = Vec::new();
+    for (listed, call) in (0..40).flat_map(|c| [(false, c), (true, c)]) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("a"), d.path().join("kept"));
+        let (mut a, mut b, mut c) = (open(&at, 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
+        if listed {
+            sync(&mut a, &boxes, days(1));
+        }
+        drop(a);
+        copy_dir(&at, &kept);
+        let mut a = open(&at, 11);
+        for db in [&mut a, &mut b, &mut c] {
+            sync(db, &boxes, days(1));
+        }
+        add(&mut a, "one");
+        sync(&mut a, &boxes, days(1));
+        c.checkpoint(&boxes).unwrap();
+        for _ in 0..2 {
+            for db in [&mut a, &mut b, &mut c] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        add(&mut a, "two");
+        sync(&mut a, &boxes, days(1));
+        c.checkpoint(&boxes).unwrap();
+        // a agrees to it, and b has not yet
+        sync(&mut a, &boxes, days(1));
+        drop(a);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut a = open(&at, 11);
+        let last = std::sync::Mutex::new(b);
+        let first = {
+            let there = &boxes;
+            let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(|| sync(&mut last.lock().unwrap(), there, days(1))))) };
+            a.syncer().unwrap().sync_at(&[&between], days(1)).map_err(|e| e.to_string())
+        };
+        let mut b = last.into_inner().unwrap();
+        a.refresh().unwrap();
+        let after = a.list(&T, 10).len();
+        let more = a.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, "three");
+        });
+        let mut said = Vec::new();
+        for _ in 0..3 {
+            said.push(a.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string()));
+            a.refresh().unwrap();
+            for db in [&mut b, &mut c] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let shown = |db: &Db| db.list(&T, 10).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<Vec<_>>();
+        if more.is_err() || shown(&a).len() != 3 || shown(&b).len() != 3 {
+            wrong.push(format!("copied when listed {listed}, settled before call {call}, first sync {first:?}: a shows {after}, writes {:?}; then {said:?}: a shows {:?}, b {:?}, asked {}", more.map_err(|e| e.to_string()), shown(&a), shown(&b), a.unsent().len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
