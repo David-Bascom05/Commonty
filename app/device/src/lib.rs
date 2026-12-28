@@ -43,6 +43,7 @@ pub mod signin;
 pub mod sitting;
 pub mod trust;
 pub mod uploads;
+mod uploads_folder;
 mod uploads_list;
 
 // what the end-to-end tests of the device and its services share

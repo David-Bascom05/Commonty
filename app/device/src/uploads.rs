@@ -7,6 +7,7 @@
 use crate::device::Device;
 use crate::files::{free, make, names_taken};
 use crate::sitting::{OfSitting, Sitting};
+use crate::uploads_folder::{self as folder, Folder, Known};
 use crate::uploads_list::{self as list, Note, Out};
 use commonty_storage::client::ALLOWANCE_FULL;
 use serde::{Deserialize, Serialize};
@@ -118,6 +119,12 @@ struct Queue {
     // roots from the list on the disk, looked through again: the names each
     // gave before
     seen: BTreeMap<u64, BTreeSet<String>>,
+    // the folders of the person's own that things go into, by name with a
+    // slash, and what each is known by
+    folders: BTreeMap<String, Known>,
+    // those that were renamed meanwhile, for what is still to be looked
+    // through: from, to, and the last root it is of
+    went: Vec<(String, String, u64)>,
     // what stayed out, until the person has seen it
     out: BTreeMap<String, Out>,
     // since the queue was last empty
@@ -208,6 +215,13 @@ impl Queue {
                     let source = own.map(Source::Own).or(at.map(|p| Source::Path(p.into()))).unwrap_or(Source::Lost);
                     items.insert(id, Item { id, source, name, space, size, root, sent: 0, state: State::Waiting, how: None, told: false, again: Some(None) });
                 }
+                Note::Folder { name, known } => drop(q.folders.insert(name, known)),
+                Note::Went { from, to, upto } => {
+                    for i in items.values_mut().filter(|i| i.space.is_none() && i.id <= upto) {
+                        if let Some(n) = under(&i.name, &from, &to) { i.name = n; }
+                    }
+                    q.went_on(from, to, upto);
+                }
                 Note::Answered { id, how } => {
                     if let Some(i) = items.get_mut(&id) { i.how = Some(how); }
                 }
@@ -226,6 +240,7 @@ impl Queue {
                     items.clear();
                     q.roots.clear();
                     q.seen.clear();
+                    q.forget_folders();
                     q.paused = false;
                 }
             }
@@ -245,7 +260,9 @@ impl Queue {
         }
         all.push(Note::Counts { done: self.done, sent: self.sent });
         all.push(Note::Paused(self.paused && self.full.is_none()));
+        all.extend(self.went.iter().map(|(from, to, upto)| Note::Went { from: from.clone(), to: to.clone(), upto: *upto }));
         all.extend(self.roots.iter().map(Root::note));
+        all.extend(self.folders.iter().map(|(name, known)| Note::Folder { name: name.clone(), known: known.clone() }));
         for i in &self.items {
             all.extend(i.note());
             all.extend(i.how.map(|how| Note::Answered { id: i.id, how }));
@@ -265,9 +282,37 @@ impl Queue {
             self.count = self.items.len() as u64;
             self.total = self.items.iter().map(|i| i.size).sum();
             self.pace.clear();
+            if self.items.is_empty() { self.forget_folders(); }
             (self.paused, self.full) = (false, None);
             self.notes.extend([Note::Counts { done: 0, sent: 0 }, Note::Paused(false)]);
         }
+    }
+
+    fn forget_folders(&mut self) {
+        self.folders.clear();
+        self.went.clear();
+    }
+
+    /// A folder is called `to` now: so is all of it that is still to come
+    fn went_on(&mut self, from: String, to: String, upto: u64) {
+        let new = |n: &str| under(n, &from, &to);
+        for i in self.items.iter_mut().filter(|i| i.space.is_none() && i.id <= upto) {
+            if let Some(n) = new(&i.name) { i.name = n; }
+            if let Some(Some(n)) = &mut i.again { if let Some(to) = new(n) { *n = to; } }
+        }
+        for r in self.roots.iter_mut().filter(|r| r.space.is_none() && r.n <= upto) {
+            if let Some(n) = new(&format!("{}/", r.name)) { r.name = n.trim_end_matches('/').to_string(); }
+            if let Some(seen) = self.seen.get_mut(&r.n) { *seen = std::mem::take(seen).into_iter().map(|n| new(&n).unwrap_or(n)).collect(); }
+        }
+        self.out = std::mem::take(&mut self.out).into_iter().map(|(n, w)| (new(&n).unwrap_or(n), w)).collect();
+        self.folders = std::mem::take(&mut self.folders).into_iter().map(|(n, k)| (new(&n).unwrap_or(n), k)).collect();
+        self.went.push((from, to, upto));
+    }
+
+    /// The name now of what is found in the root `n`, called `name` when the
+    /// look through it began
+    fn now(&self, n: u64, name: &str) -> String {
+        self.went.iter().filter(|w| n <= w.2).fold(name.to_string(), |name, (from, to, _)| under(&name, from, to).unwrap_or(name))
     }
 
     fn pause(&mut self, on: bool) {
@@ -370,15 +415,21 @@ impl<R: Read> Read for Counted<'_, R> {
     }
 }
 
+// `name`, if it is under the folder `from`, as it is under `to`
+fn under(name: &str, from: &str, to: &str) -> Option<String> {
+    name.strip_prefix(from).map(|rest| format!("{to}{rest}"))
+}
+
 // everything in the folder `at`, under `name`: a link in it stays out and is
 // named, and a folder with nothing to go in is a folder of its own. Once `root` is stopped
 // nothing more of it is put in the queue
 fn look_into(s: &Sitting, Root { n: root, at, name, space }: &Root) {
     let put = |at: &Path, name: &str, size: u64, state: State| {
         s.memory(|q: &mut Queue| {
+            let name = &if space.is_some() { name.to_string() } else { q.now(*root, name) };
             // one it gave before the app ended is in, or in the queue
             if q.roots.iter().any(|r| r.n == *root) && !q.seen.get(root).is_some_and(|s| s.contains(name)) {
-                q.put(Source::Path(at.into()), name.into(), space.clone(), size, Some(*root));
+                q.put(Source::Path(at.into()), name.clone(), space.clone(), size, Some(*root));
                 let before = q.seen.contains_key(root);
                 if let Some(i) = q.items.back_mut() { (i.state, i.again) = (state, before.then_some(None)); }
             }
@@ -388,8 +439,9 @@ fn look_into(s: &Sitting, Root { n: root, at, name, space }: &Root) {
     let out = |name: &str, what: Out| {
         s.memory(|q: &mut Queue| {
             if q.roots.iter().any(|r| r.n == *root) {
-                q.notes.push(Note::Out { name: name.into(), what });
-                q.out.insert(name.into(), what);
+                let name = if space.is_some() { name.to_string() } else { q.now(*root, name) };
+                q.notes.push(Note::Out { name: name.clone(), what });
+                q.out.insert(name, what);
             }
         });
     };
@@ -423,6 +475,7 @@ fn look_into(s: &Sitting, Root { n: root, at, name, space }: &Root) {
             // a shared space keeps files alone
             if !inside.iter().any(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_dir())) {
                 if space.is_none() && s.device().arranges() {
+                    let name = s.memory(|q: &mut Queue| q.now(*root, &name)).unwrap_or_else(|| name.clone());
                     let made = s.device().by("files").with_client_mut_bg(|c| make(c, &format!("{name}/")));
                     made.unwrap_or_else(|e| fail(std::io::Error::other(e)));
                 } else {
@@ -434,6 +487,11 @@ fn look_into(s: &Sitting, Root { n: root, at, name, space }: &Root) {
             out(&name, if meta.is_symlink() { Out::Link } else { Out::Other });
         }
     }
+}
+
+// its folder with the slash, "" at the top
+fn parent(name: &str) -> &str {
+    &name[..name.rfind('/').map_or(0, |i| i + 1)]
 }
 
 fn top(name: &str) -> &str {
@@ -485,7 +543,12 @@ fn take(s: &Sitting, id: u64, source: &Source, (name, space): (&str, Option<&str
         taken.of_space(d, space)?.names.insert(to);
         return Ok(true);
     }
+    // where its folder is now
+    if d.follow(s, folder::above(name).map(str::to_string).collect())? { taken.read = None; }
+    let now = s.memory(|q: &mut Queue| q.items.iter().find(|i| i.id == id).map(|i| i.name.clone())).flatten();
+    let name = now.as_deref().unwrap_or(name);
     let there = taken.has(d, name)?;
+    d.know(s, name, &taken.names)?;
     // taken up again after the app ended: it may have come in just before that
     if let (Some(as_name), Source::Path(p)) = (s.memory(|q: &mut Queue| q.items.iter().find(|i| i.id == id).and_then(|i| i.again.clone())).flatten(), source) {
         if is_in(d, as_name.as_deref().unwrap_or(name), p) {
@@ -523,6 +586,7 @@ fn take(s: &Sitting, id: u64, source: &Source, (name, space): (&str, Option<&str
         _ if d.refused_for_room() > refused => Not::Full(json!({ "of": "disk" })),
         _ => Not::Failed(why),
     })?;
+    d.came(s, id, &to, &at)?;
     taken.names.insert(to);
     Ok(true)
 }
@@ -798,6 +862,109 @@ impl Device {
         });
     }
 
+    /// Those of `folders` that were renamed or moved, by whomever: what is
+    /// still to come goes where they are now. Whether one was
+    fn follow(&self, s: &Sitting, folders: Vec<String>) -> Result<bool, String> {
+        let mut went = false;
+        let mut left: Vec<String> = folders;
+        left.reverse(); // the innermost is taken first
+        while let Some(name) = left.pop() {
+            let Some(Some(known)) = s.memory(|q: &mut Queue| q.folders.get(&name).cloned()) else { continue };
+            let found = folder::find(&*self.read_copy()?, &name, &known);
+            // one that another look has dealt with meanwhile is let be
+            let still = |q: &Queue| q.folders.get(&name) == Some(&known);
+            match found {
+                Folder::Here(now) if now == known => {}
+                Folder::Here(now) => drop(s.memory(|q: &mut Queue| if still(q) {
+                    q.notes.push(Note::Folder { name: name.clone(), known: now.clone() });
+                    q.folders.insert(name.clone(), now);
+                })),
+                Folder::Gone => drop(s.memory(|q: &mut Queue| if still(q) { q.folders.remove(&name); })),
+                Folder::Now(to, now, behind) => {
+                    let mine = s.memory(|q: &mut Queue| still(q) && {
+                        let upto = q.next;
+                        q.notes.push(Note::Went { from: name.clone(), to: to.clone(), upto });
+                        q.notes.push(Note::Folder { name: to.clone(), known: now.clone() });
+                        q.folders.remove(&name);
+                        q.went_on(name.clone(), to.clone(), upto);
+                        q.folders.insert(to.clone(), now);
+                        true
+                    });
+                    if mine != Some(true) { continue; }
+                    went = true;
+                    if self.arranges() && !behind.is_empty() {
+                        self.by("files").with_client_mut_bg(|c| folder::take_along(c, &name, &to, &behind))?;
+                    }
+                    // it may have gone on from there; and those above it are
+                    // others than they were
+                    for l in &mut left { if let Some(n) = under(l, &name, &to) { *l = n; } }
+                    let mut above: Vec<String> = folder::above(&to).map(str::to_string).chain([to.clone()]).collect();
+                    above.sort_by_key(String::len);
+                    left.extend(above);
+                }
+            }
+        }
+        if went { self.uploads_write(); }
+        Ok(went)
+    }
+
+    /// The same for all of them, once the person changed something in Files
+    pub(crate) fn uploads_follow(&self) {
+        let Some(s) = self.this_sitting() else { return };
+        let mut all = s.memory(|q: &mut Queue| if q.active() { q.folders.keys().cloned().collect::<Vec<_>>() } else { Vec::new() }).unwrap_or_default();
+        all.sort_by_key(|n| std::cmp::Reverse(n.len()));
+        match self.follow(&s, all) {
+            Ok(false) => {}
+            Ok(true) => self.tell_page("files"),
+            Err(e) => eprintln!("uploads: {e}"),
+        }
+    }
+
+    // the folder the person gave them to, as it is now: it may be renamed
+    // before the first of them is in
+    fn uploads_into(&self, to: &str) -> Result<(), String> {
+        let there = names_taken(&*self.read_copy()?);
+        let Some(s) = self.this_sitting() else { return Err("locked".into()) };
+        self.know(&s, &join(to, "x"), &there)?;
+        self.uploads_write();
+        Ok(())
+    }
+
+    // what the folders above `name` that are there are known by, before
+    // anything of this comes into them
+    fn know(&self, s: &Sitting, name: &str, there: &BTreeSet<String>) -> Result<(), String> {
+        for f in folder::above(name).filter(|f| there.contains(*f)) {
+            if s.memory(|q: &mut Queue| q.folders.contains_key(f)) != Some(false) { continue; }
+            if let Some(known) = folder::know(&*self.read_copy()?, f) { self.is_known(s, f, known); }
+        }
+        Ok(())
+    }
+
+    fn is_known(&self, s: &Sitting, folder: &str, known: Known) {
+        s.memory(|q: &mut Queue| {
+            q.notes.push(Note::Folder { name: folder.into(), known: known.clone() });
+            q.folders.insert(folder.into(), known);
+        });
+    }
+
+    // `name` came in, stored at `at`: the new folders above it are known by
+    // it, and it goes along if its folder was renamed while it came
+    fn came(&self, s: &Sitting, id: u64, name: &str, at: &str) -> Result<(), String> {
+        self.follow(s, folder::above(name).map(str::to_string).collect())?;
+        let now = s.memory(|q: &mut Queue| q.items.iter().find(|i| i.id == id).map(|i| i.name.clone())).flatten();
+        let (from, to) = (parent(name), now.as_deref().map_or("", parent));
+        if now.is_some() && from != to {
+            let to = to.to_string() + &name[from.len()..];
+            return self.by("files").with_client_mut_bg(|c| crate::files::relocate(c, &[(name.to_string(), to.clone())], false).map(|_| ()));
+        }
+        let new: Vec<&str> = folder::above(name).filter(|f| s.memory(|q: &mut Queue| q.folders.contains_key(*f)) == Some(false)).collect();
+        if !new.is_empty() {
+            let Some(id) = self.read_copy()?.versions_of(at).into_iter().filter(|v| !v.deleted).max_by_key(|v| (v.time, v.id)).map(|v| v.id) else { return Ok(()) };
+            for f in new { self.is_known(s, f, Known::new(at.to_string(), id, name[f.len()..].to_string())); }
+        }
+        Ok(())
+    }
+
     /// What is on its way, for the screen
     pub fn uploads(&self) -> Result<Value, String> {
         let mut u = self.uploads_queue(Queue::view)?;
@@ -821,6 +988,7 @@ impl Device {
                 }
             }
         })?;
+        if space.is_none() && !to.is_empty() { self.uploads_into(to)?; }
         self.uploads_go()
     }
 
@@ -834,6 +1002,7 @@ impl Device {
                 q.put(Source::Bytes(std::sync::Arc::new(bytes)), join(to, &name.replace('/', "-")), space.clone(), size, None);
             }
         })?;
+        if space.is_none() && !to.is_empty() { self.uploads_into(to)?; }
         self.uploads_go()
     }
 
@@ -1544,6 +1713,159 @@ mod tests {
             assert_eq!((u["asks"].as_u64(), &u["items"]), (Some(0), &json!([])), "{cut} of {}", list.len());
             assert!(there.iter().all(|t| !t.contains("(2)")) && (there.len() == 12 || cut < first && there.len() == 9), "{cut} of {}: {there:?}", list.len());
             assert!(there.iter().all(|t| b.with_client(|c| Ok(c.versions_of(t).len())).unwrap() == 1), "{cut}");
+        }
+    }
+
+    fn action(d: &Device, a: Value) -> Value { d.files(&serde_json::from_value(a).unwrap()).unwrap() }
+
+    // so many of the queue in, and no more
+    fn so_many(d: &Device, n: u64) {
+        queue(d, |q| q.halt = Some(n)).unwrap();
+        d.upload_pause(false).unwrap();
+        until("so many are in", || d.uploads().unwrap()["done"].as_u64() == Some(n));
+    }
+
+    // every file of `a_folder` under `at`, whole, and no other of it anywhere
+    fn all_in(d: &Device, at: &str, files: usize, case: &str) {
+        let mut want: Vec<String> = (0..files).map(|i| format!("{at}{}/{i:03}.txt", i % 3)).collect();
+        want.sort();
+        assert_eq!(all_of(d, "").into_iter().filter(|n| !n.ends_with('/') && n != "notes.txt").collect::<Vec<_>>(), want, "{case}");
+        for n in &want {
+            let k: usize = n[n.len() - 7..n.len() - 4].parse().unwrap();
+            assert_eq!(text(d, n).unwrap(), format!("text {k}"), "{case}");
+        }
+    }
+
+    // A folder renamed, moved, moved back or under one that is renamed, while
+    // files are still to come into it: they go where it is now, the list says
+    // so at once, and a crash in between changes nothing
+    #[test]
+    fn an_upload_goes_on_in_its_folder_wherever_that_is_called_to() {
+        let rename = |n: &str, to: &str| json!({ "do": "rename", "name": n, "to": to });
+        let moved = |n: &str, to: &str| json!({ "do": "move", "names": [n], "to": to });
+        let cases: [(&str, Vec<Value>, &str); 5] = [
+            ("renamed", vec![rename("In/trip/", "In/holiday")], "In/holiday/"),
+            ("moved", vec![json!({ "do": "newFolder", "name": "Out" }), moved("In/trip/", "Out")], "Out/trip/"),
+            ("above it", vec![rename("In/", "Old")], "Old/trip/"),
+            ("twice", vec![rename("In/trip/", "In/b"), rename("In/b/", "In/c"), rename("In/", "D")], "D/c/"),
+            ("and back", vec![rename("In/trip/", "In/b"), rename("In/b/", "In/trip")], "In/trip/"),
+        ];
+        for (case, does, at_last) in cases {
+            for crash in [false, true] {
+                let tmp = tempfile::tempdir().unwrap();
+                let at = tmp.path().join("app");
+                let d = opened(&at);
+                crate::testing::arranging(&d, true);
+                paused(&d, vec![a_folder(tmp.path(), 12)], "In");
+                so_many(&d, 4);
+                for a in &does { action(&d, a.clone()); }
+                let u = d.uploads().unwrap();
+                assert!(u["items"].as_array().unwrap().iter().all(|i| i["name"].as_str().unwrap().starts_with(at_last)), "{case}: {u}");
+                let d = if crash { let b = after_a_crash(&at, &mut 0); crate::testing::arranging(&b, true); b } else { d };
+                d.upload_pause(false).unwrap();
+                assert_eq!(quiet(&d)["items"], json!([]), "{case}, crash {crash}");
+                all_in(&d, at_last, 12, &format!("{case}, crash {crash}"));
+            }
+        }
+    }
+
+    // The folder it was given to renamed before the first of it is in
+    #[test]
+    fn an_upload_into_a_folder_renamed_before_any_of_it_is_in_goes_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(&tmp.path().join("app"));
+        crate::testing::arranging(&d, true);
+        action(&d, json!({ "do": "newFolder", "name": "In" }));
+        queue(&d, |q| q.held = Held::Asked).unwrap();
+        d.upload(vec![a_folder(tmp.path(), 12)], "In", None).unwrap();
+        until("held", || queue(&d, |q| q.held == Held::Here).unwrap());
+        action(&d, json!({ "do": "rename", "name": "In/", "to": "Out" }));
+        queue(&d, |q| q.held = Held::No).unwrap();
+        quiet(&d);
+        all_in(&d, "Out/trip/", 12, "before the first");
+    }
+
+    // A folder inside the one uploaded renamed, with only some of it in
+    #[test]
+    fn an_upload_goes_on_in_a_folder_of_it_that_was_renamed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(&tmp.path().join("app"));
+        crate::testing::arranging(&d, true);
+        paused(&d, vec![a_folder(tmp.path(), 12)], "In");
+        so_many(&d, 6);
+        action(&d, json!({ "do": "rename", "name": "In/trip/0/", "to": "In/trip/zero" }));
+        d.upload_pause(false).unwrap();
+        quiet(&d);
+        let n = |p: &str| all_of(&d, p).into_iter().filter(|n| !n.ends_with('/')).count();
+        assert_eq!((n("In/trip/1/"), n("In/trip/0/"), n("In/trip/zero/"), n("In/trip/2/")), (4, 0, 4, 4));
+    }
+
+    // Renamed while one of its files is half in, by the drive or by a sync:
+    // no action of Files' tells the queue
+    #[test]
+    fn a_file_half_in_when_its_folder_is_renamed_goes_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(&tmp.path().join("app"));
+        crate::testing::arranging(&d, true);
+        paused(&d, vec![a_folder(tmp.path(), 12)], "In");
+        so_many(&d, 4);
+        let mut done = false;
+        *d.in_step.lock().unwrap() = Some(Box::new(move |c| {
+            if !std::mem::replace(&mut done, true) { c.rename_folder("In/trip", "In/holiday").unwrap(); }
+        }));
+        d.upload_pause(false).unwrap();
+        quiet(&d);
+        *d.in_step.lock().unwrap() = None;
+        all_in(&d, "In/holiday/", 12, "half in");
+    }
+
+    // Another device renames it, knowing only some of what is in: the rest
+    // goes with it, on both
+    #[test]
+    fn a_folder_another_device_renames_takes_the_rest_of_the_upload_with_it() {
+        for later in [0, 3] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+            crate::testing::arranging(&d, true);
+            let from = tempfile::tempdir().unwrap();
+            let sync = |b: &mut commonty_storage::client::Client| for _ in 0..2 {
+                d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                b.sync().unwrap();
+            };
+            paused(&d, vec![a_folder(from.path(), 12)], "In");
+            so_many(&d, 4);
+            sync(&mut b);
+            b.rename_folder("In/trip", "In/holiday").unwrap();
+            if later > 0 { so_many(&d, 4 + later); }
+            b.sync().unwrap();
+            sync(&mut b);
+            d.upload_pause(false).unwrap();
+            quiet(&d);
+            sync(&mut b);
+            all_in(&d, "In/holiday/", 12, &format!("{later} more were in"));
+            let names = |c: &commonty_storage::client::Client| crate::device::persons_files(c).into_iter().map(|l| l.name).collect::<Vec<_>>();
+            assert_eq!(names(&b), names(&d.read_copy().unwrap()));
+        }
+    }
+
+    // One file taken out of the folder, or thrown away, is no folder renamed;
+    // nor is one of that name from before
+    #[test]
+    fn an_upload_does_not_follow_a_file_out_of_its_folder() {
+        for out in [json!({ "do": "move", "names": ["In/trip/1/001.txt"], "to": "" }), json!({ "do": "delete", "names": ["In/trip/1/001.txt"] })] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = opened(&tmp.path().join("app"));
+            crate::testing::arranging(&d, true);
+            // a folder of that name was renamed long ago
+            d.save_file("In/trip/0/old.txt", b"old").unwrap();
+            action(&d, json!({ "do": "rename", "name": "In/trip/", "to": "Before" }));
+            paused(&d, vec![a_folder(tmp.path(), 12)], "In");
+            so_many(&d, 1);
+            action(&d, out.clone());
+            d.upload_pause(false).unwrap();
+            quiet(&d);
+            assert_eq!(all_of(&d, "In/trip/").into_iter().filter(|n| !n.ends_with('/')).count(), 11, "{out}");
+            assert_eq!(all_of(&d, "Before/").len(), 1);
         }
     }
 

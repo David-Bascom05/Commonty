@@ -7,6 +7,19 @@
 //! stay the core's.
 use super::*;
 
+/// What became of a version (`Client::since`)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Since {
+    /// it is the newest there
+    Here,
+    /// this one was made from it, at its place
+    Changed(VersionId),
+    /// renamed or moved, by the deletion `by` at its old place
+    Moved { path: String, id: VersionId, by: VersionId },
+    /// thrown away, or let go by the history rules
+    Gone,
+}
+
 // a folder's own entry: its path with a slash after it, so it never shares
 // a path with a file and plain listings pass it over
 pub(crate) fn is_folder_entry(path: &[u8]) -> bool {
@@ -302,6 +315,44 @@ impl Client {
     /// A version by its id, unless the history rules have let it go
     pub fn version(&self, id: VersionId) -> Option<&Version> {
         self.cat.index.versions.iter().find(|v| v.id == id && !contains_id(&self.cat.index.forgotten, &v.id))
+    }
+
+    /// What became of the version `id`, stored at `path`. One whose newer
+    /// version is still on its way is here until that can be read
+    pub fn since(&self, path: &str, id: VersionId) -> Since {
+        let here = self.cat.index.versions.of_path(path.as_bytes());
+        let Some(v) = here.iter().find(|v| v.id == id) else { return Since::Gone };
+        if self.is_newest(v) && !v.deleted {
+            return Since::Here;
+        }
+        let from = |id: VersionId| here.iter().filter(move |n| n.parent == Some(id));
+        if let Some(n) = from(id).filter(|n| !n.deleted).max_by_key(|n| (n.time, n.id)) {
+            return Since::Changed(n.id);
+        }
+        let by_id = |id: VersionId| self.cat.index.versions.iter().find(|v| v.id == id);
+        for gone in from(id).filter(|n| n.deleted) {
+            // put back where it was, or saved there again
+            if let Some(n) = from(gone.id).filter(|n| !n.deleted).max_by_key(|n| (n.time, n.id)) {
+                return Since::Changed(n.id);
+            }
+            if let Some(to) = arrival::moved_to(gone, &by_id) {
+                return Since::Moved { path: String::from_utf8_lossy(&to.path).into_owned(), id: to.id, by: gone.id };
+            }
+        }
+        Since::Gone
+    }
+
+    /// The versions the device `by` moved from under `from` to under `to`,
+    /// both with a slash after them
+    pub fn moved_by(&self, by: u64, from: &str, to: &str) -> Vec<VersionId> {
+        let all: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
+        let gone = all.values().filter(|v| v.id.device == by && v.path.starts_with(from.as_bytes()));
+        gone.filter(|v| arrival::moved_to(v, &|id| all.get(&id).copied()).is_some_and(|n| n.path.strip_prefix(to.as_bytes()) == v.path.strip_prefix(from.as_bytes()))).filter_map(|v| v.parent).collect()
+    }
+
+    /// The number this device's versions have
+    pub fn this_device(&self) -> u64 {
+        self.cat.device
     }
 
     /// Old versions made current again, each `(path, version)`, as one commit

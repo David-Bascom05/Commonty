@@ -33,6 +33,7 @@ pub use based::safe_name;
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
+pub use drive::Since;
 pub(crate) use drive::is_folder_entry;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 

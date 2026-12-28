@@ -213,7 +213,7 @@ impl std::ops::Deref for Device {
 
 /// run inside each step of `take_file`, given the client it holds
 #[cfg(test)]
-pub(crate) type InStep = Box<dyn FnMut(&Client) + Send>;
+pub(crate) type InStep = Box<dyn FnMut(&mut Client) + Send>;
 
 pub struct Parts {
     pub dir: PathBuf,

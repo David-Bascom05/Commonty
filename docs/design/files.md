@@ -167,6 +167,8 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | Stop is pressed while a folder is still being looked through | nothing more of it is queued | `a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again` |
 | the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
 | a click is lost, or the page held, while many files are listed | rows stay as they are | `files-test.js` |
+| a folder is renamed or moved while files are still to come into it, here or on another device | the queue knows the folder by one stored version in it (`uploads_folder.rs`) and follows where that went, before each file and after it; what is still to come is renamed in the list | `an_upload_goes_on_in_its_folder_wherever_that_is_called_to`, `a_file_half_in_when_its_folder_is_renamed_goes_with_it`, `a_folder_another_device_renames_takes_the_rest_of_the_upload_with_it`, `an_upload_into_a_folder_renamed_before_any_of_it_is_in_goes_there` |
+| one file moved out of the folder takes the upload with it | only a whole folder is followed | `an_upload_does_not_follow_a_file_out_of_its_folder` |
 | names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |
 | the app is killed in the middle of a folder: part of it is there and nothing says so | the list on the disk | `a_folder_goes_on_after_the_app_was_killed_in_the_middle`, `a_folder_not_looked_through_yet_comes_whole_after_a_crash` |
 | after a crash a file is in twice, or asked about though it is the same | it is compared with the one there | `a_list_cut_off_anywhere_puts_nothing_in_twice` |

@@ -5,6 +5,7 @@
 //! they are on the computer. Whatever of its end is cut off costs nothing: a
 //! file is looked for in storage before it goes in again.
 use crate::uploads::How;
+use crate::uploads_folder::Known;
 use commonty_storage::boxes::atomic_write;
 use commonty_storage::kept;
 use commonty_storage::keys::{seal_to, DeviceKey, Key};
@@ -37,6 +38,11 @@ pub(crate) enum Note {
     /// person's own in storage (`own`); neither: its bytes were in memory
     File { id: u64, root: Option<u64>, at: Option<OsString>, #[serde(default)] own: Option<String>, name: String, #[serde(default)] space: Option<String>, size: u64 },
     Answered { id: u64, how: How },
+    /// a folder things go into, and what it is known by (uploads_folder.rs)
+    Folder { name: String, known: Known },
+    /// it is called this now, for all that is still to come of the roots up
+    /// to the number `upto`
+    Went { from: String, to: String, upto: u64 },
     /// about to go in under this name, beside the one that has its own
     As { id: u64, name: String },
     In { id: u64 },

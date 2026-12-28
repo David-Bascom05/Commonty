@@ -989,3 +989,4 @@ crate::uploads: impl Queue
 crate::uploads: impl Root
 crate::uploads: impl Taken
 crate::uploads: impl<R: Read> Read for Counted<'_, R>
+crate::uploads_folder: impl Known
