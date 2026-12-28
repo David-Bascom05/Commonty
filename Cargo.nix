@@ -1193,6 +1193,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-words" = rec {
+      packageId = "commonty-words";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-words";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
   };
 
 
@@ -6253,6 +6263,10 @@ rec {
             packageId = "commonty-transport";
           }
           {
+            name = "commonty-words";
+            packageId = "commonty-words";
+          }
+          {
             name = "crypto_box";
             packageId = "crypto_box";
             features = [ "seal" "std" ];
@@ -6984,6 +6998,11 @@ rec {
             packageId = "zeroize";
             features = [ "serde" ];
           }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
         ];
         devDependencies = [
           {
@@ -7029,15 +7048,26 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-power";
+            packageId = "commonty-power";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
-            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "commonty-words";
+            packageId = "commonty-words";
           }
           {
             name = "fuser";
             packageId = "fuser";
             usesDefaultFeatures = false;
             target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "hex";
+            packageId = "hex";
           }
           {
             name = "serde_json";
@@ -7499,11 +7529,6 @@ rec {
             name = "zeroize";
             packageId = "zeroize";
             features = [ "serde" ];
-          }
-          {
-            name = "zstd";
-            packageId = "zstd";
-            usesDefaultFeatures = false;
           }
         ];
         devDependencies = [
@@ -11221,6 +11246,10 @@ rec {
             usesDefaultFeatures = false;
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
             name = "ttf-parser";
             packageId = "ttf-parser";
             usesDefaultFeatures = false;
@@ -11229,12 +11258,6 @@ rec {
           {
             name = "weezl";
             packageId = "weezl";
-          }
-        ];
-        devDependencies = [
-          {
-            name = "sha2";
-            packageId = "sha2 0.10.9";
           }
         ];
 
@@ -12361,6 +12384,28 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-words" = rec {
+        crateName = "commonty-words";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/words; };
+        libName = "commonty_words";
+        dependencies = [
+          {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
+            name = "quick-xml";
+            packageId = "quick-xml";
           }
         ];
 
