@@ -124,6 +124,8 @@ let
       "-p"
       "commonty-app-projects"
       "-p"
+      "commonty-app-people"
+      "-p"
       "commonty-app-ai"
       "-p"
       "commonty-app-mail"
@@ -238,6 +240,10 @@ if runTests then
     {
       name = "keystore";
       path = (rust.tested pure.commonty-app-keystore).test;
+    }
+    {
+      name = "backup";
+      path = (rust.tested pure.commonty-app-backup).test;
     }
     {
       name = "window";
