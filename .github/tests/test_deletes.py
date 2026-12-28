@@ -172,9 +172,10 @@ MAY = {
     "core/git/remote/src/lfs.rs": {OWN: "download store_public"},
     "core/git/remote/src/mirrors.rs": {OWN: "trim_under"},
     "core/git/remote/src/packages.rs": {ASKED: "delete", OWN: "oci publish"},
+    "core/git/remote/src/left_out.rs": {CARRIES: "delete lfs_delete"},
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
-        OWN: "move_to_with named_in pack_reached transfer_lfs",
+        OWN: "in_packs move_to_with pack_reached transfer_lfs",
         ASKED: "delete rename_with",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
