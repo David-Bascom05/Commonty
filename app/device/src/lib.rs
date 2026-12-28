@@ -18,7 +18,9 @@ pub mod device;
 pub mod devkey;
 pub mod emoji;
 pub mod feed;
+pub mod downloads;
 pub mod files;
+pub mod files_open;
 pub mod guest_words;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
@@ -37,6 +39,7 @@ pub mod recovery_test;
 pub mod saves;
 pub mod send;
 pub mod shared;
+pub mod shelf;
 pub mod signin;
 pub mod sitting;
 pub mod trust;
