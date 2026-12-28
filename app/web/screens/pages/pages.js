@@ -1422,6 +1422,7 @@ async function pastTable(b) {
   for (const x of holder.querySelectorAll("td .dbnum")) { const s = x.querySelector(".dbseen"); s.className = "dbval dbseen"; s.ariaHidden = null; x.replaceWith(s); }
   // (it has no field of its own before it is on the screen)
   for (const x of holder.querySelectorAll("td c-tick")) x.replaceWith(el("span", { className: "dbval", text: x.checked ? "✓" : "" }));
+  for (const x of holder.querySelectorAll("td .dbdo")) x.replaceWith(el("span", { className: "dbval", text: x.label }));
   for (const x of holder.querySelectorAll("td .dbpick")) x.replaceWith(el("span", { className: "dbval" }, ...x.childNodes));
   for (const x of holder.querySelectorAll("td :is(input, textarea)")) {
     const text = x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;
