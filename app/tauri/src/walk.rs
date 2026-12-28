@@ -943,7 +943,7 @@ fn mail(action: Value) -> Result<Value, String> {
         "look" => Ok(json!({ "size": 68, "id": "m1 0", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" })),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
         "attach" | "attachDropped" | "forward" => Ok(json!([])),
-        "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1 })).collect::<Vec<_>>())),
+        "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1, "sends": text["sends"] })).collect::<Vec<_>>())),
         "draftOpen" => Ok(drafts().iter().find(|(id, _)| action["id"] == id.as_str()).map_or(Value::Null, |(id, text)| {
             let mut v = text.clone();
             v["id"] = json!(id);
@@ -960,6 +960,12 @@ fn mail(action: Value) -> Result<Value, String> {
         }
         "label" => {
             labelled().extend(action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)));
+            Ok(json!({ "ok": true }))
+        }
+        "sendLater" => {
+            for (_, text) in drafts().iter_mut().filter(|(id, _)| action["id"] == id.as_str()) {
+                text["sends"] = action["when"].clone();
+            }
             Ok(json!({ "ok": true }))
         }
         "send" => {
@@ -1860,6 +1866,9 @@ fn desktop() -> Vec<Step> {
         s("MailDrafts", "__w.click('.compose-bar button', 'Close'); setTimeout(() => __w.click('.folder', 'Drafts'), 600)", ".mail .msg.draft"),
         // discarded, and taken back
         s("MailDraftUndo", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => __w.click('.c-toast:last-child button', 'Undo'), 600) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
+        // it goes by itself tomorrow, says so, and is taken back
+        s("MailSendLater", "__w.click('.compose-bar button', 'Send later'); setTimeout(() => { __w.click('.c-menu button', 'Tomorrow'); setTimeout(() => __w.click('.folder', 'Drafts'), 900); }, 400)", "=[...document.querySelectorAll('.c-toast')].some((t) => /^Sends tomorrow.*when one of your devices is open/.test(t.textContent.trim())) && document.querySelector('.mail .msg.draft')?.innerText.includes('Sends tomorrow')"),
+        s("MailSendNotThen", "__w.click('.mail .msg.draft'); setTimeout(() => __w.click('.compose .missing button', 'Do not send then'), 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence' && ![...document.querySelectorAll('.compose .missing')].some((m) => m.checkVisibility())"),
         s("MailAddresses", "setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => { __w.click('.folder', 'Inbox'); setTimeout(() => __w.click('.folder.manage'), 300) }, 600) }, 600)", ".addresses .addr-row"),
         s("MailSettings", "__w.menu('Mail settings')", "=document.querySelector('.aset[data-app=mail] .aset-head h1')?.textContent === 'Mail settings' && [...document.querySelectorAll('.aset c-row .meta')].at(-1)?.textContent.startsWith('48.3 MB')"),
         s("MailFilter", "__w.click('.aset c-row button', 'New filter'); setTimeout(() => { const f = document.querySelector('.filter-form input'); f.value = 'Maria'; f.dispatchEvent(new Event('input', { bubbles: true })); const w = [...document.querySelectorAll('.filter-form select')].at(-1); w.value = 'f:House'; w.dispatchEvent(new Event('change', { bubbles: true })); }, 500)", "=/match/.test(document.querySelector('.filter-count')?.textContent ?? '') && [...document.querySelectorAll('.filter-form select')].at(-1).value === 'f:House'"),

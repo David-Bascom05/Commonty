@@ -220,6 +220,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Rules
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Save { id: String, index: usize }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Send { to: String, cc: String, bcc: String, subject: String, body: String, confirm: BTreeMap<String, String>, files: Vec<DraftFile>, draft: Option<DraftRef> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SendLater { id: String, when: Option<u64>, confirm: BTreeMap<String, String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SendWaiting { but: Vec<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Signature
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SignatureDrop { text: String }

@@ -140,6 +140,15 @@ appears. Replies to outside addresses are not built yet; the message says so.
   message stands in the inbox where it came back. Archived or thrown away
   meanwhile, it is there. The message itself does not change, so an older app,
   which leaves the file alone, shows it in the inbox.
+- Send later: the draft stays a draft, and the same file has, by draft, the time
+  and a hash of what it says. The first of the person's devices that is open
+  and unlocked at that time sends it, as one that waited; no text and no time
+  goes to a server for it. It does not go if it says anything else by then, was
+  discarded, or has two versions. A device that has not synced since shortly
+  before the time waits for that first, 3 minutes at most, so that it knows what
+  the others did. Two that send it all the same send the same ids, and it
+  arrives once. An older app shows an ordinary draft; saved there unchanged it
+  still goes, once.
 - Delete puts a message into the Trash, with Undo; Put back brings it to where
   it was. Nothing is deleted for good: the Trash is not emptied, by hand or by
   age. It is the label `" trash"`, kept as `" archived"` is, and all else known

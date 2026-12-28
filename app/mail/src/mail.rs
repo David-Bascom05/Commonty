@@ -1007,6 +1007,10 @@ impl MailExt for Device {
                 old::stop(self);
                 json!({ "ok": true })
             }
+            Mail::SendLater { id, when, confirm } => {
+                crate::drafts::send_at(self, id, *when, confirm)?;
+                json!({ "ok": true })
+            }
             Mail::SendWaiting { but } => send::send_waiting(self, but)?,
             Mail::Move { moves } => json!({ "was": crate::folders::put(self, moves)? }),
             Mail::FolderMake { name, within } => json!({ "folder": crate::folders::make(self, name, within.as_deref())? }),

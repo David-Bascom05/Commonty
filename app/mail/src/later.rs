@@ -2,6 +2,7 @@
 //! until a time. Kept in a synced file of its own beside the list, by message;
 //! the messages do not change, so an older app shows them in the inbox. The
 //! clock of whatever device looks ends it: nothing is written when it does.
+//! And when a draft goes by itself, from the first device that is open then.
 use crate::{lists, records};
 use commonty_app_core::commands::MailSnooze;
 use commonty_app_device::device::Device;
@@ -33,6 +34,9 @@ struct Timed {
     at: u64,
     when: Option<u64>,
     of: String,
+    /// aliases, and whom the person was told they reach
+    #[serde(default)]
+    confirm: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,6 +99,37 @@ impl Later {
     }
 }
 
+/// When a draft that says `of` goes by itself, and whom its aliases were said
+/// to reach
+pub(crate) fn sent_at(d: &Device, id: &str, of: &str) -> Option<(u64, BTreeMap<String, String>)> {
+    let later = records::here::<Later>(d, LATER);
+    let t = later.sends.get(id).filter(|t| t.of == of)?;
+    Some((t.when?, t.confirm.clone()))
+}
+
+/// Every draft that goes by itself: which, when, and what it said
+pub(crate) fn sends(d: &Device) -> Vec<(String, u64, String)> {
+    let later = records::here::<Later>(d, LATER);
+    later.sends.iter().filter_map(|(id, t)| Some((id.clone(), t.when?, t.of.clone()))).collect()
+}
+
+/// A draft that says `of` goes by itself from `when` on, or no more
+pub(crate) fn send_at(d: &Device, id: &str, of: &str, when: Option<u64>, confirm: &BTreeMap<String, String>) -> Result<(), String> {
+    if when.is_some_and(|w| w > LAST) {
+        return Err("no such time".into());
+    }
+    let now = records::now();
+    records::update(d, LATER, |old: Option<&Later>| {
+        let mut new = old.cloned().unwrap_or_default();
+        if when.is_none() && new.sends.get(id).is_none_or(|t| t.when.is_none()) {
+            return Ok(None);
+        }
+        new.sends.insert(id.into(), Timed { at: now, when, of: of.into(), confirm: confirm.clone() });
+        new.sends.retain(|_, t| t.when.unwrap_or(0).max(t.at) + KEPT > now);
+        Ok(Some(new))
+    })
+}
+
 fn waits(e: &Entry) -> bool {
     !e.sent && !e.archived() && !e.trashed() && e.spam != Some(true)
 }
@@ -152,7 +187,7 @@ mod tests {
         assert_eq!(both(Some(&base), &of(&[]), &base), of(&[]));
         assert_eq!(both(Some(&base), &of(&[]), &of(&[("a", 9, Some(99))])), of(&[("a", 9, Some(99))]));
         // drafts are kept, and joined the same way
-        let send = |at, when| Later { sends: [("d".into(), Timed { at, when, of: "x".into() })].into(), ..Later::default() };
+        let send = |at, when| Later { sends: [("d".into(), Timed { at, when, of: "x".into(), ..Timed::default() })].into(), ..Later::default() };
         let (x, y) = (send(2, Some(80)), send(3, None));
         assert_eq!(both(Some(&send(1, Some(70))), &x, &y), y);
         assert_eq!(Later::decode(&x.encode()), Some(x));

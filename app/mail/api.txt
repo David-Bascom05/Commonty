@@ -80,6 +80,7 @@ crate::rules: impl Ready
 crate::rules: pub const RULES: &str
 crate::send: impl Person
 crate::send: impl Post<'_>
+crate::send: impl commonty_app_device::sitting::OfSitting for Hears
 crate::send: impl commonty_app_device::sitting::OfSitting for Trying
 crate::server: impl From<End> for Broke
 crate::server: impl From<String> for Broke

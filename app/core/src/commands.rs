@@ -614,6 +614,10 @@ pub enum Mail {
     /// the mails that wait because the mail service gave no answer, but for
     /// those the window has in hand
     SendWaiting { but: Vec<String> },
+    /// a draft sent by itself from `when` on (unix seconds), by the first of
+    /// the person's devices that is open then, while it says what it says now;
+    /// none: not by itself. `confirm` as in `Send`
+    SendLater { id: String, when: Option<u64>, #[serde(default)] confirm: BTreeMap<String, String> },
     /// mail to people outside Commonty: whether it can be sent, and how each
     /// that was sent in the last 30 days stands (`Outside`)
     Outside,
