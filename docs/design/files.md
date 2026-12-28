@@ -308,6 +308,9 @@ goes with the space's next round, also after a restart.
   stays. What someone opened or saved before, they may keep. Cut off, it is
   kept sealed on this device (`shared/taken`), shown as gone, and goes with a
   later round.
+  **Open, before `SPACE_WRITES` goes on:** that author is whoever saved the file
+  last, so one who only changed another's file counts as having put it there.
+  Nothing in the entry says who added it first.
 - Nothing new is stored in a space: a file given or taken back is the same
   edit of its list as in app 0.14. That version shows a given file and opens
   it, and no longer shows one that was taken back. It offers neither itself.
