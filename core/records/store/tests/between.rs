@@ -456,12 +456,14 @@ impl World<'_> {
                 if let Some(e) = self.wrong.take() {
                     std::panic::resume_unwind(e);
                 }
-                if !d.gone && !d.guest && stood(d.db()) {
-                    let shows = d.shows.clone();
-                    d.sent.extend(shows);
-                }
                 self.tell(deep, format!("{i} done after {} calls: {:?}", line.calls.get(), said.err().map(|e| e.to_string())));
                 d.db().refresh().unwrap();
+                if !d.gone && !d.guest && stood(d.db()) {
+                    // not what it only asks the person about
+                    let there = texts(d.db());
+                    let shows: Vec<String> = d.shows.intersection(&there).cloned().collect();
+                    d.sent.extend(shows);
+                }
                 d.look("a sync");
             }
         }
