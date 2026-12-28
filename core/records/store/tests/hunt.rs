@@ -3400,3 +3400,133 @@ fn a_newcomers_notes_stay_wherever_its_next_sync_breaks_off() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// A folder is copied with a note in it. That goes up in a second try, the
+/// first broken off, joined with what was written since on others' notes; then
+/// the copy is put back, and the next sync breaks off anywhere. Gives where the
+/// note was not shown or nothing more could be written, and where the play in
+/// the copy was not counted once and nobody asked
+fn a_copy_that_went_up_joined_is_put_back() -> [Vec<String>; 2] {
+    let (mut wrong, mut twice) = (Vec::new(), Vec::new());
+    for (two, tries, calls) in (0..36).chain([1000]).flat_map(|c| [(false, false, c), (false, true, c), (true, false, c), (true, true, c)]) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let second = Once(DirStore::create_local(&d.path().join("second")).unwrap());
+        let boxes: Vec<&dyn PieceStore> = if two { vec![&place, &second] } else { vec![&place] };
+        let through = |c: &mut Db, calls: i64| {
+            let first = Going(&place, calls.into());
+            let mut boxes: Vec<&dyn PieceStore> = vec![&first];
+            if two {
+                boxes.push(&second);
+            }
+            c.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string())
+        };
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let (mut b, mut c) = (open(&d.path().join("b"), 12), open(&at, 13));
+        add(&mut c, "in the copy");
+        c.edit(&T, |e| e.count([7; 16], PLAYS, 1)).unwrap();
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open(&at, 13);
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(1));
+        if tries {
+            let _ = through(&mut c, 3);
+            c.refresh().unwrap();
+        }
+        add(&mut b, "of b, more");
+        sync(&mut b, &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
+        add(&mut c, "since");
+        sync(&mut c, &boxes, days(1));
+        drop(c);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut c = open(&at, 13);
+        let said = through(&mut c, calls);
+        c.refresh().unwrap();
+        let shows = |c: &Db| c.list(&T, 10).into_iter().filter_map(|id| c.text(&T, id, A)).collect::<Vec<_>>();
+        let shown = shows(&c);
+        let more = c.edit(&T, |e| {
+            let id = e.new_record();
+            e.put(id, A, "more");
+        });
+        sync(&mut c, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+        let plays = [&b, &c].map(|db| db.total(&T, [7; 16], PLAYS));
+        let when = format!("two boxes {two}, a try before {tries}, broken off after {calls}, {said:?}");
+        if more.is_err() || !shown.iter().any(|t| t == "in the copy") {
+            wrong.push(format!("{when}: shows {shown:?}, writes {:?}; after a whole sync {:?}", more.map_err(|e| e.to_string()), shows(&c)));
+        }
+        if plays != [1; 2] && c.unsent().is_empty() {
+            twice.push(format!("{when}: after a whole sync {plays:?} plays of 1, nobody asked"));
+        }
+    }
+    [wrong, twice]
+}
+
+#[test]
+fn a_note_in_a_copy_stays_wherever_the_sync_of_the_folder_put_back_breaks_off() {
+    let [wrong, _] = a_copy_that_went_up_joined_is_put_back();
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+#[test]
+fn a_play_in_a_copy_is_counted_once_as_the_folder_is_put_back() {
+    let [_, twice] = a_copy_that_went_up_joined_is_put_back();
+    assert!(twice.is_empty(), "{} {twice:#?}", twice.len());
+}
+
+/// A folder is put back from an early copy, something is played there, and the
+/// folder is copied once more before it syncs. Then it syncs, and the second
+/// copy is put back too: the play is counted once, or the person is asked
+#[test]
+fn a_play_on_a_folder_put_back_twice_is_counted_once() {
+    let song = [7; 16];
+    let mut wrong = Vec::new();
+    for way in 0..32 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, first, second) = (d.path().join("c"), d.path().join("first"), d.path().join("second"));
+        let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+        let put_back = |from: &Path| {
+            fs::remove_dir_all(&at).unwrap();
+            copy_dir(from, &at);
+            open(&at, 13)
+        };
+        let go = |offers: bool| match offers {
+            true => open(&at, 13).checkpoint(&boxes).unwrap(),
+            false => sync(&mut open(&at, 13), &boxes, days(1)),
+        };
+        drop(open(&at, 13));
+        copy_dir(&at, &first);
+        if on(0) {
+            add(&mut a, "of a");
+        }
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+        go(on(1));
+        put_back(&first).edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        if on(2) {
+            sync(&mut b, &boxes, days(1));
+        }
+        copy_dir(&at, &second);
+        go(on(3));
+        if on(4) {
+            sync(&mut a, &boxes, days(1));
+        }
+        let mut c = put_back(&second);
+        for _ in 0..3 {
+            for db in [&mut c, &mut a, &mut b] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let total = [&a, &b, &c].map(|db| db.total(&T, song, PLAYS));
+        if total != [1; 3] && c.unsent().is_empty() {
+            wrong.push(format!("way {way:05b}: {total:?} of 1, nobody asked"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
