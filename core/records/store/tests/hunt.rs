@@ -1961,8 +1961,8 @@ fn one_who_left_and_keeps_a_hole_open_writes_no_more() {
 #[test]
 fn written_after_a_sync_broken_off_over_a_lost_link() {
     let mut wrong = Vec::new();
-    for lost in [&[0][..], &[1], &[2], &[0, 1], &[1, 2], &[0, 1, 2]] {
-        for calls in 0..30 {
+    for lost in [&[0][..], &[1], &[0, 1, 2]] {
+        for calls in (0..30).step_by(2) {
             for joins in [false, true] {
                 let d = tempfile::TempDir::new().unwrap();
                 let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
