@@ -267,10 +267,13 @@ fn history(seed: u64) {
         }
     }
     let left: Vec<usize> = (0..DEVICES).filter(|n| listed(&gone, *n) && devices[*n].wrote.is_some()).collect();
-    for _ in 0..4 {
+    for round in 0..4 {
         for &n in &left {
             let store = devices[n].store.get_or_insert_with(|| open(dir.path(), n, &gone, &logs));
+            let asked = store.unsent().len();
             store.sync_at(&boxes, now).unwrap_or_else(|e| panic!("seed {seed}: last sync {n} {e} {log:?}"));
+            // by then all is known: nothing is put to the person over and over
+            assert!(round < 3 || store.unsent().len() == asked, "seed {seed}: device {n} asks again; {log:?}");
         }
     }
     for &of in &left {
@@ -295,8 +298,9 @@ fn what_listed_devices_wrote_is_read_by_all_of_them() {
     // log found closed in the middle of a sync (8500315), one closed on other
     // batches than a restored folder held (9500978), an older folder recovered (20301687)
     // or put back (30301924), a closed batch lost to damage (30205592), a fork
-    // noted lower than it was (30003087)
-    for seed in (from..from + n).chain([98, 406, 8500315, 9500978, 20301687, 30003087, 30205592, 30301924]) {
+    // noted lower than it was (30003087), a log closed below what a folder since
+    // put back had sent (50003598) and below what had settled (50102211)
+    for seed in (from..from + n).chain([98, 406, 8500315, 9500978, 20301687, 30003087, 30205592, 30301924, 50003598, 50102211]) {
         history(seed);
     }
 }
