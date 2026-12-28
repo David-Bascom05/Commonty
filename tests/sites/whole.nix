@@ -27,6 +27,10 @@ in
       inherit inputs self;
       only = boxes;
       older = lib.optionals older boxes;
+      # a front door passes Git on to the other box, whose address it has from
+      # the signed boxes list
+      flat = ownerOnly;
+      listEvery = if ownerOnly then 60 else null;
     })
   ];
   nodes =

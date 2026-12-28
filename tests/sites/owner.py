@@ -51,5 +51,8 @@ with subtest("the owner's site is up beside it, and each name leads to its own")
 with subtest("a box whose Git is stopped passes a clone on to the other"):
     a2.succeed("systemctl stop commonty-git")
     a2.fail("curl -s -m 5 http://127.0.0.1:7490/api/v1/health")
+    # a box has the other's address once both have said theirs and read the
+    # list, once a minute here
+    a2.wait_until_succeeds(f"git ls-remote {GIT}/ann/blog.git refs/heads/main | grep -q {pushed()}", timeout=180)
     assert cloned(a2) == pushed()
     served(a2, "a page more")
