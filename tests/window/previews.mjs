@@ -83,7 +83,7 @@ const made = {
   "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
   "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
   "stand.step": stand(), "stand.IGS": stand(), "stand.x_t": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
-  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
+  "budget.xlsx": office.budget(), "budget2.xlsx": office.budget({ rent: 1300 }), "filtered.xlsx": office.budget({ only: "Rent" }), "large.xlsx": office.budget({ many: 60_000 }), "accounts.ods": office.accounts(), "report.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]) }), "report2.docx": office.report({ picture: png(240, 120, () => [30, 90, 160, 255]), title: "Another title" }), "letter.odt": office.letter(png(20, 10, () => [30, 90, 160, 255])), "cut.xlsx": office.budget().subarray(0, 900), "cut.docx": Buffer.from("no document"),
   "block.stl": binary(block([0, 0, 0], [100, 60, 10])), "block2.stl": binary(block([0, 0, 0], [100.004, 60, 10])),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
 };
@@ -141,6 +141,11 @@ const APP = `() => {
     if (ask.do === "lines") {
       steps.length = done; steps.push({ at: ask.columns ? [ask.sheet, 0, ask.at] : [ask.sheet, ask.at, 0], file: "budget2.xlsx", was: "budget.xlsx" }); done++;
       return { ...said({}, steps[done - 1].at), file: window.made["budget2.xlsx"] };
+    }
+    if (ask.do === "filtering") return { area: [0, 0, 60, 4] };
+    if (ask.do === "filter") {
+      steps.length = done; steps.push({ at: [ask.sheet, 0, ask.column ?? 0], file: "filtered.xlsx", was: "budget.xlsx" }); done++;
+      return { ...said({}, steps[done - 1].at), file: window.made["filtered.xlsx"] };
     }
     if (ask.do === "sort") return said({}, [ask.sheet, ask.area[0], 0]);
     if (ask.do === "undo" && steps[done - 1]?.file) { const s = steps[--done]; return { ...said(change([...cells]), s.at), file: window.made[s.was] }; }
@@ -468,6 +473,40 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.rest();
   hold(await asked("sort") === '[{"sheet":"Budget","area":[2,1,2,1],"column":1,"down":true}]' && await name() === "B3", `sorting is asked for ${at}: ${await asked("sort")}`);
   hold(await p.run("window.asked.filter((a) => a.do === 'sort').every((a) => Object.keys(a).sort().join() === 'area,column,do,down,now,session,sheet')"), `with nothing the app does not take ${at}`);
+  // filtered by one of the values of the column, picked from the list of them
+  await press(3, "A"); await known();
+  const filters = "[...p.querySelectorAll('.pv-looks button')].find((b) => b.textContent === 'Filter')", ticks = () => p.run("[...document.querySelectorAll('.pv-filter .all label')].map((l) => l.textContent + (l.querySelector('input').checked ? '+' : '')).join()");
+  await p.run(`${filters}.click()`);
+  await p.until("document.querySelector('.pv-filter .all label')", "the values of a column");
+  await p.rest();
+  hold(await ticks() === "Food+,Rent+,Savings+,Travel+", `each value once, all ticked ${at}: ${await ticks()}`);
+  await p.run("document.querySelector('.pv-filter > c-check input').click()");
+  hold(await ticks() === "Food,Rent,Savings,Travel" && await p.run("[...document.querySelectorAll('.pv-filter button')].find((b) => b.textContent === 'Apply').disabled"), `none ticked is no filter ${at}: ${await ticks()}`);
+  await p.run("[...document.querySelectorAll('.pv-filter .all label')].find((l) => l.textContent === 'Rent').click()");
+  await p.rest();
+  await p.keep(`cell-filter-${width}`);
+  hold(await p.run("(() => { const b = document.querySelector('.pv-filter').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth && b.bottom <= innerHeight; })()"), `the list fits the window ${at}`);
+  await p.run("[...document.querySelectorAll('.pv-filter button')].find((b) => b.textContent === 'Apply').click()");
+  await p.until("p.view.still && p.querySelector('.size').textContent.includes('Filtered by A')", "the rows filtered");
+  await p.rest();
+  const asks = JSON.parse(await asked("filter"))[0];
+  hold(JSON.stringify(asks.keep) === '{"texts":["Rent"],"blank":false,"days":[]}' && asks.column === 0 && JSON.stringify(asks.hidden.slice(0, 2)) === "[[2,4],[6,8]]" && asks.area.join() === "0,0,60,4", `what is wanted, and which rows are hidden ${at}: ${JSON.stringify(asks)}`);
+  hold(await p.run("window.asked.filter((a) => a.do === 'filter' || a.do === 'filtering').every((a) => Object.keys(a).sort().join() === (a.do === 'filter' ? 'area,column,do,hidden,keep,now,session,sheet' : 'area,column,do,session,sheet'))"), `with nothing the app does not take ${at}`);
+const seen = await p.run("[...p.querySelectorAll('.pane.side > .h')].map((h) => h.textContent).filter((t) => Number(t)).slice(0, 4).join()");
+  hold(seen === "1,2,6,10", `only its rows are shown ${at}: ${seen}`);
+  await p.run(`${filters}.click()`);
+  await p.until("document.querySelector('.pv-filter .all label')", "the values again");
+  hold(await ticks() === "Food,Rent+,Savings,Travel", `what is on is ticked ${at}: ${await ticks()}`);
+  await p.run("[...document.querySelectorAll('.pv-filter button')].find((b) => b.textContent === 'Show all rows').click()");
+  await p.until("JSON.parse(JSON.stringify(window.asked.filter((a) => a.do === 'filter'))).length === 2", "all rows asked for");
+  hold(await p.run("(() => { const a = window.asked.findLast((a) => a.do === 'filter'); return a.column === null && a.keep === null && a.hidden.length === 0; })()"), `all rows are shown again ${at}`);
+  await p.until("p.view.still", "the file as it is now");
+  await p.rest();
+  await p.run("p.querySelector('[aria-label=Undo]').click()"); await p.until("p.view.still", "one back"); await p.rest();
+  await p.run("p.querySelector('[aria-label=Undo]').click()");
+  await p.until("p.view.still && !p.querySelector('.size').textContent.includes('Filtered')", "as it was");
+  await p.rest();
+  await press(3, "B"); await known();
   if (!coarse) {
     // by its number a row is chosen whole, by its letter a column
     const head = (t, side) => p.run(`(() => { const b = [...p.querySelectorAll('.pane${side} > .h')].find((h) => h.textContent === '${t}').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);

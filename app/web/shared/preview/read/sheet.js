@@ -29,6 +29,7 @@ export class Grid {
     this.heights = []; // the same, of rows
     this.merged = [];
     this.links = new Map();
+    this.filters = []; // what is filtered (filter.js)
     this.frozen = [0, 0];
     this.lines = true;
     this.last = [-1, -1];
@@ -134,6 +135,11 @@ export class Grid {
       out.push(line.join("\t"));
     }
     return out.join("\n");
+  }
+  // one cell as it reads, what it holds, and whether that is a day
+  said_at(r, c) {
+    const i = this.#at(r, c), kind = i < 0 ? EMPTY : this.kind.a[i], said = kind === EMPTY ? null : this.text(kind, this.value.a[i], this.style.a[i]);
+    return { kind, value: i < 0 ? 0 : this.value.a[i], text: said ? said.text.replaceAll("\0", " ").trim() : "", day: Boolean(said?.day) };
   }
   // the place of row `r` among those there are, or of the first after it
   find(r) {

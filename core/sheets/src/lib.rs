@@ -6,6 +6,9 @@
 #![forbid(unsafe_code)]
 mod book;
 mod eval;
+mod filter;
+#[cfg(test)]
+mod filter_tests;
 mod follow;
 mod formula;
 mod functions;
@@ -24,6 +27,7 @@ mod xml;
 
 pub use book::{Book, Changed, Said, Shown};
 pub use formula::Area;
+pub use filter::{Filter, Keep};
 pub use shift::Lines;
 pub use styles::{Across, Colour, Look, Made, Numbers};
 use std::sync::Arc;

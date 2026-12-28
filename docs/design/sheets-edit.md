@@ -43,6 +43,8 @@ a file is shown is previews.md's.
 - Rows are sorted by the column of the cell chosen, from **Sort** over the sheet:
   all rows around it up to an empty row and column, or the table it is in,
   without their headings. Where several rows are chosen, those.
+- Rows are filtered by what a column reads, from **Filter** over the sheet: a list
+  of its values to tick. Which columns are filtered stands by the file's size.
 - Undo and Redo, as far back as it was opened, over a save too.
 - Nothing is written before Save. Leaving with changes asks first.
 - A cell that can't be changed says why: the sheet is protected, it belongs to
@@ -124,6 +126,25 @@ back by one Undo.
   with a result not worked out here, a formula that would mean cells past the
   sheet's edge, more than a million cells.
 
+## Filtering
+
+A filter is Excel's own: what is wanted of a column stands in the file
+(`<filters>`), and the rows it hides are hidden there. Excel opens it as it was
+left. `core/sheets/src/filter.rs` writes it, by the way rows and columns go.
+
+- It is over the table a cell is in, what is filtered already, or the rows
+  around, whose first is taken for headings. One sheet has one filter beside those
+  of its tables, as in Excel: another is refused while the first is on.
+- Excel filters by what a cell reads as, in its format, and days by the day.
+  Only the page knows that, so it finds the values and which rows are hidden
+  (`app/web/shared/preview/read/filter.js`); the app takes rows of the area alone.
+- Columns filtered together narrow each other. The list of one has the values
+  the others let through.
+- One of a kind not known here (the ten largest, a color, "contains") stays and
+  is on; the only thing it can be here is taken off.
+- `SUBTOTAL` counts only the rows a filter shows, and is worked out again.
+- It is not applied again by itself once a cell changes, as in Excel.
+
 ## What is saved
 
 - The file is written anew from the one opened. In a sheet only the changed
@@ -171,6 +192,9 @@ as any other.
 | rows put in or taken out leave a formula, rule, note, picture or chart at other cells | all that names cells moves by one rule, on every sheet; what is not known refuses; every cell compared | `everything_moves_along_with_rows_put_in`, `what_meant_rows_taken_out_says_so_and_the_rest_goes_up`, `a_change_that_can_t_be_followed_is_refused_and_changes_nothing`, `real_workbooks_are_the_same_once_rows_came_and_went` |
 | sorting tears a row apart, or loses one | whole rows of the block go; every row of real workbooks is there again, and undo gives the file as it was | `the_rows_meant_are_whole_and_without_their_headings`, `real_workbooks_have_the_same_rows_once_sorted` |
 | sorted rows leave a formula, link or note at another row, or a result that is of another | formulas follow by one rule and are worked out; links and notes are written anew; what can't go along refuses | `rows_are_sorted_with_their_formulas_as_in_excel`, `links_and_notes_go_with_their_rows`, `a_function_not_known_here_goes_along_with_its_last_result`, `what_can_t_be_sorted_is_refused_and_nothing_moves` |
+| a filter loses rows, or hides others than those said | rows are only marked hidden; read again, every cell and every hidden row is compared | `rows_are_hidden_as_excel_writes_it_and_come_back`, `real_workbooks_are_the_same_once_filtered` |
+| the window hides rows elsewhere, or writes XML of its own as a value | rows of the area alone, in order; values are escaped, 10,000 at most | `a_filter_that_can_t_be_is_refused_and_changes_nothing` |
+| a filter is taken for another than it is | days, cases, empty cells and kinds not known are told apart | tests/web/office.test.mjs, `a_table_is_filtered_in_its_own_file` |
 | other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
 | rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
 | what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |

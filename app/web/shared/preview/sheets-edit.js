@@ -5,12 +5,14 @@
 
 import { el } from "../../kit/dom.js";
 import "../../kit/button.js";
+import "../../kit/check.js";
 import { swatch } from "../../kit/colour.js";
 import "../../kit/iconbutton.js";
 import { contextMenu, menuButton } from "../../kit/menu.js";
 import "../../kit/notice.js";
 import { popover } from "../../kit/popover.js";
 import { adopt } from "../../kit/style.js";
+import "../../kit/search.js";
 import "../../kit/toolbar.js";
 import { regional } from "./read/format.js";
 
@@ -21,6 +23,7 @@ const COLOURS = [["Black", "#000000"], ["Dark gray", "#595959"], ["Gray", "#a6a6
   ["Light red", "#f8cbcb"], ["Light orange", "#fbe0c8"], ["Light yellow", "#fff2b3"], ["Light green", "#d3ebd3"], ["Light blue", "#cfe0f7"], ["Light purple", "#e4d3f0"]];
 const NUMBERS = [["General", "general"], ["Number", "number", "1,234.50"], ["Percent", "percent", "12.50%"], ["Dollars", "dollars", "$1,234.50"], ["Euros", "euros", "€1,234.50"], ["Pounds", "pounds", "£1,234.50"],
   ["Date", "date"], ["Time", "time", "18:30"], ["Text", "text"], null, ["One decimal more", "more"], ["One decimal fewer", "fewer"]];
+const LISTED = 300; // values of a column listed at once
 const PAGE = 0.9; // of what is in view, for Page Down
 
 adopt("preview-sheets-edit", `
@@ -32,6 +35,11 @@ adopt("preview-sheets-edit", `
 .pv-looks { flex: none; padding: 4px var(--s3); border-bottom: 1px solid var(--line); background: var(--bar); }
 .pv-colours { display: grid; grid-template-columns: repeat(6, auto); gap: 8px; justify-content: start; }
 @media (pointer: coarse) { .pv-colours { gap: 14px; } .pv-colours .c-swatch { width: 32px; height: 32px; } }
+.pv-filter { width: min(300px, calc(100vw - 32px)); }
+.pv-filter .all { margin: 0 -4px; padding: 0 4px; max-height: min(260px, 40vh); overflow: auto; overscroll-behavior: contain; }
+.pv-filter c-check span { overflow-wrap: anywhere; }
+.pv-filter .more { color: var(--ink-3); font-size: var(--t-sm); }
+.pv-filter .ends { display: flex; flex-wrap: wrap; gap: var(--s2); justify-content: flex-end; }
 .pv-line-said:not(:empty) { flex: none; padding: 8px var(--s3); border-bottom: 1px solid var(--line); background: var(--paper); font-size: var(--t-sm); }
 .pv-sheet.may .over { cursor: cell; user-select: none; -webkit-user-select: none; }
 .pv-sheet .sel { pointer-events: none; z-index: 2; border: 1px solid var(--focus); }
@@ -112,7 +120,45 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     changes({ do: "sort", area: [t, l, all ? 1_048_575 : b, r], column: at.c, down }, null, [at.r, at.c, at.r2, at.c2]);
     over.focus({ preventScroll: true });
   }
-  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), null, ink, ground, null, sides, null, numbers, null, sorts, lines] });
+  const filters = el("c-button", { label: "Filter", variant: "quiet", size: "small", disabled: true, onclick: filter });
+  let filtering = null, list = null; // the worker's answer waited for; the list that is open
+  const lists = (what) => new Promise((got, no) => { filtering = { got, no }; ask({ no: view.sheet().no, filter: what }); });
+  // the values of the column chosen, each to be ticked: the rows of the others are hidden
+  function filter() {
+    if (list) { list.close(); return; }
+    if (!at || moving()) return;
+    end(true);
+    tell(null);
+    const column = at.c, [t, l, b, r] = area(), sheet = view.name(), chosen = [t, l, t === 0 && b >= view.sheet().shown - 1 ? 1_048_575 : b, r];
+    turn(async () => {
+      const { area } = await asks({ do: "filtering", sheet, area: chosen, column });
+      let values = [], why = null;
+      try { ({ values } = await lists({ area, column })); } catch (e) { why = e; }
+      if (ended || view.name() !== sheet || at?.c !== column) return;
+      const on = view.sheet().filtered?.some((c) => c >= area[1] && c <= area[3]), ticked = new Set(values.filter((v) => v.on));
+      // one that can't be read can still be taken off
+      if (why && !on) throw why;
+      const box = el("div", { className: "all" }), more = el("div", { className: "more" }), label = (v) => v.text || "Empty cells";
+      const all = el("c-check", { label: "All", onchange: (e) => { for (const v of found()) if (e.detail) ticked.add(v); else ticked.delete(v); fill(); } });
+      let words = "";
+      const found = () => values.filter((v) => label(v).toLowerCase().includes(words));
+      const counts = () => { const f = found(), n = f.filter((v) => ticked.has(v)).length; all.checked = n > 0 && n === f.length; all.some = n > 0 && n < f.length; apply.disabled = !ticked.size; };
+      const fill = () => {
+        const f = found();
+        box.replaceChildren(...f.slice(0, LISTED).map((v) => el("c-check", { label: label(v), checked: ticked.has(v), onchange: (e) => { if (e.detail) ticked.add(v); else ticked.delete(v); counts(); } })));
+        more.textContent = f.length ? (f.length > LISTED ? `${(f.length - LISTED).toLocaleString("en")} more. Search to find them.` : "") : "Nothing found.";
+        counts();
+      };
+      const give = (column, wanted) => { list.close(); changes({ do: "filter", filter: { area, column, wanted } }, null, [at.r, at.c, at.r2, at.c2]); over.focus({ preventScroll: true }); };
+      const off = () => el("c-button", { label: "Show all rows", variant: "secondary", size: "small", onclick: () => give(null, null) });
+      const apply = el("c-button", { label: "Apply", variant: "primary", size: "small", onclick: () => give(column, ticked.size === values.length ? null : [...ticked]) });
+      list = popover(filters, { label: `Filter by column ${view.letters(column)}`, className: "pv-filter", onclose: () => { list = null; }, body: why ? [el("div", { text: why.message }), off()] : [
+        el("c-search", { label: "Search values", size: "small", oninput: (e) => { if (typeof e.detail !== "string") return; words = e.detail.toLowerCase(); fill(); } }), all, box, more,
+        el("div", { className: "ends" }, ...(on ? [off()] : []), apply)] });
+      if (!why) fill();
+    });
+  }
+  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), null, ink, ground, null, sides, null, numbers, null, sorts, filters, lines] });
   // rows or columns put in beside those chosen, or those taken out. A row chosen whole offers no columns
   function LINES() {
     const [t, l, b, r] = joined(), s = view.sheet(), rows = b - t + 1, columns = r - l + 1, all = [l === 0 && r >= s.lefts.length - 2, t === 0 && b >= s.shown - 1];
@@ -140,7 +186,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   }
   function downs() {
     for (const [k, b] of Object.entries(marks)) { b.disabled = !at; b.pressed = Boolean(at && has.look[k]); }
-    for (const b of [ink, ground, sides, numbers, sorts, lines]) b.disabled = !at;
+    for (const b of [ink, ground, sides, numbers, sorts, filters, lines]) b.disabled = !at;
     sides.icon = `align-${["center", "right"].includes(has.look.across) ? has.look.across : "left"}`;
   }
   function dress(what) {
@@ -282,16 +328,17 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   }
   // `sum`: a formula typed, [row, column, text]: one that is refused goes back into its cell, to be put right
   function changes(what, sum = null, goes = null) {
-    const sheet = view.name(), shifting = what.do === "lines" || what.do === "sort", so_far = refused;
+    const sheet = view.name(), shifting = ["lines", "sort", "filter"].includes(what.do), so_far = refused;
     if (moving()) return;
     if (shifting) shifts++;
     tell(null);
     // of a large file it takes seconds, in which nothing can be typed
-    const long = shifting ? setTimeout(() => { if (!ended) note(what.do === "sort" ? "The rows are being sorted." : "The rows and columns are being moved."); }, 700) : 0;
+    const long = shifting ? setTimeout(() => { if (!ended) note(what.do === "sort" ? "The rows are being sorted." : what.do === "filter" ? "The rows are being filtered." : "The rows and columns are being moved."); }, 700) : 0;
     turn(async () => {
       // what was typed just before was refused and is to be put right first: nothing moves under it
       if (shifting && refused !== so_far) { clearTimeout(long); shifts--; return; }
-      try { heard(await asks({ do: what.do, sheet, ...what, ...(what.do === "dress" ? {} : { now: moment() }) }), false, goes); } catch (e) {
+      // which rows are hidden the worker knows, by how the cells read
+      try { if (what.filter) what = { do: "filter", ...(await lists(what.filter)).ask }; heard(await asks({ do: what.do, sheet, ...what, ...(what.do === "dress" ? {} : { now: moment() }) }), false, goes); } catch (e) {
         refused++;
         known.key = "";
         if (sum && !now && !ended && at && view.name() === sheet) { choose(sum[0], sum[1]); last.then(() => { if (!now && !ended && at && at.r === sum[0] && at.c === sum[1]) begin(sum[2], false); }); } else look();
@@ -456,6 +503,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     heard(data) {
       if (data.is === "sum") { summed?.(data.sum); return true; }
       if (data.is === "look") { if (has.style === data.style) { has.look = data.look; downs(); } return true; }
+      if (data.is === "filter") { const f = filtering; filtering = null; if (data.why) f?.no(new Error(data.why)); else f?.got(data); return true; }
       if (data.is === "words") { if (words?.of === data.of) words.text = data.text; return true; }
       return false;
     },

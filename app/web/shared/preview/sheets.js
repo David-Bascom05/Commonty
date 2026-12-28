@@ -122,7 +122,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
   // more than half the window that stands still leaves too little that moves
   const told = (sheet) => {
     const rows = count(sheet.rows, "row", "rows"), less = sheet.shown < sheet.rows ? `, the first ${sheet.shown.toLocaleString("en")} shown` : "";
-    size.textContent = `${rows}${less}, ${count(sheet.columns, "column", "columns")}${sheet.left.length ? `. Not shown: ${[...new Set(sheet.left)].join(", ")}` : ""}`;
+    size.textContent = `${rows}${less}, ${count(sheet.columns, "column", "columns")}${sheet.filtered?.length ? `. Filtered by ${sheet.filtered.map(letters).join(", ")}` : ""}${sheet.left.length ? `. Not shown: ${[...new Set(sheet.left)].join(", ")}` : ""}`;
   };
   const still = ({ tops, frozen: [r, c] }) => [tops[r] > (over.clientHeight || 500) * 0.6 ? 0 : r, lefts[c] > (over.clientWidth || 700) * 0.6 ? 0 : c];
   function lay(sheet) {

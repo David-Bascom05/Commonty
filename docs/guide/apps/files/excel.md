@@ -1,6 +1,6 @@
 ---
 title: Change an Excel file
-description: Type values and formulas into an Excel file in Files, change how cells look, sort, insert and delete rows and columns, and save it as a new version.
+description: Type values and formulas into an Excel file in Files, change how cells look, sort, filter, insert and delete rows and columns, and save it as a new version.
 ---
 
 You can change the cells of your own Excel files (.xlsx, .xlsm) in Files. What you save is still an Excel file, with its charts, formats and macros as they were.
@@ -50,6 +50,14 @@ Formulas, charts, notes and pictures move along. A formula that used only delete
 The rows around the cell are sorted, up to the next empty row and column. Each row stays whole, and headings stay on top. Hidden rows stay where they are. A total right under the rows is sorted with them, so choose only the rows above it.
 
 A formula moves with its row. A formula somewhere else that uses a sorted cell keeps the address, so it now uses whatever stands there. Rows with joined cells can't be sorted here.
+
+## Show only some rows
+
+1. Choose a cell in the column to filter by, and choose **Filter** above the sheet.
+2. Tick the values to keep. **All** ticks or unticks every one.
+3. Choose **Apply**. The other rows are hidden, not deleted.
+
+Filter by another column to narrow it down further. To see everything again, choose **Filter**, then **Show all rows**. The filter is saved with the file, and Excel shows it too. After you change a cell, choose **Filter** and **Apply** again to bring the rows up to date.
 
 ## When a cell shows ?
 

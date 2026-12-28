@@ -2,7 +2,9 @@
 // when it is looked at, and of it the cells in view (sheets.js).
 "use strict";
 
+import { Bad } from "./read/bytes.js";
 import { regional } from "./read/format.js";
+import { filtered, values } from "./read/filter.js";
 import { serve } from "./read/given.js";
 import { ods } from "./read/ods.js";
 import { xlsx } from "./read/xlsx.js";
@@ -20,7 +22,7 @@ async function look(side, no) {
   if (may && !read.has(no)) { had.grid.edit = true; had.grid.put(later.get(no) ?? []); later.delete(no); Object.assign(had, had.grid.measured()); }
   read.set(no, had);
   const { rows, columns, shown, lefts, tops, frozen, lines, left, merged } = had;
-  return { side, no, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [], files };
+  return { side, no, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [], files, filtered: [...new Set(had.grid.filters.flatMap((f) => [...f.columns.keys()]))].sort((a, b) => a - b) };
 }
 
 // of the bytes shown: those changed must be the same (core/sheets, sum)
@@ -70,10 +72,18 @@ serve(["xlsx", "ods"], async ({ kind, old, now, edit }) => {
   postMessage({ is: "done", old: about(books.old), now: about(books.now), sheet: await look(side, books[side].first) });
 }, (data) => { const turn = last.then(() => answer(data)); last = turn.catch(() => {}); return turn; }); // one after the other: a file read anew takes its time
 
-async function answer({ side, no, block, sum, put, words, look: style }) {
+async function answer({ side, no, block, sum, put, words, look: style, filter }) {
   if (sum) { postMessage({ is: "sum", sum: sumOf(books.given) }); return; }
   if (words) { postMessage({ is: "words", of: words.join(), text: books.now.read.get(no).grid.words(...words) }); return; }
   if (style !== undefined) { const { bold, italic, under, colour, ground, across } = books.now.looks[style] ?? {}; postMessage({ is: "look", style, look: { bold, italic, under, colour, ground, across } }); return; }
+  // the values of a column to choose from, or the rows hidden once some are
+  if (filter) {
+    const { grid, from1904 } = books.now.read.get(no), { area, column, wanted } = filter;
+    let said;
+    try { said = wanted === undefined ? { values: values(grid, area, column, from1904) } : { ask: filtered(grid, area, column, wanted, from1904) }; } catch (e) { if (!(e instanceof Bad)) throw e; said = { why: e.message }; }
+    postMessage({ is: "filter", ...said });
+    return;
+  }
   if (put?.file) await anew(put.file, no);
   if (put) { const grown = changed(no, put); if (!put.file) { tells(no, grown); return; } side = "now"; }
   if (!block) { postMessage({ is: "sheet", sheet: await look(side, no) }); return; }

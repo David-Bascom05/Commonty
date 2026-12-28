@@ -113,6 +113,8 @@ pub(crate) struct Sheet {
     pub(crate) pivots: Vec<Area>,
     pub(crate) locked: bool,
     pub(crate) hidden: BTreeSet<u32>,
+    /// what is filtered, its headings with it, and whether a column of it is
+    pub(crate) filter: Option<(Area, bool)>,
     /// the looks a new cell gets: of its row, or of its column (from, to, style)
     pub(crate) row_looks: HashMap<u32, u32>,
     pub(crate) column_looks: Vec<(u32, u32, u32)>,
@@ -145,6 +147,7 @@ pub(crate) struct Table {
     pub(crate) head: u32,
     pub(crate) foot: u32,
     pub(crate) columns: Vec<String>,
+    pub(crate) filter: Option<(Area, bool)>,
 }
 
 /// A cell as it is now

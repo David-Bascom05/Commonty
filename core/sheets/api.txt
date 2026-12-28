@@ -14,6 +14,7 @@ crate: impl std::error::Error for Refused
 crate: impl std::fmt::Display for Refused
 crate: pub fn sum(bytes: &[u8]) -> u32
 crate: pub use book::
+crate: pub use filter::
 crate: pub use formula::Area
 crate: pub use shift::Lines
 crate: pub use styles::
@@ -62,6 +63,19 @@ crate::book: impl Sheet
 crate::book: pub struct Book
 crate::eval: impl Eval<'_>
 crate::eval: impl Many
+crate::filter: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Keep
+crate::filter: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Keep :: pub blank: bool
+crate::filter: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Keep :: pub days: Vec<(u32, u32, u32)>
+crate::filter: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Keep :: pub texts: Vec<String>
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub area: Area
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub column: Option<u32>
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub hidden: Vec<(u32, u32)>
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub keep: Option<Keep>
+crate::filter: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Filter :: pub sheet: usize
+crate::filter: impl Book
+crate::filter: impl Book :: pub fn filter(&mut self, f: &Filter, now: f64) -> Result<Changed, Refused>
+crate::filter: impl Book :: pub fn to_filter(&self, sheet: usize, chosen: Area, column: u32) -> Result<Area, Refused>
 crate::follow: impl Move
 crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area
 crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area :: pub bottom: u32

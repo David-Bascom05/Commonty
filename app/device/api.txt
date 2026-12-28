@@ -479,11 +479,17 @@ crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: 
 crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub italic: Option<bool>
 crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub numbers: Option<String>
 crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Dress :: pub under: Option<bool>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep :: pub blank: bool
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep :: pub days: Vec<(u32, u32, u32)>
+crate::files: #[derive(Clone, Debug, Default, Deserialize)] pub struct Keep :: pub texts: Vec<String>
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Close { session: u64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Copy { session: u64, sheet: String, area: [u32; 4], cut: bool }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Dress { session: u64, sheet: String, area: [u32; 4], look: Dress }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Filter { session: u64, sheet: String, area: [u32; 4], column: Option<u32>, keep: Option<Keep>, hidden: Vec<(u32, u32)>, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Filtering { session: u64, sheet: String, area: [u32; 4], column: u32 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Open { name: String, sum: u32 }

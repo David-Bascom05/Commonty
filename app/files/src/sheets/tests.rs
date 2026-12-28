@@ -140,6 +140,21 @@ fn rows_are_sorted_and_saved_and_a_refusal_says_why() {
 }
 
 #[test]
+fn rows_are_filtered_and_saved_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[120, 0, "Name"], [120, 1, "Cost"], [121, 0, "pear"], [121, 1, "3"], [122, 0, "fig"], [122, 1, "2"], [123, 0, "=SUBTOTAL(9,B122:B123)"]])).unwrap();
+    let area = ask(&d, json!({ "do": "filtering", "session": s, "sheet": "Budget", "area": [121, 0, 122, 0], "column": 0 })).unwrap()["area"].clone();
+    assert_eq!(area, json!([121, 0, 122, 1]));
+    let filter = |hidden: Value| ask(&d, json!({ "do": "filter", "session": s, "sheet": "Budget", "area": [120, 0, 122, 1], "column": 0, "keep": { "texts": ["fig"], "blank": false, "days": [] }, "hidden": hidden, "now": 46382.5 }));
+    assert!(filter(json!([[120, 121]])).is_err());
+    assert!(filter(json!([[121, 121]])).unwrap()["file"].is_string());
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 121, 1), holds(&d, 123, 0)), (Holds::Number(3.0), Holds::Number(2.0)));
+}
+
+#[test]
 fn a_look_is_given_told_to_the_page_and_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = device(tmp.path());

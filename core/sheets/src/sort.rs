@@ -150,19 +150,16 @@ impl Book {
         Some(Block { area: a, heads })
     }
 
-    /// The rows a person means who chose these cells, without their headings:
-    /// from one cell, or whole columns, all of the block; from several rows
-    /// those. Always as wide as the block: a row is never torn apart
-    pub fn to_sort(&self, sheet: usize, chosen: Area, column: u32) -> Result<Area, Refused> {
-        const NOTHING: Refused = Refused("There are no rows to sort here.");
-        let s = self.sheets.get(sheet).filter(|s| s.file.is_some() && chosen.is_real()).ok_or(NOTHING)?;
+    /// The rows a person means who chose these cells, with their headings: from
+    /// one cell, or whole columns, all of the block; from several rows those.
+    /// Always as wide as the block: a row is never torn apart
+    pub(crate) fn meant(&self, sheet: usize, chosen: Area, column: u32) -> Option<Block> {
+        let s = self.sheets.get(sheet).filter(|s| s.file.is_some() && chosen.is_real())?;
         let last = s.columns.iter().filter_map(|c| c.rows.last()).max().copied().unwrap_or(0);
-        let own = s.columns.get(column as usize);
-        let block = if chosen.top == 0 && chosen.bottom >= last {
+        if chosen.top == 0 && chosen.bottom >= last {
             // the longest the column goes through, not a title above it
-            let mut best: Option<Block> = None;
-            let mut next = 0;
-            for r in own.map_or(&[][..], |c| &c.rows[..]) {
+            let (mut best, mut next) = (None::<Block>, 0);
+            for r in s.columns.get(column as usize).map_or(&[][..], |c| &c.rows[..]) {
                 if *r < next {
                     continue;
                 }
@@ -172,21 +169,20 @@ impl Book {
                     best = Some(b);
                 }
             }
-            best
-        } else {
-            self.block(sheet, chosen.top, column)
-        };
-        let mut b = block.ok_or(NOTHING)?;
-        let some = chosen.top != chosen.bottom && !(chosen.top == 0 && chosen.bottom >= last);
-        if some {
-            let heads = if chosen.top <= b.area.top { (b.area.top + b.heads).saturating_sub(chosen.top) } else { 0 };
-            b = Block { area: Area { top: chosen.top, bottom: chosen.bottom.min(last), ..b.area }, heads };
+            return best;
         }
-        let area = Area { top: b.area.top + b.heads, ..b.area };
-        if area.bottom <= area.top || !(area.left..=area.right).contains(&column) {
-            return Err(NOTHING);
+        let b = self.block(sheet, chosen.top, column)?;
+        if chosen.top == chosen.bottom {
+            return Some(b);
         }
-        Ok(area)
+        let heads = if chosen.top <= b.area.top { (b.area.top + b.heads).saturating_sub(chosen.top) } else { 0 };
+        Some(Block { area: Area { top: chosen.top, bottom: chosen.bottom.min(last), ..b.area }, heads })
+    }
+
+    /// The same without their headings
+    pub fn to_sort(&self, sheet: usize, chosen: Area, column: u32) -> Result<Area, Refused> {
+        let b = self.meant(sheet, chosen, column);
+        b.map(|b| Area { top: b.area.top + b.heads, ..b.area }).filter(|a| a.bottom > a.top && (a.left..=a.right).contains(&column)).ok_or(Refused("There are no rows to sort here."))
     }
 
     /// Whether the first row says what the others are: words over something

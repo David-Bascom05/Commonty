@@ -262,7 +262,7 @@ impl Mover<'_> {
             return Err(Refused("One of these rows holds the buttons of a filter. Take the filter off in Excel first."));
         }
         if self.by.columns && self.by.cuts(a) && n.kid("filterColumn").is_some() {
-            return Err(Refused("A filter is on over these columns. Take it off in Excel first."));
+            return Err(Refused("A filter is on over these columns. Show all rows first."));
         }
         self.place(n, "ref")
     }

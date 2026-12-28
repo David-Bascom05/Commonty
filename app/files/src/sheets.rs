@@ -7,7 +7,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::files::{Dress, Sheet};
 use commonty_app_device::sitting::OfSitting;
 use base64::Engine;
-use commonty_sheets::{Across, Area, Book, Changed, Colour, Lines, Look, Made, Numbers, Order, Value as Holds};
+use commonty_sheets::{Across, Area, Book, Changed, Colour, Filter, Keep, Lines, Look, Made, Numbers, Order, Value as Holds};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -45,7 +45,7 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
         Sheet::Open { name, sum } => open(d, name, *sum),
         Sheet::Close { session } => memory(d, |o| o.books.remove(session)).map(|_| Value::Null),
         Sheet::Save { session } => with(d, *session, |one| save(d, one)),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Filtering { session, .. } | Sheet::Filter { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
     }
 }
 
@@ -72,6 +72,14 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
             let sheet = place(book, sheet)?;
             let meant = book.to_sort(sheet, area_of(area), *column).map_err(|e| e.0)?;
             book.sort(sheet, meant, *column, *down, *now).map_err(|e| e.0)?
+        }
+        Sheet::Filtering { sheet, area, column, .. } => {
+            let a = book.to_filter(place(book, sheet)?, area_of(area), *column).map_err(|e| e.0)?;
+            return Ok(json!({ "area": [a.top, a.left, a.bottom, a.right] }));
+        }
+        Sheet::Filter { sheet, area, column, keep, hidden, now, .. } => {
+            let keep = keep.as_ref().map(|k| Keep { texts: k.texts.clone(), blank: k.blank, days: k.days.clone() });
+            book.filter(&Filter { sheet: place(book, sheet)?, area: area_of(area), column: *column, keep, hidden: hidden.clone() }, *now).map_err(|e| e.0)?
         }
         Sheet::Undo { .. } => book.undo(),
         Sheet::Redo { .. } => book.redo(),
