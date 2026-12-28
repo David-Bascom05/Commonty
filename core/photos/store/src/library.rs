@@ -1194,7 +1194,7 @@ impl Photos {
     pub fn undrawn(&self, b: &dyn Blobs) -> Result<Vec<[u8; 32]>, String> {
         let without: Vec<[u8; 32]> = self.lib.items.values().filter(|i| i.trashed.is_none() && !(self.packed(Size::Grid, &i.id) && self.packed(Size::Grid2x, &i.id))).map(|i| i.id).collect();
         // a pack not read may be the one that holds it
-        if without.is_empty() || self.unread > 0 { return Ok(Vec::new()); }
+        if without.is_empty() || !self.unread.is_empty() { return Ok(Vec::new()); }
         let screens: BTreeSet<String> = b.list("photos/s/")?.into_iter().map(|(n, _)| n).collect();
         Ok(without.into_iter().filter(|id| screens.contains(&screen_name(id))).collect())
     }
