@@ -138,6 +138,11 @@
 .ph-cards { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .ph-cards.backup { grid-template-rows: minmax(0, 1fr) auto; }
 .ph-cards.import { grid-template-rows: auto minmax(0, 1fr); }
+@media (max-width: 920px) {
+  .ph-page .ph-cards.import { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .ph-page.ph-full:has(.ph-cards.import) { height: auto; overflow: visible; }
+  .ph-full .ph-main:has(.ph-cards.import) { height: auto; }
+}
 .ph-cards > .wide { grid-column: 1 / -1; }
 .ph-cards > .fill { min-height: 0; overflow: auto; }
 .ph-card .ph-tools { margin-top: auto; padding-top: 6px; }
@@ -145,6 +150,7 @@
 .ph-folders .ph-line { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line > span { flex: 1; }
+.ph-line > c-button, .ph-tools > c-button { flex: none; }
 /* its tools are in rows here: a line between two is no line between them */
 @media (max-width: 1080px) { .ph-ed-strip .ph-ed-line { display: none; } }
 @media (max-width: 720px) {
