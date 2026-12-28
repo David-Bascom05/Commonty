@@ -2001,7 +2001,7 @@ fn desktop() -> Vec<Step> {
         s("MoviesFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__movies.first)} ms`) && window.__movies.first < 100"),
         s("MoviesRibbon", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t').textContent === 'Severance').click()", "=document.querySelectorAll('.mv-title .mv-ep').length === 6 && document.querySelector('.mv-ep[aria-current=true] .n')?.textContent === '4'"),
         // a link to the season that is shown, for people without Commonty (links.md)
-        s("MoviesSeasonLink", "__w.click('.mv-eps-top button', 'Copy link to season 1')", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.')"),
+        s("MoviesSeasonLink", "__w.click('.mv-eps-top button', 'Copy link to season 2')", "=document.querySelector('.lk-popup .val')?.textContent.startsWith('https://links.')"),
         s("MoviesSeasonLinkEnd", "__w.click('.c-popup-foot button', 'End link'); setTimeout(() => __w.click('.c-popup-foot button', 'End link'), 400)", "=!document.querySelector('.c-popup') && document.querySelectorAll('.mv-title .mv-ep').length === 6"),
         s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
         s("MoviesSeek", "(() => { window.__movies.seek = -1; document.querySelector('.mv-player video').currentTime = 2; })()", "=(window.__note = `seek ${Math.round(window.__movies.seek)} ms`) && window.__movies.seek >= 0 && window.__movies.seek < 100"),

@@ -543,6 +543,44 @@ fn what_a_lost_device_had_fetched_comes_to_another() {
 }
 
 #[test]
+fn a_links_key_stays_while_a_file_for_it_is_left_with_another_device() {
+    let w = world();
+    let (id, address) = a_link_that_takes(&w, None);
+    until("the page may add", || { sent_and_looked(&w.ann); opened(w.site, &address, None).unwrap().0.adds });
+    sync(&w.phone);
+    let hold = w.ann.test_collect_none();
+    let film: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
+    assert_eq!(add_to(&w, &address, "film.mp4", &film), 200);
+    // the phone begins to fetch it and is closed: for ten minutes the box
+    // tells the laptop nothing of it
+    let account = w.phone.account_key().unwrap();
+    let list: Value = serde_json::from_slice(&w.phone.link_waits("GET", &account, "list", "").unwrap().1).unwrap();
+    let one = list["files"][0].clone();
+    let (to, file) = (one["link"].as_str().unwrap(), one["id"].as_str().unwrap());
+    let got = w.phone.link_waits("GET", &account, &format!("get {to} {file}"), &format!("/{to}/{file}?from=0&to=100")).unwrap();
+    assert_eq!((got.0, got.1.len()), (200, 100));
+    w.phone.lock(Why::Asked);
+    ask(&w.ann, json!({ "do": "end", "id": id }));
+    drop(hold);
+    let key = || w.ann.get_file(&format!(".commonty/links/{id}/adding")).is_ok();
+    let from = Instant::now();
+    while from.elapsed() < Duration::from_secs(6) {
+        sent_and_looked(&w.ann);
+    }
+    assert_eq!(waits_there(&w), 1);
+    assert!(key(), "the only key to a file that still waits is gone");
+    // (started again, the box forgets who was fetching)
+    w.door.abort();
+    let listener = until("the port again", || w.rt.block_on(tokio::net::TcpListener::bind(w.listen)).ok());
+    w.rt.spawn(serving::run((w.config)(), Box::new(Http::new(&w.url)), listener));
+    until("the laptop took it", || { sent_and_looked(&w.ann); (waits_there(&w) == 0).then_some(()) });
+    assert!(w.ann.get_file("Added by link/Trip/film.mp4").unwrap().to_vec() == film);
+    until("and then the key goes", || { sent_and_looked(&w.ann); (!key()).then_some(()) });
+    w.ann.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+#[test]
 fn two_devices_that_fetch_at_once_take_each_file_once() {
     let w = world();
     let (id, address) = a_link_that_takes(&w, None);

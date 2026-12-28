@@ -10,7 +10,7 @@ use commonty_app_device::links::{From, Made, Want};
 use commonty_photos_core::index::civil;
 use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
-use commonty_photos_core::{exif, fingerprint, whereabouts};
+use commonty_photos_core::{fingerprint, whereabouts};
 use commonty_photos_store::library::{read_original, Photos, MOST_READ};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -148,8 +148,7 @@ fn theirs_as_given(album: &str, e: &Value, size: Option<u64>, names: &mut BTreeS
 /// A photo without its place, or an error.
 fn nowhere(mut b: Vec<u8>) -> Result<Vec<u8>, String> {
     whereabouts::blank(&mut b);
-    let said = exif::read(&b);
-    if said.lat.is_some() || said.lon.is_some() {
+    if whereabouts::says_where(&b) {
         return Err("where a photo was taken could not be taken out".into());
     }
     Ok(b)
