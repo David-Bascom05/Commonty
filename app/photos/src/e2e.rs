@@ -664,7 +664,7 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
         months.as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>()
     };
     let phone = APhone { dir: tempfile::tempdir().unwrap(), listed: Default::default(), now: Default::default(), lists: Default::default(), opened: Default::default() };
-    phone.says(|n| *n = crate::photos_phone::Now { allowed: "none".into(), unmetered: true, charging: false, mark: "1".into() });
+    phone.says(|n| *n = crate::photos_phone::Now { allowed: "none".into(), unmetered: true, charging: false, mark: "1".into(), whole: false });
     phone.has("DCIM/Camera", "one.jpg", b"one");
     phone.has("Pictures/Screenshots", "shot.png", b"a screen");
     let now = commonty_app_device::device::now() as i64;
@@ -691,30 +691,39 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
     let lists = phone.lists.load(std::sync::atomic::Ordering::SeqCst);
     d.phone_backup_pass(&phone, now);
     assert_eq!(phone.lists.load(std::sync::atomic::Ordering::SeqCst), lists);
+    // a photo just taken: at once where the phone lists none before it is
+    // whole, else once it has stayed as it is for a minute
+    phone.has("DCIM/Camera", "now.jpg", b"now");
+    phone.listed.lock().unwrap()[0].modified = now - 2;
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 1);
+    phone.says(|n| n.whole = true);
+    d.phone_backup_pass(&phone, now);
+    assert_eq!(names(), 2);
     // not on Wi-Fi, then not charging: they wait, and the page can say for what
     phone.has("DCIM/Camera", "two.jpg", b"two");
     phone.says(|n| n.unmetered = false);
     d.phone_backup_pass(&phone, now);
-    assert_eq!((names(), &d.phone_backup_view(&phone).unwrap()["waits"]), (1, &"wifi".into()));
+    assert_eq!((names(), &d.phone_backup_view(&phone).unwrap()["waits"]), (2, &"wifi".into()));
     assert_eq!(set(serde_json::json!({ "wifi": false, "charging": true }))["waits"], "charging");
     d.phone_backup_pass(&phone, now);
-    assert_eq!(names(), 1);
+    assert_eq!(names(), 2);
     phone.says(|n| n.charging = true);
     d.phone_backup_pass(&phone, now);
-    assert_eq!(names(), 2);
+    assert_eq!(names(), 3);
     // a folder chosen goes up, one let go does not; what is up stays
     set(serde_json::json!({ "at": 1, "chosen": true }));
     d.phone_backup_pass(&phone, now);
-    assert_eq!(names(), 3);
+    assert_eq!(names(), 4);
     set(serde_json::json!({ "at": 0, "chosen": false }));
     phone.has("DCIM/Camera", "three.jpg", b"three");
     d.phone_backup_pass(&phone, now);
-    assert_eq!(names(), 3);
+    assert_eq!(names(), 4);
     // folders changed while photos go up: the rest of the one let go stays,
     // and the one chosen follows at once
     set(serde_json::json!({ "at": 0, "chosen": true }));
     d.phone_backup_pass(&phone, now);
-    assert_eq!(names(), 4);
+    assert_eq!(names(), 5);
     set(serde_json::json!({ "at": 1, "chosen": false }));
     for n in ["four.jpg", "five.jpg"] { phone.has("DCIM/Camera", n, n.as_bytes()); }
     phone.has("Pictures/Screenshots", "more.png", b"another screen");
@@ -727,7 +736,7 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
         set(serde_json::json!({ "at": 1, "chosen": true }));
         answer.send(()).unwrap();
     });
-    assert_eq!(names(), 6, "five.jpg and more.png, not four.jpg");
+    assert_eq!(names(), 7, "five.jpg and more.png, not four.jpg");
     // the app installed again on a phone: the same bytes make no second
     // entry, under another name and in Trash too; the new one goes up
     let p = crate::photos::library_of(&d).unwrap();
@@ -743,7 +752,7 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
     set(serde_json::json!({ "on": true, "wifi": false }));
     d.phone_backup_pass(&phone, now);
     assert_eq!(names(), left + 1, "four.jpg alone");
-    assert_eq!(d.phone_backup_view(&phone).unwrap()["there"], 6);
+    assert_eq!(d.phone_backup_view(&phone).unwrap()["there"], 7);
 }
 
 // A photo added on one device is in the other's library on the next signal,

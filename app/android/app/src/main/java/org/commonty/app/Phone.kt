@@ -216,6 +216,8 @@ object Phone {
             .put("allowed", galleryAllowed(context))
             .put("unmetered", net.activeNetwork != null && !net.isActiveNetworkMetered)
             .put("charging", power.isCharging)
+            // from Android 10 on one still being written is not listed
+            .put("whole", Build.VERSION.SDK_INT >= 29)
         // photos picked one by one change no mark: listed anew each time
         if (Build.VERSION.SDK_INT >= 30 && galleryAllowed(context) == "all") {
             try {
