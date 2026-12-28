@@ -285,8 +285,6 @@ pub struct Parts {
     back: std::sync::Condvar,
     // held by the unlock under way
     unlocking: Mutex<()>,
-    // held while the keys this device had are taken out of the account
-    pub(crate) old_keys: Mutex<()>,
     // the waits begun for a sync under way, for the test of it
     #[cfg(test)]
     queued: std::sync::atomic::AtomicUsize,
@@ -693,7 +691,6 @@ impl Device {
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             unlocking: Mutex::new(()),
-            old_keys: Mutex::new(()),
             #[cfg(test)]
             queued: Default::default(),
             #[cfg(test)]
@@ -1041,9 +1038,6 @@ impl Device {
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         self.send_users_pending();
-        if let Err(e) = self.old_keys_out() {
-            eprintln!("this device's old key is still in the account: {e}");
-        }
         // the order of git repositories' records, at the users service (hooks.rs)
         crate::hooks::users_ready(self);
         // the fleet owner's app takes the pinned boxes nobody owns yet
