@@ -135,6 +135,7 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
             d.sign_in(&SignIn::Hold { invite: fleet.invite.clone(), name: "ann".into() }).unwrap();
             std::fs::write(at.join("recovery-key"), d.test_sign_up(pin()).unwrap().recovery.unwrap()).unwrap();
             goes_on(&d);
+            known(&d, fleet);
             std::fs::write(at.join("invites.json"), json!([d.test_invite(None), d.test_invite(None)]).to_string()).unwrap();
         }
         "new" => {
@@ -200,8 +201,8 @@ fn seen() -> &'static [Value; 4] {
             goes_on(&d);
             d
         }).collect();
-        // a box hears of a new member at its next look at the users log
         for d in &others {
+            known(d, &stands.fleet);
             until("no box takes the new member's", || { d.after_unlock(); d.shared_maintenance().is_ok() });
         }
         ann("founds");
