@@ -367,7 +367,44 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | To and from Word, Excel | yes | yes | not here: belongs to the documents app |
 | Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
 
-What is missing and needs no library: a picture as a watermark, and form buttons of which only one can be picked.
+### What a person coming from them would miss
+
+What they notice first stands first; the order is our guess. "In them" says what their pages, or searches of them in December 2026, showed: "?" was not
+looked up or not found, and nothing was tried in the programs. Size of what is left: **small** is a piece beside what is there, **middle** a new part of
+the core with its own tool in the window, **large** several of those, or a change to how things work today.
+
+| They would look for | In them | Here | Left to do |
+|---|---|---|---|
+| Words of a scan found, copied and searched | both | not built, waits for the owner: a library and a model | large |
+| Word, Excel and PowerPoint made from a PDF, or a PDF from those | both, PowerPoint ? | not built here: belongs to the documents app | large |
+| Signing with a certificate | both | built, not in the app: waits for the owner | small |
+| Asking others to sign, in an order, and seeing who has | Acrobat | not built | large: mail, or a service of ours |
+| Changing a PDF that has a password | ? | not built: a copy without the password can be changed | middle |
+| Text in other than Western Europe's letters, when it is typed | ? | not built, waits for the owner: a font | middle |
+| Text that is slanted, in a drawing or written from right to left, changed | ? | not built | middle, large from right to left |
+| Text that moves to the next page as a paragraph grows | ? | not built: a paragraph grows into free room only | large |
+| Two pages side by side | Acrobat | not built: one below the other | small |
+| Full screen | Acrobat | not built | small |
+| Small pages at the side while reading | ? | partly built: they are in the Pages view, which takes the place of the page | small |
+| Form buttons of which only one can be picked | Acrobat ? | filled in, not made | small |
+| Fonts and colours of a form field | ? | not built: one font, one look | small |
+| Links put on a page, changed or taken off | ? | not built: links are followed | middle |
+| Any words at the top or bottom of each page | Acrobat | partly built: words before a page number | small |
+| Numbers that run on over many files (Bates) | Acrobat | partly built: in one file, with a first number and zeros | middle |
+| The same done to many files at once | both | not built: one file at a time, but for joining | middle, large with steps put together by the person |
+| A picture as a watermark | both | not built | small |
+| White edges cropped by themselves | Stirling PDF | not built: cropped by hand | small |
+| Split by size | both | not built: by pages or by the contents list | small |
+| A damaged PDF mended | Stirling PDF | partly built: it is read where it can be, and cannot be changed | middle |
+| Distances and areas measured | Acrobat | not built | middle |
+| Layers turned on and off | Acrobat ? | not built: shown as the file says | small |
+| A mark by another program changed, whatever its kind | ? | partly built: highlights, notes, drawings and plain text boxes | middle |
+| Photos in the colours of ink shown and put on rightly | ? | partly built, waits for the owner: a library | small |
+| Tags for screen readers made and checked | Acrobat | not built | large |
+| PDF/A for archives made and checked | ? | not built | large |
+| A web page made into a PDF | ? | not built here | not planned |
+| Print from a phone | ? | not built on Android | middle |
+| Who may print or copy limited | both | not planned: other programs need not obey it | none |
 
 ## What it does not do
 
