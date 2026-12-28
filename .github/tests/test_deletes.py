@@ -79,7 +79,10 @@ MAY = {
     "app/pages/src/shared.rs": {"this device's copy of what waited to go out: it was just compared with, or written into, the shared content, and stands in the list read after; what could not be read or written keeps it": "turns",
         "only this device's own updates and older snapshots, in a shared content: the snapshot that has every change of theirs was written by an earlier turn and just read back from the boxes, whole": "write_turn"},
     "app/pages/src/shared_files.rs": {"this device's copy of a large file: it stands in the shared content, written there just before or found there": "send_one"},
-    "app/passwords/src/passwords.rs": {CARRIES: "delete delete_one"},
+    "app/passwords/src/passwords.rs": {
+        CARRIES: "delete delete_one",
+        "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
+    },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
@@ -179,7 +182,7 @@ MAY = {
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "move_to_with named_in pack_reached transfer_lfs",
-        ASKED: "delete rename",
+        ASKED: "delete rename_with",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
@@ -219,7 +222,7 @@ MAY = {
     "core/passwords/src/recent.rs": {ASKED: "drop_all"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
-        ASKED: "delete_folder delete_grant delete_send remove_attachment",
+        ASKED: "delete_folder delete_grant delete_send",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {
