@@ -35,6 +35,10 @@ pub struct Opened {
     pub id: Id,
     pub summary: Summary,
     pub origin: Origin,
+    // of one that is unverified: the member whose device it says signed it, and
+    // that device, when its signature is sound. The names table asked did not
+    // list the device for them, which a newer one may
+    pub claimed: Option<(Key, Key)>,
     pub raw: Vec<u8>,
 }
 
@@ -62,6 +66,7 @@ pub fn open_mail(
     let id = sealed.head.id;
     let mut summary = Summary::decode(&envelope.json).unwrap_or_default();
     let addressed = me.addresses.iter().any(|a| a == &summary.to);
+    let mut claimed = None;
     let origin = match envelope.proof {
         Proof::Hold { key, sig }
             if me.hold_keys.contains(&key)
@@ -75,14 +80,18 @@ pub fn open_mail(
             device,
             sig,
         } if addressed
-            && devices_of(&account).contains(&device)
             && verify(
                 &device,
                 &signed_part(&id, &account, &me.public, &summary.to, &envelope.json, &raw),
                 &sig,
             ) =>
         {
-            Origin::Member(account)
+            if devices_of(&account).contains(&device) {
+                Origin::Member(account)
+            } else {
+                claimed = Some((account, device));
+                Origin::Unverified
+            }
         }
         _ => Origin::Unverified,
     };
@@ -97,6 +106,7 @@ pub fn open_mail(
         id,
         summary,
         origin,
+        claimed,
         raw,
     })
 }

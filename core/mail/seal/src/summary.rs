@@ -72,12 +72,39 @@ pub struct Summary {
 
 impl Summary {
     pub fn decode(b: &[u8]) -> Option<Summary> {
-        serde_json::from_slice(b).ok()
+        serde_json::from_slice(b).or_else(|_| serde_json::from_slice(&without_halves(b))).ok()
     }
 
     pub fn encode(&self) -> Vec<u8> {
         serde_json::to_vec(self).unwrap_or_default()
     }
+}
+
+// A field cut inside a character past the 16-bit ones (an emoji) ends in the
+// escape of its first half, which is no text: the halves without their other
+// one left out, all else as it is. What was signed are the bytes as they came
+fn without_halves(b: &[u8]) -> Vec<u8> {
+    let half = |at: usize| {
+        let digits = b.get(at..at + 6).filter(|e| e.starts_with(b"\\u"))?;
+        let unit = u16::from_str_radix(std::str::from_utf8(&digits[2..]).ok()?, 16).ok()?;
+        (0xd800..0xe000).contains(&unit).then_some(unit)
+    };
+    let (mut out, mut at) = (Vec::with_capacity(b.len()), 0);
+    while at < b.len() {
+        let n = match (half(at), half(at + 6)) {
+            (Some(0xd800..0xdc00), Some(0xdc00..)) => 12,
+            (Some(_), _) => {
+                at += 6;
+                continue;
+            }
+            // (an escaped backslash is no start of an escape)
+            _ if b[at] == b'\\' => 2,
+            _ => 1,
+        };
+        out.extend_from_slice(&b[at..(at + n).min(b.len())]);
+        at += n;
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

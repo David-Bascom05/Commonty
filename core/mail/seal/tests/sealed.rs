@@ -368,3 +368,34 @@ fn the_inbox_filters_and_merges() {
     assert_eq!(only[0].id, sent.id);
     assert_eq!(a.unread(), 1);
 }
+
+#[test]
+fn a_summary_cut_inside_an_emoji_is_read_without_the_half() {
+    let read = |json: &str| Summary::decode(json.as_bytes());
+    let subject = |s: &str| read(&format!(r#"{{"from":"Shop","to":"ann","subject":"{s}"}}"#)).map(|s| s.subject);
+    assert_eq!(subject(r"Sale \ud83d").as_deref(), Some("Sale "));
+    assert_eq!(subject(r"\ude00 Sale").as_deref(), Some(" Sale"));
+    assert_eq!(subject(r"\ud83d\ud83d\ude00 \u00e9\n").as_deref(), Some("\u{1f600} \u{e9}\n"));
+    // the text \ud83d, written out by a person, stays, whole or beside a half
+    assert_eq!(subject(r"\\ud83d \ud83d").as_deref(), Some(r"\ud83d "));
+    assert_eq!(subject(r"\\\ud83dx").as_deref(), Some(r"\x"));
+    assert!(read("{").is_none() && read(r#"{"subject":"\ud8"#).is_none());
+}
+
+#[test]
+fn a_members_mail_by_a_device_the_list_lacks_says_whose_it_claims_to_be() {
+    let (sk, pk) = pair(21);
+    let device = SigningKey::from_bytes(&[22; 32]);
+    let bob: Key = [23; 32];
+    let ann = vec!["ann".to_string()];
+    let to = |to: &str| Summary { to: to.into(), ..Default::default() };
+    let s = seal_for_member(&pk, 0, &bob, &device, to("ann"), b"body").unwrap();
+    let open = |s: &Sealed, d: Vec<Key>| open_mail(&sk, s, &me(pk, &ann, &[]), move |_| d.clone()).unwrap();
+    let known = open(&s, vec![device.verifying_key().to_bytes()]);
+    assert_eq!((known.origin, known.claimed), (Origin::Member(bob), None));
+    let o = open(&s, vec![]);
+    assert_eq!((o.origin, o.claimed), (Origin::Unverified, Some((bob, device.verifying_key().to_bytes()))));
+    // for someone else: no newer list would make it this member's
+    let other = seal_for_member(&pk, 0, &bob, &device, to("carol"), b"body").unwrap();
+    assert_eq!(open(&other, vec![]).claimed, None);
+}

@@ -42,6 +42,7 @@ crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub
 crate::index: impl Entry
 crate::index: impl Entry :: pub fn archived(&self) -> bool
 crate::index: impl Entry :: pub fn folder<'a>(&self, folders: &'a BTreeSet<String>) -> Option<&'a str>
+crate::index: impl Entry :: pub fn from_removed_device(&self) -> bool
 crate::index: impl Entry :: pub fn matches(&self, f: &Filter) -> bool
 crate::index: impl Entry :: pub fn new(o: &Opened, username: Option<&str>) -> Entry
 crate::index: impl Entry :: pub fn trashed(&self) -> bool
@@ -55,6 +56,7 @@ crate::index: impl Index :: pub fn merge(&mut self, other: &Index)
 crate::index: impl Index :: pub fn merge3(base: Option<&Index>, a: &Index, b: &Index) -> Index
 crate::index: impl Index :: pub fn unread(&self) -> usize
 crate::index: pub const ARCHIVED: &str
+crate::index: pub const REMOVED_DEVICE: &str
 crate::index: pub const TRASHED: &str
 crate::keys: pub fn mail_public(g: &GenKeys) -> Key
 crate::keys: pub fn mail_secret(g: &GenKeys) -> Key
@@ -83,6 +85,7 @@ crate::monty: pub struct MailApp :: pub place: String
 crate::monty: pub struct MailApp :: pub selected: Vec<String>
 crate::monty: pub struct MailApp :: pub visible: Vec<Entry>
 crate::open: #[derive(Clone, Debug)] pub struct Opened
+crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub claimed: Option<(Key, Key)>
 crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub id: Id
 crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub origin: Origin
 crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub raw: Vec<u8>

@@ -5,7 +5,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { failure } from "../../kit/failure.js";
+import { copyDetails, failure } from "../../kit/failure.js";
 import { drawn, ownEmoji, ownImage } from "../../shared/emoji/own.js";
 import { pickEmoji } from "../../shared/emoji/picker.js";
 import { mountPdf } from "../../shared/pdf/pdf.js";
@@ -96,6 +96,7 @@ function cmd(label, name, onclick, extra = {}) {
 function who(e) {
   if (e.sent) return `To ${e.to}`;
   if (e.spoofed) return e.fromAddress;
+  if (e.label === "unchecked") return "Sender not checked yet";
   return e.member ? e.from : (e.from || e.fromAddress || "unknown sender");
 }
 
@@ -139,6 +140,7 @@ export const mail = {
     screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: tab() });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
     screen.protection = el("c-notice", { tone: "warn", hidden: true });
+    screen.closed = el("div", { className: "not-opened quiet", hidden: true });
     screen.items = el("div", { className: "items", onscroll: () => {
       const i = screen?.items;
       if (i && i.scrollTop + i.clientHeight * 2 > i.scrollHeight) more();
@@ -148,7 +150,7 @@ export const mail = {
       el("div", { className: "phone-tabs" }, screen.tabs,
         withMenu(el("c-iconbutton", { icon: "filter", label: "Labels, addresses and filters" }), picks, { label: "Labels, addresses and filters", align: "end" })),
       screen.pickBar = el("div", { className: "pick-bar", role: "toolbar", ariaLabel: "Selected messages", hidden: true }),
-      screen.protection, screen.items);
+      screen.protection, screen.closed, screen.items);
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
     root.append(bar, el("div", { className: "mail-body" }, screen.folders, list, screen.reader), fab);
@@ -377,6 +379,7 @@ async function read() {
   // (of the messages, so not over the drafts)
   screen.protection.hidden = !l.protectionWarning || view.folder === "drafts";
   screen.protection.text = l.protectionWarning || "";
+  drawClosed(l.notOpened ?? []);
   // (what left the list is picked no more)
   screen.picked = new Set(pickedOnes().map((e) => e.id));
   screen.unread = l.unread;
@@ -392,6 +395,17 @@ async function read() {
   // the open conversation has another message by now
   const e = screen.open && entryFor(screen.open);
   if (e && screen.message && idsOf(e).join() !== idsOf(screen.message.entry).join()) openAgain();
+}
+
+// mail on the boxes that does not open here: a line in the inbox, with what
+// who helps needs to know
+function drawClosed(ones) {
+  screen.closed.hidden = !ones.length || view.folder !== "inbox" || Boolean(view.filed || screen.query);
+  const said = ones.join("\n");
+  if (screen.closed.hidden || screen.closed.dataset.said === said) return;
+  screen.closed.dataset.said = said;
+  const text = `${ones.length} ${ones.length === 1 ? "email does" : "emails do"} not open on this device`;
+  screen.closed.replaceChildren(text, copyDetails(failure({ text, plain: `${text}\n${said}` })));
 }
 
 // a search that has not found a page yet goes on through older mail
@@ -537,6 +551,7 @@ function drawList(from = 0) {
 
 // in Sent: one that did not reach someone outside, or waits to go to them
 function standsOut(e) {
+  if (e.label === "removed") return el("span", { className: "versions", text: "From a device since removed" });
   const all = outsideOf(e), back = all.filter(cameBack);
   if (back.length) return el("span", { className: "versions", text: `Not delivered to ${back.map((m) => m.to).join(", ")}` });
   return all.some((m) => m.state === "waiting") ? el("span", { className: "versions", text: "Waiting to send" }) : null;
@@ -888,16 +903,19 @@ function drawMessage() {
 
   const name = e.sent ? e.to : (e.member ? e.from : (e.from || e.fromAddress));
   const badges = [];
+  const removed = e.label === "removed";
   if (e.member) badges.push(el("c-badge", { text: "Member", tone: "green" }));
+  else if (removed) badges.push(el("c-badge", { text: "Removed device", tone: "amber" }));
   else if (!e.sent) {
     badges.push(el("c-badge", { text: "Outside", tone: "grey" }));
+    if (e.label === "unchecked") badges.push(el("c-badge", { text: "Sender not checked yet", tone: "grey" }));
     if (e.label === "unverified") badges.push(el("c-badge", { text: "Unverified", tone: "amber" }));
   }
   const { to = [], cc = [], bcc = [] } = m.people ?? {};
   // to one, the whole address; to several, their names
   const whom = to.length + cc.length + bcc.length > 1
     ? [to.join(", "), cc.length && `Cc ${cc.join(", ")}`, bcc.length && `Bcc ${bcc.join(", ")}`].filter(Boolean).join(" · ") : full(e.to);
-  const route = `${e.sent ? full(status.username) : e.member ? full(e.from) : e.fromAddress} → ${whom}`;
+  const route = `${e.sent ? full(status.username) : e.member || removed ? full(e.from) : e.fromAddress} → ${whom}`;
   const before = (t) => idsOf(e).indexOf(t.entry.id) < idsOf(e).indexOf(e.id);
   const turns = m.conversation ?? [];
   const parts = [
@@ -912,6 +930,7 @@ function drawMessage() {
   ];
   // a display name dressed as another address: the real one, first
   if (e.spoofed) parts.push(el("c-notice", { tone: "warn", text: `Really from ${e.fromAddress}` }));
+  if (removed) parts.push(el("c-notice", { tone: "warn", text: "Sent from a device that has since been removed" }));
   // what became of it, for each outside whom it did not reach yet
   for (const o of outsideOf(e)) {
     const said = { waiting: `To ${o.to}: ${goesAt(o)}`, reported: `${o.to} marked it as spam` }[o.state] ?? `Not delivered to ${o.to}${o.why ? `: ${o.why}` : ""}`;
