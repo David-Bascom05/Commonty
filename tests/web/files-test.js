@@ -520,7 +520,7 @@ const tests = {
     device.more.uploads = () => ({ active: false, paused: false, count: 301, done: 301, total: 2500, sent: 2500, left: null, asks: 0, items: [] });
     await until("all in", () => !store.holds() && document.querySelector(".fs-sending").hidden);
     check("nothing is held then", device.left.at(-1).holds === false);
-    // no room: said once, in the line, with Resume; then what a lock cut off
+    // no room: said once, in the line, with Resume; then what stayed out
     const line = document.querySelector(".fs-sending"), text = () => line.querySelector("b")?.textContent;
     const view2 = { active: true, paused: true, full: { of: "disk", name: "Films/film.mkv", need: 100e9, free: 20e9 }, count: 3, done: 1, total: 3, sent: 1, left: null, asks: 0, items: [] };
     device.more.uploads = () => view2;
@@ -530,11 +530,14 @@ const tests = {
     check("Stop is there too", line.querySelector("[aria-label=Stop]"));
     line.querySelector("[aria-label=Resume]").click();
     await until("it goes on", () => text() === "1 of 3" && line.querySelector("[aria-label=Pause]"));
-    let once = { done: 12, count: 300, whole: true };
-    device.more.uploads = () => { const cut = once; once = undefined; return { active: false, paused: false, count: 0, done: 0, total: 0, sent: 0, left: null, asks: 0, items: [], cut }; };
+    // at its end, what stayed out is named until it was seen
+    let out = { count: 103, names: [{ name: "In/trip/latest", what: "link" }, { name: "In/trip/empty", what: "empty" }, { name: "In/trip/pipe", what: "other" }] };
+    device.more.uploads = () => ({ active: false, paused: false, count: 9, done: 9, total: 9, sent: 9, left: null, asks: 0, items: [], out });
+    device.more.seen = () => { out = null; return device.more.uploads(); };
     await store.look();
-    await store.look();
-    await until("what the lock cut off", () => text() === "12 of 300 came in before Commonty locked");
+    await until("what stayed out", () => text() === "103 not uploaded");
+    const names = line.querySelector(".grow");
+    check("by name, and why", names.textContent === "latest (link), empty (empty folder), pipe (not a file), and 100 more" && names.title.startsWith("In/trip/latest (link)\n"), [names.textContent, names.title]);
     line.querySelector("[aria-label=Close]").click();
     await until("closed", () => line.hidden);
   },

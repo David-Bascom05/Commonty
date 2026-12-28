@@ -60,6 +60,8 @@ pub enum Action {
     Pause { on: bool },
     /// one, or none for all not in yet
     Stop { id: Option<u64> },
+    /// what stayed out of an upload was seen
+    Seen {},
     /// saved to this computer, where the person says in the system's dialog
     Download { names: Vec<String> },
     DownloadRetry {},
@@ -462,6 +464,7 @@ impl Device {
     pub fn files(&self, action: &Action) -> Result<Value, String> {
         match action {
             Action::Uploads {} => return self.uploads(),
+            Action::Seen {} => return self.upload_seen(),
             Action::Dropped { to, space } => return self.upload_take_dropped(to, space.as_deref()),
             Action::Readers { names, space } => return self.share_readers(names, space),
             Action::Share { names, space } => return self.share(names, space),

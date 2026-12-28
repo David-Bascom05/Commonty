@@ -519,10 +519,18 @@ export const files = {
       return el("div", { className: "fs-line" }, icon("download", 16), el("b", { text: `${d.missing} not saved` }), el("span", { className: "bad grow", text: d.failed.map((f) => `${base(f.name)}: ${f.why}`).join(", "), title: why }), copyDetails(keep(failure(why))),
         small("Retry", () => store.upload({ do: "downloadRetry" })), act("Close", "x", () => store.upload({ do: "downloadStop" })));
     };
+    // what an upload does not bring in, by name
+    const leftOut = (o) => {
+      const says = { link: "link", empty: "empty folder", other: "not a file" };
+      const more = o.count > o.names.length ? [`and ${o.count - o.names.length} more`] : [];
+      const all = (name) => o.names.map((n) => `${name(n.name)} (${says[n.what]})`).concat(more);
+      return el("div", { className: "fs-line" }, icon("info", 16), el("b", { text: `${o.count} not uploaded` }), el("span", { className: "t grow", text: all(base).join(", "), title: all((n) => n).join("\n") }),
+        act("Close", "x", () => store.upload({ do: "seen" })));
+    };
     const words = (v) => [`${v.done} of ${v.count}`, `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}`];
     const drawComing = () => {
-      const u = store.uploads(), d = u?.down, cut = key ? null : store.cutOff();
-      const as = JSON.stringify([u?.waits, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : u && cut, d?.active ? true : d?.missing ? d.failed : null]);
+      const u = store.uploads(), d = u?.down, out = u?.out;
+      const as = JSON.stringify([u?.waits, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : null, out, d?.active ? true : d?.missing ? d.failed : null]);
       if (as === comingAs) {
         for (const [cls, v] of [["in", u], ["out", d]]) {
           const e = v?.active && coming.querySelector(`.fs-line.${cls}`);
@@ -545,7 +553,8 @@ export const files = {
           : u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop())
           : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))
           : u?.giving ? line(icon("upload", 16), el("b", { text: "Sending" }))
-          : u && cut ? line(said(cut.whole ? `${cut.done} of ${cut.count} came in before Commonty locked` : `${cut.done} came in before Commonty locked, not all`), act("Close", "x", store.cutSeen)) : null,
+          : null,
+        out ? leftOut(out) : null,
         d?.active ? going("out", "download", "Downloading", d, act("Stop download", "x", () => store.upload({ do: "downloadStop" })))
           : d?.missing ? notSaved(d) : null,
       ].filter(Boolean);
