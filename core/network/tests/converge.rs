@@ -124,6 +124,8 @@ impl History {
         };
         let invites = kept::Invites { thing: thing.clone(), version: 1, managers: vec![], invited: vec![hex::encode(public(&bob))] };
 
+        let at_craft = commonty_accounts_worker::guestbook::ServerGuests { thing: thing.clone(), version: 1, grants: vec![] };
+
         History {
             signers: Signers { owner: fleet, admins, names: public(&names), controller: public(&controller) },
             sources: vec![
@@ -133,7 +135,7 @@ impl History {
                 ("acme's access record", vec![access]),
                 ("controller", vec![vec![place("db", "computer", 50, "")], vec![place("craft", "game-server", 51, &thing)]]),
                 ("alice's invite list", vec![vec![kept::sign_invites(&alice_laptop, &invites).encode()]]),
-                ("guests ledger", vec![vec![kept::sign_guests(&names, &Ledger::of(1, &Guests::default())).encode()]]),
+                ("guests ledger", vec![vec![kept::sign_guests(&names, &Ledger::of(1, &Guests::default())).encode(), kept::sign_server_guests(&names, &at_craft).encode()]]),
             ],
         }
     }
@@ -243,6 +245,7 @@ fn name(r: &[u8]) -> String {
         Some(Rec::Chain { chain }) => format!("chain ..{}", &chain[chain.len() - 8..]),
         Some(Rec::Access { .. }) => "access".into(),
         Some(Rec::Guests { .. }) => "guests".into(),
+        Some(Rec::GuestsAt { .. }) => "a server's guests".into(),
         Some(Rec::Invites { .. }) => "invites".into(),
         Some(Rec::Placement(_)) => "placement".into(),
         None => "junk".into(),
