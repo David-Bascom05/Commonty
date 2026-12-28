@@ -223,6 +223,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-backup" = rec {
+      packageId = "commonty-app-backup";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-backup";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-computers" = rec {
       packageId = "commonty-app-computers";
       build = internal.buildRustCrateWithFeatures {
@@ -397,6 +407,16 @@ rec {
       packageId = "commonty-app-updater";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-app-updater";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-backup" = rec {
+      packageId = "commonty-backup";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-backup";
       };
 
       # Debug support which might change between releases.
@@ -6708,6 +6728,45 @@ rec {
         ];
 
       };
+      "commonty-app-backup" = rec {
+        crateName = "commonty-app-backup";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/backup; };
+        libName = "commonty_app_backup";
+        dependencies = [
+          {
+            name = "commonty-backup";
+            packageId = "commonty-backup";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_Storage_FileSystem" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-app-computers" = rec {
         crateName = "commonty-app-computers";
         version = "0.1.0";
@@ -8573,6 +8632,52 @@ rec {
             name = "tauri";
             packageId = "tauri";
             features = [ "isolation" "custom-protocol" "tray-icon" "test" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-backup" = rec {
+        crateName = "commonty-backup";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/backup; };
+        libName = "commonty_backup";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
           }
           {
             name = "tempfile";
