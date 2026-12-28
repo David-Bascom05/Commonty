@@ -4,7 +4,7 @@
 // way into the app. Nothing here signs anyone in
 "use strict";
 
-import { el, link } from "../kit/dom.js";
+import { el, icon, link } from "../kit/dom.js";
 import "../kit/button.js";
 import "../kit/diff.js";
 import { popup } from "../kit/popup.js";
@@ -49,7 +49,7 @@ function ask(what, where, then) {
 
 const need = (label, iconName, what, where, then, cls = "") => {
   const b = btn(label, iconName, () => ask(what, where, then), cls);
-  b.ariaHasPopup = "dialog";
+  b.opens = "dialog";
   return b;
 };
 
@@ -113,8 +113,8 @@ function home(p, host, root) {
 
 function star(p, repo) {
   const n = repo.stars ?? 0;
-  const b = need("Star", "star", "Star this repository", `${p.owner}/${repo.name}`, THEN.star, "star");
-  b.append(el("span", { className: "n", text: n.toLocaleString("en-US") }));
+  const b = el("button", { type: "button", className: "gbtn star", ariaHasPopup: "dialog", onclick: () => ask("Star this repository", `${p.owner}/${repo.name}`, THEN.star) }, // the kit has no button with a count
+    icon("star", 16), el("span", { text: "Star" }), el("span", { className: "n", text: n.toLocaleString("en-US") }));
   b.title = plural(n, "star");
   return b;
 }
