@@ -1985,13 +1985,13 @@ fn written_after_a_sync_broken_off_over_a_lost_link() {
                     let _ = new.syncer().unwrap().sync_at(&boxes, days(1));
                     all += 1;
                 }
-                for writer in 0..3 {
+                for writer in devices.iter_mut().take(3) {
                     let poor = Going(&place, std::sync::atomic::AtomicI64::new(calls));
-                    add(&mut devices[writer], "before");
-                    let _ = devices[writer].syncer().unwrap().sync_at(&[&poor], days(1));
-                    devices[writer].refresh().unwrap();
+                    add(writer, "before");
+                    let _ = writer.syncer().unwrap().sync_at(&[&poor], days(1));
+                    writer.refresh().unwrap();
                     all += 1;
-                    all += usize::from(devices[writer].edit(&T, |e| {
+                    all += usize::from(writer.edit(&T, |e| {
                         let id = e.new_record();
                         e.put(id, A, "after");
                     }).is_ok());
