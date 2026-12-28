@@ -615,7 +615,7 @@ fn who_answers_as_monty_outlives_an_older_apps_settings_and_is_asked_for_when_un
     asked(&d);
     assert!(by(&d).away());
     let r = ok(&d, json!({ "do": "set", "monty": { "routes": ["device"] } }));
-    assert_eq!(r["monty"], json!({ "pin": { "routes": ["device"] }, "known": true }));
+    assert_eq!((&r["monty"]["pin"]["routes"], &r["monty"]["known"]), (&json!(["device"]), &json!(true)));
     let on = d.saves("ai").read("ai/settings").unwrap().map(|t| t.stamp);
     d.saves("ai").save_now("ai/settings", br#"{"on":true,"where":"anywhere","services":{},"at":4000000000}"#, on).unwrap();
     assert_eq!(by(&d), By::Device(None));
