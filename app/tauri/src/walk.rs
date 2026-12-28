@@ -1211,6 +1211,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         crate::walk_music::set(&value);
         crate::walk_projects::set(&value);
         crate::walk_games::set(&value);
+        crate::walk_org::set(&value);
         crate::walk_people::set(&value);
         crate::walk_pages::set(&value);
         crate::walk_crash::world(&value);
@@ -2714,7 +2715,7 @@ fn desktop() -> Vec<Step> {
         s("FriendsFromHome", "window.__tiles = [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join(); __w.click('.home-page .app', 'Friends')", "=window.__tiles === __w.homeWithout() && document.querySelector('.friends #friend-name') && document.querySelector('.friends .hint').textContent.startsWith('Your own username is ')"),
         s("FriendsSearchPart", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'be'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=(() => { const c = [...document.querySelectorAll('.results .sect')].find((x) => x.querySelector('h2').textContent === 'People'); const h = [...(c?.querySelectorAll('.hit') ?? [])]; return h.length === 1 && h[0].textContent.startsWith('Add a friend') && !c.querySelector('.empty'); })()"),
         s("FriendsSearchAdd", "__w.click('.results .hit', 'Add a friend')", ".friends #friend-name"),
-        s("FriendsSearchName", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'lindq'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=[...document.querySelectorAll('.results .hit')].some((h) => h.textContent.includes('ann') && h.textContent.includes('Your friend'))"),
+        s("FriendsSearchName", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'lindq'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=[...document.querySelectorAll('.results .hit')].some((h) => h.textContent.includes('Ann Lindqvist') && h.textContent.includes('ann') && h.textContent.includes('Your friend'))"),
         s("FriendsSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'ben'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=[...document.querySelectorAll('.results .hit')].some((h) => h.textContent.includes('Add as a friend'))"),
         s("FriendsSearchGo", "[...document.querySelectorAll('.results .hit')].find((h) => h.textContent.includes('Add as a friend')).click()", "=document.querySelector('.friends .looked-up .name')?.textContent === 'ben' && document.querySelector('#friend-name input').value === 'ben'"),
         // Friends, from the account menu: an ask waits there, counted
@@ -3138,6 +3139,10 @@ fn desktop() -> Vec<Step> {
         // blocked, sam's server is off the list and the seven others stay; unblocked, it is back
         s("GamesBlocked", "window.__TAURI__.core.invoke('people', { action: { do: 'block', person: '02'.repeat(32) } })", "=!document.querySelector('.games-page .mine:not(.friends-servers)').textContent.includes('craft') && document.querySelectorAll('.games-page .mine:not(.friends-servers) .server').length === 7"),
         s("GamesUnblocked", "window.__TAURI__.core.invoke('people', { action: { do: 'unblock', person: '02'.repeat(32) } })", "=document.querySelector('.games-page .mine:not(.friends-servers)').textContent.includes('craft')"),
+        // somebody who is no friend invites: asked about first, and then it is among one's own
+        s("GameOffer", "window.__offers = document.querySelector('.games-page .offers'); window.__offers.scrollIntoView(); window.__seen = 1", "=window.__seen === 1 && window.__offers.querySelector('c-row')?.textContent.includes('kim invited you') && !document.querySelector('.games-page .mine:not(.friends-servers)').textContent.includes('harbor')"),
+        s("GameOfferJoin", "__w.click('.games-page .offers .act', 'Join')", "=document.querySelector('.server-page .spanel h2')?.textContent === 'harbor'"),
+        s("GameOfferJoined", "__w.click('.server-page .back button')", "=document.querySelector('.games-page .offers')?.hidden && document.querySelector('.games-page .mine:not(.friends-servers)').textContent.includes('harbor')"),
         s("GameInvited", "__w.click('.games-page .server', 'craft')", "=document.querySelector('.server-page .spanel h2')?.textContent === 'craft' && document.querySelector('.server-page .spanel .desc')?.textContent.includes(\"sam's\") && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console' || b.textContent === 'Worlds') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
         // a member invited chips in, and takes it back
         s("GameChipIn", "__w.click('.server-page c-tabs button', 'Chip in'); setTimeout(() => __w.click('.gsection button', 'Chip in'), 300)", "=[...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Take back mine')"),
@@ -4033,6 +4038,12 @@ fn phone() -> Vec<Step> {
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
         s("PhoneFriends", "__w.menu('Friends')", "=document.querySelectorAll('.friends [data-part=friends] .who-row').length > 0 && [...document.querySelectorAll('.friends c-button, .friends .card')].every((e) => e.getBoundingClientRect().right <= 390)"),
+        // the longest name and username there are, and a picture: read whole
+        // wherever a friend stands, since a phone has nothing to point with
+        s("PhoneFriendsFaces", "__w.world({ friendsLong: true }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } }))).then(() => setTimeout(() => document.querySelector('.friends [data-part=friends]').scrollIntoView(), 600))", "=(() => { const r = document.querySelector('.friends [data-part=friends] [data-person^=aa]'); return r.querySelector('.people-face').naturalWidth === 96 && r.querySelector('.name').textContent.length === 40 && [...r.querySelectorAll('.name, .meta')].every((e) => e.scrollWidth <= e.clientWidth); })()"),
+        s("PhoneFriendsMe", "document.querySelector('.friends [data-part=me]').scrollIntoView()", "=document.querySelector('#friend-my-name input').value.length === 40 && ((top) => top >= 0 && top < innerHeight / 2)(document.querySelector('.friends [data-part=me]').getBoundingClientRect().top)"),
+        s("PhoneFriendsSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'hohenz'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=(() => { const [b, s] = document.querySelectorAll('.results .hit.person .what > *'); return b.textContent.startsWith('Maximiliana A') && s.textContent.endsWith('mm1 · Your friend') && [b, s].every((e) => e.scrollWidth <= e.clientWidth); })()"),
+        s("PhoneFriendsInvite", "__w.menu('Friends'); setTimeout(() => __w.click('.friends [data-part=friends] c-button button', 'Game server'), 500); setTimeout(() => __w.click('.games-page .server', 'midgard'), 1000); setTimeout(() => document.querySelector('.addmember').scrollIntoView({ block: 'center' }), 1300)", "=(() => { const o = [...document.querySelectorAll('.addmember .people-offers button')].find((b) => b.querySelector('.people-face')); return o.querySelector('.aka').textContent.length === 40 && [...o.querySelectorAll('.pname, .aka')].every((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().bottom <= o.getBoundingClientRect().bottom); })()"),
     ]
 }
 
@@ -4534,6 +4545,9 @@ pub fn run(app: tauri::AppHandle) {
                     &WIDE_SIZES
                 } else if !sizes.is_empty() && EDITOR.contains(&st.name) {
                     &[(1280, 720)]
+                } else if st.name.starts_with("PhoneFriends") {
+                    // the narrowest phones
+                    &[(360, 740)]
                 } else {
                     &[]
                 };

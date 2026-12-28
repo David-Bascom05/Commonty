@@ -465,7 +465,19 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
     if !commonty_app_org::org::ORGANISATIONS {
         return Err("organisations are not open yet".into());
     }
-    device.org(&action)
+    use commonty_app_core::org::Org;
+    let mut out = device.org(&action)?;
+    // one somebody added this person to waits for their own yes (accounts.md,
+    // Organisations), which Friends' file keeps
+    match &action {
+        Org::List | Org::Spaces => match device.orgs_agreed() {
+            Ok(yes) => commonty_app_org::org::ask_first(&mut out, &|id| commonty_accounts::users::hex32(id).is_ok_and(|k| yes.contains(&k))),
+            Err(e) => eprintln!("organisations: which this person said yes to: {e}"),
+        },
+        Org::Leave { id } => device.org_agreed(id, false).unwrap_or_else(|e| eprintln!("organisations: left, and the yes to it stays: {e}")),
+        _ => {}
+    }
+    Ok(out)
 })}
 
 /// Game servers (docs/design/games.md): the library is part of the page
@@ -514,9 +526,12 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     #[cfg(target_os = "android")]
     let _ = app;
-    // the list goes without what blocked people invite this person to
-    let blocked = if action["do"] == "servers" { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
-    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device).without(blocked));
+    // the list goes without what blocked people invite this person to; and
+    // reading whom they blocked tells the networks whose servers are joined
+    let blocked = if matches!(action["do"].as_str(), Some("servers" | "agree")) || !device.privnet.lets_known() { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
+    let at = app.clone();
+    let agrees = Box::new(move |thing: &str| at.state::<Device>().server_agreed(thing));
+    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device).without(blocked).agreeing(agrees));
     // shown to friends (games.md, Friends' servers): whom the owner takes off
     // is not let in as a friend again, which is noted first; a deleted server
     // is shown to nobody, nor is a new one of its name

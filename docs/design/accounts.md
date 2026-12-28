@@ -784,6 +784,15 @@ one, so the app and boxes that know it go out before the first is published.
   to, and the whole app shows that space's things and the services they
   have there. Someone with grants only sees what they were granted, and only
   those services: a contractor with Git sees Acme as Git alone.
+- An organisation is joined by the person's own yes: until then their devices
+  take no part in its private network, and its game servers are asked about as
+  anybody's (games.md). Everything else of it is theirs as before. Home says
+  that it waits, and Settings, Organisations asks once: Accept, or Leave. Its
+  founder is not asked, nor is someone with grants to parts of it only, who is
+  on no network of it. The yes is in the person's sealed Friends file
+  (`agreed`, people.md), for all their devices, and ends when they leave or a
+  device of theirs sees them out of it: added again, they are asked again.
+  Test: `an_organisation_is_joined_by_the_persons_own_yes`.
 - Settings has one Organisations tab: every organisation the person
   belongs to (its name, its icon, their role), in two groups, Family and
   Organisations (work), each with its own heading and its own New; a group
