@@ -79,6 +79,10 @@ pub struct Kept {
     /// is not asked for it, and told who writes to whom, at every message
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, Theirs>,
+    /// what a newer app wrote in this device's file, which this one does not
+    /// know: written back as it was
+    #[serde(flatten)]
+    pub newer: BTreeMap<String, serde_json::Value>,
 }
 
 /// Another account's published mail key, as this person's devices last read it
