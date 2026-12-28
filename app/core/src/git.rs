@@ -139,6 +139,10 @@ pub enum Git {
     RunDelete { repo: String, run: String },
     RunSave { repo: String, run: String, name: String },
     RunSummary { repo: String, run: String },
+    RunPage { repo: String, commit: String, workflow: String },
+    RunSteps { repo: String, run: String },
+    RunStop { repo: String, commit: String, workflow: String },
+    RunAgain { repo: String, commit: String, workflow: String, all: bool },
     /// the repository's CI secrets and what a failed job does to the others
     Secrets { repo: String },
     SecretSet {
@@ -188,8 +192,13 @@ pub enum Git {
         notes: String,
         #[serde(default)]
         prerelease: bool,
+        #[serde(default)]
+        draft: bool,
     },
     ReleaseDelete { repo: String, tag: String },
+    /// the app asks which files, in the system's dialog
+    ReleaseAdd { repo: String, tag: String },
+    ReleaseRemove { repo: String, tag: String, name: String },
     ReleaseSave { repo: String, tag: String, name: String },
     Packages { repo: String },
     /// the image library (docs/design/images.md)
@@ -590,7 +599,10 @@ impl Git {
                     Ok(())
                 },
             ),
-            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } | Git::RunSteps { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::RunPage { repo: r, commit, workflow } | Git::RunStop { repo: r, commit, workflow } | Git::RunAgain { repo: r, commit, workflow, .. } => repo(r).and(
+                if commit.len() == 40 && commit.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && path_ok(workflow) { Ok(()) } else { Err("a commit and a workflow's file".into()) },
+            ),
             Git::Secrets { repo: r } => repo(r),
             Git::SecretDelete { repo: r, name, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)),
             Git::SecretSet { repo: r, name, value, branches, workflows, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)).and(
@@ -618,9 +630,9 @@ impl Git {
             Git::ReleaseNew { repo: r, tag, name, notes, .. } => repo(r).and(at(&Some(tag.clone()))).and(
                 if name.len() > 1024 || notes.len() > 125_000 { Err("the release's name or notes are too long".into()) } else { Ok(()) },
             ),
-            Git::ReleaseDelete { repo: r, tag } => repo(r).and(at(&Some(tag.clone()))),
+            Git::ReleaseDelete { repo: r, tag } | Git::ReleaseAdd { repo: r, tag } => repo(r).and(at(&Some(tag.clone()))),
             Git::Archive { repo: r, at: a, format } => repo(r).and(at(a)).and(if matches!(format.as_str(), "zip" | "tar.gz") { Ok(()) } else { Err("zip or tar.gz".into()) }),
-            Git::ReleaseSave { repo: r, tag, name } => repo(r).and(at(&Some(tag.clone()))).and(
+            Git::ReleaseSave { repo: r, tag, name } | Git::ReleaseRemove { repo: r, tag, name } => repo(r).and(at(&Some(tag.clone()))).and(
                 if !name.is_empty() && name.len() <= 255 && !name.contains(['/', '\\']) && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a release file's name".into()) },
             ),
             Git::CacheDelete { repo: r, key } => repo(r).and(match key {
@@ -760,6 +772,13 @@ mod tests {
         assert!(!ok(r#"{"do":"onFailure","repo":"a","choice":"maybe"}"#));
         assert!(ok(r#"{"do":"runSummary","repo":"a","run":"1f"}"#));
         assert!(!ok(r#"{"do":"runSummary","repo":"a","run":"../x"}"#));
+        assert!(!ok(r#"{"do":"runSteps","repo":"a","run":"../x"}"#));
+        let at = |what: &str, commit: &str, workflow: &str| ok(&format!(r#"{{"do":"{what}","repo":"a","commit":"{commit}","workflow":"{workflow}","all":true}}"#));
+        let commit = "1f".repeat(20);
+        assert!(at("runAgain", &commit, ".github/workflows/ci.yml"));
+        for (commit, workflow) in [("main", "ci.yml"), ("--all", "ci.yml"), (&*commit, ""), (&*commit, "../ci.yml")] {
+            assert!(!at("runAgain", commit, workflow), "{commit} {workflow}");
+        }
     }
 
     #[test]

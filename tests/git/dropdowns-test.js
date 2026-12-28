@@ -41,6 +41,7 @@ const named = (label) => {
   is(s.select.labels[0]?.querySelector(".label")?.textContent ?? s.select.ariaLabel, label, `the name of "${label}"`);
   return s;
 };
+const press = async (label) => { [...work.querySelectorAll("button")].find((b) => b.textContent === label).click(); await settle(); };
 const send = async (form) => { form.requestSubmit(); await settle(); };
 
 try {
@@ -53,6 +54,20 @@ try {
   is(named("When a job fails").disabled, false, "once it is known");
   await pick(named("When a job fails"), "stop");
 
+  // the counts on the tabs, come after the repository, take nothing off the
+  // heading, and all of it is written once
+  const { data } = host;
+  let writings = 0;
+  host.data = new Proxy(answers, { get: (_, k) => (k === "issues" ? async () => { await new Promise((r) => { setTimeout(r, 40); }); return { open: 3, closed: 0, items: [] }; } : data[k]) });
+  work.replaceChildren(render(to.tags("david", "fork"), host));
+  new MutationObserver((all) => { writings += all.some((m) => m.addedNodes.length) ? 1 : 0; }).observe(work.querySelector("c-repohead"), { childList: true });
+  await settle();
+  await settle();
+  is(work.querySelector("c-repohead .forked")?.textContent, "Forked from ann/plans", "where a fork is from");
+  is([...work.querySelectorAll("c-repohead .tabs .count")].map((c) => c.textContent).join(), "3,3", "how many are open");
+  is(writings, 2, "the heading's writings: the repository, then both counts");
+  host.data = data;
+
   await page(to.branches("david", "garden"));
   is(named("From").value, "main", "a new branch's start");
   work.querySelector(".new-branch input").value = "peas";
@@ -60,9 +75,10 @@ try {
   await send(work.querySelector(".new-branch"));
 
   await page(to.releases("david", "garden"));
+  await press("New release");
   is(named("Tag").value, "v2", "a release's tag");
   await pick(named("Tag"), "v1");
-  await send(work.querySelector(".new-branch"));
+  await press("Publish");
 
   await page(to.newPull("david", "fork"));
   is([...named("Into").select.options].map((o) => o.value).join(), "beans,main,theirs", "the original's branches");

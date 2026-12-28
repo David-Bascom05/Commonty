@@ -60,8 +60,12 @@ pub fn changes(a: &Action) -> bool {
         // the workflows are read, and their jobs made, with git
         | Action::Workflows { .. }
         | Action::RunWorkflow { .. }
+        | Action::RunStop { .. }
+        | Action::RunAgain { .. }
         | Action::ReleaseNew { .. }
         | Action::ReleaseDelete { .. }
+        | Action::ReleaseAdd { .. }
+        | Action::ReleaseRemove { .. }
         | Action::CacheDelete { .. }
         | Action::ActionUpdate { .. }
         | Action::ActionAdd { .. }
@@ -121,6 +125,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
+        | Action::RunPage { .. }
+        | Action::RunSteps { .. }
         | Action::Secrets { .. }
         | Action::SecretSet { .. }
         | Action::SecretDelete { .. }
@@ -211,6 +217,8 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         | Action::Merge { repo, .. }
         | Action::ReleaseNew { repo, .. }
         | Action::ReleaseSave { repo, .. }
+        | Action::ReleaseAdd { repo, .. }
+        | Action::ReleaseRemove { repo, .. }
         | Action::RunDelete { repo, .. }
         | Action::SetIssue { repo, .. } => (repo, false),
         _ => return None,
@@ -374,6 +382,17 @@ impl GitExt for Device {
             return local.public(path, query);
         }
         self.unlocked_now()?;
+        // a release's files are stored beside whatever has the client, however
+        // large they are; only naming them in the release is a change
+        let action = match action {
+            Action::ReleaseAdd { repo, tag, files, mut stored } => {
+                for (name, path) in &files {
+                    stored.push(self.git_beside(|c| commonty_git::releases::upload(c, &repo, name, path))?);
+                }
+                Action::ReleaseAdd { repo, tag, files: vec![], stored }
+            }
+            a => a,
+        };
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);
             return answer;
@@ -426,6 +445,20 @@ impl GitExt for Device {
             self.git_beside(run)
         };
         count_behind(self, &me, &action, &answer);
+        // a run going on: since when each of its jobs has been on a box
+        let answer = match (&action, answer) {
+            (Action::RunPage { .. }, Ok(mut page)) if page["going"] == true => {
+                let sent = crate::ci::CiExt::sent_jobs(self).unwrap_or_else(|e| {
+                    eprintln!("git: CI: when the jobs were sent cannot be read: {e}");
+                    Default::default()
+                });
+                for leg in page["jobs"].as_array_mut().into_iter().flatten().flat_map(|j| j["legs"].as_array_mut().into_iter().flatten()) {
+                    leg["sent"] = serde_json::json!(leg["job"].as_str().and_then(|j| sent.get(j)));
+                }
+                Ok(page)
+            }
+            (_, answer) => answer,
+        };
         if matches!(action, Action::Stars { show: Some(_), .. }) && answer.is_ok() {
             let me = me.clone();
             self.behind("git", move |sitting| stars_follow(sitting.device(), &me));

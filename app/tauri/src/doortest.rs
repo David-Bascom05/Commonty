@@ -185,6 +185,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("git_keys", json!({ "action": { "do": "replace", "id": id } })),
         ("git_keys", json!({ "action": { "do": "stop", "id": id } })),
         ("git_save", json!({ "action": { "do": "publicSave", "owner": "bo", "repo": "x", "oid": "ab".repeat(32), "name": "a.pdf" } })),
+        ("git_add", json!({ "action": { "do": "releaseAdd", "repo": "x", "tag": "v1" } })),
         ("files", json!({ "action": { "do": "list" } })),
         ("files", json!({ "action": { "do": "trash" } })),
         ("files", json!({ "action": { "do": "newFolder", "name": "x" } })),
@@ -447,6 +448,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     ]);
     git.extend([
         repo("runSummary", r#","run":"a1""#),
+        repo("runSteps", r#","run":"a1""#),
+        repo("runPage", &format!(r#","commit":"{commit}","workflow":"ci.yml""#)),
+        repo("runStop", &format!(r#","commit":"{commit}","workflow":"ci.yml""#)),
+        repo("runAgain", &format!(r#","commit":"{commit}","workflow":"ci.yml","all":false"#)),
         repo("secrets", ""),
         repo("secretSet", r#","name":"A","value":"v""#),
         repo("secretDelete", r#","name":"A""#),

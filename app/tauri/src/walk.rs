@@ -521,6 +521,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "git" | "git_save" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
             *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
         }),
+        // files picked in the system's own dialog, and added as the app adds them
+        "git_add" => {
+            let commonty_git::app::Action::ReleaseAdd { repo, tag, .. } = commonty_app_git::git::action(args["action"].clone())? else { return Err("nothing to add".into()) };
+            let files = crate::walk_save::pick("soups.pdf", b"%PDF- soups", "GitPickDialog")?;
+            if files.is_empty() { return Ok(Value::Null); }
+            walk_git()?.run(commonty_git::app::Action::ReleaseAdd { repo, tag, files, stored: vec![] })
+        }
         // Hidden asks for the device's PIN when the walk's world needs one
         "photos" if args["action"]["do"] == "openHidden" && world().needs_pin && args["pin"].as_str().unwrap_or("").is_empty() =>
             Err("type the device PIN".into()),
@@ -1320,8 +1327,16 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_branch(repo, "beans")?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitTag"].as_str() {
+            walk_git()?.push_tag(repo, "v1.0")?;
+            commonty_git::app::tell_moved(repo);
+        }
         if let Some(repo) = value["gitPart"].as_str() {
             walk_git()?.push_part(repo)?;
+            commonty_git::app::tell_moved(repo);
+        }
+        if let Some(repo) = value["gitRun"].as_str() {
+            walk_git()?.push_run(repo)?;
             commonty_git::app::tell_moved(repo);
         }
         if let Some(repo) = value["gitTaller"].as_str() {
@@ -2565,6 +2580,11 @@ fn desktop() -> Vec<Step> {
         s("GitTabActivity", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Activity'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Activity' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
         s("GitTabImages", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Images'); setTimeout(() => { window.__tab = document.querySelector('.repo-main h1')?.textContent === 'Images' && ![...document.querySelectorAll('.repo-main .empty')].some((e) => e.textContent === 'Loading…') ? performance.now() - t : -1; }, 0) })()", "=(window.__note = window.__tab < 0 ? 'it waits' : `drawn in ${Math.round(window.__tab)} ms`) && window.__tab >= 0 && window.__tab < 50"),
         still("GitTabFast", "__w.world({ gitSlow: 0 })", ".git", "only the walk's network changes: the page stays as it is"),
+        // a release kept as a draft, given a file, published, and the file taken out
+        s("GitReleaseDraft", "__w.world({ gitTag: 'garden' }).then(() => { __w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { __w.click('.repo-main .tools button', 'New release'); setTimeout(() => { [...document.querySelectorAll('.rel-form c-field')].find((f) => f.label === 'Notes').value = 'Soups for the *cold* months.'; __w.click('.rel-form button', 'Save draft'); }, 300); }, 300); })", "=!document.querySelector('.rel-form') && [...document.querySelectorAll('.rel .rel-head c-badge')].map((b) => b.textContent).join() === 'Draft' && document.querySelector('.rel .notes em')?.textContent === 'cold'"),
+        s("GitReleaseFile", "__w.click('.rel button', 'Add files')", "=document.querySelector('.rel .asset .linkish')?.textContent === 'soups.pdf' && document.querySelector('.rel .asset .size').textContent === '11 B'"),
+        s("GitReleasePublished", "document.querySelector('.rel [aria-label=\"Change v1.0\"]').click(); setTimeout(() => __w.click('.rel-form button', 'Publish'), 300)", "=!document.querySelector('.rel-form') && [...document.querySelectorAll('.rel .rel-head c-badge')].map((b) => b.textContent).join() === 'Newest' && document.querySelectorAll('.rel .asset').length === 1"),
+        s("GitReleaseFileGone", "document.querySelector('.rel [aria-label=\"More for soups.pdf\"]').click(); setTimeout(() => { __w.click('.c-menu button', 'Delete'); setTimeout(() => __w.click('.rel .asset button', 'Delete'), 300); }, 300)", "=document.querySelectorAll('.rel').length === 1 && !document.querySelector('.rel .asset')"),
         s("GitIssues", "__w.click('c-repohead .tabs a', 'Issues')", "=document.querySelector('.trows .empty')?.textContent === 'No open issues' && document.querySelector('.states .state[aria-current=page]')?.textContent === '0 Open'"),
         s("GitNewIssue", "__w.click('.tools a.gbtn', 'New issue')", "#issue-title"),
         s("GitIssueOpened", "__w.type('#issue-title', 'Frost dates are wrong'); __w.type('#issue-body', '**Tomatoes** go out too early.'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead .num')?.textContent === ' #1' && document.querySelector('.tcomment.first .cbody strong')?.textContent === 'Tomatoes' && document.querySelector('.tstatus c-badge')?.textContent === 'Open'"),
@@ -2672,6 +2692,16 @@ fn desktop() -> Vec<Step> {
         s("GitPartPullBoardOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
         s("GitPartPullStep", "__w.click('.pull-file-row .name', 'bracket.step')", "=document.querySelectorAll('.pull-file').length === 1 && ((p) => (window.__note = `${p?.dataset.state}: ${p?.querySelector('.size, .pv-said')?.textContent}`) && (p.dataset.state === 'done' ? p.querySelector('.size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...p.querySelectorAll('.pv-names span')].map((n) => n.textContent).join() === 'Before,After' : p.dataset.state === 'plain' && p.querySelector('.pv-said').textContent.includes('can\\'t be drawn on this computer yet.')))(document.querySelector('.pull-file c-preview')) && (document.querySelector('c-preview').dataset.state === 'plain' || ((r) => (window.__note += ` ${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect()))"),
         still("GitPartPullStepOverlay", "(() => { if (document.querySelector('c-preview').dataset.state === 'done') __w.click('c-preview [role=tab]', 'Overlay'); })()", "=document.querySelector('c-preview').dataset.state === 'plain' || (!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved')", "where this computer can't draw a STEP file, its words stay as they are"),
+        // a run as a graph, opened where it failed; found in its log, stopped,
+        // and what did not pass run again
+        s("GitRunList", "__w.world({ gitRun: 'hedge' }).then(() => __w.click('c-repohead .tabs a', 'Actions'))", "=[...document.querySelectorAll('.rrow')].map((r) => `${r.querySelector('c-badge').textContent} ${r.querySelector('.run-name')?.textContent}`).join() === 'Failing garden.yml'"),
+        s("GitRun", "__w.click('.run-name', 'garden.yml')", "=document.querySelector('.run-head h1')?.textContent === 'Garden' && document.querySelectorAll('.run-graph .node').length === 4 && document.querySelectorAll('.run-graph .leg').length === 5 && document.querySelectorAll('.run-graph polyline').length === 3 && document.querySelector('.run-graph .leg[aria-pressed=true]')?.title === 'test (linux)' && document.querySelector('.log-step[aria-expanded=true] .name')?.textContent === 'Test'"),
+        s("GitRunSearch", "__w.type('.log-find input', 'beans')", "=document.querySelector('.log-find .count')?.textContent === '1 of 2' && document.querySelectorAll('.log-step[aria-expanded=true]').length === 2 && document.querySelector('mark.current')?.textContent === 'Beans'"),
+        s("GitRunNext", "document.querySelector('.log-find c-iconbutton:last-child button').click()", "=((r) => (window.__note = `${document.querySelector('.log-find .count')?.textContent}, at ${Math.round(r.top)} of ${innerHeight}`) && document.querySelector('.log-find .count')?.textContent === '2 of 2' && document.querySelector('mark.current')?.textContent === 'beans' && r.top > 0 && r.bottom < innerHeight)(document.querySelector('mark.current').getBoundingClientRect())"),
+        s("GitRunJob", "[...document.querySelectorAll('.run-graph .leg')].find((b) => b.title === 'docs').click()", "=document.querySelector('.run-job h2')?.textContent === 'docs' && document.querySelector('.run-job .note')?.textContent === 'Waiting for a box'"),
+        s("GitRunStopped", "__w.click('.run-head button', 'Stop')", "=document.querySelector('.run-head c-badge')?.textContent === 'Failed' && [...document.querySelectorAll('.run-graph .leg')].map((b) => b.querySelector('.run-mark').ariaLabel).join() === 'Passed,Failed,Cancelled,Cancelled,Did not run'"),
+        s("GitRunAgain", "__w.click('.run-head button', 'Run failed jobs again')", "=document.querySelector('.run-head c-badge')?.textContent === 'Running' && [...document.querySelectorAll('.run-graph .leg')].map((b) => b.querySelector('.run-mark').ariaLabel).join() === 'Queued,Waiting,Queued,Waiting'"),
+        s("GitRunOver", "__w.click('.run-head button', 'Stop')", "=document.querySelector('.run-head c-badge')?.textContent !== 'Running' && [...document.querySelectorAll('.run-head button')].some((b) => b.textContent === 'Run failed jobs again')"),
         // a large repository, never opened here, over 50 Mbit/s and 40 ms away:
         // its files, newest commit and README before its copy is whole
         s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => __w.world({ gitBoxRate: 6250000, gitBoxSlow: 40, gitHold: true })).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),

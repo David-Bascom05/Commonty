@@ -7,10 +7,10 @@ set -eu
 here=$1 files=$2 chromium=$3
 export HOME=$PWD/home
 mkdir -p "$HOME"
-# the page's files, and the Markdown, dropdown and rules tests beside them
+# the page's files, and the Markdown, dropdown, rules and run tests beside them
 cp -r "$files" served
 chmod -R u+w served
-cp "$here/markdown.html" "$here/markdown-test.js" "$here/dropdowns.html" "$here/dropdowns-test.js" "$here/rules.html" "$here/rules-test.js" "$here/walk.js" served/
+cp "$here/markdown.html" "$here/markdown-test.js" "$here/dropdowns.html" "$here/dropdowns-test.js" "$here/releases.html" "$here/releases-test.js" "$here/rules.html" "$here/rules-test.js" "$here/runs.html" "$here/runs-test.js" "$here/walk.js" served/
 python3 "$here/site.py" served 8771 &
 server=$!
 trap 'kill $server' EXIT
@@ -108,6 +108,9 @@ has markdown.html 'MARKDOWN OK'
 show /_/dropdowns.html dropdowns.html
 has dropdowns.html 'DROPDOWNS OK'
 
+show /_/releases.html releases.html
+has releases.html 'RELEASES OK'
+
 # where each notification leads
 cp "$here/notices.html" "$here/notices-test.js" served/
 show /_/notices.html notices.html
@@ -120,3 +123,7 @@ echo "the page drew $n screens for an anonymous visitor"
 
 show /_/rules.html rules.html
 has rules.html 'RULES OK'
+
+# a member's run: the graph, the failed step, the search, stop and run again
+show /_/runs.html runs.html
+has runs.html 'RUNS OK'

@@ -172,7 +172,7 @@ MAY = {
     "core/git/remote/src/lfs.rs": {OWN: "download store_public"},
     "core/git/remote/src/mirrors.rs": {OWN: "trim_under"},
     "core/git/remote/src/packages.rs": {ASKED: "delete", OWN: "oci publish"},
-    "core/git/remote/src/releases.rs": {ASKED: "delete"},
+    "core/git/remote/src/releases.rs": {ASKED: "drop_files"},
     "core/git/remote/src/repo.rs": {
         OWN: "move_to_with named_in pack_reached transfer_lfs",
         ASKED: "delete rename",
@@ -181,6 +181,7 @@ MAY = {
         "the public copy of a repository that went private": "clean_public",
         "the owner's order to delete the repository is written, and no newer one is under its name": "clear_private remove_from",
     },
+    "core/git/remote/src/runpage.rs": {OWN: "steps"},
     "core/git/remote/src/runs.rs": {OWN: "artifacts_commit", SPENT: "advance leave"},
     "core/git/remote/src/secrets.rs": {ASKED: "remove renamed set_on_failure"},
     "core/git/remote/src/serve.rs": {OWN: "drop handle"},
