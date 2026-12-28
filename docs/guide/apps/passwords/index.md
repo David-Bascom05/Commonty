@@ -21,6 +21,7 @@ Passwords is on Home. You set it up on each device where you want it.
 
 - [Add a login](add-a-login.md)
 - [Find, copy and change](use.md)
+- [Send a password with a link](send-a-link.md)
 - [Fill in passwords in your browser](browser.md)
 - [Import and export](import-and-export.md)
 - [Settings](settings.md)

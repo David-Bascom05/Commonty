@@ -240,9 +240,10 @@ async fn pack(
     let pack = if pack == "list" { Some(None) } else { pack.parse().ok().map(Some) };
     let (Some(id), Some(pack)) = (key(&id), pack) else { return said(StatusCode::NOT_FOUND) };
     let proof = headers.get("link-proof").and_then(|p| p.to_str().ok()).and_then(key);
+    let opening = headers.get("link-opening").and_then(|p| p.to_str().ok()).and_then(key);
     let serving = to.clone();
     let asked = tokio::task::spawn_blocking(move || {
-        let req = Request { id, pack, from: span.from, to: span.to, proof: proof.as_ref(), address: peer.ip() };
+        let req = Request { id, pack, from: span.from, to: span.to, proof: proof.as_ref(), opening: opening.as_ref(), address: peer.ip() };
         serving.door.serve(&req, serving.now())
     });
     let given = match asked.await {
@@ -431,6 +432,15 @@ async fn waits_here(State(to): State<Arc<Served>>, Path(account): Path<String>, 
     r
 }
 
+/// Which of a member's links that open so many times were opened, for a device
+/// of theirs.
+async fn opened(State(to): State<Arc<Served>>, Path(account): Path<String>, headers: HeaderMap) -> Response {
+    let Some((account, ..)) = signed(&to, &account, waiting("opened"), &headers).await else { return said(StatusCode::NOT_FOUND) };
+    let mut r = axum::Json(to.door.opened(&account)).into_response();
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
 type Added = (String, String, String);
 
 async fn fetch(State(to): State<Arc<Served>>, Path((account, link, file)): Path<Added>, Query(span): Query<Span>, headers: HeaderMap) -> Response {
@@ -489,6 +499,7 @@ pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net
         .route("/v1/packs/{id}/{pack}", get(pack))
         .route("/v1/index/{account}/{digest}", get(index_again).put(index))
         .route("/v1/parts/{account}/{digest}", put(parts))
+        .route("/v1/opened/{account}", get(opened))
         .route("/v1/added/{id}/{file}", put(add))
         .route("/v1/waiting/{account}", get(waits_here))
         .route("/v1/waiting/{account}/{link}/{file}", get(fetch).delete(collected))

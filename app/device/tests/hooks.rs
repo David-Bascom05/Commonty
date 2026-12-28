@@ -85,6 +85,10 @@ impl Service for Ear {
         heard("update_ready");
         None
     }
+    fn links_open_so_often(&self) -> bool {
+        heard("links_open_so_often");
+        true
+    }
     fn linked(&self, _: &Device, from: &[String]) -> Option<Result<(String, Vec<commonty_app_device::links::Want>), String>> {
         heard("linked");
         Some(Ok((from[0].clone(), Vec::new())))
@@ -187,6 +191,7 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::stop_running(&device, "ear", &[]), Ok(()));
     assert_eq!(hooks::linked(&device, "ear", &["shell".into()]).map(|(title, _)| title), Ok("shell".into()));
     assert!(hooks::linked(&device, "nobody", &[]).is_err());
+    assert_eq!((hooks::links_open_so_often("ear"), hooks::links_open_so_often("nobody")), (true, false));
     hooks::closing(&device);
     hooks::revoked(&device);
     device.lock(Why::Asked);

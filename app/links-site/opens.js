@@ -74,7 +74,7 @@ export const wait = (ms, signal) => new Promise((done, stop) => {
 
 // One link open: asks its box, again and again where that helps
 export class Opened {
-  constructor(link, ask = fetch.bind(globalThis)) { this.link = link; this.ask = ask; this.opened = new Map(); }
+  constructor(link, ask = fetch.bind(globalThis)) { this.opening = null; this.link = link; this.ask = ask; this.opened = new Map(); }
 
   async pull(pack, from, to, signal, told) {
     const { id, proof } = this.keys;
@@ -83,7 +83,7 @@ export class Opened {
       signal?.throwIfAborted();
       let pause = Math.min(15, 2 ** tries), r = null;
       try {
-        r = await this.ask(path, { signal, cache: "no-store", credentials: "omit", redirect: "error", headers: proof ? { "link-proof": hex(proof) } : {} });
+        r = await this.ask(path, { signal, cache: "no-store", credentials: "omit", redirect: "error", headers: { ...(proof && { "link-proof": hex(proof) }), ...(this.opening && { "link-opening": this.opening }) } });
         if (r.ok) {
           told?.(Number(r.headers.get("link-length")));
           return new Uint8Array(await r.arrayBuffer());
@@ -101,6 +101,10 @@ export class Opened {
       await wait(pause * 1000, signal);
     }
   }
+
+  // of a link that opens so many times: this is one of them, and the box gives
+  // what it holds to this number again for a while
+  open() { this.opening ??= hex(crypto.getRandomValues(new Uint8Array(32))); }
 
   // What is shared: throws Locked until the password is right
   async list(password = null) {

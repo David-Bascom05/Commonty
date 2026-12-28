@@ -7970,6 +7970,10 @@ rec {
         libName = "commonty_app_passwords";
         dependencies = [
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
           }
