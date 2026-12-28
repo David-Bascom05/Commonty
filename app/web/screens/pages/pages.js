@@ -419,7 +419,7 @@ function cellInput(page, col, row, state) {
     const show = (v) => { b.draw(v); go.hidden = !there().length; };
     show(row.cells[col.id]);
     put = show;
-    return el("span", { className: "dburl dbwhen dblinks" }, b, go);
+    return el("span", { className: "dburl dblinks" }, b, go);
   }
   if (col.type === "formula") return el("span", { className: "dbval", text: cell == null ? "" : String(cell?.date != null ? dayOf(cell) : cell) });
   if (col.type === "checkbox") {

@@ -241,9 +241,9 @@
 .pages-screen .dburl { display: flex; align-items: center; min-width: 0; }
 .pages-screen .dburl input { flex: 1; min-width: 0; }
 .dbfield .dbboth { display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); }
-.pages-screen .dbwhen .dbpick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.pages-screen :is(.dbwhen, .dblinks) .dbpick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 @media (hover: hover) {
-  .pages-screen .dbwhen:not(:hover):not(:focus-within) c-iconbutton { opacity: 0; }
+  .pages-screen :is(.dbwhen, .dblinks):not(:hover):not(:focus-within) c-iconbutton { opacity: 0; }
 }
 .dbfield .dboption { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .pages-screen .dbnum { position: relative; }
