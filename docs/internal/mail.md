@@ -68,7 +68,8 @@ go to, comma separated; default `fcm.googleapis.com,ntfy.sh`).
 
 Email Routing on `commonty.org`: enable it, then one catch-all rule, action
 "Send to a Worker", `commonty-mail-v2`. No per-address rules: the Worker decides
-and bounces (`setReject`) what nobody holds. Email sending for notices: the
+and bounces (`setReject`) what nobody holds. An error it throws is a temporary
+refusal: the sender's server tries again. Email sending for notices: the
 `send_email` binding, from `NOTICE_FROM` on the same domain.
 
 Free plan: Durable Objects must be SQLite-backed (the migration above). A
