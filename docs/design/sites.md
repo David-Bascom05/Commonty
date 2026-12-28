@@ -255,9 +255,10 @@ is a mistake in the file and changes nothing.
   after ten the old tunnel goes all the same. No new tunnel is made while the
   record is there, so **sites stay away**.
   - *How the owner sees it:* their sites do not open more than a quarter of an hour
-    after the change. The app does not say why yet. The controller's log does, as
-    `a site's name:` and Cloudflare's own words
-    (`npx wrangler tail commonty-controller`).
+    after the change. The controller's log says why, as `a site's name:` and
+    Cloudflare's own words (`npx wrangler tail commonty-controller`). The Site
+    tab says that the address is being made, and why only for a name's own
+    record.
   - *What they do:* give the token its DNS right for the old zone back, or delete
     the record by hand (Cloudflare, the old zone, DNS: `<site>--<username>`). The
     controller finds it gone within five minutes and goes on by itself.
