@@ -106,17 +106,19 @@ class FillActivity : FragmentActivity() {
 
     private fun give(sure: Boolean) {
         now = this
+        val places = JSONObject(intent.getStringExtra(PLACES).orEmpty())
         Thread {
             val given = Fill.ask(
                 JSONObject().put("do", "give")
                     .put("site", JSONObject(intent.getStringExtra(SITE).orEmpty()))
                     .put("id", intent.getStringExtra(ID))
                     .put("shown", intent.getStringExtra(SHOWN))
-                    .put("sure", sure),
+                    .put("sure", sure)
+                    .putOpt("boxes", places.optJSONArray("code")?.length()),
             )
             runOnUiThread {
-                if (given.has("password")) {
-                    val set = Fill.filled(this, JSONObject(intent.getStringExtra(PLACES).orEmpty()), ids(), given)
+                if (given.has("password") || given.has("code")) {
+                    val set = Fill.filled(this, places, ids(), given)
                     setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, set))
                 } else {
                     Toast.makeText(this, if (given.optBoolean("closed")) getString(R.string.fill_unlock) else given.optString("error"), Toast.LENGTH_LONG).show()

@@ -21,6 +21,8 @@ struct Field {
     host: Option<String>,
     scheme: Option<String>,
     focused: bool,
+    // the most signs it takes
+    max: Option<i64>,
 }
 
 /// What a field is for
@@ -54,6 +56,11 @@ const NOT_USER: [&str; 14] = ["search", "suche", "recherche", "buscar", "cerca",
 const NEW: [&str; 12] = ["new", "confirm", "repeat", "again", "create", "neues", "wiederhol", "bestätig", "nouveau", "nueva", "nuova", "retype"];
 const NO_LOGIN: [&str; 7] = ["cvc", "cvv", "csc", "card", "one-time", "otp", "captcha"];
 
+// words beside a field for a one-time code, `-`, `_` and `.` read as spaces, and short ones that stand alone
+const CODE: [&str; 21] = ["one time", "onetime", "two factor", "twofactor", "two step", "authenticator", "authentication code", "verification code", "verificationcode", "login code", "sign in code", "access code", "digit code",
+    "bestätigungscode", "einmal", "code de vérification", "código de verificación", "codice di verifica", "verificatiecode", "認証コード", "验证码"];
+const NOT_CODE: [&str; 17] = ["post", "zip", "plz", "promo", "coupon", "discount", "voucher", "gift", "referral", "invit", "country", "area code", "gutschein", "captcha", "sort code", "swift", "card"];
+
 fn has(words: &str, any: &[&str]) -> bool {
     any.iter().any(|w| words.contains(w))
 }
@@ -64,7 +71,21 @@ impl Field {
         let mut said: Vec<String> = v["hints"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect();
         said.extend(s("auto").split_whitespace().map(str::to_string));
         Field { said, html: s("type"), input: v["input"].as_i64().unwrap_or(0), words: format!("{} {} {}", s("id"), s("name"), s("label")), host: v["host"].as_str().filter(|h| !h.is_empty()).map(str::to_string),
-            scheme: v["scheme"].as_str().map(str::to_lowercase), focused: v["focused"] == true }
+            scheme: v["scheme"].as_str().map(str::to_lowercase), focused: v["focused"] == true, max: v["max"].as_i64().filter(|m| *m > 0) }
+    }
+
+    fn code(&self) -> bool {
+        if self.said.iter().any(|s| matches!(s.as_str(), "one-time-code" | "smsotpcode" | "2faappotpcode" | "emailotpcode")) {
+            return true;
+        }
+        // it says that it is something else
+        if self.said.iter().any(|s| !matches!(s.as_str(), "off" | "on")) {
+            return false;
+        }
+        let words: String = self.words.chars().map(|c| if matches!(c, '-' | '_' | '.') { ' ' } else { c }).collect();
+        let alone = |any: &[&str]| words.split(|c: char| !c.is_alphanumeric()).any(|w| any.contains(&w));
+        let short = || self.max.is_some_and(|m| (4..=8).contains(&m)) && self.input & CLASS == NUMBER && alone(&["code", "pin", "token"]);
+        !has(&words, &NOT_CODE) && (has(&words, &CODE) || alone(&["otp", "totp", "2fa", "mfa", "otpcode", "totpcode", "mfacode"]) || short())
     }
 
     fn what(&self) -> What {
@@ -120,6 +141,20 @@ impl Form {
         };
         let into = |i: Option<usize>| i == Some(at);
         (into(password) || into(user)).then_some(Form { site, user, password })
+    }
+
+    /// Where a login's one-time code goes, the field the person is in being one
+    /// for it: that field, or every box of a row that takes one digit each
+    pub fn code(seen: &Value) -> Option<(Site, Vec<usize>)> {
+        let (site, _, at) = Self::seen(seen)?;
+        let fields: Vec<Field> = seen["fields"].as_array()?.iter().take(400).map(Field::read).collect();
+        let boxed = |f: &Field| f.max == Some(1) && f.host == fields[at].host && f.scheme == fields[at].scheme;
+        if boxed(&fields[at]) {
+            let first = (0..at).rev().take_while(|i| boxed(&fields[*i])).last().unwrap_or(at);
+            let row: Vec<usize> = (first..fields.len()).take_while(|i| boxed(&fields[*i])).collect();
+            return (4..=8).contains(&row.len()).then_some((site, row));
+        }
+        fields[at].code().then(|| (site, vec![at]))
     }
 
     // whose it is, what each field is for, and the one the person is in
@@ -252,6 +287,32 @@ mod tests {
         let mut bare = f("text", "username", "u");
         bare.as_object_mut().unwrap().remove("scheme");
         assert!(!page(at(vec![bare], 0)).unwrap().site.https);
+    }
+
+    #[test]
+    fn a_code_goes_where_one_is_asked_for() {
+        let code = |v: Vec<Value>, i: usize| Form::code(&json!({ "app": "com.android.chrome", "browser": true, "fields": at(v, i) })).map(|(s, c)| (s.host, c));
+        let one = |auto: &str, words: &str| code(vec![f("text", "", "q search"), f("text", auto, words)], 1).is_some();
+        assert!(one("one-time-code", "x") && one("off", "totp_code") && one("", "Enter the 6-digit code") && one("", "two_factor") && one("", "Einmalpasswort"));
+        for no in ["postal code", "promo-code", "footprint", "Gift card code", "code", "E-mail", "area.code"] {
+            assert!(!one("", no), "{no}");
+        }
+        assert!(!one("username", "otp"), "it says itself that it is something else");
+        // a bare word counts on a short field for digits alone
+        let mut v = f("text", "", "code");
+        (v["input"], v["max"]) = (2.into(), 6.into());
+        assert!(code(vec![v], 0).is_some());
+        // six boxes, whichever the person is in; the field after them is none
+        let digit = || { let mut v = f("text", "", "d"); v["max"] = 1.into(); v };
+        let six = || { let mut v = vec![f("text", "", "name")]; v.extend((0..6).map(|_| digit())); v.push(f("text", "", "note")); v };
+        for i in 1..=6 {
+            assert_eq!(code(six(), i), Some(("bank.example".into(), (1..=6).collect())), "{i}");
+        }
+        assert_eq!((code(six(), 0), code(six(), 7), code(vec![digit(), digit()], 0)), (None, None, None));
+        // a box of another site's frame ends the row
+        let mut v = six();
+        v[4]["host"] = "evil.example".into();
+        assert_eq!(code(v, 1), None);
     }
 
     #[test]

@@ -269,6 +269,7 @@ crate::form: #[derive(Debug, PartialEq, Eq)] pub struct Form :: pub site: Site
 crate::form: #[derive(Debug, PartialEq, Eq)] pub struct Form :: pub user: Option<usize>
 crate::form: impl Field
 crate::form: impl Form
+crate::form: impl Form :: pub fn code(seen: &Value) -> Option<(Site, Vec<usize>)>
 crate::form: impl Form :: pub fn read(seen: &Value) -> Option<Form>
 crate::form: impl Form :: pub fn typed(seen: &Value) -> Option<Form>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
