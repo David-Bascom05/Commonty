@@ -41,7 +41,7 @@ impl Client {
     }
 
     // the live head holding a path's name, if any
-    fn live_head(&self, path: &str) -> Option<VersionId> {
+    pub(super) fn live_head(&self, path: &str) -> Option<VersionId> {
         self.head_of(path).filter(|v| !v.deleted).map(|v| v.id)
     }
 
@@ -66,6 +66,10 @@ impl Client {
         self.settle()?;
         let to = usable_name(to)?;
         let src = self.resolve(from)?.clone();
+        self.rename_version(src, to, base)
+    }
+
+    pub(super) fn rename_version(&mut self, src: Version, to: String, base: Base) -> Result<VersionId, Error> {
         let target = match base {
             Base::Head => self.live_head(&to),
             _ => self.parent_for(&to, base),
@@ -135,29 +139,41 @@ impl Client {
         Ok(here.filter(|v| !v.deleted && self.is_newest(v)).map(|v| (v.clone(), v.id != first)).collect())
     }
 
-    fn move_all(&mut self, mut moving: Vec<(Vec<u8>, Version, bool)>) -> Result<usize, Error> {
+    fn move_all(&mut self, moving: Vec<(Vec<u8>, Version, bool)>) -> Result<usize, Error> {
+        self.move_each(moving, true).map(|m| m.len())
+    }
+
+    // the same, no file over another of its new name: it stands beside it.
+    // Each version before and after
+    pub(super) fn move_beside(&mut self, moving: Vec<(Vec<u8>, Version, bool)>) -> Result<Vec<(VersionId, VersionId)>, Error> {
+        self.move_each(moving, false)
+    }
+
+    fn move_each(&mut self, mut moving: Vec<(Vec<u8>, Version, bool)>, over_files: bool) -> Result<Vec<(VersionId, VersionId)>, Error> {
         // all get one time, and of two at one time the later added has the
         // name: the copies first, so each file keeps its name from them
         moving.sort_by_key(|(_, _, conflict)| !conflict);
         let mut plan = Vec::with_capacity(moving.len());
         for (new, v, conflict) in moving {
-            let over = if conflict { None } else { self.live_head(&String::from_utf8_lossy(&new)) };
+            let over = if conflict || !(over_files || is_folder_entry(&new)) { None } else { self.live_head(&String::from_utf8_lossy(&new)) };
             plan.push((v, new, over));
         }
         let gone = self.empty_content();
-        let n = plan.len();
-        let mut made = Vec::with_capacity(2 * n);
+        let mut moved = Vec::with_capacity(plan.len());
+        let mut made = Vec::with_capacity(2 * plan.len());
         for (v, new, over) in plan {
             made.push(self.add_as(v.path.clone(), gone, 0, true, Some(v.id)));
-            made.push(self.add_as(new, v.content, v.size, false, over.or(Some(v.id))));
+            let now = self.add_as(new, v.content, v.size, false, over.or(Some(v.id)));
+            made.push(now);
+            moved.push((v.id, now));
         }
         self.commit_new(&made)?;
-        Ok(n)
+        Ok(moved)
     }
 
     // every live head under a folder (its own entry too), and whether it is
     // a conflict copy
-    fn under(&self, folder: &str) -> Vec<(Version, bool)> {
+    pub(super) fn under(&self, folder: &str) -> Vec<(Version, bool)> {
         let prefix = format!("{folder}/");
         self.cat
             .index
@@ -266,7 +282,7 @@ impl Client {
         self.delete_these(going.into_iter().flatten().map(|(v, _)| v).collect())
     }
 
-    fn delete_these(&mut self, going: Vec<Version>) -> Result<usize, Error> {
+    pub(super) fn delete_these(&mut self, going: Vec<Version>) -> Result<usize, Error> {
         let gone = self.empty_content();
         let made: Vec<VersionId> = going.iter().map(|v| self.add_as(v.path.clone(), gone, 0, true, Some(v.id))).collect();
         self.commit_new(&made)?;

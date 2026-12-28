@@ -34,6 +34,9 @@ use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
 pub(crate) use drive::is_folder_entry;
+#[path = "seen.rs"]
+mod seen;
+pub use seen::FolderMove;
 #[path = "backup.rs"]
 mod backup;
 pub use backup::{
