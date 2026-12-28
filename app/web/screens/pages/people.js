@@ -29,6 +29,12 @@ export function crowd(read) {
 
 // those whose names begin with the words; the person's own last. No name has a space:
 // behind one the question is over
+// what stands in the page and could not be copied into it for the others
+export const notCopied = (names) => {
+  const n = names.filter((x) => x !== "a photo"), photos = names.length - n.length;
+  const all = [...n, ...(photos ? [photos === 1 ? "a photo" : `${photos} photos`] : [])];
+  return `${all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0]} could not be copied into this page, so the others do not see ${names.length > 1 ? "them. Put them" : "it. Put it"} in again here`;
+};
 export const named = (people, query, most = 5) => {
   const q = query.toLowerCase();
   return people.filter((p) => p.name.toLowerCase().startsWith(q)).sort((a, b) => Number(a.me) - Number(b.me)).slice(0, most);

@@ -228,7 +228,9 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let mut all = vec![json!({ "key": "david", "name": "david", "me": true, "rung": "owner" })];
             all.extend(l.iter().map(|(n, r)| json!({ "key": n, "name": n, "me": false, "rung": r })));
             *with = Some((page, l));
-            return Ok(json!({ "people": all, "manage": true }));
+            // (with lingyun a file does not come along)
+            let left = if action["do"] == "share" && action["name"] == "lingyun" { json!(["taxes.pdf"]) } else { json!([]) };
+            return Ok(json!({ "people": all, "manage": true, "left": left }));
         }
         "files" => {
             let of = p.files_of(action["page"].as_str().unwrap_or_default())?;

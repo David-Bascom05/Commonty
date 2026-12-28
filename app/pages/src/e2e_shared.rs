@@ -367,3 +367,35 @@ fn the_files_of_a_shared_page_are_there_for_its_people() { two(|Two { ann, ravi,
     let choices = org(json!({ "do": "read", "id": family }))["things"].clone();
     assert_eq!(choices, json!([]));
 }) }
+
+// one person's two devices share one page: the second takes the copy the first made. Two made
+// in the same moment are one page to her, and what is written in either is in both
+#[test]
+fn a_page_shared_from_two_devices_is_one_page() { two(|Two { ann, ravi, .. }| {
+    let page = ann.pages(&json!({ "do": "add_page" })).unwrap()["id"].as_str().unwrap().to_string();
+    write(ann, &page, "Flour").unwrap();
+    let share = || ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN })).unwrap();
+    // (the page is one of her own again, as on a device that has not heard)
+    let unheard = || { shared::forget(ann); ann.pages(&json!({ "do": "put_back", "page": page })).unwrap(); };
+    let here = |d: &Device| tree(d).iter().filter(|n| n["id"] == *page).count();
+    share();
+    let first = shared::copies(ann, &page);
+    unheard();
+    share();
+    assert_eq!((shared::copies(ann, &page), first.len()), (first, 1));
+
+    unheard();
+    shared::apart_now(ann, &page);
+    shared::all(ann).unwrap();
+    assert_eq!((shared::copies(ann, &page).len(), here(ann)), (2, 1));
+    ravi.shared_maintenance().unwrap();
+    shared::all(ravi).unwrap();
+    write(ravi, &page, "from ravi").unwrap();
+    write(ann, &page, "from ann").unwrap();
+    for _ in 0..2 { shared::all(ravi).unwrap(); shared::all(ann).unwrap(); shared::both(ann); }
+    shared::all(ravi).unwrap();
+    for w in ["Flour", "from ravi", "from ann"] {
+        for d in [ann, ravi] { assert!(lines(d, &page).contains(&w.to_string()), "{w}"); }
+        assert!(shared::said(ann, &page).iter().all(|l| l.contains(w)), "{w} is in both");
+    }
+}) }

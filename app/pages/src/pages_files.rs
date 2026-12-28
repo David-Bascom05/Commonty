@@ -60,7 +60,7 @@ impl Pages {
             let name = own("name").filter(|x| !x.is_empty());
             if name.as_deref().is_some_and(|x| file_parts(x).is_some()) { return None; }
             let (kind, of) = if b.kind == "photo" { ("photo", own("photo")?) } else if b.kind == "file" && own("namespace").is_none() { ("file", name?) } else { return None };
-            Some(json!({ "page": n.page, "block": b.id, kind: of }))
+            Some(json!({ "page": n.page, "block": b.id, kind: of, "called": own("caption").filter(|x| !x.is_empty()) }))
         }).collect::<Vec<_>>()).collect())
     }
 

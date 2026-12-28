@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { crowd, named } from "./people.js";
+import { crowd, named, notCopied } from "./people.js";
 
 const p = (key, username, me = false) => ({ key, username, me, grants: [] });
 const all = { a: [p("1", "sam"), p("2", "david", true)], b: [p("2", "david", true), p("3", "ann")] };
@@ -35,4 +35,9 @@ test("what comes after a lock is not kept", async () => {
   give({ people: all.a });
   assert.deepEqual(await l, []);
   assert.equal(c.now(), null);
+});
+
+test("what could not be copied into a shared page is named", () => {
+  assert.match(notCopied(["taxes.pdf"]), /^taxes\.pdf could not be copied.*do not see it\. Put it in/);
+  assert.match(notCopied(["taxes.pdf", "a photo", "a photo"]), /^taxes\.pdf and 2 photos could not.*see them\. Put them/);
 });

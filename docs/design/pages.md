@@ -489,6 +489,11 @@ keeps Owner.
   device of the owner's wrote in it before it heard is taken over at its next
   sync. Taken back from everybody it stands among the private ones again, and
   stays where it is stored. A page inside a shared one has that one's people.
+  Before the first copy is made the device looks whether another of the person's
+  made one; two made in the same moment are shown as one page, and each sync writes
+  what is new in either into the other (`late`), each keeping the people asked in
+  to it. A photo or file that could not get its copy (Files of a page) is named to
+  whoever shares, since the others do not see it.
 - As built, a shared content stays small (`write_turn`, `covered`): its list of
   objects has room for a few thousand (16 MiB), and every ten seconds of somebody's
   typing is one. So a device makes a document whole after 20 of its own updates

@@ -829,8 +829,9 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
     }
-    if action["do"] == "share" { crate::page_own::before_share(&device, action["page"].as_str().unwrap_or_default())?; }
-    let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
+    let left = if action["do"] == "share" { crate::page_own::before_share(&device, action["page"].as_str().unwrap_or_default())? } else { vec![] };
+    let mut out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
+    if !left.is_empty() { out["left"] = serde_json::json!(left); }
     if commonty_app_pages::writes(&action) {
         sync_soon(&app);
     }
