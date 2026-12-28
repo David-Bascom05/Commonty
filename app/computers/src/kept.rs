@@ -305,8 +305,10 @@ impl crate::keys::Door for Live<'_> {
 
 /// Computers that let in none of this device's keys, of which the account has
 /// none: tried once while unlocked
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Default)]
 struct Closed(std::collections::BTreeSet<String>);
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl OfSitting for Closed {
     const APP: &'static str = "computers";
 }
@@ -393,7 +395,7 @@ pub fn tick(d: &Device, daily: bool) {
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use commonty_app_device::testing;

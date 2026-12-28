@@ -394,7 +394,8 @@ fn of_process(c: &std::os::unix::net::UnixStream) -> Option<u32> {
     (r == 0).then(|| u32::try_from(v).ok()).flatten().filter(|p| *p > 0)
 }
 
-#[cfg(test)]
+// run by a real shell
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};

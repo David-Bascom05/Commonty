@@ -82,10 +82,10 @@ crate::images: pub fn attach(answer: &mut Value, builds: &Value)
 crate::images: pub trait ImagesExt
 crate::images: pub trait ImagesExt :: fn image_builds(&self) -> Result<Value, String>
 crate::images: pub trait ImagesExt :: fn with_builds(&self, answer: Value) -> Value
+crate::kept: #[cfg(any(target_os = "linux", target_os = "macos"))] impl OfSitting for Closed
 crate::kept: #[cfg(any(target_os = "linux", target_os = "macos"))] impl crate::keys::Door for Live<'_>
 crate::kept: impl Live<'_>
 crate::kept: impl OfSitting for Board
-crate::kept: impl OfSitting for Closed
 crate::kept: impl Source for Live<'_>
 crate::kept: pub fn shown(all: &[(u64, String)], what: Option<&str>, step: &Step, error: Option<(&str, &str)>) -> Value
 crate::kept: pub fn tick(d: &Device, daily: bool)

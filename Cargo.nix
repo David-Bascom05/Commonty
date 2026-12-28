@@ -6699,6 +6699,7 @@ rec {
           {
             name = "commonty-compute-box";
             packageId = "commonty-compute-box";
+            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "ed25519-dalek";
