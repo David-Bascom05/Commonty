@@ -321,6 +321,8 @@ passwords/vault/                     (and the same in each shared folder)
   storage's history (storage.md), as long as that keeps versions. "Earlier
   versions" on an entry lists the last 20 that can be read and puts parts of
   one back the same way.
+- An entry whose folder was deleted meanwhile is in no folder: every save of
+  it goes through, from the screen, a browser or a Bitwarden app.
 - Unknown fields from a newer app version ride along untouched, so an older
   device does not strip them.
 - The device keeps every Passwords record offline (as files it has used;

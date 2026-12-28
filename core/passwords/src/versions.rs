@@ -150,10 +150,7 @@ impl Vault {
                 None => new[f] = v,
             }
         }
-        // one in a folder that is gone is in none
-        if self.folder_ok(&new).is_err() {
-            new["folderId"] = Value::Null;
-        }
+        self.settle_folder(&mut new)?;
         // both versions' older passwords, and the one that was not chosen on top
         let older = |r: &Value| r["passwordHistory"].as_array().cloned().unwrap_or_default();
         let mut history = older(&now);
