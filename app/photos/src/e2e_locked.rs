@@ -2,7 +2,7 @@
 //! (photos_locked.rs), on made-up devices with a box on this disk
 use crate::e2e::APhone;
 use crate::e2e_filing::*;
-use crate::photos_locked::{run, Keys, To};
+use crate::photos_locked::{run, turn, Keys, To};
 use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_storage::boxes::{DirStore, PieceStore};
@@ -68,6 +68,11 @@ fn a_locked_phones_photos_are_filed_in_by_another_device_and_sent_once() {
     // locked: the new one alone, with nothing of it plain at the box or here
     p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(20));
     p.gallery.has("Pictures/Screenshots", "shot.png", b"not chosen");
+    // not while the unlocked app's backup goes on
+    let theirs = turn(&p.d().dir, true).unwrap();
+    p.locked(100);
+    assert_eq!(p.t.left(), 0);
+    drop(theirs);
     p.locked(100);
     assert_eq!(p.uploads(), 1);
     p.locked(100);

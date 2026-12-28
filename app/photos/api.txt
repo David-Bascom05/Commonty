@@ -218,8 +218,11 @@ crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now 
 crate::photos_phone: #[derive(Clone, Debug, Default, PartialEq)] pub struct Now :: pub whole: bool
 crate::photos_phone: impl Backup<'_>
 crate::photos_phone: impl Default for Settings
+crate::photos_phone: impl Drop for Passing<'_>
 crate::photos_phone: impl From for InGallery<'_>
 crate::photos_phone: impl OfSitting for Gallery
+crate::photos_phone: impl OfSitting for Pass
+crate::photos_phone: impl Passing<'_>
 crate::photos_phone: impl PhotosPhoneExt for Device
 crate::photos_phone: impl Take for Backup<'_>
 crate::photos_phone: pub trait Phone
