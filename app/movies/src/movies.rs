@@ -21,7 +21,7 @@ use commonty_movies_core::meta::{self, Details};
 use commonty_movies_core::progress::Place;
 use commonty_accounts_keys::content::{Content, SharedFile};
 use commonty_accounts_worker::content::Namespace;
-use commonty_movies_store::{Adding, Blobs, Mine, Movies};
+use commonty_movies_store::{Added, Adding, Blobs, Mine, Movies};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,12 +29,12 @@ use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// The person's own library's space.
-const ME: &str = "me";
+pub(crate) const ME: &str = "me";
 const RECENT: usize = 12;
 
 #[derive(Clone)]
-struct Opened {
-    lib: Arc<RwLock<Movies>>,
+pub(crate) struct Opened {
+    pub(crate) lib: Arc<RwLock<Movies>>,
     token: String,
     space: String,
 }
@@ -137,6 +137,14 @@ pub struct Job {
     #[serde(default)]
     begun: u64,
 }
+impl Job {
+    pub(crate) fn new(space: &str, kind: Kind, name: String, year: Option<u32>, path: PathBuf, parsed: commonty_movies_core::name::Parsed) -> Job {
+        Job { space: space.into(), kind, name, year, path, parsed, starts: 0, begun: 0 }
+    }
+}
+/// Whether an import of the person's is adding files now
+#[cfg(not(target_os = "android"))]
+pub(crate) fn adding(sitting: &Sitting) -> bool { sitting.memory(|m: &mut Mem| m.importing.running) == Some(true) }
 const MOST_STARTS: u32 = 5;
 // this start of the app: a lock and an unlock are within one
 fn this_start() -> u64 {
@@ -342,9 +350,14 @@ pub trait MoviesExt {
     #[cfg(not(target_os = "android"))]
     fn movies_import_dropped(&self) -> Result<Value, String>;
     fn movies_import_state(&self) -> Value;
+    #[cfg(not(target_os = "android"))]
+    fn movies_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String>;
+    #[cfg(not(target_os = "android"))]
+    fn movies_folders_look(&self);
     fn movies_import_run(&self, action: &Value) -> Result<(), String>;
     fn movies_import_jobs(&self, fresh: Vec<Job>) -> Result<(), String>;
     fn movies_resume(&self);
+    fn movies_add_file(&self, s: &Sitting, job: &Job, reached: &std::cell::Cell<bool>) -> Result<Added, String>;
     fn movies_lookup(&self, action: &Value);
     fn movies_words(&self, space: &str);
     fn tmdb_token(&self) -> Option<String>;
@@ -591,6 +604,13 @@ impl MoviesExt for Device {
                 Ok(json!({ "ok": true }))
             }
             "importState" => Ok(self.movies_import_state()),
+            // folders whose new films come in by themselves (movies_folders.rs)
+            #[cfg(not(target_os = "android"))]
+            "foldersView" => crate::movies_folders::view(self),
+            #[cfg(not(target_os = "android"))]
+            "foldersRemove" => crate::movies_folders::remove(self, action["at"].as_u64().unwrap_or(u64::MAX) as usize),
+            #[cfg(not(target_os = "android"))]
+            "foldersNow" => { crate::movies_folders::look(self); Ok(json!({ "ok": true })) }
             // a page said how the import ended
             "importSaid" => { mem(self, |m| m.importing.unsaid = false); Ok(json!({})) }
             _ => Err("not a Movies request".into()),
@@ -710,6 +730,17 @@ impl MoviesExt for Device {
         self.movies_import_picked(paths, show)
     }
 
+    /// Folders the person picked to be watched
+    #[cfg(not(target_os = "android"))]
+    fn movies_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String> {
+        self.movies_unlocked()?;
+        crate::movies_folders::add(self, folders)
+    }
+
+    /// The watched folders looked through for new films, behind the window
+    #[cfg(not(target_os = "android"))]
+    fn movies_folders_look(&self) { crate::movies_folders::look(self); }
+
     fn movies_import_state(&self) -> Value {
         let Some(mut st) = mem(self, |m| import_state(&m.importing)) else { return json!({ "plan": [], "running": false, "adding": [] }) };
         // files an import a lock stopped still has to add
@@ -733,7 +764,7 @@ impl MoviesExt for Device {
                 let name = e["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&t.name).to_string();
                 let year = e["year"].as_u64().and_then(|y| u32::try_from(y).ok()).or(t.year);
                 for (f, p) in t.files.iter().zip(&t.parsed) {
-                    jobs.push(Job { space: space.clone(), kind: t.kind, name: name.clone(), year, path: st.files[*f].0.clone(), parsed: p.clone(), starts: 0, begun: 0 });
+                    jobs.push(Job::new(&space, t.kind, name.clone(), year, st.files[*f].0.clone(), p.clone()));
                 }
             }
             jobs
@@ -750,6 +781,60 @@ impl MoviesExt for Device {
             Ok(_) => if let Err(e) = self.movies_import_jobs(Vec::new()) { eprintln!("movies: the import did not go on: {e}"); },
             Err(e) => eprintln!("movies: {e}"),
         }
+    }
+
+    // One file of this computer into its library, its session of a shared one
+    // committed when it is in; `reached`: the library was
+    fn movies_add_file(&self, s: &Sitting, job: &Job, reached: &std::cell::Cell<bool>) -> Result<Added, String> {
+        let Job { space, kind, name, year, path, parsed, .. } = job;
+        let file = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let size = std::fs::metadata(path).map_or(0, |m| m.len());
+        let now = commonty_app_device::device::now() as i64;
+        let o = opened(self, space)?;
+        self.with_movies(space, true, |b, _| {
+            reached.set(true);
+            let p = path.clone();
+            // each read counted on its title's cover as it goes up
+            let (sitting, at) = (s.clone(), name.clone());
+            let opener = move || -> std::io::Result<Box<dyn std::io::Read>> {
+                let f = std::fs::File::open(&p)?;
+                sitting.memory(|m: &mut Mem| m.importing.reading = (at.clone(), size, 0));
+                Ok(Box::new(Counted { r: std::io::BufReader::new(f), sitting: sitting.clone() }))
+            };
+            let container = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+            // its length and tracks, from its index alone (probe.rs)
+            let local = LocalFile::open(path);
+            let found = local.as_ref().and_then(|f| commonty_movies_core::probe::probe(&container, f)).unwrap_or_default();
+            // its subtitles: sidecar files beside it, and the text tracks of a Matroska file or an MP4
+            let mut subtitles = sidecars(path);
+            // text tracks the file holds that this cannot read, each said (the player's
+            // Subtitles menu shows them as unreadable, never leaves them out)
+            let mut unread: Vec<(String, String)> = Vec::new();
+            for t in local.as_ref().map(|f| commonty_movies_core::subtitles::texts(&container, f)).unwrap_or_default() {
+                if let Some(why) = t.unread { unread.push((t.language, why)); }
+                else if !t.cues.is_empty() { subtitles.push((t.language, commonty_movies_core::subtitles::vtt(&t.cues))); }
+            }
+            let adding = Adding { name: file.clone(), size, parsed: parsed.clone(), kind: *kind, title: name.clone(), year: *year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles, unread };
+            let ms = adding.duration_ms;
+            let added = commonty_movies_store::add(&o.lib, b, &opener, adding, now)?;
+            if added.already { return Ok(added); }
+            let title = &added.title;
+            let wants_still = o.lib.read().unwrap_or_else(|e| e.into_inner()).library().titles.get(title).is_some_and(|t| t.still.is_none());
+            // a still from its own frames, for a title with no picture yet
+            // (a tenth of the way in, not past five minutes), where this
+            // computer can decode it, made with the library unlocked;
+            // else a minute into its first playing
+            if wants_still {
+                if let Some(jpeg) = local.as_ref().and_then(|f| crate::movies_convert::still_of(f, &container_of(&file), ms)) {
+                    let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
+                    if m.library().titles.get(title).is_some_and(|t| t.still.is_none()) {
+                        let name = m.put_art(b, &format!("still {title}"), &jpeg)?;
+                        m.change_title(b, title, |t| t.still = Some(name.clone()))?;
+                    }
+                }
+            }
+            Ok(added)
+        })
     }
 
     // `fresh`, after what an import before it left
@@ -784,7 +869,6 @@ impl MoviesExt for Device {
             Ok(())
         }).ok_or("locked")??;
         if keeps { keep_pending(&mine, &left); }
-        let now = commonty_app_device::device::now() as i64;
         let mut spaces = std::collections::BTreeSet::new();
         // of a shared library that is not reached now: they wait for the next unlock
         let mut later: Vec<Job> = Vec::new();
@@ -797,57 +881,13 @@ impl MoviesExt for Device {
                 left[0].starts += 1;
                 keep(&later, &left);
             }
-            let Job { space, kind, name, year, path, parsed, starts, .. } = left[0].clone();
+            let job = left[0].clone();
+            let Job { space, name, path, starts, .. } = job.clone();
             let file = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let size = std::fs::metadata(&path).map_or(0, |m| m.len());
             note(&|st| st.current = file.clone());
-            let o = if starts > MOST_STARTS { Err(format!("not added in {MOST_STARTS} tries; import it again")) } else { opened(self, &space) };
             let reached = std::cell::Cell::new(starts > MOST_STARTS);
-            // each file its own session of a shared library, committed when it is in
-            let res = o.and_then(|o| self.with_movies(&space, true, |b, _| {
-                reached.set(true);
-                let p = path.clone();
-                // each read counted on its title's cover as it goes up
-                let (sitting, at) = (s.clone(), name.clone());
-                let opener = move || -> std::io::Result<Box<dyn std::io::Read>> {
-                    let f = std::fs::File::open(&p)?;
-                    sitting.memory(|m: &mut Mem| m.importing.reading = (at.clone(), size, 0));
-                    Ok(Box::new(Counted { r: std::io::BufReader::new(f), sitting: sitting.clone() }))
-                };
-                let container = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-                // its length and tracks, from its index alone (probe.rs)
-                let local = LocalFile::open(&path);
-                let found = local.as_ref().and_then(|f| commonty_movies_core::probe::probe(&container, f)).unwrap_or_default();
-                // its subtitles: sidecar files beside it, and the text tracks of a Matroska file or an MP4
-                let mut subtitles = sidecars(&path);
-                // text tracks the file holds that this cannot read, each said (the player's
-                // Subtitles menu shows them as unreadable, never leaves them out)
-                let mut unread: Vec<(String, String)> = Vec::new();
-                for t in local.as_ref().map(|f| commonty_movies_core::subtitles::texts(&container, f)).unwrap_or_default() {
-                    if let Some(why) = t.unread { unread.push((t.language, why)); }
-                    else if !t.cues.is_empty() { subtitles.push((t.language, commonty_movies_core::subtitles::vtt(&t.cues))); }
-                }
-                let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles, unread };
-                let ms = adding.duration_ms;
-                let added = commonty_movies_store::add(&o.lib, b, &opener, adding, now)?;
-                if added.already { return Ok(true); }
-                let title = added.title;
-                let wants_still = o.lib.read().unwrap_or_else(|e| e.into_inner()).library().titles.get(&title).is_some_and(|t| t.still.is_none());
-                // a still from its own frames, for a title with no picture yet
-                // (a tenth of the way in, not past five minutes), where this
-                // computer can decode it, made with the library unlocked;
-                // else a minute into its first playing
-                if wants_still {
-                    if let Some(jpeg) = local.as_ref().and_then(|f| crate::movies_convert::still_of(f, &container_of(&file), ms)) {
-                        let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                        if m.library().titles.get(&title).is_some_and(|t| t.still.is_none()) {
-                            let name = m.put_art(b, &format!("still {title}"), &jpeg)?;
-                            m.change_title(b, &title, |t| t.still = Some(name.clone()))?;
-                        }
-                    }
-                }
-                Ok::<_, String>(false)
-            }));
+            let res = if starts > MOST_STARTS { Err(format!("not added in {MOST_STARTS} tries; import it again")) } else { self.movies_add_file(&s, &job, &reached) };
             if res.is_err() && (!s.now() || self.movies_unlocked().is_err()) { return Ok(()); }
             if res.is_err() && by_itself && !reached.get() {
                 later.push(left.remove(0));
@@ -863,9 +903,8 @@ impl MoviesExt for Device {
                 st.reading = Default::default();
                 if let Some(a) = st.adding.iter_mut().find(|a| a.0 == name) { a.2 += size; }
                 match &res {
-                    Ok(true) if first.as_ref() == Some(&path) => {}
-                    Ok(true) => st.already.push(file.clone()),
-                    Ok(false) => {}
+                    Ok(a) if a.already && first.as_ref() != Some(&path) => st.already.push(file.clone()),
+                    Ok(_) => {}
                     Err(e) => st.errors.push(format!("{file}: {e}")),
                 }
             });
@@ -1095,7 +1134,7 @@ fn keep_words(device: &Device, space: &str, o: &Opened, id: &str, words: commont
     if let Err(e) = kept { eprintln!("movies: a film's subtitles not kept: {e}"); }
 }
 
-fn opened(device: &Device, space: &str) -> Result<Opened, String> {
+pub(crate) fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let s = device.this_sitting().ok_or("locked")?;
     let open = || s.memory(|m: &mut Mem| m.open.get(space).cloned()).ok_or("locked");
     if let Some(o) = open()? { return Ok(o); }
@@ -1278,6 +1317,8 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Valu
         "subtitles": { "language": m.prefs().language, "size": m.prefs().size },
         "sound": { "volume": m.prefs().volume, "muted": m.prefs().muted, "language": m.prefs().sound },
         "lookup": m.prefs().lookup,
+        // a phone has no folders to watch
+        "folders": cfg!(not(target_os = "android")),
         "downloads": { "autoRemove": m.prefs().auto_remove, "ahead": m.prefs().ahead,
             "videos": m.downloads().iter().map(|(v, d)| (v.clone(), json!(d.done))).collect::<serde_json::Map<String, Value>>() },
     })

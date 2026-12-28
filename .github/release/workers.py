@@ -406,8 +406,7 @@ def one(cf, name, worker, fleet, repo, mode, rev, build):
     if needed and mode in ("deploy", "dry-run"):
         newer = newer_deployed(repo, rev, settings)
         if newer:
-            print(f"{name}: {newer} is deployed, which comes after {rev}: left as it is")
-            return healthy(worker, None)
+            return [f"NOT DEPLOYED: {newer} is live, which comes after {rev}, and stays. To go back on purpose, give --repo a plain copy of that commit (git archive)"]
     if mode == "plan" or (mode == "deploy" and not needed) or mode == "verify" or files is None:
         if mode == "plan":
             print(f"{name}: {'deploy' if needed else 'up to date' if files is not None else 'unknown'}")

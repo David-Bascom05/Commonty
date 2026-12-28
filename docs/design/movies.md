@@ -352,8 +352,17 @@ The Import screen (M4):
   as Photos' `add_big`), takes the stills it needs, and keeps the details.
   The screen shows progress per file; closing it does not stop the upload;
   a stopped upload resumes where it stopped and nothing is half kept.
-- A file already in the library (the same bytes) is added as a second
-  entry for its title without storing it again.
+- A file already in the library (the same bytes) is passed over, and said
+  at the end. Another file of the same film is a second version of it.
+- An import that a lock or the app's end stopped goes on after the next
+  unlock.
+- Folders of this computer can be watched (Movies' settings): new films and
+  episodes in them go into the person's own library after each unlock and
+  every few minutes while unlocked, read and named as above. Nothing in a
+  folder is changed or deleted, a file deleted there stays in Movies, and
+  what was removed in Movies does not come back. A title named wrong is
+  given its name in the library, and the next episodes from that folder go
+  to it.
 
 ## Player
 

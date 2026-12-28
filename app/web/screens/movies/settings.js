@@ -5,9 +5,10 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail, size, toast } from "../../app.js";
+import { invoke, fail, size, toast, when } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { appSettings, section, toggle, select } from "../appsettings.js";
+import { watched } from "../../shared/take/watched.js";
 
 const ask = (action) => invoke("movies", { action: { space: null, ...action } });
 
@@ -50,6 +51,7 @@ export const moviesSettings = appSettings({ app: "movies", label: "Movies", load
     if (d.videos.length) here.update({ meta: `${d.videos.length} video${d.videos.length === 1 ? "" : "s"} · ${size(d.bytes)}` });
   }).catch(() => {});
   return [
+    l.folders ? foldersSection() : null,
     section("Posters and details", el("c-row", { icon: "film", title: "Look up posters and details", meta: "Asks TMDB with a title and its year only",
       end: toggle("Look up posters and details", p.lookup, (on) => save({ lookup: on })) })),
     section("Subtitles",
@@ -66,5 +68,22 @@ export const moviesSettings = appSettings({ app: "movies", label: "Movies", load
     el("section", { className: "sect" }, el("h2", { text: "Trash" }), trash()),
   ];
 } });
+
+let leave = () => {};
+moviesSettings.leave = () => leave();
+
+// this computer's folders whose new films and episodes come in by themselves (movies_folders.rs)
+function foldersSection() {
+  const does = { view: "foldersView", add: "foldersAdd", remove: "foldersRemove", now: "foldersNow" };
+  const folders = watched({ look: "mv-watched", when, fail,
+    button: (label, onclick, { ariaLabel }) => (ariaLabel
+      ? el("button", { type: "button", className: "link-back", text: label, onclick, ariaLabel }) // Stop says to a reader which folder: the kit's button has no name but its label
+      : el("c-button", { label, variant: "secondary", size: "small", onclick })),
+    stopping: (name) => `Stop watching ${name}`, words: { going: "Adding", missed: "not added", now: "Look now" },
+    ask: (what, more) => ask({ do: does[what], ...more }) });
+  leave = folders.leave;
+  folders.start();
+  return section("Folders whose new films and shows are added", el("div", { className: "mv-watched" }, ...folders.parts));
+}
 
 export const screens = { moviesSettings };

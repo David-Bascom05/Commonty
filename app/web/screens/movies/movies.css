@@ -318,3 +318,13 @@ p.mv-spec { margin: 0; text-align: left; }
 .mv-player[data-subsbg="none"] .mv-subs span { background: transparent; text-shadow: 0 1px 4px var(--veil); }
 .mv-menu .sizes.bg button { width: auto; padding: 0 8px; }
 @media (prefers-reduced-motion: reduce) { .mv-now, .mv-player.paused::before { animation: none; } .mv-hud { animation-duration: .01s; } .mv-spin.on { animation: none; border-top-color: var(--lift); } }
+
+/* the watched folders on Movies' settings page (shared/take/watched.js) */
+.mv-watched { display: grid; gap: var(--s3); padding: 6px 20px 18px; }
+.mv-watched-line { display: flex; align-items: center; gap: var(--s3); padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.mv-watched-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.mv-watched-line .link-back { align-self: center; margin: 0; }
+.mv-watched-status { margin: 0; color: var(--ink-4); font-size: var(--t-sm); }
+.mv-watched-status:empty { display: none; }
+.mv-watched-folders .mv-watched-status { padding-top: 12px; }
+.mv-watched-tools { display: flex; gap: var(--s4); flex-wrap: wrap; }

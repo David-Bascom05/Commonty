@@ -229,6 +229,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             if OPEN_FAILS.load(Ordering::SeqCst) { return Err("locked".into()); }
             let mut l = if EMPTY.load(Ordering::SeqCst) { empty() } else { library() };
             l["unread"] = json!(UNREAD.load(Ordering::SeqCst));
+            l["folders"] = json!(true);
             Ok(l)
         }
         // TMDB away: slow, then refused
@@ -338,6 +339,14 @@ pub fn movies(action: &Value) -> Result<Value, String> {
         "importPick" | "importDropped" => { PICKED.store(true, Ordering::SeqCst); Ok(import_state()) }
         "importRun" => { PICKED.store(false, Ordering::SeqCst); ARRIVED.store(false, Ordering::SeqCst); *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); Ok(json!({ "ok": true })) }
         "importState" => Ok(import_state()),
+        // this computer's watched folders; Stop takes one away
+        "foldersView" | "foldersRemove" => {
+            static STOPPED: AtomicBool = AtomicBool::new(false);
+            if action["do"] == "foldersRemove" { STOPPED.store(true, Ordering::SeqCst); }
+            let mut folders = vec![json!({ "at": 0, "name": "Films" })];
+            if !STOPPED.load(Ordering::SeqCst) { folders.push(json!({ "at": 1, "name": "Series from the old laptop" })); }
+            Ok(json!({ "folders": folders, "last": 1_797_000_000, "lastSent": 3, "running": false, "done": 4, "total": 4, "failed": ["Broken.mkv: it does not read"] }))
+        }
         _ => Ok(json!({ "ok": true })),
     }
 }

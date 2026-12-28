@@ -13,6 +13,8 @@ pub mod movies_airplay;
 pub mod movies_cast;
 pub mod movies_cast_auth;
 pub mod movies_convert;
+#[cfg(not(target_os = "android"))]
+mod movies_folders;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
@@ -40,7 +42,12 @@ impl Service for Movies {
     }
     // behind the unlock, which waits for no upload
     fn after_unlock(&self, device: &Device) {
-        device.behind("movies", |s| movies::MoviesExt::movies_resume(s.device()));
+        device.behind("movies", |s| {
+            movies::MoviesExt::movies_resume(s.device());
+            // new films in the watched folders come in
+            #[cfg(not(target_os = "android"))]
+            movies::MoviesExt::movies_folders_look(s.device());
+        });
     }
     fn boxes_changed(&self) {
         movies_convert::boxes_changed();

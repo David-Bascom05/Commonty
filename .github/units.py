@@ -39,6 +39,8 @@ WALKED = {
     "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
+    # how files come in: watched folders (Photos) and picked files
+    "commonty-shared-take": ["files", "mail", "pages", "photos"],
     "commonty-app-updater": ["shell"],
 }
 
@@ -68,6 +70,7 @@ SCREENS = {
     "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],
     # what the apps share (app/web/shared/<name>): walked with every app that shows it
     "app/web/shared/pdf": ["files", "pages", "mail"],
+    "app/web/shared/take": ["photos"],
 }
 # shared by some services' screens alone, and what About shows (test_units.py)
 SCREENS |= {"app/web/shared/preview": ["git", "mail"], "app/web/shared/photo": ["photos"],
