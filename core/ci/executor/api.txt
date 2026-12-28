@@ -276,6 +276,7 @@ crate::runner: pub struct Here<'a> :: pub up: u64
 crate::runner: pub struct Runner<'a>
 crate::runner: pub trait Jobs
 crate::runner: pub trait Jobs :: fn at(&mut self, id: &str) -> Result<At, String>
+crate::runner: pub trait Jobs :: fn over(&mut self, id: &str) -> Result<(), String>
 crate::runner: pub trait Jobs :: fn start(&mut self, s: &Start) -> Result<Begun, String>
 crate::runner: pub trait Jobs :: fn stop(&mut self, id: &str) -> Result<(), String>
 crate::transport: #[derive(Deserialize)] pub struct Bundle

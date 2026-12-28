@@ -2,7 +2,8 @@
 //! on the box): each job leg `Runner` lets start becomes one attempt of the
 //! executor, in a VM of its own, as a job a device sends does. What the
 //! device would have made for it (the signed input, the sealed source, the
-//! keys) the box makes itself, once, and keeps until the job is over; the
+//! keys) the box makes itself, once. The source goes when the job is over, the
+//! keys stay with its result, which they open; the
 //! permit to start it is made anew each time, right after the warrant was
 //! asked, and stands for two minutes at most.
 use crate::{
@@ -13,7 +14,7 @@ use crate::{
 };
 use commonty_ci_client::{
     blob, digest, machine,
-    pack::{Flow, Pack},
+    pack::{Flow, Pack, Source},
     private::{output_scope, PERMIT_SECONDS},
     sign_grant, sign_input,
     start::{Evidence, Permit, RUN},
@@ -33,7 +34,8 @@ use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek},
     path::{Path, PathBuf},
 };
 use zeroize::{Zeroize, Zeroizing};
@@ -78,6 +80,20 @@ impl Drop for Made {
         for key in [&mut self.manifest_key, &mut self.source_key, &mut self.output_key, &mut self.subject] {
             key.zeroize();
         }
+    }
+}
+
+/// The most that is shown of why a job ended
+const MOST_WHY: u64 = 4096;
+
+/// A file the CI user could have put there, opened by root: a plain file, not
+/// what a link leads to, and no pipe to wait at
+fn theirs(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    match file.metadata()?.is_file() {
+        true => Ok(file),
+        false => Err(std::io::ErrorKind::InvalidInput.into()),
     }
 }
 
@@ -185,46 +201,66 @@ impl Machines<'_> {
 
     /// The run's source sealed anew for this one job, with a key of its own.
     /// Its plain bytes are on no disk
-    fn seal_source(&self, id: &str, job: &str, key: &[u8; 32]) -> Result<(String, u64), String> {
+    fn seal_source(&self, job: &str, key: &[u8; 32]) -> Result<(String, u64), String> {
         let source = self.pack.source.as_ref().ok_or("a private run without its source")?;
         let whole = File::open(self.source).map_err(|e| e.to_string())?;
         if whole.metadata().map_err(|e| e.to_string())?.len() != source.length || guest::stream_hash(&whole)? != source.digest {
             return Err("the run's source is not the one its device sealed".into());
         }
+        // the CI user's folder: a new name each time, on an open file, so
+        // nothing put there beforehand is written through
         let inputs = self.config.spool.join("inputs");
         fs::create_dir_all(&inputs).map_err(|e| e.to_string())?;
-        let partial = inputs.join(format!("{id}.run.partial"));
-        let out = File::create(&partial).map_err(|e| e.to_string())?;
+        let partial = inputs.join(format!("{}.run.partial", hex::encode(random()?)));
+        let mut out = OpenOptions::new().read(true).write(true).create_new(true).open(&partial).map_err(|e| e.to_string())?;
+        let done = self.seal_into(&mut out, source, job, key).and_then(|hash| {
+            fs::rename(&partial, inputs.join(&hash)).map_err(|e| e.to_string())?;
+            Ok((hash, out.metadata().map_err(|e| e.to_string())?.len()))
+        });
+        if done.is_err() {
+            let _ = fs::remove_file(&partial);
+        }
+        let done = done?;
+        File::open(&inputs).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
+        Ok(done)
+    }
+
+    fn seal_into(&self, out: &mut File, source: &Source, job: &str, key: &[u8; 32]) -> Result<String, String> {
         let mut scope = [0u8; 32];
         hex::decode_to_slice(job, &mut scope).map_err(|e| e.to_string())?;
         let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
         let (opened, sealed) = std::thread::scope(|t| {
             let open = t.spawn(move || blob::open(std::io::BufReader::new(File::open(self.source).map_err(|e| e.to_string())?), writer, &source.key, &self.pack.source_scope()));
-            let sealed = blob::seal(reader, &out, key, &scope);
+            let sealed = blob::seal(reader, &*out, key, &scope);
             (open.join().unwrap_or_else(|_| Err("the source could not be opened".into())), sealed)
         });
         opened.and(sealed)?;
-        out.sync_all().map_err(|e| e.to_string())?;
-        let hash = guest::stream_hash(File::open(&partial).map_err(|e| e.to_string())?)?;
         // read by the CI user's attempt unit, as what a device delivers is
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&partial, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
-        }
-        fs::rename(&partial, inputs.join(&hash)).map_err(|e| e.to_string())?;
-        File::open(&inputs).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
-        Ok((hash, out.metadata().map_err(|e| e.to_string())?.len()))
+        out.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o644)).map_err(|e| e.to_string())?;
+        out.sync_all().map_err(|e| e.to_string())?;
+        out.rewind().map_err(|e| e.to_string())?;
+        guest::stream_hash(&*out)
     }
 
     fn make(&self, s: &Start, mut input: Input) -> Result<Made, String> {
         let (manifest_key, source_key, output_key, subject) = (random()?, random()?, random()?, random()?);
-        let key = SigningKey::from_bytes(&subject);
         let source_length;
         (input.source, source_length) = match input.private {
-            true => self.seal_source(&s.id, &input.job, &source_key)?,
+            true => self.seal_source(&input.job, &source_key)?,
             false => (format!("git:{}", input.revision), 0),
         };
+        let source = input.source.clone();
+        // the next try seals another
+        self.make_of(s, input, source_length, [manifest_key, source_key, output_key, subject]).inspect_err(|_| {
+            if !source.starts_with("git:") {
+                let _ = fs::remove_file(self.config.spool.join("inputs").join(&source));
+            }
+        })
+    }
+
+    fn make_of(&self, s: &Start, input: Input, source_length: u64, keys: [[u8; 32]; 4]) -> Result<Made, String> {
+        let [manifest_key, source_key, output_key, subject] = keys;
+        let key = SigningKey::from_bytes(&subject);
         let signed = sign_input(&input, &key)?;
         let manifest = commonty_ci_client::seal_input(&serde_json::to_vec(&signed).map_err(|e| e.to_string())?, &manifest_key, &input.job)?;
         let assignment = JobAssignment {
@@ -293,7 +329,10 @@ impl Machines<'_> {
     /// The outputs a job said, read from its sealed artifacts as they are
     /// opened and no further than its report
     fn outputs(&self, made: &Made, id: &str, artifacts: &str) -> Result<BTreeMap<String, String>, String> {
-        let file = File::open(self.config.spool.join("outputs").join(id).join(artifacts)).map_err(|e| e.to_string())?;
+        if artifacts.len() != 64 || !artifacts.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err("not a result's name".into());
+        }
+        let file = theirs(&self.config.spool.join("outputs").join(id).join(artifacts)).map_err(|e| e.to_string())?;
         let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
         std::thread::scope(|t| {
             t.spawn(move || {
@@ -386,13 +425,15 @@ impl Jobs for Machines<'_> {
                     Err(e) => At::Ended(format!("the job's results cannot be read: {e}")),
                 }
             }
-            _ => match fs::read_to_string(adapter::ended_mark(self.config, &id)) {
-                Ok(why) => At::Ended(why),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => At::Lost,
-                Err(e) => return Err(e.to_string()),
-            },
+            _ => {
+                let mut why = Vec::new();
+                match theirs(&adapter::ended_mark(self.config, &id)).and_then(|f| f.take(MOST_WHY).read_to_end(&mut why)) {
+                    Ok(_) => At::Ended(String::from_utf8_lossy(&why).into_owned()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => At::Lost,
+                    Err(_) => At::Ended("the job ended, and why cannot be read".into()),
+                }
+            }
         };
-        self.clear(&made, &id)?;
         Ok(at)
     }
 
@@ -400,6 +441,19 @@ impl Jobs for Machines<'_> {
         match self.made(id)? {
             Some(made) => self.ask(&made.assignment, Action::Cancel).map(drop),
             None => Ok(()),
+        }
+    }
+
+    fn over(&mut self, id: &str) -> Result<(), String> {
+        let Some(made) = self.made(id)? else { return Ok(()) };
+        self.clear(&made, &adapter::id(&made.assignment))?;
+        // with a result its keys stay: they open it
+        if matches!(self.ask(&made.assignment, Action::Status)?.as_str(), "candidate" | "accepted") {
+            return Ok(());
+        }
+        match fs::remove_file(self.at_path(id)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
         }
     }
 }

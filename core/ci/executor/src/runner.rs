@@ -73,6 +73,9 @@ pub trait Jobs {
     fn start(&mut self, s: &Start) -> Result<Begun, String>;
     fn at(&mut self, id: &str) -> Result<At, String>;
     fn stop(&mut self, id: &str) -> Result<(), String>;
+    /// The run never asks for this attempt again: what was made for it alone
+    /// goes. Told again after a cut
+    fn over(&mut self, id: &str) -> Result<(), String>;
 }
 
 /// What the box knows by itself while a run goes on
@@ -108,6 +111,8 @@ struct Kept {
     order: u64,
     approved: BTreeSet<String>,
     flows: BTreeMap<String, Flow>,
+    /// attempts the machines are still to be told are over
+    over: BTreeSet<String>,
 }
 
 pub struct Runner<'a> {
@@ -143,7 +148,7 @@ impl<'a> Runner<'a> {
                     let progress = Progress { stop_on_failure: f.stop_on_failure, ..graphs[&f.path].start()? };
                     flows.insert(f.path.clone(), Flow { progress, out: vec![], held: vec![], why: BTreeMap::new() });
                 }
-                let kept = Kept { run: run.clone(), round: 0, order: 0, approved: BTreeSet::new(), flows };
+                let kept = Kept { run: run.clone(), round: 0, order: 0, approved: BTreeSet::new(), flows, over: BTreeSet::new() };
                 let new = Runner { at, pack, graphs, kept, waiting: BTreeMap::new() };
                 new.save()?;
                 return Ok(new);
@@ -278,6 +283,7 @@ impl<'a> Runner<'a> {
                         At::Lost if s.tries < MOST_TRIES && self.pack.warrant.may_try_again(&s.workflow, &s.job) => {
                             let tries = s.tries + 1;
                             let id = attempt(&next.run, &s.workflow, &s.job, s.leg, next.round, tries);
+                            next.over.insert(s.id.clone());
                             state.out.push(Start { id, tries, since: here.now, ..s });
                             moved = true;
                             continue;
@@ -287,6 +293,7 @@ impl<'a> Runner<'a> {
                             (Conclusion::Failure, BTreeMap::new())
                         }
                     };
+                    next.over.insert(s.id.clone());
                     // outputs too large for GitHub fail the job, and nothing
                     // of them is kept
                     if state.progress.report(&s.job, s.leg, done.0, done.1).is_err() {
@@ -341,6 +348,18 @@ impl<'a> Runner<'a> {
             // before a cut. One that fails keeps none of the others back
             self.waiting.clear();
             let (mut failed, mut refused) = (None, false);
+            // first, for the room it gives
+            let over = self.kept.over.len();
+            self.kept.over.retain(|id| match jobs.over(id) {
+                Ok(()) => false,
+                Err(e) => {
+                    failed.get_or_insert(e);
+                    true
+                }
+            });
+            if self.kept.over.len() != over {
+                self.save()?;
+            }
             for s in &begin {
                 match jobs.start(s) {
                     Ok(Begun::Yes) => {}
@@ -348,6 +367,7 @@ impl<'a> Runner<'a> {
                     Ok(Begun::No(why)) => {
                         let state = self.kept.flows.get_mut(&s.workflow).ok_or("a workflow the run does not have")?;
                         state.out.retain(|o| o.id != s.id);
+                        self.kept.over.insert(s.id.clone());
                         state.why.insert(s.name.clone(), why);
                         state.progress.report(&s.job, s.leg, Conclusion::Failure, BTreeMap::new())?;
                         refused = true;
@@ -467,6 +487,7 @@ mod tests {
         stopped: Vec<String>,
         // the jobs no machine takes
         says: BTreeMap<String, Begun>,
+        over: BTreeSet<String>,
     }
     impl Jobs for Machines {
         fn start(&mut self, s: &Start) -> Result<Begun, String> {
@@ -485,6 +506,10 @@ mod tests {
         fn stop(&mut self, id: &str) -> Result<(), String> {
             self.stopped.push(id.into());
             self.at.insert(id.into(), At::Done(Conclusion::Cancelled, BTreeMap::new()));
+            Ok(())
+        }
+        fn over(&mut self, id: &str) -> Result<(), String> {
+            self.over.insert(id.into());
             Ok(())
         }
     }
@@ -578,6 +603,8 @@ jobs:
             let end = to_the_end(&mut r, &mut m);
             let ships = m.ran.iter().filter(|s| s.job == "ship").count();
             assert_eq!(ships, 1, "step {step}: what publishes begins once: {:?}", m.names());
+            r.tick(&mut m, &here()).unwrap();
+            assert!(m.ran.iter().all(|s| m.over.contains(&s.id)), "step {step}: nothing of an attempt is kept for ever");
             let cut_off = r.why(FLOW, "ship").is_some();
             assert_eq!(end, if cut_off { Conclusion::Failure } else { Conclusion::Success }, "step {step}");
             for name in ["build", "test (a)", "test (b)"] {

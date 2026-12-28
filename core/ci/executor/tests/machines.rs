@@ -461,3 +461,98 @@ fn a_run_is_stopped_and_one_over_its_time_does_not_run_again() {
     b.ends(&p);
     assert_eq!((b.ends(&p), b.units().len()), (Some(Conclusion::Cancelled), 0));
 }
+
+fn inputs(b: &Box_) -> usize {
+    fs::read_dir(b.config.spool.join("inputs")).map_or(0, |d| d.count())
+}
+// the attempts the run was given, by its own state
+fn attempts(b: &Box_) -> Vec<String> {
+    let run: serde_json::Value = adapter::read_json(&b.dir.path().join("run/run.json")).unwrap();
+    run["flows"][FLOW]["out"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_string()).collect()
+}
+
+// The spool is the CI user's: what is put there under a name the box uses is
+// neither written through nor read
+#[test]
+fn the_box_follows_nothing_put_into_the_spool() {
+    use std::os::unix::fs::symlink;
+    let b = Box_::new();
+    let p = b.pack(TWO, &["build", "test"], false);
+    let kept = b.dir.path().join("kept");
+    fs::write(&kept, "the box's own").unwrap();
+    let sealed = fs::read(b.source()).unwrap();
+    fs::write(b.source(), b"another").unwrap();
+    assert!(b.tick(&p, &hers).1.is_err());
+    let id = attempts(&b)[0].clone();
+    fs::create_dir_all(b.config.spool.join("inputs")).unwrap();
+    symlink(&kept, b.config.spool.join("inputs").join(format!("{id}.run.partial"))).unwrap();
+    fs::write(b.source(), &sealed).unwrap();
+    assert_eq!(b.ends(&p), None);
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "the box's own");
+
+    // why it ended
+    let id = b.only_unit();
+    let (mut store, ..) = b.begin(&id);
+    symlink(&kept, adapter::ended_mark(&b.config, &id)).unwrap();
+    store.lost().unwrap();
+    drop(store);
+    b.gone(&id);
+    let (r, done) = b.tick(&p, &hers);
+    done.unwrap();
+    assert_eq!(r.why(FLOW, "build"), Some("the job ended, and why cannot be read"));
+
+    // its results
+    let b = Box_::new();
+    let p = b.pack(TWO, &["build", "test"], false);
+    b.ends(&p);
+    let id = b.only_unit();
+    b.finish(&id, Verdict::Verified, "{}");
+    let results = b.config.spool.join("outputs").join(&id);
+    for f in fs::read_dir(&results).unwrap().map(|e| e.unwrap().path()) {
+        let there = b.dir.path().join(f.file_name().unwrap());
+        fs::rename(&f, &there).unwrap();
+        symlink(&there, &f).unwrap();
+    }
+    let (r, done) = b.tick(&p, &hers);
+    done.unwrap();
+    assert!(r.why(FLOW, "build").unwrap().contains("results cannot be read"));
+}
+
+#[test]
+fn a_long_reason_is_cut() {
+    let b = Box_::new();
+    let p = b.pack(TWO, &["build", "test"], false);
+    b.ends(&p);
+    let id = b.only_unit();
+    let (mut store, ..) = b.begin(&id);
+    fs::write(adapter::ended_mark(&b.config, &id), vec![b'x'; 1 << 20]).unwrap();
+    store.lost().unwrap();
+    drop(store);
+    b.gone(&id);
+    let (r, _) = b.tick(&p, &hers);
+    assert_eq!(r.why(FLOW, "build").unwrap().len(), 4096);
+}
+
+// What was made for a job that never begins goes with it, and what was made
+// for a try that failed goes before the next
+#[test]
+fn a_job_that_never_began_leaves_nothing() {
+    let b = Box_::new();
+    let p = b.pack(TWO, &["build", "test"], false);
+    fs::write(b.source(), b"another").unwrap();
+    assert!(b.tick(&p, &hers).1.is_err());
+    let made = b.dir.path().join("run").join(format!("{}.json", attempts(&b)[0]));
+    let p = b.pack(TWO, &["build", "test"], false);
+    fs::create_dir(&made).unwrap();
+    for _ in 0..3 {
+        assert!(b.tick(&p, &hers).1.is_err());
+        assert_eq!(inputs(&b), 0);
+    }
+    fs::remove_dir(&made).unwrap();
+    assert_eq!(b.ends(&p), None);
+    assert_eq!(inputs(&b), 1);
+    b.gone(&b.only_unit());
+    let (r, done) = b.tick(&p, &|_| false);
+    done.unwrap();
+    assert_eq!((r.conclusion().unwrap(), inputs(&b), made.exists()), (Some(Conclusion::Failure), 0, false));
+}

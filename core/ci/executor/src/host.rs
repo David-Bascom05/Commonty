@@ -503,8 +503,9 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
 /// not taken for one cut off with the box
 fn ended(config: &Config, id: &str, store: &mut AttemptStore, result: Result<(), String>) -> Result<(), String> {
     if let Err(why) = &result {
-        atomic_write(&adapter::ended_mark(config, id), why.as_bytes())?;
+        let marked = atomic_write(&adapter::ended_mark(config, id), why.as_bytes());
         store.lost()?;
+        marked?;
     }
     result
 }
