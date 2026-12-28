@@ -183,11 +183,11 @@ fn a_send_cut_off_anywhere_arrives_once_and_keeps_its_copy() {
         assert!(ann.mail(&Mail::Open { id: listed, quietly: false }).unwrap().to_string().contains(&s.body), "it opens");
     }
 
-    // words changed after an unheard answer: another message, and both arrive
+    // after an unheard answer its words stand: other ones are another mail
     let s = draft(ann, '5', "first words", None);
     cut(&s, LOSE_ANSWER);
-    let changed = draft(ann, '5', "second words", Some(&s.stamp));
-    send(ann, &changed).unwrap();
+    assert!(send(ann, &Send { body: "second words".into(), ..s }).unwrap_err().contains("other words"));
+    send(ann, &draft(ann, 'a', "second words", None)).unwrap();
     receive();
     assert_eq!((count(bob, false, "first words"), count(bob, false, "second words")), (1, 1));
 }

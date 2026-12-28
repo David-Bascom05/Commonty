@@ -73,15 +73,8 @@ fn a_mail_to_several_arrives_once_after_a_stop_between_two_copies() {
     assert_eq!(ann.mail(&Mail::Drafts).unwrap(), json!([]));
 }
 
-// the second device has not heard that the first began
-#[test]
-fn a_mail_to_several_goes_on_from_a_second_device_and_arrives_once() {
-    let tmp = tempfile::tempdir().unwrap();
-    let w = world(tmp.path());
-    let (ann, _) = &w.member("ann");
-    let others: Vec<_> = ["bob", "carol"].map(|n| w.member(n)).into();
-    let t = text("bob", "carol", "", "at ten");
-    let draft = keep(ann, &t);
+// a second device that knows the draft as it was before the first sent it
+fn second(w: &World, ann: &Device) -> Device {
     // into storage, as the app's uploader does
     ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
     w.sync(ann);
@@ -90,20 +83,51 @@ fn a_mail_to_several_goes_on_from_a_second_device_and_arrives_once() {
     ann.manage(&Manage::Approve { code }).unwrap();
     assert!(desk.sign_in(&SignIn::Poll { pin: pin() }).unwrap().done);
     w.sync(&desk);
+    desk
+}
+
+// `first` goes from one device and is stopped once bob has it; `then` goes
+// from another that has not heard of it, and then the first goes on
+fn once_from_two_devices(first: &DraftText, then: &DraftText) {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let others: Vec<_> = ["bob", "carol"].map(|n| w.member(n)).into();
+    let draft = keep(ann, first);
+    let desk = second(&w, ann);
     pump(&w.svc, &w.mail, now());
     crate::send::stop::after(ann, 1);
-    assert_eq!(go(ann, &t, draft).unwrap_err(), "stopped");
+    assert_eq!(go(ann, first, draft).unwrap_err(), "stopped");
     others.iter().for_each(receive);
     let open = desk.mail(&Mail::DraftOpen { id: ID.into() }).unwrap();
     assert!(open["begun"].is_null() && open["body"] == "at ten", "it knows the draft and no more: {open}");
-    assert_eq!(again(&desk).unwrap(), json!({ "ok": true }));
+    let changed = keep(&desk, then);
+    assert_eq!(go(&desk, then, changed).unwrap(), json!({ "ok": true }));
     others.iter().for_each(receive);
+    assert_eq!(count(&others[0].0, false, "Garden"), 1);
     // and the first goes on with it too, knowing nothing of the second
     assert_eq!(again(ann).unwrap(), json!({ "ok": true }));
     others.iter().for_each(receive);
     for (d, _) in &others {
         assert_eq!(count(d, false, "Garden"), 1);
     }
+}
+
+#[test]
+fn a_mail_to_several_goes_on_from_a_second_device_and_arrives_once() {
+    let t = text("bob", "carol", "", "at ten");
+    once_from_two_devices(&t, &t);
+}
+
+#[test]
+fn a_mail_to_several_cut_to_one_on_a_second_device_arrives_once() {
+    once_from_two_devices(&text("bob, carol", "", "", "at ten"), &text("bob", "", "", "at ten"));
+}
+
+#[test]
+fn a_mail_to_one_made_one_to_several_on_a_second_device_arrives_once() {
+    let (one, both) = (text("bob", "", "", "at ten"), text("bob", "carol", "", "at ten"));
+    once_from_two_devices(&one, &both);
 }
 
 #[test]
@@ -243,8 +267,7 @@ fn an_older_version_reads_the_draft() {
         at: u64,
     }
     let mut t = text("bob, carol", "frank", "dorothea", "at ten");
-    t.several = true;
-    t.begun = Some(commonty_app_core::commands::Begun { words: "00".into(), had: vec![Default::default()], one: None });
+    t.begun = Some(commonty_app_core::commands::Begun { words: "00".into(), had: vec![Default::default()] });
     let old: Kept = serde_json::from_slice(&serde_json::to_vec(&t).unwrap()).unwrap();
     assert_eq!((old.text.to.as_str(), old.text.subject.as_str(), old.text.body.as_str(), old.text.files.len(), old.at), ("bob, carol", "Garden", "at ten", 0, 0));
     // and a mail to one is saved as it was

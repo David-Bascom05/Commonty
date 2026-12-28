@@ -1260,10 +1260,10 @@ function writer(p, over, under = null) {
     const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
     // the draft's files, and what of the draft this window has
     let files = [], stamp = null;
-    // of a mail to several, kept with the draft: that it is one, and who has it already
-    let several = false, begun = null;
+    // kept with the draft once it began to go: who has it already
+    let begun = null;
 
-    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, several, begun });
+    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun });
     const blank = (t) => !t.to.trim() && !t.cc.trim() && !t.bcc.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
     // where the person is in it, to come back to
     const place = () => {
@@ -1383,7 +1383,6 @@ function writer(p, over, under = null) {
       for (const [field, value] of [[to, d.to], [cc, d.cc ?? ""], [bcc, d.bcc ?? ""], [subject, d.subject], [body, d.body]]) if (field.value !== value) field.value = value;
       files = d.files;
       stamp = d.stamp;
-      several = Boolean(d.several);
       begun = d.begun ?? null;
       drawAttached();
       drawCopies(!copies[0].hidden);

@@ -242,11 +242,12 @@ leaves the app. Until it has gone it is a draft: an app that ends before that, o
 a lock by itself, leaves it under Drafts, and Mail opens on it. A mail that is
 refused then is told, with a way to its draft.
 
-A draft's message has one id, made from the draft's own random id (which
-only the sender's devices know) and everything the message says. Sent again
-unchanged, from this device or another, it is the same message: the hold
-answers that it has it, or takes it and the recipient, who has that id, drops
-it. Changed words make another message. The keys are new each time.
+Each person's message has one id, made from the draft's own random id (which
+only the sender's devices know) and that person, and from nothing it says. It is
+the same from every device, and the same whether the mail goes to them alone or
+with others. Sent again it is the same message: the hold answers that it has it,
+or takes it and the recipient, who has that id, drops it. So once it began to go
+its words stand; other words are another mail. The keys are new each time.
 
 | The app stops | What is left | Sending again |
 |---|---|---|
@@ -264,10 +265,6 @@ it was typed, never whose it is.
 
 - Every copy names To and Cc. Someone in Bcc is named in their own copy and in
   the sender's Sent, nowhere else. Reply all goes to the sender, To and Cc.
-- Each person's message has an id made from the draft's random id and that
-  person, and from nothing it says. So one draft is one message to each of them:
-  a copy sent again, after a stop or from another device, is dropped there. One
-  that had gone to a single person, unheard of, keeps that id when others are added.
 - That it began, and who has it, is kept in the draft: before the first copy
   and after each. From then on its words stand; "Edit as new email" makes a new
   draft for the rest. A device that has not heard of it can still change the
