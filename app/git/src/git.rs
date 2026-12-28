@@ -438,6 +438,9 @@ impl GitExt for Device {
             self.git_beside(run)
         };
         count_behind(self, &me, &action, &answer);
+        if matches!(action, Action::Visibility { .. } | Action::Rename { .. }) {
+            crate::left::again(self);
+        }
         if matches!(action, Action::Stars { show: Some(_), .. }) && answer.is_ok() {
             let me = me.clone();
             self.behind("git", move |sitting| stars_follow(sitting.device(), &me));

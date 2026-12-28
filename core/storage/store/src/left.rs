@@ -92,8 +92,10 @@ impl Line {
         Some(Line { account, device, link, records, signer: take(b)?, sig: take(b)? })
     }
 
-    fn signed(&self) -> bool {
-        verify(&self.signer, &self.message(), &self.sig)
+    /// Whether it is of this account and its signature holds; whether its
+    /// signer is listed is for `Stays::of`
+    pub fn holds(&self, account: &Key) -> bool {
+        self.account == *account && verify(&self.signer, &self.message(), &self.sig)
     }
 }
 
@@ -102,8 +104,8 @@ impl Line {
 pub struct Stays(Arc<BTreeMap<Key, BTreeSet<Hash>>>);
 
 impl Stays {
-    /// Of lines whose signature held (`checked`), those a device listed now signed
-    fn of<'a>(lines: impl Iterator<Item = &'a Line>, now: &Signers) -> Stays {
+    /// Of lines that hold (`Line::holds`), those a device listed now signed
+    pub fn of<'a>(lines: impl Iterator<Item = &'a Line>, now: &Signers) -> Stays {
         let mut all: BTreeMap<Key, BTreeSet<Hash>> = BTreeMap::new();
         for l in lines.filter(|l| l.account == now.owner && now.accepts(&l.signer)) {
             all.entry(l.device).or_default().extend(&l.records);
@@ -124,7 +126,7 @@ impl Stays {
 /// The line in these bytes, if it is this account's and its signature holds
 fn checked(bytes: &[u8], account: &Key, path: &str) -> Option<Line> {
     let l = Line::decode(bytes)?;
-    (l.account == *account && path == name(&l, bytes) && l.signed()).then_some(l)
+    (path == name(&l, bytes) && l.holds(account)).then_some(l)
 }
 
 fn name(l: &Line, bytes: &[u8]) -> String {

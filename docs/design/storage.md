@@ -606,7 +606,14 @@ together. A line is never changed or taken back; one found later is added.
 **Where it is.** `.commonty/left/<device key>/<hash of the line>`, sealed in
 personal storage like any file. For a public repository the hashes of its own
 records are also in a line at `git/pub/<repo>/left/<hash>`, for the boxes and
-for readers. It names no private record, and not that there are any.
+for readers. It names no private record, and not that there are any. What the
+device wrote to someone else's repository, a comment or a star, has its line
+beside it in the writer's space, `git/talk/<owner>/<repo>/left/<hash>`. These
+follow from the sealed lines: any device of the account writes what a place
+lacks, for the hashes that lie there, behind a sync, and again after a
+repository went public. Going private removes them with the rest. A box
+judges by them and serves them (`/left/<writer>` beside `/account/<writer>`),
+and the reader's app checks each against the account.
 
 **Who signs it.** A device the account lists, under the label "commonty left
 v1". Usually that is the device that took the other off. When a device that

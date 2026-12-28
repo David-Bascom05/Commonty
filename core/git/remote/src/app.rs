@@ -700,7 +700,8 @@ fn signed_tips(site: &str, owner: &str, repo: &str, owner_key: &crate::record::K
     let account = v["account"].as_str().and_then(unhex).and_then(|b| commonty_storage::account::Account::decode(&b).ok())
         .filter(|a| a.owner == *owner_key && a.valid())
         .ok_or("the original's owner's account did not check out")?;
-    let signers = account.signers();
+    let lines = if v["left"] == true { crate::left_public::fetch(site, owner, repo, &crate::record::hex(owner_key))? } else { Value::Null };
+    let signers = crate::left_public::read(&account, &lines);
     let mut out = BTreeMap::new();
     for t in v["tips"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).filter_map(unhex) {
         if let Some(r) = crate::record::TipRecord::decode(&t).filter(|r| r.valid(owner_key, repo, &signers)) {

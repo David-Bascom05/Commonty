@@ -1163,10 +1163,12 @@ crate::left: impl Client :: pub fn signers_and_left(&self) -> Signers
 crate::left: impl Line
 crate::left: impl Line :: pub fn decode(bytes: &[u8]) -> Option<Line>
 crate::left: impl Line :: pub fn encode(&self) -> Vec<u8>
+crate::left: impl Line :: pub fn holds(&self, account: &Key) -> bool
 crate::left: impl Line :: pub fn sign(account: Key, device: Key, link: u64, records: &BTreeSet<Hash>, by: &dyn KeySigner) -> Result<Line, Error>
 crate::left: impl Stays
 crate::left: impl Stays :: pub fn devices(&self) -> impl Iterator<Item = &Key>
 crate::left: impl Stays :: pub fn has(&self, device: &Key, record: &Hash) -> bool
+crate::left: impl Stays :: pub fn of<'a>(lines: impl Iterator<Item = &'a Line>, now: &Signers) -> Stays
 crate::left: pub const MOST: usize
 crate::left: pub type Hash = [u8; 32]
 crate::locate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named

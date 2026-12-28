@@ -26,6 +26,7 @@ pub mod gixops;
 pub mod images;
 pub mod helper;
 pub mod left_out;
+pub mod left_public;
 pub mod lfs;
 pub mod manual;
 pub mod mirrors;

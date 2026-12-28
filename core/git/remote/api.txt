@@ -18,6 +18,7 @@ crate: pub mod gixops
 crate: pub mod helper
 crate: pub mod images
 crate: pub mod left_out
+crate: pub mod left_public
 crate: pub mod lfs
 crate: pub mod manual
 crate: pub mod mirrors
@@ -573,10 +574,17 @@ crate::left_out: pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doin
 crate::left_out: pub fn write_down(c: &mut commonty_storage::client::Client, judged: &[Judged]) -> Result<(), String>
 crate::left_out: pub struct Judged
 crate::left_out: pub struct Judged :: pub ask: BTreeMap<Id, String>
-crate::left_out: pub struct Judged :: pub device: Key
 crate::left_out: pub struct Judged :: pub stay: BTreeSet<Id>
+crate::left_out: pub struct Judged :: pub waited: Waiting
 crate::left_out: pub struct Judged :: pub whole: bool
 crate::left_out: pub struct Over<'a>
+crate::left_public: pub const DIR: &str
+crate::left_public: pub fn fetch(site: &str, username: &str, repo: &str, who: &str) -> Result<serde_json::Value, String>
+crate::left_public: pub fn lines(s: &dyn PieceStore, base: &str, now: &Signers) -> BTreeMap<String, Vec<u8>>
+crate::left_public: pub fn names(s: &dyn PieceStore, base: &str) -> Vec<String>
+crate::left_public: pub fn publish(c: &Client) -> Result<usize, String>
+crate::left_public: pub fn read(account: &Account, served: &serde_json::Value) -> Signers
+crate::left_public: pub fn with<'a>(now: &Signers, lines: impl Iterator<Item = &'a Vec<u8>>) -> Signers
 crate::lfs: impl Transfer
 crate::lfs: pub const AGENT: &str
 crate::lfs: pub fn fetch(c: &mut dyn Storage, repo: &str, oid: &str, size: u64, dest: &Path) -> Result<(), String>
@@ -1157,4 +1165,4 @@ crate::talk: pub fn ticket_ok(names_key: &Key, rid: &[u8; 16], author: &Key, o: 
 crate::talk: pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool
 crate::talk: pub trait Counter
 crate::talk: pub trait Counter :: fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String>
-crate::talk: pub use commonty_git_core::collab::number_message
+crate::talk: pub use commonty_git_core::collab::

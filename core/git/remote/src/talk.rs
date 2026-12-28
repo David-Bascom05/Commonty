@@ -15,12 +15,12 @@
 use crate::area::Area;
 use crate::record::{hex, id_of, unhex32, Key, Meta};
 use commonty_git_core::collab::{
-    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header, Body,
+    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header,
     Header, Open, Rec, Ref, MOST_PAYLOAD,
 };
 use commonty_git_core::wire::Out;
 // what the number counter signs, for a counter of the app's own tests
-pub use commonty_git_core::collab::number_message;
+pub use commonty_git_core::collab::{number_message, Body, Field, Set};
 use commonty_storage::keys::{KeySigner, Signers};
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -424,7 +424,11 @@ fn fetch_inner(site: &str, username: &str, repo: &str, owner: Option<&Key>) -> R
         if !accounts.contains_key(&w) {
             let Ok(raw) = get(&format!("account/{w}")) else { continue };
             let Some(a) = commonty_storage::account::Account::decode(&raw).ok().filter(|a| a.owner == writer && a.valid()) else { continue };
-            accounts.insert(w.clone(), a.signers());
+            let lines = match list["left"].as_array().is_some_and(|l| l.iter().any(|k| *k == w.as_str())) {
+                true => crate::left_public::fetch(site, username, repo, &w)?,
+                false => serde_json::Value::Null,
+            };
+            accounts.insert(w.clone(), crate::left_public::read(&a, &lines));
         }
         if let Some(s) = accounts.get(&w) {
             out.push((b, s.clone()));

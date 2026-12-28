@@ -463,7 +463,7 @@ pub fn write_down(c: &mut commonty_storage::client::Client, judged: &[Judged]) -
 
 // A record's file on a box: its repository, its kind and its hash. This
 // account's own, or a comment or star of its members on someone else's
-fn in_the_clear(name: &str) -> Option<(&str, &str, Id)> {
+pub(crate) fn in_the_clear(name: &str) -> Option<(&str, &str, Id)> {
     let parts: Vec<&str> = name.split('/').collect();
     let (repo, dir, id) = match parts[..] {
         ["git", "pub", repo, dir, id] if DIRS.contains(&dir) => (repo, dir, id),

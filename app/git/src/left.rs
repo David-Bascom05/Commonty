@@ -20,6 +20,8 @@ struct Look {
     last: Option<(Instant, Vec<[u8; 32]>)>,
     // those with something to ask about
     asks: Vec<Judged>,
+    // when the boxes were last told in the clear what stays
+    told: Option<Instant>,
 }
 impl OfSitting for Look {
     const APP: &'static str = "git";
@@ -31,8 +33,35 @@ pub fn look(device: &Device) {
     }
 }
 
+/// What was private is public now, or named anew: what stays there is said in
+/// the clear at the next sync
+pub fn again(device: &Device) {
+    if let Some(s) = device.this_sitting() {
+        s.memory(|l: &mut Look| l.told = None);
+    }
+}
+
+// for the boxes and other people's apps, once an hour and after a change
+fn tell_public(device: &Device, c: &commonty_storage::client::Client) {
+    let due = device.this_sitting().and_then(|s| {
+        s.memory(|l: &mut Look| {
+            let due = l.told.is_none_or(|t| t.elapsed() >= AGAIN);
+            if due {
+                l.told = Some(Instant::now());
+            }
+            due
+        })
+    });
+    if due == Some(true) {
+        if let Err(e) = commonty_git::left_public::publish(c) {
+            eprintln!("git: what stays of a device that left was not said in the clear: {e}");
+        }
+    }
+}
+
 fn looked(device: &Device) -> Result<(), String> {
     let c = device.read_copy()?;
+    tell_public(device, &c);
     let waiting = c.left_waiting("git").map_err(|e| e.to_string())?;
     if waiting.is_empty() {
         return Ok(());
@@ -42,7 +71,7 @@ fn looked(device: &Device) -> Result<(), String> {
     let due = sitting.memory(|l: &mut Look| {
         let due = l.last.as_ref().is_none_or(|(at, of)| *of != who || at.elapsed() >= AGAIN);
         if due {
-            *l = Look { last: Some((Instant::now(), who)), asks: Vec::new() };
+            *l = Look { last: Some((Instant::now(), who)), asks: Vec::new(), told: None };
         }
         due
     });
@@ -52,6 +81,7 @@ fn looked(device: &Device) -> Result<(), String> {
     let had = kept(&device.dir.join("git").join("kept"))?;
     let judged = commonty_git::left_out::judge(&*c, &waiting, &|id| had.contains(&hex::encode(id)));
     device.with_client_mut(|c| commonty_git::left_out::write_down(c, &judged))?;
+    again(device);
     let asks: Vec<Judged> = judged.into_iter().filter(|j| !j.ask.is_empty()).collect();
     let any = !asks.is_empty();
     sitting.memory(|l: &mut Look| l.asks = asks);

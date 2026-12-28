@@ -53,6 +53,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/repos/{owner}/{repo}/tips", get(tips))
         .route("/api/v1/repos/{owner}/{repo}/talk/{id}", get(talk_batch))
         .route("/api/v1/repos/{owner}/{repo}/account/{key}", get(talk_account))
+        .route("/api/v1/repos/{owner}/{repo}/left/{key}", get(left_lines))
         .route("/api/v1/home", get(public::home))
         .route("/api/v1/repos/{owner}/{repo}/issues", get(public::issues))
         .route("/api/v1/repos/{owner}/{repo}/issues/{number}", get(public::issue))
@@ -166,6 +167,7 @@ async fn tips(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> R
             json!({
                 "owner": commonty_git::record::hex(&e.owner),
                 "account": e.space.0.get(crate::talk::ACCOUNT).ok().map(|b| commonty_git::record::hex(&b)),
+                "left": e.left.contains_key(&commonty_git::record::hex(&e.owner)),
                 "tips": e.tips.iter().map(|t| commonty_git::record::hex(t)).collect::<Vec<_>>(),
             }),
         ),
@@ -183,6 +185,8 @@ async fn talk_list(State(app): State<App>, Path((o, r)): Path<(String, String)>)
                 "meta": commonty_git::record::hex(&e.meta),
                 "batches": *e.talk.batches,
                 "writers": e.talk.accounts.keys().collect::<Vec<_>>(),
+                // whose lines there are, each at left/<key>
+                "left": e.left.keys().collect::<Vec<_>>(),
             }),
         ),
         Err(x) => x,
@@ -222,6 +226,19 @@ async fn talk_account(State(app): State<App>, Path((o, r, k)): Path<(String, Str
     match e.talk.accounts.get(&k) {
         Some(b) => bytes_out(b.clone()),
         None => err(StatusCode::NOT_FOUND, "no such writer here"),
+    }
+}
+
+// What stays of the devices that left an account, as they signed it: a reader
+// checks each line against the account
+async fn left_lines(State(app): State<App>, Path((o, r, k)): Path<(String, String, String)>) -> Response {
+    let e = match served(&app, &o, &r) {
+        Ok(e) => e,
+        Err(x) => return x,
+    };
+    match e.left.get(&k) {
+        Some(l) => json_out(StatusCode::OK, json!(l.iter().map(|l| commonty_git::record::hex(l)).collect::<Vec<_>>())),
+        None => err(StatusCode::NOT_FOUND, "nothing of a device that left"),
     }
 }
 
