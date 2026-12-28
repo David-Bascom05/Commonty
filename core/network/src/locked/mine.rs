@@ -2,7 +2,7 @@
 //! signed, and who must know such records before the networks change over.
 //! Decisions alone: the app does what they say.
 use crate::netkey::{NetKey, AHEAD};
-use crate::records::Key;
+use crate::records::{self, Facts, Key};
 use commonty_transport::NodeKey;
 use serde::{Deserialize, Serialize};
 
@@ -119,20 +119,28 @@ pub fn phase(on: bool, others: &Others, over: bool) -> Phase {
     if waits.is_empty() { Phase::On } else { Phase::Waits(waits) }
 }
 
-/// Every box this device speaks to on the networks a network key may carry:
-/// those carrying a node it may reach, or be reached by, there
-pub fn boxes(nets: &[crate::rules::Network], device: &NodeKey) -> Vec<NodeKey> {
-    let mut out: Vec<NodeKey> = vec![];
-    for n in nets {
-        for a in (0..n.nodes.len()).filter(|a| n.nodes[*a].device == Some(*device)) {
-            for b in (0..n.nodes.len()).filter(|b| n.nodes[*b].hosted && (crate::rules::may(n, a, *b) || crate::rules::may(n, *b, a))) {
+/// The boxes this device speaks to on the networks a network key of its own
+/// would carry, by the very rule that makes them (`records::networks`): never
+/// one it meets on an organisation's alone, which hears nothing of such a key.
+/// None: it is on no such network
+pub fn boxes(mut facts: Facts, account: &Key, device: &Key) -> Option<Vec<NodeKey>> {
+    // no key is this one: the networks as they would be
+    let by = NodeKey([0; 32]);
+    facts.net_keys.insert((*account, *device), by);
+    let mut out: Option<Vec<NodeKey>> = None;
+    for n in records::networks(&facts) {
+        for a in (0..n.nodes.len()).filter(|a| n.nodes[*a].carrier == by && n.nodes[*a].device == Some(NodeKey(*device))) {
+            let out = out.get_or_insert_default();
+            for b in (0..n.nodes.len()).filter(|b| n.nodes[*b].hosted && (crate::rules::may(&n, a, *b) || crate::rules::may(&n, *b, a))) {
                 out.push(n.nodes[b].carrier);
             }
         }
     }
-    out.sort();
-    out.dedup();
-    out
+    out.map(|mut o| {
+        o.sort();
+        o.dedup();
+        o
+    })
 }
 
 #[cfg(test)]

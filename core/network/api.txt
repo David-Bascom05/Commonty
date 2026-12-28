@@ -226,6 +226,7 @@ crate::kept: impl Keeper :: pub fn networks(&self, now: u64) -> Vec<crate::rules
 crate::kept: impl Keeper :: pub fn new(signers: Signers, file: Option<PathBuf>) -> Keeper
 crate::kept: impl Keeper :: pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper
 crate::kept: impl Keeper :: pub fn open_whole(signers: Signers, file: PathBuf, at: u64) -> std::io::Result<Keeper>
+crate::kept: impl Keeper :: pub fn right_the_clock(&self, account: &Key, device: &Key, now: u64) -> bool
 crate::kept: impl Keeper :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::kept: impl Keeper :: pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>)
 crate::kept: impl Keeper :: pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool)
@@ -287,7 +288,7 @@ crate::locked::mine: impl Signed
 crate::locked::mine: impl Signed :: pub fn after(&self, which: Which, number: u64, now: u64) -> Signed
 crate::locked::mine: pub const KEY_FOR: u64
 crate::locked::mine: pub fn accepted<'a>(back: impl IntoIterator<Item = &'a NetKey>, account: &Key, device: &Key, now: u64) -> u64
-crate::locked::mine: pub fn boxes(nets: &[crate::rules::Network], device: &NodeKey) -> Vec<NodeKey>
+crate::locked::mine: pub fn boxes(mut facts: Facts, account: &Key, device: &Key) -> Option<Vec<NodeKey>>
 crate::locked::mine: pub fn due(last: &Signed, want_key: bool, unlocked: bool, now: u64) -> Option<Which>
 crate::locked::mine: pub fn number(last: &Signed, accepted: u64, now: u64) -> u64
 crate::locked::mine: pub fn phase(on: bool, others: &Others, over: bool) -> Phase

@@ -1278,6 +1278,19 @@ impl Keeper {
         self.held().net_keys.get(&(*account, *device)).cloned()
     }
 
+    /// What a device's own keeper took of its own while its clock ran ahead,
+    /// put away once the clock is right: it would else refuse what the device
+    /// signs from now on, for as long. Of itself alone; whether anything was
+    pub fn right_the_clock(&self, account: &Key, device: &Key, now: u64) -> bool {
+        let of = (*account, *device);
+        let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
+        if !h.net_marks.outdates(&of, now.saturating_add(crate::netkey::AHEAD)) {
+            return false;
+        }
+        h.net_keys.remove(&of);
+        h.net_marks.forget(&of, |k| *k == of)
+    }
+
     /// Whether a device ever signed such a record, by its mark: one whose
     /// record has ended knows them still
     pub fn knows_net_keys(&self, account: &Key, device: &Key) -> bool {

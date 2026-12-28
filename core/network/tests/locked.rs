@@ -270,3 +270,32 @@ fn a_device_that_signed_once_knows_the_records_after_its_own_has_ended() {
     assert!(k.net_key_of(&a, &laptop).is_none(), "ended");
     assert!(k.knows_net_keys(&a, &laptop));
 }
+
+// Its own records took what it signed while its clock ran a year ahead, and
+// would refuse all it signs for that year once the clock is right
+#[test]
+fn a_device_whose_clock_was_put_right_takes_its_own_next_record_at_once() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("records.json");
+    let open = || Keeper::open(w.signers.clone(), Some(file.clone()), now());
+    let (alice, tablet, laptop) = (w.alice.id(), key(25), key(21));
+    let year = now() + 365 * 24 * 3600;
+    let rec = |device: &ed25519_dalek::SigningKey, at: u64| net_key(alice, device, None, at);
+    let k = open();
+    k.take(&w.all(), now());
+    k.take(&[rec(&tablet, year), rec(&laptop, year)], year);
+    k.take(&[rec(&tablet, now())], now());
+    let held = |k: &Keeper| k.net_key_of(&alice, &public(&tablet)).map(|(n, _)| n.number);
+    assert_ne!(held(&k), Some(now()), "refused");
+    assert!(k.right_the_clock(&alice, &public(&tablet), now()));
+    let next = now();
+    k.take(&[rec(&tablet, next)], now());
+    assert_eq!(held(&k), Some(next));
+    // on the disk too; of another device the mark stays, and one rightly held
+    let k = open();
+    assert_eq!(held(&k), Some(next));
+    assert!(!k.right_the_clock(&alice, &public(&tablet), now()));
+    k.take(&[rec(&laptop, now())], now());
+    assert_ne!(k.net_key_of(&alice, &public(&laptop)).map(|(n, _)| n.number), Some(now()));
+}
