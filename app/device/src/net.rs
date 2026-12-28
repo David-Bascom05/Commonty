@@ -450,6 +450,9 @@ impl PieceStore for Reach {
     fn takes_checkpoints(&self) -> io::Result<bool> {
         self.call(move |s| s.takes_checkpoints())
     }
+    fn takes_later_kinds(&self) -> io::Result<bool> {
+        self.call(move |s| s.takes_later_kinds())
+    }
     fn retention_capability(&self) -> io::Result<bool> {
         self.call(move |s| s.retention_capability())
     }

@@ -679,6 +679,7 @@ crate::orgs: impl Checker :: pub fn feed(&mut self, names: &[Record], s: &Stored
 crate::orgs: impl Checker :: pub fn is_empty(&self) -> bool
 crate::orgs: impl Checker :: pub fn len(&self) -> u64
 crate::orgs: impl Checker :: pub fn new(owner: &Key, admins: Option<&[String]>, id: &Key) -> Checker
+crate::orgs: impl Checker :: pub fn placed_next(&self, s: &Stored) -> bool
 crate::orgs: impl Held
 crate::orgs: pub const ACCESS_DOMAIN: &[u8]
 crate::orgs: pub const ATTEST_DOMAIN: &[u8]
@@ -688,6 +689,7 @@ crate::orgs: pub const DAY_CHANGES: usize
 crate::orgs: pub const HIDEABLE: [&str; 7]
 crate::orgs: pub const INDEX: &str
 crate::orgs: pub const KEYSET_BYTES: usize
+crate::orgs: pub const LATER: [&str; access::SERVICES - 4]
 crate::orgs: pub const LOADED: usize
 crate::orgs: pub const MARK: &str
 crate::orgs: pub const NAMES_BEHIND: u64
@@ -716,9 +718,11 @@ crate::orgs: pub fn placed_by(owner: &Key, record: &Key, prev: &[u8; 32], s: &St
 crate::orgs: pub fn record_id(owner: &Key, whose: &Key) -> Key
 crate::orgs: pub fn role_name(r: Role) -> &'static str
 crate::orgs: pub fn rung_name(r: Rung) -> &'static str
+crate::orgs: pub fn service_from(s: &str) -> Option<Service>
 crate::orgs: pub fn service_name(s: Service) -> &'static str
 crate::orgs: pub fn snapshot_headroom(a: &Access) -> usize
 crate::orgs: pub fn snapshot_key(id: &Key) -> String
+crate::orgs: pub fn stored_hash(prev: &[u8; 32], s: &Change, names_at: u64) -> [u8; 32]
 crate::orgs: pub fn stored_key(id: &Key, index: u64) -> String
 crate::orgs: pub fn takes_back(op: &Op) -> bool
 crate::orgs: pub fn where_from(v: &Value) -> Result<Where, Failure>
@@ -796,6 +800,7 @@ crate::service: #[derive(Clone, Debug)] pub struct State :: pub signin: SignIn
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub count: u64
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub end: String
+crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub knows: u8
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub record: String
 crate::service: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub start: String
 crate::service: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Prev
