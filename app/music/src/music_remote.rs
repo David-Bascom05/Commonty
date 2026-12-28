@@ -779,7 +779,10 @@ pub(crate) mod tests {
             while asked.load(Ordering::SeqCst) == 0 { std::thread::sleep(Duration::from_millis(1)); }
             assert!(sent.load(Ordering::SeqCst) >= (HEAD * BLOCK) as usize, "{}", sent.load(Ordering::SeqCst));
         });
-        assert!(asked.load(Ordering::SeqCst) >= (HEAD * BLOCK) as usize);
+        // it came whole; its last part is counted only after it was handed over
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while asked.load(Ordering::SeqCst) < (HEAD * BLOCK) as usize && std::time::Instant::now() < end { std::thread::sleep(Duration::from_millis(1)); }
+        assert!(asked.load(Ordering::SeqCst) >= (HEAD * BLOCK) as usize, "{}", asked.load(Ordering::SeqCst));
     }
 
     #[test]
