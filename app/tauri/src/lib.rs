@@ -671,10 +671,10 @@ pub fn run() {
                     }
                 }
                 // computers' daily saves (kept.rs), by a computer: a phone
-                // would take gigabytes over its own connection
-                #[cfg(desktop)]
+                // would take gigabytes over its own connection. One left off
+                // when going back was cut short is mended by either
                 if !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on() {
-                    commonty_app_computers::kept::tick(&device);
+                    commonty_app_computers::kept::tick(&device, cfg!(desktop));
                 }
                 if synced {
                     new_mail(&handle, &device);

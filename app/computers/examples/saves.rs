@@ -9,7 +9,7 @@ use commonty_compute_box::host::{lock, work_as, Config, Host};
 use commonty_compute_box::{nbd::Disk, now, order::Order, qmp};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -81,7 +81,7 @@ impl Boxed {
             "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [uid, uid],
             "state": dir.join("state"), "run": dir.join("run"), "qemu": qemu, "qemu_img": tool("qemu-img"), "images": dir.join("offered"), "nested": false,
             "attach": "/a", "systemd_run": run, "systemctl": ctl, "mkfs_fat": mkfs, "mcopy": tool("true"),
-            "save_speed": 4 * GIB, "cpu_millis": 8000, "memory": 64 * GIB,
+            "save_speed": 4 * GIB, "save_spare": GIB, "save_left": 3, "cpu_millis": 8000, "memory": 64 * GIB,
         })).unwrap();
         Boxed { dir, host: Arc::new(Mutex::new(Host::open(c).unwrap())), now: Default::default(), saves: Default::default(), frozen: Default::default() }
     }
@@ -108,7 +108,7 @@ impl Boxed {
     }
 
     fn named(&self, id: &str) {
-        let node = json!([{"network": "11".repeat(32), "node": format!("{id}.ann")}]);
+        let node = json!([{"network": "11".repeat(32), "node": "dev.ann"}]);
         lock(&self.host).state.computers.get_mut(id).unwrap().settings.networks = serde_json::from_value(node).unwrap();
     }
 
@@ -200,11 +200,26 @@ struct App {
     store: RefCell<BTreeMap<String, Vec<u8>>>,
     on: RefCell<BTreeMap<String, Boxed>>,
     clock: Cell<u64>,
+    /// this device's clock is behind its boxes' by so much
+    behind: Cell<u64>,
     /// pieces taken off a box
     read: Cell<u64>,
     /// the app quits before it writes a name that holds this
     quits: RefCell<Option<&'static str>>,
     limit: Cell<u64>,
+    /// uploads that wait on this device, and whether any goes
+    waits: Cell<usize>,
+    goes: Cell<bool>,
+    /// its box, asked so, does it and the answer is lost: asked again
+    lost: Cell<bool>,
+    /// locked from the ask of this name on
+    locks: RefCell<Option<&'static str>>,
+    locked: Cell<bool>,
+    /// done just before the ask of this name
+    before: RefCell<Option<(&'static str, Box<dyn Fn(&App)>)>>,
+    asked: RefCell<Vec<String>>,
+    /// a save with a piece of its own
+    lone: RefCell<Option<(u64, String)>>,
 }
 
 impl App {
@@ -223,7 +238,7 @@ impl App {
 
 impl Source for App {
     fn here(&self) -> bool {
-        true
+        !self.locked.get()
     }
     fn mine(&self, id: &str) -> Result<Mine, String> {
         self.boxed(id, |b| {
@@ -233,6 +248,9 @@ impl Source for App {
         })
     }
     fn change(&self, id: &str, what: &str) -> Result<(), String> {
+        if self.locked.get() {
+            return Err("locked".into());
+        }
         let id_ = id.to_string();
         if what == "stop" {
             // no system runs in it to end when it is asked to
@@ -245,11 +263,27 @@ impl Source for App {
         self.boxed(id, |b| b.order(if what == "start" { Order::Start { id: id_ } } else { Order::Stop { id: id_ } }))
     }
     fn ask(&self, id: &str, ask: &Value, _: Duration) -> Result<Value, String> {
+        let what = ask["do"].as_str().unwrap();
         if ask["do"] == "read" {
             self.read.set(self.read.get() + 1);
         }
-        let line = json!({"node": format!("{id}.ann"), "save": ask}).to_string();
-        let v = self.boxed(id, |b| now::ask(&b.now, &b.saves, &b.host, &line));
+        let first = self.before.borrow_mut().take_if(|b| b.0 == what);
+        if let Some((_, f)) = first {
+            f(self);
+        }
+        if *self.locks.borrow() == Some(what) {
+            self.locked.set(true);
+        }
+        if self.locked.get() {
+            return Err("locked".into());
+        }
+        self.asked.borrow_mut().push(what.into());
+        let line = json!({"node": "dev.ann", "id": id, "save": ask}).to_string();
+        let once = || self.boxed(id, |b| now::ask(&b.now, &b.saves, &b.host, &line));
+        if self.lost.get() {
+            once();
+        }
+        let v = once();
         v.get("ok").cloned().ok_or_else(|| v["error"].as_str().unwrap_or_default().to_string())
     }
     fn read(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -263,17 +297,29 @@ impl Source for App {
         assert!(old.is_none(), "{path} is written once, never changed");
         Ok(())
     }
-    fn list(&self, prefix: &str) -> Result<BTreeSet<String>, String> {
-        Ok(self.store.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect())
+    fn list(&self, prefix: &str) -> Result<BTreeMap<String, u64>, String> {
+        Ok(self.store.borrow().iter().filter(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (k.clone(), v.len() as u64)).collect())
+    }
+    fn remove(&self, paths: &[String]) -> Result<(), String> {
+        let mut s = self.store.borrow_mut();
+        assert!(paths.iter().all(|p| s.remove(p).is_some()), "{paths:?}");
+        Ok(())
     }
     fn room(&self) -> Result<(u64, u64), String> {
         Ok((0, self.limit.get()))
     }
     fn waiting(&self) -> usize {
-        0
+        let n = self.waits.get();
+        if self.goes.get() {
+            self.waits.set(n.saturating_sub(1));
+        } else {
+            // half an hour with nothing sent is not waited for here
+            self.clock.set(self.clock.get() + 600);
+        }
+        n
     }
     fn now(&self) -> u64 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + self.clock.get()
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + self.clock.get() - self.behind.get()
     }
     fn sleep(&self, d: Duration) {
         std::thread::sleep(d.min(Duration::from_millis(300)));
@@ -282,7 +328,8 @@ impl Source for App {
 }
 
 fn saved_and_brought_back() {
-    let app = App { store: Default::default(), on: Default::default(), clock: Cell::new(0), read: Cell::new(0), quits: Default::default(), limit: Cell::new(1 << 40) };
+    let app = App { store: Default::default(), on: Default::default(), clock: Cell::new(0), read: Cell::new(0), quits: Default::default(), limit: Cell::new(1 << 40), behind: Cell::new(0),
+        waits: Cell::new(0), goes: Cell::new(true), lost: Cell::new(false), locks: Default::default(), locked: Cell::new(false), before: Default::default(), asked: Default::default(), lone: Default::default() };
     app.on.borrow_mut().insert(A.into(), Boxed::new("a"));
     app.boxed(A, |b| b.create(A));
     app.change(A, "start").unwrap();
@@ -292,6 +339,15 @@ fn saved_and_brought_back() {
         b.write(A, "home", 255, 3);
         b.write(A, "root", 100, 4);
         b.write(A, "root", 2047, 5);
+    });
+
+    // one of the same name lies in Trash there
+    app.boxed(A, |b| {
+        let mut h = lock(&b.host);
+        let mut r = h.state.computers[A].clone();
+        r.settings.id = "0000000000000001".into();
+        (r.trashed, r.running) = (Some(1), false);
+        h.state.computers.insert(r.settings.id.clone(), r);
     });
 
     step("no room in the storage: said, and nothing kept");
@@ -346,6 +402,9 @@ fn saved_and_brought_back() {
         b.write(A, "home", 300, 8);
     });
     let grown = saves::take(&app, A, true).unwrap();
+    // what it alone has, written over before the next
+    app.boxed(A, |b| b.write(A, "home", 300, 14));
+    *app.lone.borrow_mut() = Some(grown.clone());
     assert_eq!(saves::read(&app, A, grown.0, &grown.1).unwrap().disks["home"].bytes, 2 * GIB);
 
     step("a power cut: what changed is not known, so all is listed and only what is new taken");
@@ -354,7 +413,7 @@ fn saved_and_brought_back() {
         b.cut();
     });
     app.change(A, "start").unwrap();
-    assert_eq!(app.taken(|| { saves::take(&app, A, true).unwrap(); }), 1);
+    assert_eq!(app.taken(|| { saves::take(&app, A, true).unwrap(); }), 2);
 
     step("a stopped computer is saved too");
     app.boxed(A, |b| b.write(A, "root", 10, 10));
@@ -362,9 +421,11 @@ fn saved_and_brought_back() {
     assert_eq!(app.taken(|| { saves::take(&app, A, true).unwrap(); }), 1);
     app.change(A, "start").unwrap();
 
-    step("back to the first save: what was there is saved before it");
+    step("back to the first save: what was there is saved before it. Each ask is made twice, as when its answer is lost");
+    app.lost.set(true);
     app.boxed(A, |b| b.write(A, "home", 30, 11));
     saves::put_back(&app, A, first.0, &first.1, A, true).unwrap();
+    app.lost.set(false);
     app.boxed(A, |b| {
         assert!(b.is(A, "home", 0, 1) && b.is(A, "home", 1, 2) && b.is(A, "home", 255, 3));
         assert!(b.is(A, "home", 7, 0) && b.is(A, "home", 20, 0) && b.is(A, "home", 30, 0) && b.is(A, "home", 300, 0));
@@ -386,19 +447,120 @@ fn saved_and_brought_back() {
     app.boxed(A, |b| assert!(b.is(A, "home", 40, 12) && b.is(A, "home", 1, 2), "it runs again as it was"));
     app.store.borrow_mut().insert(pack, whole);
 
+    for when in ["put-begin", "put-end"] {
+        step(&format!("its owner starts it, works on it and stops it just before {when}: that work stays"));
+        *app.before.borrow_mut() = Some((when, Box::new(|app| {
+            app.change(A, "start").unwrap();
+            app.boxed(A, |b| b.write(A, "home", 41, 13));
+            app.change(A, "stop").unwrap();
+        })));
+        let e = saves::put_back(&app, A, second.0, &second.1, A, true).unwrap_err();
+        assert!(e.contains("started meanwhile"), "{e}");
+        assert!(!app.mine(A).unwrap().running, "off, as its owner left it");
+        app.change(A, "start").unwrap();
+        app.boxed(A, |b| {
+            assert!(b.is(A, "home", 41, 13) && b.is(A, "home", 40, 12));
+            b.write(A, "home", 41, 0);
+        });
+    }
+
+    step("what is on it now does not reach the storage: no new disks, and its box keeps its copy");
+    app.asked.borrow_mut().clear();
+    *app.before.borrow_mut() = Some(("begin", Box::new(|app| {
+        app.waits.set(1);
+        app.goes.set(false);
+    })));
+    let e = saves::put_back(&app, A, second.0, &second.1, A, true).unwrap_err();
+    assert!(e.contains("saved first") && !app.asked.borrow().iter().any(|a| a == "put-begin" || a == "taken"), "{e}");
+    app.boxed(A, |b| {
+        assert!(b.is(A, "home", 40, 12), "it runs again as it was");
+        assert!(b.dir.join("state/computers").join(A).join("save-home.qcow2").exists());
+    });
+    // and with something waiting from the start it is not even stopped
+    app.asked.borrow_mut().clear();
+    assert!(saves::put_back(&app, A, second.0, &second.1, A, true).is_err());
+    assert!(!app.asked.borrow().iter().any(|a| a == "stopping"));
+    app.goes.set(true);
+    app.waits.set(0);
+
+    step("the app locks in the middle of it: the next look starts it again, and says so");
+    *app.locks.borrow_mut() = Some("put-end");
+    saves::put_back(&app, A, second.0, &second.1, A, true).unwrap_err();
+    *app.locks.borrow_mut() = None;
+    app.locked.set(false);
+    assert!(!app.mine(A).unwrap().running);
+    assert_eq!(saves::resume(&app, A), Ok(saves::Left::Busy), "another device may be at it");
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(saves::resume(&app, A).unwrap_err().contains("runs again as it was"));
+    app.boxed(A, |b| assert!(b.is(A, "home", 40, 12)));
+    app.change(A, "stop").unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(saves::resume(&app, A), Ok(saves::Left::Nothing), "its owner's stop stands");
+    app.change(A, "start").unwrap();
+
+    step("a pack gone from the storage: the next save is whole, and so is every one after it");
+    let last = saves::saves(&app, A).unwrap()[0].clone();
+    let l = saves::read(&app, A, last.0, &last.1).unwrap();
+    let lost = format!("{}{A}/packs/{}", saves::FOLDER, l.packs[l.disks["home"].pieces[0].2 as usize]);
+    let kept = app.store.borrow_mut().remove(&lost).unwrap();
+    app.a_day_later();
+    let whole = saves::pass(&app, A).unwrap().unwrap();
+    let l = saves::read(&app, A, whole.0, &whole.1).unwrap();
+    assert!(l.disks["home"].pieces.iter().any(|p| p.0 == 40) && all_there(&app, A, &l));
+    saves::take(&app, A, true).unwrap();
+    app.store.borrow_mut().insert(lost, kept);
+
     step("the box is lost, disks, key and all: the computer comes back on an empty one");
     drop(app.on.borrow_mut().remove(A));
     app.on.borrow_mut().insert(B.into(), Boxed::new("b"));
     app.boxed(B, |b| b.create(B));
     app.change(B, "start").unwrap();
-    saves::put_back(&app, A, second.0, &second.1, B, false).unwrap();
+    *app.locks.borrow_mut() = Some("put-end");
+    saves::put_back(&app, A, second.0, &second.1, B, false).unwrap_err();
+    *app.locks.borrow_mut() = None;
+    app.locked.set(false);
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(saves::resume(&app, B), Ok(saves::Left::Mended), "cut short by a lock, it gets its save at the next look");
     app.boxed(B, |b| {
         assert!(b.is(B, "home", 0, 1) && b.is(B, "home", 1, 6) && b.is(B, "home", 7, 1) && b.is(B, "home", 255, 0));
         assert!(b.is(B, "root", 100, 4) && b.is(B, "root", 2047, 5));
         let image = b.disk(B, "root", |d| d.read(0, 2 * PIECE as u32).unwrap());
         assert!(image == pattern(200, 2 * PIECE as usize), "the system itself");
     });
-    assert!(saves::pass(&app, B).unwrap().is_some(), "and it is saved from now on");
+
+    step("and it is saved from now on, by this device's clock where the box's is a year ahead");
+    app.behind.set(365 * saves::EVERY);
+    let at = saves::pass(&app, B).unwrap().unwrap().0;
+    assert!(at <= app.now(), "{at} is ahead");
+    app.a_day_later();
+    assert!(saves::pass(&app, B).unwrap().is_some());
+
+    step("deleted by hand: what other saves need stays");
+    let all = saves::saves(&app, A).unwrap();
+    // one with a piece no other has: the last taken off the box before it was lost has none
+    let gone = [app.lone.borrow().clone().unwrap()];
+    let (had, only) = (saves::bytes(&app, A).unwrap(), saves::taking(&app, A, &gone).unwrap());
+    assert!(only > 0);
+    // while one that stays does not read, nobody knows what it needs
+    let other = app.store.borrow().keys().find(|k| k.contains(&format!("-{}.json", first.1))).unwrap().clone();
+    let reads = app.store.borrow_mut().insert(other.clone(), b"{".to_vec()).unwrap();
+    assert_eq!(saves::taking(&app, A, &gone), Ok(0));
+    app.store.borrow_mut().insert(other, reads);
+    saves::delete(&app, A, &gone).unwrap();
+    assert!(saves::bytes(&app, A).unwrap() < had - only);
+    let left = saves::saves(&app, A).unwrap();
+    assert_eq!(left.len(), all.len() - 1);
+    assert!(left.iter().all(|(at, s)| all_there(&app, A, &saves::read(&app, A, *at, s).unwrap())));
+    // no pack is one that every device would fetch
+    assert!(app.store.borrow().iter().filter(|(k, _)| k.contains("/packs/")).all(|(_, v)| v.len() as u64 > PIECE));
+    saves::delete(&app, A, &left).unwrap();
+    assert_eq!(saves::bytes(&app, A), Ok(0));
+    assert_eq!(saves::computers(&app).unwrap(), [B]);
+}
+
+/// Every pack a save names is in the storage
+fn all_there(app: &App, id: &str, s: &saves::Save) -> bool {
+    s.packs.iter().all(|p| app.store.borrow().contains_key(&format!("{}{id}/packs/{p}", saves::FOLDER)))
 }
 
 fn old_saves_go_by_the_rule_and_packs_with_the_last_that_names_them() {

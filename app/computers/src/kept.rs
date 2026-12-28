@@ -6,12 +6,15 @@ use commonty_app_device::device::{now, Device};
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_storage::Error;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 /// the computers are looked at this often while the app runs, and one whose
 /// save failed is tried again after as long
 const PASS_EVERY: u64 = 1800;
+/// one off for a save being put on it is looked at again after so long
+const SOON: u64 = 660;
 /// an ask that did not reach its box is made again this many times
 const TRIES: u32 = 4;
 
@@ -29,9 +32,11 @@ impl OfSitting for Board {
 struct Doing {
     /// `save`, `back` or `create`; None: it ended
     what: Option<&'static str>,
+    /// by itself: the page hears of it once it has something to do
+    looks: bool,
     step: Step,
-    /// why the last one did not work
-    error: Option<String>,
+    /// why the last one did not work, and what it was
+    error: Option<(&'static str, String)>,
 }
 
 struct Live<'a> {
@@ -75,7 +80,7 @@ impl Source for Live<'_> {
             tried += 1;
             match r {
                 // its connection went: what a box did twice is as once
-                Err(e) if tried < TRIES && (e.contains("not connected") || e.contains("closed") || e.contains("did not answer") || e.contains("timed out")) => self.sleep(Duration::from_secs(5 * u64::from(tried))),
+                Err(e) if tried < TRIES && (e.contains("not connected") || e.contains("closed") || e.contains("did not answer") || e.contains("timed out") || e.contains("took too long") || e.contains("not answering")) => self.sleep(Duration::from_secs(5 * u64::from(tried))),
                 // a box from before saves knows no such ask
                 Err(e) if e == "not an ask" => return Err("its box does not do backups yet: it needs its next update".into()),
                 r => return r,
@@ -94,8 +99,17 @@ impl Source for Live<'_> {
             c.save().map_err(|e| e.to_string())
         })
     }
-    fn list(&self, prefix: &str) -> Result<BTreeSet<String>, String> {
-        self.on()?.with_client(|c| Ok(c.list_under(prefix).into_iter().map(|l| l.name).collect()))
+    fn list(&self, prefix: &str) -> Result<BTreeMap<String, u64>, String> {
+        self.on()?.with_client(|c| Ok(c.list_under(prefix).into_iter().map(|l| (l.name, l.size)).collect()))
+    }
+    fn remove(&self, paths: &[String]) -> Result<(), String> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        self.on()?.by("computers").with_client_lent(|c| {
+            c.delete_all(paths).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        })
     }
     fn room(&self) -> Result<(u64, u64), String> {
         self.on()?.storage_usage().map(|u| (u.used, u.limit))
@@ -119,13 +133,15 @@ impl Source for Live<'_> {
 }
 
 /// One thing at a time per computer; whether this one may begin
-fn begin(sitting: &Sitting, id: &str, what: &'static str) -> bool {
+fn begin(sitting: &Sitting, id: &str, what: &'static str, looks: bool) -> bool {
     sitting.memory(|b: &mut Board| {
         let d = b.by.entry(id.into()).or_default();
         if d.what.is_some() {
             return false;
         }
-        *d = Doing { what: Some(what), ..Doing::default() };
+        // what went wrong is said until its owner does something about it
+        let error = d.error.take().filter(|_| looks);
+        *d = Doing { what: Some(what), looks, error, ..Doing::default() };
         true
     }) == Some(true)
 }
@@ -134,12 +150,21 @@ fn end(sitting: &Sitting, id: &str, r: Result<(), String>) {
     if let Err(e) = &r {
         eprintln!("computers: a save of {id}: {e}");
     }
-    sitting.memory(|b: &mut Board| b.by.insert(id.into(), Doing { error: r.err(), ..Doing::default() }));
+    sitting.memory(|b: &mut Board| {
+        let d = b.by.entry(id.into()).or_default();
+        let what = d.what.unwrap_or("save");
+        // a look that finds nothing wrong takes back only what it said itself
+        let error = match r {
+            Err(e) => Some((what, e)),
+            Ok(()) => d.error.take().filter(|e| d.looks && (what, e.0) != ("save", "save")),
+        };
+        *d = Doing { error, ..Doing::default() };
+    });
 }
 
 /// `f` behind the page, as what is under way on the computer `id`
 fn behind(sitting: &Sitting, username: &str, id: &str, what: &'static str, f: impl FnOnce(&Live) -> Result<(), String> + Send + 'static) -> Result<(), String> {
-    if !begin(sitting, id, what) {
+    if !begin(sitting, id, what, false) {
         return Err("a backup of it is under way".into());
     }
     let (id, username) = (id.to_string(), username.to_string());
@@ -160,9 +185,10 @@ pub fn told(d: &Device, sitting: &Sitting, username: &str, a: &Value) -> Result<
         "saves" => {
             let id = id("id")?;
             let doing = sitting.memory(|b: &mut Board| b.by.get(&id).cloned()).flatten().unwrap_or_default();
-            // the daily look says nothing until it has something to do
-            let what = doing.what.filter(|w| *w != "save" || !doing.step.what.is_empty());
-            Ok(shown(&saves::saves(&live, &id)?, what, &doing.step, doing.error.as_deref()))
+            let what = doing.what.filter(|_| !doing.looks || !doing.step.what.is_empty());
+            let mut v = shown(&saves::saves(&live, &id)?, what, &doing.step, doing.error.as_ref().map(|(w, e)| (*w, e.as_str())));
+            v["bytes"] = json!(saves::bytes(&live, &id)?);
+            Ok(v)
         }
         "savesKept" => {
             let (list, _) = d.computers_listed(sitting, username)?;
@@ -175,7 +201,7 @@ pub fn told(d: &Device, sitting: &Sitting, username: &str, a: &Value) -> Result<
                 let last = saves::read(&live, &id, *at, save);
                 let name = known.get(&id).cloned().or(last.as_ref().ok().map(|s| s.name.clone())).unwrap_or_else(|| id.clone());
                 let gib = |n: &str| last.as_ref().map(|s| s.disks[n].bytes >> 30).unwrap_or(0);
-                out.push(json!({ "id": id, "name": name, "here": known.contains_key(&id), "at": at, "count": all.len(),
+                out.push(json!({ "id": id, "name": name, "here": known.contains_key(&id), "at": at, "count": all.len(), "bytes": saves::bytes(&live, &id)?,
                     "os": last.as_ref().ok().map(|s| s.os.clone()), "cores": last.as_ref().ok().map(|s| s.cores), "memory": last.as_ref().ok().map(|s| s.memory),
                     "disk": gib("root") + gib("home") }));
             }
@@ -189,9 +215,26 @@ pub fn told(d: &Device, sitting: &Sitting, username: &str, a: &Value) -> Result<
         }
         "goBack" => {
             let (id, (at, save)) = (id("id")?, which()?);
+            // it takes the place of what is on the computer
+            d.ask_again(&a["pin"].as_str().map(|p| Zeroizing::new(p.to_string())))?;
             let of = id.clone();
             behind(sitting, username, &id, "back", move |l| saves::put_back(l, &of, at, &save, &of, true))?;
             Ok(json!({ "doing": true }))
+        }
+        // what a save alone takes, or every one of a computer's without `save`
+        "saveSize" => {
+            let id = id("id")?;
+            Ok(json!({ "bytes": if a["save"].is_null() { saves::bytes(&live, &id)? } else { saves::taking(&live, &id, &[which()?])? } }))
+        }
+        "deleteSaves" => {
+            let id = id("id")?;
+            let gone = if a["save"].is_null() { saves::saves(&live, &id)? } else { vec![which()?] };
+            if !begin(sitting, &id, "delete", false) {
+                return Err("a backup of it is under way".into());
+            }
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| saves::delete(&live, &id, &gone))).unwrap_or_else(|_| Err("it failed".into()));
+            end(sitting, &id, Ok(()));
+            r.map(|_| json!({ "deleted": gone.len() }))
         }
         // a new computer with a save on it: whether the one it was taken from
         // is there, in Trash or gone with its box
@@ -211,13 +254,14 @@ pub fn told(d: &Device, sitting: &Sitting, username: &str, a: &Value) -> Result<
 }
 
 /// One computer's saves as the page shows them
-pub fn shown(all: &[(u64, String)], what: Option<&str>, step: &Step, error: Option<&str>) -> Value {
-    json!({ "saves": all.iter().map(|(at, save)| json!({ "at": at, "save": save })).collect::<Vec<_>>(), "doing": what, "step": step, "error": error })
+pub fn shown(all: &[(u64, String)], what: Option<&str>, step: &Step, error: Option<(&str, &str)>) -> Value {
+    json!({ "saves": all.iter().map(|(at, save)| json!({ "at": at, "save": save })).collect::<Vec<_>>(), "doing": what, "step": step,
+        "error": error.map(|e| e.1), "failed": error.map(|e| e.0) })
 }
 
-/// The daily saves: every computer looked at, one after the other, behind
-/// the screen
-pub fn tick(d: &Device) {
+/// Every computer looked at, one after the other, behind the screen: one left
+/// off by an app that went away is mended, and with `daily` each is saved
+pub fn tick(d: &Device, daily: bool) {
     let Some(sitting) = d.this_sitting() else { return };
     let due = sitting.memory(|b: &mut Board| {
         let due = now() >= b.passed.saturating_add(PASS_EVERY);
@@ -229,19 +273,39 @@ pub fn tick(d: &Device) {
     if due != Some(true) {
         return;
     }
-    d.behind("computers", |s| {
+    d.behind("computers", move |s| {
         let Ok(username) = s.device().username() else { return };
         let Ok((list, _)) = s.device().computers_listed(s, &username) else { return };
         let live = Live { sitting: s, username: &username };
+        let mut soon = false;
         for c in crate::computers::computers_only(&list, &username) {
             let id = c["id"].as_str().unwrap_or_default();
-            if matches!(c["state"].as_str(), Some("trash" | "purging")) || !live.here() || !begin(s, id, "save") {
+            if matches!(c["state"].as_str(), Some("trash" | "purging")) || !live.here() {
                 continue;
             }
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| saves::pass(&live, id)));
-            end(s, id, r.unwrap_or_else(|_| Err("it failed".into())).map(|_| ()));
+            let look = |what: &'static str, f: &dyn Fn() -> Result<bool, String>| {
+                if !begin(s, id, what, true) {
+                    return false;
+                }
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("it failed".into()));
+                let on = r == Ok(true);
+                end(s, id, r.map(|_| ()));
+                on
+            };
+            // a running one was not left off: nothing is asked of its box
+            let fine = c["state"] == "running" || look("back", &|| match saves::resume(&live, id) {
+                Ok(saves::Left::Busy) => Ok(false),
+                Ok(_) => Ok(true),
+                // its box is not reached, or does no backups yet: the save says it
+                Err(e) if e.contains("its box") => Ok(true),
+                Err(e) => Err(e),
+            });
+            soon |= !fine;
+            if fine && daily {
+                look("save", &|| saves::pass(&live, id).map(|_| true));
+            }
         }
         // a long pass is not followed by another at once
-        s.memory(|b: &mut Board| b.passed = now());
+        s.memory(|b: &mut Board| b.passed = if soon { (now() + SOON).saturating_sub(PASS_EVERY) } else { now() });
     });
 }

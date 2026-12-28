@@ -625,7 +625,7 @@ impl ComputersExt for Device {
                 }
                 Ok(shown(&c, &username))
             }
-            "saves" | "savesKept" | "saveNow" | "goBack" | "createFrom" => kept::told(self, sitting, &username, action),
+            "saves" | "savesKept" | "saveNow" | "saveSize" | "deleteSaves" | "goBack" | "createFrom" => kept::told(self, sitting, &username, action),
             other => Err(format!("{other:?}: not a computers action")),
         }
     }
@@ -750,6 +750,7 @@ impl ComputersExt for Device {
         let mut ask = json!({ "node": node });
         if let Some(s) = save {
             ask["save"] = s.clone();
+            ask["id"] = json!(id);
         }
         let ask = ask.to_string();
         let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {

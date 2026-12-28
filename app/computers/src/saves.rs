@@ -34,6 +34,8 @@ const WAIT: Duration = Duration::from_secs(200);
 const COPY_WITHIN: u64 = 6 * 3600;
 /// a computer started or stopped is waited for this long
 const TURN_WITHIN: u64 = 900;
+/// nothing going to the storage for this long gives a restore up
+const SENT_WITHIN: u64 = 1800;
 /// what the storage keeps free beside a save, of what the member has
 const LEFT_FREE: u64 = 10;
 
@@ -63,8 +65,9 @@ pub trait Source {
     fn ask(&self, id: &str, ask: &Value, wait: Duration) -> Result<Value, String>;
     fn read(&self, path: &str) -> Result<Vec<u8>, String>;
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
-    /// the names under a folder
-    fn list(&self, prefix: &str) -> Result<BTreeSet<String>, String>;
+    /// the names under a folder, each with its bytes
+    fn list(&self, prefix: &str) -> Result<BTreeMap<String, u64>, String>;
+    fn remove(&self, paths: &[String]) -> Result<(), String>;
     /// bytes in the storage and how many it may hold
     fn room(&self) -> Result<(u64, u64), String>;
     /// what waits on this device to go to the storage's boxes
@@ -77,7 +80,7 @@ pub trait Source {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Step {
-    /// `copying`, `saving`, `stopping`, `putting`, `checking`, `starting`
+    /// `copying`, `saving`, `sending`, `stopping`, `putting`, `checking`, `starting`
     pub what: &'static str,
     pub done: u64,
     pub of: u64,
@@ -137,7 +140,7 @@ fn b64() -> base64::engine::GeneralPurpose {
 
 /// The saves of a computer in storage, newest first
 pub fn saves(src: &dyn Source, id: &str) -> Result<Vec<(u64, String)>, String> {
-    let mut all: Vec<_> = src.list(&format!("{}saves/", folder(id)))?.iter().filter_map(|p| named(p)).collect();
+    let mut all: Vec<_> = src.list(&format!("{}saves/", folder(id)))?.keys().filter_map(|p| named(p)).collect();
     all.sort();
     all.reverse();
     Ok(all)
@@ -146,7 +149,7 @@ pub fn saves(src: &dyn Source, id: &str) -> Result<Vec<(u64, String)>, String> {
 /// The computers that have a save, whether they are still there or not
 pub fn computers(src: &dyn Source) -> Result<Vec<String>, String> {
     let of = |p: &String| Some(p.strip_prefix(FOLDER)?.split_once("/saves/")?.0.to_string());
-    Ok(src.list(FOLDER)?.iter().filter_map(of).collect::<BTreeSet<_>>().into_iter().collect())
+    Ok(src.list(FOLDER)?.keys().filter_map(of).collect::<BTreeSet<_>>().into_iter().collect())
 }
 
 pub fn read(src: &dyn Source, id: &str, at: u64, save: &str) -> Result<Save, String> {
@@ -198,7 +201,7 @@ fn listed(src: &dyn Source, id: &str, disk: &str, restored: bool, mut told: impl
 }
 
 /// The box's copy ready to be taken: one there already that this storage can
-/// go on from, or a new one
+/// go on from, or a new one. Without `have` it holds all of the disks
 fn copy(src: &dyn Source, id: &str, have: &[(u64, String)], fresh: bool) -> Result<Value, String> {
     let has = |s: &Value| s.as_str().is_some_and(|s| have.iter().any(|h| h.1 == s));
     let mut st = src.ask(id, &json!({"do": "status"}), LOOK)?;
@@ -235,36 +238,34 @@ fn copy(src: &dyn Source, id: &str, have: &[(u64, String)], fresh: bool) -> Resu
 pub fn take(src: &dyn Source, id: &str, fresh: bool) -> Result<(u64, String), String> {
     let c = src.mine(id)?;
     let have = saves(src, id)?;
-    let ready = copy(src, id, &have, fresh)?;
-    let (save, at) = (ready["save"].as_str().unwrap_or_default().to_string(), ready["at"].as_u64().unwrap_or(0));
+    let written = src.list(&format!("{}packs/", folder(id)))?;
+    let whole = |s: &Save| s.packs.iter().all(|p| written.contains_key(&pack_path(id, p)));
+    let mut ready = copy(src, id, &have, fresh)?;
+    // the save it goes on from, all of it in storage; else the disks whole
+    let from = |r: &Value| have.iter().find(|h| r["base"] == json!(h.1)).map(|(at, s)| read(src, id, *at, s));
+    let base = match from(&ready) {
+        Some(Ok(l)) if whole(&l) => Some(l),
+        Some(l) => {
+            eprintln!("computers: {id} is saved whole: {}", l.err().unwrap_or("a part of the save before is missing".into()));
+            ready = copy(src, id, &[], true)?;
+            None
+        }
+        None => None,
+    };
+    // by this device's clock: the box's may be wrong
+    let at = src.now().saturating_sub(ready["age"].as_u64().unwrap_or(0).min(EVERY));
+    let save = ready["save"].as_str().unwrap_or_default().to_string();
     if named(&list_path(id, at, &save)).is_none() {
         return Err("its box said something else".into());
     }
     let mut out = Save { v: 1, save: save.clone(), at, frozen: ready["frozen"] == true, name: c.name, os: c.os, cores: c.cores, memory: c.memory, packs: vec![], disks: BTreeMap::new() };
     // where the pieces kept already are, by their hash
     let mut kept: HashMap<String, (String, u32)> = HashMap::new();
-    let mut base = None;
-    for (at, s) in &have {
-        let is_base = ready["base"] == json!(s);
-        if !is_base && have[0].1 != *s {
-            continue;
-        }
-        match read(src, id, *at, s) {
-            Ok(l) => {
-                let of = |p: &Piece| (p.1.clone(), (l.packs[p.2 as usize].clone(), p.3));
-                kept.extend(l.disks.values().flat_map(|d| d.pieces.iter().map(of)));
-                if is_base {
-                    base = Some(l);
-                }
-            }
-            Err(e) if is_base => {
-                // no more saves on one that does not read: the next is whole
-                let _ = src.ask(id, &json!({"do": "drop"}), LOOK);
-                src.ask(id, &json!({"do": "begin", "base": null}), LOOK)?;
-                return Err(format!("the save before it: {e}. A whole one is being made"));
-            }
-            Err(_) => {}
-        }
+    let last = have.first().and_then(|(at, s)| read(src, id, *at, s).ok());
+    for l in [&last, &base].into_iter().flatten() {
+        let of = |p: &Piece| (p.1.clone(), (l.packs[p.2 as usize].clone(), p.3));
+        let here = |p: &&Piece| written.contains_key(&pack_path(id, &l.packs[p.2 as usize]));
+        kept.extend(l.disks.values().flat_map(|d| d.pieces.iter().filter(here).map(of)));
     }
     // what each disk holds now
     let mut disks: BTreeMap<&str, (u64, BTreeMap<u64, String>)> = BTreeMap::new();
@@ -298,14 +299,13 @@ pub fn take(src: &dyn Source, id: &str, fresh: bool) -> Result<(u64, String), St
     if used.saturating_add(needs) > limit - limit / LEFT_FREE {
         return Err(format!("your storage has no room for its save: it takes {:.1} GB", needs as f64 / (1u64 << 30) as f64));
     }
-    let written = src.list(&format!("{}packs/", folder(id)))?;
     let of = new.len() as u64;
     for (i, some) in new.chunks(PACK).enumerate() {
         let done = (i * PACK) as u64;
         src.tell(id, Step { what: "saving", done, of });
         // named by what it holds: one there from a save cut short is this one
         let pack = hash(some.iter().map(|p| p.2.as_str()).collect::<String>().as_bytes())[..32].to_string();
-        if !written.contains(&pack_path(id, &pack)) {
+        if !written.contains_key(&pack_path(id, &pack)) {
             let mut bytes = Vec::with_capacity(some.len() * PIECE as usize);
             for (k, (name, n, h)) in some.iter().enumerate() {
                 here(src)?;
@@ -318,6 +318,9 @@ pub fn take(src: &dyn Source, id: &str, fresh: bool) -> Result<(u64, String), St
                 bytes.resize((k + 1) * PIECE as usize, 0);
                 src.tell(id, Step { what: "saving", done: done + k as u64 + 1, of });
             }
+            // every device fetches the apps' files of up to 4 MiB by itself
+            // (reads.rs, KEPT): none of these is one
+            bytes.resize(bytes.len().max(PIECE as usize + 1), 0);
             // this device never fills with what still has to go up
             while src.waiting() > 8 {
                 here(src)?;
@@ -341,44 +344,101 @@ pub fn take(src: &dyn Source, id: &str, fresh: bool) -> Result<(u64, String), St
         out.disks.insert(name.to_string(), d);
     }
     here(src)?;
+    let there = src.list(&format!("{}packs/", folder(id)))?;
+    if out.packs.iter().any(|p| !there.contains_key(&pack_path(id, p))) {
+        return Err("a backup it goes on from was deleted meanwhile".into());
+    }
     src.write(&list_path(id, at, &save), &serde_json::to_vec(&out).map_err(|e| e.to_string())?)?;
     taken(src, id, &save);
     Ok((at, save))
+}
+
+/// Waited for until nothing of this device's is still on its way to the
+/// storage's boxes. Only when nothing went for long is it given up
+fn sent(src: &dyn Source, id: &str) -> Result<(), String> {
+    let (mut least, mut since) = (usize::MAX, src.now());
+    loop {
+        here(src)?;
+        let left = src.waiting();
+        if left == 0 {
+            return Ok(());
+        }
+        if left < least {
+            (least, since) = (left, src.now());
+        }
+        if src.now() > since + SENT_WITHIN {
+            return Err("your storage does not take it in now".into());
+        }
+        src.tell(id, Step { what: "sending", ..Step::default() });
+        // its box hears that this is not given up
+        let _ = src.ask(id, &json!({"do": "status"}), LOOK);
+        src.sleep(Duration::from_secs(5));
+    }
 }
 
 /// The box told that a save is in storage, once it has left this device: the
 /// box then lets go of what it kept for the case that it does not get there.
 /// Not told, it is told at the next pass
 fn taken(src: &dyn Source, id: &str, save: &str) {
-    let since = src.now();
-    while src.waiting() > 0 {
-        if !src.here() || src.now() > since + 600 {
-            return;
-        }
-        src.sleep(Duration::from_secs(2));
-    }
-    if let Err(e) = src.ask(id, &json!({"do": "taken", "save": save}), WAIT) {
+    if let Err(e) = sent(src, id).and_then(|_| src.ask(id, &json!({"do": "taken", "save": save}), WAIT)) {
         eprintln!("computers: its box not told that the save is kept: {e}");
     }
 }
 
 /// The daily look at one computer: saved when its last save is a day old
 pub fn pass(src: &dyn Source, id: &str) -> Result<Option<(u64, String)>, String> {
-    let c = src.mine(id)?;
-    if c.pending {
+    if src.mine(id)?.pending {
         return Ok(None);
     }
     let have = saves(src, id)?;
-    if let Some((at, save)) = have.first() {
-        if src.now() < at.saturating_add(EVERY) {
-            let st = src.ask(id, &json!({"do": "status"}), LOOK)?;
-            if st["ready"]["save"] == json!(save) {
-                taken(src, id, save);
-            }
-            return Ok(None);
+    // one dated ahead of now says nothing about today
+    let today = |at: u64| at <= src.now().saturating_add(3600) && src.now() < at.saturating_add(EVERY);
+    if let Some((_, save)) = have.iter().find(|h| today(h.0)) {
+        let st = src.ask(id, &json!({"do": "status"}), LOOK)?;
+        if st["ready"]["save"] == json!(save) {
+            taken(src, id, save);
         }
+        return Ok(None);
     }
     take(src, id, false).map(Some)
+}
+
+/// What `resume` found
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Left {
+    Nothing,
+    /// it is off for a save being put on it, by a device still at it
+    Busy,
+    /// it was left off, and is as it should be again
+    Mended,
+}
+
+/// A computer an app stopped to put a save on it, and then went away (locked,
+/// closed, its device off): it runs again as it was, or gets its save when it
+/// was made for one. An error says that going back did not come about
+pub fn resume(src: &dyn Source, id: &str) -> Result<Left, String> {
+    if src.mine(id)?.pending {
+        return Ok(Left::Nothing);
+    }
+    let st = src.ask(id, &json!({"do": "status"}), LOOK)?;
+    let why = &st["stopped"];
+    if why.is_null() || st["running"] == true {
+        return Ok(Left::Nothing);
+    }
+    if st["left"] != true {
+        return Ok(Left::Busy);
+    }
+    if st["back"] != true {
+        if let (true, Some(from), Some(at), Some(save)) = (why["new"] == true, why["from"].as_str(), why["at"].as_u64(), why["save"].as_str()) {
+            return put_back(src, from, at, save, id, false).map(|_| Left::Mended);
+        }
+    }
+    src.tell(id, Step { what: "starting", ..Step::default() });
+    src.change(id, "start")?;
+    if st["back"] != true {
+        return Err("going back was cut short, so it runs again as it was".into());
+    }
+    Ok(Left::Mended)
 }
 
 /// Waited for until its box has answered every order
@@ -419,7 +479,7 @@ fn turned(src: &dyn Source, id: &str, running: bool) -> Result<(), String> {
 pub fn put_back(src: &dyn Source, from: &str, at: u64, save: &str, to: &str, keep: bool) -> Result<(), String> {
     let s = read(src, from, at, save)?;
     let there = src.list(&format!("{}packs/", folder(from)))?;
-    if s.packs.iter().any(|p| !there.contains(&pack_path(from, p))) {
+    if s.packs.iter().any(|p| !there.contains_key(&pack_path(from, p))) {
         return Err("a part of that save is missing".into());
     }
     let c = settled(src, to)?;
@@ -429,37 +489,53 @@ pub fn put_back(src: &dyn Source, from: &str, at: u64, save: &str, to: &str, kee
     if c.os != s.os {
         return Err("that save is of another system: make a new computer from it".into());
     }
-    let was = c.running;
-    if was {
+    // what is on its way already goes first, while the computer still runs
+    if keep {
+        sent(src, to)?;
+    }
+    if c.running || !keep {
+        src.ask(to, &json!({"do": "stopping", "why": {"new": !keep, "from": from, "at": at, "save": save}}), WAIT)?;
+    }
+    if c.running {
         src.tell(to, Step { what: "stopping", ..Step::default() });
         src.change(to, "stop")?;
     }
     turned(src, to, false)?;
     let done = (|| {
+        let mut after = None;
         if keep {
-            take(src, to, true).map_err(|e| format!("what is on it now could not be saved first, so nothing was changed: {e}"))?;
+            let first = take(src, to, true).and_then(|t| sent(src, to).map(|_| t.1));
+            after = Some(first.map_err(|e| format!("what is on it now could not be saved first, so nothing was changed: {e}"))?);
         }
-        put(src, from, &s, to).inspect_err(|_| {
+        put(src, from, &s, to, after).inspect_err(|_| {
             let _ = src.ask(to, &json!({"do": "drop"}), WAIT);
         })
     })();
     // whatever came of it, it runs again as it did; one made for the save
-    // runs once that is on it
-    if if keep { was } else { done.is_ok() } {
+    // runs once that is on it. One its owner started meanwhile is theirs
+    let now = src.ask(to, &json!({"do": "status"}), LOOK);
+    let theirs = now.as_ref().is_ok_and(|n| n["running"] == true || (n["stopped"].is_null() && (c.running || !keep)));
+    if theirs {
+        return done.map_err(|_| "it was started meanwhile, so it stays as it is".into());
+    }
+    if if keep { c.running } else { done.is_ok() } {
         src.tell(to, Step { what: "starting", ..Step::default() });
         src.change(to, "start").map_err(|e| match &done {
             Err(why) => why.clone(),
             Ok(()) => format!("the save is back on it, and it did not start: {e}"),
         })?;
+    } else if !keep && src.here() {
+        let _ = src.ask(to, &json!({"do": "not-left"}), LOOK);
     }
     done
 }
 
-fn put(src: &dyn Source, from: &str, s: &Save, to: &str) -> Result<(), String> {
+fn put(src: &dyn Source, from: &str, s: &Save, to: &str, after: Option<String>) -> Result<(), String> {
     let (root, home) = (&s.disks["root"], &s.disks["home"]);
     let of = (root.pieces.len() + home.pieces.len()) as u64;
     src.tell(to, Step { what: "putting", done: 0, of });
-    src.ask(to, &json!({"do": "put-begin", "root": root.bytes, "home": home.bytes, "os": s.os, "bytes": of * PIECE}), WAIT)?;
+    let begun = src.ask(to, &json!({"do": "put-begin", "root": root.bytes, "home": home.bytes, "os": s.os, "bytes": of * PIECE, "after": after}), WAIT)?;
+    let restore = begun["putting"].as_str().ok_or("its box said something else")?;
     // a pack at a time, so each is read once
     let mut by_pack: BTreeMap<u32, Vec<(&str, &Piece)>> = BTreeMap::new();
     for name in DISKS {
@@ -475,7 +551,7 @@ fn put(src: &dyn Source, from: &str, s: &Save, to: &str) -> Result<(), String> {
             let start = p.3 as usize * PIECE as usize;
             let b = bytes.get(start..start + long(s.disks[name].bytes, p.0)).filter(|b| hash(b) == p.1).ok_or("a piece of that save is damaged")?;
             here(src)?;
-            src.ask(to, &json!({"do": "put", "disk": name, "piece": p.0, "bytes_b64": b64().encode(b)}), WAIT)?;
+            src.ask(to, &json!({"do": "put", "restore": restore, "disk": name, "piece": p.0, "bytes_b64": b64().encode(b)}), WAIT)?;
             done += 1;
             src.tell(to, Step { what: "putting", done, of });
         }
@@ -491,8 +567,50 @@ fn put(src: &dyn Source, from: &str, s: &Save, to: &str) -> Result<(), String> {
             return Err("the new disks do not read as the save does, so the old ones stay".into());
         }
     }
-    src.ask(to, &json!({"do": "put-end"}), WAIT)?;
+    src.ask(to, &json!({"do": "put-end", "restore": restore}), WAIT)?;
     Ok(())
+}
+
+/// The packs that no save but those in `gone` names, with their bytes. Where
+/// a list that stays does not read, none: nobody knows what it needs
+fn only_of(src: &dyn Source, id: &str, gone: &[(u64, String)]) -> Result<BTreeMap<String, u64>, String> {
+    let all = saves(src, id)?;
+    let packs = src.list(&format!("{}packs/", folder(id)))?;
+    let (go, stay): (Vec<_>, Vec<_>) = all.iter().partition(|s| gone.contains(s));
+    if stay.is_empty() {
+        return Ok(packs);
+    }
+    let named = |s: &(u64, String)| read(src, id, s.0, &s.1).map(|l| l.packs.iter().map(|p| pack_path(id, p)).collect::<Vec<_>>());
+    let needed: BTreeSet<String> = match stay.into_iter().map(named).collect::<Result<Vec<_>, _>>() {
+        Ok(n) => n.into_iter().flatten().collect(),
+        Err(e) => {
+            eprintln!("computers: no part of {id}'s saves removed: {e}");
+            return Ok(BTreeMap::new());
+        }
+    };
+    // of a save that does not read, only its list goes
+    let named: BTreeSet<String> = go.into_iter().filter_map(|s| named(s).ok()).flatten().collect();
+    Ok(packs.into_iter().filter(|(p, _)| named.contains(p) && !needed.contains(p)).collect())
+}
+
+/// Bytes only these saves take
+pub fn taking(src: &dyn Source, id: &str, gone: &[(u64, String)]) -> Result<u64, String> {
+    Ok(only_of(src, id, gone)?.values().sum())
+}
+
+/// Bytes all saves of a computer take
+pub fn bytes(src: &dyn Source, id: &str) -> Result<u64, String> {
+    Ok(src.list(&folder(id))?.values().sum())
+}
+
+/// Saves the owner asked to delete, and what no other save needs of them.
+/// The lists go first: a save is never listed with a part missing
+pub fn delete(src: &dyn Source, id: &str, gone: &[(u64, String)]) -> Result<(), String> {
+    let packs: Vec<String> = only_of(src, id, gone)?.into_keys().collect();
+    let lists: Vec<String> = saves(src, id)?.iter().filter(|s| gone.contains(s)).map(|(at, s)| list_path(id, *at, s)).collect();
+    here(src)?;
+    src.remove(&lists)?;
+    src.remove(&packs)
 }
 
 /// Which saves the rule every file's history goes by would let go (all of 30
