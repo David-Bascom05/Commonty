@@ -200,7 +200,7 @@ struct At<'a> {
 impl At<'_> {
     // one that does not count, signed by a device the account once had
     fn left(&self, signer: &Key, valid: &dyn Fn(&Signers) -> bool) -> bool {
-        !self.signers.accepts(signer) && (self.once)(signer) && valid(&Signers { owner: self.owner, root: None, devices: vec![*signer] })
+        !self.signers.accepts(signer) && (self.once)(signer) && valid(&Signers { owner: self.owner, root: None, devices: vec![*signer], left: Default::default() })
     }
 }
 
