@@ -36,6 +36,12 @@ use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
 pub(crate) use drive::is_folder_entry;
+#[path = "backup.rs"]
+mod backup;
+pub use backup::{
+    BackupEntry, BackupId, BackupRecord, BackupSize, Check, Estimate, ReadBack, Session, SessionId,
+    BACKUPS, RECENTLY_DELETED, SESSION_LAPSE,
+};
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -64,7 +70,7 @@ use crate::stripe::{hex, keep_name, parse_stripe_name, piece_name, stripe_name, 
 use crate::Error;
 use commonty_storage_core::account::next_rewrite;
 use commonty_storage_core::durable::Holder;
-use commonty_storage_core::gc::{bundle_fate, BundleFate};
+use commonty_storage_core::gc::{bundle_fate, live_set, BundleFate};
 use commonty_storage_core::history::{default_policy, thin, Policy};
 use commonty_storage_core::index::{
     conflict_name, contains_id, Version, VersionId,
@@ -201,6 +207,14 @@ const UNSENT: &str = "unsent";
 // file: the pieces of an upload cut short may then stay on the boxes, unused
 const UPLOADS: &str = "uploads";
 pub(crate) const FLUSH_COMMITTED: &str = "recovery-flush-seq";
+
+// why no good copy of a piece came: every box that should have it answered and
+// none does, or one of them did not answer
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoPiece {
+    Bad,
+    Unknown,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct SyncReport {
@@ -2498,7 +2512,9 @@ impl Client {
     // under fresh keys into the open bundle and uploaded, and only then
     // the old bundles marked for cleanup, which deletes them once every
     // device has seen the mark. Old pieces stay until the new ones are on the
-    // boxes, as for repacking. Returns how many bundles were rewritten.
+    // boxes, as for repacking. Of a bundle marked lost (backup_lost) all that
+    // still opens goes along; what nobody can read stays where it is and stops
+    // nothing. Returns how many bundles were rewritten.
     pub fn reencrypt(&mut self) -> Result<usize, Error> {
         let cur = self.ring.current().0;
         let ids: Vec<Hash> = self
@@ -2512,7 +2528,7 @@ impl Client {
             .iter()
             .map(|id| self.cat.bundles.get(id).map_or(cur, |b| b.gen))
             .collect();
-        let live = self.live_chunks();
+        let live = self.live_chunks()?;
         let mut moving = Vec::new();
         while let Some(i) = next_rewrite(&gens, cur) {
             gens[i] = cur;
@@ -2522,11 +2538,21 @@ impl Client {
             let (_, here) = self.fate_of(&b, &live);
             moving.push((b.id, here));
         }
-        if moving.is_empty() {
+        // marked, and yet something names a chunk there
+        let marked: Vec<(Hash, Vec<Hash>)> = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Stored && b.gen < cur && self.cat.condemned.contains_key(&b.id))
+            .map(|b| (b.id, self.fate_of(b, &live).1))
+            .filter(|(_, here)| !here.is_empty())
+            .collect();
+        if moving.is_empty() && marked.is_empty() {
             return Ok(0);
         }
-        let done = self.move_chunks(&moving, true)?;
-        let live = self.live_chunks();
+        let mut done = self.move_chunks(&moving, true)?;
+        done.extend(self.move_what_opens(&marked)?);
+        let live = self.live_chunks()?;
         let me = self.cat.device;
         for id in &done {
             let Some(b) = self.cat.bundles.get(id).cloned() else {
@@ -4615,6 +4641,14 @@ impl Client {
         self.read_version(v)
     }
 
+    /// The file's bytes and the version they are, for a change made over
+    /// exactly what was read (`put_over`)
+    pub fn get_versioned(&self, name: &str) -> Result<(Vec<u8>, VersionId), Error> {
+        let v = self.resolve(name)?;
+        let id = v.id;
+        Ok((self.read_version(v)?, id))
+    }
+
     pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
         self.still_open()?;
         let keep = self.kept_kind(&v.path, v.size);
@@ -5192,20 +5226,34 @@ impl Client {
     }
 
     fn fetch_piece(&self, stripe: &Stripe, piece: u32) -> Option<Vec<u8>> {
-        let fp = stripe.fingerprints.get(piece as usize)?;
+        self.ask_piece(stripe, piece).ok()
+    }
+
+    // a piece that checks out, or whether a box that should have one did not
+    // say (away, or could not be asked): then nothing is known of the piece
+    fn ask_piece(&self, stripe: &Stripe, piece: u32) -> Result<Vec<u8>, NoPiece> {
+        let Some(fp) = stripe.fingerprints.get(piece as usize) else {
+            return Err(NoPiece::Bad);
+        };
+        let mut none = NoPiece::Bad;
         for h in self.holders_of(stripe, piece) {
             let Some(store) = self.stores.get(&h.place) else {
+                none = NoPiece::Unknown;
                 continue;
             };
-            if let Ok(file) = store.get(&piece_name(&stripe.bundle, stripe.k, stripe.m, piece)) {
-                if let Ok((head, data)) = piece::verify(&file, fp) {
-                    if head.len == stripe.piece_len {
-                        return Some(data.to_vec());
+            match store.get(&piece_name(&stripe.bundle, stripe.k, stripe.m, piece)) {
+                Ok(file) => {
+                    if let Ok((head, data)) = piece::verify(&file, fp) {
+                        if head.len == stripe.piece_len {
+                            return Ok(data.to_vec());
+                        }
                     }
                 }
+                Err(e) if crate::boxes::says_absent(&e) => {}
+                Err(_) => none = NoPiece::Unknown,
             }
         }
-        None
+        Err(none)
     }
 
     // the whole bundle from any k good pieces, data pieces tried first
@@ -5343,6 +5391,10 @@ impl Client {
             let mut live = vec![first];
             while let Some(v) = all.next_if(|v| v.path == first.path) {
                 live.push(v);
+            }
+            // backups keep by their own rules: retention, and 30 days once deleted
+            if first.path.starts_with(BACKUPS.as_bytes()) {
+                continue;
             }
             live.retain(|v| !contains_id(&self.cat.index.forgotten, &v.id));
             let largest = live.iter().map(|v| v.size).max().unwrap_or(0);
@@ -6358,10 +6410,24 @@ impl Client {
         if self.cat.devices.get(&me) != Some(&name) {
             self.cat.devices.insert(me, name);
         }
-        if self.cat.condemned.values().any(|seen_by| !seen_by.contains(&me)) {
-            for seen_by in self.cat.condemned.values_mut() {
+        // a mark is acknowledged only for a bundle nothing this device knows
+        // of still uses: its own backup uploads, which no other device sees
+        // until their next checkpoint, keep their chunks this way
+        let unacked: Vec<Hash> = self
+            .cat
+            .condemned
+            .iter()
+            .filter(|(_, seen_by)| !seen_by.contains(&me))
+            .map(|(b, _)| *b)
+            .collect();
+        for b in self.acks(&unacked) {
+            if let Some(seen_by) = self.cat.condemned.get_mut(&b) {
                 seen_by.insert(me);
             }
+        }
+        // a look not written down is a look less: the days count on from the last
+        if let Err(e) = self.watch_deleted() {
+            eprintln!("storage: the days of deleted backups are not counted now: {e}");
         }
         let now = self.now();
         steps.done("removed devices'");
@@ -6685,8 +6751,26 @@ impl Client {
     // Two rounds: a bundle nothing uses is first marked, and deleted only once
     // every device has published a catalog that saw the mark, because a device
     // stops reusing a marked bundle's chunks once it has seen the mark.
-    // chunks any kept version uses, and chunks pinned by saves in progress
-    fn live_chunks(&self) -> Vec<Hash> {
+    // What nothing may free: every chunk of a kept version, of a backup, listed
+    // or recently deleted, and of an upload on its way. The one answer to that
+    // question: whatever marks or frees a bundle asks here, and frees nothing
+    // on an error (a backup's list that cannot be read now)
+    fn live_chunks(&self) -> Result<Vec<Hash>, Error> {
+        let sorted = |mut v: Vec<Hash>| {
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        let mut named = self.versions_chunks();
+        named.extend(self.backups_chunks()?);
+        let mut pinned = self.pinned_chunks();
+        pinned.extend(self.session_pins()?);
+        Ok(live_set(&sorted(named), &sorted(pinned)))
+    }
+
+    // the chunks of kept versions: a backup's record and list among them, not
+    // yet what the list names
+    fn versions_chunks(&self) -> Vec<Hash> {
         let mut live: Vec<Hash> = Vec::new();
         for v in &self.cat.index.versions {
             if contains_id(&self.cat.index.forgotten, &v.id) {
@@ -6696,17 +6780,13 @@ impl Client {
                 live.extend(refs.iter().map(|r| r.id));
             }
         }
-        let now = self.now();
-        live.extend(
-            self.cat
-                .pins
-                .iter()
-                .filter(|(_, until)| **until > now)
-                .map(|(id, _)| *id),
-        );
-        live.sort_unstable();
-        live.dedup();
         live
+    }
+
+    // the chunks pinned by saves in progress
+    fn pinned_chunks(&self) -> Vec<Hash> {
+        let now = self.now();
+        self.cat.pins.iter().filter(|(_, until)| **until > now).map(|(id, _)| *id).collect()
     }
 
     // A bundle's fate by the core's rule, counting only the live chunks that
@@ -6742,9 +6822,11 @@ impl Client {
     // go up in a new bundle, and once that is stored the old one is unused.
     pub fn gc(&mut self) -> Result<GcReport, Error> {
         // the newest catalog of every device that could still be using a bundle
-        self.sync()?;
+        let heard = self.sync()?;
         let mut report = GcReport::default();
-        let live = self.live_chunks();
+        // backups deleted long enough ago stop naming their chunks
+        self.backup_expire(heard.whole)?;
+        let live = self.live_chunks()?;
         let repack: Vec<(Hash, Vec<Hash>)> = self
             .cat
             .bundles
@@ -6759,7 +6841,8 @@ impl Client {
             // a failure stops here: nothing old goes
             report.repacked = self.move_chunks(&repack, false)?.len();
         }
-        let live = self.live_chunks();
+        // read again just before freeing, every backup's chunk list included
+        let live = self.live_chunks()?;
         // every device that could still reuse a chunk, retired ones aside
         let devices: BTreeSet<u64> = self
             .cat

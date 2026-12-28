@@ -13,10 +13,14 @@
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
     # the release the boxes run, whose code the mixed-release tests run beside
     # this tree's (docs/design/addresses.md, Mixed releases); nothing that
-    # ships reads it. Moved with tests/storage/released-package.nix after each
-    # box release
-    released.url = "github:David-Bascom05/Commonty/v0.47";
+    # ships reads it. After each box release .github/release/released.py moves
+    # it, the lock and tests/storage/released-package.nix
+    released.url = "github:David-Bascom05/Commonty/v0.48";
     released.flake = false;
+    # box release 0.48, the oldest whose game servers a test rebuilds
+    # (tests/games/games-rebuild-vm.nix): stays while such servers are about
+    games-made-by.url = "github:David-Bascom05/Commonty/v0.48";
+    games-made-by.flake = false;
     # the controller that is live, which must open the state this tree's writes
     # (tests/default.nix, control-way-back). Changed on each deploy of a
     # controller, to its commit

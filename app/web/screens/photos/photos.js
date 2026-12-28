@@ -111,6 +111,48 @@ export function decoded(url) {
   return p;
 }
 
+// Small pictures, a few at once: WebKit decodes each on a thread of its own, and
+// the hundreds of an album at once end the page where it may open 1024 files.
+// One no longer wanted when its turn comes is let go. The person's own and a
+// shared album's each have their places: a shared one may wait for the network
+const THUMBS_AT_ONCE = 6;
+const places = () => ({ waiting: [], now: 0 });
+const ownThumbs = places(), sharedThumbs = places();
+function thumb(from, url, wanted = () => true) {
+  if (ready_.has(url)) return decoded(url);
+  return new Promise((came) => { from.waiting.push({ url, wanted, came }); nextThumb(from); });
+}
+function nextThumb(from) {
+  while (from.now < THUMBS_AT_ONCE && from.waiting.length) {
+    const { url, wanted, came } = from.waiting.shift();
+    if (!wanted()) { came(null); continue; }
+    tileStats.thumbsMost = Math.max(tileStats.thumbsMost, ++from.now);
+    decoded(url).then((img) => { from.now--; came(img); nextThumb(from); });
+  }
+}
+// a square of a shared album, or of what may be added to it: its picture is
+// read once it is near the screen
+const squares = new WeakMap(); // square -> { from, url, put, near, asked }
+let nearby = null;
+function squarePicture(from, b, url, put) {
+  if (ready_.has(url)) { decoded(url).then((img) => { if (img) put(img); }); return; }
+  nearby ??= new IntersectionObserver((seen) => {
+    for (const { target, isIntersecting } of seen) {
+      const s = squares.get(target);
+      s.near = isIntersecting;
+      if (!s.near || s.asked) continue;
+      s.asked = true;
+      thumb(s.from, s.url, () => s.near && target.isConnected).then((img) => {
+        if (!img) { s.asked = false; return; }
+        nearby.unobserve(target);
+        s.put(img);
+      });
+    }
+  }, { rootMargin: "600px" });
+  squares.set(b, { from, url, put, near: false, asked: false });
+  nearby.observe(b);
+}
+
 // The grid's pictures (photos.md, Browsing): each read, decoded and fitted
 // to its tile's size in device pixels by the page (createImageBitmap, then
 // one draw into a canvas of its own that keeps its pixels). An <img> the
@@ -160,7 +202,7 @@ async function byBitmap(r) {
   done(r, c);
 }
 // what the grid did, for the walk's PhotosScrollLoad: tiles decoded, the most decodes at once, draws, and videos read ahead
-export const tileStats = { decodes: 0, inFlightMost: 0, draws: 0, videosAhead: 0 };
+export const tileStats = { decodes: 0, inFlightMost: 0, thumbsMost: 0, draws: 0, videosAhead: 0 };
 function byImage(r) {
   const img = el("img", { decoding: "async", src: r.url });
   img.decode().then(() => img, () => null).then((got) => done(r, got));
@@ -912,7 +954,7 @@ export const photoAlbums = {
     }, () => { share.hidden = true; });
     const card = (a) => {
       const cover = el("span", { className: "ph-cover" });
-      if (a.cover) decoded(sharedTile(a.album, a.cover, a.coverTile)).then((img) => {
+      if (a.cover) thumb(sharedThumbs, sharedTile(a.album, a.cover, a.coverTile)).then((img) => {
         if (img) cover.append(img.isConnected ? img.cloneNode() : img);
         if (window.__albums.first < 0) window.__albums.first = performance.now() - t0;
       });
@@ -935,7 +977,7 @@ export const photoAlbums = {
       for (const a of list) {
         const cover = el("span", { className: "ph-cover" });
         if (a.cover) noted([{ id: a.cover, edit: a.edit }]);
-        if (a.cover) decoded(tileUrl(a.cover)).then((img) => { if (img) cover.append(img.isConnected ? img.cloneNode() : img); });
+        if (a.cover) thumb(ownThumbs, tileUrl(a.cover)).then((img) => { if (img) cover.append(img.isConnected ? img.cloneNode() : img); });
         grid.append(el("button", { type: "button", className: "ph-album" }, cover, el("span", { className: "name", text: a.name }), el("span", { className: "meta", text: `${a.count} photos` })));
       }
     }, fail);
@@ -969,8 +1011,7 @@ export const photoShared = {
     const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
     const tile = (e, onclick) => {
       const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
-      decoded(sharedTile(album, e.id, e.tile)).then((img) => {
-        if (!img) return;
+      squarePicture(sharedThumbs, b, sharedTile(album, e.id, e.tile), (img) => {
         b.prepend(img.isConnected ? img.cloneNode() : img);
         if (window.__shared.first < 0) window.__shared.first = performance.now() - t0;
       });
@@ -1115,7 +1156,7 @@ export const photoShared = {
           b.classList.toggle("picked", chosen.has(e.id));
           go_.textContent = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
         } });
-        decoded(tileUrl(e.id)).then((img) => { if (img) b.prepend(img.isConnected ? img.cloneNode() : img); });
+        squarePicture(ownThumbs, b, tileUrl(e.id), (img) => b.prepend(img.isConnected ? img.cloneNode() : img));
         pickGrid.append(b);
       }
     }

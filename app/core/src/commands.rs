@@ -53,6 +53,7 @@ pub const COMMANDS: &[&str] = &[
     "git_save",
     "projects",
     "passwords",
+    "people",
     "explain",
     "emoji",
     "files",
