@@ -9,7 +9,7 @@
 //! `now` is this box's own steady clock in seconds. End dates go by the
 //! Worker's time, so a box whose clock is wrong keeps them too.
 
-use crate::inbox::{Inbox, Took};
+use crate::inbox::{Inbox, Room, Took};
 use crate::index::{digest, Entry, Index, Parts};
 use crate::link::{locks, Key};
 use crate::opens::Opens;
@@ -290,8 +290,8 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 impl Door {
     /// `dir` is the door's own: what it was given is taken up again from there.
-    /// `most`: the bytes that may wait in it for all members.
-    pub fn new(dir: PathBuf, most: u64, worker: Box<dyn Worker>) -> io::Result<Door> {
+    /// `room`: for what is added and waits in it.
+    pub fn new(dir: PathBuf, room: Room, worker: Box<dyn Worker>) -> io::Result<Door> {
         std::fs::create_dir_all(dir.join("parts"))?;
         let mut members = Members::default();
         for entry in std::fs::read_dir(&dir)? {
@@ -320,7 +320,7 @@ impl Door {
             Err(e) => return Err(e),
         };
         let door = Door {
-            inbox: Inbox::new(dir.join("added"), most)?,
+            inbox: Inbox::new(dir.join("added"), room)?,
             opens: Opens::new(dir.join("opens"))?,
             worker,
             dir,

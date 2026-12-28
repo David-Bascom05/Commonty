@@ -15,10 +15,11 @@ use commonty_accounts::Users;
 use commonty_buckets_files::boxserve::{reading, through_tunnel};
 use commonty_buckets_files::publish::FromBoxes;
 use commonty_links::door::{Adding, Answer, Door, Given, Refused, Request, MOST_BYTES};
-use commonty_links::inbox::Took;
+use commonty_links::inbox::{Room, Took, SPARE};
 use commonty_links::index::{digest, MOST_INDEX};
 use commonty_links::link::Key;
 use commonty_links::pieces::Pieces;
+use commonty_storage::boxes::disk_space;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -60,11 +61,18 @@ pub struct Config {
     /// The most that may wait here of what was added through links.
     #[serde(default = "waits")]
     pub added_bytes: u64,
+    /// What stays free on that disk, whatever else fills it.
+    #[serde(default = "spare")]
+    pub spare_bytes: u64,
     /// The page's files (`app/links-site.nix`).
     pub page: PathBuf,
     /// A tunnel on this box carries visitors in and says who each is.
     #[serde(default)]
     pub tunnelled: bool,
+}
+
+fn spare() -> u64 {
+    SPARE
 }
 
 fn waits() -> u64 {
@@ -471,9 +479,11 @@ pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net
     users.set_names_key(Some(held("names_key", &config.names_key)?));
     let asked = Asked::new(Arc::new(users));
     let from = Box::new(FromBoxes(reading(&config.boxes)?));
+    let state = config.state.clone();
+    let room = Room { most: config.added_bytes, spare: config.spare_bytes, free: Box::new(move || disk_space(&state).map(|(free, _)| free)) };
     let served = Arc::new(Served {
         page: Page::read(&config.page)?,
-        door: Door::new(config.state.clone(), config.added_bytes, Box::new(asked.clone())).map_err(|e| format!("its state: {e}"))?,
+        door: Door::new(config.state.clone(), room, Box::new(asked.clone())).map_err(|e| format!("its state: {e}"))?,
         pieces: Pieces::new(config.cache.clone(), config.cache_bytes, config.boxes.len(), from).map_err(|e| format!("its cache: {e}"))?,
         asked,
         receiving: Semaphore::new(RECEIVING),

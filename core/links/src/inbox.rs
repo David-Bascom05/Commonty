@@ -28,6 +28,9 @@ pub const UNFINISHED: u64 = 6 * 3600;
 pub const FETCHING: u64 = 600;
 /// What one device is told of at once.
 pub const TOLD: usize = 1_000;
+/// What stays free on a box's disk, unless it is set up otherwise: what is
+/// added waits on the disk the box itself needs.
+pub const SPARE: u64 = 5_000_000_000;
 /// Each file counts this much more than its bytes: it takes room of its own.
 const EACH: u64 = 4096;
 /// Files that went to their owner are known so many longer, so that a browser
@@ -126,15 +129,25 @@ pub struct Waits {
     pub more: bool,
 }
 
+/// How much may wait.
+pub struct Room {
+    /// Bytes, for all members.
+    pub most: u64,
+    /// Bytes that stay free on the disk, whatever fills it.
+    pub spare: u64,
+    /// Bytes free there now.
+    pub free: Box<dyn Fn() -> io::Result<u64> + Send + Sync>,
+}
+
 pub struct Inbox {
     dir: PathBuf,
-    most: u64,
+    room: Room,
     held: Mutex<Held>,
 }
 
 impl Inbox {
-    /// What is in `dir` is taken up again; `most` is for all of it.
-    pub fn new(dir: PathBuf, most: u64) -> io::Result<Inbox> {
+    /// What is in `dir` is taken up again.
+    pub fn new(dir: PathBuf, room: Room) -> io::Result<Inbox> {
         std::fs::create_dir_all(&dir)?;
         let mut held = Held::default();
         let mut dirs = vec![(dir.clone(), Vec::new())];
@@ -171,7 +184,7 @@ impl Inbox {
                 }
             }
         }
-        Ok(Inbox { dir, most, held: Mutex::new(held) })
+        Ok(Inbox { dir, room, held: Mutex::new(held) })
     }
 
     fn held(&self) -> MutexGuard<'_, Held> {
@@ -191,7 +204,7 @@ impl Inbox {
     /// Whether anything more may come for this link now: known before a byte
     /// is received.
     pub fn room(&self, account: &Key, link: &Key) -> bool {
-        self.held().has_room(&(*account, *link, [0; 32]), EACH + 1, 0, self.most)
+        self.held().has_room(&(*account, *link, [0; 32]), EACH + 1, 0, self.room.most)
     }
 
     /// Puts `bytes` at `at` of a file that will have `of`. The caller has
@@ -201,6 +214,8 @@ impl Inbox {
         if of > MOST_SEALED || size_of(of).is_none() || len > MOST_BYTES || at.checked_add(len).is_none_or(|end| end > of) {
             return Took::TooLarge;
         }
+        // a disk that does not say is taken for full
+        let free = (self.room.free)().unwrap_or(0);
         let new = {
             let mut held = self.held();
             if let Some(g) = held.gone.iter().find(|g| (g.0, g.1) == (*link, *id)) {
@@ -219,7 +234,7 @@ impl Inbox {
                 return Took::From(at);
             }
             let (more, files) = if new { (len + EACH, 1) } else { (len, 0) };
-            if !held.has_room(&place, more, files, self.most) {
+            if free < self.room.spare.saturating_add(len + EACH) || !held.has_room(&place, more, files, self.room.most) {
                 return Took::Full;
             }
             held.more(&place, more, files);

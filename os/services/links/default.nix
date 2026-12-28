@@ -53,7 +53,7 @@ in
     addedGB = lib.mkOption {
       type = lib.types.ints.between 1 10000;
       default = 20;
-      description = "The most that may wait on this box of what people added through links and no device of the owner's has fetched yet. The state directory needs this much room.";
+      description = "The most that may wait on this box of what people added through links and no device of the owner's has fetched yet. Less waits when the disk of the state directory is short: 5 GB of it always stay free.";
     };
     port = lib.mkOption {
       type = lib.types.port;
