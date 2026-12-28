@@ -760,8 +760,11 @@ Titles are cleaned of the label's number and the maker's name.
 **Search** sends a source the words typed, after a pause of 250 ms and only
 if no letter was typed since. Each search carries a number that grows; an
 answer a newer one overtook says so and carries nothing. The last word may
-be half typed, and a word of four letters or more may have one wrong. The
-order is how well a record matches, then how popular it is. With "Your
+be half typed, and a word of four letters or more may have one wrong; where
+that finds nothing, a word of seven or more is asked for once more with two.
+The order is how well a record matches, then how popular it is. Where the
+source has nothing, the records this device has seen that nearly match are
+shown: what the suggestions name is found below them too. With "Your
 music" chosen in place of "Everything" (on the search's page, and before a
 letter is typed) no source is asked and the words stay on the device; the
 choice is kept on the device.
@@ -779,14 +782,30 @@ keyed hash, bounded in number. They are not synced. Forgetting a search also
 forgets what was answered to it and to its first letters.
 
 **Playing** a record queues all its songs from the one pressed. Their sizes
-are in the listing. The first sound waits for one request of 64 KB, sent to
-the server the Archive names for the item; a picture in the file's tag is
-passed over. The start of a song is asked for ahead when the pointer rests on
-it for 120 ms or a finger touches it, when its record is opened, and when the
-song before it plays: a press then waits for nothing. The last 40 such starts
-are kept in memory. A jump reads near its place by the file's own table
+are in the listing. The first 256 KB are asked for in one request, sent to
+the server the Archive names for the item, and each 64 KB is used as it lands:
+the first sound waits for the first of them, or for the one behind a picture
+in the file's tag. The start of a song is asked for ahead when the pointer rests on
+it for 120 ms or a finger touches it, when its record is opened, and when one
+of the three songs before it plays: a press then waits for nothing. The last
+40 such starts are kept in memory. The next song, whatever its source, is also
+opened as soon as the one before it plays with half its buffer behind it, and
+Next plays what was opened. A record's songs are asked for once, however many
+wait for them, and not behind the rows of Home. A jump reads near its place by the file's own table
 (within a hundredth of the song), not all before it. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
+While the last 64 KB in hand plays, the next 256 KB are asked for, and each 64 KB
+of them too is used as it lands: a song plays on where the line is not much faster
+than the song. The starts of the songs that follow come one after another, behind
+what the song that plays needs. A press has the line to itself: what is on its way for the songs asked ahead
+and for the song left stops there, and is asked for anew when it is wanted.
+
+With the network away a song is not passed over. What was fetched plays on;
+then it is silent, and goes on where it was, by itself, within a few seconds
+of the network's return. A read that found nobody counts as that only while
+the users service does not answer either (asked then, with nothing of the
+person's in it); with the network there it is the file's own fault, and the
+next song plays. A record opened or pressed meanwhile comes when it is back.
 
 **Radio and the mix** (`catalogue/mix.rs`) keep it playing, from the sources
 there are and no other. A radio begins with the song pressed (a song's menu,
@@ -850,15 +869,17 @@ grow with it. A phone's row stays cut at its side, which says that it goes on.
 The page changes only where something changed (`fill` in music.js): a sync
 that ends, a song added or taken out, the next song and a dialog leave every
 other row, cover and scroll place as they are. What the app answers never
-puts back what the person did after it was asked.
+puts back what the person did after it was asked. Home keeps the rows it
+stands with for the whole visit, only longer at their ends; what a catalogue
+has in another order by then is there at the next visit.
 
 On a phone the sidebar is the Library tab, beside Home and Search at the
-foot. A press in the bar beside the names opens the player over the page, on a
-phone a press anywhere in the bar but its buttons; a second press, Esc or its
-button closes it. In both the bar and the player the title and the cover lead
-to the album or the record, the artist's name to the artist, and "Playing
-from" to the playlist, album, artist, mix or radio the song was started from.
-The page says that at the press and the app keeps it with that queue, for as
+foot. A press on the cover in the bar or beside the names opens the player over
+the page, on a phone a press anywhere in the bar but its buttons; a second
+press, Esc or its button closes it. In both the bar and the player the title
+leads to the album or the record, as the player's large cover does, the
+artist's name to the artist, and "Playing from" to the playlist, album,
+artist, mix or radio the song was started from. The page says that at the press and the app keeps it with that queue, for as
 long as the queue plays and in memory only.
 
 The player shows what is known of the song (`hub.js`): its cover, title,
@@ -876,6 +897,15 @@ not shown while another speaker plays. In a window under 1000 px the volume
 is its mute button, and on a phone, which has its own buttons for it, it is
 not there, nor is full screen; there shuffle, repeat and the buttons at the
 right are in the open player.
+
+**The queue** is the person's to change. A song's menu, a playlist's, an
+album's and a record's has "Play next" (after the song that plays) and "Add to
+queue" (after the last); with nothing queued they play. In the queue a song is
+taken out by its cross and moved by its handle, by the arrows on it or from
+its menu. What plays goes on; taken out itself, it gives way to the next. A
+song put in by hand is not of the list that plays, so "Playing from" is not
+said of it. The queue opens at the song that plays, and what was moved stays
+so when shuffle is turned on and off again.
 
 **Keys**, inside the app: on Music's page Space plays and pauses, the left and
 right arrows go 5 seconds back and on (several are one jump), and up and down

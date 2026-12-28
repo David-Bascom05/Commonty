@@ -68,7 +68,9 @@ function body() {
       try { await ask({ do: "addLabel", team: m.id, name }); } catch (err) { fail(err); }
       load();
     } });
-  out.push(
+  // two columns over the page's width; a section stays in its own whatever is added
+  const part = (...all) => el("div", { className: "pj-set-part" }, ...all.filter(Boolean));
+  out.push(part(
     section("Team",
       row("Name", name),
       row("Prefix", el("code", { text: m.prefix })),
@@ -89,13 +91,13 @@ function body() {
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
     section("Labels", ...m.labels.map((l) => actRow({ icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?` },
-      () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel),
+      () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel)), part(
     section("Templates", ...(m.issueTemplates ?? []).map((t) => actRow({ icon: "issue", title: t.name, meta: t.title, action: "Change" }, () => template(m, t))),
       addLine("New template", () => template(m))),
     others ? section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))) : null,
     ...extraSections(m, manage, section, row, draw, load),
-    section("Deleted", actRow({ icon: "clock", title: "Deleted issues", action: "Open" }, () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } }))));
-  return out.filter(Boolean);
+    section("Deleted", actRow({ icon: "clock", title: "Deleted issues", action: "Open" }, () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } })))));
+  return out;
 }
 
 // a template made, changed or deleted, shown at once
