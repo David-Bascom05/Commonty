@@ -3,8 +3,8 @@
 //! account's fetches it: opened as it comes, stored as a new file in a folder
 //! of its own, and dropped by the box only once the account's storage has it
 //! on the boxes: until then the box's copy is the one that outlives this
-//! device. The key goes the same way before a link gives it out. What a stranger sent decides
-//! nothing but the last part of a name, made safe.
+//! device. The key goes the same way before a link gives it out. What a
+//! stranger sent decides nothing but the last part of a name, made safe.
 use super::*;
 use crate::files::{free, names_taken};
 use commonty_links::added::{safe_name, size_of, Opening, Owner, HEAD};
@@ -348,7 +348,9 @@ impl Device {
             t.broken += u64::from(stored.is_none());
             t.bytes += one.size;
         }
-        t.took.retain(|id, _| waits.iter().any(|w| w.id == *id));
+        // one the box does not tell this device of may be what another fetches
+        // (`FETCHING`): that one's note stays, or it would take it again
+        t.took.retain(|id, h| waits.iter().any(|w| w.id == *id) || now().saturating_sub(h.at) < 2 * FETCHING);
         t.took.insert(one.id.clone(), Here { path: stored, by: self.link_device()?, at: now() });
         self.keep_link(&path(&one.link, "adding"), &t)?;
         if t.bytes >= MOST_ADDED {

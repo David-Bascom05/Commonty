@@ -552,3 +552,32 @@ fn what_a_lost_device_had_fetched_comes_to_another() {
     w.phone.lock(Why::Asked);
     w.rt.shutdown_background();
 }
+
+#[test]
+fn two_devices_that_fetch_at_once_take_each_file_once() {
+    let w = world();
+    let (id, address) = a_link_that_takes(&w, None);
+    until("the page may add", || { sent_and_looked(&w.ann); opened(w.site, &address, None).unwrap().0.adds });
+    sync(&w.phone);
+    let count = |d: &Device| link(d, &id).unwrap()["added"]["count"].as_u64().unwrap();
+    assert_eq!(add_to(&w, &address, "one.txt", b"1"), 200);
+    until("the laptop has the first", || { w.ann.links_now(); (count(&w.ann) == 1).then_some(()) });
+    // it is not dropped yet, and the box keeps it from the phone, which takes
+    // the next one and notes that
+    let hold = w.ann.test_collect_none();
+    assert_eq!(waits_there(&w), 1);
+    sync(&w.ann);
+    sync(&w.phone);
+    assert_eq!(add_to(&w, &address, "two.txt", b"2"), 200);
+    until("the phone has the second", || { w.phone.links_now(); (count(&w.phone) == 2).then_some(()) });
+    sync(&w.phone);
+    sync(&w.ann);
+    drop(hold);
+    until("the box let go of both", || { sent_and_looked(&w.ann); sent_and_looked(&w.phone); (waits_there(&w) == 0).then_some(()) });
+    sync(&w.ann);
+    let there = w.ann.with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with("Added by link/")).map(|l| l.name).collect::<Vec<_>>())).unwrap();
+    assert_eq!((there, count(&w.ann)), (vec!["Added by link/Trip/one.txt".to_string(), "Added by link/Trip/two.txt".to_string()], 2));
+    w.ann.lock(Why::Asked);
+    w.phone.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
