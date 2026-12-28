@@ -18,6 +18,14 @@ hypotheses of the theorems that need them (structures `Hiding`, `SigSound`, the 
 `NoCollisionFound`), never global axioms. Findings that contradict or sharpen the design are at
 the end.
 
+## The add key (`Storage/Adder.lean`)
+
+For `core/storage/store/src/adder.rs`. Whatever a locked phone asks of a box, `Storage.Adder.add_keeps_others` and `add_keeps_parts`: every name outside its own
+drop, and every part that was there, stays as it was; `removed_adds_nothing` and
+`old_generation_adds_nothing`: a removed device's key adds nothing; `replaced_never_stands`: a
+grant once replaced never counts again, in whatever order grants are shown; `drops_within_half`:
+all drops together stay within the half they share.
+
 ## 1. Durability (`Storage/Durability.lean`, `Storage/ReedSolomon.lean`, `Storage/PlacementDistinct.lean`)
 
 `Storage.durability_distinct`: a `k + m` stripe whose sibling list names distinct places, after
