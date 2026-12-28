@@ -13,6 +13,8 @@ pub mod container;
 pub mod enc;
 pub mod estimate;
 pub mod files;
+#[cfg(target_os = "linux")]
+pub mod freeze;
 pub mod image;
 pub mod live;
 pub mod parttable;

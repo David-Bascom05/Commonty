@@ -905,6 +905,8 @@ in
 
   # a disk in use is never written over, and one that was put back starts by UEFI
   backup-whole-disk = vm "backup" "whole-disk" { timeout = 1200; };
+  # a filesystem stopped for a still point goes on whatever happens to who stopped it
+  backup-freeze = vm "backup" "freeze" { timeout = 900; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };

@@ -1,5 +1,6 @@
 # commonty-backup: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(target_os = "linux")] pub mod container
+crate: #[cfg(target_os = "linux")] pub mod freeze
 crate: #[derive(Debug)] pub enum Error
 crate: #[derive(Debug)] pub enum Error :: Altered(ChunkId)
 crate: #[derive(Debug)] pub enum Error :: Corrupt(String)
@@ -246,6 +247,15 @@ crate::files: impl Restored :: pub fn whole(&self) -> bool
 crate::files: impl Work<'_>
 crate::files: pub fn restore_backup(store: &dyn BackupStore, device: &str, time: &str, into: &Path) -> Result<Restored>
 crate::files: pub fn restore_entry(store: &dyn BackupStore, e: &Entry, dir: &Path, put: Put) -> Result<Restored>
+crate::freeze: impl Drop for Freezer
+crate::freeze: impl Freezer
+crate::freeze: impl Freezer :: pub fn freeze(&mut self) -> Result<Vec<usize>>
+crate::freeze: impl Freezer :: pub fn guard(&self) -> u32
+crate::freeze: impl Freezer :: pub fn new(mounts: &[&Path]) -> Result<Self>
+crate::freeze: impl Freezer :: pub fn thaw(&mut self) -> Result<bool>
+crate::freeze: impl Freezer :: pub fn with(mounts: &[&Path], limit: Duration, step: Box<dyn Fn()>) -> Result<Self>
+crate::freeze: pub const LIMIT: Duration
+crate::freeze: pub struct Freezer
 crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Layer
 crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Layer :: LuksContent { data_offset: u64 }
 crate::image: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Layer :: Partition
