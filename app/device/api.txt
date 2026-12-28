@@ -24,6 +24,7 @@ crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
 crate: pub mod openfiles
+crate: pub mod own
 crate: pub mod ownership
 crate: pub mod plans
 crate: pub mod played
@@ -102,9 +103,11 @@ crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>
 crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
 crate::android: pub fn in_front() -> bool
+crate::android: pub fn keyboard_settings() -> Result<(), String>
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
 crate::android: pub fn lock_settings() -> Result<(), String>
+crate::android: pub fn microphone() -> Result<(), String>
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
@@ -473,6 +476,7 @@ crate::hooks: pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(
 crate::hooks: pub fn stop()
 crate::hooks: pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String>
 crate::hooks: pub fn stopping() -> bool
+crate::hooks: pub fn switched(device: &Device, apps: &[String])
 crate::hooks: pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub fn take_staged(device: &Device)
 crate::hooks: pub fn update_ready() -> Option<String>
@@ -492,6 +496,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
 crate::hooks: pub trait Service: Sync + Send :: fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String>
+crate::hooks: pub trait Service: Sync + Send :: fn switched(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub trait Service: Sync + Send :: fn take_staged(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
@@ -558,8 +563,11 @@ crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
 crate::net: impl Net :: pub fn leave(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key, body: &[u8], had: &std::collections::BTreeSet<Key>, change: bool) -> commonty_storage_net::people::Left
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
+crate::net: impl Net :: pub fn own(&self) -> &Arc<Own>
+crate::net: impl Net :: pub fn own_dial(&self, key: &Key) -> Option<(commonty_transport::NodeAddr, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
+crate::net: impl Net :: pub fn protocols(&self) -> &Arc<crate::own::Protocols>
 crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
 crate::net: impl Net :: pub fn say_spent(&self, say: bool)
@@ -610,6 +618,31 @@ crate::online: pub const USERS: &str
 crate::online: pub fn answers(base: &str) -> bool
 crate::openfiles: #[cfg(not(target_os = "linux"))] pub fn raise()
 crate::openfiles: #[cfg(target_os = "linux")] pub fn raise()
+crate::own: #[derive(Clone, Copy)] pub struct Asked(u64)
+crate::own: #[derive(Default)] pub struct Own
+crate::own: #[derive(Default)] pub struct Protocols
+crate::own: impl Own
+crate::own: impl Own :: pub fn asked(&self) -> Asked
+crate::own: impl Own :: pub fn clear(&self)
+crate::own: impl Own :: pub fn has(&self, key: &Key) -> bool
+crate::own: impl Own :: pub fn hex(&self) -> Vec<String>
+crate::own: impl Own :: pub fn list(&self) -> Vec<Key>
+crate::own: impl Own :: pub fn set(&self, asked: Asked, owner: &Key, keys: Vec<Key>, now: Now)
+crate::own: impl Protocols
+crate::own: impl Protocols :: pub fn clear(&self)
+crate::own: impl Protocols :: pub fn end(&self, alpn: &[u8])
+crate::own: impl Protocols :: pub fn serve(&self, alpn: &[u8], handler: Handler)
+crate::own: impl Trust for Both
+crate::own: impl Trust for Own
+crate::own: pub async fn serve(t: Arc<dyn Transport>, router: Arc<commonty_network::Router>, protocols: Arc<Protocols>, own: Arc<Own>)
+crate::own: pub fn announce(alpn: &[u8])
+crate::own: pub fn announced() -> Vec<Vec<u8>>
+crate::own: pub fn trusted(ways: &[Way], pending: &[Pending], members: &[Key], me: Option<Key>) -> Vec<Key>
+crate::own: pub struct Both
+crate::own: pub struct Both :: pub first: Arc<dyn Trust>
+crate::own: pub struct Both :: pub second: Arc<dyn Trust>
+crate::own: pub type Handler = Arc<dyn Fn(Conn) + Send + Sync>
+crate::own: pub type Now = Arc<dyn Fn() -> Vec<Key> + Send + Sync>
 crate::ownership: impl Device
 crate::ownership: impl Device :: pub fn ban_account(&self, target: &[u8; 32]) -> Result<(), String>
 crate::ownership: impl Device :: pub fn ownership_open(&self, key: &dyn DeviceKey, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>

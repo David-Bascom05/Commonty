@@ -26,6 +26,8 @@ export const catalog = [
     about: "Code, repositories and pull requests" },
   { key: "projects", name: "Projects", icon: "issue", tile: "projects", screen: "projects", service: "Projects",
     about: "Issues, boards and plans for any team" },
+  { key: "dictation", name: "Dictation", icon: "mic", tile: "dictation", screen: "dictation", service: "Dictation",
+    about: "Speak instead of typing, record meetings, keep your notes" },
   { key: "ai", name: "AI", icon: "spark", tile: "ai", screen: "ai", service: "AI",
     // always on Home: turned on, and off, in the app itself
     always: true, about: "Chat with a model on this device or your own keys" },

@@ -1,5 +1,7 @@
 #include "ggml-backend-dl.h"
 
+#ifdef GGML_BACKEND_DL // Commonty
+
 #ifdef _WIN32
 
 dl_handle * dl_load_library(const fs::path & path) {
@@ -45,4 +47,5 @@ const char * dl_error() {
     return rslt != nullptr ? rslt : "";
 }
 
+#endif
 #endif

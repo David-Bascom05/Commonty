@@ -1,0 +1,106 @@
+--- a/ggml/src/ggml-backend-dl.h
++++ b/ggml/src/ggml-backend-dl.h
+@@ -1,5 +1,19 @@
+ #pragma once
+ 
++// Commonty: every backend is linked in, and nothing is loaded from a folder. What loads them (std::filesystem, which macOS has
++// from 10.15 and we run on 10.13) is there only in a build that asks for it
++#ifndef GGML_BACKEND_DL
++#include <memory>
++
++using dl_handle = void;
++
++struct dl_handle_deleter {
++    void operator()(void *) {}
++};
++
++using dl_handle_ptr = std::unique_ptr<dl_handle, dl_handle_deleter>;
++#else
++
+ #ifdef _WIN32
+ #   define WIN32_LEAN_AND_MEAN
+ #   ifndef NOMINMAX
+@@ -42,4 +56,5 @@
+ dl_handle * dl_load_library(const fs::path & path);
+ void * dl_get_sym(dl_handle * handle, const char * name);
+ const char * dl_error();
++#endif
+ 
+--- a/ggml/src/ggml-backend-dl.cpp
++++ b/ggml/src/ggml-backend-dl.cpp
+@@ -1,5 +1,7 @@
+ #include "ggml-backend-dl.h"
+ 
++#ifdef GGML_BACKEND_DL // Commonty
++
+ #ifdef _WIN32
+ 
+ dl_handle * dl_load_library(const fs::path & path) {
+@@ -46,3 +48,4 @@
+ }
+ 
+ #endif
++#endif
+--- a/ggml/src/ggml-backend-reg.cpp
++++ b/ggml/src/ggml-backend-reg.cpp
+@@ -4,7 +4,9 @@
+ #include "ggml-impl.h"
+ #include <algorithm>
+ #include <cstring>
++#ifdef GGML_BACKEND_DL // Commonty
+ #include <filesystem>
++#endif
+ #include <memory>
+ #include <string>
+ #include <type_traits>
+@@ -90,6 +92,7 @@
+ #include "ggml-et.h"
+ #endif
+ 
++#ifdef GGML_BACKEND_DL // Commonty
+ namespace fs = std::filesystem;
+ 
+ static std::string path_str(const fs::path & path) {
+@@ -106,6 +109,7 @@
+         return std::string();
+     }
+ }
++#endif
+ 
+ struct ggml_backend_reg_entry {
+     ggml_backend_reg_t reg;
+@@ -217,6 +221,7 @@
+         devices.push_back(device);
+     }
+ 
++#ifdef GGML_BACKEND_DL // Commonty
+     ggml_backend_reg_t load_backend(const fs::path & path, bool silent) {
+         dl_handle_ptr handle { dl_load_library(path) };
+         if (!handle) {
+@@ -262,6 +267,7 @@
+ 
+         return reg;
+     }
++#endif
+ 
+     void unload_backend(ggml_backend_reg_t reg, bool silent) {
+         auto it = std::find_if(backends.begin(), backends.end(),
+@@ -389,6 +395,13 @@
+     return ggml_backend_dev_init(dev, nullptr);
+ }
+ 
++// Commonty: a build with every backend linked in loads none, from the working folder or one the environment names
++#ifndef GGML_BACKEND_DL
++ggml_backend_reg_t ggml_backend_load(const char *) { return nullptr; }
++void ggml_backend_unload(ggml_backend_reg_t reg) { get_reg().unload_backend(reg, true); }
++void ggml_backend_load_all() {}
++void ggml_backend_load_all_from_path(const char *) {}
++#else
+ // Dynamic loading
+ ggml_backend_reg_t ggml_backend_load(const char * path) {
+     return get_reg().load_backend(path, false);
+@@ -591,3 +604,4 @@
+         ggml_backend_load(backend_path);
+     }
+ }
++#endif

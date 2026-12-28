@@ -3,3 +3,5 @@
 -keep class org.commonty.app.Phone { public static *; }
 -keep class org.commonty.app.MainActivity { *; }
 -keep class org.commonty.app.PushServiceImpl { *; }
+# its native method is found by its name (app/dictation/src/keyboard.rs)
+-keep class org.commonty.app.Voice { *; }

@@ -100,6 +100,23 @@ object Phone {
         )
     }
 
+    // The microphone (Dictation), asked of the person the first time
+    @JvmStatic
+    fun microphone(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return ok()
+        val granted = ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
+        return if (granted) ok() else failure("Commonty may not use the microphone. Allow it in the phone's settings")
+    }
+
+    // Where the phone's keyboards are turned on, Commonty Voice among them
+    @JvmStatic
+    fun keyboardSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = try {
+        context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        ok()
+    } catch (e: Exception) {
+        failure(e.message)
+    }
+
     // Android's own screen for setting a screen lock, without which the
     // device key cannot be made
     @JvmStatic

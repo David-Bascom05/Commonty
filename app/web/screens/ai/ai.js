@@ -10,6 +10,7 @@ import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
 import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, localModels, openChat, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
+import { talkButton } from "../dictation/talk.js";
 import { aiSettings, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -154,7 +155,7 @@ function composer(chatId, meta) {
   box.addEventListener("input", () => { grow(); kept.type(box.value); });
   const wrap = el("div", { className: "ai-composer" }, attached, box, el("div", { className: "ai-bar" },
     attach, where.el, el("span", { className: "grow" }),
-    act), fileIn);
+    talkButton(box), act), fileIn);
   const button = () => {
     where.refresh();
     const w = writing(chatId);

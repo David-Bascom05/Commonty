@@ -13,7 +13,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- the add-a-device QR code; the phone works without a camera -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- dictation, only while the person speaks -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
         android:icon="@mipmap/ic_launcher"
@@ -78,6 +81,24 @@
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+        <!-- Commonty Voice, the voice keyboard: only the system can bind to it (VoiceKeyboard.kt) -->
+        <service
+            android:name=".VoiceKeyboard"
+            android:exported="true"
+            android:label="@string/voice_name"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/voice_keyboard" />
+        </service>
+        <!-- asks for the microphone, which a keyboard cannot -->
+        <activity
+            android:name=".VoicePermission"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Commonty.Ask" />
         <!-- the installer's answer: only the system's PendingIntent reaches it -->
         <receiver android:name=".Phone$InstallResult" android:exported="false" />
         <!-- the scanner's screen, held to the phone's orientation -->
