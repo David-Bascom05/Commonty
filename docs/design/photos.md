@@ -105,7 +105,7 @@ Version one backs up from Android and from computers. iPhone comes later.
   chosen in Photos' settings, looked through after each unlock and every
   five minutes while unlocked. A file still being written (changed in the
   last minute) waits; a file touched but with the same bytes is not sent
-  again (`app/tauri/src/photos_backup.rs`).
+  again (`app/shared/take`, `app/photos/src/photos_backup.rs`).
 - Backup goes one way. Deleting a photo on the phone never deletes it from
   Commonty.
 - "Free up space" removes the phone's copies of photos already stored on at
@@ -114,6 +114,10 @@ Version one backs up from Android and from computers. iPhone comes later.
 
 ## Import
 
+Photos picked with "Add photos" on a computer are listed until they are in,
+sealed beside the library: what a lock or a stop left goes in after the next
+unlock, and the page then names what is missing (photos_adding.rs).
+
 Version one imports:
 
 - The old system's Ente library: its rescued originals and its database dump,
@@ -121,7 +125,9 @@ Version one imports:
 - Google Takeout: Takeout puts dates, places and descriptions in a JSON file
   beside each photo; the importer reads them and puts them back on the photo.
 - Overlapping exports share stored bytes where they are identical
-  (Duplicates); every photo imported stays in the library.
+  (Duplicates); every photo imported stays in the library. The same file
+  imported again, known by its name, size, source and bytes, gets no second
+  entry, and comes out of Trash if it was there.
 - Ente without its key: each file's title, dates and content hash come
   from the rescue's records, matched to the files by their bytes. With the
   owner's master key, typed into the import screen when the person wants

@@ -1,0 +1,44 @@
+# commonty-shared-take: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod picked
+crate: pub mod watched
+crate::picked: impl Picked
+crate::picked: impl Picked :: pub fn at(path: std::path::PathBuf) -> Picked
+crate::picked: impl Picked :: pub fn new(name: String, size: Option<u64>, modified: i64, open: impl Fn() -> io::Result<File> + Send + Sync + 'static) -> Picked
+crate::picked: impl Picked :: pub fn open(&self) -> io::Result<File>
+crate::picked: impl Picked :: pub fn open_parts(&self) -> io::Result<Box<dyn ReadSeek>>
+crate::picked: impl Read for Forward
+crate::picked: impl Seek for Forward
+crate::picked: impl<T: Read + Seek + Send> ReadSeek for T
+crate::picked: pub fn read_whole(files: &[Picked], most: u64, too_large: &str) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::picked: pub struct Picked
+crate::picked: pub struct Picked :: pub modified: i64
+crate::picked: pub struct Picked :: pub name: String
+crate::picked: pub struct Picked :: pub size: Option<u64>
+crate::picked: pub trait ReadSeek: Read + Seek + Send
+crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress
+crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress :: pub done: usize
+crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress :: pub failed: Vec<String>
+crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress :: pub on: bool
+crate::watched: #[derive(Clone, Debug, Default, PartialEq)] pub struct Progress :: pub total: usize
+crate::watched: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Watched
+crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New
+crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub modified: i64
+crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub name: String
+crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub path: PathBuf
+crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub sha256: String
+crate::watched: #[derive(Clone, Debug, PartialEq)] pub struct New :: pub size: u64
+crate::watched: impl Watched
+crate::watched: impl Watched :: pub fn add(&mut self, folders: Vec<PathBuf>)
+crate::watched: impl Watched :: pub fn folders(&self) -> &[PathBuf]
+crate::watched: impl Watched :: pub fn learn(&mut self, pass: &Watched)
+crate::watched: impl Watched :: pub fn pass(&mut self, now: i64, app: &dyn Take)
+crate::watched: impl Watched :: pub fn remove(&mut self, at: usize)
+crate::watched: impl Watched :: pub fn view(&self, now: &Progress) -> Value
+crate::watched: pub const EVERY: Duration
+crate::watched: pub const SETTLED: i64
+crate::watched: pub trait Take
+crate::watched: pub trait Take :: fn going(&self) -> bool
+crate::watched: pub trait Take :: fn keep(&self, known: &Watched)
+crate::watched: pub trait Take :: fn progress(&self, now: &Progress)
+crate::watched: pub trait Take :: fn take(&self, new: New) -> Result<(), String>
+crate::watched: pub trait Take :: fn wants(&self, path: &Path) -> bool
