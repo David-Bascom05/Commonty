@@ -553,6 +553,10 @@ mod tests {
         assert_eq!(sent(&f), "grant_type=refresh_token&refresh_token=r1&client_id=app_1&resource=https%3A%2F%2Fapi.openai.com%2Fv1");
         assert!(matches!(refresh(&fake(400, r#"{"error":"invalid_grant"}"#), &reach(), "a", "r"), Err(No::Refused(_))));
         assert!(matches!(refresh(&fake(503, "r-secret"), &reach(), "a", "r-secret"), Err(No::Now(why)) if !format!("{why:?}").contains("secret")));
+        // any other refusal may be a mistake of ours or a bad moment of theirs: nobody is signed out by it
+        for (status, body) in [(400, r#"{"error":"invalid_request"}"#), (400, r#"{"error":"invalid_client"}"#), (401, r#"{"error":{"code":"teapot"}}"#), (401, ""), (400, "invalid_grant")] {
+            assert!(matches!(refresh(&fake(status, body), &reach(), "a", "r"), Err(No::Now(why)) if why.details.is_some()), "{status} {body}");
+        }
         // the address named in the file is another host's
         let f = fake(200, r#"{"revocation_endpoint":"https://auth.openai.com.evil.example/revoke"}"#);
         assert!(!revoke(&f, &reach(), "a", "r") && f.sent.lock().unwrap().len() == 1);
