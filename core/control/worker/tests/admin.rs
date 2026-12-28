@@ -370,7 +370,8 @@ fn an_entitlement_is_a_signed_attestation_and_stops_counting_when_its_device_goe
     assert!(give(&mut e, &key(2), &attest(&w, &key(2), w.ravi, Edition::Pro)).is_err());
     // the names log away: refused
     let a = attest(&w, &key(4), w.ravi, Edition::Pro);
-    assert!(ask_op(&mut e, &w, &key(4), "entitlement", serde_json::to_string(&a).unwrap(), None).is_err());
+    let away = ask_op(&mut e, &w, &key(4), "entitlement", serde_json::to_string(&a).unwrap(), None).unwrap_err();
+    assert!(away.contains("names-log-unavailable"), "{away}");
     assert!(e.state.entitlements.is_empty());
     // a device ravi adds attests; the attestation is kept as signed
     w.u.add_way(&w.ravi, &key(4), &key(13), commonty_accounts_core::signin::DEVICE, None).unwrap();
