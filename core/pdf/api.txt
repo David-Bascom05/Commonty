@@ -523,10 +523,12 @@ crate::text: #[derive(Clone, Debug, PartialEq)] pub struct Line
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct Line :: pub glyphs: Vec<TextGlyph>
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct Line :: pub text: String
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub along: (f64, f64)
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub size: f64
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub text: String
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub x0: f64
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub x1: f64
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub y1: f64
 crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub y: f64
 crate::text: impl Document
 crate::text: impl Document :: pub fn page_content(&self, page: &Page, cancel: &Cancel) -> Result<Vec<u8>>
@@ -542,6 +544,9 @@ crate::text: impl PageText
 crate::text: impl PageText :: pub fn lines(&self) -> Vec<Line>
 crate::text: impl PageText :: pub fn plain(&self) -> String
 crate::text: impl Run<'_>
+crate::text: impl TextGlyph
+crate::text: impl TextGlyph :: pub fn bounds(&self) -> [f64; 4]
+crate::text: impl TextGlyph :: pub fn level(&self) -> (f64, f64, f64)
 crate::type1: #[derive(Debug)] pub struct Type1
 crate::type1: #[derive(Debug)] pub struct Type1 :: pub encoding: HashMap<u8, String>
 crate::type1: impl Run<'_>

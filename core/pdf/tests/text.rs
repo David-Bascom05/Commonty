@@ -146,3 +146,20 @@ fn a_standard_font_without_widths_goes_as_far_as_every_reader_has_it() {
         assert!((end(font, s) - wide).abs() < 1.5, "{font}: {}", end(font, s));
     }
 }
+
+#[test]
+fn a_line_that_goes_another_way_is_read_as_a_line() {
+    use commonty_pdf::{Cancel, Document, Limits};
+    // up the page, down it, on its head, aslant, and a level one; the box is as wide as the words are long
+    for (m, turned) in [("0 1 -1 0 100 100", 1), ("0 -1 1 0 100 300", 1), ("-1 0 0 -1 300 200", 0), ("0.8 0.6 -0.6 0.8 60 60", 2), ("1 0.02 -0.02 1 40 90", 0)] {
+        let text = format!("BT /F1 12 Tf {m} Tm (Rent for) Tj ( two rooms) Tj ET BT /F1 12 Tf 40 380 Td (Level words that are more than the others) Tj ET");
+        let f = format!("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>\nendobj\n4 0 obj\n<< /Length {} >>\nstream\n{text}\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n", text.len());
+        let d = Document::open(f.into_bytes(), Limits::default(), &Cancel::new()).unwrap();
+        let page = &d.pages(&Cancel::new()).unwrap()[0];
+        let lines = d.page_text(page, &Cancel::new()).unwrap().lines();
+        assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Level words that are more than the others", "Rent for two rooms"], "{m}");
+        let b = lines[1].view_box(page);
+        let (w, h) = (b[2] - b[0], b[3] - b[1]);
+        assert!(match turned { 0 => w > 90.0 && h < 16.0, 1 => h > 90.0 && (h > w * 7.0) && w < 13.0, _ => w > 70.0 && h > 50.0 }, "{m}: {b:?}");
+    }
+}
