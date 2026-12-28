@@ -237,7 +237,8 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         "files" => {
             let of = p.files_of(action["page"].as_str().unwrap_or_default())?;
             // (a page somebody else has: a photo of one's own did not go along)
-            let loose = if WITH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| action["page"] == *w.0 && !w.1.is_empty()) { json!([{ "photo": "ab12" }]) } else { json!([]) };
+            let has = p.handle(&json!({ "do": "read", "page": action["page"] }))?["blocks"].as_array().is_some_and(|l| l.iter().any(|b| b["photo"] == "ab12"));
+            let loose = if has && WITH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| action["page"] == *w.0 && !w.1.is_empty()) { json!([{ "photo": "ab12" }]) } else { json!([]) };
             return Ok(json!({ "files": of.into_iter().map(|n| json!({ "name": n, "state": "here" })).collect::<Vec<_>>(), "loose": loose }));
         }
         _ => {}
