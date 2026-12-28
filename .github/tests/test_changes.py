@@ -220,13 +220,15 @@ class Asked(Case):
         real, there = changes.git, {f: read(f) for f in ("flake.nix", "flake.lock")}
 
         def asked(name, also=lambda f, text: text):
+            pin = json.loads(there["flake.lock"])["nodes"][name]["locked"]["rev"]
+
+            # this input alone: another may be at the same commit
             def moved(f, text):
-                if f != "flake.lock":
-                    return text
-                # this one's alone: another may be pinned to the same commit
+                if f == "flake.nix":
+                    return re.sub(rf'(?m)^( *{name}\.url = .*){pin}', rf"\g<1>{'0' * 40}", text)
                 lock = json.loads(text)
-                lock["nodes"][name]["locked"]["rev"] = "0" * 40
-                return json.dumps(lock)
+                lock["nodes"][name] = json.loads(json.dumps(lock["nodes"][name]).replace(pin, "0" * 40))
+                return json.dumps(lock, indent=2) + "\n"
 
             def git(*args):
                 if args[0] == "ls-tree":
@@ -235,7 +237,7 @@ class Asked(Case):
                 if args[0] != "show" or commit not in (BASE, NOW):
                     return real(*args)
                 text = there.get(f) or read(f)
-                return text if commit == BASE else also(f, moved(f, text))
+                return text if commit == BASE else also(f, moved(f, text) if f in there else text)
 
             with mock.patch.object(changes, "git", git), mock.patch.object(changes, "gh", lambda path, key: []), \
                     mock.patch.object(changes, "between", lambda a, b: ["flake.nix", "flake.lock"]):
