@@ -126,6 +126,8 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
       mine.picked = value;
       choice.append(el("c-select", { label, options, value, size: "small", onchange: (e) => { mine.picked = e.detail; } }));
       yes.disabled = false;
+      // the buttons under it stay in sight
+      if (offer === mine) log.scrollTop = log.scrollHeight;
     }).catch((e) => choice.append(el("p", { text: String(e?.message ?? e) })));
     return mine;
   }

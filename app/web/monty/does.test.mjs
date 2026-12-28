@@ -29,7 +29,7 @@ test("the card says all of it", () => {
 test("done as the card said, and nothing before", async () => {
   const sent = [];
   const answers = { repos: [{ name: "garden" }, { name: "house" }], open: { tree: [{ id: "t1", kind: "database", section: "private", title: "Tasks" }, { id: "c1", kind: "database", section: "private", title: "My calendar" }, { id: "p", kind: "page", section: "private" }] },
-    db_read: { columns: [{ id: "name", type: "title" }, { id: "d1", type: "date" }] }, import: { id: "new1" }, add_page: { id: "made" } };
+    db_read: { columns: [{ id: "name", type: "title" }, { id: "d1", type: "date" }], views: [{ type: "table" }, { type: "calendar" }] }, import: { id: "new1" }, add_page: { id: "made" } };
   asks(async (command, { action }) => { sent.push([command, action]); return answers[action.do]; });
   const wrote = () => sent.filter(([, a]) => !["repos", "open", "db_read"].includes(a.do));
 
@@ -39,9 +39,13 @@ test("done as the card said, and nothing before", async () => {
   const a = { title: "Dentist", day: "tomorrow", time: "15:30" }, c = card("pages.new-event", a, on, now), pick = await c.pick();
   assert.deepEqual([pick.value, pick.options.at(-1).value], ["c1\nd1", "new"]);
   assert.deepEqual(wrote(), []);
-  assert.deepEqual((await run("pages.new-event", a, c, pick.value)).open, ["pages", { page: "c1" }]);
+  assert.deepEqual((await run("pages.new-event", a, c, pick.value)).open, ["pages", { page: "c1", month: "2026-12" }]);
   const [[, edit]] = wrote();
   assert.deepEqual([edit.page, edit.edits[1].value, edit.edits[2].prop, edit.edits[2].value], ["c1", "15:30 Dentist", "d1", { date: Date.UTC(2026, 11, 29) }]);
+
+  // a table with a date in it is no calendar
+  answers.db_read = { ...answers.db_read, views: [{ type: "table" }] };
+  assert.deepEqual((await c.pick()).options.map((o) => o.value), ["new"]);
 
   sent.length = 0;
   assert.equal((await run("pages.new-event", a, c, "new")).open[1].page, "made");

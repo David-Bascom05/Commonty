@@ -64,14 +64,15 @@ async function repositories(named = "") {
   return { label: "Repository", options: all.map((r) => ({ value: r, label: r })), value: mine ?? all[0] };
 }
 
-// a calendar is a database of Pages with a date in it
+// a calendar is a database of Pages shown as one
 async function calendars() {
   const { tree } = await ask("pages", { do: "open" });
   const found = [];
   for (const p of tree.filter((n) => n.kind === "database" && n.section === "private").slice(0, 40)) {
     const d = await ask("pages", { do: "db_read", page: p.id, inside: true });
-    const date = d.columns.find((c) => c.type === "date");
-    if (date) found.push({ value: `${p.id}\n${date.id}`, label: p.title || "Untitled" });
+    const view = d.views.find((v) => v.type === "calendar"), dates = d.columns.filter((c) => c.type === "date");
+    const date = dates.find((c) => c.id === view?.date) ?? dates[0];
+    if (view && date) found.push({ value: `${p.id}\n${date.id}`, label: p.title || "Untitled" });
   }
   const best = found.find((f) => /calend|kalend|agenda/i.test(f.label)) ?? found[0];
   return { label: "Calendar", options: [...found, { value: NEW, label: "New: Calendar" }], value: best?.value ?? NEW };
@@ -107,5 +108,5 @@ export async function run(action, a, c, picked) {
     return { text: `Made the issue “${a.title}” in ${picked}.`, open: ["git", { to: await issue(picked, a.title, a.text ?? "") }] };
   }
   const page = await event(a, c.day, picked);
-  return { text: `Made the event “${a.title}”.`, open: ["pages", { page }] };
+  return { text: `Made the event “${a.title}”.`, open: ["pages", { page, month: `${c.day[0]}-${String(c.day[1]).padStart(2, "0")}` }] };
 }

@@ -615,8 +615,8 @@ that only reads for an issue.
   through the calls the apps' own pages use. Then one line says what was made,
   with Open. There is no Undo yet: the page, row or issue is deleted where it
   is.
-- **An event** is a row of a Pages database with a date in it, and in none
-  yet, of a new one called Calendar. A date there has no hour, so the time
+- **An event** is a row of a Pages database that is shown as a calendar, and
+  where there is none yet, of a new one called Calendar. A date there has no hour, so the time
   stands before the name. The model is not told today's date, so it says "friday"
   or "+3" and the window works out the day.
 - What is asked for goes to the company as any message does. What is found,
