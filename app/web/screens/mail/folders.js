@@ -12,30 +12,33 @@ const inside = (name, of) => name === of || name.startsWith(`${of}/`);
 const DEEPEST = 2; // folders.rs, DEEPEST: one deeper has none in it
 export const ownName = own;
 
+function ask(title, yes, value, keep) {
+  const f = el("c-field", { label: "Name", value });
+  const go = el("c-button", { label: yes, onclick: () => form.requestSubmit() });
+  const form = el("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    const name = f.value.trim();
+    if (!name) return f.focus();
+    go.busy = true;
+    try { await keep(name); p.close(); } catch (why) { fail(why); } finally { go.busy = false; }
+  } }, f);
+  const p = popup({ title, className: "small", body: form, foot: [el("c-button", { variant: "quiet", label: "Cancel", onclick: () => p.close() }), go] });
+  f.focus();
+  f.input?.select();
+}
+const doing = (action) => invoke("mail", { action });
+
+// asks for a new one's name; `then(folder)` once it is made
+export const newFolder = (within, then) => ask(within ? `New folder in ${own(within)}` : "New folder", "Create", "", async (name) => {
+  const { folder } = await doing({ do: "folderMake", name, within });
+  then(folder);
+});
+
 // `all()`: the folders; `at()`: the one shown; `show(name)`, null for the
 // inbox; `put(list, to, said)`; `place(e)`: where a message is; `load()`;
-// `undoes(f)`: what Z takes back
-export function folders({ all, at, show, put, place, load, undoes }) {
-  function ask(title, yes, value, keep) {
-    const f = el("c-field", { label: "Name", value });
-    const go = el("c-button", { label: yes, onclick: () => form.requestSubmit() });
-    const form = el("form", { onsubmit: async (e) => {
-      e.preventDefault();
-      const name = f.value.trim();
-      if (!name) return f.focus();
-      go.busy = true;
-      try { await keep(name); p.close(); } catch (why) { fail(why); } finally { go.busy = false; }
-    } }, f);
-    const p = popup({ title, className: "small", body: form, foot: [el("c-button", { variant: "quiet", label: "Cancel", onclick: () => p.close() }), go] });
-    f.focus();
-    f.input?.select();
-  }
-  const doing = (action) => invoke("mail", { action });
-
-  const make = (within = null, then = null) => ask(within ? `New folder in ${own(within)}` : "New folder", "Create", "", async (name) => {
-    const { folder } = await doing({ do: "folderMake", name, within });
-    if (then) then(folder); else show(folder);
-  });
+// `undoes(f)`: what Z takes back; `always(e)`: a filter for mail like it
+export function folders({ all, at, show, put, place, load, undoes, always }) {
+  const make = (within = null, then = show) => newFolder(within, then);
   const rename = (folder) => ask("Rename folder", "Rename", own(folder), async (name) => {
     const { folder: now } = await doing({ do: "folderRename", folder, name });
     if (at() && inside(at(), folder)) show(now + at().slice(folder.length)); else load();
@@ -97,6 +100,7 @@ export function folders({ all, at, show, put, place, load, undoes }) {
       ...(there(" archived") ? [] : [{ label: "Archive", icon: "box", onpick: () => go(" archived", "the archive") }]),
       ...all().filter((f) => !there(f.name)).map(({ name }) => ({ label: name.replaceAll("/", " / "), icon: "folder", onpick: () => go(name, own(name)) })),
       "-", { label: "New folder", icon: "plus", onpick: () => make(null, (name) => go(name, name)) },
+      ...(list.length === 1 ? [{ label: "Always, for mail like this", icon: "filter", onpick: () => always(list[0]) }] : []),
     ];
   };
 

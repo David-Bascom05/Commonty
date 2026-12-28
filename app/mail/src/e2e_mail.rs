@@ -48,6 +48,8 @@ mod unread;
 mod words;
 // the person's own folders
 mod filed;
+// what is done with mail as it comes in
+mod ruled;
 // how long it all takes with a large mailbox, asked for by hand
 mod quick;
 // what was opened, read again with no box

@@ -159,6 +159,19 @@ new name, or goes back to the inbox. Deleting a folder deletes no mail. Sent
 mail stays in Sent; a message in Spam or the Trash is in its folder again when
 it comes back.
 
+**Filters.** What a person has done with mail as it comes in: for mail from
+somebody, to one of their addresses, with words in it or with a file, into a
+folder, the archive or the Trash, a label, marked read, never in Spam. A filter
+takes what is all of what it asks for. They are in `mail/rules.json`, sealed
+and synced beside the list, joined by filter when two devices changed them.
+Each is done where a message is taken in, before it is in the list, so once,
+whichever device takes it in; what the person does with the message afterwards
+stands. Where two name a folder, one of them does, the same on every device.
+"Never in Spam" is for mail whose sender is proved: a forged one stays there.
+Mail that is here already is left alone unless the person asks; then a message
+whose text is not on the device is counted and not fetched. An older app leaves
+the file alone and does nothing by it.
+
 ## A large mailbox
 
 What is asked for by the screen costs the same however much mail there is,

@@ -1,10 +1,12 @@
 // Mail's own settings page (docs/design/email.md), opened from Mail's menu: what
-// the messages opened on this device take, and letting them go.
+// is done with mail as it comes in, what the messages opened on this device
+// take, and letting them go.
 "use strict";
 
 import { el } from "../../kit/dom.js";
 import { invoke, fail, size, toast } from "../../app.js";
 import { appSettings, section } from "../appsettings.js";
+import { filterRows } from "./filters.js";
 
 const ask = (action) => invoke("mail", { action });
 
@@ -27,6 +29,14 @@ const opened = async () => {
   return row;
 };
 
-export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [section("On this device", await opened())] });
+// drawn again by themselves once one is changed
+async function filters() {
+  const part = section("Filters");
+  const draw = async () => { try { part.lastChild.replaceChildren(...await filterRows(draw)); } catch (e) { fail(e); } };
+  part.lastChild.replaceChildren(...await filterRows(draw));
+  return part;
+}
+
+export const mailSettings = appSettings({ app: "mail", label: "Mail", load: async () => [await filters(), section("On this device", await opened())] });
 
 export const screens = { mailSettings };

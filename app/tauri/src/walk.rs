@@ -796,6 +796,12 @@ fn manage(action: Value) -> Result<Value, String> {
     }
 }
 
+// the filters
+fn ruled() -> std::sync::MutexGuard<'static, Vec<Value>> {
+    static RULED: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+    RULED.lock().unwrap()
+}
+
 // which folder each message was moved to
 fn filed() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, String>> {
     static FILED: std::sync::Mutex<std::collections::BTreeMap<String, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -816,6 +822,23 @@ fn mail(action: Value) -> Result<Value, String> {
         "people" => Ok(json!(["bob"])),
         // a mail to somebody outside that came back, and one that waits its turn
         "outside" => Ok(json!({ "on": true, "stopped": null, "most": 5, "known": false, "mails": [{ "entry": "s1", "at": now(), "to": "dan@post.example", "state": "bounced", "why": "550 no such user", "when": null }] })),
+        "rules" => Ok(json!(*ruled())),
+        "ruleSave" => {
+            let mut rule = action["rule"].clone();
+            rule["id"] = json!("r1");
+            *ruled() = vec![rule];
+            Ok(json!({ "id": "r1" }))
+        }
+        "ruleRemove" => {
+            ruled().clear();
+            Ok(json!({ "ok": true }))
+        }
+        "ruleLook" => {
+            let from = action["rule"]["from"].as_str().unwrap_or_default().to_lowercase();
+            let found: Vec<Value> = entries().into_iter().filter(|e| e["from"].as_str().unwrap_or_default().to_lowercase() == from).collect();
+            Ok(json!({ "count": found.len(), "unsure": 0, "entries": found }))
+        }
+        "ruleRun" => Ok(json!({ "count": 1 })),
         "openedSize" => Ok(json!({ "size": if OPENED_CLEARED.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { 48_300_000 } })),
         "clearOpened" => {
             OPENED_CLEARED.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1787,8 +1810,10 @@ fn desktop() -> Vec<Step> {
         // discarded, and taken back
         s("MailDraftUndo", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => __w.click('.c-toast:last-child button', 'Undo'), 600) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
         s("MailAddresses", "setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => { __w.click('.folder', 'Inbox'); setTimeout(() => __w.click('.folder.manage'), 300) }, 600) }, 600)", ".addresses .addr-row"),
-        s("MailSettings", "__w.menu('Mail settings')", "=document.querySelector('.aset[data-app=mail] .aset-head h1')?.textContent === 'Mail settings' && document.querySelector('.aset c-row .meta')?.textContent.startsWith('48.3 MB')"),
-        s("MailSettingsClear", "__w.click('.aset c-row button', 'Clear')", "=document.querySelector('.aset c-row .meta')?.textContent === 'None on this device' && document.querySelector('.aset c-row button').disabled"),
+        s("MailSettings", "__w.menu('Mail settings')", "=document.querySelector('.aset[data-app=mail] .aset-head h1')?.textContent === 'Mail settings' && [...document.querySelectorAll('.aset c-row .meta')].at(-1)?.textContent.startsWith('48.3 MB')"),
+        s("MailFilter", "__w.click('.aset c-row button', 'New filter'); setTimeout(() => { const f = document.querySelector('.filter-form input'); f.value = 'Maria'; f.dispatchEvent(new Event('input', { bubbles: true })); const w = [...document.querySelectorAll('.filter-form select')].at(-1); w.value = 'f:House'; w.dispatchEvent(new Event('change', { bubbles: true })); }, 500)", "=/match/.test(document.querySelector('.filter-count')?.textContent ?? '') && [...document.querySelectorAll('.filter-form select')].at(-1).value === 'f:House'"),
+        s("MailFilterSaved", "__w.click('.c-popup-foot button', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.aset c-row .meta')?.textContent === 'Move to House'"),
+        s("MailSettingsClear", "__w.click('.aset c-row button', 'Clear')", "=[...document.querySelectorAll('.aset c-row')].at(-1).querySelector('.meta')?.textContent === 'None on this device' && [...document.querySelectorAll('.aset c-row button')].at(-1).disabled"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),

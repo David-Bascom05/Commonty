@@ -82,8 +82,9 @@ pub(crate) fn devices_in(st: Option<&State>, a: &Key) -> Vec<Key> {
 
 // An opened message kept as a file of the account's own with its entry:
 // a copy this account sealed to itself of what it sent is kept as sent
-fn keep(c: &mut Client, index: &mut Index, filter: &spam::Filter, opened: &Opened, username: Option<&str>, mine: &Key) -> Result<(), String> {
-    let entry = entry_of(filter, opened, username, mine);
+fn keep(c: &mut Client, index: &mut Index, (filter, rules): (&spam::Filter, &crate::rules::Now), opened: &Opened, username: Option<&str>, mine: &Key) -> Result<(), String> {
+    let mut entry = entry_of(filter, opened, username, mine);
+    rules.act(&mut entry, &opened.raw);
     c.put(&message_file(&entry), &opened.raw).map_err(|e| e.to_string())?;
     index.add(entry);
     Ok(())
@@ -241,7 +242,7 @@ fn start_of(raw: &[u8]) -> String {
     words.take(30).collect::<Vec<_>>().join(" ").chars().take(160).collect()
 }
 
-fn view(e: &Entry) -> MailEntry {
+pub(crate) fn view(e: &Entry) -> MailEntry {
     // outside mail: the From header's display name, decoded, and whether it
     // dresses itself as another address
     let (from, spoofed) = if e.member {
@@ -425,6 +426,7 @@ impl MailExt for Device {
         let known = lists::here(self, &last).ok();
         let known = known.as_ref().map(|k| k.0.all());
         let filter = lists::filter_here(self);
+        let rules = crate::rules::now(self);
         let (waiting, mut fetched, first) = self.with_client(|c| {
             let mut waiting = Vec::new();
             for b in c.cat.boxes.clone() {
@@ -444,7 +446,9 @@ impl MailExt for Device {
                         let new = !known.iter().any(|e| e.id == id) && !first.iter().any(|o| o.entry.id == id);
                         if let Some((opened, username)) = new.then(|| open(c, &sealed)).flatten() {
                             let start = words::of_text(&message::text_of(&opened.raw));
-                            first.push(One { entry: entry_of(&filter, &opened, username.as_deref(), &account), raw: Arc::new(opened.raw), start });
+                            let mut entry = entry_of(&filter, &opened, username.as_deref(), &account);
+                            rules.act(&mut entry, &opened.raw);
+                            first.push(One { entry, raw: Arc::new(opened.raw), start });
                         }
                     }
                     held += bytes.len();
@@ -495,7 +499,7 @@ impl MailExt for Device {
                     continue;
                 }
                 let Some((opened, username)) = open(c, &sealed) else { continue };
-                keep(c, &mut index, &filter, &opened, username.as_deref(), &account)?;
+                keep(c, &mut index, (&filter, &rules), &opened, username.as_deref(), &account)?;
                 said.insert(id.clone(), message::text_of(&opened.raw));
                 listed.insert(id);
                 new += 1;
@@ -798,6 +802,14 @@ impl MailExt for Device {
             Mail::Move { moves } => json!({ "was": crate::folders::put(self, moves)? }),
             Mail::FolderMake { name, within } => json!({ "folder": crate::folders::make(self, name, within.as_deref())? }),
             Mail::FolderRename { folder, name } => json!({ "folder": crate::folders::rename(self, folder, name)? }),
+            Mail::Rules => json!(crate::rules::all(self)?),
+            Mail::RuleSave { id, rule } => json!({ "id": crate::rules::save(self, id.as_deref(), rule.clone())? }),
+            Mail::RuleRemove { id } => {
+                crate::rules::remove(self, id)?;
+                json!({ "ok": true })
+            }
+            Mail::RuleLook { rule } => json!(crate::rules::look(self, rule.clone())?),
+            Mail::RuleRun { rule } => json!({ "count": crate::rules::run(self, rule.clone())? }),
             Mail::FolderRemove { folder } => {
                 let (folders, was) = crate::folders::remove(self, folder)?;
                 json!({ "folders": folders, "was": was })

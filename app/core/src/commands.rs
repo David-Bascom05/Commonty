@@ -603,6 +603,15 @@ pub enum Mail {
     FolderMake { name: String, within: Option<String> },
     /// renamed, with the folders in it
     FolderRename { folder: String, name: String },
+    /// the person's filters
+    Rules,
+    /// one kept, a new one without an id: answers its id
+    RuleSave { id: Option<String>, rule: MailRule },
+    RuleRemove { id: String },
+    /// which mail that is here already it would take (`RuleLook`)
+    RuleLook { rule: MailRule },
+    /// done with that mail: answers how much there was
+    RuleRun { rule: MailRule },
     /// deleted, with the folders in it: their mail goes back to the inbox.
     /// Answers the folders' names and where the mail was
     FolderRemove { folder: String },
@@ -809,6 +818,46 @@ pub struct MailList {
     pub folders: Vec<MailFolder>,
     /// set when there is more to look at: ask again with it as `after`
     pub next: Option<String>,
+}
+
+/// What is done with mail as it comes in: with that which is all of what is
+/// asked for here, everything named here
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MailRule {
+    /// a member's name, an address, or "@example.org" for all of its addresses
+    pub from: Option<String>,
+    /// one of the person's own addresses
+    pub to: Option<String>,
+    /// said in the subject
+    pub subject: Option<String>,
+    /// said anywhere, as a search finds them
+    pub words: Option<String>,
+    /// has a file
+    pub file: bool,
+    pub folder: Option<String>,
+    pub label: Option<String>,
+    pub archive: bool,
+    pub read: bool,
+    /// never in Spam because of what it says
+    pub not_spam: bool,
+    pub trash: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RuleKept {
+    pub id: String,
+    #[serde(flatten)]
+    pub rule: MailRule,
+}
+
+/// The mail here that a rule takes: how much, the newest of it, and how much
+/// more may be, whose text is not on this device
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RuleLook {
+    pub count: usize,
+    pub unsure: usize,
+    pub entries: Vec<MailEntry>,
 }
 
 /// One of the person's folders: its whole name, "Work/Clients" for Clients in

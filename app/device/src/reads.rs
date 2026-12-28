@@ -24,6 +24,8 @@ pub const MAIL_FILTER: &str = "mail/filter.json";
 pub const MAIL_WORDS: &str = "mail/words.json";
 /// and the person's folders
 pub const MAIL_FOLDERS: &str = "mail/folders.json";
+/// and what is done with mail as it comes in
+pub const MAIL_RULES: &str = "mail/rules.json";
 
 /// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
 /// once read: what screens draw from. Never library files.
@@ -33,6 +35,7 @@ pub const KEPT: &[&str] = &[
     MAIL_FILTER,
     MAIL_WORDS,
     MAIL_FOLDERS,
+    MAIL_RULES,
     "photos/state",
     "photos/settings",
     "photos/colours",
