@@ -25,18 +25,28 @@ struct Choice {
     until: Option<u64>,
 }
 
-type Choices = BTreeMap<String, Choice>;
+/// A draft that goes by itself from a time on, or no more: `of` is what it says
+/// (drafts::content), and one that says anything else does not go. Named here
+/// from the first version of this file on, so that none writes it without them
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct Timed {
+    at: u64,
+    when: Option<u64>,
+    of: String,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Later {
     /// received mail, by its id
-    emails: Choices,
+    emails: BTreeMap<String, Choice>,
+    /// drafts, by theirs
+    sends: BTreeMap<String, Timed>,
 }
 
-// of two choices for one message the later, whole
-fn joined(base: &Choices, a: &Choices, b: &Choices) -> Choices {
-    let none = Choice::default();
+// of two choices for one the later, whole (`at` is what they are ordered by first)
+fn joined<C: Clone + Default + Ord>(base: &BTreeMap<String, C>, a: &BTreeMap<String, C>, b: &BTreeMap<String, C>) -> BTreeMap<String, C> {
+    let none = C::default();
     let one = |id: &String| {
         let [was, x, y] = [base, a, b].map(|c| c.get(id).unwrap_or(&none));
         let now = if x == was { y } else if y == was { x } else { x.max(y) };
@@ -54,7 +64,8 @@ impl Mergeable for Later {
     }
     fn merge(base: Option<&Later>, a: &Later, b: &Later) -> Later {
         let none = Later::default();
-        Later { emails: joined(&base.unwrap_or(&none).emails, &a.emails, &b.emails) }
+        let base = base.unwrap_or(&none);
+        Later { emails: joined(&base.emails, &a.emails, &b.emails), sends: joined(&base.sends, &a.sends, &b.sends) }
     }
 }
 
@@ -121,7 +132,7 @@ mod tests {
     use super::*;
 
     fn of(all: &[(&str, u64, Option<u64>)]) -> Later {
-        Later { emails: all.iter().map(|(id, at, until)| (id.to_string(), Choice { at: *at, until: *until })).collect() }
+        Later { emails: all.iter().map(|(id, at, until)| (id.to_string(), Choice { at: *at, until: *until })).collect(), ..Later::default() }
     }
 
     #[test]
@@ -140,5 +151,10 @@ mod tests {
         // forgotten as old on one side: gone, unless chosen anew
         assert_eq!(both(Some(&base), &of(&[]), &base), of(&[]));
         assert_eq!(both(Some(&base), &of(&[]), &of(&[("a", 9, Some(99))])), of(&[("a", 9, Some(99))]));
+        // drafts are kept, and joined the same way
+        let send = |at, when| Later { sends: [("d".into(), Timed { at, when, of: "x".into() })].into(), ..Later::default() };
+        let (x, y) = (send(2, Some(80)), send(3, None));
+        assert_eq!(both(Some(&send(1, Some(70))), &x, &y), y);
+        assert_eq!(Later::decode(&x.encode()), Some(x));
     }
 }
