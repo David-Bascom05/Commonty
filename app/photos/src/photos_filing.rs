@@ -135,6 +135,12 @@ fn add(d: &Device, sitting: &Sitting, batch: Vec<Here>, dir: &Path) -> Result<()
     eprintln!("photos: scratch: synced");
     crate::photos::read_again(d);
     eprintln!("photos: scratch: read again");
+    // the open library draws them, however far this comes
+    struct Tell<'a>(&'a Device);
+    impl Drop for Tell<'_> {
+        fn drop(&mut self) { self.0.tell_page("photos"); }
+    }
+    let _tell = Tell(d);
     for Here { w, head, got } in batch {
         if !sitting.now() { return Ok(()); }
         if !filed(d, &w.adder)?.items.contains_key(&w.item) {

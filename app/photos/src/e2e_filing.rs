@@ -96,8 +96,12 @@ fn photos_a_phones_upload_becomes_a_photo_and_its_parts_go_only_after() {
     let t = two();
     let phone = SigningKey::from_bytes(&[7; 32]);
     let (item, all) = t.send(&phone, "IMG_1.jpg", &jpeg(10));
+    let (say, told) = std::sync::mpsc::channel();
+    assert!(t.laptop.page.set(Box::new(move |apps| { let _ = say.send(apps.to_vec()); })).is_ok());
     t.laptop.photos_file_in();
     assert_eq!(count(&t.laptop), 1);
+    // a library open meanwhile reads it again: nothing else would show it there
+    assert!(told.recv_timeout(std::time::Duration::from_secs(20)).is_ok_and(|a| a.contains(&"photos")), "the page was not told");
     assert_eq!(t.left(), all.len(), "added on this device alone so far: its parts stay");
     assert!(!t._w.tmp.path().join("laptop/photos/filing").read_dir().unwrap().flatten().any(|_| true), "nothing left on the disk");
     t.until(&t.laptop, "the parts never went", || t.left() == 0);
