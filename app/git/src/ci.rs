@@ -421,7 +421,15 @@ impl Ci<'_> {
             Ok(c.cat.boxes.iter().filter(|b| name.as_ref().is_none_or(|n| *n == b.name)).filter_map(|b| c.store(b.place).cloned()).collect())
         })?;
         let at = commonty_ci_client::objects::live(&kept.job);
-        let live = stores.iter().find_map(|s| commonty_ci_client::private::open_live(&kept, &s.get(&at).ok()?).ok());
+        let said: Vec<_> = stores.iter().map(|s| s.get(&at)).collect();
+        let live = said.iter().flatten().find_map(|b| commonty_ci_client::private::open_live(&kept, b).ok());
+        let gone = said.iter().any(|r| r.as_ref().is_err_and(commonty_storage::boxes::says_absent));
+        // a box takes the log away once it has reported the job's end: the
+        // results are fetched now, not with the sender's next look
+        let ended = self.this_sitting().and_then(|s| s.memory(|f: &mut Followed| f.ended(&kept.job, live.is_some(), gone)));
+        if ended == Some(true) {
+            commonty_git::changes::tell_queued();
+        }
         Ok(match live {
             Some(l) => serde_json::json!({ "here": true, "text": l.text, "cut": l.cut }),
             None => serde_json::json!({ "here": true, "text": null, "cut": false }),
@@ -1290,6 +1298,24 @@ fn assignment_runner(p: &PublicPending) -> String {
     p.placed.as_ref().map(|(_, k, _)| k.clone()).unwrap_or_default()
 }
 
+/// The jobs whose log so far was read on this device while they ran
+#[derive(Default)]
+struct Followed(std::collections::BTreeSet<String>);
+impl commonty_app_device::sitting::OfSitting for Followed {
+    const APP: &'static str = "git";
+}
+
+impl Followed {
+    /// Whether the job ended, by what its boxes said of its log: it was there
+    /// and is `gone`. Said once; a box that does not answer says nothing
+    fn ended(&mut self, job: &str, there: bool, gone: bool) -> bool {
+        if there {
+            self.0.insert(job.into());
+        }
+        !there && gone && self.0.remove(job)
+    }
+}
+
 static CI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CI_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How often the public CI sender runs, at least this far apart
@@ -1307,11 +1333,70 @@ pub fn ci_due(now: u64) -> bool {
     if now.saturating_sub(CI_LAST.load(Ordering::SeqCst)) < CI_EVERY {
         return false;
     }
+    ci_turn(now)
+}
+
+/// Takes the sender's turn, however long ago the last was; false while one runs
+fn ci_turn(now: u64) -> bool {
+    use std::sync::atomic::Ordering;
     if CI_BUSY.swap(true, Ordering::SeqCst) {
         return false;
     }
     CI_LAST.store(now, Ordering::SeqCst);
     true
+}
+
+/// The jobs queued on this device, for the loop that sends them
+pub struct Queued {
+    seen: u64,
+    /// some are queued, and the turn was not free yet
+    waits: bool,
+}
+
+impl Queued {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Queued {
+        Queued { seen: commonty_git::changes::wait_queued(None, std::time::Duration::ZERO), waits: false }
+    }
+
+    /// Waits for `most`, or till a job is queued and can be sent: then true,
+    /// with the sender's turn taken, once for all that was queued by then
+    pub fn wait(&mut self, most: std::time::Duration) -> bool {
+        use commonty_git::changes::wait_queued;
+        let ends = std::time::Instant::now() + most;
+        loop {
+            let left = ends.saturating_duration_since(std::time::Instant::now());
+            if !self.waits {
+                let count = wait_queued(Some(self.seen), left);
+                self.waits = count != self.seen;
+            }
+            // a round under way may have looked before the job was there
+            if self.waits && ci_turn(now()) {
+                self.waits = false;
+                self.seen = wait_queued(None, std::time::Duration::ZERO);
+                return true;
+            }
+            if left.is_zero() {
+                return false;
+            }
+            if self.waits {
+                std::thread::sleep(left.min(std::time::Duration::from_millis(200)));
+            }
+        }
+    }
+}
+
+/// A round of the sender for this sitting, its turn taken by `Queued::wait`
+pub fn send_now(device: &Device) {
+    let began = device.behind("git", |s| {
+        if let Err(e) = s.device().ci_tick(false) {
+            eprintln!("CI: {e}");
+        }
+        ci_done();
+    });
+    if !began {
+        ci_done();
+    }
 }
 
 pub fn ci_done() {
@@ -1401,6 +1486,40 @@ mod sender_tests {
             }
             assert!(!goes_public(&s) && !goes_home(&s), "{hold}");
         }
+    }
+
+    #[test]
+    fn a_job_has_ended_once_the_log_it_had_is_gone() {
+        let mut f = Followed::default();
+        assert!(!f.ended("a", false, true), "nothing printed yet");
+        assert!(!f.ended("a", true, true), "one box has it, another never did");
+        assert!(!f.ended("a", false, false), "its box did not answer");
+        assert!(!f.ended("b", false, true), "another job's");
+        assert!(f.ended("a", false, true));
+        assert!(!f.ended("a", false, true), "said once");
+    }
+
+    #[test]
+    fn a_queued_job_is_sent_at_once_and_after_a_round_under_way() {
+        use std::time::{Duration, Instant};
+        let long = Duration::from_secs(60);
+        let mut queued = Queued::new();
+        assert!(ci_turn(now()), "a round is under way");
+        commonty_git::changes::tell_queued();
+        assert!(!queued.wait(Duration::from_millis(300)), "not beside another round");
+        ci_done();
+        let began = Instant::now();
+        assert!(queued.wait(long), "sent once the round is over, though told before");
+        ci_done();
+        assert!(!ci_due(now()), "and the next look is a while away");
+        // while it waits, however short ago the last was
+        let waits = std::thread::spawn(move || (queued.wait(long), queued));
+        std::thread::sleep(Duration::from_millis(100));
+        commonty_git::changes::tell_queued();
+        let (sent, mut queued) = waits.join().unwrap();
+        assert!(sent && began.elapsed() < long);
+        ci_done();
+        assert!(!queued.wait(Duration::from_millis(50)), "once for each");
     }
 
     #[test]

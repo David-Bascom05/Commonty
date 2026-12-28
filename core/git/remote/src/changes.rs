@@ -8,16 +8,28 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 static CHANGES: LazyLock<Changes> = LazyLock::new(Changes::new);
 
 struct Changes {
+    all: Count,
+    /// Jobs queued here, for the app's sender (docs/design/ci.md)
+    queued: Count,
+}
+
+struct Count {
     count: Mutex<u64>,
     woken: Condvar,
 }
 
 impl Changes {
+    fn new() -> Changes {
+        Changes { all: Count::new(), queued: Count::new() }
+    }
+}
+
+impl Count {
     // begun from the clock: a count from before a restart is behind this one,
     // so its holder is told to look
-    fn new() -> Changes {
+    fn new() -> Count {
         let began = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        Changes { count: Mutex::new(began << 16), woken: Condvar::new() }
+        Count { count: Mutex::new(began << 16), woken: Condvar::new() }
     }
 
     fn tell(&self) {
@@ -35,13 +47,23 @@ impl Changes {
 
 /// Something changed: whoever waits is woken.
 pub fn tell() {
-    CHANGES.tell();
+    CHANGES.all.tell();
 }
 
 /// The count once it is past `since`, or as it stands after `most`. Without
 /// `since`, the count now, at once.
 pub fn wait(since: Option<u64>, most: Duration) -> u64 {
-    CHANGES.wait(since, most)
+    CHANGES.all.wait(since, most)
+}
+
+/// Jobs were queued: the sender is woken.
+pub fn tell_queued() {
+    CHANGES.queued.tell();
+}
+
+/// `wait`, for jobs queued.
+pub fn wait_queued(since: Option<u64>, most: Duration) -> u64 {
+    CHANGES.queued.wait(since, most)
 }
 
 #[cfg(test)]
@@ -51,7 +73,7 @@ mod tests {
     // on a count of its own: the process's is told by other tests too
     #[test]
     fn a_wait_ends_at_a_change_or_at_its_time() {
-        let changes = std::sync::Arc::new(Changes::new());
+        let changes = std::sync::Arc::new(Count::new());
         let at = changes.wait(None, Duration::from_secs(60));
         assert_eq!(changes.wait(Some(at), Duration::from_millis(20)), at);
         let waiter = changes.clone();
