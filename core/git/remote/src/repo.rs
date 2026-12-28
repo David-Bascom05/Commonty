@@ -1161,10 +1161,6 @@ pub fn move_to_with(
     // ordered, no device that asks the users service publishes again
     let mut next = m.clone();
     next.public = public;
-    // with the id its issues go by, so no device has to give one after
-    if !public && next.rid.is_none() {
-        next.rid = Some(crate::talk::new_rid()?);
-    }
     next.seq += 1;
     next.time = now();
     let next = fresh.record(c, next)?;
