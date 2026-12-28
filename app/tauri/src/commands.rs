@@ -33,7 +33,7 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     match space {
         None => device.things(),
         Some(space) if space.is_empty() => device.personal_things(),
-        Some(space) => device.shared_things(&space),
+        Some(space) => device.space_things(&space),
     }
 })}
 
@@ -1322,20 +1322,49 @@ const PHONE_MOST: usize = 500 << 20;
 pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     if action.by_the_person() { device.activity(); }
     // the person picks in the system's dialog, here: the page names no file to read
-    if let commonty_app_device::files::Action::Pick { to, folders } = &action {
+    if let commonty_app_device::files::Action::Pick { to, folders, space } = &action {
         device.unlocked_here()?;
         #[cfg(not(target_os = "android"))]
         {
             use tauri_plugin_dialog::DialogExt;
-            if let Some(picked) = crate::agenttest::picked(*folders) { return device.upload(picked, to); }
+            if let Some(picked) = crate::agenttest::picked(*folders) { return device.upload(picked, to, space.as_deref()); }
             let d = app.dialog().file().set_title("Upload");
             let picked = if *folders { d.blocking_pick_folders() } else { d.blocking_pick_files() };
-            return device.upload(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect(), to);
+            return device.upload(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect(), to, space.as_deref());
         }
         #[cfg(target_os = "android")]
         {
             let _ = (&app, folders);
-            return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to);
+            return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to, space.as_deref());
+        }
+    }
+    if let commonty_app_device::files::Action::Download { names } = &action {
+        device.unlocked_here()?;
+        let one = names.first().filter(|n| names.len() == 1 && !n.ends_with('/'));
+        let name = one.map(|n| commonty_app_device::downloads::file_name(n));
+        #[cfg(not(target_os = "android"))]
+        {
+            use tauri_plugin_dialog::DialogExt;
+            let path = |p: tauri_plugin_dialog::FilePath| p.into_path().map_err(|e| format!("saving here is not built on this system: {e}"));
+            return match (one, name) {
+                (Some(n), Some(name)) => match app.dialog().file().set_title("Download").set_file_name(&name).blocking_save_file() {
+                    Some(p) => device.download_as(n, path(p)?),
+                    None => device.uploads(),
+                },
+                _ => match app.dialog().file().set_title("Download to").blocking_pick_folder() {
+                    Some(p) => device.download_into(names, &path(p)?),
+                    None => device.uploads(),
+                },
+            };
+        }
+        #[cfg(target_os = "android")]
+        {
+            let (Some(n), Some(name)) = (one, name) else { return Err("One file at a time on a phone".into()) };
+            let bytes = device.file_whole(n, PHONE_MOST as u64)?;
+            return match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+                Err(e) if e != "not saved" => Err(e),
+                _ => device.uploads(),
+            };
         }
     }
     let _ = &app;

@@ -193,6 +193,7 @@ crate::movies_convert: pub trait MoviesConvertExt :: fn movies_converts_behind(&
 crate::movies_convert: pub trait MoviesConvertExt :: fn my_box_places(&self) -> Option<Vec<u64>>
 crate::movies_convert: pub type Shared = Arc<(Mutex<Pieces>, Condvar)>
 crate::movies_convert: pub use commonty_movies_convert::still::
+crate::movies_named: pub fn named(lib: &Library, called: impl Fn(&Title) -> (String, Option<u32>)) -> Vec<(String, &Video)>
 crate::prelude: pub use crate::movies::MoviesExt
 crate::prelude: pub use crate::movies_cast::MoviesCastExt
 crate::prelude: pub use crate::movies_convert::MoviesConvertExt

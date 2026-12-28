@@ -470,8 +470,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "files" => {
             let space = world().space.clone();
             match space {
-                Some(space) => Ok(json!({ "things": list_things(Some(&space)), "folders": [] })),
-                None => crate::walk_files::files(&args["action"]),
+                Some(space) if args["action"]["do"] == "list" => Ok(json!({ "things": list_things(Some(&space)), "folders": [] })),
+                _ => crate::walk_files::files(&args["action"]),
             }
         }
         "open_pdf" | "open_mail_pdf" => crate::walk_pdf::open(),
@@ -1631,6 +1631,103 @@ const GIT_HOME_TIMED: &str = "(() => { window.__homeMs = -1; const t = performan
 // the page, then Git's home, which takes its fresh look of the list
 const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })";
 
+// the sound that is heard is the file's: one tone (WALK_SOUND, 220 Hz) and
+// nothing beside it. WebKit on Linux may leave a second out of a sound that is
+// led through the page, as this listener does, and the person hears no gap: a
+// silence is no fault, another sound is, and seconds four to six have no gap.
+// That it starts at once is FILE_SOUND_TIME's, which nobody listens to
+const FILE_SOUND: &str = r#"window.__heard = { right: 0, silent: 0, wrong: [], gaps: [], c: new AudioContext() };
+import('./app.js').then(async (app) => {
+  // listening already as the file is opened
+  const c = window.__heard.c, on = c.createConstantSource(); on.offset.value = 0; on.connect(c.destination); on.start(); await c.resume();
+  while (!(c.currentTime > 0.2)) await new Promise((r) => setTimeout(r, 20));
+  // on each element as it is made: put in while one plays, it breaks the sound itself
+  const h = window.__heard, make = document.createElement, heard = new Map();
+  document.createElement = function (name, ...rest) {
+    const e = make.call(this, name, ...rest);
+    if (name === 'audio') {
+      const n = c.createAnalyser();
+      n.fftSize = 4096; n.smoothingTimeConstant = 0;
+      c.createMediaElementSource(e).connect(n); n.connect(c.destination);
+      heard.set(e, n);
+    }
+    return e;
+  };
+  app.go('file', { name: 'lullaby.m4a' });
+  const look = () => {
+    const a = document.querySelector('.fv-box audio[src]');
+    h.n = heard.get(a);
+    if (h.n) document.createElement = make;
+    if (h.n && a?.currentTime > 0) {
+      const t = new Float32Array(4096); h.n.getFloatTimeDomainData(t);
+      // a block that came late to this listener, not to the person: Web Audio
+      // hands on the one before it again, bit for bit, which 220 Hz never does
+      const x = []; let late = 0;
+      for (let k = 0; k < 4096; k += 128) {
+        let again = k > 0 && t[k] !== 0;
+        for (let i = k; again && i < k + 128; i++) again = t[i] === t[i - 128];
+        if (again) late++; else for (let i = k; i < k + 128; i++) x.push(t[i]);
+      }
+      // what sounds, between silences: a tone is never nought for 32 samples
+      const parts = []; let from = 0, gap = false;
+      for (let i = 0, none = 0; i <= x.length; i++) {
+        if (i < x.length && x[i] === 0) { none++; continue; }
+        if (none >= 32) { gap = true; parts.push(x.slice(from, i - none)); from = i; }
+        none = 0;
+        if (i === x.length) parts.push(x.slice(from, i));
+      }
+      if (gap) { h.silent++; if (a.currentTime > 4) h.gaps.push(a.currentTime.toFixed(2)); }
+      for (const y of parts) {
+      // cut off by a silence, a few periods tell the tone; fewer do not
+      if (y.length < 1024) continue;
+      // the 220 Hz that fits best, and what is left without it
+      let ss = 0, cc = 0, sc = 0, xs = 0, xc = 0, all = 0;
+      const w = 2 * Math.PI * 220 / h.c.sampleRate;
+      y.forEach((v, i) => { const p = Math.sin(w * i), q = Math.cos(w * i); ss += p * p; cc += q * q; sc += p * q; xs += v * p; xc += v * q; all += v * v; });
+      const d = ss * cc - sc * sc, p = (xs * cc - xc * sc) / d, q = (xc * ss - xs * sc) / d;
+      const loud = Math.hypot(p, q), beside = Math.sqrt(Math.max(0, all - p * xs - q * xc) / y.length);
+      h.late = Math.max(h.late ?? 0, late);
+      if (loud > 0.01 && beside < loud / 20) { h.right++; h.first ??= a.currentTime; h.most = Math.max(h.most ?? 0, beside / loud); }
+      // an edge as it begins is none
+      else if (a.currentTime > h.first + 0.1) h.wrong.push(`220 Hz at ${loud.toFixed(4)} and ${beside.toFixed(4)} beside it at ${a.currentTime.toFixed(2)} s`);
+      }
+    }
+    if (!(a?.currentTime > 6)) setTimeout(look, 40);
+  };
+  look();
+})"#;
+const FILE_HEARD: &str = r#"=(() => {
+  const a = document.querySelector('.fv-box audio'), h = window.__heard;
+  if (a?.currentTime > 6 && h.first < 4 && h.late < 2 && !h.wrong.length && !h.gaps.length) { window.__note = `heard from ${h.first.toFixed(2)} s, silent in ${h.silent} looks, right ${h.right} times, at most ${(100 * h.most).toFixed(1)} % beside it, ${h.late} block late`; return true; }
+  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; silent ${h.silent} times, after 4 s at ${h.gaps.slice(0, 3).join()}; ${h.late} blocks late; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
+})()"#;
+
+// the same sound with nobody listening in: it starts at once, at its
+// beginning, and keeps time for three seconds
+const FILE_SOUND_TIME: &str = r#"window.__heard.c.close(); window.__sound = {};
+import('./app.js').then((app) => {
+  app.go('files');
+  setTimeout(() => {
+    const t = window.__sound, began = performance.now();
+    app.go('file', { name: 'lullaby.m4a' });
+    const look = () => {
+      const a = document.querySelector('.fv-box audio[src]'), now = performance.now();
+      if (a?.currentTime > 0) {
+        t.wait ??= now - began; t.from ??= [now, a.currentTime];
+        t.off = Math.max(t.off ?? 0, Math.abs((now - t.from[0]) / 1000 - (a.currentTime - t.from[1])));
+        t.ran = a.currentTime - t.from[1];
+      }
+      if (!(t.ran > 3) && now - began < 20000) setTimeout(look, 40);
+    };
+    look();
+  }, 300);
+})"#;
+const FILE_TIMED: &str = r#"=(() => {
+  const t = window.__sound, said = `after ${Math.round(t?.wait)} ms, from ${t?.from?.[1].toFixed(2)} s, at most ${t?.off?.toFixed(2)} s off in ${t?.ran?.toFixed(1)} s`;
+  if (t?.ran > 3 && t.wait < 2000 && t.from[1] < 0.5 && t.off < 0.5) { window.__note = said; return true; }
+  throw new Error(said);
+})()"#;
+
 fn desktop() -> Vec<Step> {
     vec![
         s("Login", "", "c-field#name"),
@@ -2473,14 +2570,41 @@ fn desktop() -> Vec<Step> {
         s("FilesUndo", "__w.click('.fs-foot button', 'Undo')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Lake house') && [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('backup.py') && document.querySelector('.fs-foot').hidden"),
         s("FilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", "=document.querySelector('[data-id=\"birthday.mp4\"] .fs-bar')?.ariaValueNow === '50' && [...document.querySelectorAll('[data-id=\"bread.jpg\"] .fs-small')].map((b) => b.textContent).join() === 'Keep both,New version,Skip' && document.querySelector('.fs-sending b')?.textContent === '0 of 3'"),
         s("FilesUploadsStop", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click()", "=document.querySelector('.fs-sending').hidden && !document.querySelector('[data-id=\"birthday.mp4\"]')"),
-        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Move,Delete'"),
-        s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", ".fs-grid .pic"),
+        s("FilesLeftOut", "import('./screens/files/store.js').then((m) => m.upload({ do: 'answer', id: null, how: 'both' }))", "=document.querySelector('.fs-line b')?.textContent === '2 not uploaded' && document.querySelector('.fs-line .grow').textContent === 'latest (link), empty (empty folder)'"),
+        s("FilesLeftOutSeen", "document.querySelector('.fs-line .fs-act button[aria-label=Close]').click()", "=document.querySelector('.fs-sending').hidden"),
+        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Move,Download,Star,Share with ourfamily,Share with acme,Make a copy,Delete'"),
+        s("FilesShareAsks", "document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Share with ourfamily'), 200)", "=[...document.querySelectorAll('.c-popup .fs-who')].map((w) => w.textContent).join('|').includes('Can open and change: sam, ann|Can only open: ravi') && document.querySelector('.c-popup .fs-who')?.textContent === 'Lake house plan.md' && !document.querySelector('.c-popup .c-btn.primary').disabled"),
+        s("FilesShareLetBe", "document.querySelector('.c-popup .c-btn.quiet').click()", "=!document.querySelector('.c-popup')"),
+        s("FilesDownload", "document.querySelector('.fs-top .fs-act button[aria-label=Download]').click()", "=document.querySelector('.fs-line b')?.textContent === '1 of 2' && document.querySelector('.fs-line .fs-bar').ariaValueNow === '60'"),
+        s("FilesDownloadStop", "document.querySelector('.fs-line .fs-act button[aria-label=\"Stop download\"]').click()", "=document.querySelector('.fs-sending').hidden"),
+        s("FilesSaveWaits", "import('./screens/files/store.js').then((m) => m.upload({ do: 'retry', id: 0 }))", "=[...document.querySelectorAll('.fs-line b')].map((b) => b.textContent).join('|') === 'plan.txt was deleted in ourfamily. Your change waits.|list.txt in ourfamily is now called packing.txt. Your change waits.'"),
+        s("FilesSaveChoose", "document.querySelectorAll('.fs-line .fs-small button')[1].click()", "=[...document.querySelectorAll('.fs-ways button')].map((b) => b.textContent).join() === 'Save to packing.txt,Save in ourfamily as list.txt,Save in My files,Throw away'"),
+        s("FilesSavePlaced", "__w.click('.fs-ways button', 'Save to packing.txt')", "=!document.querySelector('.c-popup') && document.querySelectorAll('.fs-line').length === 1"),
+        s("FilesSaveThrow", "document.querySelector('.fs-line .fs-small button').click(); setTimeout(() => __w.click('.fs-ways button', 'Throw away'), 200)", "=document.querySelector('.c-popup .c-btn.danger')?.textContent === 'Throw away' && document.activeElement.textContent === 'Cancel'"),
+        s("FilesSaveThrown", "document.querySelector('.c-popup .c-btn.danger').click()", "=!document.querySelector('.c-popup') && document.querySelector('.fs-sending').hidden"),
+        s("FilesCopy", "document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Make a copy'), 200)", "=!!document.querySelector('[data-id$=\" (2).jpg\"].on')"),
+        s("FilesVersions", "import('./screens/files/files.js').then((m) => { m.files.pick(['Lake house plan.md']); m.files.look({ details: true }); })", "=[...document.querySelectorAll('.fs-past button')].map((b) => b.textContent).join() === 'Put back,Put back'"),
+        s("FilesStar", "import('./screens/files/files.js').then((m) => { m.files.pick(['bread.jpg']); setTimeout(() => { document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); setTimeout(() => __w.click('.c-menu button', 'Star'), 200); }, 200); })", "=!!document.querySelector('[data-id=\"bread.jpg\"] .icon.star')"),
+        s("FilesStarred", "__w.click('.fs c-sidebar button', 'Starred')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'Recipes,bread.jpg'"),
+        s("FilesGrid", "__w.click('.fs c-sidebar button', 'My files'); document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true, details: false }); })", "=document.querySelector('.fs-grid .pic img')?.naturalWidth > 100 && !document.querySelector('.fs-grid .pic img').parentNode.querySelector('.icon')"),
         s("FilesTrash", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); __w.click('.fs c-sidebar button', 'Trash')", "=document.querySelector('.fs-row .t')?.textContent === 'old list.txt' && document.querySelector('.fs-row .fs-small')?.textContent === 'Put back'"),
         s("FilesPutBack", "__w.click('.fs-row .fs-small', 'Put back')", "=document.querySelector('.fs-none b')?.textContent === 'Trash is empty'"),
         s("FilesSettings", "__w.click('.fs c-sidebar button', 'My files'); setTimeout(() => { document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => document.querySelector('.fs-set c-toggle button').click(), 200); }, 400)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('old list.txt') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('photos') && [...document.querySelectorAll('.fs c-sidebar button')].some((b) => b.textContent === \"Apps' folders\")"),
-        s("FilesApps", "__w.click('.fs c-sidebar button', \"Apps' folders\")", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'git,movies,photos' && document.querySelector('.fs-row .of')?.textContent === 'Git'"),
+        s("FilesApps", "__w.click('.fs c-sidebar button', \"Apps' folders\")", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'git,Movies,Music,Photos' && [...document.querySelectorAll('.fs-body .t')].map((t) => t.textContent).join() === 'Git,Movies,Music,Photos'"),
+        // films and songs by names a person reads, each folder with its size; sorted by it, the largest first
+        s("FilesFilms", "import('./app.js').then((a) => a.go('files', { view: 'apps', folder: 'Movies' })); setTimeout(() => __w.click('.fs-head button', 'Size'), 400)", "=[...document.querySelectorAll('.fs-row')].map((r) => r.querySelector('.t').textContent + ' ' + r.querySelector('.sz').textContent).join() === 'Arrival (2016) 4.2 GB,Otters 900.0 MB'"),
+        s("FilesSongs", "__w.click('.fs-head button', 'Name'); import('./app.js').then((a) => a.go('files', { view: 'apps', folder: 'Music/Theo Brandt Trio/Small Hours' }))", "=[...document.querySelectorAll('.fs-row')].map((r) => r.querySelector('.t').textContent + ' ' + r.querySelector('.sz').textContent).join() === '01 First light.flac 31.0 MB,02 Small hours.flac 1.0 MB'"),
+        s("FilesSongOpen", "document.querySelector('.fs-row').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.mu-main')?.innerText.includes('Small Hours') && document.querySelectorAll('.mu-table tbody tr').length === 2"),
+        s("FilesFilmOpen", "import('./app.js').then((a) => { a.go('files', { view: 'apps', folder: 'Movies/Arrival (2016)' }); setTimeout(() => document.querySelector('.fs-row').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 600); })", "=document.querySelector('.mv-page') && document.querySelector('.mv-t-actions')"),
+        s("FilesPhotos", "import('./app.js').then((a) => a.go('files', { view: 'apps', folder: 'Photos/2025/12 December' }))", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === '2025-12-24 18.02.05.jpg,lake (2).jpg,lake.jpg' && document.querySelectorAll('.fs-row .thumb img').length > 0"),
+        s("FilesPhotoOpen", "[...document.querySelectorAll('.fs-row')].at(-1).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.ph-viewer .ph-pic img')?.naturalWidth > 0 && [...document.querySelectorAll('.ph-bar button')].map((b) => b.ariaLabel).join() === 'Back,Details' && !document.querySelector('.ph-viewer textarea')"),
+        s("FilesPhotoBack", "document.querySelector('.ph-bar button').click()", "=document.querySelector('.fs-row.on .t')?.textContent === 'lake.jpg' && Boolean(document.querySelector('.fs-set c-toggle button'))"),
         s("FileMarkdown", "document.querySelector('.fs-set c-toggle button').click(); setTimeout(() => { import('./screens/files/files.js').then((m) => m.files.look({ set: false })); setTimeout(() => document.querySelector('[data-id=\"Lake house plan.md\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 300); }, 500)", "=document.querySelector('.fv-page.md h1')?.textContent === 'Lake house plan'"),
         s("FileCode", "import('./app.js').then((a) => a.go('file', { name: 'backup.py' }))", "=document.querySelectorAll('c-code.fv-page .line').length > 10"),
+        s("FilePicture", "import('./app.js').then((a) => a.go('file', { name: 'lake.jpg' }))", "=document.querySelector('.fv-pic')?.naturalWidth > 1000"),
+        s("FileVideo", "import('./app.js').then((a) => a.go('file', { name: 'swim race.mp4' }))", "=document.querySelector('.fv-video')?.videoWidth > 0 && document.querySelector('.fv-video').currentTime > 0"),
+        s("FileSound", FILE_SOUND, FILE_HEARD),
+        s("FileSoundTime", FILE_SOUND_TIME, FILE_TIMED),
         s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
         // a PDF: its pages moved, turned, deleted, undone; not left without a word, and Save stays here
         s("FilePdf", "import('./app.js').then((a) => { a.go('files', { folder: 'Taxes 2026' }); setTimeout(() => document.querySelector('[data-id=\"Taxes 2026/lease.pdf\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 400); })", "=document.querySelectorAll('.pdfv-page').length === 4 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv').offsetWidth > innerWidth / 2"),
@@ -2533,7 +2657,8 @@ fn desktop() -> Vec<Step> {
         // and Delete in a PDF is its viewer's: the file is still there
         s("FilePdfLeft", "for (const key of ['Delete', 'ArrowRight', 'Escape']) document.querySelector('.pdfv').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); document.querySelector('.fv-act button[aria-label=Back]').click()", "=!document.querySelector('.pdfv') && [...document.querySelectorAll('.fs-row.on')].map((r) => r.dataset.id).join() === 'Taxes 2026/lease.pdf'"),
         // Files looks through its own names from the header, as Git does
-        s("FilesSearch", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=!!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
+        s("FilesSearch", "document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'lake')", "=document.activeElement === document.querySelector('c-header .search input') && !!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
+        s("FilesSearchOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".fv-stage"),
         s("FilesBuckets", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => __w.click('.fs c-sidebar button', 'Buckets'), 400); })", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
         // and a screen with no search of its own looks through every app
         s("Search", "import('./app.js').then((a) => { a.go('settings'); setTimeout(() => { __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 400); })", ".results .hit"),
@@ -2748,7 +2873,8 @@ fn desktop() -> Vec<Step> {
         s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidenav [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),
-        s("StateToast", "__w.click('c-row .act', 'Make admin')", ".c-toast"),
+        // its own message: one of the screen before may still stand
+        s("StateToast", "__w.click('c-row .act', 'Make admin')", "=[...document.querySelectorAll('.c-toast .words')].some((w) => / is an admin$| proposed; the owner approves$/.test(w.textContent))"),
         s("AdminInvites", "", "=[...document.querySelectorAll('.open-invites c-row')].some((r) => r.textContent.includes('sam@example.com') && r.querySelector('.meta')?.textContent.startsWith('Sent '))"),
         s("CancelInvite", "__w.click('.open-invites c-row .act', 'Cancel invite')", ".open-invites c-row .ask"),
         s("InviteCancelled", "__w.click('.open-invites c-row .act.danger')", "=!document.querySelector('.open-invites c-row')"),
@@ -3886,7 +4012,11 @@ fn phone() -> Vec<Step> {
         s("PhonePhotos", "__w.home('Photos')", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
         s("PhoneFiles", "__w.home('Files')", ".fs-list .fs-row"),
         s("PhoneFilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", ".fs-sending:not([hidden]) .fs-bar"),
-        s("PhoneFilesPicked", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click(); import('./screens/files/files.js').then((m) => m.files.pick(['bread.jpg', 'Lease.pdf']))", "=document.querySelector('.fs-top .many')?.textContent === '2 selected'"),
+        s("PhoneFilesLeftOut", "import('./screens/files/store.js').then((m) => m.upload({ do: 'answer', id: null, how: 'both' }))", "=(() => { const b = document.querySelector('.fs-line b'), g = document.querySelector('.fs-line .grow'); return b?.textContent === '2 not uploaded' && g.getBoundingClientRect().width > 60 && document.querySelector('.fs-line .fs-act').getBoundingClientRect().right <= innerWidth; })()"),
+        s("PhoneFilesSaveWaits", "document.querySelector('.fs-line .fs-act button[aria-label=Close]').click(); setTimeout(() => import('./screens/files/store.js').then((m) => m.upload({ do: 'retry', id: 0 })), 200)", "=document.querySelectorAll('.fs-line .fs-small').length === 2 && [...document.querySelectorAll('.fs-line .t')].every((t) => t.scrollWidth <= t.clientWidth)"),
+        s("PhoneFilesSaveChoose", "document.querySelectorAll('.fs-line .fs-small button')[1].click()", "=document.querySelectorAll('.fs-ways button').length === 4"),
+        s("PhoneFilesSavePlaced", "__w.click('.fs-ways button', 'Save to packing.txt'); setTimeout(() => { document.querySelector('.fs-line .fs-small button').click(); setTimeout(() => __w.click('.fs-ways button', 'Save in My files'), 200); }, 400)", "=!document.querySelector('.c-popup') && document.querySelector('.fs-sending').hidden"),
+        s("PhoneFilesPicked", "import('./screens/files/files.js').then((m) => m.files.pick(['bread.jpg', 'Lease.pdf']))", "=document.querySelector('.fs-top .many')?.textContent === '2 selected'"),
         s("PhoneFilesMove", "document.querySelector('.fs-act button[aria-label=Move]').click()", "=[...document.querySelectorAll('.fs-dir')].some((d) => d.textContent === 'Recipes')"),
         s("PhoneFilesFolder", "__w.click('.fs-dir', 'Recipes'); setTimeout(() => { __w.click('.fs-pane c-button button'); setTimeout(() => document.querySelector('[data-id=Recipes]').dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })), 200); }, 200)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Recipes/Lease.pdf') && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneFilesDelete", "document.querySelector('[data-id=\"Recipes/bread.jpg\"] .fs-more').click(); setTimeout(() => __w.click('.c-menu button', 'Delete'), 200)", "=document.querySelector('.fs-foot .t')?.textContent === 'bread.jpg deleted'"),
@@ -4626,6 +4756,8 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32))
         }
         "open" => Ok(json!({ "token": walk_token(), "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
+        "named" => Ok(json!([("lake.jpg", 0), ("lake (2).jpg", 1), ("2025-12-24 18.02.05.jpg", 3)].map(|(n, i)| json!({ "id": photo_id(202512, i),
+            "name": format!("Photos/2025/12 December/{n}"), "size": 4_000_000, "time": 1_764_000_000, "media": 0, "w": 4000, "h": 3000 })))),
         "edits" => {
             let kept = LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|_| EDITS_KEPT.load(Ordering::SeqCst));
             Ok(json!({ "edits": kept, "made": null, "apart": null, "draft": null }))
@@ -4870,9 +5002,10 @@ static NO_VIDEO: std::sync::Once = std::sync::Once::new();
 pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String> {
     static FILE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     static HEVC: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    static SOUND: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     // the library's, a movie's, or a shared album's ("/walk/a/<album>/m/<id>")
     let shared = path.strip_prefix("/walk/a/").and_then(|r| r.split_once('/')).is_some_and(|(_, r)| r.starts_with("m/"));
-    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !shared { return Err("no such video".into()); }
+    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !path.starts_with("/walk/fv/") && !shared { return Err("no such video".into()); }
     // a video no window can play: bytes that are not one
     if path.ends_with("ffff") {
         let junk = vec![7u8; 64 << 10];
@@ -4881,11 +5014,12 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
         if at >= to { return Err("past the video's end".into()); }
         return Ok(commonty_app_photos::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
     }
-    // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
-    let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
-        .get_or_init(|| std::env::var_os(if path.ends_with("eeee") { "WALK_VIDEO_HEVC" } else { "WALK_VIDEO" }).and_then(|p| std::fs::read(p).ok()))
+    // Files' sound (its name ends in ".m4a", in hex); an iPhone's HEVC video,
+    // for ids ending "eeee"; a Pixel's H.264 for the rest
+    let (file, of) = if path.ends_with("2e6d3461") { (&SOUND, "WALK_SOUND") } else if path.ends_with("eeee") { (&HEVC, "WALK_VIDEO_HEVC") } else { (&FILE, "WALK_VIDEO") };
+    let file = file.get_or_init(|| std::env::var_os(of).and_then(|p| std::fs::read(p).ok()))
         .as_ref().ok_or_else(|| {
-            NO_VIDEO.call_once(|| eprintln!("walk: WALK_VIDEO or WALK_VIDEO_HEVC names no file that can be read, so no video can play (app/check-native-ui.sh makes both)"));
+            NO_VIDEO.call_once(|| eprintln!("walk: WALK_VIDEO, WALK_VIDEO_HEVC or WALK_SOUND names no file that can be read, so it can not play (app/check-native-ui.sh makes all three)"));
             "no video in this walk"
         })?;
     let total = file.len() as u64;
@@ -4977,7 +5111,7 @@ fn walk_deep_edited(id: &str) -> Result<std::sync::Arc<commonty_photos_render::D
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
-    let size = parts.next().unwrap_or("");
+    let size = match parts.next().unwrap_or("") { "ft" => "g2", "fp" => "s", s => s }; // Files' own
     let rest = parts.next().unwrap_or("");
     // the page's own time on a CPU, asked and waited for (`work` in HELPERS)
     if rest == "cpu" { return Ok((web_cpu().to_string().into_bytes(), "application/json", true)); }
