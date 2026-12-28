@@ -579,7 +579,7 @@ def engine(read, engine_helpers):
             p = once(p, "        let _ = w.eval(format!(\n            \"window.__errors = [];", "        let of_sections: String = PARTS.iter().flat_map(|(_, part)| part.helpers.iter().copied()).collect();\n        let _ = w.eval(format!(\n            \"window.__errors = [];")
         elif n == "android":
             p = once(p, "desktop().into_iter()", "without_orgs(|p| p.desktop).into_iter()")
-            p = once(p, "steps.extend(phone());", "steps.extend(without_orgs(|p| p.phone));")
+            p = once(p, "steps.extend(phone()", "steps.extend(without_orgs(|p| p.phone)")
         elif n == "sections":
             p = once(p, "in desktop().into_iter()", "in super::without_orgs(|p| p.desktop).into_iter()")
             p = p.replace("super::phone()", "super::without_orgs(|p| p.phone)")

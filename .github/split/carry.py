@@ -154,12 +154,14 @@ def carry(head, main):
     new, _, more = carried(at(head), mine, changed)
     left += [x for x in more if x not in left]
     if walk.OLD in changed:
-        # what the cut writes anew it does not carry: the change's own hand in it is named
+        # what the cut writes anew it does not carry: the change's own hand in it
+        # is named, unless the text the cut writes has that already (walk.KNOWN)
         try:
             a, b = (walk.rewritten(walk.Read(at(c)(walk.OLD))) for c in (base, head))
         except (AssertionError, AttributeError, TypeError, KeyError, ValueError, StopIteration):
             a = b = {}  # not cut at all, and named above
-        left += [f"{walk.OLD}: its change to {n}, which is written anew" for n in sorted({*a, *b}) if a.get(n) != b.get(n)]
+        left += [f"{walk.OLD}: its change to {n}, which is written anew" for n in sorted({*a, *b})
+                 if a.get(n) != b.get(n) and walk.mark(b.get(n) or "") not in walk.KNOWN.get(n, "").split()]
     why, why_was = new.pop("why", {}), was.pop("why", {})
     # cut on one side only is no comparison: the plain text on both
     for path in {*was, *new} - {p for p in {*was, *new} if p.startswith(walk.DIR)}:
