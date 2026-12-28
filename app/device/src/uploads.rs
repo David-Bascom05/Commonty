@@ -337,6 +337,10 @@ fn open(source: &Source) -> Result<Opened, String> {
 fn take(s: &Sitting, id: u64, source: &Source, (name, space): (&str, Option<&str>), how: Option<How>, taken: &mut Taken) -> Result<bool, Not> {
     let d = s.device();
     if let Some(space) = space {
+        // a folder of this name there is the apps' (given.rs, an_apps), with a place of its own
+        if top(name) == ".commonty" {
+            return Err(Not::Failed("The apps keep their own things in a folder called .commonty".into()));
+        }
         // a space that is not this person's says so in words, not the service's
         let there = taken.of_space(d, space).map_err(|e| if crate::shared::not_theirs(&e) { crate::shared::MAY_NOT.to_string() } else { e })?;
         let to = free(name, &there.names);
@@ -432,7 +436,7 @@ impl Taken {
     fn of_space(&mut self, d: &Device, space: &str) -> Result<&mut Space, String> {
         if !self.spaces.contains_key(space) {
             let (mut found, mut at) = (Space::default(), BTreeMap::new());
-            for t in d.shared_things(space)? {
+            for t in d.space_things(space)? {
                 let top = top(&t.name).to_string();
                 if at.entry(top.clone()).or_insert_with(|| t.namespace.clone()) != &t.namespace {
                     found.twice.insert(top);
@@ -614,7 +618,7 @@ impl Device {
     /// name there: asked before it is
     pub fn share_readers(&self, names: &[String], space: &str) -> Result<Value, String> {
         // a file goes beside another of its name, to a place of its own
-        let there: BTreeSet<String> = self.shared_things(space)?.into_iter().map(|t| t.name).collect();
+        let there: BTreeSet<String> = self.space_things(space)?.into_iter().map(|t| t.name).collect();
         let asked: BTreeSet<String> = self.going(names)?.iter().map(|(to, ..)| if to.contains('/') { top(to).to_string() } else { free(to, &there) }).collect();
         let asked: Vec<String> = asked.into_iter().collect();
         let to = self.shared_readers(space, &asked)?;

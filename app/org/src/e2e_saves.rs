@@ -512,6 +512,27 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         assert_eq!((w["mine"].as_array().unwrap().len(), &w["others"]), (1, &json!(0)));
         ask(json!({ "do": "takeBack", "files": w["mine"], "space": id })).unwrap();
         assert!(!there().contains(&"lake/a.txt".to_string()) && there().contains(&"lake/b.txt".to_string()), "{:?}", there());
+        // what Pages and Projects keep in the space is theirs: not listed, not said, not
+        // taken back even when asked by its id, and nothing is put among it
+        let kept = [".commonty/pages/o/1", ".commonty/projects/t/1", ".commonty/computers/c/packs/1"];
+        let theirs = ann.create_shared_namespace(id, "files").unwrap();
+        ann.with_shared(theirs.clone(), true, |c| { for n in kept { c.put(n, b"theirs", 1)?; } c.commit().map(|_| ()) }).unwrap();
+        assert!(kept.iter().all(|n| there().iter().any(|t| t == n)), "{:?}", there());
+        assert!(ann.space_things(id).unwrap().iter().all(|t| !t.name.starts_with(".commonty/")));
+        ann.set_setting("space", &json!(id)).unwrap();
+        assert!(ask(json!({ "do": "list" })).unwrap()["things"].as_array().unwrap().iter().all(|t| !t["name"].as_str().unwrap().starts_with(".commonty/")));
+        for n in kept.iter().copied().chain([".commonty/", ".commonty/pages/"]) {
+            assert!(ask(json!({ "do": "who", "items": [{ "thing": theirs.thing, "name": n }], "space": id })).is_err(), "{n}");
+        }
+        let files: Vec<_> = kept.iter().map(|n| json!({ "thing": theirs.thing, "name": n, "size": 6, "time": 1 })).collect();
+        ask(json!({ "do": "takeBack", "files": files, "space": id })).unwrap();
+        assert!(kept.iter().all(|n| there().iter().any(|t| t == n)), "{:?}", there());
+        let up = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(up.path().join(".commonty/pages")).unwrap();
+        std::fs::write(up.path().join(".commonty/pages/mine.txt"), b"x").unwrap();
+        ann.upload(vec![up.path().join(".commonty")], "", Some(id)).unwrap();
+        settled();
+        assert!(!there().iter().any(|t| t.ends_with("mine.txt")), "{:?}", there());
         // another file that has the name by then is not the one asked back
         let mut old = who(json!(["c.txt"]))["mine"].clone();
         old[0]["size"] = json!(1);
