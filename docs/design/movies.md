@@ -341,10 +341,16 @@ device: their owner can already see the library (placement.rs). Other
 members' boxes are not asked.
 
 - What the box gets, in the order (`space_file.rs`): for this one film, each
-  chunk's key, pieces and boxes; the space's salt; and its reader key
-  (shared-content.md, Who reads and writes). No key set, no epoch key and no
-  other file's key. The reader key fetches sealed pieces, opens none of them,
-  writes nothing and names no one.
+  chunk's key, pieces and boxes. No key set, no epoch key and no other file's
+  key: nothing that opens anything else of the family's.
+- Two things in the order belong to the whole space, not to the film:
+  - its reader key (shared-content.md, Who reads and writes). It fetches the
+    space's sealed pieces, other files' too, and opens none of them; it writes
+    nothing and names no one.
+  - its naming salt, which chunks are named with. The box checks with it that
+    a piece it opened is the chunk asked for. It opens nothing; whoever
+    already holds some bytes could tell with it whether they are a chunk of
+    the space.
 - The device opens the library anew for each order, so someone no longer in
   the family has nothing to send, and sends it only once the storage Worker
   says the box is still theirs.
