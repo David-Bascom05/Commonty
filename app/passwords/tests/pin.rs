@@ -139,6 +139,16 @@ fn keys_that_cannot_be_opened_are_made_anew_once_and_said() {
     assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["asks"], json!({ "unfinished": null, "made": true, "earlier": true }));
     std::fs::remove_file(&folder).unwrap();
     std::fs::rename(tmp.path().join("aside"), &folder).unwrap();
+    // turned on for the first time and the question left there: it is off, as before, and the answer turns it on
+    d.change_settings(|s| s.passwords = false).unwrap();
+    let s = act(&d, json!({ "do": "start", "pin": "123456" })).unwrap();
+    assert_eq!((&s["asks"]["earlier"], &s["on"], &s["open"]), (&json!(true), &json!(false), &json!(false)));
+    assert_eq!(act(&d, json!({ "do": "status" })).unwrap()["on"], false);
+    let s = act(&d, json!({ "do": "start", "pin": "123456", "earlier": "000000" })).unwrap();
+    assert_eq!((&s["asks"], &s["on"], &s["open"]), (&Value::Null, &json!(true), &json!(true)));
+    assert_eq!(there(&d), (1, 1), "nothing went on the way");
+    act(&d, json!({ "do": "close" })).unwrap();
+    store.put(commonty_passwords::KEY_NAME, &kept, Some("000000")).unwrap();
     // without them, as the person chose: opened anew, and said once
     assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456", "without": true })).unwrap()["renewed"], json!({ "unfinished": 1, "made": true }));
     assert!(act(&d, json!({ "do": "items" })).unwrap().to_string().contains("Bank"), "every entry is there");
