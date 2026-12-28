@@ -6,6 +6,7 @@
 // are the line. Every exchange has a deadline, after which the pipe is
 // killed, so a guest cannot hold the box's work up.
 
+use crate::host::own_uid;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -32,14 +33,26 @@ impl Drop for Line {
     }
 }
 
+/// `c` to run as the computer's user, or not at all: never as root, and as
+/// anyone else only where the kernel lets it. A service that is that user
+/// itself (a test's) changes nothing: naming its uid as its group is refused
+/// where its group is another
+fn run_as(c: &mut Command, uid: u32) -> Result<&mut Command, String> {
+    if uid == 0 {
+        return Err("nothing talks to a VM as root".into());
+    }
+    if uid != own_uid() {
+        c.uid(uid).gid(uid);
+    }
+    Ok(c)
+}
+
 /// `pipe` to `socket`, as `uid`, killed after `limit` whatever it is doing
 pub fn pipe(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut c = Command::new(exe);
     c.env_clear().arg("pipe").arg(socket);
-    let mut child = c
-        .uid(uid)
-        .gid(uid)
+    let mut child = run_as(&mut c, uid)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -267,9 +280,7 @@ pub fn start(socket: &Path, uid: u32, links: Vec<(String, std::os::fd::OwnedFd)>
             Ok(())
         });
     }
-    let mut child = c
-        .uid(uid)
-        .gid(uid)
+    let mut child = run_as(&mut c, uid)?
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -362,6 +373,37 @@ fn send_fd(sock: std::os::fd::RawFd, data: &[u8], fd: std::os::fd::RawFd) -> Res
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod run_as_tests {
+    use super::*;
+
+    // the user, the group and the other groups a program asked to run as
+    // `uid` runs with, or None when it does not run
+    fn ran(uid: u32) -> Option<(Vec<u32>, Vec<u32>, Vec<u32>)> {
+        let cat = std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("cat")).find(|p| p.is_file())?;
+        let mut c = Command::new(cat);
+        c.arg("/proc/self/status");
+        let out = run_as(&mut c, uid).ok()?.output().ok()?;
+        let text = String::from_utf8(out.stdout).unwrap();
+        let line = |name: &str| text.lines().find_map(|l| l.strip_prefix(name)).unwrap().split_whitespace().map(|n| n.parse().unwrap()).collect();
+        Some((line("Uid:"), line("Gid:"), line("Groups:")))
+    }
+
+    #[test]
+    fn as_the_computers_user_or_not_at_all() {
+        let own = own_uid();
+        assert_eq!(ran(0), None, "never as root, whoever asks");
+        let other = own + 100;
+        if own == 0 {
+            // a box: the user, its group, and none of root's
+            assert_eq!(ran(other), Some((vec![other; 4], vec![other; 4], vec![])));
+        } else {
+            assert_eq!(ran(own).unwrap().0, [own; 4]);
+            assert_eq!(ran(other), None, "refused, and not run as this one instead");
+        }
+    }
 }
 
 #[cfg(test)]
