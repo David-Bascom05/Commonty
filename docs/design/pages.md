@@ -833,6 +833,16 @@ the document model in JavaScript).
   stand under it, as text. Deleting that line there deletes no page: it
   stands at the end.
 
+## Pictures
+
+- How a photo or a picture stands is in properties of its line, each optional and
+  each its own, so two devices that change two of them keep both: `width` (10 to 100,
+  in percent of the page's width; without it the picture has its own size), `align`
+  ("center" or "right"), `caption` (the words under it) and `alt` (what is on it, for
+  who does not see it). A value that is none of these is not shown. A version without
+  them shows the picture in its own size and keeps them.
+- HTML has all four, a PDF all but `alt`, Markdown the caption.
+
 ## Files of a page
 
 - A file put into a page from a device ("/", dropped or pasted) is the
@@ -1380,7 +1390,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 161 are the same, 38 differ, 98 are missing. A pull request that closes
+297 lines: 164 are the same, 39 differ, 94 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1490,11 +1500,11 @@ then the rest from the top.
 | Files dropped into the page from the desktop | same |  |
 | Bookmark of a web page | differs | ours is called Show preview |
 | Live embed of a video, map or another site | missing |  |
-| Size of a picture drawn by its edges | missing |  |
-| Alignment of a picture | missing |  |
-| Caption | missing |  |
+| Size of a picture drawn by its edges | same |  |
+| Alignment of a picture | same |  |
+| Caption | differs | on pictures, not on films, sounds or files |
 | Crop and shape of a picture | missing |  |
-| Alt text | missing |  |
+| Alt text | same |  |
 | Link on a picture | missing |  |
 | Picture on the full screen, its original, replace | differs | a press opens it, and only a photo can be replaced |
 | Photo from Photos, file from Files | same | only here |

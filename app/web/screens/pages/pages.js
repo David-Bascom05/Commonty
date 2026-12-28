@@ -22,6 +22,7 @@ import { exportPage } from "./export.js";
 import { filterBody, given, inForce, many as manyOf, paintBody, sortBody, start as startOf } from "./filter.js";
 import { ticked } from "./ticked.js";
 import { columnId, fields } from "./fields.js";
+import { stand } from "./stand.js";
 import { base64, files, isOwn, ownName } from "./files.js";
 import { addressIn, filling, goes, isStatus, joined, kindOf, namesOf, numbered, stageOf, STAGES, toneOf, typed } from "./grid.js";
 import { dressed, mailIn, part, phoneIn, words as inWords } from "./numbers.js";
@@ -186,7 +187,7 @@ function drawTaken(v, data) {
   Object.assign(mirror, { title: now, icon: data.icon, own: data.own, look: data.look, drawn: data.drawn });
   // locked by somebody: it is drawn to be read
   if (v.top.takes(data.look) && v === view) { go("pages", { page: mirror.id }); return; }
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, b.shown, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.own, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, b.shown, b.width, b.align, b.caption, b.alt, b.type === "shown" && b.page, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.own, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
@@ -1939,7 +1940,7 @@ async function setButton(b, mirror) {
     mirror.v.send({ do: "set_prop", block: l.id, key: "button", value: button });
     Object.assign(l, { type: "button", text, button, spans: undefined });
     if (!onScreen(mirror)) return;
-    mirror.v.ed.redraw(mirror);
+    mirror.v.ed.redraw(mirror, null, 0);
     mirror.v.ed.body.querySelector(`[data-id="${CSS.escape(l.id)}"] .press button`)?.focus();
   } });
 }
@@ -1993,20 +1994,43 @@ function used(v) {
   ask({ do: "prefs", icon: v }).catch(() => { /* only the order of the picker */ });
 }
 
+// a picture's width, side and words (stand.js)
+function standPicture(row, b, mirror) {
+  const keep = (to, edge = 0) => {
+    const l = mirror.blocks.find((x) => x.id === b.id);
+    if (!l) return;
+    for (const [key, value] of Object.entries(to)) { mirror.v.send({ do: "set_prop", block: l.id, key, value }); if (value === null) delete l[key]; else l[key] = value; }
+    if (!onScreen(mirror)) return;
+    mirror.v.ed.redraw(mirror, null, 0);
+    // (the keys go on at the edge they were on)
+    if (edge) mirror.v.ed.body.querySelector(`[data-id="${CSS.escape(l.id)}"] .pedge.${edge < 0 ? "left" : "right"}`)?.focus();
+  };
+  const words = async () => {
+    const under = el("c-field", { label: "Caption", value: b.caption ?? "", maxlength: 1000 }), alt = el("c-field", { label: "Description, read out to who does not see it", value: b.alt ?? "", maxlength: 1000 });
+    // (what was written is kept as it closes, by whatever closes it)
+    const p = await atLine(b, mirror, "Caption", el("form", { className: "pbuttonform", onsubmit: (e) => { e.preventDefault(); p.close(); } }, under, alt, el("div", { className: "go" }, el("c-button", { label: "Save", type: "submit" }))), { keep: true, onclose: () => {
+      const to = Object.fromEntries([["caption", under.value.trim() || null], ["alt", alt.value.trim() || null]].filter(([k, v]) => v !== (b[k] ?? null)));
+      if (Object.keys(to).length) keep(to);
+    } });
+  };
+  return stand(row, b, { el, icon, menu: openMenu, keep, ask: () => words().catch(fail) });
+}
+
 // a file, a photo, a page or a table that stands in this one
 function rowEl(b, mirror, index) {
   if (b.type === "photo") {
     // the picture is made once the photos' address is known (a page's code never assigns `.src`)
     const holder = el("span", { className: "pphotoslot" });
     const src = async () => { if (isOwn(b.name)) return pictureOf(ask, b.name); await photosReady(); return screenUrl(b.photo); };
-    if (b.photo) src().then((src) => { holder.replaceChildren(el("img", { className: "pphoto", alt: "", decoding: "async", loading: "lazy", src })); })
+    if (b.photo) src().then((src) => { holder.replaceChildren(el("img", { className: "pphoto", alt: b.alt ?? "", decoding: "async", loading: "lazy", src })); })
       .catch(() => { holder.replaceChildren(el("span", { className: "empty", text: "This photo is not available" })); });
-    return el("div", { className: `blk photocard${b.photo ? " seen" : ""}`, dataset: { id: b.id } },
+    const row = el("div", { className: `blk photocard${b.photo ? " seen" : ""}`, dataset: { id: b.id } },
       b.photo ? holder : el("span", { className: "empty", text: "No photo chosen" }),
       el("button", { type: "button", className: "plain-btn fsave", onclick: () => pickPhoto(b, mirror) }, b.photo ? "Change" : "Choose photo"),
       el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }, icon("x", 12)));
+    return b.photo ? standPicture(row, b, mirror) : row;
   }
-  if (b.type === "file" && isOwn(b.name)) return mirror.v.own.card(b, mirror);
+  if (b.type === "file" && isOwn(b.name)) { const row = mirror.v.own.card(b, mirror); return row.classList.contains("pic") ? standPicture(row, b, mirror) : row; }
   if (b.type === "file") {
     return el("div", { className: "blk filecard", dataset: { id: b.id } },
       el("button", { type: "button", className: "fcard", disabled: !b.name, onclick: () => go("file", { name: b.name, namespace: b.namespace ?? null }) },

@@ -1027,9 +1027,10 @@ impl Pages {
                 if key == "depth" && e["value"].as_u64().is_none_or(|d| d > DEEPEST) { return Err("not a depth".into()); }
                 if key == "column" && !e["value"].is_null() && !e["value"].as_u64().is_some_and(|n| (1..=COLUMNS).contains(&n)) { return Err("not a column".into()); }
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", button::BUTTON, web::PREVIEW, shown::SHOWN].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", pictures::WIDTH, pictures::ALIGN, pictures::CAPTION, pictures::ALT, button::BUTTON, web::PREVIEW, shown::SHOWN].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
+                if !pictures::fits(key, &e["value"]) { return Err("not how a picture stands".into()); }
                 if key == button::BUTTON && !of(button::may) { return Err("not a button's lines".into()); }
                 if key == web::PREVIEW && !of(web::may) { return Err("not what a page says".into()); }
                 if key == shown::SHOWN && !of(shown::may) { return Err("not a view".into()); }
@@ -1188,6 +1189,8 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 mod db;
 #[path = "pages_kinds.rs"]
 mod kinds;
+#[path = "pages_stand.rs"]
+mod pictures;
 #[path = "pages_form.rs"]
 mod form;
 #[path = "pages_both.rs"]
@@ -1330,6 +1333,9 @@ fn drawn_json(b: &Block) -> Value {
         if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
     }
     // (another device wrote them: looked at here too)
+    if matches!(kind.as_str(), "file" | "photo") {
+        for k in pictures::LOOKS { if let Some(x) = b.props.get(*k).filter(|x| !x.is_null() && pictures::fits(k, x)) { v[*k] = x.clone(); } }
+    }
     if kind == "callout" {
         for (k, ok) in [("icon", an_icon as fn(&str) -> bool), ("tone", |t| TONES.contains(&t))] {
             if let Some(x) = b.props.get(k).and_then(|x| x.as_str()).filter(|x| ok(x)) { v[k] = json!(x); }

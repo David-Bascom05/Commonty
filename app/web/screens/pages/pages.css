@@ -567,3 +567,21 @@
 }
 .pages-pop .dbsets { display: flex; flex-direction: column; gap: 10px; }
 .pages-pop .dbset { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); }
+/* how a picture stands (stand.js) */
+.pages-screen .stands.seen { flex-wrap: wrap; }
+.pages-screen .stands.atcenter.seen { margin-inline: auto; }
+.pages-screen .stands.atright.seen { margin-left: auto; }
+.pages-screen .stands.wide.seen > :is(.fshow, .pphotoslot) { flex: 1 0 100%; }
+.pages-screen .stands.wide.seen img { width: 100%; max-height: none; }
+.pages-screen .stands:not(.seen) > :is(.pstand, .pedge) { display: none; }
+.pages-screen .stands.seen > .pstand { position: absolute; top: 8px; left: 8px; border-radius: var(--r-sm); background: var(--paper); }
+/* (it never makes the picture wider) */
+.pages-screen .pcaption { flex: 1 0 100%; width: 0; min-width: 100%; padding: 4px 2px; border: 0; background: none; color: var(--ink-3); font: 400 var(--t-sm)/1.4 var(--sans); text-align: left; overflow-wrap: anywhere; cursor: text; }
+.pages-screen .atcenter > .pcaption { text-align: center; }
+.pages-screen .pedge { position: absolute; top: 0; bottom: 0; width: 16px; display: grid; place-items: center; cursor: ew-resize; touch-action: none; }
+.pages-screen .pedge.left { left: 0; }
+.pages-screen .pedge.right { right: 0; }
+.pages-screen .pedge::after { content: ""; width: 6px; height: min(48px, 50%); border: 1px solid var(--paper); border-radius: 3px; background: var(--navy); }
+.pages-screen .pthen .stands > :is(.pstand, .pedge) { display: none; }
+@media (hover: hover) { .pages-screen .stands:not(:hover, :focus-within, .drawn) > :is(.pstand, .pedge) { opacity: 0; } }
+@media (forced-colors: active) { .pages-screen .pedge::after { background: ButtonText; } }

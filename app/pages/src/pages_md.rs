@@ -103,8 +103,8 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             "divider" if !text.is_empty() => format!("---\n\n{text}"),
             "divider" => "---".to_string(),
             "table" => md_table(b, text),
-            "file" => format!("File: {}", s(b, "name")),
-            "photo" => PHOTO.to_string(),
+            "file" => format!("File: {}{}", s(b, "name"), caption(b).map(|c| format!("\n\n{}", md_run(&json!({ "text": c })))).unwrap_or_default()),
+            "photo" => format!("{PHOTO}{}", caption(b).map(|c| format!("\n\n{}", md_run(&json!({ "text": c })))).unwrap_or_default()),
             _ => text.to_string(),
         };
         // list items stay together; everything else has a blank line between
@@ -187,9 +187,19 @@ pub fn escape(t: &str) -> String {
     o
 }
 
+/// The words under a picture or a file
+pub(crate) fn caption(b: &Value) -> Option<&str> { b["caption"].as_str().filter(|c| !c.is_empty()) }
+// what a picture is called where it is not seen
+fn said(b: &Value) -> &str { b["alt"].as_str().filter(|a| !a.is_empty()).unwrap_or(s(b, "name")) }
+
 /// A page as a whole HTML document, with no script and nothing loaded
 pub fn export_html(title: &str, blocks: &[Value]) -> String {
-    let picture = |b: &Value| format!("<p><img src=\"{}\" alt=\"{}\" style=\"max-width:{}\"></p>\n", escape(s(b, "src")), escape(s(b, "name")), if b["type"] == "preview" { "240px" } else { "100%" });
+    let picture = |b: &Value| {
+        let side = match s(b, "align") { "" => String::new(), a => format!(" style=\"text-align:{}\"", escape(a)) };
+        let wide = b["width"].as_u64().map(|w| format!(";width:{w}%")).unwrap_or_default();
+        let under = caption(b).map(|c| format!("<br><small>{}</small>", escape(c))).unwrap_or_default();
+        format!("<p{side}><img src=\"{}\" alt=\"{}\" style=\"max-width:{}{wide}\">{under}</p>\n", escape(s(b, "src")), escape(said(b)), if b["type"] == "preview" { "240px" } else { "100%" })
+    };
     let mut body = String::new();
     let mut open = ("", 0);
     for (b, (depth, number)) in blocks.iter().zip(outline(blocks)) {
@@ -223,8 +233,8 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "table" => html_table(b, &text),
             "file" | "photo" if b["src"].is_string() => picture(b),
             "preview" if b["src"].is_string() => format!("{}<p>{text}</p>\n", picture(b)),
-            "photo" => format!("<p>{PHOTO}</p>\n"),
-            "file" => format!("<p>File: {}</p>\n", escape(s(b, "name"))),
+            "photo" => format!("<p>{PHOTO}</p>\n{}", caption(b).map(|c| format!("<p>{}</p>\n", escape(c))).unwrap_or_default()),
+            "file" => format!("<p>File: {}</p>\n{}", escape(s(b, "name")), caption(b).map(|c| format!("<p>{}</p>\n", escape(c))).unwrap_or_default()),
             "toggle" => format!("<p>&#9662; {text}</p>\n"),
             _ => format!("<p>{text}</p>\n"),
         };

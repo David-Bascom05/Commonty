@@ -238,9 +238,13 @@ fn picture(b: &Value, depth: usize, with: &With) -> Option<Line> {
     let indent = 14.0 * depth as f32;
     let most = if b["type"] == "preview" { CARD } else { (W - 2.0 * MARGIN - indent, H - 2.0 * MARGIN - CLEAR - REST) };
     let (w, h) = (f32::from(p.w), f32::from(p.h));
-    let by = (most.0 / w).min(most.1 / h).min(0.75);
+    let by = match b["width"].as_u64() { Some(part) => most.0 * part as f32 / 100.0 / w, None => 0.75 };
+    let by = (most.0 / w).min(most.1 / h).min(by);
+    let indent = indent + aside(b, most.0 - w * by);
     Some(Line { indent, gap: 6.0, rule: Some(Rule::Picture { at: p.at, wide: w * by, high: h * by }), ..Line::default() })
 }
+// how far from the left it stands, with so much room beside it
+fn aside(b: &Value, room: f32) -> f32 { match b["align"].as_str() { Some("center") => room / 2.0, Some("right") => room, _ => 0.0 } }
 // between a table's words and its lines: at the sides, and under a row
 const SIDE: f32 = 5.0;
 const UNDER: f32 = 6.0;
@@ -286,7 +290,7 @@ fn lines(title: &str, blocks: &[Value], with: &With) -> Vec<Line> {
             if b["text"].as_str().is_none_or(str::is_empty) { continue; }
         }
         let (kind, text) = (b["type"].as_str().unwrap_or("text"), b["text"].as_str().unwrap_or_default());
-        if let Some(p) = picture(b, depth, with) { lines.push(p); if kind != "preview" { continue; } }
+        if let Some(p) = picture(b, depth, with) { lines.push(p); if kind != "preview" { if let Some(c) = crate::pages_md::caption(b) { add(&mut lines, 9.0, false, 14.0 * depth as f32, 2.0, c.into()); } continue; } }
         let add = |lines: &mut Vec<Line>, size, bold, indent: f32, gap, text| add(lines, size, bold, indent + 14.0 * depth as f32, gap, text);
         match kind {
             "h1" => add(&mut lines, 18.0, true, 0.0, 10.0, text.into()),

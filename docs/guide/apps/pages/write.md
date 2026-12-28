@@ -31,6 +31,7 @@ To start from ready-made lines, such as a week plan or meeting notes, type `/tem
 - To be reminded, type `@remind` or `/remind` and press Enter, choose when, then **Set date**. The reminder shows while Commonty is open and unlocked.
 - To make a page and link to it, type `[[` and a new name, then press Enter.
 - To name someone from your organization or family, type `@` and their name.
+- Point at a picture and draw one of its edges to make it wider or narrower. Its **⋯** puts it in the middle or at the right, and adds a caption and a description that is read out to people who do not see it.
 - To see what a web link leads to, open the menu of its line and choose **Show preview**. Commonty then asks that website, which sees your internet address, for its title and picture.
 - For a button that adds the same lines each time, type `/button` and press Enter. Give it a name and the lines, then **Save**.
 

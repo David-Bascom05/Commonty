@@ -69,7 +69,7 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
   function picture(b, mirror, row) {
     const show = (src) => {
       row.classList.add("seen");
-      row.prepend(el("button", { type: "button", className: "fshow", ariaLabel: `Open ${ownName(b.name)}`, onclick: () => open(b, mirror.id) }, el("img", { alt: "", decoding: "async", src }))); // the whole picture opens it
+      row.prepend(el("button", { type: "button", className: "fshow", ariaLabel: `Open ${ownName(b.name)}`, onclick: () => open(b, mirror.id) }, el("img", { alt: b.alt ?? "", decoding: "async", src }))); // the whole picture opens it
     };
     const had = seen.get(b.name);
     if (had) { show(had.src); return; }
