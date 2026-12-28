@@ -1,0 +1,14 @@
+{
+  "colour": {
+    "app/web/shared/editor/editor.css": 1
+  },
+  "dropped": {
+    "app/web/shared/editor/take.js": 1
+  },
+  "made": {
+    "app/web/shared/editor/editor.js": 2
+  },
+  "size": {
+    "app/web/shared/editor/editor.css": 9
+  }
+}
