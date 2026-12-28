@@ -111,6 +111,66 @@ fn a_relay_carries_a_waiting_nas_by_the_chain_it_holds_itself() {
     assert!(!none.admit_joining(&joining, &shown(1, &joining.0, now() + 1000)));
 }
 
+// a locked device, by its network key's record (docs/design/network-locked.md)
+#[test]
+fn a_relay_carries_a_network_key_while_its_device_is_listed_and_no_newer_is_known() {
+    use commonty_network::netkey::{self, NetKey};
+    use commonty_storage_net::relay_gate::GuestLedger;
+    // the box's keeper: whether it lets the record stand
+    struct Keeper(Arc<Mutex<bool>>);
+    impl GuestLedger for Keeper {
+        fn reaches(&self, _: &Key, _: &str) -> Option<bool> {
+            None
+        }
+        fn net_key_stands(&self, _: &Key, _: &NetKey) -> bool {
+            *self.0.lock().unwrap()
+        }
+    }
+    let (root, a) = account(&[1, 2]);
+    let own = |n: u8| ed25519_dalek::SigningKey::from_bytes(&[n; 32]);
+    let node = |n: u8| NodeKey(own(n).verifying_key().to_bytes());
+    let shown = |by: u8, a: &Account, net: u8, number: u64| {
+        let (k, _) = dev(by);
+        netkey::token(&a.encode(), &netkey::sign([9; 32], k.public(), |m| k.sign(m), Some(&own(net)), number))
+    };
+    let stands = Arc::new(Mutex::new(true));
+    let made = |members: &[Key]| gate(Roster::new(), members).with_guests(Arc::new(Keeper(stands.clone())));
+    let g = made(&[a.owner]);
+    let kicked = Arc::new(Mutex::new(vec![]));
+    let k = kicked.clone();
+    g.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
+    let t = now();
+    assert!(g.admit_net(&node(50), &shown(2, &a, 50, t)));
+    assert_eq!(g.sweep(), 0);
+    // another key with its record, a stranger's, one ended, no member's, one
+    // without a keeper to ask, and the record as anything else
+    assert!(!g.admit_net(&node(51), &shown(2, &a, 50, t)));
+    assert!(!g.admit_net(&node(50), &shown(7, &a, 50, t)));
+    assert!(!g.admit_net(&node(50), &shown(2, &a, 50, t - 31 * 86_400)));
+    assert!(!made(&[]).admit_net(&node(50), &shown(2, &a, 50, t)));
+    assert!(!gate(Roster::new(), &[a.owner]).admit_net(&node(50), &shown(2, &a, 50, t)));
+    assert!(!g.admit_net(&node(50), "net.x") && !g.admit_net(&node(50), "net.x.y"));
+    assert!(!g.admit_device(&node(50), &shown(2, &a, 50, t)) && !g.admit_device(&node(50), &token(&a.encode())));
+    // replaced: the old one is closed, and stays out
+    assert!(g.admit_net(&node(52), &shown(2, &a, 52, t + 1)));
+    assert_eq!(std::mem::take(&mut *kicked.lock().unwrap()), vec![node(50)]);
+    commonty_transport::relay::Admit::left(&*g, &node(50));
+    assert!(!g.admit_net(&node(50), &shown(2, &a, 50, t)));
+    // the box heard of a newer one from elsewhere
+    *stands.lock().unwrap() = false;
+    assert_eq!(g.sweep(), 1);
+    *stands.lock().unwrap() = true;
+    kicked.lock().unwrap().clear();
+    // its device removed: closed as soon as the chain is seen
+    assert!(g.admit_net(&node(52), &shown(2, &a, 52, t + 1)));
+    let mut b = a.clone();
+    let next = GenKeys::from_secret([5; 32], &[9; 32]);
+    b.append(root.signer(), 1, root.recovery_public(), vec![dev(1).1], &next, Some(&root.gen0()), &[]).unwrap();
+    assert!(g.admit_device(&NodeKey(dev(1).0.public()), &token(&b.encode())));
+    assert_eq!(*kicked.lock().unwrap(), vec![node(52)]);
+    assert!(!g.admit_net(&node(52), &shown(2, &a, 52, t + 2)) && !g.admit_net(&node(52), &shown(2, &b, 52, t + 2)));
+}
+
 async fn dial(t: &IrohTransport, may: &Roster, key: &Key, relays: &Relays, alpn: &[u8]) -> Conn {
     may.set(NodeKey(*key), Peer { kind: Kind::Device, name: String::new(), owner: String::new() });
     for _ in 0..60 {
