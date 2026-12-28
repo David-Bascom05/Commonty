@@ -90,8 +90,10 @@ window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.
 const hold = () => { let go; device.held = new Promise((d) => { go = d; }); return () => { device.held = null; go(); }; };
 const waits = () => document.querySelector(".fs-foot:not([hidden])") !== null;
 
-const row = (id) => document.querySelector(`.fs-body [data-id="${CSS.escape(id)}"]`);
-const names = () => all(".fs-body [data-id]").map((r) => r.dataset.id);
+// a row in a shared space is known by its item's id and its name
+const nameIn = (r) => r.dataset.id.replace(/^[0-9a-f]{64}\//, "");
+const row = (id) => document.querySelector(`.fs-body [data-id="${CSS.escape(id)}"]`) ?? all(".fs-body [data-id]").find((r) => nameIn(r) === id);
+const names = () => all(".fs-body [data-id]").map(nameIn);
 const picked = () => all(".fs-body [data-id].on").map((r) => r.dataset.id);
 const click = (id, more = {}) => row(id).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...more }));
 const key = (k, more = {}) => (document.activeElement?.closest(".fs") ? document.activeElement : document.querySelector(".fs-body")).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }));
@@ -143,7 +145,7 @@ const tests = {
       check("nothing is asked of the device", !device.asked.length, device.asked);
       row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
       await until("the menu", () => menu().length);
-      check("a file's menu", menu().join() === "Open,Download,Star,Share with ourfamily,Make a copy,Delete", menu());
+      check("a file's menu", menu().join() === "Open,Keep on this device,Download,Star,Share with ourfamily,Make a copy,Delete", menu());
       document.querySelector(".fs c-sidebar c-button button").click();
       await until("the New menu", () => menu().includes("Upload files"));
       check("the New menu", menu().join() === "Upload files,Upload a folder", menu());
@@ -740,6 +742,10 @@ tests["a save whose file somebody deleted or renamed is shown, and goes where th
     check("still there", lines().length === 1);
     device.more.place = place;
     await choose(0); press("Save in ourfamily as plan.txt"); await until("none left", () => !lines().length);
+    // found while Files is open: seen without opening it again
+    waits = [{ id: "s3", space: "b1", name: "Trip/late.txt", now: null }];
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+    await until("seen as it is found", () => lines().join() === "late.txt was deleted in ourfamily. Your change waits.");
     waits = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, space: "b1", name: `Trip/${"a long name of a plan ".repeat(9)}${i}.txt`, now: null }));
     await store.look(); await until("many", () => lines().length === 30); await frame();
     const cut = all(".fs-line .t").find((t) => t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1);

@@ -721,6 +721,19 @@ impl<'a> Content<'a> {
         self.pending.remove(name);
         Ok(())
     }
+    /// The same file under another name: its bytes, size and time stay, and no
+    /// chunk is written. Whoever renames it signs its entry, which holds its name
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        if !self.write { return Err("you may only read this shared item".into()); }
+        if !valid_name(to) { return Err("invalid shared filename".into()); }
+        if self.manifest.logical.files.contains_key(to) { return Err("a shared file has this name".into()); }
+        let file = self.manifest.logical.files.remove(from).ok_or("no such shared file")?;
+        self.manifest.logical.files.insert(to.into(), file);
+        self.manifest.entries.remove(from);
+        self.pending.remove(from);
+        self.pending.insert(to.into());
+        Ok(())
+    }
     /// Commit all pending file/ref edits atomically. For a CAS conflict, reopen
     /// and retain the local edit as a conflict; never overwrite a newer head.
     pub fn commit(&mut self) -> Result<Receipt, String> { self.finish(Operation::Edit) }
@@ -1077,6 +1090,19 @@ impl Content<'_> {
         let mut edit = FileEdit::new(self.namespace.clone(), name, bytes, time)?;
         edit.base = self.file_fingerprint(name)?;
         Ok(edit)
+    }
+    /// What tells a file as it is now from what it is later: its bytes and its
+    /// time, not its name. None: no such file
+    pub fn mark(&self, name: &str) -> Result<Option<Key>, String> { self.file_fingerprint(name) }
+    /// The name the file of this mark has; None if none has it, or several
+    pub fn marked(&self, mark: &Key) -> Result<Option<String>, String> {
+        let mut found = None;
+        for name in self.manifest.logical.files.keys() {
+            if self.file_fingerprint(name)?.as_ref() != Some(mark) { continue; }
+            if found.is_some() { return Ok(None); }
+            found = Some(name.clone());
+        }
+        Ok(found)
     }
     fn file_fingerprint(&self, name: &str) -> Result<Option<Key>, String> {
         self.manifest.logical.files.get(name).map(|f| serde_json::to_vec(f).map(|b| digest(&b)).map_err(err)).transpose()

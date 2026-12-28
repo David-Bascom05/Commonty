@@ -11,6 +11,10 @@ use commonty_storage_net::{remote::{parse_spec, RemoteStore}, shared::SharedStor
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+mod placed;
+mod waiting;
+pub use placed::To;
+
 // Session metadata is durable when it changes, not on every read/open.
 fn atomic_write(root:&std::path::Path,name:&str,bytes:&[u8],faults:Option<&commonty_storage::boxes::Faults>)->std::io::Result<()> {
     if faults.is_none() && std::fs::metadata(root.join(name)).is_ok_and(|meta|meta.len()==bytes.len() as u64)
@@ -303,7 +307,7 @@ impl Device {
             let id = namespace.thing.clone();
             files.extend(self.with_shared(namespace, false, |content| {
                 let mut things: Vec<_> = content.entries().into_iter().map(|entry| {
-                    commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time, label: None }
+                    commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time, unsent: false, label: None }
                 }).collect();
                 self.seconds_shown(content, &mut things);
                 Ok(things)
@@ -417,6 +421,7 @@ impl Device {
     pub(crate) fn shared_drop(&self, kept: &str) -> Result<(), String> {
         let at = self.dir.join("shared/outbox").join(kept);
         if at.exists() { commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"), &at).map_err(|e| e.to_string())?; }
+        self.beside_done(kept);
         self.shared_again(kept);
         Ok(())
     }
@@ -455,7 +460,7 @@ impl Device {
     /// by then is kept beside it
     pub(crate) fn shared_queue(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
         self.may_write_space()?;
-        self.queue_shared_reader(record,name,input,None).map(|_|())
+        self.queue_shared_reader(record,name,input,None,None).map(|_|())
     }
     /// One turn of sending what is kept; true: there is more
     pub(crate) fn shared_give(&self)->Result<bool,String>{
@@ -466,7 +471,7 @@ impl Device {
     pub(crate) fn shared_left(&self)->Result<bool,String>{
         match std::fs::read_dir(self.dir.join("shared/outbox")){
             // one refused waits for the person
-            Ok(mut left)=>Ok(left.any(|e|e.is_ok_and(|e|e.file_name().to_string_lossy().ends_with(".stream") && !self.is_refused(&e.path())))),
+            Ok(mut left)=>Ok(left.any(|e|e.is_ok_and(|e|e.file_name().to_string_lossy().ends_with(".stream") && !self.is_refused(&e.path()) && !self.is_held(&e.path())))),
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),
             Err(e)=>Err(e.to_string()),
         }
@@ -474,7 +479,8 @@ impl Device {
     pub(crate) fn shared_save_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
         self.may_write_space()?;
         let edit=self.shared_file_namespace(record,name).and_then(|namespace|self.with_shared(namespace,false,|content|content.file_edit(name,&[],now()))).ok();
-        self.queue_shared_reader(record,name,input,edit)?;
+        let (edit,after)=self.space_over(record,name,edit)?;
+        self.queue_shared_reader(record,name,input,edit,after)?;
         if let Err(error)=self.shared_outbox(){eprintln!("shared file saved locally, awaiting sync: {error}");}Ok(())
     }
 
@@ -747,9 +753,9 @@ impl Device {
     }
     pub fn queue_shared_file(&self,record:&str,name:&str,bytes:&[u8])->Result<(),String>{
         self.may_write_space()?;
-        self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),None).map(|_|())
+        self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),None,None).map(|_|())
     }
-    fn queue_shared_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>)->Result<String,String>{
+    fn queue_shared_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>,after:Option<String>)->Result<String,String>{
         commonty_accounts::users::hex32(record)?;
         let checked=commonty_accounts_keys::content::FileEdit::new(Namespace{record:record.into(),service:"files".into(),thing:hex::encode([1;32])},name,&[],now())?;
         let (account,public):(Key,Key)=serde_json::from_slice(&read_limited(&self.dir.join("shared/inbox-public.json"),4096).map_err(|_|"unlock this device once before saving shared files while locked")?).map_err(|e|e.to_string())?;
@@ -758,6 +764,7 @@ impl Device {
         let staged=commonty_storage::outbox::stage(&self.dir.join("shared/outbox-data"),id,&public,input).map_err(|e|e.to_string())?;
         let filename=format!("{}.stream",hex::encode(id));
         let intent=StreamIntent{account,record:record.into(),name:name.into(),time,id,source:staged.source().clone(),edit,progress:None,chain:[0;32]};
+        self.keep_after(&filename,after)?;
         self.save_stream_intent(&filename,&intent)?;staged.keep();Ok(filename)
     }
     fn stream_outbox_item(&self,path:&std::path::Path)->Result<(),String>{
@@ -771,9 +778,13 @@ impl Device {
             self.save_stream_intent(filename,&intent)?;
         }
         let namespace=intent.edit.as_ref().unwrap().namespace.clone();
+        // its file is there no more: held, before anything is written
         let second=self.second_said(intent.time);
-        let complete=self.with_shared_client(namespace,true,|content,_,device|{
+        let (mut lost,mut went)=(None,None);
+        let complete=self.with_shared_client(namespace.clone(),true,|content,_,device|{
             content.set_second(&second);
+            lost=placed::gone(content,intent.edit.as_ref().unwrap())?;
+            if lost.is_some(){return Ok(false);}
             content.set_recovery_work_budget(8<<20);
             if intent.progress.is_none(){
                 let edit=intent.edit.as_ref().unwrap();
@@ -790,15 +801,18 @@ impl Device {
                 }
                 if !progress.complete(){return Ok(false);}
                 if intent.chain!=intent.source.chain{return Err("queued source commitment mismatch".into());}
-                content.finish_streaming_edit(&progress)?;content.commit()?;Ok(true)
+                let name=content.finish_streaming_edit(&progress)?;content.commit()?;went=Some((content.mark(&name)?,name));Ok(true)
             })();
             // A failed final admission may mean staged pieces disappeared.
             // Keep the encrypted source and rebuild from it on a later turn.
             if result.is_ok() || (!progress.complete() && result.as_ref().err().is_none_or(|error|!error.contains("context changed"))){intent.progress=Some(progress);}else{intent.progress=None;intent.chain=[0;32];}
             self.save_stream_intent(filename,&intent)?;result
         })?;
+        if let Some(lost)=lost{return self.space_lost(filename,lost);}
         if complete {
+            if let Some((mark,name))=went{self.space_followed(filename,&namespace,&name,mark)?;}
             commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"),path).map_err(|e|e.to_string())?;
+            self.beside_done(filename);
         }
         Ok(())
     }
@@ -808,7 +822,7 @@ impl Device {
         let sealed=read_limited(path,16*1024*1024+4096).map_err(|e|e.to_string())?;
         let pending:PendingFile=self.with_client(|client|{let plain=Zeroizing::new(client.device_key().unseal(&sealed).map_err(|e|e.to_string())?);serde_json::from_slice(&plain).map_err(|e|e.to_string())})?;
         match &pending {
-            PendingFile::Unresolved{account,record,name,bytes,time}=>{if *account!=self.account_key()?{return Err("queued file belongs to another account".into());}let namespace=self.shared_file_namespace(record,name)?;let header=commonty_accounts_keys::content::FileEdit::new(namespace,name,&[],*time)?;self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),Some(header))?;},
+            PendingFile::Unresolved{account,record,name,bytes,time}=>{if *account!=self.account_key()?{return Err("queued file belongs to another account".into());}let namespace=self.shared_file_namespace(record,name)?;let header=commonty_accounts_keys::content::FileEdit::new(namespace,name,&[],*time)?;self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),Some(header),None)?;},
             PendingFile::Ready{account,edit}=>{
                 if *account!=self.account_key()?{return Err("queued file belongs to another account".into());}
                 let filename=format!("{}.stream",hex::encode(edit.id));
@@ -829,7 +843,7 @@ impl Device {
                     })?;
                 }else{
                     let header=commonty_accounts_keys::content::FileEdit{namespace:edit.namespace.clone(),id:edit.id,name:edit.name.clone(),base:edit.base,time:edit.time,bytes:vec![]};
-                    self.queue_shared_reader(&edit.namespace.record,&edit.name,&mut std::io::Cursor::new(&edit.bytes),Some(header))?;
+                    self.queue_shared_reader(&edit.namespace.record,&edit.name,&mut std::io::Cursor::new(&edit.bytes),Some(header),None)?;
                 }
             },
         }
@@ -856,14 +870,18 @@ impl Device {
         // each waiting file once, in turn, so that a save is not left behind an
         // older one; after three failures the rest wait for the next pass
         // (away from the boxes each would fail slowly)
-        let mut tried = std::collections::BTreeSet::new();
+        let (mut tried, mut held) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         let mut failures = Vec::new();
         while tried.len() < 32 && failures.len() < 3 {
             let Some(path)=commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())? else { break };
+            // one that waits for another gets its turn once that one is sent
+            if self.is_refused(&path) || self.is_held(&path) {
+                if !held.insert(path) { break; }
+                continue;
+            }
             if !tried.insert(path.clone()) { break; }
-            if self.is_refused(&path) { continue; }
             let attempt=if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(&path)}else{self.migrate_legacy_outbox(&path)};
-            let Err(error) = attempt else { continue };
+            let Err(error) = attempt else { held.clear(); continue };
             // one that is refused holds up no other: Files shows it, with why
             match (self.refused_for_good(&path, &error), path.file_name().and_then(|n| n.to_str()), self.this_sitting()) {
                 (Some((intent, why)), Some(kept), Some(s)) => {

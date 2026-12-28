@@ -458,6 +458,13 @@ impl Taken {
     }
 }
 
+impl Device {
+    /// What is kept for the shared spaces goes on being sent
+    pub(crate) fn shared_send(&self) {
+        if let Some(s) = self.this_sitting() { give(&s); }
+    }
+}
+
 // what is kept for a shared space goes out, behind the rest; what cannot now
 // goes with the shared spaces' own rounds
 fn give(s: &Sitting) {
@@ -552,6 +559,7 @@ impl Device {
         if let Some(c) = self.uploads_cut.lock().unwrap_or_else(|e| e.into_inner()).take() {
             u["cut"] = json!({ "done": c.done, "count": c.count, "whole": c.whole });
         }
+        u["waits"] = json!(self.space_waits()?);
         u["down"] = self.downloads()?;
         Ok(u)
     }
