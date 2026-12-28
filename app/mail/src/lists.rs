@@ -361,7 +361,9 @@ pub(crate) fn gone(c: &Client, e: &Entry) -> bool {
 /// The conversations of the list: mail to and from one member under one
 /// subject. Worked out from the list at each look and kept nowhere. A subject
 /// without its "Re:" begins another, so two that are only named alike stay
-/// apart; mail from outside, which nobody answers here, and spam are in none
+/// apart. Mail from outside is in one only with a mail the person sent to that
+/// address: what a shop sends each week under one name is no conversation. An
+/// answer from there has to be proved to come from that address. Spam is in none
 pub(crate) struct Threads<'a> {
     of: HashMap<&'a str, usize>,
     all: Vec<Vec<&'a Entry>>,
@@ -371,23 +373,33 @@ impl<'a> Threads<'a> {
     /// Of what is in the Trash, or of all that is not: what is thrown away
     /// stands in no conversation that goes on
     pub(crate) fn new(list: &[&'a Entry], trashed: bool) -> Self {
-        let mut mail: Vec<&Entry> = list.iter().copied().filter(|e| e.trashed() == trashed && e.member && (e.sent || e.spam != Some(true))).collect();
+        let mut mail: Vec<&Entry> = list.iter().copied().filter(|e| e.trashed() == trashed && (e.member || !e.from_address.is_empty()) && (e.sent || e.spam != Some(true))).collect();
         mail.sort_by_cached_key(|e| (e.received, answered(&e.subject).0, &e.id));
         let (mut of, mut all, mut now) = (HashMap::new(), Vec::<Vec<&Entry>>::new(), HashMap::new());
+        // the last from each outside address, which an answer sent there begins with
+        let mut alone: HashMap<(&str, String), &Entry> = HashMap::new();
         for e in mail {
             let (answer, subject) = answered(&e.subject);
             if subject.is_empty() {
                 continue;
             }
             // sent to several, it goes on with each of them in one
-            let with: Vec<&str> = if e.sent { crate::send::names(&e.to).collect() } else { vec![e.from.as_str()] };
+            let with: Vec<&str> = if e.sent { crate::send::names(&e.to).collect() } else { vec![if e.member { e.from.as_str() } else { e.from_address.as_str() }] };
             let mut at = with.iter().filter_map(|w| now.get(&(*w, subject.clone()))).copied().max().unwrap_or(usize::MAX);
             // the two sides' clocks differ: an answer can seem a little older
             // than what it answers
             let early = |t: &Vec<&Entry>| t.iter().all(|m| answered(&m.subject).0 && e.received - m.received < 600);
+            if !e.member && (at == usize::MAX || !answer || e.unverified || e.checks.dmarc != "pass") {
+                alone.insert((e.from_address.as_str(), subject), e);
+                continue;
+            }
             if at == usize::MAX || (!answer && !early(&all[at])) {
                 at = all.len();
                 all.push(Vec::new());
+                if let Some(first) = with.iter().filter(|_| answer).find_map(|w| alone.remove(&(*w, subject.clone()))) {
+                    all[at].push(first);
+                    of.insert(first.id.as_str(), at);
+                }
             }
             now.extend(with.into_iter().map(|w| ((w, subject.clone()), at)));
             all[at].push(e);

@@ -4,14 +4,26 @@
 // with the bounce, if any. Notices are appended to NOTICES, one a line.
 //
 // From the environment: DOMAIN, NAMES_KEY, USERS_KEY, WORKER_SEED, WORKER_KEY,
-// NOTICE_FROM, LINK_ORIGIN, PORT, NOTICES, TEST_EMAIL, FAKE_CF. Once
+// NOTICE_FROM, LINK_ORIGIN, PORT, NOTICES, TEST_EMAIL, FAKE_CF, FAKE_RELAY. Once
 // listening it prints `listening <port>`.
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { local } from './local.mjs';
+import { relay } from './relay.mjs';
 import worker from './worker.js';
 
 const { env } = local(process.env);
+
+// FAKE_RELAY=1: mail to people outside goes to a relay in memory. POST
+// /test/relay answers with what it took; with ?down=1 or 0 it is away, or back
+const outward = relay();
+const ring = async () => {
+  if (process.env.FAKE_RELAY !== '1') return;
+  const o = env.OUTSIDE.get('outside');
+  const due = await o.alarm();
+  if (due !== null && due <= Date.now()) await o.ring();
+};
+if (process.env.FAKE_RELAY === '1') env.OUTSIDE_CONNECT = outward.connect;
 
 // FAKE_CF=1: Cloudflare's Email Routing addresses API kept in memory, for
 // tests; POST /test/confirm?email= marks an address confirmed, as its owner
@@ -51,6 +63,14 @@ createServer(async (req, res) => {
       res.end();
       return;
     }
+    if (url.pathname === '/test/relay' && process.env.FAKE_RELAY === '1') {
+      const down = url.searchParams.get('down');
+      if (down !== null) outward.says = down === '1' ? (l) => (l.startsWith('EHLO') ? null : undefined) : () => undefined;
+      if (url.searchParams.get('again') === '1') await env.OUTSIDE.get('outside').ring();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(outward.got));
+      return;
+    }
     if (url.pathname === '/test/email' && process.env.TEST_EMAIL === '1') {
       const bytes = new Uint8Array(body);
       const message = {
@@ -81,6 +101,7 @@ createServer(async (req, res) => {
     }), env);
     res.writeHead(answer.status, Object.fromEntries(answer.headers));
     res.end(Buffer.from(await answer.arrayBuffer()));
+    await ring();
   } catch (e) {
     res.writeHead(500);
     res.end(String(e?.stack ?? e));

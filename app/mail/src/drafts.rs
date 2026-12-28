@@ -184,7 +184,7 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
 
 // a text as the window shows it
 fn shown(t: &DraftText, stamp: Stamp) -> Value {
-    json!({ "to": t.to, "cc": t.cc, "bcc": t.bcc, "subject": t.subject, "body": t.body, "files": t.files, "begun": t.begun, "filesOf": t.files_of, "stamp": stamp.to_string() })
+    json!({ "to": t.to, "cc": t.cc, "bcc": t.bcc, "subject": t.subject, "body": t.body, "files": t.files, "begun": t.begun, "filesOf": t.files_of, "answers": t.answers, "stamp": stamp.to_string() })
 }
 
 /// The draft as the window opens it, another device's text beside it; none
@@ -344,6 +344,11 @@ pub(crate) fn begun(d: &Device, draft: &DraftRef) -> Result<Begun, String> {
         }
     }
     Ok(out.unwrap_or_default())
+}
+
+/// The message a draft answers
+pub(crate) fn answers(d: &Device, draft: &DraftRef) -> Result<Option<String>, String> {
+    Ok(texts(&saves(d), &name_of(&draft.id)?)?.into_iter().find_map(|(t, _, _)| t.text.answers))
 }
 
 /// A draft on its way: who has it, kept in it

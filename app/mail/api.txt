@@ -53,8 +53,10 @@ crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl Fn
 crate::mail: pub use crate::words::WORDS
 crate::opened: impl OfSitting for Opened
 crate::opened: impl Shelf
+crate::outside: impl OfSitting for Found
 crate::prelude: pub use crate::mail::MailExt
 crate::records: impl OfSitting for Records
+crate::send: impl Person
 crate::send: impl Post<'_>
 crate::send: impl commonty_app_device::sitting::OfSitting for Trying
 crate::texts: impl OfSitting for Last

@@ -37,5 +37,6 @@ print(json.dumps({
 cf --request PUT "$api" --form "metadata=$metadata;type=application/json" \
   --form "worker.js=@$here/worker.js;filename=worker.js;type=application/javascript+module" \
   --form "arc.js=@$here/arc.js;filename=arc.js;type=application/javascript+module" \
+  --form "outside.js=@$here/outside.js;filename=outside.js;type=application/javascript+module" \
   --form "push.js=@$here/push.js;filename=push.js;type=application/javascript+module" | ok
 echo "deployed $name"

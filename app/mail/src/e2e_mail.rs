@@ -50,6 +50,7 @@ mod words;
 mod quick;
 // what was opened, read again with no box
 mod opened;
+mod outward;
 mod scale;
 
 trait BoxFetch {
@@ -100,6 +101,9 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
+// what the relay's reports carry
+const HOOK: &str = "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh";
+
 fn mail_worker(users_url: &str, notices: &Path, names: &SigningKey, users: &SigningKey, hold: &SigningKey) -> (Node, u16) {
     let dir = std::env::var_os("COMMONTY_MAIL_WORKER")
         .map(PathBuf::from)
@@ -122,6 +126,10 @@ fn mail_worker(users_url: &str, notices: &Path, names: &SigningKey, users: &Sign
             ("NOTICES", notices.display().to_string()),
             ("TEST_EMAIL", "1".into()),
             ("FAKE_CF", "1".into()),
+            // mail to people outside, to a relay in memory
+            ("FAKE_RELAY", "1".into()),
+            ("OUTSIDE_LOGIN", "user:password".into()),
+            ("OUTSIDE_HOOK", HOOK.into()),
         ])
         .stdout(Stdio::piped())
         .spawn()

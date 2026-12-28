@@ -677,7 +677,7 @@ pub struct Picture {
 // what tells such a picture's content id, and ends the Message-ID of a mail
 // written here. The id holds the name, in hex
 const EMOJI_CID: &str = ".emoji@commonty";
-const WRITTEN_HERE: &str = "@commonty";
+pub const WRITTEN_HERE: &str = "@commonty";
 
 // (name, content id, data URI) of each, in a message written here; none of
 // any other
@@ -772,8 +772,54 @@ fn name_in(hex: &str) -> Option<String> {
     String::from_utf8(bytes.collect::<Option<Vec<u8>>>()?).ok()
 }
 
-/// Member mail as sent: plain text, the files attached; headers encoded
-/// where they need to be. `id` makes the Message-ID (no host name in it).
+/// What a message is called, and what it answers
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Called {
+    /// the Message-ID, without its brackets
+    pub id: String,
+    /// the Message-IDs of the conversation it answers, the one answered last
+    pub after: Vec<String>,
+    /// in the sender's own copy: who of outside it went to, and under which
+    /// id the mail service knows it
+    pub outside: Vec<(String, String)>,
+}
+
+const OUTSIDE: &str = "X-Commonty-Outside";
+
+/// The same, read from the sender's own copy: ids and addresses
+pub fn outside(raw: &[u8]) -> Vec<(String, String)> {
+    let Some(m) = parse(raw) else { return vec![] };
+    let one = |h: &mail_parser::Header| {
+        let (id, to) = h.value().as_text()?.trim().split_once(' ')?;
+        (h.name().eq_ignore_ascii_case(OUTSIDE) && id.len() == 32).then(|| (id.to_string(), plain(to).trim().to_string()))
+    };
+    m.headers().iter().filter_map(one).take(MOST_PEOPLE).collect()
+}
+
+/// What an answer to a message names: those it names itself, then its own
+pub fn after(raw: &[u8]) -> Vec<String> {
+    let Some(m) = parse(raw) else { return vec![] };
+    let ids = |v: &mail_parser::HeaderValue| v.as_text_list().map(|l| l.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut all = ids(m.references());
+    all.extend(m.message_id().map(str::to_string));
+    all.retain(|id| id.len() <= 250 && id.bytes().all(|b| b.is_ascii_graphic() && !b"<>".contains(&b)));
+    // the first, and the newest: as others cut a long conversation
+    if all.len() > 20 {
+        all.drain(1..all.len() - 19);
+    }
+    all
+}
+
+/// Where its sender wants an answer to go: Reply-To, else From
+pub fn answer_to(raw: &[u8]) -> Vec<String> {
+    let Some(m) = parse(raw) else { return vec![] };
+    let of = |a: Option<&Address>| -> Vec<String> { a.into_iter().flat_map(|a| a.iter()).filter_map(|a| a.address()).map(|a| plain(a).trim().to_lowercase()).filter(|a| !a.is_empty()).take(5).collect() };
+    let wanted = of(m.reply_to());
+    if wanted.is_empty() { of(m.from()) } else { wanted }
+}
+
+/// Mail as sent: plain text, the files attached; headers encoded
+/// where they need to be.
 /// The sender's own emoji that the text names go inside the message, beside
 /// the text a second time as HTML: any mail program shows them
 #[allow(clippy::too_many_arguments)]
@@ -785,7 +831,7 @@ pub fn compose(
     body: &str,
     files: &[Attached],
     emoji: &[Picture],
-    id: &str,
+    called: &Called,
 ) -> Result<Vec<u8>, String> {
     if subject.chars().any(char::is_control) {
         return Err("the subject is one line".into());
@@ -794,7 +840,13 @@ pub fn compose(
         .from(from)
         .subject(subject)
         .date(date)
-        .message_id(format!("{id}{WRITTEN_HERE}"));
+        .message_id(called.id.as_str());
+    if let Some(last) = called.after.last() {
+        b = b.in_reply_to(last.as_str()).references(called.after.clone());
+    }
+    for (id, to) in &called.outside {
+        b = b.header(OUTSIDE, mail_builder::headers::raw::Raw::new(format!("{id} {to}")));
+    }
     let line = |l: &[String]| l.to_vec();
     if !people.to.is_empty() {
         b = b.to(line(&people.to));
