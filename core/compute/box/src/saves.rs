@@ -326,7 +326,7 @@ fn staged(j: &Job) -> Result<Dirs, String> {
     if j.running() || there(&d.key()) {
         return Ok(d);
     }
-    j.stage(rec(j)?.uid)
+    rec(j).and_then(|r| j.stage(r.uid, r.generation))
 }
 
 /// The QEMU that has the copy (or a restore's new disks) open for pieces
@@ -464,7 +464,7 @@ fn actions(speed: u64, save: &str, base: Option<&str>, disks: &BTreeMap<String, 
 fn fix(j: &Job, save: &str, base: Option<&str>, stopped: bool) -> Result<(BTreeMap<String, Copied>, bool), String> {
     let r = rec(j)?;
     let i = j.installed();
-    let d = if stopped { j.stage(r.uid)? } else { j.dirs() };
+    let d = if stopped { j.stage(r.uid, r.generation)? } else { j.dirs() };
     let socket = if stopped {
         j.check(r.uid, r, &d)?;
         j.save_run(r.uid, &d, &opened(&i, &d, &[("root", d.root(), true), ("home", d.home(), true)])?)?;
@@ -813,7 +813,7 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, (node, id): (&str, Op
             let c = &r.settings;
             clean(&j)?;
             room_for(&j, &d.disks, bytes)?;
-            let d = j.stage(r.uid)?;
+            let d = j.stage(r.uid, r.generation)?;
             let made = (|| {
                 for (n, size) in [("root", c.root_bytes), ("home", c.home_bytes)] {
                     let to = new_path(&d, n);
