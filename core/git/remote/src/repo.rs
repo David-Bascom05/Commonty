@@ -1261,6 +1261,14 @@ fn finish_move(
     let mut old = area(c, repo, was_public);
     if was_public {
         old.put_all(None, &[(meta_name, mb)])?;
+        // nothing goes before all of it is on the boxes: the next look at
+        // the repository, on any device, clears what stays until then
+        drop(old);
+        if !public && !arrived(c, &m) {
+            purge_public(c, repo, &m, proof, seen);
+            return Ok(m);
+        }
+        old = area(c, repo, was_public);
     }
     for p in old.names("packs") {
         old.delete(&format!("packs/{p}"))?;
@@ -1290,12 +1298,34 @@ fn finish_move(
     Ok(m)
 }
 
+// Whether the private repository `m` is the record of is on the boxes: that
+// very record in this device's storage, and every file beside it on the
+// boxes. A device that has not heard of the record yet has not heard of the
+// files either: another device is still sending them
+fn arrived(c: &mut dyn Storage, m: &Meta) -> bool {
+    let private = format!("git/{}/", commonty_git_core::name::repo_key(&m.repo));
+    let record = format!("{private}meta/{}", hex(&id_of(&m.encode())));
+    let there = |c: &dyn Storage| c.list().iter().any(|l| l.path == record) && c.on_boxes(&private);
+    if there(c) {
+        return true;
+    }
+    if let Err(e) = c.sync() {
+        eprintln!("git {}: not synced: {e}", m.repo);
+    }
+    there(c)
+}
+
 // A private repository's public copy a box kept while it was away goes
 // now, and every box purges it, retained versions too: a purge a box missed,
 // or one cut short, is done now. Going private again runs it; so does the
 // app's look at the repository.
 pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
     let b = m.encode();
+    if !arrived(c, m) {
+        // written down, for when it is
+        purge_public(c, repo, m, false, fresh.seen_meta);
+        return Ok(());
+    }
     let mut p = Public::of(c, repo);
     let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
         .iter()
@@ -1345,11 +1375,17 @@ fn purges_dir(c: &dyn Storage) -> std::path::PathBuf {
     c.dir().join("git-purges")
 }
 
+// a repository's own purge; no name of a repository has a ~, and `history` is
+// a folder
+fn purge_at(c: &dyn Storage, key: &str) -> std::path::PathBuf {
+    purges_dir(c).join(if key == "history" { "history~" } else { key })
+}
+
 // where a purge is written down: history purges in a folder of their own
 fn pending_at(c: &dyn Storage, p: &Pending) -> std::path::PathBuf {
     let key = commonty_git_core::name::repo_key(&p.repo);
     if !p.history {
-        return purges_dir(c).join(key);
+        return purge_at(c, &key);
     }
     // one file a history purge, named by what it drops
     let mut h = blake3::Hasher::new();
@@ -1364,7 +1400,8 @@ fn pending_at(c: &dyn Storage, p: &Pending) -> std::path::PathBuf {
 fn write_pending(c: &dyn Storage, p: &Pending) -> Result<(), String> {
     let at = pending_at(c, p);
     std::fs::create_dir_all(at.parent().unwrap()).map_err(|e| e.to_string())?;
-    let tmp = at.with_extension("new");
+    // no repository's name starts with a dot
+    let tmp = at.with_file_name(format!(".{}", at.file_name().unwrap_or_default().to_string_lossy()));
     std::fs::write(&tmp, serde_json::to_vec(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     commonty_storage::boxes::sync_file(&tmp).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &at).map_err(|e| e.to_string())
@@ -1378,7 +1415,7 @@ fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, verified: bool, seen:
     if m.public {
         return;
     }
-    let at = purges_dir(c).join(commonty_git_core::name::repo_key(repo));
+    let at = purge_at(c, &commonty_git_core::name::repo_key(repo));
     let held: Option<Pending> = std::fs::read(&at).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if held.as_ref().is_some_and(|h| h.seq > m.seq) {
         return;
@@ -1418,15 +1455,9 @@ fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
             return;
         }
     }
-    let private = format!("git/{}/", commonty_git_core::name::repo_key(&repo));
-    if !c.on_boxes(&private) {
-        if let Err(e) = c.sync() {
-            eprintln!("git {repo}: not synced: {e}");
-        }
-        if !c.on_boxes(&private) {
-            eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
-            return;
-        }
+    if !arrived(c, &m) {
+        eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
+        return;
     }
     let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(&repo));
     let purge = commonty_storage::purge::Purge::sign(c.owner(), &prefix, p.seq, c.device_key().as_ref()).encode();
@@ -1522,12 +1553,12 @@ pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, Stri
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|d| d.flatten())
-        .filter(|e| e.path().is_file() && e.path().extension().is_none())
+        .filter(|e| e.path().is_file() && !e.file_name().to_string_lossy().starts_with('.'))
         .filter_map(|e| Some((e.path(), serde_json::from_slice::<Pending>(&std::fs::read(e.path()).ok()?).ok()?)))
         .filter_map(|(at, p)| {
             // kept where this device would write it, so it is found again
             let want = pending_at(c, &p);
-            (at == want || std::fs::rename(&at, &want).is_ok()).then_some(p)
+            (at == want || !want.exists() && std::fs::rename(&at, &want).is_ok()).then_some(p)
         })
         .collect();
     for p in held {
@@ -1992,7 +2023,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
     let seq = (m.seq / AFTER + 1) * AFTER;
     c.put(&format!("{DELETED}{key}/order-{seq}"), b"")?;
     // a purge of its public copy still written down is this one now
-    let _ = std::fs::remove_file(purges_dir(c).join(&key));
+    let _ = std::fs::remove_file(purge_at(c, &key));
     Ok(match finish_delete(c, &key) {
         Ok(waiting) => Deleted { waiting, finished: true },
         Err(e) => {

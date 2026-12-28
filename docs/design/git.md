@@ -73,6 +73,10 @@ leave the boxes once the encrypted copy is safe.
   the current one (for a repository it does not order: every box answering
   and no newer record seen, by the device's own newest number). Unconfirmed,
   it waits; it is dropped only once a newer record is confirmed current.
+- No device clears anything of the public copy, the purge included, before
+  the very record that says private is in its own storage and every file
+  beside it is on the boxes. Until then another device is still sending
+  them; the next look clears.
 - The purge names the owner, `git/pub/<repo>/` and the sequence number of
   the private record, signed by a device of the owner's account. A box
   checks the signature against the account it holds for the owner and

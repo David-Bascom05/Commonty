@@ -250,11 +250,13 @@ fn a_repository_of_a_deleted_name_is_not_touched_by_the_delete_still_waiting() {
 }
 
 // the owner's device, stopping at its nth write to storage and after, or
-// unable to read what it lists of the orders (its boxes away)
+// unable to read what it lists of the orders (its boxes away), or sending
+// nothing of its storage yet
 struct Stops {
     c: Client,
     left: usize,
     blind: bool,
+    slow: bool,
 }
 
 impl Stops {
@@ -286,7 +288,7 @@ impl Storage for Stops {
         self.step()?;
         Storage::delete(&mut self.c, name)
     }
-    fn sync(&mut self) -> Result<(), String> { Storage::sync(&mut self.c) }
+    fn sync(&mut self) -> Result<(), String> { if self.slow { Ok(()) } else { Storage::sync(&mut self.c) } }
     fn put_reader(&mut self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         self.step()?;
         Storage::put_reader(&mut self.c, name, r)
@@ -320,7 +322,7 @@ fn an_order_that_cannot_be_read_still_counts() {
     w.away("box2");
     w.ask("laptop", Request::GitDelete { repo: "garden".into() }).unwrap();
     w.back("box2");
-    let mut s = Stops { c: synced(&w, "desktop"), left: usize::MAX, blind: true };
+    let mut s = Stops { c: synced(&w, "desktop"), left: usize::MAX, blind: true, slow: false };
     assert!(commonty_git::repo::list(&mut s).is_empty());
 }
 
@@ -355,7 +357,7 @@ fn a_delete_stopped_after_any_write_is_finished_later() {
     for left in 0.. {
         let w = World::new();
         private_garden(&w);
-        let mut s = Stops { c: synced(&w, "laptop"), left, blind: false };
+        let mut s = Stops { c: synced(&w, "laptop"), left, blind: false, slow: false };
         let done = commonty_git::repo::delete(&mut s, "garden").is_ok();
         let complete = s.left > 0;
         let mut c = s.c;
@@ -602,4 +604,63 @@ fn a_comment_no_box_gives_back_does_not_keep_a_repository_public() {
     assert!(private(&w, false).is_err());
     private(&w, true).unwrap();
     assert_eq!(titles(&w), ["Which beans"]);
+}
+
+/// While one device still sends what it made private, no device clears the
+/// public copy; once all of it is there, the next look does
+#[test]
+fn another_device_waits_until_everything_is_moved() {
+    use commonty_git::repo::{self, Fresh};
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    let needle = garden(&w, &order);
+    let both = |w: &World| holds(w, "box1", &needle) && holds(w, "box2", &needle);
+    let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+    let fresh = |c: &dyn Storage| Fresh::with(true, 0, commonty_git::order::get(&c.owner()));
+    let f = fresh(&s);
+    repo::move_to(&mut s, "garden", false, &f).unwrap();
+    assert!(both(&w), "it stays while its device still sends");
+    let look = || {
+        let mut c = synced(&w, "desktop");
+        let (m, public) = repo::locate(&mut c, "garden");
+        assert!(!public, "it reads as private");
+        let f = fresh(&c);
+        repo::clean_public(&mut c, "garden", &m.unwrap().1, &f).unwrap();
+        repo::retry_purges(&mut c, &|_| Ok(0));
+        repo::list(&mut c).len()
+    };
+    look();
+    assert!(both(&w), "it stays at another device's look");
+    s.slow = false;
+    s.sync().unwrap();
+    drop(s);
+    assert_eq!(look(), 1);
+    assert!(!holds(&w, "box1", &needle) && !holds(&w, "box2", &needle));
+    w.agents.borrow_mut().clear();
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", URL, "again"]);
+    assert_eq!(w.git("desktop", "again", &["rev-parse", "HEAD"]), w.git("laptop", "a", &["rev-parse", "HEAD"]));
+}
+
+/// A purge written down for a repository with a dot in its name, or called
+/// like the folder of the others, is found again
+#[test]
+fn a_purge_waits_under_any_name() {
+    use commonty_git::repo;
+    for name in ["my.garden", "history"] {
+        let order = Arc::new(MemoryOrder::default());
+        let w = World::new();
+        garden(&w, &order);
+        let peas = noise(48 * 1024, 7);
+        w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "n"]);
+        w.commit("laptop", "n", "peas.bin", &peas);
+        w.git("laptop", "n", &["remote", "add", "origin", &format!("commonty://ann/{name}")]);
+        w.git("laptop", "n", &["push", "-q", "origin", "main"]);
+        w.ask("laptop", Request::GitPublic { repo: name.into() }).unwrap();
+        w.away("box2");
+        w.ask("laptop", Request::GitPrivate { repo: name.into(), lose_missing: false }).unwrap();
+        w.back("box2");
+        assert!(holds(&w, "box2", &peas[1000..1064]));
+        repo::retry_purges(&mut synced(&w, "laptop"), &|_| Ok(0));
+        assert!(!holds(&w, "box2", &peas[1000..1064]), "{name}");
+    }
 }
