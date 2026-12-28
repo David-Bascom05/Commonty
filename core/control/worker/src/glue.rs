@@ -1148,9 +1148,8 @@ impl Controller {
             if engine.domains != before {
                 self.save(&engine)?;
             }
-            // names lead to the tunnel, so there must be one
-            let Some(step) = step.filter(|_| engine.doors.live != 0) else { break };
-            let live = engine.doors.tunnels.get(&engine.doors.live).map(|t| t.id.clone()).unwrap_or_default();
+            // names lead to the tunnel, so there must be one that stays
+            let Some((step, live)) = step.zip(engine.doors.staying().map(str::to_string)) else { break };
             let made = engine.doors.clone();
             drop(engine);
             let failed = |e: worker::Error| Did::Failed(e.to_string());

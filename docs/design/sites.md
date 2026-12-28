@@ -245,9 +245,25 @@ names, and a device brings each site up under its new address at its next look.
 Every change of the domain or of `ownerOnly` goes this way; one the check refuses
 is a mistake in the file and changes nothing.
 
+- **Before the first site:** the controller that does this is live before `sites`
+  is set. **Never in one deploy:** a change of the domain or of `ownerOnly` waits
+  until that controller has run with the old setting, or it does not know that
+  there was one.
 - The controller's token has to have DNS rights for both zones until the old
-  records are gone. One that cannot be deleted is tried again every five
-  minutes, and after ten the old tunnel goes all the same.
+  records are gone.
+- **An old record that cannot be deleted** is tried again every five minutes, and
+  after ten the old tunnel goes all the same. No new tunnel is made while the
+  record is there, so **sites stay away**.
+  - *How the owner sees it:* their sites do not open more than a quarter of an hour
+    after the change. The app does not say why yet. The controller's log does, as
+    `a site's name:` and Cloudflare's own words
+    (`npx wrangler tail commonty-controller`).
+  - *What they do:* give the token its DNS right for the old zone back, or delete
+    the record by hand (Cloudflare, the old zone, DNS: `<site>--<username>`). The
+    controller finds it gone within five minutes and goes on by itself.
+- Members' own domains wait meanwhile (`Doors::staying`). They are kept in the
+  zone of the sites' domain, and nothing moves them to another yet: that is built
+  before a fleet that has them changes its domain.
 - Old addresses send on by a redirect rule at Cloudflare, by hand, after that:
   `*--david.commonty.org` to the same name and path under the new domain (301). A
   rule needs a proxied record for the name, which leads nowhere else.

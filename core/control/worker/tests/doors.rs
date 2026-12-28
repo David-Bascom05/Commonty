@@ -336,7 +336,10 @@ fn the_old_names_go_before_the_old_tunnel_and_hold_up_no_key_for_long() {
     // the same domain said again is no change, nor another box in the list
     d.settle(&Sites { boxes: doors.clone(), ..at("commonty.org") }, 90);
     assert!(d.before.is_none() && !d.busy());
+    assert_eq!(d.staying(), Some("t1"));
     d.settle(&at("sites.example"), 100);
+    // nor is a member's own domain led to a tunnel that is about to go
+    assert_eq!(d.staying(), None);
     assert_eq!((d.give(&key(2)).len(), d.due(&doors, |_| true, 100), d.busy()), (0, None, true));
     let end = d.names.leaving(100).unwrap();
     // Cloudflare does not take it away: the key ends all the same, and the

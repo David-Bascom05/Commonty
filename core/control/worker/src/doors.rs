@@ -160,6 +160,13 @@ impl Doors {
         self.under = Some(Sites { domain: sites.domain.clone(), zone: sites.zone.clone(), owner_only: sites.owner_only, ..Sites::default() });
     }
 
+    /// Cloudflare's id of the tunnel that members' own domains may be led to:
+    /// none while everything moves (`settle`), or they would be led to one that
+    /// is about to go
+    pub fn staying(&self) -> Option<&str> {
+        self.tunnels.get(&self.live).filter(|_| self.before.is_none()).map(|t| t.id.as_str())
+    }
+
     /// The next thing to do, if any. `wanted` are the doors now, `trusted`
     /// says whether a box may go on having a key it was given.
     pub fn due(&self, wanted: &BTreeSet<String>, trusted: impl Fn(&str) -> bool, now: u64) -> Option<Step> {

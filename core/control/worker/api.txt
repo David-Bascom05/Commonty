@@ -463,6 +463,7 @@ crate::doors: impl Doors :: pub fn is_empty(&self) -> bool
 crate::doors: impl Doors :: pub fn live_id(&self) -> &str
 crate::doors: impl Doors :: pub fn ours(&self) -> BTreeSet<String>
 crate::doors: impl Doors :: pub fn settle(&mut self, sites: &Sites, now: u64)
+crate::doors: impl Doors :: pub fn staying(&self) -> Option<&str>
 crate::doors: impl Sites
 crate::doors: impl Sites :: pub fn check(&self, own: Option<&str>) -> Result<(), String>
 crate::doors: impl Sites :: pub fn name(&self) -> String
