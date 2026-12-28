@@ -58,26 +58,30 @@ fn a_shared_save_and_again(kind: Kind, then: impl FnOnce(Device, &str, &dyn Fn()
 
     let dir = tmp.path().join("ann");
     let cut = Arc::new(AtomicBool::new(false));
-    let start = || Device::with_parts(
-        &dir,
-        Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
-        Config {
-            transport: Arc::new(Cut(Http::new(&url), cut.clone())),
-            owner: Some(owner_key),
-            admins: vec![admin_public.clone()],
-            boxes: vec![],
-            mail_url: None,
-            mail_keys: vec![],
-            names_key: Some(names_key),
-            users_url: None,
-            storage_url: None,
-            storage_key: None,
-            transport_relays: Vec::new(),
-            domain: "commonty.org".into(),
-        },
-        None,
-        None,
-    );
+    let start = || {
+        let d = Device::with_parts(
+            &dir,
+            Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
+            Config {
+                transport: Arc::new(Cut(Http::new(&url), cut.clone())),
+                owner: Some(owner_key),
+                admins: vec![admin_public.clone()],
+                boxes: vec![],
+                mail_url: None,
+                mail_keys: vec![],
+                names_key: Some(names_key),
+                users_url: None,
+                storage_url: None,
+                storage_key: None,
+                transport_relays: Vec::new(),
+                domain: "commonty.org".into(),
+            },
+            None,
+            None,
+        );
+        commonty_app_device::testing::space_writing(&d, true);
+        d
+    };
     let ann = start();
     let secret = new_secret().unwrap();
     users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();

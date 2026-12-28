@@ -699,7 +699,12 @@ impl OrgExt for Device {
                         if r.whose == *whose && pin(&mut pins, whose, id).is_err() {
                             return None;
                         }
-                        shown.then(|| summary_view(id, &named(whose), &r.access, &account))
+                        shown.then(|| {
+                            let mut o = summary_view(id, &named(whose), &r.access, &account);
+                            // the window offers what adds or takes back only with it
+                            if !self.space_writes() { o["adds"] = json!(false); }
+                            o
+                        })
                     })
                     .collect();
                 self.save_org_pins(&pins)?;

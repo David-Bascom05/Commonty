@@ -341,7 +341,19 @@ impl Device {
 /// whether they may change it too
 pub type Readers = (String, Vec<(String, bool)>);
 
+/// Whether a person may put files into a shared space, or take them out again:
+/// the window offers it only then, and every way in asks `space_writes`, the
+/// drive and the terminal too. On once large spaces keep their lists in parts
+pub(crate) const SPACE_WRITES: bool = false;
+
 impl Device {
+    /// Whether files may go into a shared space here (`SPACE_WRITES`)
+    pub fn space_writes(&self) -> bool {
+        self.space_writes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub(crate) fn may_write_space(&self) -> Result<(), String> {
+        if self.space_writes() { Ok(()) } else { Err("Files cannot go into a shared space in this version".into()) }
+    }
     fn shared_file_namespace(&self, record: &str, name: &str) -> Result<Namespace, String> {
         self.shared_place(record, name, &self.shared_things(record)?)
     }
@@ -447,6 +459,7 @@ impl Device {
     /// or a round of its own sends it. Never over another: a name taken there
     /// by then is kept beside it
     pub(crate) fn shared_queue(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
+        self.may_write_space()?;
         self.queue_shared_reader(record,name,input,None,None).map(|_|())
     }
     /// One turn of sending what is kept; true: there is more
@@ -464,6 +477,7 @@ impl Device {
         }
     }
     pub(crate) fn shared_save_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
+        self.may_write_space()?;
         let edit=self.shared_file_namespace(record,name).and_then(|namespace|self.with_shared(namespace,false,|content|content.file_edit(name,&[],now()))).ok();
         let (edit,after)=self.space_over(record,name,edit)?;
         self.queue_shared_reader(record,name,input,edit,after)?;
@@ -738,6 +752,7 @@ impl Device {
         Ok(())
     }
     pub fn queue_shared_file(&self,record:&str,name:&str,bytes:&[u8])->Result<(),String>{
+        self.may_write_space()?;
         self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),None,None).map(|_|())
     }
     fn queue_shared_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>,after:Option<String>)->Result<String,String>{
