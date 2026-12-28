@@ -5,8 +5,10 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
-import { keyList, keysMoved, keysNow, reachesIt } from "../../shared/keys/keys.js";
-import { invoke, go, fail } from "../../app.js";
+import { keyList, keysMoved, keysNow, keysUse, reachesIt } from "../../shared/keys/keys.js";
+import { invoke, go, fail, when } from "../../app.js";
+
+keysUse({ invoke, fail, when });
 
 const ask = (action) => invoke("buckets", { action });
 

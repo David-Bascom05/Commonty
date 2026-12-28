@@ -2,12 +2,12 @@
 // they reach: one list and one form, for Settings, a bucket and a repository.
 //   keyList({ bucket: "my-backups" })   the keys that reach it; none given: all
 //   newKey({ repo: "garden" })          the form, with it chosen already
+//   keysUse({ invoke, fail, when })     the shell's own, handed over by each screen before
 "use strict";
 
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { adopt } from "../../kit/style.js";
-import { invoke, fail, when } from "../../app.js";
 import "../../kit/button.js";
 import "../../kit/choice.js";
 import "../../kit/codebox.js";
@@ -58,19 +58,22 @@ const RIGHTS = [
 ];
 const NEEDS_WRITE = ["force", "delete"];
 
+let app = null;
+export const keysUse = (shell) => { app = shell; };
+
 const EVENT = "commonty-keys";
 // asked once for everything drawn at the same time
 let asking = null;
-export const keysNow = () => (asking ??= invoke("api_keys", { action: { do: "list" } }).finally(() => { asking = null; }));
+export const keysNow = () => (asking ??= app.invoke("api_keys", { action: { do: "list" } }).finally(() => { asking = null; }));
 
 // a change, shown wherever keys are listed
 async function change(action) {
-  const view = await invoke("api_keys", { action });
+  const view = await app.invoke("api_keys", { action });
   window.dispatchEvent(new CustomEvent(EVENT, { detail: view }));
   return view;
 }
 // something the keys reach is gone or new
-export const keysMoved = () => keysNow().then((view) => window.dispatchEvent(new CustomEvent(EVENT, { detail: view }))).catch(fail);
+export const keysMoved = () => keysNow().then((view) => window.dispatchEvent(new CustomEvent(EVENT, { detail: view }))).catch(app.fail);
 
 export function mayInBuckets(b) {
   const has = (a) => b.actions.includes(`bucket.${a}`);
@@ -99,9 +102,9 @@ function row(k) {
     confirm: `Programs using ${k.name} will stop working.`,
     ...(ended ? { badge: "Ended", badgeTone: "grey" } : {}),
     // a line for what it reaches of each service, and one for its use
-    meta: `${reaches.join("\n")}\n${k.lastUsed ? `Used ${when(k.lastUsed)}` : "Never used"} · ${ended ? "ended" : "ends"} ${day(k.ends)}` });
-  r.onaction = () => change({ do: "stop", id: k.id }).catch(fail);
-  r.onaction2 = () => change({ do: "replace", id: k.id }).then(showSecret).catch(fail);
+    meta: `${reaches.join("\n")}\n${k.lastUsed ? `Used ${app.when(k.lastUsed)}` : "Never used"} · ${ended ? "ended" : "ends"} ${day(k.ends)}` });
+  r.onaction = () => change({ do: "stop", id: k.id }).catch(app.fail);
+  r.onaction2 = () => change({ do: "replace", id: k.id }).then(showSecret).catch(app.fail);
   return r;
 }
 
@@ -162,7 +165,7 @@ const iso = (ms) => {
 /** The form for a key: for buckets, repositories or both, `bucket` or `repo` chosen already */
 export async function newKey({ bucket, repo } = {}) {
   let view;
-  try { view = await keysNow(); } catch (e) { fail(e); return; }
+  try { view = await keysNow(); } catch (e) { app.fail(e); return; }
   const now = Date.now();
   const name = el("c-field", { label: "Name", placeholder: "Backups", maxlength: 64, required: true });
   const ends = el("c-field", { label: "Ends", type: "date", required: true, min: iso(now), max: iso(now + 365 * DAY * 1000) });

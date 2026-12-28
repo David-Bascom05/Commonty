@@ -3,13 +3,15 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, status, go, toast, fail } from "../../app.js";
+import { invoke, status, go, toast, fail, when } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
 import { currentSpace } from "../../space.js";
 import { preview, changed } from "../../shared/preview/preview.js";
-import { keyList } from "../../shared/keys/keys.js";
+import { keyList, keysUse } from "../../shared/keys/keys.js";
+
+keysUse({ invoke, fail, when });
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
 // an answer that changed behind a page draws it again in place, unless
