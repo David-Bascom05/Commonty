@@ -178,7 +178,7 @@ await look({
       // a PDF covers the mail: no key acts on what is behind it, Esc closes it
       if (width >= 1000) {
         const over = `Boolean(document.querySelector(".pdf-over"))`;
-        await p.run(`(() => { const T = window.__TAURI__.core, was = T.invoke; T.convertFileSrc = () => "data:,"; T.invoke = async (c, a) => c === "open_mail_pdf" ? "s1" : c === "pdf" ? { title: "plan", pages: [{ w: 612, h: 792 }], links: [], lines: [], form: false, contents: null } : was(c, a); })()`);
+        await p.run(`(() => { const T = window.__TAURI__.core, was = T.invoke; T.convertFileSrc = () => "data:,"; T.invoke = async (c, a) => c === "open_mail_pdf" ? "s1" : c === "pdf" ? window.__lockedPdf && a.action.do === "info" ? { locked: true } : a.action.do === "unlock" ? { open: false } : { title: "plan", pages: [{ w: 612, h: 792 }], links: [], lines: [], form: false, contents: null } : was(c, a); })()`);
         await p.run(`[...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("plan.pdf")).querySelector("c-button button").click()`);
         await see(over, "a PDF does not open over the mail");
         const press = (k) => p.run(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
@@ -190,6 +190,14 @@ await look({
           await press("Escape");
           await see(`!${over} && ${shows("A subject that", "2")}`, "Esc does not close the PDF and leave the message");
         }
+        // one with a password asks for it over the mail, and can be closed without it
+        await p.run(`window.__lockedPdf = true; [...document.querySelectorAll(".file-chip")].find((c) => c.textContent.includes("plan.pdf")).querySelector("c-button button").click()`);
+        const bar = `[...document.querySelectorAll(".pdfv-tools button")].filter((b) => b.checkVisibility()).map((b) => b.ariaLabel).join()`;
+        await see(`Boolean(document.querySelector(".pdfv-locked input")) && ${bar} === "Close"`, "a PDF with a password does not ask for it over the mail");
+        await p.run(`(() => { const f = document.querySelector(".pdfv-locked c-field"); f.value = "tulip-42"; document.querySelector(".pdfv-locked c-button button").click(); })()`);
+        await see(`document.querySelector(".pdfv-locked .wrong")?.textContent.includes("not the password") && !document.querySelector(".pdfv-locked input").value`, "a wrong password is not said, or stays in the field");
+        await p.run(`document.querySelector(".pdfv-close button").click()`);
+        await see(`!${over}`, "a PDF with a password does not close");
       }
       // archived: out of the inbox, in the Archive, and back by Undo
       await mail();

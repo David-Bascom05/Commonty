@@ -15,6 +15,7 @@ adopt("preview-place", `
 c-preview { display: block; min-width: 0; scroll-margin-top: ${GAP}px; }
 .pv-wait { display: grid; place-items: center; height: 300px; color: var(--ink-4); }
 c-preview.change > .pv-wait { height: var(--pv-room, 300px); }
+c-preview.fill { display: flex; flex-direction: column; min-height: 0; background: var(--paper); color: var(--ink); } c-preview.fill > .pv-wait { flex: 1; }
 `);
 
 // a name's ending, and how it is shown
@@ -69,6 +70,7 @@ class Preview extends HTMLElement {
     clearTimeout(this.leaving);
     near.observe(this);
     this.classList.toggle("change", Boolean(this.of?.change));
+    this.classList.toggle("fill", Boolean(this.of?.fill));
     if (this.of?.change) { this.within = scroller(this); if (this.within) rooms.observe(this.within); this.fit(); }
     if (!this.firstChild) this.append(el("div", { className: "pv-wait", text: "Loading…" }));
   }
@@ -156,15 +158,17 @@ function instead(bytes, plain) {
 // `text` says there is one; `link(path)` the address of another file beside it,
 // where there is one; `shapes()` answers what a file's solids look like, drawn
 // by the app (core/shapes), where the app can; `beside(path)` the bytes of
-// another file, of the same version as this one. null: no viewer for this
-export function preview({ id, name, size, text, bytes, shapes, plain, link, beside }) {
+// another file, of the same version as this one; `fill`: it has all the room of
+// where it is put, and that place saves the file; `none(why)` makes the element shown
+// where it can't be drawn after all. null: no viewer for this
+export function preview({ id, name, size, text, bytes, shapes, plain, link, beside, fill, none }) {
   const kind = kindOf(name), made = MADE.has(kind);
   if (!kind || (made && !shapes)) return null;
   if (kind === "fg" && shapes) {
-    const code = () => preview({ id, name, size, text, bytes, plain, link });
-    return one(`${id} ${name} 3D`, { kind: "step", name, size, text: "Code", made: true, file: bytes, now: shapes, plain: code, as: instead(bytes, code) });
+    const code = () => preview({ id, name, size, text, bytes, plain, link, fill });
+    return one(`${id} ${name} 3D`, { kind: "step", name, size, text: "Code", made: true, file: bytes, now: shapes, plain: code, as: instead(bytes, code), fill });
   }
-  return one(`${id} ${name}`, { kind, name, size, text, made, file: bytes, now: made ? shapes : bytes, plain, link, beside });
+  return one(`${id} ${name}`, { kind, name, size, text, made, file: bytes, now: made ? shapes : bytes, plain, link, beside, fill, none });
 }
 
 // a change of a file: `old` and `now` are the ways to its bytes, null where

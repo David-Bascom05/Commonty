@@ -41,19 +41,19 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
 /// (the window then shows the file card). The person's own files and the files of a page; a shared
 /// space's file is shown as its card until it is read here the same way
 #[tauri::command(async)]
-pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String> { device.in_one_sitting(|| {
+pub fn open_pdf(device: State<'_, Device>, name: String, room: Option<(f64, f64)>) -> Result<u64, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
-    if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::open(&device, device.page_file(&name)?); }
+    if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::begun(&device, crate::pdf::open(&device, device.page_file(&name)?)?, room); }
     if device.settings().space.is_some() { return Err("not shown here".into()); }
-    crate::pdf::open_file(&device, name)
+    crate::pdf::begun(&device, crate::pdf::open_file(&device, name)?, room)
 })}
 
 /// A mail attachment shown as a PDF: the session for `mountPdf`, or why not
 /// (the window then offers only Save)
 #[tauri::command(async)]
-pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String> { device.in_one_sitting(|| {
+pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize, room: Option<(f64, f64)>) -> Result<u64, String> { device.in_one_sitting(|| {
     let (name, bytes) = device.attachment(&id, index)?;
-    crate::pdf::open_attached(&device, name, bytes)
+    crate::pdf::begun(&device, crate::pdf::open_attached(&device, name, bytes)?, room)
 })}
 
 #[tauri::command(async)]
@@ -841,6 +841,13 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 /// come by the `pdf:` scheme (lib.rs), not through here
 #[tauri::command(async)]
 pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    // a password is wiped once it was tried
+    if action["do"] == "unlock" {
+        let mut action = action;
+        let out = crate::pdf::handle(&device, &action);
+        if let serde_json::Value::String(p) = &mut action["password"] { zeroize::Zeroize::zeroize(p); }
+        return out;
+    }
     if action["do"] == "openLink" {
         use tauri_plugin_opener::OpenerExt;
         app.opener().open_url(crate::pdf::link(&device, &action)?, None::<&str>).map_err(|e| e.to_string())?;
@@ -1293,6 +1300,35 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         {
             let _ = (&app, folders);
             return device.upload_bytes(commonty_app_device::android::pick_files(PHONE_MOST).map_err(|e| if e.starts_with("too large") { "Too large for a phone: 500 MB at once".into() } else { e })?, to);
+        }
+    }
+    if let commonty_app_device::files::Action::Download { names } = &action {
+        device.unlocked_here()?;
+        let one = names.first().filter(|n| names.len() == 1 && !n.ends_with('/'));
+        let name = one.map(|n| commonty_app_device::downloads::file_name(n));
+        #[cfg(not(target_os = "android"))]
+        {
+            use tauri_plugin_dialog::DialogExt;
+            let path = |p: tauri_plugin_dialog::FilePath| p.into_path().map_err(|e| format!("saving here is not built on this system: {e}"));
+            return match (one, name) {
+                (Some(n), Some(name)) => match app.dialog().file().set_title("Download").set_file_name(&name).blocking_save_file() {
+                    Some(p) => device.download_as(n, path(p)?),
+                    None => device.uploads(),
+                },
+                _ => match app.dialog().file().set_title("Download to").blocking_pick_folder() {
+                    Some(p) => device.download_into(names, &path(p)?),
+                    None => device.uploads(),
+                },
+            };
+        }
+        #[cfg(target_os = "android")]
+        {
+            let (Some(n), Some(name)) = (one, name) else { return Err("One file at a time on a phone".into()) };
+            let bytes = device.file_whole(n, PHONE_MOST as u64)?;
+            return match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+                Err(e) if e != "not saved" => Err(e),
+                _ => device.uploads(),
+            };
         }
     }
     let _ = &app;

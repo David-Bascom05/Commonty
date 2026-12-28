@@ -6,7 +6,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { failure } from "../../kit/failure.js";
-import { mountPdf } from "../../shared/pdf/pdf.js";
+import { mountPdf, roomOf } from "../../shared/pdf/pdf.js";
 import { keeps } from "../../kit/keeps.js";
 import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
@@ -599,7 +599,7 @@ async function openPdf(id, a) {
   if (pdf) return;
   const mine = pdf = {};
   try {
-    const session = await invoke("open_mail_pdf", { id, index: a.index });
+    const session = await invoke("open_mail_pdf", { id, index: a.index, room: roomOf(screen.root) });
     // the mail was left while it was opened: nothing is to hold it
     if (pdf !== mine) { invoke("pdf", { action: { do: "close", session } }).catch(() => {}); return; } // the lock drops one that could not be closed
     const over = mine.over = el("div", { className: "pdf-over" });
@@ -608,6 +608,7 @@ async function openPdf(id, a) {
     mine.shown = mountPdf(over, {
       session, title: a.name, onClose: shutPdf,
       call: (action) => invoke("pdf", { action }),
+      begunUrl: `${base}${session}/begun`,
       tileUrl: (s, page, scale) => `${base}${s}/${page}/${scale}`,
     });
   } catch (err) { if (pdf === mine) shutPdf(); fail(err); }

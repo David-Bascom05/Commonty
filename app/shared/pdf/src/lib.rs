@@ -18,6 +18,7 @@ use commonty_pdf_edit::lines::{lines, width, PAD};
 use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// How many PDFs one window keeps open at once
@@ -28,7 +29,7 @@ pub const MAX_OPEN: usize = 8;
 pub enum Failure {
     /// not a PDF
     NotPdf,
-    /// encrypted, and not with the empty password
+    /// encrypted, and the password given (none: the empty one) does not open it
     Encrypted,
     /// past a limit, or too broken to read: what it was
     Unreadable(String),
@@ -107,12 +108,56 @@ impl Info {
     }
 }
 
+// a page's PNG
+type Picture = Result<Vec<u8>, Failure>;
+
+/// A picture of a page the window asks for
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Which {
+    /// the first page's, begun as the file was opened
+    Begun,
+    /// a page, from 0, and its scale, without the marks: the window draws those over it
+    Page(usize, f64),
+    /// the same with its marks, for paper and wherever the window draws none
+    Whole(usize, f64),
+}
+
+/// What an address of the shell's `pdf:` scheme asks for: "/<session>/<page>/<scale>", the same and
+/// "/whole", or "/<session>/begun"
+pub fn asked(path: &str) -> Option<(u64, Which)> {
+    let (id, which) = path.trim_start_matches('/').split_once('/')?;
+    let which = if which == "begun" { Which::Begun } else {
+        let (page, scale) = which.split_once('/')?;
+        let page = page.parse().ok()?;
+        match scale.strip_suffix("/whole") {
+            Some(scale) => Which::Whole(page, scale.parse().ok()?),
+            None => Which::Page(page, scale.parse().ok()?),
+        }
+    };
+    Some((id.parse().ok()?, which))
+}
+
+// the scale the window will ask for (`scaleFor` in app/web/shared/pdf/pdf.js)
+fn first_scale(p: &commonty_pdf::Page, (wide, dots): (f64, f64)) -> Option<f64> {
+    // before `min` and `max`, which pass over what is no number
+    if !wide.is_finite() || !dots.is_finite() {
+        return None;
+    }
+    let (w, h) = p.size();
+    let across = (wide - 32.0).min(w * 1.5);
+    let most = (16e6 / (w * h)).sqrt().min(8.0);
+    let scale = (across * dots / w / 0.25).round().min((most / 0.25).floor()).max(1.0) * 0.25;
+    (across > 0.0 && dots > 0.0 && scale.is_finite()).then_some(scale)
+}
+
 pub struct Viewer {
     doc: Document,
     pages: Vec<commonty_pdf::Page>,
     info: Info,
     /// where its links go, read at the first that is asked for
     places: OnceLock<Places>,
+    // the first page's picture, begun as the file was opened
+    begun: Mutex<Option<Receiver<Picture>>>,
 }
 
 /// One line of a page's text, where it is on the page as shown (points from the top left)
@@ -135,10 +180,17 @@ pub struct Hit {
 /// The most hits a search gives, and the longest query it takes
 pub const MAX_HITS: usize = 500;
 pub const MAX_QUERY: usize = 200;
+/// How long one go of a search takes, but for the page it is at
+const SEARCH_MS: u128 = 20;
 
 impl Viewer {
     pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure> {
-        let doc = Document::open(bytes, Limits::default(), cancel).map_err(|e| match e {
+        Viewer::open_with(bytes, "", cancel)
+    }
+
+    /// The same of a file that wants a password. It is not kept
+    pub fn open_with(bytes: impl Into<Arc<Vec<u8>>>, password: &str, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let doc = Document::open_with(bytes, password, Limits::default(), cancel).map_err(|e| match e {
             Error::NotPdf => Failure::NotPdf,
             Error::Encrypted => Failure::Encrypted,
             Error::Cancelled => Failure::Stopped,
@@ -154,7 +206,7 @@ impl Viewer {
             pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height } }).collect(),
             warnings: doc.warnings().len(),
         };
-        Ok(Viewer { doc, pages, info, places: OnceLock::new() })
+        Ok(Viewer { doc, pages, info, places: OnceLock::new(), begun: Mutex::new(None) })
     }
 
     /// The lines of page `n` (counted from 0), as the window lays them over the picture of the page
@@ -164,25 +216,55 @@ impl Viewer {
         Ok(t.lines().into_iter().map(|l| TextLine { bounds: l.view_box(page), text: l.text }).collect())
     }
 
-    /// The lines that hold `query` (every word of it, in any case), page by page; stops at `MAX_HITS` or when stopped
-    pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure> {
+    /// The lines that hold `query` (every word of it, in any case) from page `from` on, page by page, as far as
+    /// `SEARCH_MS` or `MAX_HITS` goes, and the page to go on from: none when the last was looked through.
+    /// A search of hundreds of pages is many of these, so that the first match is not kept waiting for the last
+    pub fn search(&self, query: &str, from: usize, cancel: &Cancel) -> Result<(Vec<Hit>, Option<usize>), Failure> {
         let words: Vec<String> = query.chars().take(MAX_QUERY).collect::<String>().split_whitespace().map(str::to_lowercase).collect();
         let mut hits = vec![];
         if words.is_empty() {
-            return Ok(hits);
+            return Ok((hits, None));
         }
-        for n in 0..self.pages.len() {
+        let begun = std::time::Instant::now();
+        for n in from..self.pages.len() {
+            if n > from && (hits.len() >= MAX_HITS || begun.elapsed().as_millis() >= SEARCH_MS) {
+                return Ok((hits, Some(n)));
+            }
             for (i, l) in self.text(n, cancel)?.into_iter().enumerate() {
                 let low = l.text.to_lowercase();
                 if words.iter().all(|w| low.contains(w.as_str())) {
                     hits.push(Hit { page: n, line: i, text: l.text, bounds: l.bounds });
-                    if hits.len() >= MAX_HITS {
-                        return Ok(hits);
-                    }
                 }
             }
         }
-        Ok(hits)
+        Ok((hits, None))
+    }
+
+    /// The first page's picture for a window `room` wide, in its own dots and how many of the screen's each has:
+    /// what is given back draws it, on a thread of the caller's, while the window is still being told of the
+    /// file. It is asked for as `Which::Begun`. None: the window has not said how wide it is
+    pub fn begin(self: &Arc<Self>, room: Option<(f64, f64)>) -> Option<impl FnOnce() + Send + 'static> {
+        let scale = first_scale(self.pages.first()?, room?)?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.begun.lock().unwrap_or_else(|e| e.into_inner()) = Some(rx);
+        let me = self.clone();
+        // nobody waits for it any more: the file was closed
+        Some(move || drop(tx.send(me.tile(0, scale, &Cancel::new()))))
+    }
+
+    /// The picture the window asks for (`asked`)
+    pub fn picture(&self, which: Which, stop: &Cancel) -> Result<Vec<u8>, Failure> {
+        match which {
+            Which::Begun => self.begun(),
+            Which::Page(n, scale) => self.tile(n, scale, stop),
+            Which::Whole(n, scale) => self.drawn(n, scale, self.doc.limits().page_ms, true, stop),
+        }
+    }
+
+    /// The picture `begin` began, once: waited for if it is still being drawn
+    fn begun(&self) -> Result<Vec<u8>, Failure> {
+        let rx = self.begun.lock().unwrap_or_else(|e| e.into_inner()).take();
+        rx.and_then(|rx| rx.recv().ok()).unwrap_or(Err(Failure::Fixed("no picture was begun")))
     }
 
     /// Page `n` (from 0) drawn at `scale` pixels per point as a PNG. It runs on the caller's thread, which is
@@ -193,6 +275,10 @@ impl Viewer {
     }
 
     pub fn tile_within(&self, n: usize, scale: f64, ms: u64, stop: &Cancel) -> Result<Vec<u8>, Failure> {
+        self.drawn(n, scale, ms, false, stop)
+    }
+
+    fn drawn(&self, n: usize, scale: f64, ms: u64, whole: bool, stop: &Cancel) -> Result<Vec<u8>, Failure> {
         if stop.stopped() {
             return Err(Failure::Stopped);
         }
@@ -227,7 +313,8 @@ impl Viewer {
         };
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // the marks the window draws over it are not in the picture too
-            self.doc.render_page(&unmarked(&self.doc, page), scale, &work).and_then(|b| b.to_png())
+            let bare = (!whole).then(|| unmarked(&self.doc, page));
+            self.doc.render_page(bare.as_ref().unwrap_or(page), scale, &work).and_then(|b| b.to_png())
         }));
         let _ = done.send(());
         let _ = dog.join();
@@ -394,7 +481,7 @@ impl Viewer {
         let there = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?;
         Ok(there.iter().map(|f| {
             let [r, g, b] = f.mark.color;
-            let answers: Vec<Value> = f.answers.iter().map(|(by, text)| json!({ "by": by, "text": text })).collect();
+            let answers: Vec<Value> = f.answers.iter().map(|a| json!({ "at": a.at, "by": a.by, "text": a.text })).collect();
             let mut out = json!({ "at": f.at, "color": format!("#{r:02x}{g:02x}{b:02x}"), "text": f.mark.text, "by": f.by, "answers": answers });
             match &f.mark.shape {
                 Shape::Text { at, size, wide } => {
@@ -409,11 +496,32 @@ impl Viewer {
                     }
                 }
                 Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
+                Shape::Line { boxes, through } => (out["kind"], out["boxes"]) = (json!(if *through { "strike" } else { "underline" }), json!(boxes)),
                 Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
                 Shape::Draw { lines, width } => (out["kind"], out["lines"], out["width"]) = (json!("draw"), json!(lines), json!(width)),
             }
             out
         }).collect())
+    }
+
+    /// Its comments from page `from` on, as far as `SEARCH_MS` goes, and the page to go on from: the marks that
+    /// hold words beside the page, or answers, each as `marks` has it, with its `page`
+    pub fn comments(&self, from: usize) -> Result<(Vec<Value>, Option<usize>), Failure> {
+        let (begun, mut out) = (std::time::Instant::now(), vec![]);
+        for n in from..self.pages.len() {
+            if n > from && (out.len() >= MAX_HITS || begun.elapsed().as_millis() >= SEARCH_MS) {
+                return Ok((out, Some(n)));
+            }
+            let Value::Array(there) = self.marks(n)? else { continue };
+            out.extend(there.into_iter().filter(|m| {
+                let on_page = m["kind"] == "text" || m["kind"] == "stamp";
+                m["answers"].as_array().is_some_and(|a| !a.is_empty()) || (!on_page && m["text"] != "")
+            }).map(|mut m| {
+                m["page"] = json!(n);
+                m
+            }));
+        }
+        Ok((out, None))
     }
 
     fn places(&self, cancel: &Cancel) -> Result<&Places, Failure> {
@@ -475,8 +583,24 @@ pub type Guests = HashMap<u64, Arc<Viewer>>;
 
 /// The PDFs open in a window, by the id the app handed its window code
 #[derive(Default)]
-pub struct Sessions {
-    next: Mutex<(u64, HashMap<u64, Arc<Viewer>>)>,
+pub struct Sessions(Mutex<Held>);
+
+#[derive(Default)]
+struct Held {
+    last: u64,
+    open: HashMap<u64, Arc<Viewer>>,
+    // files that want a password, as they came, until it is given; the password itself is never here
+    locked: HashMap<u64, Arc<Vec<u8>>>,
+}
+
+impl Held {
+    fn full(&self) -> bool {
+        self.open.len() + self.locked.len() >= MAX_OPEN
+    }
+    fn next(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
 }
 
 impl Sessions {
@@ -484,43 +608,84 @@ impl Sessions {
         Sessions::default()
     }
 
-    /// Reads `bytes` as a PDF and keeps it open; the id is what the app gives its window code
+    /// Reads `bytes` as a PDF and keeps it open; the id is what the app gives its window code. One that wants a
+    /// password is kept closed under its id: `info` says so, and `unlock` opens it
     pub fn open(&self, bytes: Vec<u8>, cancel: &Cancel) -> Result<u64, Failure> {
-        if self.lock().1.len() >= MAX_OPEN {
+        if self.lock().full() {
             return Err(Failure::TooMany);
         }
-        self.add(Viewer::open(bytes, cancel)?)
+        let bytes = Arc::new(bytes);
+        let read = match Viewer::open_with(bytes.clone(), "", cancel) {
+            Ok(v) => Some(Arc::new(v)),
+            Err(Failure::Encrypted) => None,
+            Err(e) => return Err(e),
+        };
+        self.put(|g, id| match read {
+            Some(v) => drop(g.open.insert(id, v)),
+            None => drop(g.locked.insert(id, bytes)),
+        })
     }
 
     fn add(&self, v: Viewer) -> Result<u64, Failure> {
-        let v = Arc::new(v);
+        self.put(|g, id| drop(g.open.insert(id, Arc::new(v))))
+    }
+
+    // under an id of its own, if there is room
+    fn put(&self, put: impl FnOnce(&mut Held, u64)) -> Result<u64, Failure> {
         let mut g = self.lock();
-        if g.1.len() >= MAX_OPEN {
+        if g.full() {
             return Err(Failure::TooMany);
         }
-        g.0 += 1;
-        let id = g.0;
-        g.1.insert(id, v);
+        let id = g.next();
+        put(&mut g, id);
         Ok(id)
+    }
+
+    /// Whether `id` waits for its password
+    pub fn locked(&self, id: u64) -> bool {
+        self.lock().locked.contains_key(&id)
+    }
+
+    /// Whether `id` is open, or waits for its password
+    pub fn holds(&self, id: u64) -> bool {
+        let g = self.lock();
+        g.open.contains_key(&id) || g.locked.contains_key(&id)
+    }
+
+    /// Opens a file that waits for its password, under the same id. False: it is another password. The password
+    /// is neither kept nor in any error
+    pub fn unlock(&self, id: u64, password: &str, cancel: &Cancel) -> Result<bool, Failure> {
+        let bytes = self.lock().locked.get(&id).cloned().ok_or(Failure::Fixed("This PDF is not open."))?;
+        let v = match Viewer::open_with(bytes, password, cancel) {
+            Err(Failure::Encrypted) => return Ok(false),
+            v => v?,
+        };
+        let mut g = self.lock();
+        // closed meanwhile: it stays closed
+        if g.locked.remove(&id).is_some() {
+            g.open.insert(id, Arc::new(v));
+        }
+        Ok(true)
     }
 
     /// `v` in the place of the open PDF `id`, under an id of its own, so that
     /// no picture of the old one is taken for the new. None: `id` is not open
     pub fn replace(&self, id: u64, v: Viewer) -> Option<u64> {
         let mut g = self.lock();
-        g.1.remove(&id)?;
-        g.0 += 1;
-        let new = g.0;
-        g.1.insert(new, Arc::new(v));
+        g.open.remove(&id)?;
+        let new = g.next();
+        g.open.insert(new, Arc::new(v));
         Some(new)
     }
 
     pub fn close(&self, id: u64) {
-        self.lock().1.remove(&id);
+        let mut g = self.lock();
+        g.open.remove(&id);
+        g.locked.remove(&id);
     }
 
     pub fn get(&self, id: u64) -> Option<Arc<Viewer>> {
-        self.lock().1.get(&id).cloned()
+        self.lock().open.get(&id).cloned()
     }
 
     /// The open PDFs the pages in `action` are `"from"`. An error: one is no longer open
@@ -536,18 +701,25 @@ impl Sessions {
 
     /// Everything open dropped (a lock)
     pub fn close_all(&self) {
-        self.lock().1.clear();
+        let mut g = self.lock();
+        g.open.clear();
+        g.locked.clear();
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, (u64, HashMap<u64, Arc<Viewer>>)> {
-        self.next.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "text" | "links" | "contents" | "search" | "marks" | "words" | "fields" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
         match action["do"].as_str() {
+            Some("info") if self.locked(id) => Ok(json!({ "locked": true })),
+            Some("unlock") => {
+                let password = action["password"].as_str().ok_or("no password")?;
+                self.unlock(id, password, &Cancel::new()).map(|open| json!({ "open": open })).map_err(|e| e.to_string())
+            }
             Some("info") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let i = v.info();
@@ -578,11 +750,18 @@ impl Sessions {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 Ok(json!({ "contents": v.outline(&Cancel::new()).map_err(|e| e.to_string())? }))
             }
+            Some("comments") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let from = usize::try_from(action["from"].as_u64().unwrap_or(0)).map_err(|_| "no such page")?;
+                let (comments, next) = v.comments(from).map_err(|e| e.to_string())?;
+                Ok(json!({ "comments": comments, "next": next }))
+            }
             Some("search") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let q = action["query"].as_str().ok_or("no query")?;
-                let hits = v.search(q, &Cancel::new()).map_err(|e| e.to_string())?;
-                Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text, "box": h.bounds })).collect::<Vec<_>>() }))
+                let from = action["page"].as_u64().unwrap_or(0) as usize;
+                let (hits, next) = v.search(q, from, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "next": next, "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text, "box": h.bounds })).collect::<Vec<_>>() }))
             }
             Some(what @ ("marks" | "words")) => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
@@ -670,14 +849,17 @@ fn rowed(rows: &[String], size: f64) -> Value {
 }
 
 /// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
-/// a highlight with its `boxes`, a note with its `spot`, a
-/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed
+/// a highlight, an underline and a strike (a line through) with their `boxes`, a note with its `spot`, a
+/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed.
+/// `"answers": [[page, at, text]]` are said to the marks at those places; an answer goes by `gone`
 pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
     let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
     let new = marks["new"].as_array()?.iter().map(|m| {
+        let boxes = || m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>();
         let shape = match m["kind"].as_str()? {
-            "highlight" => Shape::Highlight(m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>()?),
+            "highlight" => Shape::Highlight(boxes()?),
+            "underline" | "strike" => Shape::Line { boxes: boxes()?, through: m["kind"] == "strike" },
             "draw" => Shape::Draw {
                 lines: serde_json::from_value(m["lines"].clone()).ok()?,
                 width: m["width"].as_f64()?,
@@ -694,7 +876,9 @@ pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
         let mark = Mark { color: color(&m["color"])?, shape, text: m["text"].as_str()?.to_string() };
         Some((int(&m["page"])?, if m["was"].is_null() { Change::On(mark) } else { Change::To(int(&m["was"])?, mark) }))
     });
-    gone.chain(new).collect()
+    let none = vec![];
+    let said = marks["answers"].as_array().unwrap_or(&none).iter().map(|a| Some((int(&a[0])?, Change::Answer(int(&a[1])?, a[2].as_str()?.to_string()))));
+    gone.chain(new).chain(said).collect()
 }
 
 fn bounds(b: &Value) -> Option<Bounds> {

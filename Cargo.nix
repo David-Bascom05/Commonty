@@ -6209,6 +6209,10 @@ rec {
             packageId = "commonty-projects";
           }
           {
+            name = "commonty-shapes";
+            packageId = "commonty-shapes";
+          }
+          {
             name = "commonty-shared-pdf";
             packageId = "commonty-shared-pdf";
           }

@@ -382,7 +382,7 @@ impl World {
 }
 
 // a 3D part: a block, and with `post` a smaller one on it, up to that height
-fn part(post: Option<f32>) -> String {
+pub fn part(post: Option<f32>) -> String {
     fn block(lo: [f32; 3], hi: [f32; 3]) -> String {
         let v = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
         [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
@@ -408,7 +408,7 @@ const BOARD: &str = r#"(kicad_pcb (version 20241229) (generator "commonty_walk")
 (segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#;
 
 /// A STEP file of one part, `name`, made of blocks, each by two corners
-fn step_blocks(name: &str, blocks: &[([f32; 3], [f32; 3])]) -> String {
+pub fn step_blocks(name: &str, blocks: &[([f32; 3], [f32; 3])]) -> String {
     let mut lines: Vec<String> = [
         "APPLICATION_CONTEXT('automotive design')",
         "PRODUCT_CONTEXT('',#1,'mechanical')",
