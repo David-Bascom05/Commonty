@@ -19,6 +19,7 @@ crate: pub mod lines
 crate: pub use arrange::
 crate: pub use contents::
 crate: pub use crop::
+crate: pub use details::
 crate: pub use forms::
 crate: pub use join::join
 crate: pub use lighter::
@@ -112,6 +113,16 @@ crate::cut: pub fn meets(q: &Quad, b: &Bounds) -> bool
 crate::cut: pub fn quad(m: Mat, [x0, y0, x1, y1]: Bounds) -> Quad
 crate::cut: pub type Point = (f64, f64)
 crate::cut: pub type Quad = [Point; 4]
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub by: [String; 2]
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub files: usize
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub said: [String; 4]
+crate::details: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub scripts: usize
+crate::details: impl Hidden
+crate::details: pub const MOST_SAID: usize
+crate::details: pub fn bared(doc: &Document, cancel: &Cancel) -> Result<Document, Refused>
+crate::details: pub fn details(doc: &Document, cancel: &Cancel) -> Result<Details, Refused>
+crate::details: pub fn tell(doc: &Document, to: &[String; 4], cancel: &Cancel) -> Result<Document, Refused>
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Choice { options: Vec<(String, String)>, typed: bool, list: bool }
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Text { lines: bool, most: Option<usize>, comb: bool }

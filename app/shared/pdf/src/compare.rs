@@ -49,7 +49,7 @@ fn read(v: &Viewer, pages: Range<usize>, cancel: &Cancel) -> Result<Vec<Word>, F
 }
 
 // as it reads: joined letters taken apart, and no marks for where a word may break
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
         match c {

@@ -18,12 +18,15 @@ mod compare;
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
-use commonty_pdf_edit::{contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// Places on pages: each page (from 0), and a box on it as it is shown
+pub type Boxes = Vec<(usize, Bounds)>;
 
 /// The most pictures one open PDF is given before it is saved, and how many bytes they are together
 const MOST_PHOTOS: usize = 100;
@@ -498,6 +501,11 @@ impl Viewer {
         if let Some(which) = runs(&action["run"]) {
             return self.run(which, &action["run"], cancel);
         }
+        if !action["details"].is_null() {
+            let to: [String; 4] = serde_json::from_value(action["details"].clone()).map_err(|_| Refused::OtherFile)?;
+            let make = std::panic::AssertUnwindSafe(|| tell(&self.doc, &to, cancel));
+            return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
+        }
         if !action["contents"].is_null() {
             let to = action["contents"].as_array().and_then(|a| a.iter().map(entry).collect::<Option<Vec<Entry>>>()).ok_or(Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| contents(&self.doc, &to, cancel));
@@ -569,6 +577,55 @@ impl Viewer {
         Ok((new.doc.data().to_vec(), left))
     }
 
+    /// Every place `text` stands at from page `from` on, in any case, as boxes of whole words by page, and the page to
+    /// go on from as `search` does. How it is spaced makes no difference, nor a line that ends in it. `inside`: in
+    /// longer words too
+    pub fn places_of(&self, text: &str, inside: bool, from: usize, cancel: &Cancel) -> Result<(Boxes, Option<usize>), Failure> {
+        let tight = |s: &str| -> Vec<char> { compare::plain(s).to_lowercase().chars().filter(|c| !c.is_whitespace()).collect() };
+        let what = tight(&text.chars().take(MAX_QUERY).collect::<String>());
+        let mut out = vec![];
+        if what.is_empty() {
+            return Ok((out, None));
+        }
+        let begun = std::time::Instant::now();
+        for (n, page) in self.pages.iter().enumerate().skip(from) {
+            if n > from && (out.len() >= MAX_HITS || begun.elapsed().as_millis() >= SEARCH_MS) {
+                return Ok((out, Some(n)));
+            }
+            let read = self.doc.page_text(page, cancel).map_err(|e| Failure::from(Refused::Pdf(e)))?;
+            let words = words(&read, page);
+            // every letter of the page, and which word it is of
+            let all: Vec<(char, usize)> = words.iter().enumerate().flat_map(|(i, w)| tight(&w.text).into_iter().map(move |c| (c, i))).collect();
+            let ends = |a: usize, b: usize| all[a].1 != all[b].1 || !all[a].0.is_alphanumeric() || !all[b].0.is_alphanumeric();
+            let mut at = 0;
+            while at + what.len() <= all.len() {
+                let end = at + what.len();
+                let is = all[at..end].iter().zip(&what).all(|(a, b)| a.0 == *b) && (inside || ((at == 0 || ends(at - 1, at)) && (end == all.len() || ends(end - 1, end))));
+                if !is {
+                    at += 1;
+                    continue;
+                }
+                for (i, w) in words.iter().enumerate().take(all[end - 1].1 + 1).skip(all[at].1) {
+                    match out.last_mut() {
+                        // one box for words that follow one another on a line
+                        Some((of, b)) if *of == n && i > all[at].1 && words[i - 1].run == w.run => *b = [b[0].min(w.bounds[0]), b[1].min(w.bounds[1]), b[2].max(w.bounds[2]), b[3].max(w.bounds[3])],
+                        _ => out.push((n, w.bounds)),
+                    }
+                }
+                at = end;
+            }
+            // what a page was cropped by is not shown, and cannot be covered
+            let (w, h) = page.size();
+            out.retain_mut(|(of, b)| {
+                if *of == n {
+                    *b = [b[0].max(0.0), b[1].max(0.0), b[2].min(w), b[3].min(h)];
+                }
+                b[2] - b[0] > 0.5 && b[3] - b[1] > 0.5
+            });
+        }
+        Ok((out, None))
+    }
+
     /// A copy that opens with `password` alone, made with the system's random bytes; the password is not kept
     pub fn with_password(&self, password: &str, random: &[u8; SEAL_RANDOM], cancel: &Cancel) -> Result<Vec<u8>, Failure> {
         let make = std::panic::AssertUnwindSafe(|| lock(&self.doc, password, random, cancel).map(|d| d.data().to_vec()));
@@ -594,6 +651,12 @@ impl Viewer {
             Refused::Unchanged => Failure::Fixed("This PDF would hardly get smaller."),
             e => e.into(),
         })
+    }
+
+    /// A copy without what it carries that its pages do not show
+    pub fn made_bare(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure> {
+        let make = std::panic::AssertUnwindSafe(|| bared(&self.doc, cancel).map(|d| d.data().to_vec()));
+        Ok(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??)
     }
 
     /// Where its form is filled in, page by page, and whether the form would
@@ -860,7 +923,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "compare" | "compareLook" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "details" | "places" | "compare" | "compareLook" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -931,6 +994,20 @@ impl Sessions {
             Some("totals") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 v.totals(action).map_err(|e| e.to_string())
+            }
+            // what the file says of itself, and how much it carries unseen
+            Some("details") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let read = std::panic::AssertUnwindSafe(|| details(&v.doc, &Cancel::new()).map_err(Failure::from));
+                let d = std::panic::catch_unwind(read).unwrap_or(Err(Failure::Crashed)).map_err(|e| e.to_string())?;
+                Ok(json!({ "said": d.said, "by": d.by, "files": d.files, "scripts": d.scripts }))
+            }
+            // every place of a word or a name, to be covered
+            Some("places") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let from = action["from"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+                let (boxes, next) = v.places_of(action["text"].as_str().ok_or("no text")?, action["inside"] == true, from, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "boxes": boxes, "next": next }))
             }
             // this PDF beside another that is open: what the words say in one and not in the other, and which pages are the same one
             Some("compare") => {

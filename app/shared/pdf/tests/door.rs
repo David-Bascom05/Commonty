@@ -518,3 +518,26 @@ fn two_versions_are_told_apart_by_their_words_and_their_looks() {
     let (r, _) = compared(&[""], &[one]);
     assert_eq!(r["changes"][0]["was"], json!({ "page": 0, "down": 0.0, "boxes": [], "text": "" }));
 }
+
+#[test]
+fn every_place_of_a_name_is_found_however_it_is_set() {
+    let s = Sessions::new();
+    let first = "BT /F1 12 Tf 14 TL 40 340 Td (Between Ann Smith, owner, and ANN) Tj T* (SMITH\\'s blacksmith Annsmithson.) Tj ET";
+    // letters set apart one by one, and a line up the page
+    let second = "BT /F1 12 Tf 40 340 Td 6 Tc (Ann Smith) Tj ET BT /F1 12 Tf 0 1 -1 0 200 100 Tm (for Ann Smith) Tj ET";
+    let id = s.open(pages(&[first, "", second]), &Cancel::new()).unwrap();
+    let ask = |text: &str, inside: bool| s.handle(&json!({ "do": "places", "session": id, "text": text, "inside": inside })).unwrap();
+    let r = ask(" ann  smith", false);
+    let boxes: Vec<(usize, [f64; 4])> = serde_json::from_value(r["boxes"].clone()).unwrap();
+    // on the first page one of them ends a line, and is two boxes
+    assert_eq!((boxes.iter().filter(|b| b.0 == 0).count(), &r["next"]), (3, &json!(null)), "{r}");
+    let up = boxes.last().unwrap().1;
+    assert!(boxes.last().unwrap().0 == 2 && up[3] - up[1] > 40.0 && up[2] - up[0] < 14.0, "{r}");
+    let level: Vec<_> = boxes.iter().filter(|b| b.0 == 2 && b.1[2] < 180.0).collect();
+    assert!(level.iter().map(|b| b.1[2] - b.1[0]).sum::<f64>() > 80.0, "{r}");
+    assert_eq!(ask("smith", false)["boxes"].as_array().unwrap().iter().filter(|b| b[0] == 0).count(), 2);
+    assert_eq!(ask("smith", true)["boxes"].as_array().unwrap().iter().filter(|b| b[0] == 0).count(), 4);
+    for none in ["", "  ", "Jones"] {
+        assert_eq!(ask(none, true), json!({ "boxes": [], "next": null }));
+    }
+}

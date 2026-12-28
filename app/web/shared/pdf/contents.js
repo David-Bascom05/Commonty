@@ -13,7 +13,6 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { menuButton } from "../../kit/menu.js";
 import { popup } from "../../kit/popup.js";
 
 const MOST = 1000;         // lines changed here
@@ -26,6 +25,8 @@ export function pdfContents({ ask, count, at, onSaved, onLeft }) {
   function open(headings) {
     if (headings.length > MOST) throw new Error("This contents list is too long to be changed here.");
     lines ??= headings.map((h, of) => ({ of, title: h.title, depth: h.depth, page: h.page ?? null, had: h.page ?? null }));
+    // read when it is needed: the app starts without it
+    const menus = import("../../kit/menu.js");
     const body = el("div", { className: "pdfv-lines", role: "list" });
     const wrong = el("div");
     const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
@@ -55,7 +56,7 @@ export function pdfContents({ ask, count, at, onSaved, onLeft }) {
       const page = el("c-field", { label: "Page", bare: true, inputmode: "numeric", value: line.typed ?? (line.page === null ? "" : String(line.page + 1)), disabled: line.page === null });
       page.addEventListener("input", () => { line.typed = page.value; page.error = ""; changed = true; });
       const more = el("c-iconbutton", { icon: "more", label: "Move or remove" });
-      menuButton(more, () => {
+      menus.then(({ menuButton }) => menuButton(more, () => {
         const i = lines.indexOf(line), up = before(i), next = end(i), last = next >= lines.length || lines[next].depth < line.depth;
         const deep = Math.max(...lines.slice(i, next).map((l) => l.depth));
         return [
@@ -65,7 +66,7 @@ export function pdfContents({ ask, count, at, onSaved, onLeft }) {
           { label: "Move out", icon: "previous", disabled: !line.depth, onpick: () => { deeper(i, -1); moved(line); } },
           "-",
           { label: next - i > 1 ? "Remove, with the lines under it" : "Remove", icon: "trash", danger: true, onpick: () => { lines.splice(i, next - i); moved(lines[Math.min(i, lines.length - 1)]); } }];
-      }, { label: "Move or remove", align: "end" });
+      }, { label: "Move or remove", align: "end" })).catch(() => {}); // the viewer has read it already
       line.row = el("div", { className: "pdfv-heading", role: "listitem", style: `--deep: ${Math.min(line.depth, 6)}` }, title, page, more);
       Object.assign(line, { titled: title, paged: page });
       return line.row;

@@ -14,6 +14,7 @@ mod anew;
 mod append;
 mod arrange;
 mod contents;
+mod details;
 mod crop;
 mod cut;
 mod forms;
@@ -34,6 +35,7 @@ mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
 pub use contents::{contents, Entry, To, DEEPEST, MOST_LINES, MOST_TITLE};
+pub use details::{bared, details, tell, Details, MOST_SAID};
 pub use crop::{crop, LEAST_PAGE};
 pub use forms::{fields, fill, has_form, has_sums, totals, Field, Kind};
 pub use join::join;

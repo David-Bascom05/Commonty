@@ -143,13 +143,16 @@ impl PageText {
     }
 }
 
+// a letter, and where it starts and ends and its baseline, turned level
+type Levelled<'a> = (&'a TextGlyph, (f64, f64, f64));
+
 // the lines of letters that read the same way
 fn level(glyphs: Vec<&TextGlyph>) -> Vec<Line> {
     // (start, end, baseline)
-    let mut order: Vec<(&TextGlyph, (f64, f64, f64))> = glyphs.into_iter().map(|g| (g, g.level())).collect();
+    let mut order: Vec<Levelled> = glyphs.into_iter().map(|g| (g, g.level())).collect();
     // stable: glyphs shown in the order of the stream keep it where they sit at one place
     order.sort_by(|a, b| b.1 .2.partial_cmp(&a.1 .2).unwrap_or(std::cmp::Ordering::Equal));
-    let mut lines: Vec<Vec<(&TextGlyph, (f64, f64, f64))>> = vec![];
+    let mut lines: Vec<Vec<Levelled>> = vec![];
     for g in order {
         match lines.last_mut() {
             Some(l) if (l[0].1 .2 - g.1 .2).abs() <= 0.3 * g.0.size.max(l[0].0.size) => l.push(g),

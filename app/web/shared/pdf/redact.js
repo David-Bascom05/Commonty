@@ -15,6 +15,8 @@ import { confirmPopup, popup } from "../../kit/popup.js";
 import { boxed, nearest } from "./words.js";
 
 const MOVED = 4;           // the window's pixels a pointer goes before it covers
+const SAME = 0.1;          // points: a box from a click is rounded
+const MOST = 5000;         // places covered at once
 const LEAST = 2;           // the sides of a box, in points, at least
 
 const click = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
@@ -34,6 +36,7 @@ export function pdfRedact(root, pages, { ask, onReplaced, onDone }) {
   let choice = null;         // the popup that asks where it goes
 
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
+  const finds = button("Cover every…", findAll);
   const undoes = button("Undo", undo);
   const leaves = button("Done", () => leave());
   const makes = button("Save", make, "primary");
@@ -42,7 +45,7 @@ export function pdfRedact(root, pages, { ask, onReplaced, onDone }) {
   const wrong = el("div", { className: "pdfv-wrong" });
   const bars = el("div", { className: "pdfv-marking" },
     el("div", { className: "pdfv-bar" }, el("b", { className: "pdfv-name", text: "Redact" }), said,
-      el("span", { className: "pdfv-acts" }, deletes, undoes, leaves, makes)), wrong);
+      el("span", { className: "pdfv-acts" }, deletes, finds, undoes, leaves, makes)), wrong);
 
   const holds = () => now.length > 0;
   const place = ([l, t, r, b], { w, h }) => `left:${l / w * 100}%;top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%`;
@@ -68,7 +71,7 @@ export function pdfRedact(root, pages, { ask, onReplaced, onDone }) {
     near.forEach((_, page) => draw(page));
     undoes.disabled = making || !before.length;
     makes.disabled = making || !holds();
-    leaves.disabled = making;
+    leaves.disabled = finds.disabled = making;
     deletes.hidden = !picked;
     deletes.disabled = making;
     const label = holds() ? "Cancel" : "Done";
@@ -92,6 +95,45 @@ export function pdfRedact(root, pages, { ask, onReplaced, onDone }) {
     now = before.pop();
     picked = null;
     show();
+  }
+
+  // every place of a word, a name or a number: as one step, to be undone as one
+  function findAll() {
+    if (making) return;
+    const text = el("c-field", { label: "Word, name or number", maxlength: 200 });
+    const inside = el("c-check", { label: "Also inside longer words" });
+    const told = el("div");
+    const covers = button("Cover", cover, "primary");
+    let gone = false;
+    const p = choice = popup({ title: "Cover every place", className: "small", onclose: () => { gone = true; choice = null; },
+      body: el("div", { className: "pdfv-ask" }, text, inside, el("p", { className: "c-popup-text", text: "Words in scans and pictures are not found. Cover those by hand." }), told),
+      foot: [button("Cancel", () => p.close()), covers] });
+    text.addEventListener("input", () => { text.error = ""; told.replaceChildren(); });
+    text.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); cover(); } });
+    text.focus();
+    async function cover() {
+      const what = text.value.trim();
+      if (covers.busy) return;
+      if (!what) { text.error = "Type what is to be covered."; text.focus(); return; }
+      covers.busy = true;
+      told.replaceChildren();
+      const all = [];
+      try {
+        for (let from = 0; from !== null;) {
+          const r = await ask({ do: "places", text: what, inside: inside.checked, from });
+          if (gone || closed) return;
+          all.push(...r.boxes);
+          from = r.next;
+          if (all.length > MOST) throw new Error(`“${what}” is there more than ${MOST} times. Type more of it.`);
+        }
+        // what is covered already is not covered twice
+        const fresh = all.filter(([page, b]) => !now.some((c) => c.page === page && c.box[0] <= b[0] + SAME && c.box[1] <= b[1] + SAME && c.box[2] >= b[2] - SAME && c.box[3] >= b[3] - SAME));
+        if (!fresh.length) { told.replaceChildren(el("c-notice", { text: all.length ? "Every place of it is covered already." : `“${what}” is not in the text of this PDF.` })); return; }
+        p.close();
+        change([...now, ...fresh.map(([page, box]) => ({ page, box }))]);
+      } catch (e) { if (!gone) told.replaceChildren(el("c-notice", { failure: String(e.message ?? e) })); }
+      finally { covers.busy = false; }
+    }
   }
 
   function put(page, boxes) {

@@ -43,6 +43,8 @@ import { lightCopy } from "./lighter.js";
 import { chooseOther } from "./add.js";
 import { comparePdfs } from "./compare.js";
 import { pdfContents } from "./contents.js";
+import { pdfDetails } from "./details.js";
+import { splitPdf } from "./split.js";
 import { pageNumbers, pageWatermark } from "./running.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
@@ -116,9 +118,11 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const saved = ({ name: as, signed, sizes: went }) => why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${as}”, beside the original.${went ? ` ${went}.` : ""}${signed ? " The copy no longer matches the signature." : ""}` }));
   const wholes = !arrange ? [] : [
     { label: "Compare", icon: "copy", open: () => openCompare() },
+    { label: "Split into several PDFs", icon: "fork", many: true, open: () => openSplit() },
     { label: "Change the contents list", icon: "list", open: () => openContents() },
     { label: "Page numbers", icon: "text", open: () => openRuns("numbers") },
     { label: "Watermark", icon: "stamp", open: () => openRuns("watermark") },
+    { label: "Details", icon: "info", open: () => openDetails() },
     { label: "Save a smaller copy", icon: "download", open: () => lightCopy({ ask, onSaved: saved }) },
     { label: "Save with a password", icon: "padlock", open: () => lockCopy({ ask, onSaved: saved }) },
     { label: "Save without the password", icon: "key", secret: true, open: () => ask({ do: "unlocked" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) }];
@@ -128,7 +132,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
         ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
     }
     m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() }))
-      .concat(wholes.filter((it) => !it.secret || secret).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
+      .concat(wholes.filter((it) => (!it.secret || secret) && (!it.many || sizes.length > 1)).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;
@@ -847,6 +851,22 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       const { contents } = await ask({ do: "contents" });
       if (!closed) outline.open(contents);
     } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e.message ?? e) })); }
+  }
+  async function openDetails() {
+    why.replaceChildren();
+    try {
+      await ask({ do: "arrange" });
+      const had = await ask({ do: "details" });
+      if (!closed) pdfDetails({ ask, had, onSaved: resaved, onCopy: (got) => { if (!closed) saved(got); } });
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
+  }
+  async function openSplit() {
+    why.replaceChildren();
+    try {
+      await ask({ do: "arrange" });
+      const { contents } = await ask({ do: "contents" });
+      if (!closed) splitPdf({ ask, count: sizes.length, headings: contents, onDone: (says) => { if (!closed) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); } });
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
   }
   // the numbers or the watermark over all pages
   async function openRuns(kind) {

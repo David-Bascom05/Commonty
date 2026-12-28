@@ -26,3 +26,18 @@ export function scale(pages) {
   const area = pages.reduce((sum, s) => sum + s.w * s.h, 0);
   return Math.min(SHARP, Math.max(LEAST, Math.sqrt(EASY / area)), Math.sqrt(MOST / area));
 }
+
+// A PDF split into several: [{ from, to, called }], `to` the page after the last: a part for each line at the top of the list
+export function byHeadings(headings, count) {
+  const cuts = [{ from: 0 }];
+  for (const h of headings.filter((h) => h.depth === 0 && h.page !== undefined).sort((a, b) => a.page - b.page)) {
+    const last = cuts.at(-1);
+    if (h.page > last.from) cuts.push({ from: h.page, called: h.title });
+    else last.called ??= h.title;
+  }
+  return cuts.map((c, i) => ({ ...c, to: cuts[i + 1]?.from ?? count }));
+}
+
+export function byPages(each, count) {
+  return Array.from({ length: Math.ceil(count / each) }, (_, i) => ({ from: i * each, to: Math.min(count, (i + 1) * each) }));
+}

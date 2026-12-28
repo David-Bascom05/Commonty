@@ -85,6 +85,16 @@ list of the differences. Nothing is written.
 - Limits: 400,000 words a file, 5,000 differences. A moved paragraph is told as gone in one place and new in another. A
   word that only looks different, such as one now bold, is told as "Looks different". Scans are compared by their looks alone.
 
+## What it says of itself, and what it carries unseen (`details.rs`)
+
+`app/web/shared/pdf/details.js`, under More. Title, author, subject and keywords are changed in the file's `/Info`. Its other account of itself (XMP)
+would go on saying the old ones, and is taken out; a file that must have it for PDF/A is then no longer one.
+
+The copy without hidden information is written anew, twice, so that nothing that is no longer led to is taken along. Gone are `/Info` and all XMP,
+attached files and the notes they hang on, scripts and actions that start, send or fetch something, small pictures of pages, and
+what other programs keep in it. Comments, links and hidden layers stay. A form keeps its answers, and its sums no longer work themselves out. The copy is
+read back, and nothing is saved if any of it is still there.
+
 ## Pages of another PDF (`join.rs`)
 
 Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window
@@ -296,7 +306,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Pages turned, moved, taken out | yes | yes | same |
 | PDFs joined | yes | yes | same |
 | Pages taken into a PDF of their own | yes | yes | same |
-| Split into many files, by pages, size or bookmarks | yes | yes | missing: picked pages, one file at a time |
+| Split into many files, by pages, size or bookmarks | yes | yes | same, not by size |
 | Crop | yes | yes, white edges by itself | different: by hand |
 | Page numbers, also with leading zeros and words | yes | yes | same (`running.rs`) |
 | Watermark | words or a picture | words or a picture | different: words |
@@ -312,9 +322,9 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Signed by drawing | yes | yes | same |
 | Signed with a certificate | yes | yes | waits for the owner |
 | Blacked out for good | yes | yes | same: the words, pictures and earlier versions under a box are gone, and it says what is still said elsewhere |
-| Every place of a word blacked out at once | yes | yes | missing |
-| Hidden things taken out (title, author, attachments, scripts) | yes | yes | missing on its own; redaction does it |
-| Title and author changed | yes | yes | missing |
+| Every place of a word blacked out at once | yes | yes | same, in text; not in scans |
+| Hidden things taken out (title, author, attachments, scripts) | yes | yes | same, in a copy (`details.rs`) |
+| Title and author changed | yes | yes | same (`details.rs`) |
 | Password put on, taken off | yes | yes | same |
 | What may be done with it limited (no printing) | yes | yes | not planned: other programs need not obey it |
 | Made smaller | yes | yes | same |
@@ -327,8 +337,8 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | To and from Word, Excel | yes | yes | not here: belongs to the documents app |
 | Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
 
-What is missing is built in this order, most used first: every place of a word, splitting into many,
-title and hidden things, then the others.
+What is missing and needs no library, most used first: the form made part of the page, blank pages found and pages put in twice,
+pages as pictures and pictures as a PDF, attachments, several pages on a sheet, pictures of a page moved.
 
 ## What it does not do
 
