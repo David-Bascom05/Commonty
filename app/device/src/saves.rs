@@ -448,6 +448,8 @@ struct Held {
     // started, which may have ended as storage took them in, or could not be
     // marked since
     cut: BTreeSet<String>,
+    // those that are damaged, or a newer version's: what is in them is not known
+    odd: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -476,6 +478,7 @@ impl Held {
         if k.kind == Kind::Sent {
             self.cut.remove(file);
         }
+        self.odd.remove(file);
         let of = self.apps.entry(k.app.clone()).or_default();
         if let Some(was) = of.files.insert(file.into(), Arc::new(k.head())) {
             of.uncount(&was);
@@ -485,6 +488,7 @@ impl Held {
 
     fn remove(&mut self, file: &str) {
         self.cut.remove(file);
+        self.odd.remove(file);
         for of in self.apps.values_mut() {
             if let Some(was) = of.files.remove(file) {
                 of.uncount(&was);
@@ -692,7 +696,10 @@ impl Folder {
                     let _ = std::fs::remove_file(path);
                 }
                 Ok(Ok(_)) => {}
-                Ok(Err(why)) => eprintln!("a save that cannot be read, left where it is ({file}): {why}"),
+                Ok(Err(why)) => {
+                    eprintln!("a save that cannot be read, left where it is ({file}): {why}");
+                    held.odd.insert(file);
+                }
                 Err(why) => {
                     if first {
                         eprintln!("a save that cannot be read now ({file}): {why}");
@@ -1307,6 +1314,14 @@ impl Folder {
         self.held(&mut guard(&self.state)).apps.iter().any(|(of, k)| k.here > 0 && app.is_none_or(|a| of == a))
     }
 
+    // whether something may wait that `waits` does not know of: the folder was
+    // not read, or a save in it could not be
+    fn unsure(&self) -> bool {
+        let mut s = guard(&self.state);
+        let held = self.held(&mut s);
+        held.unread.as_ref().is_none_or(|u| !u.is_empty()) || !held.odd.is_empty()
+    }
+
     /// Gives storage what is due (all of it with `all`), and forgets what the
     /// boxes have; how many went. A text goes in first and is let go here
     /// after: cut short, it goes in again as the same version. One that fails
@@ -1376,6 +1391,8 @@ impl Folder {
             };
             let done = match k.kind {
                 Kind::Done => Ok(()),
+                // another than the list had
+                Kind::Sent if k.given.is_some_and(|g| !c.heard_of(g.1)) => Ok(()),
                 Kind::Sent => {
                     let all = *there.entry(seen.app.clone()).or_insert_with_key(|app| c.on_boxes(&format!("{app}/")) && c.on_boxes(&format!("{}{app}/", commonty_app_core::apps::FOLDER)));
                     self.sent(c, &file, k, all)
@@ -2041,9 +2058,11 @@ impl Saves {
     }
 
     /// Whether this device's storage lacks something of this app's: until
-    /// then its own list and files are all there is. Asks no disk
+    /// then its own list and files are all there is. Also when that cannot be
+    /// told, as a save here does not read. Asks no disk once all were read
     pub fn waits(&self) -> bool {
-        self.folder().waits(Some(self.app))
+        let f = self.folder();
+        f.waits(Some(self.app)) || f.unsure()
     }
 
     /// What of this app's the boxes do not have yet, oldest first
@@ -2877,6 +2896,28 @@ mod tests {
             assert_eq!(f.waiting(None).len(), 2, "{what:?}");
             assert_eq!(f.waiting(None).iter().map(|w| w.bytes).sum::<u64>(), 12, "each counted once");
         }
+    }
+
+    // A text given to storage after the list of those on their way was made:
+    // its file is looked at again, and the text stays until others heard of it
+    #[test]
+    fn a_text_nobody_heard_of_stays_whatever_the_list_said() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        let first = save(&a, "one", None).unwrap();
+        f.give(&mut a, true);
+        let listed = f.kept(&file_of(N)).unwrap().unwrap();
+        a.sync().unwrap();
+        save(&a, "two", Some(first)).unwrap();
+        assert!(f.given(f.give_round(&mut a, |_| true), &mut vec![]));
+        a.flush().unwrap();
+        let k = f.kept(&file_of(N)).unwrap().unwrap();
+        assert!(a.on_boxes(N) && !a.heard_of(k.given.unwrap().1), "sent, and nobody was told");
+        f.held(&mut guard(&f.state)).insert(&file_of(N), &listed);
+        f.give(&mut a, true);
+        let k = f.kept(&file_of(N)).unwrap().unwrap();
+        assert!(k.kind == Kind::Sent && k.open(a.ring()).unwrap().1 == b"two");
     }
 
     // The app stops when storage has a text and its file does not say so yet:
