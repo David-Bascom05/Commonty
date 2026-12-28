@@ -1638,6 +1638,18 @@ const GIT_HOME_TIMED: &str = "(() => { window.__homeMs = -1; const t = performan
 // the page, then Git's home, which takes its fresh look of the list
 const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })";
 
+// The app opened by an add-device link, on a computer and on a phone: a join
+// already running goes on, and the code waits for Continue
+const ADD_LINK_WHILE_JOINING: Step = s("AddLinkWhileJoining", "__w.world({ opened: 'commonty://add#AAAA-BBBB-CCCC-DDDD' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=[...document.querySelectorAll('.c-toast')].some((x) => x.textContent.includes('already joining')) && document.querySelector('.approve-card h1')?.textContent === 'Almost there' && !document.querySelector('c-field#device-code')");
+const ADD_LINK: Step = s("AddLink", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.world({ opened: 'commonty://add#k7d2-p4x9-m2c8-qrtv' }).then(() => window.dispatchEvent(new Event('commonty-link'))), 300); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('#device-code input')?.value === 'K7D2-P4X9-M2C8-QRTV' && !document.querySelector('.approve-card')");
+const ADD_LINK_PHONE: Step = s("AddLinkPhone", "__w.world({ opened: 'https://commonty.org/add#M2C8-QRTV-K7D2-P4X9' }).then(() => document.dispatchEvent(new Event('visibilitychange'))); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('#device-code input')?.value === 'M2C8-QRTV-K7D2-P4X9' && !document.querySelector('.approve-card')");
+const ADD_LINK_CONTINUE: Step = s("AddLinkContinue", "__w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'");
+// a friend link is for one signed in, and says so
+const FRIEND_LINK_SIGNED_OUT: Step = s("FriendLinkSignedOut", "__w.world({ opened: 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kd' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=[...document.querySelectorAll('.c-toast')].some((x) => x.textContent.includes('Sign in first')) && !!document.querySelector('c-field#device-code')");
+// a phone without a screen lock: the link waits for one
+const ADD_LINK_NO_LOCK: Step = s("AddLinkNoLock", "__w.world({ needsLock: true, opened: 'https://commonty.org/add#QRTV-M2C8-P4X9-K7D2' }).then(() => window.dispatchEvent(new Event('commonty-account'))).then(() => { document.dispatchEvent(new Event('visibilitychange')); }); window.__r = 0; setTimeout(() => { window.__r = 1; }, 1200)", "=window.__r === 1 && document.querySelector('.gate h1')?.textContent === 'Set a screen lock on this phone first'");
+const ADD_LINK_LOCK_SET: Step = s("AddLinkLockSet", "__w.world({ needsLock: false })", "=document.querySelector('#device-code input')?.value === 'QRTV-M2C8-P4X9-K7D2' && !document.querySelector('.approve-card')");
+
 fn desktop() -> Vec<Step> {
     vec![
         s("Login", "", "c-field#name"),
@@ -1651,6 +1663,15 @@ fn desktop() -> Vec<Step> {
         // or a signed-in device's code is typed here
         s("TypeCode", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .out .link', 'Type a code from a signed-in device'), 300)", "c-field#device-code"),
         s("TypedCode", "__w.type('#device-code input', 'K7D2-P4X9-M2C8-QRTV'); __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        // a link that comes while this device joins does not take its place
+        ADD_LINK_WHILE_JOINING,
+        // an add-device link waits for Continue: as Linux and Windows hand it over, then as Android does
+        ADD_LINK,
+        ADD_LINK_PHONE,
+        FRIEND_LINK_SIGNED_OUT,
+        ADD_LINK_NO_LOCK,
+        ADD_LINK_LOCK_SET,
+        ADD_LINK_CONTINUE,
         // a phone starts at scanning, and the camera opens at once
         s("Welcome", "__w.click('.gate .out .link', 'Cancel'); __w.world({ camera: true }).then(() => import('./app.js')).then((a) => a.refresh().then(() => a.go('welcome')))", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer' && !document.querySelector('c-field#name')"),
         s("Scanned", "__w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'"),
@@ -3981,6 +4002,13 @@ fn android() -> Vec<Step> {
         // or a signed-in device's code is typed here
         s("TypeCode", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .out .link', 'Type the code instead'), 300)", "c-field#device-code"),
         s("TypedCode", "__w.type('#device-code input', 'K7D2-P4X9-M2C8-QRTV'); __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        ADD_LINK_WHILE_JOINING,
+        ADD_LINK,
+        ADD_LINK_PHONE,
+        FRIEND_LINK_SIGNED_OUT,
+        ADD_LINK_NO_LOCK,
+        ADD_LINK_LOCK_SET,
+        ADD_LINK_CONTINUE,
         // or the computer's code is scanned, the phone's own way
         // while the answer is waited for, the button says so
         s("Trying", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.world({ netSlow: 2000 }).then(() => { __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer'); }), 300)", "=document.querySelector('.gate c-button button')?.textContent === 'Trying…'"),

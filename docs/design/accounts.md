@@ -280,6 +280,8 @@ storage.md):
   code under it. The QR code is `https://commonty.org/add#<code>`: the code is
   after the `#`, which no server is sent, so a phone's camera app opens
   Commonty where it is installed and the download page where it is not. The
+  link fills the code in; nothing is asked until the person presses Continue,
+  and a join already running goes on. The
   new phone's first screen offers **Scan a code from your computer**; no
   username is typed.
 - **The new device shows the code** (a computer with no camera). No username
