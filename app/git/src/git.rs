@@ -350,6 +350,7 @@ fn stars_follow(d: &Device, me: &str) {
 pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;
     fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String>;
+    fn git_of(&self, space: Option<&str>, action: Action) -> Result<Value, String>;
     fn git_tidy(&self, me: &str, repo: Option<String>);
     fn order_git(&self);
     fn order_ready(&self);
@@ -360,6 +361,14 @@ impl GitExt for Device {
         self.git_in(self.settings().space.as_deref(), action)
     }
     fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String> {
+        let chooses = matches!(action, Action::Watch { level: Some(_), .. } | Action::Stars { tell: Some(_), .. });
+        let answer = self.git_of(space, action);
+        if chooses && answer.is_ok() {
+            crate::tell::chosen(self);
+        }
+        answer
+    }
+    fn git_of(&self, space: Option<&str>, action: Action) -> Result<Value, String> {
         if cfg!(target_os = "android") && changes(&action) {
             return Err("Git only reads on a phone".into());
         }

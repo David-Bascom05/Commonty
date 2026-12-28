@@ -1816,6 +1816,7 @@ dependencies = [
  "commonty-git",
  "commonty-git-keys",
  "commonty-shapes",
+ "commonty-shared-notify",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",

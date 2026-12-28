@@ -69,7 +69,7 @@ SCREENS = {
     "app/web/screens/home.css": ["shell"],
     "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],
     # what the apps share (app/web/shared/<name>): walked with every app that shows it
-    "app/web/shared/notify": ["shell", "projects"],
+    "app/web/shared/notify": ["shell", "projects", "git"],
     "app/web/shared/pdf": ["files", "pages", "mail"],
 }
 # shared by some services' screens alone, and what About shows (test_units.py)

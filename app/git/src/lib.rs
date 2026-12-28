@@ -23,6 +23,7 @@ pub mod keys;
 pub mod gitworld;
 pub mod local;
 pub mod shared;
+mod tell;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
@@ -53,6 +54,21 @@ impl Service for Git {
         // (branch protection's "a machine the author doesn't own")
         device.ask_runner_owners();
         device.order_git();
+    }
+    fn after_sync(&self, device: &Device) {
+        tell::news(device, false);
+    }
+    fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
+        if services.contains("git") {
+            tell::news(device, true);
+        }
+    }
+    // a repository is read when its page looks again: only the bell looks now
+    fn shared_changed(&self, device: &Device, ns: &commonty_accounts_worker::content::Namespace) -> Option<Result<(), String>> {
+        if ns.service == "git" {
+            tell::news(device, true);
+        }
+        None
     }
 }
 
