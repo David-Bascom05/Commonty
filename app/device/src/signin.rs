@@ -450,6 +450,16 @@ mod tests {
 
     use super::*;
 
+    // as tests/android/after.sh writes commonty-box-local's line into the file
+    #[test]
+    fn a_test_fleet_names_its_boxes() {
+        let fleet = serde_json::json!({ "testBoxes": [{ "place": "18446744073709551615", "path": "net:aa?direct=http://127.0.0.1:7481", "name": "test box" }, { "place": 5 }] });
+        let boxes = test_boxes(&fleet["testBoxes"]);
+        assert_eq!(boxes.len(), 1, "one that does not read is left out");
+        assert_eq!((boxes[0].place, boxes[0].name.as_str()), (u64::MAX, "test box"));
+        assert!(test_boxes(&fleet["none"]).is_empty());
+    }
+
     #[test]
     fn the_qr_code_is_square() {
         let rows = qr("ABCDE-FGHJK-MNPQR-STVWX-YZ012-345");
