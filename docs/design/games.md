@@ -80,8 +80,8 @@ opened on any router.
   it boots.
 - The network's relay is boxes, not Cloudflare (compute.md, Networking), so
   game traffic stays off Cloudflare's terms. A guest's device is served by
-  our relays on the pass its invite made (transport.md, Relays); the host
-  box's own check of the guest's key keeps it to its servers.
+  our relays (How a guest's device reaches its server); the host box's own
+  check of the guest's key keeps it to its servers.
 
 ## Guests
 
@@ -160,6 +160,136 @@ hack: Git's guests use it later (git.md, Who may post).
   asked; a removed member's links grant nothing; and only the guest's own close or an admin's remove
   ends a guest account. The names log's code is proved too
   (`proofs/code/README.md`, log).
+
+## How a guest's device reaches its server
+
+Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule and
+the ledger a server are built; the others are not yet. A guest's device gets one server's game ports
+and what its page shows, for as long as the owner lets it, and nothing else
+of the fleet.
+
+What a guest's key may reach:
+
+- At the box its server runs on: packets to and from that server's join
+  ports, and three asks about that server (`status`, `players`, `mods`:
+  the access table's `Join`). Storage, the feed, computers, other servers,
+  the console and the settings refuse it, as they do now
+  (`only_network`, `game.rs` `needs`).
+- The join ports are the catalogue's ports of that game, TCP and UDP, less
+  the ones an admin uses (RCON, telnet, web admin, remote API, metrics,
+  shutdown), which the catalogue names as closed. A port name that is
+  neither is a failing test, so a new game's port is never open unread. A
+  game that speaks RCON on its own port, as Source games do, is open there
+  for UDP, which is what they play over, and closed for TCP. The VM itself has no firewall (`core/games/guest.nix`): the box's router
+  holds the rule, `rules::guest_may`, for a guest's node only. Members keep
+  what they reach.
+- A packet from a guest is taken when it is TCP or UDP to an open port, and
+  one to a guest when it is from an open port, so a server cannot reach
+  into a guest's device either. A first fragment must hold its ports; later
+  fragments pass, as they are nothing without the first. Everything else is
+  dropped, ping too.
+- The games service tells the router each server's open ports every half
+  minute (`attach::open`, a line of its own on the attach socket). A server
+  whose ports the router does not know is closed to guests, never open. A port a mod opens by itself (a web
+  map, voice chat) is closed to guests until the catalogue names it.
+- At any box, one more ask: "my servers".
+
+"My servers":
+
+- The guest's device sends its account's chain and, just after it took an
+  invite, the signed ledger the accept was answered with. The box takes
+  both as records (`Keeper::take`, the checks every record gets) and passes
+  them to the other boxes, so the server's own box knows the device before
+  it connects.
+- The answer names only servers the guest reaches now, by the rule the
+  networks are made with (`records::networks`). For each: the controller's
+  signed placement, the server's address and the device's own on that
+  network, and the signed relay records of the box it runs on. No home
+  address, no users log, no ledger, no other guest's chain. A guest who
+  reaches nothing is answered with an empty list, the same as a stranger.
+- The device checks the placement's signature and that it names a server
+  the guest accepted, and the box against the signed boxes list. It makes
+  its network of those two nodes alone. It asks again when a connection
+  ends and twice a day (a placement lasts 36 hours), so a server that moved
+  is found.
+- First contact, while no box knows the device: through the storage
+  Worker's relay, which passes this one ask and nothing else for a key that
+  is no member's. The chain in it must be at a root in force in the users
+  Worker's signed roots table and list the key that signed. At most 20 an
+  hour a device and 2,000 an hour for all guests together, counted apart
+  from members' budgets, so guests cannot spend theirs. After that the
+  device reaches the boxes through our relays.
+
+The ledger:
+
+- One signed record a server beside the one for all (`{thing, version,
+  grants}`, `guestbook::ServerGuests`, names key, a higher version replaces a
+  lower): no limit of 150 grants for the whole fleet, and a guest's accept or
+  leave is answered with that one server's record, never the whole ledger;
+  the feed sends a guest's device no more either. So a guest's device can read the names and keys
+  of the guests of a server it was invited to, whom its page shows playing,
+  and of no other. One server's record holds about 250 guests; the accept
+  past that is refused with the reason, a revoke never.
+- A server's record carries the whole ledger's version of when its guests
+  last changed, so of the two the higher version is the newer word on that
+  server, whichever came first (`kept::guests_now`), and boxes of two
+  releases agree on who was removed. The record of a server whose last guest
+  left stays, empty.
+- Members' devices read and offer both, for boxes of an earlier release know
+  only the whole one. It goes once no box or app needs it.
+- Until "my servers" is built, a guest taken off a server is off its network
+  at once, but their own app still lists it.
+
+The relays:
+
+- No pass any more. A guest's device shows its own account's chain, as a
+  member's does. A relay serves it while the records its box holds have it
+  on some game server's network (`records::networks`: the grant, the
+  inviter still a member who may invite there, the guest not removed). A
+  relay with no log or no ledger serves no guest. The inviter's device need
+  not be on.
+- A relay cannot hold a guest to one box (iroh forwards to any key); each
+  box's own check does. What a guest gains at another box is a refused
+  connection. The byte rate a key is the members'.
+
+Taking it back:
+
+- A revoke, a leave, the inviter's removal and the loss of their right to
+  invite all end the same way: the guest is on no network of that server.
+  The box that hears it drops the next packet, closes the open connection
+  within a tenth of a second (`follow_records`), refuses the asks, and has
+  the runner kick the player. A relay closes the key at its next sweep, two
+  seconds at most, if it was the guest's last server.
+- The device that revokes sends the record to the server's own box first,
+  then to the others by the feed. The page says "Removed" only once the
+  server's box has answered that it holds the record; until then it says
+  that the box has not heard yet.
+- A box that missed it learns it from any box it links to, and reads the
+  ledger itself when it starts, when it is back on the internet and every
+  six hours. It asks the storage Worker, which knows the fleet's boxes and
+  asks the users Worker; the names key's signature is checked at the box.
+  A box that is cut off from everything keeps a guest who is on its own
+  home network until then.
+- The names a guest once saw and the address of a server stay known to
+  them; the address leads nowhere.
+
+Proved, when built (`proofs/model`): a guest's packet is taken only to an
+open port of a server that grants it now, and none after a revoke
+(`Network/Admission.lean`); a relay admits a guest only while the ledger
+grants it something, and after a sweep serves none it does not
+(`Transport/Trust.lean`, in place of the pass).
+
+The invite link: `https://<domain>/guest#<code>` and the add-device link
+open the app by themselves (Android, Linux, Windows, macOS), and the web
+page has a button that does. Opening fills the link in on the right screen;
+the person presses the button. The page never sends what is after the `#`,
+and the app takes exactly these paths, so a repository's address
+(`commonty://<user>/<repo>`) stays what it is.
+
+Order: the ports rule (a box part); the ledger a server; "my servers" and
+the relays (box, both Workers); the app; the link. Guests reach a server
+only once the boxes have the release with all box parts, and the app says so
+until then.
 
 ## The catalogue
 
@@ -752,18 +882,14 @@ Built:
 
 Not yet:
 
-- A guest's device reaching the fleet. Its relay pass (the inviter's device
-  signs it for a day at most, `relay_gate.rs`) has no way to the guest yet;
-  a box lets in only devices of members it serves and network-only keys,
-  and a network-only key takes the network's packets alone, so a guest's
-  device can neither follow a box's feed (its chain and the ledger offered,
-  the records of its servers taken) nor ask a server's status. The OS does
-  not open the link in the app: it is pasted.
-- The signed guests ledger (guests and their grants) is still one record
-  and grows with every accepted guest: past about 150 grants it outgrows
-  the feed's 48 KiB record and needs pages (compute.md, Limits). The users
-  Worker keeps it beside the guests' list and holds an accept back (never a
-  revoke, cancel or leave) once that nears the storage's 2 MB value.
+- A guest's device reaching the fleet, and the link opening the app: designed
+  (How a guest's device reaches its server), not built. Today the link is
+  pasted, and the relays still ask for a pass nothing hands to the guest.
+- The whole guests ledger goes on beside the servers' records for boxes and
+  apps of an earlier release, which past about 150 grants take no newer one
+  (compute.md, Limits). The users Worker keeps it beside the guests' list
+  and holds an accept back (never a revoke, cancel or leave) once that nears
+  the storage's 2 MB value.
 - Organisations' servers at the controller: joining by Read and settings
   and console by Manage are the box's, from the access records it holds
   (above); the controller makes servers for members only. What it would
