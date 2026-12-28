@@ -39,6 +39,7 @@ crate: pub mod api
 crate: pub mod cipher
 crate: pub mod codes
 crate: pub mod crypto
+crate: pub mod details
 crate: pub mod draft
 crate: pub mod emergency
 crate: pub mod fit
@@ -47,6 +48,7 @@ crate: pub mod icons
 crate: pub mod import
 crate: pub mod keys
 crate: pub mod made
+crate: pub mod passkey
 crate: pub mod recent
 crate: pub mod rush
 crate: pub mod sends
@@ -170,6 +172,22 @@ crate::crypto: pub struct Encrypting<R>
 crate::crypto: pub struct Opening<R>
 crate::crypto: pub struct RsaKey(rsa::PrivateKey)
 crate::crypto: pub struct Sealing<R>
+crate::details: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind
+crate::details: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Address
+crate::details: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Kind :: Card
+crate::details: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Form
+crate::details: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Form :: pub inside: Option<Site>
+crate::details: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Form :: pub page: Site
+crate::details: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Form :: pub parts: Vec<String>
+crate::details: impl Form
+crate::details: impl Form :: pub fn hosts(&self) -> impl Iterator<Item = &str>
+crate::details: impl Form :: pub fn once(&self) -> String
+crate::details: impl Form :: pub fn read(a: &Value) -> Result<Form, String>
+crate::details: impl Kind
+crate::details: impl Kind :: pub fn read(s: &str) -> Option<Kind>
+crate::details: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, kind: Kind) -> Vec<Value>
+crate::details: pub fn question(r: &Value, form: &Form) -> Result<Value, String>
+crate::details: pub fn values(r: &Value, parts: &[&str]) -> Result<Value, String>
 crate::draft: pub fn drop_all(dir: &Path)
 crate::draft: pub fn drop_one(dir: &Path, user: &SymKey, name: &str)
 crate::draft: pub fn held(dir: &Path) -> Result<usize, String>
@@ -225,7 +243,9 @@ crate::fit: impl Site :: pub fn address(&self) -> String
 crate::fit: impl Site :: pub fn fits(&self, page: &Site) -> Option<Fit>
 crate::fit: impl Site :: pub fn open(&self) -> bool
 crate::fit: impl Site :: pub fn origin(s: &str) -> Option<Site>
+crate::fit: impl Site :: pub fn page(s: &str) -> Option<String>
 crate::fit: impl Site :: pub fn saved(s: &str) -> Option<Site>
+crate::fit: impl Site :: pub fn shut(&self) -> bool
 crate::fit: pub const FOUND: usize
 crate::fit: pub fn asks(r: &Value) -> bool
 crate::fit: pub fn changed(r: &Value, page: &Site, user: &str, password: &str, now: &str) -> Result<Value, String>
@@ -372,6 +392,29 @@ crate::keys: pub struct DeviceKeys :: pub user: String
 crate::keys: pub struct DeviceKeys :: pub user_key: SymKey
 crate::made: pub const LENGTHS: std::ops::RangeInclusive<usize>
 crate::made: pub fn password(length: usize, digits: bool, symbols: bool) -> String
+crate::passkey: pub fn counted(r: &Value, id: &str, counter: u32) -> Value
+crate::passkey: pub fn id_bytes(id: &str) -> Option<Vec<u8>>
+crate::passkey: pub fn ids(allow: &Value) -> Vec<Vec<u8>>
+crate::passkey: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, a: &Asked) -> Vec<Value>
+crate::passkey: pub fn make(into: Value, w: &Wanted, verified: bool, now: &str) -> Result<(Value, Value), String>
+crate::passkey: pub fn may_ask(site: &Site, rp: &str) -> bool
+crate::passkey: pub fn may_make(site: &Site, rp: &str) -> bool
+crate::passkey: pub fn once(what: &str, host: &str, challenge: &str) -> String
+crate::passkey: pub fn place<'a>(items: impl Iterator<Item = &'a Value> + Clone, w: &Wanted) -> Result<Option<&'a Value>, String>
+crate::passkey: pub fn sign(r: &Value, id: &str, a: &Asked, verified: bool) -> Result<(Value, Option<u32>), String>
+crate::passkey: pub struct Asked<'a>
+crate::passkey: pub struct Asked<'a> :: pub allow: &'a[Vec<u8>]
+crate::passkey: pub struct Asked<'a> :: pub challenge: &'a str
+crate::passkey: pub struct Asked<'a> :: pub rp: &'a str
+crate::passkey: pub struct Asked<'a> :: pub site: &'a Site
+crate::passkey: pub struct Wanted<'a>
+crate::passkey: pub struct Wanted<'a> :: pub challenge: &'a str
+crate::passkey: pub struct Wanted<'a> :: pub display: &'a str
+crate::passkey: pub struct Wanted<'a> :: pub handle: &'a str
+crate::passkey: pub struct Wanted<'a> :: pub have: &'a[Vec<u8>]
+crate::passkey: pub struct Wanted<'a> :: pub rp: &'a str
+crate::passkey: pub struct Wanted<'a> :: pub site: &'a Site
+crate::passkey: pub struct Wanted<'a> :: pub user: &'a str
 crate::recent: pub const MOST: usize
 crate::recent: pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String>
 crate::recent: pub fn any(dir: &Path) -> bool
@@ -393,6 +436,8 @@ crate::rush: impl Rush :: pub fn compare(&mut self, now: Instant, host: &str) ->
 crate::rush: impl Rush :: pub fn found<'a>(&mut self, now: Instant, ids: impl Iterator<Item = &'a str> + Clone) -> Result<(), Held>
 crate::rush: impl Rush :: pub fn given(&mut self, now: Instant, id: &str, host: &str)
 crate::rush: impl Rush :: pub fn login(&mut self, now: Instant, id: &str) -> Result<(), Held>
+crate::rush: impl Rush :: pub fn may_ask(&mut self, now: Instant, host: &str) -> Result<(), String>
+crate::rush: impl Rush :: pub fn refuse(&mut self, now: Instant, host: &str)
 crate::rush: impl Rush :: pub fn site(&mut self, now: Instant, host: &str) -> Result<(), Held>
 crate::rush: impl Rush :: pub fn take(&mut self, now: Instant, id: &str, host: &str, what: &str) -> bool
 crate::rush: impl Seen
@@ -548,8 +593,10 @@ crate::vault: impl<'a> Buffered<'a> :: pub fn flush(&self) -> Result<(), String>
 crate::vault: impl<'a> Buffered<'a> :: pub fn new(inner: &'a dyn Store) -> Buffered<'a>
 crate::vault: pub const MOST_ATTACHMENT: u64
 crate::vault: pub const MOST_HELD: u64
+crate::vault: pub fn attachment_of(name: &str) -> Option<(&str, &str)>
 crate::vault: pub fn attachments(r: &Value) -> Vec<Value>
 crate::vault: pub fn iso(ms: i64) -> String
+crate::vault: pub fn names(entry: &[u8], att: &str) -> Option<bool>
 crate::vault: pub fn now_ms() -> i64
 crate::vault: pub fn parse_iso(s: &str) -> Option<i64>
 crate::vault: pub fn valid_attachment_id(s: &str) -> bool

@@ -53,6 +53,7 @@ crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rung :: Wri
 crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service
 crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service :: Files
 crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service :: Git
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service :: Later(u8)
 crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service :: Movies
 crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Service :: Photos
 crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Where
@@ -91,7 +92,7 @@ crate::access: #[derive(Clone, Debug)] pub struct Access :: pub org: Org
 crate::access: #[derive(Clone, Debug)] pub struct Access :: pub teams: Vec<Team>
 crate::access: #[derive(Clone, Debug)] pub struct Reach
 crate::access: #[derive(Clone, Debug)] pub struct Reach :: pub ever: u8
-crate::access: #[derive(Clone, Debug)] pub struct Reach :: pub svc: [u8; 4]
+crate::access: #[derive(Clone, Debug)] pub struct Reach :: pub svc: [u8; SERVICES]
 crate::access: #[derive(Clone, Debug)] pub struct Reach :: pub things: Vec<ThingReach>
 crate::access: #[derive(Clone, Debug)] pub struct Team
 crate::access: #[derive(Clone, Debug)] pub struct Team :: pub id: u64
@@ -105,6 +106,7 @@ crate::access: pub const MAX_MADE_ALL: u64
 crate::access: pub const MAX_ROLES: usize
 crate::access: pub const MAX_TEAMS: usize
 crate::access: pub const MAX_TEAM_PEOPLE: usize
+crate::access: pub const NAMED: usize
 crate::access: pub const SERVICES: usize
 crate::access: pub const TEAM_NAME: usize
 crate::access: pub fn act(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Result<(), Refused>

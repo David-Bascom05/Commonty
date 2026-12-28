@@ -76,7 +76,10 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
-    "app/passwords/src/passwords.rs": {CARRIES: "delete delete_one"},
+    "app/passwords/src/passwords.rs": {
+        CARRIES: "delete delete_one",
+        "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
+    },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
@@ -106,6 +109,7 @@ MAY = {
         SPENT: "ack_one batch drop_stale_notices mailbox_put password_finish",
         CARRIES: "forget_account with_writes",
         "closed, not restored, and the log's time is past its last day": "expire_due",
+        "a word of a device not heard from for 37 days, by this service's clock; said again when it next reads": "kinds_known",
     },
     "core/backup/src/files.rs": {OWN: "give_name step_aside write_whole"},
     "core/backup/src/running.rs": {OWN: "begin drop"},
@@ -144,7 +148,7 @@ MAY = {
     "core/feed/src/local.rs": {OWN: "listen"},
     "core/games/box/src/lib.rs": {OWN: "copy_pieces take_out"},
     "core/games/runner/src/confined.rs": {CARRIES: "remove", OWN: "create write"},
-    "core/games/runner/src/game.rs": {OWN: "start"},
+    "core/games/runner/src/game.rs": {OWN: "start", ASKED: "try_anew"},
     "core/games/runner/src/main.rs": {OWN: "main"},
     "core/games/runner/src/serve.rs": {SPENT: "take"},
     "core/games/runner/src/world.rs": {
@@ -175,10 +179,11 @@ MAY = {
     "core/git/remote/src/lfs.rs": {OWN: "download store_public"},
     "core/git/remote/src/mirrors.rs": {OWN: "trim_under"},
     "core/git/remote/src/packages.rs": {ASKED: "delete", OWN: "oci publish"},
+    "core/git/remote/src/left_out.rs": {CARRIES: "delete lfs_delete"},
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
-        OWN: "move_to_with named_in pack_reached transfer_lfs",
-        ASKED: "delete rename",
+        OWN: "in_packs move_to_with pack_reached transfer_lfs",
+        ASKED: "delete rename_with",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
@@ -218,7 +223,7 @@ MAY = {
     "core/passwords/src/recent.rs": {ASKED: "drop_all"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
-        ASKED: "delete_folder delete_grant delete_send remove_attachment",
+        ASKED: "delete_folder delete_grant delete_send",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {
@@ -229,6 +234,12 @@ MAY = {
         "once a week: what purge and gc let go": "weekly",
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
+    "core/records/store/src/rejoin.rs": {
+        "all the old journal held is on this disk in the new one, or was made again there; a log the list lacks is not one never sent": "close_left switch",
+    },
+    "core/records/store/src/store.rs": {
+        "two listed devices agreed to the checkpoint over it, or the only one did, and this box gave that back whole, every page; what could not be read keeps it": "publish",
+    },
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
     "core/storage/net/src/bin/commonty-storage.rs": {OWN: "public"},
     "core/storage/net/src/bin/retention/custodian.rs": {
@@ -247,6 +258,9 @@ MAY = {
     "core/storage/net/src/public.rs": {
         "a newer record is published": "put_record",
         "no record or staging names it, all of them read, past the days old ones are kept": "sweep_checked",
+    },
+    "core/storage/net/src/records.rs": {
+        "a copy was put aside; and one put aside 90 days ago by the box's clock and the asking device's, no date ahead of now": "drop_one",
     },
     "core/storage/net/src/removed.rs": {CARRIES: "erase_space", "a signed decision that the account is erased": "erase_noted"},
     "core/storage/net/src/server.rs": {

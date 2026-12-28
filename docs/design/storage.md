@@ -1278,6 +1278,12 @@ sync). Three rules, each a test:
    changes. Every wait on the window's path has
    a bound: a box read the window asked for gives up after 15 s with "the
    boxes did not answer".
+   Nor does a change of a record several devices write (`merged.rs`) wait for
+   a box: what a person changed is saved on the version it was made from, or
+   joined with what is there if that is on this device, or else saved beside
+   it as another device's change would be, and joined at the next update.
+   Work behind the person (`update`) reads with no client held and writes
+   only if nothing arrived meanwhile.
 3. One box. A piece is read from the nearest box that holds it, by the
    reach book's guess and then measured round trips; a box that fails or
    sends a bad piece goes to the back, and only then is the next tried. A
