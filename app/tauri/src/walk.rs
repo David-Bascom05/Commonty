@@ -1682,6 +1682,9 @@ fn desktop() -> Vec<Step> {
         s("DocsRemembers", "__w.menu('Docs')", "=document.querySelector('.leaf[data-path=\"Apps/Files\"]')?.ariaExpanded === 'true' && document.querySelector('.leaf[data-path=\"Apps/Photos\"]')?.ariaExpanded === 'false'"),
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
+        // all mail kept on this device, and let go of
+        s("MailKeep", "document.querySelector('.folders c-keep button').click()", "=document.querySelector('.folders c-keep.kept')?.textContent.startsWith('Downloaded')"),
+        s("MailLetGo", "document.querySelector('.folders c-keep button').click()", "=document.querySelector('.folders c-keep')?.textContent.startsWith('Download') && !document.querySelector('.folders c-keep.kept')"),
         s("MailRead", "{ const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click() }", "=document.querySelector('.reader .text-body') && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
         // a PDF that came with it, over the mail, with its name and a Close; leaving Mail lets go of it
         s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.pdf-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv-name')?.textContent === 'lease.pdf' && [...document.querySelectorAll('.pdfv-acts button')].some((b) => b.textContent === 'Close')"),
