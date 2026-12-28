@@ -57,3 +57,35 @@ jobs:
         run: STORE_SEEDS=12000 STORE_FROM=$((RUN * 1000000)) cargo test --release --locked -p commonty-records-store --test histories
       - name: Hostile bytes into every decoder
         run: RECORDS_FUZZ=5000000 cargo test --release --locked -p commonty-records --test hostile
+  # ordinary days of one device, the power cut at every disk operation of
+  # them: about half an hour
+  power:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+      # four ranges side by side, each a program of its own: one notes every
+      # call it makes to the disk, and so takes one history at a time
+      - name: The power goes at every moment
+        shell: bash
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          cargo test --release --locked -p commonty-records-store --test power --no-run
+          parts=()
+          for part in 0 1 2 3; do
+            POWER_SEEDS=500 POWER_FROM=$((RUN * 1000000 + part * 500)) cargo test --release --locked -p commonty-records-store --test power -- ordinary --nocapture &
+            parts+=($!)
+          done
+          failed=0
+          for part in "${parts[@]}"; do wait "$part" || failed=1; done
+          exit $failed
