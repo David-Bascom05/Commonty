@@ -28,6 +28,7 @@ crate: pub mod client
 crate: pub mod codec
 crate: pub mod coverage
 crate: pub mod crypto
+crate: pub mod dropped
 crate: pub mod erasure
 crate: pub mod folder
 crate: pub mod health
@@ -1029,6 +1030,37 @@ crate::crypto: pub fn padded_len(body: usize) -> usize
 crate::crypto: pub fn random_bytes<const N: usize>() -> Result<[u8; N], Error>
 crate::crypto: pub fn seal(key: &Key, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::crypto: pub fn seal_chunk(key: &Key, id: &Hash, plain: &[u8]) -> Result<Vec<u8>, Error>
+crate::dropped: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct About
+crate::dropped: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct About :: pub folder: String
+crate::dropped: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct About :: pub kind: String
+crate::dropped: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct About :: pub name: String
+crate::dropped: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct About :: pub time: u64
+crate::dropped: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Fixed
+crate::dropped: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Fixed :: pub len: u64
+crate::dropped: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Fixed :: pub parts: Vec<[u8; 32]>
+crate::dropped: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Fixed :: pub sha256: [u8; 32]
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Header
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Header :: pub about: About
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Header :: pub adder: Key
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Header :: pub item: Item
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Header :: pub len: u64
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Header :: pub sealed: Vec<[u8; 32]>
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Header :: pub sha256: [u8; 32]
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Item
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Item :: pub id: [u8; 16]
+crate::dropped: #[derive(Clone, PartialEq, Eq)] pub struct Item :: pub key: Key
+crate::dropped: impl Drop for Item
+crate::dropped: impl Fixed
+crate::dropped: impl Fixed :: pub fn read(mut file: impl Read) -> Result<Fixed, Error>
+crate::dropped: impl Item
+crate::dropped: impl Item :: pub fn new() -> Result<Item, Error>
+crate::dropped: pub const PART: usize
+crate::dropped: pub fn open_header(ring: &Ring, adder: &Key, id: &[u8; 16], b: &[u8]) -> Result<Header, Error>
+crate::dropped: pub fn open_part(h: &Header, n: u64, sealed: &[u8]) -> Result<Vec<u8>, Error>
+crate::dropped: pub fn parts_of(len: u64) -> u64
+crate::dropped: pub fn read_whole(h: &Header, part: &mut dyn FnMut(&str) -> Result<Vec<u8>, Error>, each: &mut dyn FnMut(&[u8]) -> Result<(), Error>) -> Result<(), Error>
+crate::dropped: pub fn seal_header(item: &Item, adder: &dyn KeySigner, about: &About, fixed: &Fixed, sealed: &[[u8; 32]], inbox: (u64, &Key)) -> Result<Vec<u8>, Error>
+crate::dropped: pub fn seal_part(item: &Item, adder: &Key, fixed: &Fixed, n: u64, plain: &[u8]) -> Result<Option<Vec<u8>>, Error>
 crate::erasure: pub const MAX_ENCODED_BYTES:usize
 crate::erasure: pub fn join(data: &[Vec<u8>], k: usize, bundle_len: usize) -> Vec<u8>
 crate::erasure: pub fn restore(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<Vec<Vec<u8>>, Error>

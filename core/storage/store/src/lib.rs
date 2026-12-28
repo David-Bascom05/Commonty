@@ -16,6 +16,7 @@ pub mod cli;
 pub mod client;
 pub mod codec;
 pub mod crypto;
+pub mod dropped;
 pub mod erasure;
 pub mod folder;
 pub mod health;
