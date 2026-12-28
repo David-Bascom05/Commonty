@@ -529,6 +529,7 @@ fn turns(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
             let first = x.names.is_none();
             x.open.pages.let_go(&names);
             x.open.pages.owned_by(own.clone());
+            x.open.pages.reads_only = !may;
             let taken = x.open.pages.pull(&Space { dir: &dir, key: key.as_ref(), names: &names, got: Some(got) })?;
             came |= taken > 0;
             x.open.pages.caught_up(&Space { dir: &dir, key: key.as_ref(), names: &names, got: None });

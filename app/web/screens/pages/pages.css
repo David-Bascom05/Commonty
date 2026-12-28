@@ -518,6 +518,13 @@
 .pages-screen .hitem .hwho { text-align: right; }
 .pages-screen .hitem .hwhat { grid-column: 1 / -1; min-height: 1.3em; overflow-wrap: anywhere; color: var(--ink-2); }
 .pages-screen .hitem:hover { background: var(--panel); }
+.pages-screen .pimport { display: flex; flex-direction: column; gap: 10px; font: var(--t-sm) var(--sans); color: var(--ink); overflow-wrap: anywhere; }
+.pages-screen .pimport h3 { margin: 6px 0 0; font: 600 var(--t-xs) var(--sans); color: var(--ink-3); }
+.pages-screen .pimport ul { margin: 4px 0 0; padding-left: 18px; color: var(--ink-2); }
+.pages-screen .hwrote { position: relative; padding-right: 44px; cursor: default; }
+.pages-screen .hwrote:hover { background: none; }
+.pages-screen .hwrote c-iconbutton { position: absolute; top: 6px; right: 6px; }
+.pages-screen .hwrote .hlost { color: var(--ink-3); }
 .pages-screen .hitem[aria-pressed="true"] { background: var(--picked); }
 .pages-screen .hfoot { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .pages-screen .hfoot[hidden], .pages-screen .pbody[hidden] { display: none; }

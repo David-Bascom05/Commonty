@@ -159,6 +159,10 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
             return p.edited_elsewhere(page.as_str().ok_or("no page")?, [9; 32], &action["edits"]).map(|_| json!({}));
         }
+        "walk_at_once" => {
+            let of = |k: &str| action[k].as_str().unwrap_or_default();
+            return p.written_at_once(of("page"), of("row"), of("prop"), &action["here"], [9; 32], &action["there"]).map(|_| json!({}));
+        }
         // the row put back next has lost its values, as one an older app deleted may have
         // (pages_rows.rs has the tests with 0.14's own files)
         "walk_lost" => { LOST.store(true, Ordering::SeqCst); return Ok(json!({})); }

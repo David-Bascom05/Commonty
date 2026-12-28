@@ -508,3 +508,135 @@ fn cost_of_the_look() {
         }
     }
 }
+
+// ----- the same cell or title written on two devices at once -----
+
+// a row and a page both have
+fn table() -> (Doc, Doc, String) {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    a.add_row("r1", 0).unwrap();
+    a.set_cell("r1", "n", &Value::Text("first".into())).unwrap();
+    let page = a.add_page(None, 0, "p1", "Plan", "page").unwrap();
+    let snap = a.snapshot().unwrap();
+    a.take().unwrap();
+    (a, Doc::load(ID, &dev(2), &snap).unwrap(), page)
+}
+fn meet(a: &mut Doc, b: &mut Doc) {
+    for _ in 0..3 {
+        let (ua, ub) = (a.missing_since(&b.version()).unwrap(), b.missing_since(&a.version()).unwrap());
+        if !b.holds(&ua).unwrap() { b.import(&ua).unwrap(); b.settle().unwrap(); }
+        if !a.holds(&ub).unwrap() { a.import(&ub).unwrap(); a.settle().unwrap(); }
+    }
+    assert_eq!((a.rows(), a.order(), a.pages()), (b.rows(), b.order(), b.pages()), "diverged");
+}
+fn wait() { std::thread::sleep(std::time::Duration::from_millis(1100)); }
+
+#[test]
+fn of_two_texts_written_at_once_the_later_stands_and_the_other_is_found() {
+    let (mut a, mut b, page) = table();
+    // many changes on one side, then one, later, on the other
+    for t in ["o", "on", "one"] { a.set_cell("r1", "n", &Value::Text(t.into())).unwrap(); a.set_page(&page, "title", &format!("Plan {t}")).unwrap(); }
+    wait();
+    b.set_cell("r1", "n", &Value::Text("two".into())).unwrap();
+    b.set_page(&page, "title", "Plan two").unwrap();
+    wait();
+    meet(&mut a, &mut b);
+    for d in [&a, &b] {
+        assert_eq!(d.rows()["r1"]["n"], Value::Text("two".into()));
+        assert_eq!(d.pages()[0].title, "Plan two");
+        let of = |id: &str| d.writes(Some(id)).unwrap().into_iter().filter(|w| w.lost).map(|w| w.value.to_string()).collect::<Vec<_>>();
+        assert!(of("r1").iter().any(|v| v.contains("\"one\"")) && !of("r1").iter().any(|v| v.contains("first") || v.contains("two")), "{:?}", of("r1"));
+        assert!(of(&page).contains(&"\"Plan one\"".to_string()));
+    }
+    // the other is put back, and is then the one that stands everywhere
+    let lost = a.writes(Some("r1")).unwrap().into_iter().find(|w| w.lost && w.value.to_string().contains("\"one\"")).unwrap();
+    a.put_written("r1", lost.peer, lost.counter).unwrap();
+    meet(&mut a, &mut b);
+    assert_eq!(b.rows()["r1"]["n"], Value::Text("one".into()));
+}
+
+#[test]
+fn a_third_device_that_comes_late_is_weighed_by_when_it_wrote() {
+    let (mut a, mut b, _) = table();
+    let mut c = Doc::load(ID, &dev(3), &a.snapshot().unwrap()).unwrap();
+    for t in ["x", "y"] { a.set_cell("r1", "n", &Value::Text(t.into())).unwrap(); }
+    wait();
+    b.set_cell("r1", "n", &Value::Text("b".into())).unwrap();
+    wait();
+    // later than both, sent long after the two have met
+    c.set_cell("r1", "n", &Value::Text("c".into())).unwrap();
+    wait();
+    meet(&mut a, &mut b);
+    assert_eq!(a.rows()["r1"]["n"], Value::Text("b".into()));
+    meet(&mut a, &mut c);
+    meet(&mut b, &mut c);
+    meet(&mut a, &mut b);
+    for d in [&a, &b, &c] { assert_eq!(d.rows()["r1"]["n"], Value::Text("c".into())); }
+}
+
+#[test]
+fn numbers_dates_and_lists_are_the_same_when_put_there_again() {
+    for v in [Value::Num(3.0), Value::Num(0.1), Value::Date(1_700_000_000_000), Value::Bool(true), Value::Empty, Value::List(vec![Value::Text("a".into()), Value::Num(2.0)])] {
+        let (mut a, mut b, _) = table();
+        for t in ["o", "on", "one"] { a.set_cell("r1", "n", &Value::Text(t.into())).unwrap(); }
+        wait();
+        b.set_cell("r1", "n", &v).unwrap();
+        meet(&mut a, &mut b);
+        assert_eq!((&a.rows()["r1"]["n"], &b.rows()["r1"]["n"]), (&v, &v));
+    }
+}
+
+#[test]
+fn what_two_devices_changed_in_one_column_is_joined() {
+    let (mut a, mut b, _) = table();
+    a.set_schema("s", &json!({ "name": "Status", "type": "select", "options": ["To do", "Done"], "colours": { "Done": "green" } })).unwrap();
+    b.import(&a.take().unwrap().unwrap()).unwrap();
+    let mut c = Doc::load(ID, &dev(3), &a.snapshot().unwrap()).unwrap();
+    let set = |d: &mut Doc, v: serde_json::Value| d.set_schema("s", &v).unwrap();
+    set(&mut a, json!({ "name": "Status", "type": "select", "options": ["To do", "Waiting", "Done"], "colours": { "Done": "green" } }));
+    set(&mut a, json!({ "name": "Status", "type": "select", "options": ["To do", "Waiting", "Done"], "colours": { "Done": "green", "Waiting": "red" } }));
+    wait();
+    // one more, one taken out, and another name
+    set(&mut b, json!({ "name": "State", "type": "select", "options": ["Done", "Dropped"], "colours": { "Done": "blue" } }));
+    set(&mut c, json!({ "name": "Status", "type": "select", "options": ["To do", "Done", "Later"], "colours": { "Done": "green" } }));
+    meet(&mut a, &mut b);
+    let two = json!({ "name": "State", "type": "select", "options": ["Done", "Dropped", "Waiting"], "colours": { "Done": "blue", "Waiting": "red" } });
+    for d in [&a, &b] { assert_eq!(d.schema()["s"], two); }
+    for _ in 0..2 { meet(&mut a, &mut c); meet(&mut b, &mut c); }
+    meet(&mut a, &mut b);
+    for d in [&a, &b, &c] {
+        let mut all: Vec<String> = serde_json::from_value(d.schema()["s"]["options"].clone()).unwrap();
+        all.sort();
+        assert_eq!((all, &d.schema()["s"]), (["Done", "Dropped", "Later", "Waiting"].map(str::to_string).to_vec(), &a.schema()["s"]));
+    }
+    // and it comes to rest
+    for _ in 0..2 { meet(&mut a, &mut c); meet(&mut b, &mut c); }
+    let ends = a.version();
+    meet(&mut a, &mut b);
+    assert_eq!((a.version(), b.version()), (ends.clone(), ends));
+}
+
+#[test]
+fn a_column_that_was_deleted_does_not_come_back() {
+    let (mut a, mut b, _) = table();
+    a.set_schema("s", &json!({ "name": "Status", "type": "select", "options": [] })).unwrap();
+    b.import(&a.take().unwrap().unwrap()).unwrap();
+    b.set_schema("s", &json!({ "name": "Status", "type": "select", "options": ["x"] })).unwrap();
+    a.set_schema("s", &json!({ "name": "State", "type": "select", "options": [] })).unwrap();
+    a.set_schema("s", &json!({ "name": "Stat", "type": "select", "options": [] })).unwrap();
+    a.remove_schema("s").unwrap();
+    meet(&mut a, &mut b);
+    assert!(!a.schema().contains_key("s") && !b.schema().contains_key("s"));
+}
+
+#[test]
+fn nothing_is_written_where_one_side_knew_the_other() {
+    let (mut a, mut b, _) = table();
+    a.set_cell("r1", "n", &Value::Text("one".into())).unwrap();
+    b.import(&a.take().unwrap().unwrap()).unwrap();
+    assert!(!b.settle().unwrap());
+    b.set_cell("r1", "n", &Value::Text("two".into())).unwrap();
+    a.import(&b.take().unwrap().unwrap()).unwrap();
+    assert!(!a.settle().unwrap());
+    assert!(a.take().unwrap().is_none() && a.writes(Some("r1")).unwrap().iter().all(|w| !w.lost));
+}

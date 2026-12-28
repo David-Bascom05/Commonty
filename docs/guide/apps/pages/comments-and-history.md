@@ -17,3 +17,7 @@ description: Talk about a page, and go back to how it was.
 1. Open the page's menu and choose **History**.
 2. Pick a time to see the page as it was.
 3. Click **Restore** to go back to it, or **Copy** to take its text. **Show what changed** turns the marks on and off.
+
+The list also has the page's titles, and for a row its cells. The button beside one puts it back. A database has a **History** too, with the cells of all its rows.
+
+If you change the same cell on two devices before they sync, the later text stays and the other is in the list.

@@ -891,7 +891,20 @@ the document model in JavaScript).
   what comes from elsewhere.
 - Restore is an edit like any other: the times after it stay in the list, and
   Undo gives them back. Copy takes the whole page as it was, with its looks.
-- The title and the icon are those of today: a page's past has its lines only.
+- Of two texts written into one cell or title on two devices at once, the merge
+  engine keeps the one with more changes behind it. Once both are here the app
+  puts the later one there (`Doc::settle`), as an edit with the time of that text,
+  so that a third device's is weighed by when it was written. Every device comes
+  to the same one. Nothing is stored for it but that edit.
+- A column changed on two devices at once has what both did: each thing it says is
+  joined by itself, against what both started from, and options and colours one by
+  one. Only where both changed the same thing the later one stands. A column that
+  was deleted stays deleted.
+- Every text a cell or title had is in the engine's own history. The bar lists
+  them between the times (`pages_written.rs`): a row's page has the row's cells, a
+  table those of all its rows and its title, any other page its title. What gave
+  way says so. Each can be put back, which is an edit and can be undone.
+- A page shown as it was has today's title and icon: its past has its lines only.
   A database that stood in the page is shown as a table with today's rows, for
   they have their own past and Restore does not change them.
 
@@ -1130,6 +1143,20 @@ thread, as in Notion, or only its writer and the page's writers?
   sub-page, a CSV per database, attachments beside), self-contained HTML,
   and PDF through the system's print (the desktop webview's print, Android's
   print service): no PDF library.
+- A folder comes in one file at a time (`pages_import.rs`, `import.js`), so that
+  one that cannot stops nothing after it. The app plans it from the paths alone:
+  one page for the folder, those above before those in them; a folder with a file
+  of its name beside it is that file's page. A page's id is worked out from the
+  folder's page and the file's place, so the same folder again makes none twice,
+  finds it where it was renamed or moved, and leaves what has words in it.
+  - A text first says which pictures and files it has, beside it or in base64 in
+    the text. The window keeps each for the page, then asks for the page with them,
+    whole. One that did not come is said by its words there and in the list.
+  - A CSV file is a table: its first column the names, a column a number or a
+    checkbox where all its cells are. A text in the folder of a table whose title
+    is a row's name is that row's page.
+  - A bar at the side counts, can stop it, and says at the end what did not come in
+    under its reason. There is no most of files; what is too large says so.
 - Import runs on the device; every importer parses untrusted files, has
   size limits and is fuzzed. A large import writes one snapshot per page,
   not an update per block.

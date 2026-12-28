@@ -42,7 +42,6 @@ crate::pages: pub const DEEPEST: u64
 crate::pages: pub const KINDS: &[&str]
 crate::pages: pub const MARKS: &[&str]
 crate::pages: pub const MAX_IMPORT_BYTES: usize
-crate::pages: pub const MAX_IMPORT_FILES: usize
 crate::pages: pub const MAX_TEXT: usize
 crate::pages: pub const PRIVATE: &str
 crate::pages: pub const ROOT: &str
@@ -78,6 +77,9 @@ crate::pages::files: impl Pages :: pub fn takes_files(&mut self, page: &str) -> 
 crate::pages::files: pub fn file_name(path: &str) -> &str
 crate::pages::files: pub fn file_parts(path: &str) -> Option<(&str, &str)>
 crate::pages::files: pub fn file_path(page: &str, name: &str) -> Result<String, String>
+crate::pages::import: impl Pages
+crate::pages::import: impl Plan<'_>
+crate::pages::import: pub const MAX_FILE: usize
 crate::pages::lines: impl Pages
 crate::pages::links: impl Pages
 crate::pages::moving: impl Pages
@@ -143,6 +145,8 @@ crate::pages::whole: impl Pages :: pub fn versions(&self) -> Vec<(DocId, Vec<u8>
 crate::pages::whole: impl Pages :: pub fn whole(&self, page: &str) -> Result<Whole, String>
 crate::pages::whole: pub struct Late
 crate::pages::whole: pub struct Whole
+crate::pages::written: impl Pages
+crate::pages::written: impl Pages :: pub fn written_at_once(&mut self, db: &str, row: &str, column: &str, here: &Value, device: DeviceKey, there: &Value) -> Result<(), String>
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: impl Objects for Fetched<'_>
@@ -161,7 +165,6 @@ crate::pages_boxes: pub struct Disk<'a> :: pub seal: Key
 crate::pages_boxes: pub struct Fetched<'a>
 crate::pages_boxes: pub struct Fetched<'a> :: pub boxes: Boxes<'a>
 crate::pages_boxes: pub struct Fetched<'a> :: pub got: BTreeMap<String, Result<Vec<u8>, String>>
-crate::pages_md: pub const MAX_LINE: usize
 crate::pages_md: pub const MAX_LINES: usize
 crate::pages_md: pub const MAX_NOTES: usize
 crate::pages_md: pub fn cells(b: &Value, write: impl Fn(&Value) -> String) -> Vec<Vec<String>>
@@ -169,11 +172,13 @@ crate::pages_md: pub fn enml_blocks(enml: &str) -> Vec<Value>
 crate::pages_md: pub fn escape(t: &str) -> String
 crate::pages_md: pub fn export_html(title: &str, blocks: &[Value]) -> String
 crate::pages_md: pub fn export_markdown(title: &str, blocks: &[Value]) -> String
+crate::pages_md: pub fn found(text: &str, path: &str) -> Vec<Value>
 crate::pages_md: pub fn headings(blocks: &[Value]) -> Vec<(usize, String)>
 crate::pages_md: pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String>
 crate::pages_md: pub fn import_html(html: &str) -> (String, Vec<Value>)
 crate::pages_md: pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String>
 crate::pages_md: pub fn outline(blocks: &[Value]) -> Vec<(usize, usize)>
+crate::pages_md: pub fn placed(blocks: Vec<Value>, found: &[Value], files: &Value) -> Vec<Value>
 crate::pages_pdf: #[derive(Default)] pub struct Signs(BTreeMap<(String, bool), Sign>, BTreeMap<String, Sign>)
 crate::pages_pdf: impl Signs
 crate::pages_pdf: impl Signs :: pub fn picture(&mut self, key: &str, jpeg: Vec<u8>)

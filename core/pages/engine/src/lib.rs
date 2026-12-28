@@ -7,13 +7,15 @@
 use commonty_pages_core::formula::Value;
 use commonty_pages_core::update::{peer_id, DeviceKey, DocId, MAX_UPDATE};
 use loro::{
-    Container, ExportMode, Frontiers, IdSpan, ID, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId,
+    Container, ExportMode, Frontiers, IdSpan, ID, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId, ContainerTrait,
     ValueOrContainer, VersionVector,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod both;
+pub use both::Write;
 mod undo;
 pub use undo::{Tracked, Undone, MAX_STEPS};
 
@@ -142,6 +144,8 @@ pub struct Doc {
     taken: i32,
     steps: undo::Steps,
     waiting: bool,
+    // where it stood before others' changes came in, until `settle`
+    before: Option<VersionVector>,
     rows_made: RefCell<RowsMade>,
 }
 
@@ -177,7 +181,7 @@ impl Doc {
     pub fn new(id: DocId, device: &DeviceKey) -> Result<Doc, Error> {
         let peer = peer_id(device, &id);
         let doc = new_loro(peer)?;
-        Ok(Doc { doc, id, peer, taken: 0, steps: Default::default(), waiting: false, rows_made: Default::default() })
+        Ok(Doc { doc, id, peer, taken: 0, steps: Default::default(), waiting: false, before: None, rows_made: Default::default() })
     }
 
     pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error> {
@@ -194,7 +198,7 @@ impl Doc {
     pub fn branch(&self) -> Result<Doc, Error> {
         self.commit();
         let doc = settled(self.doc.fork(), self.peer)?;
-        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, steps: Default::default(), waiting: false, rows_made: Default::default() })
+        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, steps: Default::default(), waiting: false, before: None, rows_made: Default::default() })
     }
 
     /// Takes this device's own changes from the other of the two. Whether both
@@ -286,6 +290,9 @@ impl Doc {
         if bytes.len() > MAX_UPDATE {
             return Err(Error::TooLarge);
         }
+        self.commit();
+        let before = self.doc.oplog_vv();
+        if !before.is_empty() { self.before.get_or_insert(before); }
         self.import_own(bytes)
     }
 
@@ -433,7 +440,7 @@ impl Doc {
     pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error> {
         self.commit();
         let past = self.doc.fork_at(&loro::Frontiers::from(loro::ID::new(v.peer, v.counter))).map_err(corrupt)?;
-        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, steps: Default::default(), waiting: false, rows_made: Default::default() };
+        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, steps: Default::default(), waiting: false, before: None, rows_made: Default::default() };
         Ok(d.blocks())
     }
 

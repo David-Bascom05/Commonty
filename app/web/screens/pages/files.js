@@ -27,7 +27,7 @@ export function putEdits(after, empty, files, id = () => `new-${crypto.randomUUI
   return out;
 }
 
-const base64 = (file) => new Promise((done, not) => {
+export const base64 = (file) => new Promise((done, not) => {
   const r = new FileReader();
   r.onload = () => done(r.result.slice(r.result.indexOf(",") + 1));
   r.onerror = () => not(r.error);

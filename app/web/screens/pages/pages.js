@@ -22,7 +22,7 @@ import { exportPage } from "./export.js";
 import { filterBody, given, inForce, many as manyOf, paintBody, sortBody, start as startOf } from "./filter.js";
 import { ticked } from "./ticked.js";
 import { columnId, fields } from "./fields.js";
-import { files, isOwn, ownName } from "./files.js";
+import { base64, files, isOwn, ownName } from "./files.js";
 import { addressIn, filling, goes, joined, kindOf, namesOf, toneOf } from "./grid.js";
 import { dressed, mailIn, part, phoneIn, words as inWords } from "./numbers.js";
 import { turned } from "./turned.js";
@@ -1237,7 +1237,8 @@ async function historyBar(page) {
   document.querySelector(".cpanel")?.remove();
   const { history } = await import("./past.js");
   past = history(page, { ask, fail, live, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
-    put: (words) => { go("pages", { page }); toast(words, "", () => turnBack("undo")); } });
+    table: tree.find((n) => n.id === page)?.kind === "database",
+    put: (words, undo) => { go("pages", { page }); toast(words, "", undo ? () => undo().then(() => go("pages", { page }), fail) : () => turnBack("undo")); } });
   document.querySelector(".pages-screen").append(past.panel);
 }
 const pastShown = () => Boolean(past?.panel.isConnected && past.past());
@@ -1378,7 +1379,7 @@ function menuItems(page, spaces, aside) {
     writes && { label: "Undo", icon: "undo", run: () => turnBack("undo", at()) },
     writes && { label: "Redo", icon: "redo", run: () => turnBack("redo", at()) },
     writes && !aside && { label: "Comments", icon: "comment", run: () => commentsPanel().catch(fail) },
-    writes && !aside && { label: "History", icon: "clock", run: () => historyBar(page) },
+    !locked && !aside && { label: "History", icon: "clock", run: () => historyBar(page) },
     !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
@@ -1439,20 +1440,18 @@ function importMenu(section, anchor) {
       if (!f) return;
       try {
         if (f.size > 5_000_000) throw new Error("That file is too large for a page");
-        const r = await ask({ do: "import", section, markdown: await f.text() });
+        const { withPictures } = await import("./import.js"), out = [];
+        const r = await withPictures(ask, base64, { do: "import", section, markdown: await f.text() }, new Map(), f.name, out);
         go("pages", { page: r.id });
+        if (out.length) fail(`${out.length} ${out.length === 1 ? "picture" : "pictures"} did not come in: a file beside the text comes in with its folder`);
       } catch (e) { fail(e); }
     } });
-  // a folder of Markdown files (Obsidian, Logseq, an unzipped Notion export)
-  const folder = el("input", { type: "file", hidden: true, webkitdirectory: true, ariaLabel: "Folder of Markdown files",
+  // a folder of pages, pictures and tables (Obsidian, Logseq, an unzipped Notion export)
+  const folder = el("input", { type: "file", hidden: true, webkitdirectory: true, ariaLabel: "Folder of pages",
     onchange: async () => {
-      try {
-        const md = [...folder.files].filter((f) => /\.(md|markdown|html?)$/i.test(f.name)).slice(0, 2000);
-        if (!md.length) throw new Error("No Markdown or HTML files in that folder");
-        const files = await Promise.all(md.map(async (f) => ({ path: f.webkitRelativePath || f.name, text: await f.text() })));
-        const r = await ask({ do: "import_folder", section, files });
-        go("pages", { page: r.id });
-      } catch (e) { fail(e); }
+      const list = [...folder.files];
+      if (!list.length) return;
+      try { await flush(); await (await import("./import.js")).bringFolder(list, section, { ask, base64, fail, open: (page) => go("pages", { page }) }); } catch (e) { fail(e); }
       folder.value = "";
     } });
   // an Evernote export (.enex)

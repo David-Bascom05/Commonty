@@ -904,6 +904,12 @@ impl Pages {
                 *j = (*j).max(c);
             }
         }
+        // where two devices wrote in one cell or title at once, the later one stands
+        // (who may only read there writes nothing: one who may write settles it)
+        for id in given.iter().filter(|_| !self.reads_only) {
+            let Some(d) = (if self.kind_of(id) == DocKind::Sidebar { self.sidebar(PRIVATE).ok() } else { self.pages.get_mut(id) }) else { continue };
+            if let Err(e) = d.settle() { self.problem(format!("{}: what was written at once was left as it is ({e})", hex(id))); }
+        }
         // a device that wrote in a document and has been removed: this device
         // holds what it took, and writes it into a snapshot so a device that
         // starts later has it too
