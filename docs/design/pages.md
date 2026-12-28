@@ -1221,7 +1221,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 114 are the same, 28 differ, 155 are missing. A pull request that closes
+297 lines: 123 are the same, 29 differ, 145 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1269,20 +1269,20 @@ then the rest from the top.
 | Delete, Enter and arrows on a selected line | same |  |
 | Alt held while dragging duplicates | same |  |
 | Space shows a selected picture on the full screen | missing |  |
-| Ctrl+N, a new page | missing |  |
-| Ctrl+K and Ctrl+P, search | missing |  |
+| Ctrl+N, a new page | same |  |
+| Ctrl+K and Ctrl+P, search | same |  |
 | Ctrl+F, find in the page | missing |  |
-| Ctrl+L copies the page's link | missing |  |
-| Ctrl+[ and Ctrl+], back and forward | differs | only back, with Alt+Left |
-| Ctrl+Shift+U, up to the page above | missing |  |
-| Ctrl+\ hides the sidebar | missing |  |
+| Ctrl+L copies the page's link | same |  |
+| Ctrl+[ and Ctrl+], back and forward | same |  |
+| Ctrl+Shift+U, up to the page above | same |  |
+| Ctrl+\ hides the sidebar | same |  |
 | Ctrl+Shift+L, light and dark | missing |  |
 | Ctrl+T, tabs and new windows | missing |  |
 | `:` and a name for an emoji | same |  |
 | `@` for a page or a person | same |  |
-| `@` and a day for a date, `@remind` | missing | both only by "/" |
+| `@` and a day for a date, `@remind` | same |  |
 | `[[` for a page | same |  |
-| `[[` and `+` make a new page of the words typed | missing |  |
+| `[[` and `+` make a new page of the words typed | differs | by `[[`, not by `+` |
 | Spell check | same |  |
 
 ### The "/" menu
@@ -1442,7 +1442,7 @@ then the rest from the top.
 | Pages in pages, folded and opened | same |  |
 | Drag into, out of and to the top | differs | not between two pages, and not to another section |
 | "+" on a page and on Private | same |  |
-| Menu on a page: rename, duplicate, copy link, move, delete | missing |  |
+| Menu on a page: rename, duplicate, copy link, move, delete | same |  |
 | Favourites | missing |  |
 | Recent pages | missing |  |
 | Shared | differs | the section is there, nothing can come into it yet |
@@ -1450,7 +1450,7 @@ then the rest from the top.
 | Sections folded, moved and hidden | missing |  |
 | Sorted by last change | missing |  |
 | Views under a database | missing |  |
-| Width drawn by its edge, hidden and shown | missing |  |
+| Width drawn by its edge, hidden and shown | differs | its width cannot be drawn |
 | Trash with a search and a filter | differs | ours is a list for each section |
 | Delete for good; gone by itself after 30 days | missing |  |
 | Drag into the trash | missing |  |
@@ -1462,7 +1462,7 @@ then the rest from the top.
 | In Notion | Here | |
 |---|---|---|
 | Titles and text of all pages | same |  |
-| Opens over the page, with the pages seen last | missing | ours is a screen of its own |
+| Opens over the page, with the pages seen last | same |  |
 | Sorted by match, change or making | missing |  |
 | Only titles, in a page, by a person, by date | missing |  |
 | Exact words in quotes | missing |  |

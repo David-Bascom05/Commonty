@@ -380,7 +380,12 @@ export function editor(host) {
     const k = e.key.toLowerCase();
     const key = !e.shiftKey ? MARK_KEYS[k] : k === "s" || k === "x" ? "strike" : null;
     if (key) toggleMark(key, b, text);
-    else if (k === "k" && !e.shiftKey) bar.link().catch(fail);
+    else if (k === "k" && !e.shiftKey) {
+      // (with nothing chosen it is the host's own, where that has a use for it)
+      const at = selection(text);
+      if (host.does && at?.start === at?.end) return;
+      bar.link().catch(fail);
+    }
     else if (k === "h" && e.shiftKey && marksHas(lastTone[0])) {
       const at = selection(text), [which, tone] = lastTone;
       if (at) putMark(b, at, which, carried(runsOf(b), at.start, at.end, which) === tone ? "" : tone);
@@ -1095,7 +1100,7 @@ export function editor(host) {
     const { b, mirror } = menuState;
     closeSlash();
     menuAt = 0;
-    if (k.link || k.person) { host.choose(k, b, mirror); return; }
+    if (k.link || k.person || k.hosts) { host.choose(k, b, mirror); return; } // (`hosts`: another thing only the host can do)
     if (k.does) { act(k, b, mirror); return; }
     if (k.part) { command(k, b, mirror); return; }
     if (k.own) { putOwn(b, k.from, k.to, k.own); return; }

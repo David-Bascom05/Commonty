@@ -33,6 +33,17 @@ export function timeIn(text) {
 }
 export const sayTime = (time) => new Date(`2026-01-01T${time}:00`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
+// the days a word behind "@" may mean: { value, label (as it is written), hint }; an empty
+// value asks for the day and a reminder. A weekday is the next one
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export function daysFor(query, now = new Date()) {
+  const q = query.trim().toLowerCase().replace(/^next /, "");
+  if (q.length < 2) return [];
+  const named = [["Today", 0], ["Tomorrow", 1], ["Yesterday", -1], ...DAYS.map((d, i) => [d, (i - now.getDay() + 7) % 7 || 7])];
+  const out = named.filter(([w]) => w.toLowerCase().startsWith(q)).map(([w, by]) => ({ value: inDays(by, now), label: say(inDays(by, now)), hint: w }));
+  return "reminder".startsWith(q) ? [...out, { value: "", label: "Date with a reminder", hint: "" }] : out;
+}
+
 // as it is written in the text
 export function say(value) {
   const d = read(value);
