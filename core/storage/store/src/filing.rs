@@ -5,8 +5,9 @@
 //! is for. What asks a box needs no client, so none is held meanwhile.
 use super::*;
 use crate::adder::{drop_name, drop_parts, Grant, ADDERS, HEADER, PART_MOST};
-use crate::dropped::{open_header, read_whole, Header};
+use crate::dropped::{open_header, open_part, parts_of, read_whole, Header, PART};
 use crate::merged::{self, Mergeable, Merged};
+use sha2::Digest;
 
 /// Where the account keeps the lists, one for each add key
 pub const FILED: &str = ".commonty/phone-uploads";
@@ -29,6 +30,8 @@ pub struct Waiting {
     pub adder: Key,
     pub item: [u8; 16],
     pub from: By,
+    /// when the add key's grant ends, in seconds
+    pub ends: u64,
 }
 
 /// What became of an item
@@ -128,19 +131,19 @@ impl Drops {
                 }
             });
         }
-        let mut from: HashMap<Key, Option<By>> = HashMap::new();
+        let mut from: HashMap<Key, Option<(By, u64)>> = HashMap::new();
         found
             .into_iter()
             .filter_map(|(adder, item)| {
-                let from = (*from.entry(adder).or_insert_with(|| self.granted(&adder)))?;
-                Some(Waiting { adder, item, from })
+                let (from, ends) = (*from.entry(adder).or_insert_with(|| self.granted(&adder)))?;
+                Some(Waiting { adder, item, from, ends })
             })
             .collect()
     }
 
     // whose the add key is, by a grant with its device's own signature. An
     // ended grant, or one of an older generation, still says so
-    fn granted(&self, adder: &Key) -> Option<By> {
+    fn granted(&self, adder: &Key) -> Option<(By, u64)> {
         let mut removed = None;
         for s in &self.stores {
             let Ok(b) = s.get(&format!("{ADDERS}/{}", hex(adder))) else { continue };
@@ -149,10 +152,10 @@ impl Drops {
                 continue;
             }
             if self.now.contains(&g.device) {
-                return Some(By::Device(g.device));
+                return Some((By::Device(g.device), g.ends));
             }
             if self.ever.contains(&g.device) {
-                removed = Some(By::Removed(g.device));
+                removed = Some((By::Removed(g.device), g.ends));
             }
         }
         removed
@@ -192,11 +195,34 @@ impl Drops {
         )
     }
 
+    /// The file's parts brought to a folder of their own on this device, still
+    /// sealed, each from any box that has it whole. Those there from a try
+    /// that stopped are not asked for again.
+    pub fn fetch(&self, h: &Header, dir: &Path) -> Result<Fetched, Error> {
+        fs::create_dir_all(dir)?;
+        for (n, want) in h.sealed.iter().enumerate() {
+            let good = |b: &Vec<u8>| blake3::hash(b).as_bytes() == want;
+            if crate::kept::read(&dir.join(n.to_string()))?.is_some_and(|b| good(&b)) {
+                continue;
+            }
+            let name = drop_name(&h.adder, &h.item.id, Some(n as u64));
+            let part = self.stores.iter().filter_map(|s| s.get(&name).ok()).find(good).ok_or(Error::NotFound(name))?;
+            crate::boxes::atomic_write(dir, &n.to_string(), &part, None)?;
+        }
+        let f = Fetched { header: Arc::new(h.clone()), dir: dir.to_path_buf() };
+        let mut whole = sha2::Sha256::new();
+        std::io::copy(&mut f.open(), &mut whole)?;
+        if whole.finalize().as_slice() != h.sha256 {
+            return Err(Error::Tampered("a phone's upload"));
+        }
+        Ok(f)
+    }
+
     /// The parts of an item on the list, gone from every box that answers;
     /// whether none is left at any. False too when the list is not whole at
     /// the boxes, and then nothing goes. Asked again it goes on.
     pub fn clear(&self, c: &MayClear) -> bool {
-        if c.list.whole().is_none() {
+        if !c.list.whole() {
             return false;
         }
         let dir = format!("{DROPS}{}/{}/", hex(&c.adder), hex(&c.item));
@@ -228,16 +254,71 @@ fn each_name(s: &dyn PieceStore, prefix: &str, each: &mut dyn FnMut(&str)) -> st
     }
 }
 
+/// A file whose sealed parts are on this device: it is opened as it is read,
+/// so nothing of it is written here
+pub struct Fetched {
+    header: Arc<Header>,
+    dir: PathBuf,
+}
+
+impl Fetched {
+    /// From its start, each time
+    pub fn open(&self) -> Reading {
+        Reading { header: self.header.clone(), dir: self.dir.clone(), at: 0, held: None }
+    }
+}
+
+pub struct Reading {
+    header: Arc<Header>,
+    dir: PathBuf,
+    at: u64,
+    // the part read last, opened
+    held: Option<(u64, zeroize::Zeroizing<Vec<u8>>)>,
+}
+
+impl std::io::Read for Reading {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.at / PART as u64;
+        if n >= parts_of(self.header.len) || self.at >= self.header.len {
+            return Ok(0);
+        }
+        if self.held.as_ref().is_none_or(|(of, _)| *of != n) {
+            let sealed = fs::read(self.dir.join(n.to_string()))?;
+            let plain = open_part(&self.header, n, &sealed).map_err(|e| std::io::Error::other(e.to_string()))?;
+            self.held = Some((n, zeroize::Zeroizing::new(plain)));
+        }
+        let from = (self.at % PART as u64) as usize;
+        let rest = self.held.as_ref().and_then(|(_, p)| p.get(from..)).unwrap_or_default();
+        let len = rest.len().min(buf.len());
+        buf[..len].copy_from_slice(&rest[..len]);
+        self.at += len as u64;
+        Ok(len)
+    }
+}
+
+impl std::io::Seek for Reading {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        let at = match to {
+            std::io::SeekFrom::Start(n) => Some(n),
+            std::io::SeekFrom::End(n) => self.header.len.checked_add_signed(n),
+            std::io::SeekFrom::Current(n) => self.at.checked_add_signed(n),
+        };
+        self.at = at.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        Ok(self.at)
+    }
+}
+
 /// A file as the boxes have it, every bundle of it sent
 pub struct Stored(Vec<Cached>);
 
-/// Word that a file's every piece was at a box when it was asked
+/// Word that files were read back whole from the boxes: only
+/// `Client::read_back` gives it
 pub struct Whole(());
 
 impl Stored {
     /// Whether every piece is at a box that holds it now. Slow, no client
-    pub fn whole(&self) -> Option<Whole> {
-        self.0.iter().all(Cached::stored_safely).then_some(Whole(()))
+    pub fn whole(&self) -> bool {
+        self.0.iter().all(Cached::stored_safely)
     }
 }
 
@@ -291,8 +372,8 @@ impl Client {
         Ok(r)
     }
 
-    /// On the list as filed in: its file was found whole at the boxes, since
-    /// from here on its parts may go. `ends`: when the add key's grant ends.
+    /// On the list as filed in: its file was read back whole from the boxes,
+    /// since from here on its parts may go. `ends`: when the add key's grant ends.
     pub fn note_in(&mut self, adder: &Key, ends: u64, item: [u8; 16], _file: &Whole) -> Result<Filed, Error> {
         self.note(adder, ends, item, Done::In)
     }
@@ -330,6 +411,24 @@ impl Client {
             Some(Cached { bundle: *id, stripe: b.stripe.clone()?, stores: self.stores.clone() })
         };
         Ok(bundles.iter().map(of).collect::<Option<Vec<_>>>().map(Stored))
+    }
+
+    /// Every piece of these files is at the boxes, and what the boxes gave
+    /// back opens; none while any of that is not so yet. Slow: on a read copy.
+    pub fn read_back(&self, names: &[String]) -> Result<Option<Whole>, Error> {
+        for name in names {
+            let Some(s) = self.stored(name)? else { return Ok(None) };
+            if !s.whole() {
+                return Ok(None);
+            }
+            for c in &s.0 {
+                let Some(rec) = self.cat.bundles.get(&c.bundle) else { return Ok(None) };
+                if !self.opens(rec).all(&self.fetch_bundle(&c.stripe)?) {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(Whole(())))
     }
 
     /// Leave to clear an item, only once it is on the list and the list is up

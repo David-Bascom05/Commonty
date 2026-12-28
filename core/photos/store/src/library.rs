@@ -77,6 +77,9 @@ pub struct Given {
     pub place: Option<(f64, f64)>,
     pub caption: Option<String>,
     pub favourite: bool,
+    /// the entry's id, where the source gives the same one each time: brought
+    /// in twice, or by two devices, it is one photo
+    pub id: Option<[u8; 32]>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -347,6 +350,8 @@ enum Body<'a> {
 impl Made<'_> {
     /// The file's name, as the import gave it.
     pub fn name(&self) -> &str { &self.up.name }
+    /// The entry's id, where its source gives one
+    pub fn id(&self) -> Option<[u8; 32]> { self.up.given.id }
     /// The original's hash, as its kept form records it: what an import
     /// checks its source against when it goes on later.
     pub fn hash(&self) -> [u8; 32] {
@@ -896,11 +901,26 @@ impl Photos {
             }, taken),
             None => self.lib.place_with(&m.fp, m.len, |_| Ok(false), taken),
         };
-        let id: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
+        let id: [u8; 32] = match m.up.given.id {
+            Some(id) => id,
+            None => commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?,
+        };
         Ok(match place {
             Keep::Same(content) => Placed { content, shared: true, id },
             Keep::New(content) => Placed { content, shared: false, id },
         })
+    }
+
+    /// The entry a placed upload would double: its bytes are stored already,
+    /// compared one by one (`place`).
+    pub fn already(&self, p: &Placed) -> Option<[u8; 32]> {
+        if p.shared { self.lib.holding(&p.content) } else { None }
+    }
+
+    /// The files without which this entry is lost: its record and its
+    /// original. The pictures of it are made again from that.
+    pub fn kept_in(&self, id: &[u8; 32]) -> Option<[String; 2]> {
+        self.lib.get(id).map(|i| [entry_name(id), original(&i.content)])
     }
 
     /// Made uploads, stored, become entries: each written alone, their

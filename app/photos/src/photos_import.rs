@@ -16,6 +16,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_shared_take::picked::Picked;
 use commonty_photos_import::{ente, plan::{self, Found}};
 use crate::photos::Bring;
 use commonty_photos_store::{library::{Upload, BIG}, Added, Given};
@@ -77,7 +78,7 @@ impl Pending {
     }
     fn upload(&self, bytes: Vec<u8>) -> Upload {
         Upload { name: self.name.clone(), bytes, from: Some(self.from.clone()), modified: self.modified,
-            given: Given { taken: self.taken, place: self.place, caption: self.caption.clone(), favourite: self.favourite } }
+            given: Given { taken: self.taken, place: self.place, caption: self.caption.clone(), favourite: self.favourite, id: None } }
     }
     // the source as it was when listed, or why not
     fn unchanged(&self) -> Result<(), String> {
@@ -220,11 +221,11 @@ impl PhotosImportExt for Device {
 
     /// One file sent on its own (backup): streamed when too large to hold.
     fn photos_send_one(&self, f: Found) -> Result<(), String> {
-        let given = Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite };
+        let given = Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite, id: None };
         let up = Upload { name: f.name.clone(), bytes: Vec::new(), from: Some(f.from.clone()), modified: f.modified, given };
         let size = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.name))?.len();
         let one = if size >= BIG {
-            Bring::Big(f.path.clone(), up)
+            Bring::Big(Picked::at(f.path.clone()), up)
         } else {
             Bring::Whole(Upload { bytes: std::fs::read(&f.path).map_err(|e| format!("{}: {e}", f.name))?, ..up })
         };
@@ -305,7 +306,7 @@ impl PhotosImportExt for Device {
                     list[i].size = u64::MAX;
                     continue;
                 }
-                if f.size >= BIG { batch.push((i, Bring::Big(f.path.clone(), f.upload(Vec::new())))); held = BIG; continue; }
+                if f.size >= BIG { batch.push((i, Bring::Big(Picked::at(f.path.clone()), f.upload(Vec::new())))); held = BIG; continue; }
                 match std::fs::read(&f.path) {
                     Ok(bytes) => {
                         let hash = blake3::hash(&bytes).to_hex().to_string();
