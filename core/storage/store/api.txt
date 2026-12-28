@@ -19,6 +19,7 @@ crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub fn note_change(path: &std::path::Path)
 crate: pub mod account
+crate: pub mod adder
 crate: pub mod adding
 crate: pub mod boxes
 crate: pub mod catalog
@@ -165,6 +166,51 @@ crate::account: pub const MOST_SEALS: usize
 crate::account: pub fn newer(mine: &Account, theirs: &Account) -> bool
 crate::account: pub fn newer_anchored(mine: &Account, theirs: &Account, anchor: Option<&Key>) -> bool
 crate::account: pub type Unseal<'a> = dyn Fn(&[u8]) -> Result<Vec<u8>, Error> + 'a
+crate::adder: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Room
+crate::adder: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Room :: pub drops: u64
+crate::adder: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Room :: pub half: u64
+crate::adder: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Room :: pub mine: u64
+crate::adder: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Room :: pub mine_parts: u64
+crate::adder: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Room :: pub total: u64
+crate::adder: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Room :: pub used: u64
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Put
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Put :: Held
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Put :: Refuse
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Put :: Take
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Void
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Void :: DeviceGone
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Void :: Ended
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Void :: NoMember
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Void :: NotIts
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Void :: OldGeneration
+crate::adder: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Void :: Replaced
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub adder: Key
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub bytes: u64
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub device: Key
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub ends: u64
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub gen: u64
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub half: u64
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub number: u64
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub owner: Key
+crate::adder: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub parts: u64
+crate::adder: impl Grant
+crate::adder: impl Grant :: pub fn open(b: &[u8]) -> Result<Grant, Error>
+crate::adder: impl Grant :: pub fn sign(&self, device: &dyn KeySigner) -> Result<Vec<u8>, Error>
+crate::adder: pub const ADDERS: &str
+crate::adder: pub const DROPS: &str
+crate::adder: pub const GOOD_FOR: u64
+crate::adder: pub const HEADER: &str
+crate::adder: pub const MOST_BYTES: u64
+crate::adder: pub const MOST_PARTS: u64
+crate::adder: pub const PART_MOST: u64
+crate::adder: pub fn drop_name(adder: &Key, item: &[u8; 16], part: Option<u64>) -> String
+crate::adder: pub fn drop_parts(inner: &str) -> Option<(Key, &str, &str)>
+crate::adder: pub fn fits(g: &Grant, r: &Room, len: u64) -> bool
+crate::adder: pub fn its_own(inner: &str, key: &Key) -> bool
+crate::adder: pub fn put(held_is_same: Option<bool>, fits: bool) -> Put
+crate::adder: pub fn stands(g: &Grant, key: &Key, account: &Account, member: bool, highest: u64, now: u64) -> Result<(), Void>
+crate::adder: pub fn takes(held: Option<&Grant>, new: &Grant) -> Put
 crate::adding: #[derive(Clone)] pub struct Ask
 crate::adding: #[derive(Clone)] pub struct Asking
 crate::adding: #[derive(Clone)] pub struct Asking :: pub kind: Kind
