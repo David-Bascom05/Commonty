@@ -72,6 +72,15 @@ pub fn takes_back(op: &Op) -> bool {
     matches!(op, Op::Ungrant(..) | Op::Remove(_) | Op::Leave | Op::Part(..) | Op::DropTeam(_))
 }
 
+// whether nobody's rung is lower after it, whoever they are
+fn only_gives(a: &Access, op: &Op) -> bool {
+    match op {
+        Op::Add(..) | Op::Configure(_) | Op::Hide(_) | Op::AddTeam(_) | Op::Join(..) | Op::Open(_) => true,
+        Op::Grant(g) => !a.grants.iter().any(|h| h.who == g.who && h.at == g.at),
+        _ => false,
+    }
+}
+
 // whether a record already took DAY_CHANGES changes, take-backs aside, in the
 // day before `at` (by the changes' signed times)
 pub fn day_full(changes: &[Stored], at: u64) -> bool {
@@ -574,6 +583,25 @@ pub struct Chain {
     pub access: Access,
     pub head: [u8; 32],
     pub changes: Vec<Stored>,
+    // the record as it stood before each change that may have lowered
+    // someone's rung, with the change's time, oldest first: what a person
+    // wrote is judged by what they held then
+    pub before: Vec<(u64, std::sync::Arc<Access>)>,
+}
+
+impl Chain {
+    // The rung `k` held at `at` when something said to be made at `time`
+    // was: the highest since then, so nobody loses what they wrote by a
+    // later change, and a clock a little behind loses nothing either
+    pub fn rung_then(&self, k: &Key, at: &access::Where, time: u64) -> Option<access::Rung> {
+        self.before
+            .iter()
+            .filter(|(until, _)| time < *until)
+            .map(|(_, a)| a.as_ref())
+            .chain(std::iter::once(&self.access))
+            .filter_map(|a| access::rung_at(a, k, at))
+            .max_by_key(|r| access::level(*r))
+    }
 }
 
 fn check_signature(owner: &Key, c: &Change) -> Result<(Key, Key, Key), Failure> {
@@ -1097,6 +1125,7 @@ pub struct Checker {
     held: Option<Held>,
     prev_at: u64,
     pub changes: Vec<Stored>,
+    before: Vec<(u64, std::sync::Arc<Access>)>,
 }
 
 impl Checker {
@@ -1113,6 +1142,7 @@ impl Checker {
             held: None,
             prev_at: 0,
             changes: Vec::new(),
+            before: Vec::new(),
         }
     }
 
@@ -1184,6 +1214,11 @@ impl Checker {
                 .map_err(|_| Failure::BadSignature)?;
         }
         self.prev_at = s.change.at;
+        if let (Some(h), Ok(Parsed::Op(op))) = (&self.held, op_from(&s.change.op)) {
+            if !only_gives(&h.access, &op) {
+                self.before.push((s.change.at, std::sync::Arc::new(h.access.clone())));
+            }
+        }
         let id = self.id;
         let h = self.held.get_or_insert_with(|| Held::new(id, cr, a.clone()));
         h.took(a, s, head);
@@ -1193,7 +1228,7 @@ impl Checker {
 
     pub fn chain(&self) -> Result<Chain, Failure> {
         let h = self.held.as_ref().ok_or(Failure::Corrupt(0))?;
-        Ok(Chain { id: self.id, create: h.create, access: h.access.clone(), head: h.head, changes: self.changes.clone() })
+        Ok(Chain { id: self.id, create: h.create, access: h.access.clone(), head: h.head, changes: self.changes.clone(), before: self.before.clone() })
     }
 }
 

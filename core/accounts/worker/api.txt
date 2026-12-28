@@ -615,6 +615,7 @@ crate::orgs: #[derive(Clone, Debug)] pub enum Parsed :: Create(Create)
 crate::orgs: #[derive(Clone, Debug)] pub enum Parsed :: Op(Op)
 crate::orgs: #[derive(Clone, Debug)] pub struct Chain
 crate::orgs: #[derive(Clone, Debug)] pub struct Chain :: pub access: Access
+crate::orgs: #[derive(Clone, Debug)] pub struct Chain :: pub before: Vec<(u64, std::sync::Arc<Access>)>
 crate::orgs: #[derive(Clone, Debug)] pub struct Chain :: pub changes: Vec<Stored>
 crate::orgs: #[derive(Clone, Debug)] pub struct Chain :: pub create: Create
 crate::orgs: #[derive(Clone, Debug)] pub struct Chain :: pub head: [u8; 32]
@@ -669,6 +670,8 @@ crate::orgs: impl Book :: pub fn post(&mut self, owner: &Key, st: &State, holds:
 crate::orgs: impl Book :: pub fn read(&self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure>
 crate::orgs: impl Book :: pub fn restore(stored: Vec<(String, String)>) -> Book
 crate::orgs: impl Book :: pub fn supply(&mut self, key: &str, value: Option<String>)
+crate::orgs: impl Chain
+crate::orgs: impl Chain :: pub fn rung_then(&self, k: &Key, at: &access::Where, time: u64) -> Option<access::Rung>
 crate::orgs: impl Checker
 crate::orgs: impl Checker :: pub fn access(&self) -> Option<&Access>
 crate::orgs: impl Checker :: pub fn attested_by(mut self, key: Option<Key>) -> Checker

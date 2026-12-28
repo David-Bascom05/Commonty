@@ -50,6 +50,66 @@ pub(crate) fn ordered(owner: &[u8; 32]) {
     }
 }
 
+/// The world's one client, lent to one change or sync at a time as the
+/// device's is, and by the world's storage the copy reads have meanwhile
+static CLIENT: std::sync::RwLock<()> = std::sync::RwLock::new(());
+static COPIES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::sync::Arc<Client>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+pub(crate) struct Lent {
+    c: Client,
+    at: PathBuf,
+    _lent: std::sync::RwLockWriteGuard<'static, ()>,
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        let copy = std::sync::Arc::new(self.c.read_copy());
+        COPIES.lock().unwrap_or_else(|e| e.into_inner()).insert(self.at.clone(), copy);
+    }
+}
+
+fn waited(action: &Action, began: std::time::Instant) {
+    let waited = began.elapsed().as_millis();
+    if waited >= 50 {
+        eprintln!("walk: git {action:?} waited {waited} ms for the client");
+    }
+}
+
+/// Storage as a read has it: what little it writes waits its turn
+struct Beside<'a> {
+    world: &'a World,
+    view: std::sync::Arc<Client>,
+}
+
+impl Beside<'_> {
+    fn write<T>(&mut self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        let mut lent = self.world.lend()?;
+        let done = f(&mut lent.c)?;
+        commonty_git::storage::Storage::sync(&mut lent.c)?;
+        self.view = std::sync::Arc::new(lent.c.read_copy());
+        Ok(done)
+    }
+}
+
+impl commonty_git::storage::Storage for Beside<'_> {
+    fn owner(&self) -> commonty_storage::keys::Key { self.view.owner() }
+    fn signers(&self) -> commonty_storage::keys::Signers { self.view.signers() }
+    fn device_key(&self) -> std::sync::Arc<dyn commonty_storage::keys::DeviceKey> { self.view.device_key() }
+    fn dir(&self) -> &Path { self.view.dir() }
+    fn boxes(&self) -> &[commonty_storage::catalog::BoxRec] { &self.view.cat.boxes }
+    fn store(&self, place: u64) -> Option<&std::sync::Arc<dyn commonty_storage::boxes::PieceStore>> { self.view.store(place) }
+    fn list(&self) -> Vec<commonty_storage::client::Listed> { self.view.list() }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_git::storage::Storage::get(self.view.as_ref(), name) }
+    fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>> { commonty_git::storage::Storage::get_many(self.view.as_ref(), names) }
+    fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> { commonty_git::storage::Storage::get_in_order(self.view.as_ref(), name, each) }
+    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { self.write(|c| commonty_git::storage::Storage::put(c, name, data)) }
+    fn delete(&mut self, name: &str) -> Result<(), String> { self.write(|c| commonty_git::storage::Storage::delete(c, name)) }
+    fn sync(&mut self) -> Result<(), String> { Ok(()) }
+    fn put_reader(&mut self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> { self.write(|c| commonty_git::storage::Storage::put_reader(c, name, reader)) }
+    fn reader(&self, name: &str) -> Result<Box<dyn std::io::Read + '_>, String> { commonty_git::storage::Storage::reader(self.view.as_ref(), name) }
+    fn on_boxes(&self, prefix: &str) -> bool { self.view.on_boxes(prefix) }
+}
+
 impl World {
     /// Made once in `root`, then opened again as it is
     pub fn at(root: &Path, username: &str) -> Result<World, String> {
@@ -72,6 +132,8 @@ impl World {
     /// The world's agent, started once: it ends when this process does
     /// (its standard input closes)
     pub fn agent(&self) -> Result<PathBuf, String> {
+        // stock git is about to push through it: the copy is older then
+        COPIES.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.storage());
         static AGENTS: std::sync::Mutex<Vec<(PathBuf, PathBuf, std::process::Child)>> = std::sync::Mutex::new(Vec::new());
         let mut agents = AGENTS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, a, _)) = agents.iter().find(|(s, _, _)| *s == self.storage()) {
@@ -160,35 +222,78 @@ impl World {
 
     /// The same, with repositories read another way
     pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String> {
-        // one client, lent to one change or sync at a time, as the device's
-        // is. A read has a copy of it and goes beside them (beside.rs)
-        static CLIENT: std::sync::RwLock<()> = std::sync::RwLock::new(());
         let began = std::time::Instant::now();
-        let changes = crate::git::writes(&action) || crate::git::wants_sync(&action);
-        let lent = changes.then(|| CLIENT.write().unwrap_or_else(|e| e.into_inner()));
-        let copied = (!changes).then(|| CLIENT.read().unwrap_or_else(|e| e.into_inner()));
-        let waited = began.elapsed().as_millis();
-        if waited >= 50 {
-            eprintln!("walk: git {action:?} waited {waited} ms for the client");
+        if !crate::git::writes(&action) && !crate::git::wants_sync(&action) {
+            let mut c = self.beside(|| waited(&action, began))?;
+            return self.answer(local, &mut c, action);
         }
+        let mut lent = self.lend_then(|| waited(&action, began))?;
+        if crate::git::wants_sync(&action) {
+            let _ = lent.c.sync();
+        }
+        if !crate::git::writes(&action) {
+            // answered from a copy, the client given back
+            let mut c = Beside { world: self, view: std::sync::Arc::new(lent.c.read_copy()) };
+            drop(lent);
+            return self.answer(local, &mut c, action);
+        }
+        self.answer(local, &mut lent.c, action)
+    }
+
+    /// The client, once whoever has it gives it back; reads meanwhile have a
+    /// copy of it as it is now
+    pub(crate) fn lend(&self) -> Result<Lent, String> {
+        self.lend_then(|| ())
+    }
+
+    fn lend_then(&self, had: impl FnOnce()) -> Result<Lent, String> {
+        let lent = CLIENT.write().unwrap_or_else(|e| e.into_inner());
+        had();
+        let c = self.open()?;
+        let copy = std::sync::Arc::new(c.read_copy());
+        COPIES.lock().unwrap_or_else(|e| e.into_inner()).insert(self.storage(), copy);
+        Ok(Lent { c, at: self.storage(), _lent: lent })
+    }
+
+    /// What a read has: the client's copy, never waiting for a change or a
+    /// sync to end, as the device's reads never do (beside.rs)
+    fn beside(&self, had: impl FnOnce()) -> Result<Beside<'_>, String> {
+        loop {
+            // nobody has it: opened as it is, with what git's agent pushed
+            if let Ok(_free) = CLIENT.try_read() {
+                had();
+                return Ok(Beside { world: self, view: std::sync::Arc::new(self.open()?) });
+            }
+            // the copy whoever has it made, or who had it before
+            let copy = COPIES.lock().unwrap_or_else(|e| e.into_inner()).get(&self.storage()).cloned();
+            if let Some(view) = copy {
+                had();
+                return Ok(Beside { world: self, view });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    fn open(&self) -> Result<Client, String> {
         let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
         ordered(&c.owner());
         // each box as far away as the walk says (`BOX_MS`)
+        let far = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         for b in c.cat.boxes.clone() {
             if let Some(s) = c.store(b.place).cloned() {
-                c.attach(b.place, &b.region, &b.home, &b.name, std::sync::Arc::new(Far(s)));
+                c.attach(b.place, &b.region, &b.home, &b.name, std::sync::Arc::new(Far(s, far.clone())));
             }
         }
-        if crate::git::wants_sync(&action) {
-            let _ = c.sync();
-        }
-        drop(copied);
-        let _lent = lent.filter(|_| crate::git::writes(&action));
+        far.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(c)
+    }
+
+    fn answer(&self, local: commonty_git::app::Local, c: &mut dyn commonty_git::storage::Storage, action: Action) -> Result<Value, String> {
         let counter = Counter::world();
         let names_key = counter.key.verifying_key().to_bytes();
         local
             .with_counter(counter, Some(names_key))
-            .run(&mut c, action)
+            .run(c, action)
     }
 
     pub(crate) fn stock_git(&self, dir: &Path, args: &[&str]) -> Result<(), String> {
@@ -508,12 +613,14 @@ impl Gate {
     }
 }
 
-struct Far(std::sync::Arc<dyn PieceStore>);
+/// Far once it is attached: the app attaches its boxes once, as it starts,
+/// and this world each time it opens
+struct Far(std::sync::Arc<dyn PieceStore>, std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl Far {
-    fn wait() {
+    fn wait(&self) {
         let ms = BOX_MS.load(std::sync::atomic::Ordering::Relaxed);
-        if ms > 0 {
+        if ms > 0 && self.1.load(std::sync::atomic::Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(ms));
         }
     }
@@ -538,27 +645,27 @@ impl Far {
 
 impl PieceStore for Far {
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
-        Far::wait();
+        self.wait();
         self.0.put(name, bytes)
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
-        Far::wait();
+        self.wait();
         self.0.get(name).inspect(|b| BOX_GATE.pass(b.len())).inspect(|b| Far::carry(b.len()))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
-        Far::wait();
+        self.wait();
         self.0.get_range(name, offset, len).inspect(|b| BOX_GATE.pass(b.len())).inspect(|b| Far::carry(b.len()))
     }
     fn exists(&self, name: &str) -> std::io::Result<bool> {
-        Far::wait();
+        self.wait();
         self.0.exists(name)
     }
     fn delete(&self, name: &str) -> std::io::Result<()> {
-        Far::wait();
+        self.wait();
         self.0.delete(name)
     }
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
-        Far::wait();
+        self.wait();
         self.0.list(prefix)
     }
     fn free(&self) -> std::io::Result<u64> {

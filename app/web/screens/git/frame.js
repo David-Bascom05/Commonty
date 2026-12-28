@@ -17,10 +17,11 @@ export function frameRow(view, host, places, parent) {
   const listed = host.web ? view.view === "search" && !view.q : view.view === "home";
   const at = (name) => (view.view === name ? "page" : null);
   const unread = el("span", { className: "count", hidden: true });
+  const self = host.web ? "" : host.self?.() ?? host.me();
   const back = host.back && (host.canBack?.() || parent) ? el("c-button", { label: "Back", icon: "back", variant: "quiet", size: "small", className: "back", onclick: () => host.back() }) : null;
   const row = el("nav", { className: "git-row", ariaLabel: "Git" }, back,
     link(list, { ariaLabel: "Repositories", title: "Repositories", className: "place", ariaCurrent: listed ? "page" : null }, icon("repo", 16), el("span", { text: "Repositories" })),
-    host.web ? null : link(places.profile(host.me()), { ariaLabel: "Profile", title: "Profile", className: "place", ariaCurrent: view.view === "profile" && view.owner === host.me() ? "page" : null }, icon("person", 16), el("span", { text: "Profile" })),
+    host.web ? null : link(places.profile(self), { ariaLabel: "Profile", title: "Profile", className: "place", ariaCurrent: view.view === "profile" && view.owner === self ? "page" : null }, icon("person", 16), el("span", { text: "Profile" })),
     host.web ? null : link(places.notifications(), { ariaLabel: "Notifications", title: "Notifications", className: "place bell", ariaCurrent: at("notifications") }, icon("bell", 16), el("span", { text: "Notifications" }), unread),
     own ? link(places.keys(), { ariaLabel: "Settings", title: "Settings", className: "place", ariaCurrent: at("keys") }, icon("gear", 16), el("span", { text: "Settings" })) : null,
     el("span", { className: "grow" }),
@@ -40,7 +41,7 @@ export function frameRow(view, host, places, parent) {
 function pages(view, host, places) {
   const own = !host.web && !host.readOnly;
   const all = [["Repositories", host.web ? places.search("") : places.home()]];
-  if (!host.web) all.push(["Profile", places.profile(host.me())], ["Notifications", places.notifications()]);
+  if (!host.web) all.push(["Profile", places.profile(host.self?.() ?? host.me())], ["Notifications", places.notifications()]);
   if (own) all.push(["Keys", places.keys()], ["Git settings: Notifications", places.account("notifications")], ["New repository", places.newRepo()]);
   const { owner: o, repo: r } = view;
   if (!r) return all;

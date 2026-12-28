@@ -42,6 +42,28 @@ const stands = (id = head) => ({ branches: [{ name: "main", commit: { id: from }
 const offered = () => all(".tside").some((s) => s.getClientRects().length && s.textContent.includes("Delete branch"));
 
 const TESTS = {
+  async "one who may only read is offered nothing to write"() {
+    const reads = { mine: false, canManage: false, canTalk: false, canDelete: false };
+    const at = to.pull("ann", "garden", 2);
+    await page(at);
+    must(box.querySelector("#comment-text"), "a writer has no comment box");
+    await page(at, { pull: reads, comments: [said("1".repeat(40), "Yes", {})] });
+    must(box.textContent.includes("Yes"), "the conversation is not shown");
+    must(!box.querySelector("#comment-text, .review-box, .add-label, .tcomment button, .thead button"), "offered to write");
+    await page(files, { pull: reads });
+    must(all("c-diff").length === 2 && !all("c-diff button.n").length, "offered a line");
+    const lists = { issues: { open: 0, closed: 0, items: [], canOpen: false } };
+    await page(to.issues("ann", "garden"), { answers: lists });
+    must(!all(".tools a.gbtn").length, "offered a new issue");
+    await page(to.issues("ann", "garden"));
+    must(all(".tools a.gbtn").length === 1, "a writer is offered none");
+  },
+  async "one's own words are one's own in an organisation"() {
+    const host = { me: () => "acme", person: () => "bob" };
+    await page(to.pull("acme", "garden", 2), { host, comments: [said("1".repeat(40), "Yes", {})], pull: { mine: false, canManage: false, canTalk: true } });
+    must(all(".tcomment:not(.first) button").some((b) => b.textContent === "Edit"), "bob cannot edit what bob wrote");
+    must(!all(".tcomment.first button").length, "bob may edit ann's");
+  },
   async "a merged branch is deleted where the merge is read, once asked"() {
     const p = await page(to.pull("ann", "garden", 2), { pull: merged, answers: stands() });
     must(offered(), "not offered");

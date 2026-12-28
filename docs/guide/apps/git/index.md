@@ -13,6 +13,10 @@ Git keeps your repositories. You read code, file issues and merge pull requests 
 2. Type a **Name**, choose **Private** or **Public** and click **Create repository**.
 3. [Push your code to it](first-push.md).
 
+## In an organisation
+
+If you may write to Git in an [organisation](../../sharing/organisations.md), pick it as **Owner** on the same page. The repository is private: everyone with access to Git in that organisation sees it in their own list, and those with **Write** push to it, as `commonty://acme/tools`. They also open and answer its issues and pull requests; everyone with access reads them.
+
 ## Tasks
 
 - [Push your code](first-push.md)

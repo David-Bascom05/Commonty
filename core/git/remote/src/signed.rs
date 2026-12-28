@@ -109,6 +109,16 @@ pub fn put<R: Record>(a: &mut dyn Area, r: &R, key: &dyn KeySigner) -> Result<()
     a.done()
 }
 
+/// Whether a record was changed under both names of one repository, neither
+/// change being the newer: what differs otherwise goes by its sequence
+pub fn differ<R: Record>(c: &mut dyn crate::storage::Storage, repo: &str, to: &str, public: bool) -> bool {
+    let (owner, signers) = (c.owner(), c.signers());
+    let there = newest::<R>(crate::repo::area(c, to, public).as_mut(), &owner, to, &signers);
+    let here = newest::<R>(crate::repo::area(c, repo, public).as_mut(), &owner, repo, &signers);
+    let said = |r: &R| serde_json::to_vec(&r.renamed(to)).ok();
+    here.iter().any(|(k, r)| there.get(k).is_some_and(|t| t.seq() == r.seq() && said(t) != said(r)))
+}
+
 /// Record files (name, bytes) and the objects they name, oid -> size
 pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>);
 
