@@ -81,6 +81,10 @@ impl PieceStore for Lying {
             Some(_) => return Err(io::ErrorKind::AlreadyExists.into()),
             None => {}
         }
+        // each name once, as a box does
+        if self.had.lock().unwrap().get(name).and_then(|v| v.last()).is_some_and(|held| held != bytes) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
         self.had.lock().unwrap().entry(name.into()).or_default().push(bytes.to_vec());
         Ok(())
     }

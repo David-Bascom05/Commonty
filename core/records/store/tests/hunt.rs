@@ -1719,3 +1719,40 @@ fn a_stray_name_before_the_first_checkpoint() {
     }
     assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
 }
+
+/// The box loses one link of the list of who may write, and a device that is
+/// new joins before one that knows the list syncs again: all come together
+#[test]
+fn a_new_device_joins_where_one_link_is_lost() {
+    let mut wrong = Vec::new();
+    for lost in 0..3 {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let mut devices: Vec<Db> = (0..3).map(|i| open(&d.path().join(i.to_string()), 11 + i)).collect();
+        for _ in 0..2 {
+            for db in &mut devices {
+                sync(db, &boxes, days(1));
+            }
+        }
+        for (i, db) in devices.iter_mut().enumerate() {
+            add(db, &format!("of {i}"));
+            sync(db, &boxes, days(1));
+        }
+        place.delete(&keys(11).link_name(lost)).unwrap();
+        devices.push(open(&d.path().join("new"), 20));
+        let new = devices.last_mut().unwrap();
+        add(new, "of the new one");
+        let _ = new.syncer().unwrap().sync_at(&boxes, days(1));
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            said = devices.iter_mut().map(|db| db.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string())).collect();
+            devices.iter_mut().for_each(|db| db.refresh().unwrap());
+        }
+        let shown: Vec<usize> = devices.iter().map(|db| db.list(&T, 100).len()).collect();
+        if shown != [4; 4] || said.iter().any(|s| s.is_err()) {
+            wrong.push(format!("link {lost} lost: of 4 notes each shows {shown:?}; the last syncs {said:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
