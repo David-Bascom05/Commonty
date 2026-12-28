@@ -4032,3 +4032,226 @@ fn a_folder_written_on_before_its_sync_writes_on_after_it() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// Two copies of a folder. On the first something is played and it is copied
+/// again before it syncs. The first copy is put back, something else is played
+/// there, that goes up and a checkpoint settles over it. Then the second copy is
+/// put back: its play is in nothing that went up. It is counted, or asked about
+#[test]
+fn a_play_only_a_second_copy_knows_is_counted_or_asked_about() {
+    let song = [7; 16];
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, first, second) = (d.path().join("c"), d.path().join("first"), d.path().join("second"));
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(3));
+        let put_back = |from: &Path| {
+            fs::remove_dir_all(&at).unwrap();
+            copy_dir(from, &at);
+            open(&at, 13)
+        };
+        let play = |c: &mut Db| {
+            c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+            wait();
+        };
+        let (mut b, mut c) = (open(&d.path().join("b"), 12), open(&at, 13));
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(1));
+        let mut plays = 2;
+        if on(0) {
+            play(&mut c);
+            plays += 1;
+        }
+        if on(1) {
+            sync(&mut c, &boxes, days(1));
+        }
+        drop(c);
+        copy_dir(&at, &first);
+        let mut c = open(&at, 13);
+        play(&mut c);
+        if on(2) {
+            add(&mut c, "beside it");
+        }
+        drop(c);
+        copy_dir(&at, &second);
+        let mut c = put_back(&first);
+        play(&mut c);
+        if on(3) {
+            play(&mut c);
+            plays += 1;
+        }
+        sync(&mut c, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+        if on(4) {
+            c.checkpoint(&boxes).unwrap();
+            for _ in 0..2 {
+                sync(&mut b, &boxes, days(1));
+                sync(&mut c, &boxes, days(1));
+            }
+        }
+        drop(c);
+        let mut c = put_back(&second);
+        if on(5) {
+            c.edit(&T, |e| e.put([13; 16], A, "page")).unwrap();
+        }
+        for _ in 0..3 {
+            for db in [&mut c, &mut b] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let asked: u64 = c.unsent().iter().filter(|u| u.field == "plays").map(|u| u64::from_le_bytes(u.value.clone().unwrap().try_into().unwrap())).sum();
+        let total = [&b, &c].map(|db| db.total(&T, song, PLAYS));
+        if total.iter().any(|t| *t > plays || t + asked < plays) {
+            wrong.push(format!("way {way:06b}: {total:?} of {plays}, asked about {asked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// What a closed log of a device's own wrote is made again, as a checkpoint
+/// settled without it. That sync breaks off at each call in turn, and the person
+/// then changes the page and plays again: the page says the new words, both
+/// plays count once, and nothing is gone
+#[test]
+fn what_is_made_again_of_a_closed_log_is_so_once_wherever_it_breaks_off() {
+    let (page, song) = ([7; 16], [8; 16]);
+    let mut wrong = Vec::new();
+    for (way, cut) in (0..8).flat_map(|w| (w % 5..64).step_by(9).map(move |c| (w, c))) {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let (mut a, mut e) = (open(&d.path().join("a"), 11), open(&d.path().join("e"), 14));
+        // another acts before that call of the sync
+        let during = |db: &mut Db, offers: bool, call: i64, act: &mut (dyn FnMut() + Send)| {
+            let between = Between { of: &place, left: call.into(), act: std::sync::Mutex::new(Some(Box::new(act))) };
+            let _ = if offers { db.checkpoint(&[&between]) } else { db.syncer().unwrap().sync_at(&[&between], days(1)) };
+            db.refresh().unwrap();
+            assert!(between.act.lock().unwrap().is_none());
+        };
+        let mut c = open(&at, 13);
+        c.edit(&T, |e| e.put(page, A, "in the copy")).unwrap();
+        c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        drop(c);
+        let id = add(&mut a, "to go");
+        a.edit(&T, |e| e.delete(id)).unwrap();
+        sync(&mut a, &boxes, days(1));
+        copy_dir(&at, &kept);
+        during(&mut e, true, 10, &mut || {
+            open_with(&at, 13, 1).checkpoint(&boxes).unwrap();
+            fs::remove_dir_all(&at).unwrap();
+            copy_dir(&kept, &at);
+            add(&mut open_with(&at, 13, 1), "since");
+            sync(&mut a, &boxes, days(1));
+        });
+        during(&mut a, false, 8, &mut || sync(&mut open_with(&at, 13, 1), &boxes, days(1)));
+        a.checkpoint(&boxes).unwrap();
+        for db in [&mut e, &mut a] {
+            let _ = db.syncer().unwrap().sync_at(&boxes, days(1));
+        }
+        drop((a, e));
+        let mut c = open_with(&at, 13, 1);
+        let whole = c.syncer().unwrap().sync_at(&[&Going(&place, cut.into())], days(1)).is_ok();
+        c.refresh().unwrap();
+        if on(0) {
+            drop(c);
+            c = open_with(&at, 13, 1);
+        }
+        let mut said = "in the copy";
+        if on(1) && !c.unsent().iter().any(|u| u.value.as_deref() == Some(said.as_bytes())) {
+            c.edit(&T, |e| e.put(page, A, "new words")).unwrap();
+            said = "new words";
+        }
+        let plays = if on(2) { 2 } else { 1 };
+        if on(2) {
+            c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        }
+        let [mut a, mut e] = [("a", 11), ("e", 14)].map(|(name, who)| open_with(&d.path().join(name), who, 1));
+        for _ in 0..3 {
+            for db in [&mut c, &mut a, &mut e] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let words = [&c, &a, &e].map(|db| db.text(&T, page, A));
+        let total = [&c, &a, &e].map(|db| db.total(&T, song, PLAYS));
+        let asked: u64 = c.unsent().iter().filter(|u| u.field == "plays").map(|u| u64::from_le_bytes(u.value.clone().unwrap().try_into().unwrap())).sum();
+        let ask = c.unsent().iter().any(|u| u.value.as_deref() == Some(said.as_bytes()));
+        if !ask && words.iter().any(|w| w.as_deref() != Some(said)) || total.iter().any(|t| *t > plays || t + asked < plays) {
+            wrong.push(format!("way {way:03b}, after {cut} calls: {words:?}, not {said:?}; plays {total:?} of {plays}, asked about {asked}"));
+        }
+        if whole {
+            continue;
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// An early copy of a folder is put back, and a note is written and something
+/// played there. Another device, which has the new keys already, settled over
+/// what the folder's later self had sent. The folder syncs once without the new
+/// keys and then gets them: the note and the play are there, or are asked about
+#[test]
+fn what_is_written_on_a_folder_put_back_outlasts_the_new_keys() {
+    let song = [7; 16];
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let mut c = open(&at, 13);
+        if on(0) {
+            c.edit(&T, |e| e.put([13; 16], A, "early")).unwrap();
+        }
+        drop(c);
+        copy_dir(&at, &kept);
+        let (mut b, mut c) = (open(&d.path().join("b"), 12), open(&at, 13));
+        sync(&mut b, &boxes, days(1));
+        sync(&mut open(&d.path().join("a"), 11), &boxes, days(1));
+        let mut a = open_with(&d.path().join("a"), 11, u64::from(on(1)));
+        c.edit(&T, |e| e.put([13; 16], A, "page")).unwrap();
+        c.checkpoint(&boxes).unwrap();
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+        drop(c);
+        fs::remove_dir_all(&at).unwrap();
+        copy_dir(&kept, &at);
+        let mut c = open(&at, 13);
+        if on(2) {
+            a.checkpoint(&boxes).unwrap();
+        }
+        add(&mut c, "a note");
+        c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        sync(&mut a, &boxes, days(1));
+        if on(3) {
+            let _ = c.syncer().unwrap().sync_at(&boxes, days(1));
+        }
+        if on(4) {
+            let _ = c.checkpoint(&boxes);
+        }
+        if on(5) {
+            let _ = b.syncer().unwrap().sync_at(&boxes, days(1));
+        }
+        c.refresh().unwrap();
+        drop((a, b, c));
+        let (mut a, mut b, mut c) = (open_with(&d.path().join("a"), 11, 1), open_with(&d.path().join("b"), 12, 1), open_with(&at, 13, 1));
+        for _ in 0..3 {
+            for db in [&mut c, &mut b, &mut a] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let note = [&a, &b, &c].map(|db| db.list(&T, 20).into_iter().any(|id| db.text(&T, id, A).as_deref() == Some("a note")));
+        let ask = c.unsent().iter().any(|u| u.value.as_deref() == Some(b"a note"));
+        let asked: u64 = c.unsent().iter().filter(|u| u.field == "plays").map(|u| u64::from_le_bytes(u.value.clone().unwrap().try_into().unwrap())).sum();
+        let total = [&a, &b, &c].map(|db| db.total(&T, song, PLAYS));
+        if !ask && note.contains(&false) || total.iter().any(|t| *t > 1 || t + asked < 1) {
+            wrong.push(format!("way {way:06b}: the note is there {note:?}, asked about {ask}; plays {total:?} of 1, asked about {asked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
