@@ -83,7 +83,7 @@ fn version_of(s: &str) -> Option<VersionId> {
 /// Whether folders are made, and files renamed, moved and kept at a reserved
 /// name: earlier versions store none of these. Off, all that is written is a
 /// file under the very name it is shown by, and a deletion.
-pub(crate) const ARRANGES: bool = false;
+pub(crate) const ARRANGES: bool = true;
 
 // a file or a folder's own entry: the name it is shown under, the name
 // storage lists it under, and its name were it no conflict copy
@@ -487,8 +487,7 @@ mod tests {
         assert_eq!(all(&d), before);
     }
 
-    // as people have it until the new form is agreed on: what is stored holds
-    // only what earlier versions store too
+    // switched off, what is stored holds only what earlier versions store too
     #[test]
     fn without_arranging_only_files_and_deletions_are_stored() {
         let tmp = tempfile::tempdir().unwrap();
@@ -533,13 +532,14 @@ mod tests {
 
     // put back with its name free or taken since the Trash was drawn, its bytes
     // here or on a box that says nothing: at once, whole after a restart, and
-    // stored as a file saved there
+    // where Files arranges nothing, stored as a file saved there
     #[test]
     fn a_file_is_put_back_beside_a_box_that_says_nothing() {
         use crate::testing::{again, let_go, until_whole, with_slow_box};
-        for (here, taken) in [(true, false), (true, true), (false, false), (false, true)] {
+        for (arranges, here, taken) in [false, true].into_iter().flat_map(|a| [(a, true, false), (a, true, true), (a, false, false), (a, false, true)]) {
             let tmp = tempfile::tempdir().unwrap();
             let (d, slow) = with_slow_box(tmp.path());
+            d.arranges.store(arranges, std::sync::atomic::Ordering::Relaxed);
             let was = [b'a'; 5000];
             d.save_file("a.txt", &was).unwrap();
             ask(&d, json!({ "do": "delete", "names": ["a.txt"] })).unwrap();
@@ -554,8 +554,8 @@ mod tests {
             let done = told.recv_timeout(std::time::Duration::from_millis(500));
             slow.release();
             let name = if taken { "a (2).txt" } else { "a.txt" };
-            assert_eq!(done.expect("it waits for the box"), Ok(json!({ "names": [name] })), "its bytes here {here}, its name taken {taken}");
-            assert_eq!(d.with_client(|c| Ok(new_form(c))).unwrap(), [""; 0]);
+            assert_eq!(done.expect("it waits for the box"), Ok(json!({ "names": [name] })), "its bytes here {here}, its name taken {taken}, arranges {arranges}");
+            if !arranges { assert_eq!(d.with_client(|c| Ok(new_form(c))).unwrap(), [""; 0]); }
             until_whole(&d);
             drop(d);
             let d = again(tmp.path());
@@ -629,13 +629,12 @@ mod tests {
         for t in trash(d).as_array().unwrap() { let _ = ask(d, json!({ "do": "putBack", "items": [{ "name": t["name"], "version": t["version"] }], "folders": ["Gone/"] })); }
     }
 
-    // David has not agreed to the new stored form yet: until then nothing of
-    // it is written, whatever is asked
+    // switched off, nothing of the new stored form is written, whatever is asked
     #[test]
     fn with_arranging_off_nothing_is_written_in_the_new_form() {
         let tmp = tempfile::tempdir().unwrap();
-        // as the app starts: turned on only with David's yes
-        assert!(!crate::testing::alone(&tmp.path().join("new")).arranges());
+        // the app starts with it on
+        assert!(crate::testing::alone(&tmp.path().join("new")).arranges());
         let d = opened(tmp.path());
         let names = ["In/a.txt", "b.txt", "photos/cat.jpg", "In/", "mail/a.txt", "photos/state", ".commonty/x", "git/a/b"];
         put(&d, &["In/a.txt", "b.txt", "photos/cat.jpg", "mail/index.json"]);
