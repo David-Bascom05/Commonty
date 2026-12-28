@@ -561,6 +561,42 @@ in
 
   # a box takes members' mail only once it stores, the fleet has the mail
   # service and its secrets say whose; the list is read from the secret
+  # AI on a box is off until its owner turns it on in the app: nothing a
+  # release sets starts it (os/services/ai)
+  ai-config =
+    let
+      box = storageOf {
+        storageUrl = "https://storage.invalid";
+        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+        controlUrl = "https://control.invalid";
+        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersUrl = "https://users.invalid";
+      } {
+        storage = {
+          region = "us-east";
+          home = "house";
+        };
+        cpus = 24;
+        memory = 32 * 1024 * 1024 * 1024;
+      } null;
+      mark = box.commonty.storage.ai.on;
+      units = [ "commonty-ai" "commonty-ai-files" ];
+      made = builtins.filter (pkgs.lib.hasInfix mark) box.systemd.tmpfiles.rules;
+    in
+    assert box.commonty.ai.enable;
+    assert builtins.all (
+      n:
+      let
+        s = box.systemd.services.${n};
+      in
+      s.wantedBy == [ ]
+      && s.requiredBy == [ ]
+      && s.unitConfig.ConditionPathExists == mark
+      && box.systemd.paths.${n}.pathConfig == { PathExists = mark; }
+    ) units;
+    assert made == [ ];
+    pkgs.writeText "ai-config" "ok";
   mail-config =
     let
       service = {
@@ -898,6 +934,10 @@ in
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
+  # device backups' engine: snapshots, trees, image streams, used-block maps
+  # checked against each filesystem's own tools, retention, checks, the erase
+  # permit (docs/design/device-backups.md)
+  backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -1071,6 +1111,30 @@ in
     cat log
     mv log $out
   '';
+  # the browser extension in a real Chromium, a small set of its tests in four
+  # browsers side by side, and its finder on every form of ours: under two
+  # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
+  # that no Rust is built and only a change to the extension runs it. The whole
+  # set is run by hand (docs/design/extension.md, Tests)
+  extension-window = inBrowser "extension-window" [ pkgs.openssl ] ''
+    mkdir -p repo/tests repo/app/agent/src
+    cp -r ${../app/extension} repo/app/extension
+    cp -r ${./extension} repo/tests/extension
+    cp ${../app/agent/src/browser.rs} repo/app/agent/src/browser.rs
+    chmod -R u+w repo
+    export PLAYWRIGHT=${pkgs.playwright-driver} CHROMIUM="$chromium"
+    cd repo/tests/extension
+    parts=()
+    for part in 1 2 3 4; do
+      timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
+    done
+    timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    ended=0
+    for one in "''${parts[@]}"; do wait "$one" || ended=1; done
+    cat part?
+    [ "$ended" = 0 ]
+    cat part? > $out
+  '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the tests beside the window's scripts (app/web/**/*.test.mjs), all in one:
@@ -1156,6 +1220,7 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
+        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then

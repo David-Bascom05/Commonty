@@ -155,8 +155,8 @@ fn keep_pending(o: &Opened, list: &[Job]) {
     if let Err(e) = kept { eprintln!("movies: the import's list was not kept: {e}"); }
 }
 
-// a list as that many starts of the app left it
-#[cfg(test)]
+// a list as that many starts of the app left it (its tests are unix-only, lib.rs)
+#[cfg(all(test, unix))]
 pub(crate) fn left_by_starts(device: &Device, space: &str, files: &[(&std::path::Path, u32)]) {
     let jobs: Vec<Job> = files.iter().map(|(p, starts)| Job { space: space.into(), kind: Kind::Film, name: "Test".into(), year: None, path: p.to_path_buf(), parsed: Default::default(), starts: *starts, begun: 1 }).collect();
     keep_pending(&opened(device, ME).unwrap(), &jobs);

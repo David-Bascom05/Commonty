@@ -11,8 +11,8 @@ import { failure, says } from "../../kit/failure.js";
 import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
-import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
-import { edgeAt, endsBy, hasLeading, joined, NEAR, ready, timesOf, tracksOf } from "../photos/pieces.js";
+import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
+import { edgeAt, endsBy, hasLeading, joined, NEAR, ready, timesOf, tracksOf } from "../../shared/video/pieces.js";
 import { currentSpace } from "../../space.js";
 
 const scheme = (() => {

@@ -25,7 +25,7 @@ use commonty_storage_net::remote::{spec, Route};
 use commonty_storage_net::server::PieceServer;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use commonty_storage::keys::Keys;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -490,6 +490,232 @@ fn an_ask_waits_for_the_boxes_and_a_lock_loses_nothing() {
     assert_eq!(names(ann, "asked"), ["ben"]);
     w.until(&[ann, ben], "the ask comes after the lock", || names(ben, "asks") == ["ann"]);
     assert!(sent(ann));
+}
+
+// Whose servers' networks a device is on (games.md): a friend's at once,
+// anybody else's after a yes, which all the person's devices know and which
+// begins nothing in Friends; and none of somebody blocked
+#[test]
+fn a_strangers_server_is_joined_after_a_yes_and_a_friends_at_once() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let thing = |d: &Device| commonty_accounts_guests::game_thing(&d.account_key().unwrap(), "craft");
+    let invites = |owner: &Device| {
+        placed(&w, ann, owner, "craft");
+        placed(&w, owner, owner, "craft");
+        let key = owner.with_client(|c| Ok(c.device_key())).unwrap();
+        owner.privnet.sign_invites(&owner.account_key().unwrap(), "craft", &[ann.account_key().unwrap()], &[], key.as_ref()).unwrap();
+        for d in [owner, ann] {
+            d.fresh_state().unwrap();
+            d.offer_records();
+        }
+        let chain = |d: &Device| d.with_client(|c| Ok(commonty_network::kept::chain_record(c.account()))).unwrap();
+        // (what ann holds already is refused as stale)
+        ann.privnet.held().unwrap().take(&[owner.feed.offered(), vec![chain(owner), chain(ann)]].concat(), now());
+        assert!(ann.privnet.server_list(&owner.account_key().unwrap(), "craft").is_some(), "the list is with ann");
+    };
+    // the game networks ann's device would be on, by their owners
+    let me = ann.with_client(|c| Ok(c.device_key().public())).unwrap();
+    let on = || {
+        let nets = ann.privnet.held().unwrap().networks(now());
+        let games = nets.iter().filter(|n| n.kind == commonty_network::rules::Kind::Game && n.nodes.iter().any(|x| x.carrier.0 == me));
+        games.map(|n| n.label.clone()).collect::<BTreeSet<_>>()
+    };
+    let of = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    invites(ben);
+    invites(cat);
+    assert_eq!(on(), of(&[]), "nothing read yet");
+    ann.people_blocked().unwrap();
+    assert_eq!(on(), of(&[]), "before the yes");
+    assert!(ann.server_agreed("game:craft").is_err());
+    ann.server_agreed(&thing(cat)).unwrap();
+    assert_eq!(on(), of(&["cat"]));
+    assert!(crate::kept::read(ann).unwrap().all.settings.is_none(), "it begins nothing in Friends");
+    befriend(&w, ann, ben, &[ann, ben]);
+    assert_eq!(on(), of(&["ben", "cat"]), "a friend's needs no yes");
+    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+    assert_eq!(on(), of(&["cat"]), "no friend any more");
+    // after a lock nothing, until it is known again
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    assert_eq!(on(), of(&[]), "locked");
+    ann.unlock(Some("654321")).unwrap();
+    ann.people_blocked().unwrap();
+    assert_eq!(on(), of(&["cat"]), "a yes is kept");
+    let other = serde_json::json!({ "agreed": { thing(ben): now() } }).to_string();
+    ann.save_file(&format!("{}{}", crate::kept::FOLDER, "ab".repeat(32)), other.as_bytes()).unwrap();
+    ann.people_blocked().unwrap();
+    assert_eq!(on(), of(&["ben", "cat"]), "said on another device");
+    ann.people(&Ask::Block { person: id(cat) }).unwrap();
+    assert_eq!(on(), of(&["ben"]), "blocked");
+    // which ends the yes, also one of another device that this one had not
+    // heard of when it blocked; a new yes counts, within the same second too
+    ann.save_file(&format!("{}{}", crate::kept::FOLDER, "cd".repeat(32)), serde_json::json!({ "agreed": { thing(cat): now() - 1 } }).to_string().as_bytes()).unwrap();
+    ann.people(&Ask::Unblock { person: id(cat) }).unwrap();
+    assert_eq!(on(), of(&["ben"]), "asked about anew");
+    ann.server_agreed(&thing(cat)).unwrap();
+    assert_eq!(on(), of(&["ben", "cat"]), "a yes after the block");
+}
+
+// A person's own servers, and those of an organisation they founded, wait
+// neither for a yes nor for the Friends files; those of one somebody added them
+// to are asked about as anybody's, whatever they are in it
+#[test]
+fn ones_own_servers_are_asked_about_never_and_an_organisations_as_anybodys() {
+    use commonty_accounts_core::access::Kind;
+    let (w, p) = World::new(&["ann", "cat"]);
+    let (ann, cat) = (&p[0], &p[1]);
+    let me = ann.with_client(|c| Ok(c.device_key().public())).unwrap();
+    let users = cat.users().unwrap();
+    let key = cat.with_client(|c| Ok(c.device_key())).unwrap();
+    let (boss, by) = (cat.account_key().unwrap(), commonty_app_device::signin::Speak(key.as_ref()));
+    let who = id(ann);
+    let guild = {
+        let key = ann.with_client(|c| Ok(c.device_key())).unwrap();
+        let (me, by) = (ann.account_key().unwrap(), commonty_app_device::signin::Speak(key.as_ref()));
+        let org = ann.users().unwrap().found(&me, &by, "guild").unwrap();
+        let id = ann.users().unwrap().access_create(&me, &by, &org, Kind::Work).unwrap();
+        ann.users().unwrap().access_read(&id, &me, &by).unwrap();
+        org
+    };
+    let founded = |name: &str, role: &str| {
+        let org = users.found(&boss, &by, name).unwrap();
+        let id = users.access_create(&boss, &by, &org, Kind::Work).unwrap();
+        let at = || users.access_read(&id, &boss, &by).unwrap().changes.len() as u64;
+        users.access_change(&id, at(), &boss, &by, &json!({ "do": "add", "key": who, "role": role })).unwrap();
+        at();
+        org
+    };
+    let orgs = [founded("acme", "member"), founded("club", "guest")];
+    let t = now();
+    let controller = SigningKey::from_bytes(&[88; 32]);
+    let place = |owner: [u8; 32], name: &str| {
+        let p = commonty_network::book::Placement {
+            owner: hex::encode(owner), name: name.into(), kind: "game-server".into(), carrier: hex::encode([31; 32]),
+            thing: commonty_accounts_guests::game_thing(&owner, name), until: t + 3600, seq: 1, gone: false,
+        };
+        commonty_network::kept::Rec::Placement(commonty_network::book::sign(&controller, &p)).encode()
+    };
+    let keeper = ann.privnet.keeper(&ann.dir, Some(signers(&w))).unwrap();
+    cat.fresh_state().unwrap();
+    cat.offer_records();
+    ann.offer_records();
+    let chain = |d: &Device| d.with_client(|c| Ok(commonty_network::kept::chain_record(c.account()))).unwrap();
+    keeper.take(&[cat.feed.offered(), ann.feed.offered(), vec![chain(ann), chain(cat), place(ann.account_key().unwrap(), "home"), place(orgs[0], "work"), place(orgs[1], "play"), place(guild, "hall")]].concat(), t);
+    let on = || {
+        let nets = keeper.networks(t);
+        let games = nets.iter().filter(|n| n.kind == commonty_network::rules::Kind::Game && n.nodes.iter().any(|x| x.carrier.0 == me));
+        games.map(|n| n.label.clone()).collect::<BTreeSet<_>>()
+    };
+    let of = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    // the Friends files cannot be read
+    ann.save_file(&format!("{}{}", crate::kept::FOLDER, "ab".repeat(32)), b"{\"people\": 7}").unwrap();
+    assert!(ann.people_blocked().is_err() && !ann.privnet.lets_known());
+    ann.privnet.mine(ann.account_key().unwrap());
+    assert_eq!(on(), of(&["ann", "guild"]));
+    // she says yes to one
+    let work = commonty_accounts_guests::game_thing(&orgs[0], "work");
+    ann.privnet.let_in(commonty_app_device::privnet::LetIn { things: [work].into(), ..Default::default() });
+    assert_eq!(on(), of(&["acme", "ann", "guild"]));
+    // (that it is the missing yes that keeps her off the last, not the records)
+    ann.privnet.let_in(commonty_app_device::privnet::LetIn { all: true, ..Default::default() });
+    assert_eq!(on(), of(&["acme", "ann", "club", "guild"]));
+}
+
+// An organisation somebody added a person to: their devices take part in its
+// network, and join its game servers, by their own yes and until they are out
+// of it; added again, they are asked again. Their founder is never asked
+#[test]
+fn an_organisation_is_joined_by_the_persons_own_yes() {
+    use commonty_accounts_core::access::Kind;
+    let (w, p) = World::new(&["ann", "cat"]);
+    let (ann, cat) = (&p[0], &p[1]);
+    let me = ann.with_client(|c| Ok(c.device_key().public())).unwrap();
+    let found = |d: &Device, name: &str| {
+        let key = d.with_client(|c| Ok(c.device_key())).unwrap();
+        let (who, by, users) = (d.account_key().unwrap(), commonty_app_device::signin::Speak(key.as_ref()), d.users().unwrap());
+        let org = users.found(&who, &by, name).unwrap();
+        let id = users.access_create(&who, &by, &org, Kind::Work).unwrap();
+        users.access_read(&id, &who, &by).unwrap();
+        (org, id)
+    };
+    let ((acme, record), _) = (found(cat, "acme"), found(ann, "guild"));
+    let change = |op: Value| {
+        let key = cat.with_client(|c| Ok(c.device_key())).unwrap();
+        let (who, by, users) = (cat.account_key().unwrap(), commonty_app_device::signin::Speak(key.as_ref()), cat.users().unwrap());
+        let at = || users.access_read(&record, &who, &by).unwrap().changes.len() as u64;
+        users.access_change(&record, at(), &who, &by, &op).unwrap();
+        at();
+    };
+    let t = now();
+    let work = commonty_accounts_guests::game_thing(&acme, "work");
+    let placed = commonty_network::book::Placement {
+        owner: hex::encode(acme), name: "work".into(), kind: "game-server".into(), carrier: hex::encode([31; 32]), thing: work, until: t + 3600, seq: 1, gone: false,
+    };
+    let placed = commonty_network::kept::Rec::Placement(commonty_network::book::sign(&SigningKey::from_bytes(&[88; 32]), &placed)).encode();
+    let keeper = ann.privnet.keeper(&ann.dir, Some(signers(&w))).unwrap();
+    let chain = |d: &Device| d.with_client(|c| Ok(commonty_network::kept::chain_record(c.account()))).unwrap();
+    let hear = || {
+        for d in [ann, cat] {
+            d.fresh_state().unwrap();
+            d.offer_records();
+        }
+        keeper.take(&[cat.feed.offered(), ann.feed.offered(), vec![chain(ann), chain(cat), placed.clone()]].concat(), now());
+    };
+    let on = |kind| {
+        let nets = keeper.networks(now());
+        nets.iter().filter(|n| n.kind == kind && n.nodes.iter().any(|x| x.carrier.0 == me)).map(|n| n.label.clone()).collect::<Vec<_>>()
+    };
+    let both = || (on(commonty_network::rules::Kind::Org), on(commonty_network::rules::Kind::Game));
+    let of = |orgs: &[&str], games: &[&str]| -> (Vec<String>, Vec<String>) { (orgs.iter().map(|s| s.to_string()).collect(), games.iter().map(|s| s.to_string()).collect()) };
+    let sorted = || { let (mut a, b) = both(); a.sort(); (a, b) };
+    change(json!({ "do": "add", "key": id(ann), "role": "member" }));
+    hear();
+    ann.privnet.mine(ann.account_key().unwrap());
+    assert_eq!(sorted(), of(&["guild"], &[]), "before her files were read");
+    assert!(ann.orgs_agreed().unwrap().is_empty());
+    assert_eq!(sorted(), of(&["guild"], &[]), "not asked yet");
+    let yes = || ann.people(&Ask::AcceptOrg { org: hex::encode(record) }).unwrap();
+    yes();
+    assert_eq!(sorted(), of(&["acme", "guild"], &["acme"]));
+    // on her other devices too, which read the same files; and a role changed asks nothing
+    ann.privnet.stop();
+    ann.privnet.mine(ann.account_key().unwrap());
+    assert_eq!(ann.orgs_agreed().unwrap(), [record].into());
+    change(json!({ "do": "setRole", "key": id(ann), "role": "admin" }));
+    hear();
+    assert_eq!((ann.orgs_agreed().unwrap(), sorted()), ([record].into(), of(&["acme", "guild"], &["acme"])));
+    // taken out, and added again
+    change(json!({ "do": "remove", "key": id(ann) }));
+    hear();
+    assert!(ann.orgs_agreed().unwrap().is_empty());
+    change(json!({ "do": "add", "key": id(ann), "role": "member" }));
+    hear();
+    assert!(ann.orgs_agreed().unwrap().is_empty());
+    assert_eq!(sorted(), of(&["guild"], &[]), "added again");
+    // a yes within the same second counts, and leaving ends it
+    yes();
+    assert_eq!(sorted(), of(&["acme", "guild"], &["acme"]));
+    ann.org_agreed(&hex::encode(record), false).unwrap();
+    assert_eq!(sorted(), of(&["guild"], &[]), "left");
+}
+
+// An app put back to an older version writes the file with what it knows, and
+// leaves the rest as the newer one had it
+#[test]
+fn what_a_newer_app_wrote_is_kept_when_an_older_one_writes() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    ann.people(&Ask::Block { person: id(ben) }).unwrap();
+    let name = format!("{}{}", crate::kept::FOLDER, hex::encode(ann.with_client(|c| Ok(c.device_key().public())).unwrap()));
+    let file = || serde_json::from_slice::<Value>(&ann.get_file(&name).unwrap()).unwrap();
+    let mut v = file();
+    v["later"] = json!({ "game:ab:craft": 1_800_000_000u64, "deep": [{ "a": null }] });
+    ann.by("people").save_file(&name, v.to_string().as_bytes()).unwrap();
+    ann.people(&Ask::Unblock { person: id(ben) }).unwrap();
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&[ann, ben], "the ask comes", || names(ben, "asks") == ["ann"]);
+    assert_eq!(file()["later"], v["later"]);
+    assert_ne!(file()["people"], v["people"], "it was written");
 }
 
 // what a person's other device chose counts on this one, and a list that

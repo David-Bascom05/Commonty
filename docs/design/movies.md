@@ -410,7 +410,7 @@ that made them).
   casting, on closing the player, on the next video and on a lock (a lock ends
   the player). If it failed by the time a click takes it, the jump asks again the
   ordinary way, and only that failing is said.
-- A film played as it is (MP4, photos/video.js): its pictures are given to the
+- A film played as it is (MP4, shared/video/video.js): its pictures are given to the
   window at the time its edit list says, not at the file's raw time. x264 and
   phones write them two pictures late; the window reads no edit list of a piece,
   so a jump to a key picture's own second began at the key picture before it and
@@ -429,7 +429,7 @@ that made them).
   (some 95 ms drawn in software; a frame less, and black shows): not done until
   it costs a frame at most.
 - No decoder is given a picture without the ones it is made from
-  (`app/web/screens/photos/pieces.js`), or it shows a broken one until the next
+  (`app/web/shared/video/pieces.js`), or it shows a broken one until the next
   key picture, or stops:
   - Each piece of a rewrapped or converted stream is written again without
     composition offsets under zero: the window (GStreamer's qtdemux) moves a
