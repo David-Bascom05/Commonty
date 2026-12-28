@@ -104,6 +104,10 @@ impl Side {
 
 pub use commonty_accounts_worker::service::LogCopy;
 
+// a member's mail key as last seen: its count and generation, and the key
+// itself when that was in this run
+type SeenKey = (u64, u64, Option<Key>);
+
 pub struct Users {
     t: std::sync::Arc<dyn Transport>,
     owner: Key,
@@ -120,8 +124,7 @@ pub struct Users {
     answered: AtomicU64,
     // the newest (sequence, generation) of each member's mail key seen: an
     // older one, however well signed, is refused
-    // the count and the generation, and the key when it was seen in this run
-    seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64, Option<Key>)>>,
+    seen_keys: Mutex<std::collections::BTreeMap<Key, SeenKey>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
     pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
     pub(crate) content_seen: Mutex<std::collections::BTreeMap<String, commonty_accounts_worker::content::Receipt>>,
