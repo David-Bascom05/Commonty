@@ -1,6 +1,7 @@
 # commonty-app-people: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Accept { person: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: AcceptOrg { org: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Ask { person: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Block { person: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Count
@@ -33,9 +34,12 @@ crate: pub fn register()
 crate: pub mod kept
 crate: pub mod prelude
 crate: pub trait PeopleExt
+crate: pub trait PeopleExt :: fn org_agreed(&self, id: &str, yes: bool) -> Result<(), String>
+crate: pub trait PeopleExt :: fn orgs_agreed(&self) -> Result<BTreeSet<Key>, String>
 crate: pub trait PeopleExt :: fn people(&self, ask: &Ask) -> Result<Value, String>
 crate: pub trait PeopleExt :: fn people_blocked(&self) -> Result<Vec<[u8; 32]>, String>
 crate: pub trait PeopleExt :: fn people_post(&self)
+crate: pub trait PeopleExt :: fn server_agreed(&self, thing: &str) -> Result<(), String>
 crate: pub trait PeopleExt :: fn server_deleted(&self, name: &str) -> Result<(), String>
 crate: pub trait PeopleExt :: fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String>
 crate: pub use commonty_app_device::device::now
@@ -67,9 +71,11 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub stru
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub rotations: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub ways: String
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub agreed: BTreeMap<String, u64>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub joins: BTreeMap<String, u64>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub keys: BTreeMap<String, Theirs>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub links: Vec<Link>
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub newer: BTreeMap<String, serde_json::Value>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub out: Vec<Out>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub people: BTreeMap<String, Record>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub servers: Mine
