@@ -1333,7 +1333,7 @@ fn drawn_json(b: &Block) -> Value {
         if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
     }
     // (another device wrote them: looked at here too)
-    if matches!(kind.as_str(), "file" | "photo") {
+    if matches!(kind, "file" | "photo") {
         for k in pictures::LOOKS { if let Some(x) = b.props.get(*k).filter(|x| !x.is_null() && pictures::fits(k, x)) { v[*k] = x.clone(); } }
     }
     if kind == "callout" {
