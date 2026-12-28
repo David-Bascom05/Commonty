@@ -1254,7 +1254,10 @@ sync). Three rules, each a test:
    bytes are kept as the sealed chunks the boxes hold (`keep/` beside the
    catalog, at most 32 MB, oldest read first out), so they are encrypted at
    rest exactly as the bundle cache is, and a chunk is named by its hash, so
-   a kept copy can never be another version's. Library files (pictures,
+   a kept copy can never be another version's. What an app cannot open
+   without (`keep_always`: Passwords' records, not its attachments) never
+   makes room for others while it is current, and is not counted in the
+   32 MB. Library files (pictures,
    videos, documents) are never kept beyond the existing bounded caches.
    After each sync the small state files that changed are fetched in the
    background and the window is told (`commonty-changed`); a screen reads

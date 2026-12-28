@@ -20,7 +20,7 @@ import "../../kit/ring.js";
 import "../../kit/copyfield.js";
 import "../../kit/field.js";
 import { strength, ageWords, tileTone } from "../../kit/strength.js";
-import { sections, firstScreen, emptyList } from "./views.js";
+import { sections, firstScreen, emptyList, notHere } from "./views.js";
 import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js";
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
@@ -206,7 +206,8 @@ function listPane(page) {
   const search = el("c-search", { id: "pw-search", label: kind !== "all" && sectionName ? `Search ${sectionName}` : wide() ? "Search (press /)" : "Search", value: query, wait: 0, size: "small" });
   search.addEventListener("input", (e) => { query = e.detail ?? ""; picked = null; redrawList(page); });
   const top = el("div", { className: "pw-top" }, search, kind === "trash" ? null : el("c-button", { label: kind === "links" ? "New link" : "New", onclick: () => addNew(page) }));
-  return [top, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page))];
+  const away = notHere(data?.away, day);
+  return [top, ...(away ? [el("c-notice", { className: "pw-away", text: away })] : []), el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page))];
 }
 
 function listRows(page) {
@@ -587,7 +588,7 @@ function firstView(page) {
 
 // nothing to list in this section, and nothing being typed
 const bare = () => data ? !editing && !sendEditing && !query && !starts() && (kind === "links" ? Boolean(sends) && !sends.sends?.length : !inView().length && (kind === "trash" || !drafts.length)) : failed !== null && !editing && !sendEditing;
-const starts = () => Boolean(data) && !editing && !live().length && !query && kind === "all";
+const starts = () => Boolean(data) && !data.away?.length && !editing && !live().length && !query && kind === "all";
 
 function viewPane(page) {
   if (kind === "links" && sends?.available) return sendEditing ? sendEditor(page, sendEditing) : sendsView(page);

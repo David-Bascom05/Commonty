@@ -616,6 +616,9 @@ pub struct Client {
     // read (`keep/`, docs/design/storage.md, Reading on the device): none
     // unless the app names them
     pub keep_prefixes: Vec<String>,
+    // those of them that an app cannot open without: once read here, they
+    // stay for as long as they are current, and are not counted in the bound
+    pub keep_always: Vec<String>,
     // a read copy's sitting: set when the device locks, after which the copy
     // decrypts nothing more (checked before every chunk is opened), whoever
     // still holds it
@@ -1127,6 +1130,7 @@ impl Client {
             changed_in: BTreeSet::new(),
             copy: false,
             keep_prefixes: Vec::new(),
+            keep_always: Vec::new(),
             revoked: None,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
@@ -2766,6 +2770,7 @@ impl Client {
             changed_in: BTreeSet::new(),
             copy: true,
             keep_prefixes: self.keep_prefixes.clone(),
+            keep_always: self.keep_always.clone(),
             revoked: self.revoked.clone(),
         }
     }
@@ -4587,6 +4592,7 @@ impl Client {
     pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
         self.still_open()?;
         let keep = self.kept_kind(&v.path, v.size);
+        let always = keep && self.always(&v.path);
         let refs = self
             .cat
             .manifests
@@ -4609,7 +4615,7 @@ impl Client {
             slots
                 .into_par_iter()
                 .zip(refs.par_iter())
-                .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep))
+                .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep, always))
         })?;
         Ok(out)
     }
@@ -4640,7 +4646,19 @@ impl Client {
     /// Whether a file's chunks stay on the device once read: small, and in
     /// a folder the app named (`keep_prefixes`)
     pub fn kept_kind(&self, path: &[u8], size: u64) -> bool {
-        size <= KEEP_FILE_MAX && self.keep_prefixes.iter().any(|p| path.starts_with(p.as_bytes()))
+        size <= KEEP_FILE_MAX && (self.keep_prefixes.iter().any(|p| path.starts_with(p.as_bytes())) || self.always(path))
+    }
+
+    fn always(&self, path: &[u8]) -> bool {
+        self.keep_always.iter().any(|p| path.starts_with(p.as_bytes()))
+    }
+
+    // the chunks of the current files that always stay
+    fn staying(&self) -> HashSet<Hash> {
+        let live = |v: &Version| !self.cat.index.versions.is_replaced(&v.id);
+        let all = self.keep_always.iter().flat_map(|p| self.cat.index.listing_under(p.as_bytes(), live));
+        let here = all.filter(|(v, _)| v.size <= KEEP_FILE_MAX);
+        here.filter_map(|(v, _)| self.cat.manifests.get(&v.content)).flat_map(|m| m.iter().map(|r| r.id)).collect()
     }
 
     /// The files of the kept kind whose current version is not wholly on
@@ -4686,7 +4704,8 @@ impl Client {
         self.cached_file(&loc.bundle).and_then(|f| f.metadata()).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
     }
 
-    // the kept chunks over their bound: the least recently read go
+    // the kept chunks over their bound: the least recently read go, never
+    // those that always stay
     fn trim_kept(&self) {
         let Ok(dir) = fs::read_dir(self.dir.join(KEEP)) else { return };
         let mut all: Vec<(std::time::SystemTime, u64, PathBuf)> = dir
@@ -4699,6 +4718,14 @@ impl Client {
         let mut total: u64 = all.iter().map(|a| a.1).sum();
         if total <= KEEP_TOTAL_MAX {
             return;
+        }
+        if !self.keep_always.is_empty() {
+            let staying: HashSet<String> = self.staying().iter().map(|id| hex(id)).collect();
+            all.retain(|(_, len, path)| {
+                let stays = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| staying.contains(n));
+                total -= if stays { *len } else { 0 };
+                !stays
+            });
         }
         all.sort();
         for (_, len, path) in all {
@@ -4714,13 +4741,13 @@ impl Client {
     // a chunk into `out` (its exact length): from the device's cache, else
     // through the boxes
     pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut [u8]) -> Result<(), Error> {
-        self.read_chunk_as(r, out, false)
+        self.read_chunk_as(r, out, false, false)
     }
 
     // the same, the sealed chunk kept on the device after a box sent it when
     // `keep`; a kept chunk is opened with its key and id like any other, so
     // a changed or another chunk's bytes are refused, and then read again
-    fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: bool) -> Result<(), Error> {
+    fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: bool, always: bool) -> Result<(), Error> {
         self.still_open()?;
         let loc = self
             .cat
@@ -4750,7 +4777,11 @@ impl Client {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
                 self.still_open()?;
+                let whole = always.then(|| sealed.clone());
                 let here = crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
+                if let (Ok(_), Some(whole)) = (&here, whole) {
+                    self.keep_chunk(r, &whole);
+                }
                 if here.is_ok() || self.cat.bundles.get(&loc.bundle).is_none_or(|b| b.stripe.is_none()) {
                     return here;
                 }
@@ -4775,13 +4806,18 @@ impl Client {
         self.still_open()?;
         let mut opened = sealed.clone();
         crypto::open_chunk(key, self.ring.naming(), &r.id, &mut opened, out)?;
-        if keep
-            && !self.dir.join("cache").join(hex(&loc.bundle)).exists()
-            && atomic_write(&self.dir, &format!("{KEEP}/{}", hex(&r.id)), &sealed, None).is_ok()
-        {
-            self.trim_kept();
+        if always || (keep && !self.dir.join("cache").join(hex(&loc.bundle)).exists()) {
+            self.keep_chunk(r, &sealed);
         }
         Ok(())
+    }
+
+    // a chunk as the boxes hold it, kept beside the catalog
+    fn keep_chunk(&self, r: &ChunkRef, sealed: &[u8]) {
+        let name = format!("{KEEP}/{}", hex(&r.id));
+        if !self.dir.join(&name).exists() && atomic_write(&self.dir, &name, sealed, None).is_ok() {
+            self.trim_kept();
+        }
     }
 
     // A file's chunks as someone it is shared with reads them (an album
