@@ -16,11 +16,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { real, realPage, site as siteOf } from "./real.mjs";
-const { chromium } = createRequire(import.meta.url)("playwright");
+import { standIn } from "./stand-in.mjs";
+// PLAYWRIGHT: where it is; CHROMIUM: another browser than its own
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? "playwright");
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const built = join(process.env.CARGO_TARGET_DIR ?? join(root, "target"), "debug");
-const cli = realpathSync(join(built, "commonty-cli")), app = realpathSync(join(built, "examples/passwords_stand_in"));
+// --quick: a small set of them with an app's side of its own (stand-in.mjs) and
+// no Rust, as CI runs it (tests/default.nix, extension-window)
+const quick = process.argv.includes("--quick");
+const app = quick ? null : realpathSync(join(built, "examples/passwords_stand_in"));
 const extension = join(root, "app/extension");
 const rust = readFileSync(join(root, "app/agent/src/browser.rs"), "utf8");
 const [HOST, ID] = ["HOST", "CHROMIUM_ID"].map((n) => rust.match(new RegExp(`${n}: &str = "([^"]+)"`))[1]);
@@ -30,6 +35,7 @@ const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf
 const [part, parts] = (process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "1/1").split("/").map(Number);
 const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : null;
 
+let seen = []; // what the app was asked
 const dir = mkdtempSync(join(tmpdir(), "commonty-fill-"));
 const socket = join(dir, "agent", "agent.sock");
 const passkey = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -37,6 +43,8 @@ const env = { ...process.env, COMMONTY_AGENT: socket, PASSKEY: passkey.privateKe
 const profile = join(dir, "profile");
 mkdirSync(join(profile, "NativeMessagingHosts"), { recursive: true });
 const known = (name, path, id) => writeFileSync(join(profile, `NativeMessagingHosts/${name}.json`), JSON.stringify({ name, description: "A test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }));
+const inside = quick && await standIn(dir, (l) => seen.push(l));
+const cli = quick ? inside.command : realpathSync(join(built, "commonty-cli"));
 known(HOST, cli, ID);
 
 // ---- the made-up sites, over https with a certificate made now ----
@@ -102,8 +110,8 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 serverPort = server.address().port;
 
 // ---- the stand-in app, and what a person sees of it ----
-let child, seen = [], tell;
-const start = () => new Promise((ready) => {
+let child, tell;
+const start = async () => inside || new Promise((ready) => {
   child = spawn(app, [socket, cli], { env, stdio: ["pipe", "pipe", "inherit"] });
   let rest = "";
   child.stdout.on("data", (d) => {
@@ -111,7 +119,7 @@ const start = () => new Promise((ready) => {
     for (const l of lines) l === "ready" ? ready() : l === "done" ? tell?.() : seen.push(l);
   });
 });
-const say = (w) => new Promise((done) => { tell = done; child.stdin.write(`${w}\n`); });
+const say = (w) => inside ? inside.say(w) : new Promise((done) => { tell = done; child.stdin.write(`${w}\n`); });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, what) => { for (let i = 0; i < 80; i++) { const v = await f(); if (v) return v; await wait(50); } assert.fail(`never: ${what ?? f}; the app saw ${JSON.stringify(seen)}`); };
 
@@ -1846,14 +1854,20 @@ try {
   await start();
   await say("unlock");
   ctx = await chromium.launchPersistentContext(profile, {
-    channel: "chromium", headless: true, env, ignoreHTTPSErrors: true, viewport: null,
+    ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: "chromium" }), headless: true, env, ignoreHTTPSErrors: true, viewport: null,
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
-  const mine = tests.filter(([name], i) => (!only || name.includes(only)) && (Math.floor(i * parts / tests.length) === part - 1 || name === "what is stored"));
+  // each of the extension's own parts once: what a change to it breaks first
+  const QUICK = ["nothing_before_a_press", "chosen, pressed, filled", "by the keyboard", "a form put in later, and", "hidden_and_foreign_frames", "other_site_gets_nothing", "a new login is saved", "a one-time code, in one field",
+    "a strong password for a new", "covered_menu_takes_no_press", "page_learns_no_item", "locked, closed, away", ...["p03", "p05", "p07", "p08", "p09", "p14", "p21", "p31"].map((p) => `a real page: ${p}`)];
+  if (quick) for (const q of QUICK) assert.equal(tests.filter(([name]) => name.startsWith(q)).length, 1, `one test for "${q}"`);
+  const mine = tests.filter(([name]) => (!quick || QUICK.some((q) => name.startsWith(q))) && (!only || name.includes(only)))
+    .filter(([name], i, all) => Math.floor(i * parts / all.length) === part - 1 || name === "what is stored");
   for (const [name, f] of mine) {
-    try { const more = await f(); console.log(`ok   ${name}${more ? ` (${more})` : ""}`); }
+    const began = performance.now();
+    try { const more = await f(); console.log(`ok   ${name}, ${((performance.now() - began) / 1000).toFixed(1)} s${more ? ` (${more})` : ""}`); }
     catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 8).join("\n     ")}`); }
     for (const p of ctx.pages().slice(1)) await p.close();
   }
