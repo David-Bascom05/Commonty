@@ -9,6 +9,7 @@ use commonty_storage::shelf::{Item, LIST};
 use commonty_storage::stripe::piece_name;
 use commonty_storage_net::server::PieceServer;
 use commonty_storage_net::tv::{Heads, TvGate};
+use commonty_storage_net::tv_watch::{News, Watching};
 use commonty_storage_net::tv_give::{remove, Brought, Giving, Orders, Stores, Tv};
 use commonty_storage_net::wire::{hex, now, request_id, Answer, Op, Request, Status};
 use ed25519_dalek::SigningKey;
@@ -296,4 +297,114 @@ fn a_box_that_lies_about_the_pass_changes_nothing() {
     assert_eq!(w.number(), number);
     // and it can still be removed
     remove(&w.tv, w.worker.as_ref(), &w.stores(), now()).unwrap();
+}
+
+/// A box as the TV itself reaches it: signed with its key, through the server.
+struct AsTv {
+    server: Arc<PieceServer>,
+    /// what it is like: 0 well, 1 out of reach, 2 answering after ten seconds
+    ill: u8,
+}
+impl PieceStore for AsTv {
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> {
+        match self.ill {
+            1 => return Err(io::Error::other("out of reach")),
+            2 => std::thread::sleep(std::time::Duration::from_secs(10)),
+            _ => {}
+        }
+        let mut req = Request::new(Op::Get, n, 0, 0, self.server.key(), vec![]);
+        let frame = req.seal(&key(TV), now() + 1).unwrap();
+        let a = Answer::open(&self.server.handle(&frame), &self.server.key(), &request_id(&frame).unwrap()).unwrap();
+        match a.status {
+            Status::Ok => Ok(a.body),
+            Status::NotFound => Err(io::ErrorKind::NotFound.into()),
+            Status::Refused => Err(io::Error::new(io::ErrorKind::PermissionDenied, String::from_utf8(a.body).unwrap())),
+            s => Err(io::Error::other(format!("{s:?}"))),
+        }
+    }
+    fn put(&self, _: &str, _: &[u8]) -> io::Result<()> { unreachable!() }
+    fn get_range(&self, _: &str, _: u64, _: u64) -> io::Result<Vec<u8>> { unreachable!() }
+    fn exists(&self, _: &str) -> io::Result<bool> { unreachable!() }
+    fn delete(&self, _: &str) -> io::Result<()> { unreachable!() }
+    fn list(&self, _: &str) -> io::Result<Vec<String>> { unreachable!() }
+    fn free(&self) -> io::Result<u64> { unreachable!() }
+    fn list_page(&self, _: &str, _: &str, _: usize) -> io::Result<Vec<String>> { unreachable!() }
+    fn space(&self) -> io::Result<(u64, u64)> { unreachable!() }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { unreachable!() }
+    fn takes_checkpoints(&self) -> io::Result<bool> { unreachable!() }
+    commonty_storage::no_retention!();
+}
+
+impl World {
+    // the TV, its boxes started just now
+    fn watching(&self, ill: [u8; 2]) -> Watching {
+        let stores = ill.iter().enumerate().map(|(i, ill)| {
+            let disk = Arc::new(DirStore::create(&self._dir.path().join(format!("box{i}"))).unwrap());
+            let server = PieceServer::new(disk, key(10 + i as u8), &[self.owner], &[], &[], 1 << 30).with_tvs(Arc::new(TvGate::new(self.worker.clone())));
+            let store = Arc::new(AsTv { server: Arc::new(server), ill: *ill });
+            (i as u64, Arc::new(Scoped::new(store, &self.owner)) as Arc<dyn PieceStore>)
+        });
+        Watching::new(self.owner, &self.tv.key, self.tv.shelf_key(), stores.collect())
+    }
+}
+
+fn numbered(news: News) -> u64 {
+    let News::List { number, .. } = news else { panic!("{news:?}") };
+    number
+}
+
+#[test]
+fn the_tv_takes_the_newest_list_and_each_item_from_whichever_box_has_it() {
+    let w = world();
+    assert_eq!(w.watching([0, 0]).list(0).unwrap(), News::Nothing, "let in, and nothing given yet");
+    w.give(&w.tv, &["poster"], &[FILM]).unwrap();
+    // the second box missed the next one, but for the pass
+    let old = w.boxes[1].0 .0.get(&w.shelf(LIST)).unwrap();
+    w.give(&w.tv, &["poster", "keys"], &[FILM]).unwrap();
+    w.boxes[1].0 .0.put(&w.shelf(LIST), &old).unwrap();
+    let tv = w.watching([0, 0]);
+    let News::List { number: 2, list } = tv.list(1).unwrap() else { panic!() };
+    let list = String::from_utf8(list).unwrap();
+    let names: Vec<&str> = list.split_whitespace().collect();
+    // one box holds another thing under its name, the other lacks it
+    let item = w.boxes[0].0 .0.get(&w.shelf(names[1])).unwrap();
+    let other = w.boxes[0].0 .0.get(&w.shelf(names[0])).unwrap();
+    for (bent, whole) in [(0, 1), (1, 0)] {
+        w.boxes[bent].0 .0.put(&w.shelf(names[1]), &other).unwrap();
+        w.boxes[whole].0 .0.put(&w.shelf(names[1]), &item).unwrap();
+        assert_eq!(tv.open(names[1], &tv.item(names[1]).unwrap()).unwrap(), b"keys");
+    }
+    w.boxes[0].0 .0.delete(&w.shelf(names[1])).unwrap();
+    assert!(tv.item(names[1]).is_err(), "neither has it");
+    // a box alone with the old list gives none this TV has not gone past
+    assert_eq!(w.watching([1, 0]).list(2).unwrap(), News::Nothing);
+    assert_eq!(numbered(w.watching([1, 0]).list(1).unwrap()), 1);
+}
+
+#[test]
+fn a_tv_hears_that_it_was_removed_and_takes_nothing_else_for_it() {
+    let w = world();
+    w.give(&w.tv, &["a"], &[FILM]).unwrap();
+    // it would clear itself: not for a silent Worker, nor a box that lacks the pass
+    w.worker.silent.store(true, SeqCst);
+    assert_eq!(w.watching([0, 0]).list(1).unwrap(), News::Nothing);
+    w.worker.silent.store(false, SeqCst);
+    w.away(1, true);
+    w.give(&w.tv, &["b"], &[OTHER]).unwrap();
+    assert_eq!(w.watching([1, 0]).list(1).unwrap(), News::Nothing);
+    assert_eq!(numbered(w.watching([0, 0]).list(1).unwrap()), 2);
+    // the second box was never told
+    remove(&w.tv, w.worker.as_ref(), &w.stores(), now()).unwrap();
+    assert_eq!(w.watching([1, 0]).list(1).unwrap(), News::Nothing);
+    assert_eq!(w.watching([0, 0]).list(1).unwrap(), News::Removed);
+}
+
+#[test]
+fn a_box_that_does_not_answer_holds_up_no_list() {
+    let w = world();
+    w.give(&w.tv, &["a"], &[FILM]).unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(numbered(w.watching([2, 0]).list(0).unwrap()), 1);
+    assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+    assert_eq!(w.watching([1, 1]).list(0).unwrap_err(), "out of reach");
 }

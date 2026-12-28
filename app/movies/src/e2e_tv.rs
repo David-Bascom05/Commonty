@@ -16,8 +16,8 @@ use commonty_movies_store::tv::{stored_at, List};
 use commonty_storage::adding::{self, tv, Ask};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::keys::{FileDeviceKey, KeySigner};
-use commonty_storage::shared::{self, RefReader};
 use commonty_storage::shelf::{ShelfKey, LIST};
+use commonty_storage_net::tv_watch::{News, Watching};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -125,10 +125,15 @@ fn a_tv_let_in_plays_the_films_until_it_is_removed() {
     let list = l.list(&letter).unwrap();
     let (title, file) = (&list.titles[0], &list.titles[0].files[0]);
     assert_eq!((title.name.as_str(), title.year), ("Quiet Test", Some(2024)));
-    let keys = l.boxed().get(&format!("tv/{}/shelf/{}", hex::encode(l.key.public()), file.keys)).unwrap();
-    let keys = shared::decode(&ShelfKey::from_bytes(letter.shelf).open_item(&file.keys, &keys).unwrap()).unwrap();
     let boxes = [(letter.boxes[0].place, l.boxed())].into();
-    let played = RefReader::new(letter.owner, boxes).range_keyed(&keys, stored_at(0), file.size).unwrap();
+    let tv = Watching::new(letter.owner, &l.key.public(), ShelfKey::from_bytes(letter.shelf), boxes);
+    let News::List { list: seen, .. } = tv.list(0).unwrap() else { panic!("no list") };
+    assert_eq!(List::decode(&seen).unwrap(), list);
+    let keys = tv.open(&file.keys, &tv.item(&file.keys).unwrap()).unwrap();
+    let film = tv.film(&keys).unwrap();
+    // as a player asks: a part at a time
+    let parts = (0..file.size).step_by(100_000).map(|at| film.range(stored_at(at), 100_000.min(file.size - at)).unwrap());
+    let played = parts.collect::<Vec<_>>().concat();
     assert!(played == std::fs::read(l.w.tmp.path().join("Quiet Test (2024).mp4")).unwrap());
 
     // in Trash it leaves the TV too

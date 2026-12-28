@@ -28,6 +28,11 @@ const REFUSED_FOR: u64 = 2;
 /// TVs remembered at once, the longest unasked let go first.
 const MOST: usize = 256;
 
+/// What a box answers a TV the person removed, and no other TV. The TV clears
+/// itself on it (tv_watch.rs), so it is never said for anything else: not
+/// where the Worker is silent, nor where this box has not the newest pass.
+pub const REMOVED: &str = "this TV was removed";
+
 /// The users Worker's word on a list, as it stands now.
 pub trait Heads: Send + Sync {
     fn head(&self, account: &Key, id: &Key) -> Result<Option<Order>, String>;
@@ -185,6 +190,10 @@ impl TvGate {
             let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
             self.refresh(&mut slot, store, &dir(owner, &tv), now)?;
             let held = slot.held.as_ref().ok_or_else(|| denied("no pass for this TV"))?;
+            // the pass the Worker names, and the person's device made it so
+            if held.pass().keys.keys.is_empty() {
+                return Err(denied(REMOVED));
+            }
             held.may(&tv, wants, maker, now).map_err(|_| denied("this TV was not given that"))?;
         }
         let full = format!("{}{inner}", owner_prefix(owner));

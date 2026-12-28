@@ -137,6 +137,23 @@ the new one does not, once the box holds the new one; the whole shelf once the
 Worker has the TV as removed. An item no list names yet stays, as it may be
 another device's whose list is on its way.
 
+## On the TV
+
+`commonty_storage_net::tv_watch` is all a TV reads by: its list, the items the
+list names and its films, with what its letter gave it. It asks every box for
+the list at once and takes the newest, never one older than it has seen; a box
+that does not answer holds it up for a second at most once another has. An
+item is taken from whichever box has it whole. A film is read by range from
+its chunks, each opened with its own key, a few held in memory and read ahead
+(`film.rs`, which a box converting a film uses too).
+
+A box says that a TV was removed only when the pass the users Worker names is
+one that lets nothing in, and in no other case: not when the Worker is silent,
+nor when the box lacks the newest pass. On that word, and while no other box
+still serves it, the TV clears itself. A box that lies can so make a TV forget
+its list, and the person lets it in again; it gains nothing. A TV let in again
+makes a new key first.
+
 ## The pass
 
 What a box goes by (`commonty_accounts_limited::tv`, `commonty-storage-net`'s
@@ -159,8 +176,8 @@ those added later with it.
 Tests: `core/storage/net/tests/tv.rs`, `core/storage/net/tests/tv_give.rs`,
 `core/accounts/limited/tests/tv.rs`,
 `core/storage/store/tests/adding_tv.rs`, `core/storage/store/tests/shelf.rs`,
-`core/movies/store/tests/tv.rs`, `app/movies/src/e2e_tv.rs`. The app starts on an Android TV emulator in
-`android-tv-vm` (`tests/android/tv.sh`), a run started by hand (ci.md).
+`core/movies/store/tests/tv.rs`, `app/movies/src/e2e_tv.rs`. The app starts on
+an Android TV emulator in `android-tv-vm` (`tests/android/tv.sh`), a run started by hand (ci.md).
 
 ## Built
 
@@ -168,8 +185,9 @@ Tests: `core/storage/net/tests/tv.rs`, `core/storage/net/tests/tv_give.rs`,
 - Letting a TV in, listing and removing it, in the app on phone and computer.
 - The shelf of a person's own Movies, made, and brought to the boxes after a
   sync, with the pass.
+- What a TV reads by, from its letter to a film's bytes.
 
-Not yet: the TV's own side of the app, so no TV shows a code; choosing single
+Not yet: the TV's own screens, so no TV shows a code, nor clears itself; choosing single
 titles for a TV (it gets all); telling a TV of a box added later; a film stored
 before files had chunk keys of their own, which waits; taking in the note; the
 PIN; reaching a box through a relay.
