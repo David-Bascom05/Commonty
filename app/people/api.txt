@@ -70,6 +70,7 @@ crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub joins: BTreeMap<String, u64>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub keys: BTreeMap<String, Theirs>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub links: Vec<Link>
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub newer: BTreeMap<String, serde_json::Value>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub out: Vec<Out>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub people: BTreeMap<String, Record>
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub servers: Mine
