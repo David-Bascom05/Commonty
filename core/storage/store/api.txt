@@ -330,6 +330,7 @@ crate::boxes: pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) 
 crate::boxes: pub fn says_absent(e: &io::Error) -> bool
 crate::boxes: pub fn sync_dir(path: &Path) -> io::Result<()>
 crate::boxes: pub fn sync_file(path: &Path) -> io::Result<()>
+crate::boxes: pub fn try_exclusive_file_lock(file: File) -> io::Result<Option<File>>
 crate::boxes: pub fn unasked(why: String) -> io::Error
 crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>
@@ -2333,8 +2334,10 @@ crate::sending: impl Upload :: pub fn begin(about: About, file: impl Read) -> Re
 crate::sending: impl Upload :: pub fn decode(b: &[u8]) -> Result<Upload, Error>
 crate::sending: impl Upload :: pub fn encode(&self) -> Zeroizing<Vec<u8>>
 crate::sending: impl Upload :: pub fn go(&mut self, adder: &dyn KeySigner, inbox: (u64, &Key), file: &mut(impl Read + Seek), boxes: &[(u64, &dyn DropBox)], now: u64, kept: &mut dyn FnMut(&Upload) -> Result<bool, Error>) -> Result<Sent, Error>
+crate::sending: impl Upload :: pub fn held(&self) -> u64
 crate::sending: impl Upload :: pub fn id(&self) -> [u8; 16]
 crate::sending: impl Upload :: pub fn opens(&self) -> bool
+crate::sending: impl Upload :: pub fn sha256(&self) -> [u8; 32]
 crate::sending: pub trait DropBox
 crate::sending: pub trait DropBox :: fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()>
 crate::sending: pub trait DropBox :: fn whole(&self, name: &str, len: u64, hash: &[u8; 32]) -> std::io::Result<bool>

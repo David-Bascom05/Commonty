@@ -131,6 +131,11 @@ impl Watched {
         self.sent.get(path).is_some_and(|b| (b.0, b.1) == (size, modified))
     }
 
+    /// The file at this place was taken in another way, as it is now
+    pub fn note(&mut self, path: PathBuf, size: u64, modified: i64, sha256: String) {
+        self.sent.insert(path, (size, modified, sha256));
+    }
+
     // the files wanted that are not known as they are now, by size and time
     fn new_files(&self, now: i64, from: &dyn From, app: &dyn Take) -> Vec<(New, u64)> {
         let mut out = Vec::new();

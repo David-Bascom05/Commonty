@@ -72,6 +72,16 @@ impl Upload {
         self.id
     }
 
+    /// The file's SHA-256, as it was read at first
+    pub fn sha256(&self) -> [u8; 32] {
+        self.fixed.sha256
+    }
+
+    /// How many parts the boxes hold together: one more after each that a box took
+    pub fn held(&self) -> u64 {
+        self.at.values().sum()
+    }
+
     /// Whether the phone still holds the key of its parts
     pub fn opens(&self) -> bool {
         self.item.is_some()
