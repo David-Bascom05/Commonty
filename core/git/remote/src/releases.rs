@@ -177,6 +177,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str, tag: &str, fresh: &Fresh) -> Resu
     }
     let all = list(c, repo)?;
     let old = all.iter().find(|r| r.tag == tag).ok_or("no such release")?.clone();
+    crate::left_out::none(c, repo, public, "Deleting the release", None)?;
     let gone = Release { seq: old.seq + 1, deleted: true, assets: vec![], ..old.clone() };
     let mut kept: BTreeSet<String> = all
         .iter()

@@ -271,7 +271,11 @@ Decided 2026-12-05 (David approved the direction).
   `commonty git private <repo> --lose-missing`
   goes private without them (they are gone): a box can then hold
   going private up only until the owner says so, and nothing is ever left
-  in the clear to get there. Going public that fails part
+  in the clear to get there. Changing who sees a repository, renaming it, and
+  deleting a run, release, package or cache first read every record of it
+  (`left_out.rs`): while one signed by a device that has left the account names
+  what nothing else holds, or one cannot be read, nothing is changed, and what
+  it is about is named. Going public that fails part
   way takes back the parts it wrote. Going public deletes from storage
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository

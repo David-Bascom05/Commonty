@@ -154,6 +154,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str, pick: &dyn Fn(&Cache) -> bool, fr
     if gone.is_empty() {
         return Ok(0);
     }
+    crate::left_out::none(c, repo, public, "Deleting the cache", None)?;
     let mut kept: BTreeSet<String> = stay.iter().map(|e| e.oid.clone()).collect();
     kept.extend(crate::ci::runs(c, repo)?.values().filter(|r| !r.deleted).flat_map(|r| r.outputs.iter().map(|o| o.oid.clone())));
     kept.extend(crate::releases::list(c, repo)?.into_iter().flat_map(|r| r.assets.into_iter().map(|a| a.oid)));

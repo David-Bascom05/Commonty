@@ -227,6 +227,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Resu
     if old.deleted {
         return Ok(());
     }
+    crate::left_out::none(c, repo, public, "Deleting the run", None)?;
     let rec = RunRecord {
         seq: old.seq + 1,
         deleted: true,

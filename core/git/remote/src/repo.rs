@@ -1135,6 +1135,8 @@ pub fn move_to_with(
         }
         return Ok(m);
     }
+    let doing = if public { "Making this repository public" } else { "Making this repository private" };
+    crate::left_out::none(c, repo, was_public, doing, (!public).then_some(lose_missing))?;
     // the new record, ordered before anything moves: once going private is
     // ordered, no device that asks the users service publishes again
     let mut next = m.clone();
@@ -1527,6 +1529,14 @@ pub(crate) fn named_in(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String])
     if tips.is_empty() || packs.is_empty() {
         return Ok(BTreeMap::new());
     }
+    in_packs(dir, packs, tips, |git| {
+        let blobs = git.blobs(tips, &[])?;
+        Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
+    })
+}
+
+// `look` at a repository made of the packs, which hold every one of `tips`
+fn in_packs<T>(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String], look: impl FnOnce(&Git) -> Result<T, String>) -> Result<T, String> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let r = (|| {
@@ -1547,9 +1557,7 @@ pub(crate) fn named_in(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String])
         if let Some(t) = tips.iter().find(|t| !git.has(t)) {
             return Err(format!("the repository's packs do not hold commit {t} (refused: {}): nothing was moved", refused.join(", ")));
         }
-        let tips: Vec<String> = tips.to_vec();
-        let blobs = git.blobs(&tips, &[])?;
-        Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
+        look(&git)
     })();
     let _ = std::fs::remove_dir_all(dir);
     r
@@ -1568,6 +1576,27 @@ pub fn named_objects(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>
     }
     drop(a);
     Ok(named_lfs(c, &packs, &targets(&l))?.into_keys().collect())
+}
+
+// Which of `commits` the records that count here do not lead to
+pub(crate) fn not_reached(c: &mut dyn Storage, repo: &str, public: bool, commits: BTreeSet<String>) -> Result<BTreeSet<String>, String> {
+    let (owner, signers) = (c.owner(), c.signers());
+    let mut a = area(c, repo, public);
+    let tips = targets(&Loaded::load(a.as_mut(), &owner, repo, &signers));
+    let mut apart: BTreeSet<String> = commits.into_iter().filter(|o| !tips.contains(o)).collect();
+    if apart.is_empty() {
+        return Ok(apart);
+    }
+    let mut packs = Vec::new();
+    for p in a.packs() {
+        packs.push((p.clone(), a.get_pack(&p)?));
+    }
+    drop(a);
+    let dir = c.dir().join("git-lfs-tmp").join(format!("reach-{}", std::process::id()));
+    in_packs(&dir, &packs, &tips, |git| {
+        apart.retain(|o| !tips.iter().any(|t| git.is_ancestor(o, t).unwrap_or(false)));
+        Ok(apart)
+    })
 }
 
 // every commit any of the records points at
@@ -2010,6 +2039,10 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         return Err(format!("{} is there already", m.repo));
     }
     fresh.none_unseen(c, to)?;
+    // what stayed private when it went public is cleared under the old name too
+    for place in if locate(c, repo).1 { &[true, false][..] } else { &[false] } {
+        crate::left_out::none(c, repo, *place, "Renaming this repository", None)?;
+    }
     // read while the old name still has its record
     let secrets = crate::secrets::held(c, repo)?;
     let on_failure = crate::secrets::on_failure(c, repo);

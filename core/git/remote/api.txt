@@ -547,6 +547,9 @@ crate::images: pub fn save(c: &mut dyn Storage, owner: &str, yaml: &str, visibil
 crate::images: pub fn shown(e: &Entry) -> Value
 crate::images: pub fn update_git(c: &mut dyn Storage, owner: &str, name: &str, bare: &Path, public_repo: bool, commit: &str, now: u64) -> Result<Entry, String>
 crate::images: pub fn usable(c: &dyn Storage, owner: &str) -> Vec<Entry>
+crate::left_out: impl At<'_>
+crate::left_out: impl Out
+crate::left_out: pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without: Option<bool>) -> Result<(), String>
 crate::lfs: impl Transfer
 crate::lfs: pub const AGENT: &str
 crate::lfs: pub fn fetch(c: &mut dyn Storage, repo: &str, oid: &str, size: u64, dest: &Path) -> Result<(), String>
@@ -1038,6 +1041,10 @@ crate::shared: impl<'a, 'b> SharedStorage<'a, 'b>
 crate::shared: impl<'a, 'b> SharedStorage<'a, 'b> :: pub fn new(content: &'a mut Content<'b>, device: Arc<dyn DeviceKey>, dir: std::path::PathBuf) -> Result<Self, String>
 crate::shared: pub fn search(roots: &[(std::path::PathBuf, String, String)], action: crate::app::Action) -> Result<serde_json::Value, String>
 crate::shared: pub struct SharedStorage<'a, 'b>
+crate::signed: pub enum Not
+crate::signed: pub enum Not :: Read
+crate::signed: pub enum Not :: Signed
+crate::signed: pub fn by_its_signer<R: Record>(bytes: &[u8], owner: &Key, repo: &str) -> Result<(R, Key), Not>
 crate::signed: pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R>
 crate::signed: pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String>
 crate::signed: pub fn for_move<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, to: &str, key: &dyn KeySigner) -> Result<Moved, String>
@@ -1086,6 +1093,7 @@ crate::storage: pub trait Storage :: fn removed(&self, _place: u64) -> bool
 crate::storage: pub trait Storage :: fn renew(&mut self)
 crate::storage: pub trait Storage :: fn renews(&self) -> bool
 crate::storage: pub trait Storage :: fn signers(&self) -> Signers
+crate::storage: pub trait Storage :: fn signers_ever(&self) -> Option<Signers>
 crate::storage: pub trait Storage :: fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>>
 crate::storage: pub trait Storage :: fn sync(&mut self) -> Result<(), String>
 crate::talk: #[derive(Clone, Debug)] pub struct Opened

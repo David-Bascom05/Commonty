@@ -318,6 +318,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str, kind: &str, name: &str, version: 
     }
     let all = list(c, repo)?;
     let old = all.iter().find(|p| p.kind == kind && p.name == name && p.version == version).ok_or("no such package version")?.clone();
+    crate::left_out::none(c, repo, public, "Deleting the package", None)?;
     let gone = Package { seq: old.seq + 1, deleted: true, files: vec![], meta: json!({}), ..old.clone() };
     let mut kept: BTreeSet<String> = all.iter().filter(|p| **p != old).flat_map(|p| p.files.iter().map(|f| f.oid.clone())).collect();
     kept.extend(crate::releases::list(c, repo)?.into_iter().flat_map(|r| r.assets.into_iter().map(|a| a.oid)));
