@@ -8,6 +8,7 @@ opens for nobody.
 
 1. Open **Passwords** and pick the login or secure note.
 2. Press the link button at the top.
+   If the login asks for your PIN each time, type it and press **Copy link**.
 3. Paste the link into a message to one person.
 
 It stops after seven days if nobody opened it. You can choose another day or add

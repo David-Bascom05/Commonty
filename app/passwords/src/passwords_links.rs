@@ -11,13 +11,23 @@ use serde_json::{json, Value};
 /// The page's name for the rows it draws, beside `whole`, the same as text.
 const ROWS: &str = "rows";
 
-/// `from`: `item/<id>`, one, while Passwords is open.
-pub(crate) fn linked(device: &Device, from: &[String]) -> Result<(String, Vec<Want>), String> {
+fn entry(device: &Device, from: &[String]) -> Result<Value, String> {
     let [one] = from else { return Err("say which entry".into()) };
     let id = one.strip_prefix("item/").ok_or("say which entry")?;
     let all = device.passwords(&json!({ "do": "items" }))?;
     // an entry someone else shared is theirs to give on
-    let item = all["items"].as_array().into_iter().flatten().find(|r| r["id"] == id && r["editable"] == true).ok_or("this entry is not here")?;
+    Ok(all["items"].as_array().into_iter().flatten().find(|r| r["id"] == id && r["editable"] == true).ok_or("this entry is not here")?.clone())
+}
+
+/// One that is filled outside the app only after the PIN is given outside it
+/// by a link only so, too.
+pub(crate) fn asks(device: &Device, from: &[String]) -> Result<bool, String> {
+    Ok(commonty_passwords::fit::asks(&entry(device, from)?))
+}
+
+/// `from`: `item/<id>`, one, while Passwords is open.
+pub(crate) fn linked(device: &Device, from: &[String]) -> Result<(String, Vec<Want>), String> {
+    let item = &entry(device, from)?;
     let title = item["name"].as_str().unwrap_or_default().to_string();
     let rows = if item["deletedDate"].is_string() { Vec::new() } else { rows(item)? };
     if rows.is_empty() {

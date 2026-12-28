@@ -134,7 +134,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
                 "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null, "commontyAttachments": [{ "id": "a1", "fileName": "key.txt", "size": 13 }],
                 "login": { "username": "ana", "password": "correct horse battery", "totp": "JBSWY3DPEHPK3PXP", "uris": [{ "uri": "https://bank.example", "match": null }] } })];
             if MORE.load(Ordering::SeqCst) {
-                items.push(json!({ "id": "33333333-3333-4333-8333-333333333333", "type": 1, "name": "Cafe", "editable": true, "favorite": false, "folderId": null,
+                items.push(json!({ "id": "33333333-3333-4333-8333-333333333333", "type": 1, "name": "Cafe", "reprompt": 1, "editable": true, "favorite": false, "folderId": null,
                     "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
                     "login": { "username": "ben", "password": "oat milk latte", "totp": null, "uris": [] } }));
             }

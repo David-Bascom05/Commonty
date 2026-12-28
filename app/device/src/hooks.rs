@@ -71,6 +71,11 @@ pub trait Service: Sync + Send {
     fn links_open_so_often(&self) -> bool {
         false
     }
+    /// Whether a link to `from` is made only once the person gave the device
+    /// PIN for it
+    fn link_asks(&self, _device: &Device, _from: &[String]) -> Result<bool, String> {
+        Ok(false)
+    }
     /// The window closes or the app quits, still unlocked: what the service
     /// has not saved yet is saved now, before the last send
     fn closing(&self, _device: &Device) {}
@@ -430,6 +435,11 @@ pub fn linked(device: &Device, name: &str, from: &[String]) -> Result<(String, V
 /// Whether the links of the app `name` are each made for so many openings
 pub fn links_open_so_often(name: &str) -> bool {
     services().into_iter().any(|(n, s)| n == name && s.links_open_so_often())
+}
+
+/// Whether the app `name` wants the device PIN for a link to `from`
+pub fn link_asks(device: &Device, name: &str, from: &[String]) -> Result<bool, String> {
+    services().into_iter().find(|(n, _)| *n == name).map_or(Ok(false), |(_, s)| s.link_asks(device, from))
 }
 
 /// What the recently viewed copies of every service but those named hold; a
