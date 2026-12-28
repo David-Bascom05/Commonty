@@ -70,6 +70,13 @@ pub fn keyboard(device: Option<&Device>, action: &Value) -> Value {
         return if into.rule.microphone { json!({ "say": "Commonty is locked", "open": true }) } else { json!({ "say": NO_PASSWORDS, "open": false }) };
     };
     let run = || action["run"].as_u64().ok_or_else(|| ("which recording".to_string(), false));
+    // it became a password's while the person spoke: the recording is thrown away, whatever was asked of it
+    if !into.rule.microphone && matches!(action["do"].as_str(), Some("level" | "end")) {
+        if let (Ok(run), Ok(r)) = (run(), recorder(device)) {
+            r.cancel_run(run);
+        }
+        return json!({ "say": NO_PASSWORDS, "open": false, "dropped": true });
+    }
     let answer = (|| match action["do"].as_str() {
         Some("look") => may(device, &into).map(|()| json!({ "ok": true })),
         Some("begin") => {

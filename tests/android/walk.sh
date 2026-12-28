@@ -149,6 +149,24 @@ export userslocal
 . "$8"
 $adb shell am force-stop $pkg
 
+# The voice keyboard on real fields, with a scripted engine: nothing the person
+# wrote or selected is lost (app/android/app/src/check, KeyboardCheck.kt)
+ime=$pkg/.VoiceKeyboard
+hers=$($adb shell settings get secure default_input_method | tr -d '\r')
+$adb shell pm grant $pkg android.permission.RECORD_AUDIO
+$adb shell settings put secure show_ime_with_hard_keyboard 1
+$adb shell ime enable "$ime" >&2
+$adb shell ime set "$ime" >&2
+$adb logcat -c
+$adb shell am start -W -n $pkg/.KeyboardCheck >&2
+checked() { $adb logcat -d -v raw -s KeyboardCheck:I | grep -q '^done, '; }
+most=300 until_ok "the voice keyboard's checks" checked || true
+$adb logcat -d -v raw -s KeyboardCheck:I | sed 's/^/android: keyboard: /' >&2
+$adb logcat -d -v raw -s KeyboardCheck:I | grep -qx 'done, 0 failed' || { $adb logcat -d -v brief '*:E' | tail -40 >&2; exit 1; }
+$adb shell ime set "$hers" >&2
+$adb shell ime disable "$ime" >&2
+$adb shell am force-stop $pkg
+
 # The walk: asked for by a file only adb can put in a debuggable build's folder
 $adb shell run-as $pkg mkdir -p files
 $adb shell run-as $pkg touch files/walk

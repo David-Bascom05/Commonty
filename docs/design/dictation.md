@@ -409,6 +409,13 @@ memory for "Try again" until the next recording or a lock.
   computer's name. The words so far stand in the field while the person
   speaks (`setComposingText`) and the final text takes their place
   (`commitText`). Language and Clean up are those of Dictation settings.
+- What the person wrote or selected is never lost to a dictation that is
+  dropped or hears nothing. Android puts written text in the place of a
+  selection, so over one the words show on the keyboard, and only a final
+  text takes its place. The words so far are cleared or replaced only where
+  they still stand, in the field they were said for. The check build's own
+  screen tries this on real fields (`KeyboardCheck.kt`, run by
+  `tests/android/walk.sh`).
 - The keyboard shows and types; what it may do is decided in Rust
   (`app/dictation/src/keyboard.rs`, `core/voice/src/field.rs`), tested
   without a phone. Its one native call is `Voice.ask`.
@@ -419,7 +426,8 @@ memory for "Try again" until the next recording or a lock.
   recording is thrown away when the keyboard or its field goes, and by
   the app when the keyboard has not asked after it for five seconds.
 - Password fields (`TYPE_TEXT_VARIATION_PASSWORD` and the web and number
-  password variations): no microphone. From a field with
+  password variations): no microphone. One that becomes a
+  password's while the person speaks ends the recording, unheard. From a field with
   `IME_FLAG_NO_PERSONALIZED_LEARNING` nothing is kept: not in history,
   and not in memory for another try when it was not recognised.
 - An app the account says never for is refused by the name the phone
@@ -431,9 +439,7 @@ memory for "Try again" until the next recording or a lock.
   (it needs no keys to recognise; vocabulary from the device's sealed
   copy, history sealed to the account's public key as files saved while
   locked are, app.md); a `RecognitionService`, for apps that use
-  Android's speech recogniser; and speaking on a real phone. An emulated
-  Android 12 has shown the keyboard, its keys, both kinds of field and what
-  it does with words from a scripted engine.
+  Android's speech recogniser; and speaking on a real phone.
 
 ## Clean-up and commands
 

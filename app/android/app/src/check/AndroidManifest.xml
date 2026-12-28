@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- only in the build for the emulator test (tests/android/walk.sh), never in a release -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".KeyboardCheck" android:exported="true" />
+    </application>
+</manifest>

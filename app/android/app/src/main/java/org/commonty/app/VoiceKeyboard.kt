@@ -19,6 +19,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -35,12 +36,14 @@ class VoiceKeyboard : InputMethodService() {
     private val calls = Executors.newSingleThreadExecutor()
 
     // the recording under way: its number once it has one, and the field it is for
-    private class Going(val field: JSONObject) {
+    private class Going(var field: JSONObject, var into: InputConnection?) {
         var run = -1L
         var ending = false
 
-        // the words so far stand in the field, underlined; or did, until the
-        // person or the app took them: sent, moved on, written over
+        // the words so far as they stand in the field, underlined, and whether
+        // the field has said so; and whether the person or the app took them
+        // since: sent, moved on, written over
+        var words = ""
         var standing = false
         var taken = false
     }
@@ -163,7 +166,7 @@ class VoiceKeyboard : InputMethodService() {
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
         // another field: what was said for the one before is not for this one
-        if (!restarting) drop()
+        if (restarting) again(info) else drop()
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -190,14 +193,46 @@ class VoiceKeyboard : InputMethodService() {
 
     override fun onUpdateSelection(oldStart: Int, oldEnd: Int, newStart: Int, newEnd: Int, wordsStart: Int, wordsEnd: Int) {
         super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, wordsStart, wordsEnd)
+        selected = newStart != newEnd
         val g = going ?: return
         if (wordsStart >= 0) {
             g.standing = true
         } else if (g.standing && !g.taken) {
-            // nothing is written a second time; what was said is in the history
-            g.taken = true
-            stop {}
+            held(g, if (selected) -1 else newEnd)
         }
+    }
+
+    // Text the person has selected. Android puts whatever is written in its
+    // place while no words of ours stand in the field: so nothing is written
+    // then but the final text, and never an empty one
+    private var selected = false
+    private fun selected(into: InputConnection) = into.getSelectedText(0)?.isNotEmpty() ?: selected
+
+    // The same field once more, with a connection of its own, and perhaps of
+    // another kind: a password's, where nothing may be said
+    private fun again(info: EditorInfo?) {
+        val g = going ?: return
+        g.into = currentInputConnection
+        g.field = field().put("before", g.field.optString("before"))
+        if (g.words.isNotEmpty() && !g.taken) held(g, info?.initialSelEnd ?: -1)
+        if (g.run >= 0) ask("level", g, g.field) { r -> if (going === g && r.optBoolean("dropped")) refused() }
+    }
+
+    // The field let go of our words: they are still ours where they stand
+    // right before the cursor, at `end`. Elsewhere they are the person's, and
+    // nothing is written a second time: what was said is in the history
+    private fun held(g: Going, end: Int) {
+        val from = end - g.words.length
+        val there = from >= 0 && g.into?.getTextBeforeCursor(g.words.length, 0)?.toString() == g.words
+        if (there && g.into?.setComposingRegion(from, end) == true) return
+        g.taken = true
+        stop {}
+    }
+
+    // Nothing may be said into this field any more
+    private fun refused() {
+        drop()
+        look()
     }
 
     private fun field(): JSONObject {
@@ -290,7 +325,7 @@ class VoiceKeyboard : InputMethodService() {
             return
         }
         val before = currentInputConnection?.getTextBeforeCursor(1, 0)?.toString() ?: ""
-        val g = Going(field().put("before", before))
+        val g = Going(field().put("before", before), currentInputConnection)
         going = g
         paint()
         show("Listening")
@@ -313,8 +348,15 @@ class VoiceKeyboard : InputMethodService() {
     // The words so far, twice a second: they stand in the field, underlined
     private fun follow(g: Going) {
         if (going !== g || g.ending) return
-        ask("level", g, g.field) { r ->
+        val asked = g.field
+        ask("level", g, asked) { r ->
             if (going !== g || g.ending) return@ask
+            // of the field as it was: it lets go of our words first
+            if (g.field !== asked) {
+                main.postDelayed({ follow(g) }, 500)
+                return@ask
+            }
+            if (r.optBoolean("dropped")) return@ask refused()
             if (r.optLong("run", -1) != g.run) {
                 // it ended by itself: what was heard stays
                 currentInputConnection?.finishComposingText()
@@ -324,9 +366,15 @@ class VoiceKeyboard : InputMethodService() {
                 return@ask
             }
             val heard = r.optString("heard")
-            if (heard.isNotBlank()) currentInputConnection?.setComposingText(heard, 1)
+            val stand = g.into?.let { it === currentInputConnection && !selected(it) } == true
+            if (heard.isNotBlank() && stand) {
+                g.into?.setComposingText(heard, 1)
+                g.words = heard
+            }
             val by = r.optJSONObject("heardBy")?.optString("name").orEmpty()
-            show(if (by.isEmpty()) "Listening" else "Heard by $by")
+            val who = if (by.isEmpty()) "Listening" else "Heard by $by"
+            // over a selection the words stand here until the final text takes its place
+            show(if (heard.isNotBlank() && g.words.isEmpty()) "$who\n${heard.trim().takeLast(80)}" else who)
             main.postDelayed({ follow(g) }, 500)
         }
     }
@@ -344,14 +392,33 @@ class VoiceKeyboard : InputMethodService() {
         if (g.run >= 0) finish(g)
     }
 
-    private fun finish(g: Going) = end("end", g) { r ->
-        if (going !== g) return@end
+    private fun finish(g: Going) {
+        val asked = g.field
+        end("end", g) { r ->
+            when {
+                going !== g -> {}
+                r.optBoolean("dropped") -> refused()
+                // it started anew meanwhile: may this still be written there?
+                g.field !== asked -> end("level", g) { now ->
+                    if (going === g) if (now.optBoolean("dropped")) refused() else write(g, r)
+                }
+                else -> write(g, r)
+            }
+        }
+    }
+
+    private fun write(g: Going, r: JSONObject) {
         going = null
         paint()
         val say = r.optString("say")
         if (say.isEmpty()) {
+            val text = r.optString("text")
             // in place of the words so far, unless those are the person's now
-            if (!g.taken) currentInputConnection?.commitText(r.optString("text"), 1)
+            if (text.isNotEmpty() && !g.taken && g.into === currentInputConnection) {
+                g.into?.commitText(text, 1)
+            } else {
+                currentInputConnection?.finishComposingText()
+            }
             show("Tap to speak")
         } else {
             currentInputConnection?.finishComposingText()
@@ -370,8 +437,9 @@ class VoiceKeyboard : InputMethodService() {
         val g = going ?: return
         going = null
         afterwards = {}
-        currentInputConnection?.apply {
-            setComposingText("", 1)
+        // cleared only where our own words stand, in the field they were said for
+        g.into?.takeIf { it === currentInputConnection }?.apply {
+            if (g.words.isNotEmpty() && !g.taken && !selected(this)) setComposingText("", 1)
             finishComposingText()
         }
         paint()

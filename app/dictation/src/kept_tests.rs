@@ -811,6 +811,13 @@ fn the_voice_keyboard_writes_into_the_field_and_keeps_only_what_the_field_allows
     assert!(!open.load(Ordering::SeqCst));
     assert_eq!(keys(&d, "end", PLAIN, Some(run), "")["say"], NOT_RECORDING);
     assert_eq!(texts(&d).len(), 2);
+    // it became a password's meanwhile: the microphone closes, whichever comes first
+    for what in ["level", "end"] {
+        let run = begin(PLAIN);
+        assert_eq!(keys(&d, what, SECRET, Some(run), ""), json!({ "say": "Not in a password field", "open": false, "dropped": true }));
+        assert!(!open.load(Ordering::SeqCst), "{what}");
+    }
+    assert_eq!(texts(&d).len(), 2);
     // an app never dictated into
     let mut account = ask(&d, json!({ "do": "state" })).unwrap()["account"].clone();
     account["modes"] = json!([{ "app": "Chat", "mode": "raw", "never": true }]);

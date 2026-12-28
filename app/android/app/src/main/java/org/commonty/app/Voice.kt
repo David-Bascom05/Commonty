@@ -20,10 +20,14 @@ object Voice {
     @JvmStatic
     private external fun ask(action: String): String?
 
+    // the check build's test puts a scripted one in its place (KeyboardCheck.kt)
+    @Volatile
+    internal var answer: (String) -> String? = ::ask
+
     // Waits for the answer: never on the main thread. What cannot be done is
     // in "say"
     fun call(action: JSONObject): JSONObject = try {
-        JSONObject(ask(action.toString()) ?: "")
+        JSONObject(answer(action.toString()) ?: "")
     } catch (_: Throwable) {
         JSONObject().put("say", "That did not work")
     }
