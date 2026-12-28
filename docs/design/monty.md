@@ -624,9 +624,10 @@ that only reads for an issue.
   a word: as numbers, day and month were swapped.
 - **Measured** with Qwen3.5 4B standing in for a provider: of 20 things to do
   or not to do that the instructions were mended on, 3 and 4 went wrong in two
-  runs; of 20 written before and never used, 4 in the one run that ended. Most
-  often no card came; one card had the wrong day, which stands on it as a
-  date. No provider's own model has been measured.
+  runs; of 20 the instructions were not mended on, 4 and 6. Most often no card
+  came; three cards had a wrong day or time, which stand on the card; once he
+  said he had made an event and had not. No provider's own model has been
+  measured.
 - What is asked for goes to the company as any message does. What is found,
   and whether it was done, does not, except that the member said yes or no.
 
