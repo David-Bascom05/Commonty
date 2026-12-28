@@ -505,6 +505,34 @@ David decided the questions this page left open:
    auto-stop per game and per server, wake on first packet, backups at a
    per-server interval, chip in.
 
+## Next
+
+Decided 2026-12-26 (David), built in this order:
+
+1. A guest really reaching the server they were invited to, and the invite
+   link opening in the app. Everyone who joins has Commonty, as a member or as
+   a guest: there is no other way in.
+2. A schedule: the owner or a manager sets restarts (every day or on chosen
+   weekdays, at a time) and downtime (from, until, a short reason). Players are
+   warned before, 30, 10 and 1 minutes unless the owner sets otherwise: in the
+   game where it takes a message from its console or RCON, and on the server's
+   page. The world is saved and backed up before the stop. One mechanism for
+   every planned stop.
+3. Commonty's own planned downtime told the same way: when a box is going to
+   update or restart, the owner and the players of each server on it hear the
+   time before.
+4. Mods for many more games, most played first, larger files, dropped files,
+   and the pack players need on their side.
+5. A world from elsewhere uploaded for every game whose world folder the
+   catalogue knows: checked to be a world of that game, and the one it replaces
+   kept as a backup first.
+
+After these: a server moved to a box with room, players counted by the query
+Steam games answer, and a custom server from an egg (the design first).
+
+Consoles (PlayStation, Xbox, Switch) are not supported: they do not run the
+app.
+
 ## Built and not yet
 
 Built:
@@ -793,13 +821,14 @@ Built:
 
 Not yet:
 
-- A guest's device reaching the fleet. Its relay pass (the inviter's device
-  signs it for a day at most, `relay_gate.rs`) has no way to the guest yet;
-  a box lets in only devices of members it serves and network-only keys,
-  and a network-only key takes the network's packets alone, so a guest's
-  device can neither follow a box's feed (its chain and the ledger offered,
-  the records of its servers taken) nor ask a server's status. The OS does
-  not open the link in the app: it is pasted.
+- A guest's device reaching the fleet. The box a server runs on would take
+  a guest's packets and its asks for status, players and mods (`link.rs`,
+  `game.rs`), but it does not hear of the guest's device, and the guest's
+  device does not hear which box that is or how to reach it: its relay pass
+  (the inviter's device signs it for a day at most, `relay_gate.rs`) has no
+  way to the guest, and the feed, which carries such records, takes members'
+  devices only. So a guest cannot play yet. The OS does not open the link in
+  the app: it is pasted.
 - The signed guests ledger (guests and their grants) is still one record
   and grows with every accepted guest: past about 150 grants it outgrows
   the feed's 48 KiB record and needs pages (compute.md, Limits). The users
