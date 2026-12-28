@@ -75,7 +75,7 @@ enum Next {
     Nothing,
     // read back from the boxes: to be put on the list
     Listed(Waiting, Whole),
-    Add(Here),
+    Add(Box<Here>),
 }
 
 fn pass(d: &Device, sitting: &Sitting) -> Result<(), String> {
@@ -93,7 +93,7 @@ fn pass(d: &Device, sitting: &Sitting) -> Result<(), String> {
         match step(d, sitting, &drops, &w, &dir) {
             Ok(Next::Nothing) => {}
             Ok(Next::Listed(w, back)) => whole.push((w, back)),
-            Ok(Next::Add(here)) => { size += here.head.len; batch.push(here); }
+            Ok(Next::Add(here)) => { size += here.head.len; batch.push(*here); }
             // one that can't be read stays where it is and holds back no other
             Err(e) => { bad += 1; if bad == 1 { eprintln!("photos: an upload is not filed in yet: {e}"); } }
         }
@@ -132,7 +132,7 @@ fn step(d: &Device, sitting: &Sitting, drops: &Drops, w: &Waiting, dir: &Path) -
             let headers = drops.headers(w);
             let head = d.with_client(|c| c.open_upload(w, &headers).map_err(|e| e.to_string()))?;
             let got = Arc::new(drops.fetch(&head, &dir.join(folder(w))).map_err(|e| e.to_string())?);
-            Ok(Next::Add(Here { w: w.clone(), head, got }))
+            Ok(Next::Add(Box::new(Here { w: w.clone(), head, got })))
         }
     }
 }
