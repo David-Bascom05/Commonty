@@ -482,7 +482,7 @@ impl Linux {
             return;
         }
         self.tell_kernel();
-        self.keep_staged(device);
+        seal(&self.fs, &device.storage_dir(), commonty_app_device::device::now());
         tell_waiting(&self.fs, &mut lock(&self.waiting));
         if device.session().is_none() {
             return;
@@ -509,13 +509,6 @@ impl Linux {
             }
         }
         all
-    }
-
-    // each file closed and not committed yet sealed to the account as a
-    // staged save (storage's staging.rs), so a quit or a crash loses
-    // nothing: taken in at the next unlock. While locked too
-    fn keep_staged(&self, device: &Device) {
-        keep_staged(&self.fs, &device.storage_dir(), commonty_app_device::device::now());
     }
 
     fn drop_staged(&self, device: &Device) {
@@ -913,6 +906,14 @@ pub(crate) fn keep_staged(fs: &Fs, storage: &Path, now: u64) {
             Err(e) => eprintln!("drive: not staged yet: {e}"),
         }
     }
+}
+
+/// Every turn's, locked and offline too: what waits is sealed on the disk,
+/// and what was undone before it went (a file deleted) leaves it, so a
+/// restart never brings that back
+pub(crate) fn seal(fs: &Fs, storage: &Path, now: u64) {
+    keep_staged(fs, storage, now);
+    drop_staged(fs, storage);
 }
 
 /// Scratches committed: they and their staged saves go

@@ -3,7 +3,7 @@
 // Tests, and each Threats row Linux touches)
 use super::bookmarks::{self, Places};
 use super::fs::{chrono_like, Backend, Fs, Key, Notice, Res, Snap, KEEP};
-use super::linux::{cache_turn as turn_cache, commit_with, drop_staged, invalidations, keep_staged, refused_notice, snapshot, snapshot_with, tell_stuck, tell_waiting, Spaces};
+use super::linux::{cache_turn as turn_cache, commit_with, drop_staged, invalidations, keep_staged, refused_notice, seal, snapshot, snapshot_with, tell_stuck, tell_waiting, Spaces};
 use super::read::{Chunked, ReadErr};
 use commonty_drive::store::{DriveStore, MemStore as SpaceStore, Root, Spot};
 use super::scratch::Scratch;
@@ -1691,4 +1691,43 @@ fn threat_a_save_read_back_into_a_view_only_space_is_kept_and_said() {
     w.with_space(Some(Rung::Write));
     read_spaces();
     assert_eq!(w.read_all(&["Files", "Acme", "family.jpg"]).unwrap(), b"not sent yet");
+}
+
+// A file written while its space is away, then deleted before it went: its
+// sealed copy leaves on the next turn, so a restart brings nothing back
+#[test]
+fn threat_a_file_deleted_before_it_went_never_comes_back() {
+    let w = world();
+    w.with_space(Some(Rung::Write));
+    let dev = w.dir.path().join("dev");
+    w.write_new(&["Files", "Acme"], "oops.jpg", b"not to be shared");
+    seal(&w.fs, &dev, T0);
+    assert_eq!(commonty_storage::staging::items(&dev).unwrap().len(), 1);
+    w.fs.unlink(w.ino(&["Files", "Acme"]), OsStr::new("oops.jpg"), 0).unwrap();
+    seal(&w.fs, &dev, T0 + 1);
+    assert!(commonty_storage::staging::items(&dev).unwrap().is_empty());
+}
+
+// A day of saves, some over others, each through a temporary file as editors
+// do: once all are committed nothing of them is left on the disk
+#[test]
+fn a_day_of_saves_leaves_nothing_behind() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let dev = w.dir.path().join("dev");
+    for i in 0..288u64 {
+        let (tmp, name) = (format!("tmp {i}"), format!("note {}.txt", i % 10));
+        w.write_new(&["Files"], &tmp, format!("save {i}").as_bytes());
+        let files = w.ino(&["Files"]);
+        w.fs.rename(files, OsStr::new(&tmp), files, OsStr::new(&name), false, false, 0).unwrap();
+        seal(&w.fs, &dev, T0 + i * 300);
+        if i % 12 == 11 {
+            w.commit(SETTLE_DELETE + 1);
+        }
+    }
+    w.commit(SETTLE_DELETE + 1);
+    seal(&w.fs, &dev, T0 + 288 * 300);
+    assert_eq!(w.stored("note 7.txt").unwrap(), b"save 287");
+    assert_eq!(std::fs::read_dir(dev.join("drive").join("scratch")).unwrap().count(), 0, "no scratch left");
+    assert!(commonty_storage::staging::items(&dev).unwrap().is_empty(), "no sealed copy left");
 }
