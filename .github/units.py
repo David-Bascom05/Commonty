@@ -43,6 +43,8 @@ WALKED = {
     # nothing of it shows in the walk: its own tests and the device's hold it
     "commonty-shared-notify": ["shell"],
     "commonty-app-updater": ["shell"],
+    # nothing in the window uses it yet: its page brings a section of its own
+    "commonty-app-backup": ["shell"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of
