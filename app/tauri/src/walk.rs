@@ -2695,7 +2695,8 @@ fn desktop() -> Vec<Step> {
         s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidenav [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),
-        s("StateToast", "__w.click('c-row .act', 'Make admin')", ".c-toast"),
+        // its own message: one of the screen before may still stand
+        s("StateToast", "__w.click('c-row .act', 'Make admin')", "=[...document.querySelectorAll('.c-toast .words')].some((w) => / is an admin$| proposed; the owner approves$/.test(w.textContent))"),
         s("AdminInvites", "", "=[...document.querySelectorAll('.open-invites c-row')].some((r) => r.textContent.includes('sam@example.com') && r.querySelector('.meta')?.textContent.startsWith('Sent '))"),
         s("CancelInvite", "__w.click('.open-invites c-row .act', 'Cancel invite')", ".open-invites c-row .ask"),
         s("InviteCancelled", "__w.click('.open-invites c-row .act.danger')", "=!document.querySelector('.open-invites c-row')"),
