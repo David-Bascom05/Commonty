@@ -1437,8 +1437,13 @@ impl Syncing<'_> {
         if self.replica.settled().is_none() {
             let dir = format!("{}settled/", self.keys.dir());
             for b in able {
-                if !self.away(|| names(*b, &dir))?.is_empty() {
-                    return Ok(false);
+                for name in self.away(|| names(*b, &dir))? {
+                    let Some(bytes) = self.away(|| get(*b, &name))? else { continue };
+                    let unknown = crate::envelope::read(&name, &bytes).is_some_and(|e| !self.keys.has(e.generation));
+                    // a stray file is none
+                    if unknown || self.keys.open_as(&name, &bytes).is_some_and(|(plain, _)| self.replica.is_checkpoint(&plain)) {
+                        return Ok(false);
+                    }
                 }
             }
         }

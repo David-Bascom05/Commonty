@@ -169,6 +169,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn contested(&self) 
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mut self, n: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn gather(&mut self, from: u64) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn is_checkpoint(&self, head: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn keep(&mut self) -> Result<(), Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn keep_own(&mut self, keep: bool)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)>

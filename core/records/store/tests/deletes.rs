@@ -500,3 +500,26 @@ fn written_after_an_older_folder_was_recovered_is_not_passed_over() {
     let shown = b.text(&T, id, A);
     assert!(shown.as_deref() == Some("after") || !a.unsent().is_empty(), "{shown:?}");
 }
+
+/// Everything was deleted and forgotten: the checkpoint that says so is one, or
+/// a device that has not read it would begin a history of its own
+#[test]
+fn the_checkpoint_of_an_emptied_store_is_one() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut a = open(&d.path().join("a"), 11);
+    let id = add(&mut a, "gone");
+    sync(&mut a, &boxes, days(1));
+    a.edit(&T, |e| e.delete(id)).unwrap();
+    for _ in 0..4 {
+        a.checkpoint(&boxes).unwrap();
+        sync(&mut a, &boxes, days(1));
+    }
+    let settled: Vec<_> = place.list("").unwrap().into_iter().filter(|n| n.contains("/settled/")).collect();
+    assert!(!settled.is_empty());
+    for name in settled {
+        let (plain, _) = keys(11).open_as(&name, &place.get(&name).unwrap()).unwrap();
+        assert!(a.store().unwrap().replica.is_checkpoint(&plain));
+    }
+}

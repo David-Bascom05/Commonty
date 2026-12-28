@@ -228,7 +228,7 @@ size on a box is bounded by a multiple of its live records and the changes of th
 last agreement and 90 days.
 Rests on nothing; one writer can hold it up for 180 days. Today: tested
 (`growth_levels_off`). Not a matter of loss, and last to be proved. **Was false**:
-20, 31, 33.
+20, 31, 33, 50.
 
 ## E. A device that comes back
 
@@ -288,7 +288,7 @@ changes and all it had applied, can go on writing, and never deletes on that mem
 word alone.
 Rests on *Crypto*. Code: `ready`, `settled`, `publish`, `read_chain`. Today: tested
 by a member in the simulator that keeps to no rule, and by `rules.rs` check by check.
-**Was false**: 3, 11, 14, 15, 16, 17, 21, 22. **Known and open**: a link by a member since removed, read by nobody
+**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49. **Known and open**: a link by a member since removed, read by nobody
 before, that removes someone still listed, blocks further changes of who may write.
 
 ## G. A box can delay, and nothing more
@@ -315,7 +315,9 @@ device speaks for stays as it is. **Was false**: 25, 28, 37, 38.
 Where a checkpoint had settled under the part of the list the box lost, a device that
 joined meanwhile takes it on the word of one that comes back: a link that names the
 checkpoint and all who could write then. It is taken only if each of them signed for it,
-one of them still writes, and whoever writes now and is not named has nothing under it.
+one of them still writes, and whoever writes now and is not named has nothing under it:
+neither changes it holds nor changes it says are forgotten. Nor may it state an order
+number past the bound every batch keeps to (tested).
 Proved on the code (`vouched_spec`, `vouched_did_settle`, `a_lie_names_no_writer_away`):
 such a checkpoint did settle, **if the link names all who could write then**. That is the
 word of the listed device that made the link, by *Members* and nothing else. If it leaves
@@ -463,6 +465,8 @@ Each was red before its mend.
 | 46 | E1 | On a folder put back from an older copy, a change was lost where the others had meanwhile closed the log on batches the folder did not hold |
 | 47 | E1 | On a folder that came back older and damaged, what was written next stood below what the device had written before, and was not said |
 | 48 | E1 | A change that was sent, left out where the others closed the log, and lost here to a damaged journal was not made again, though the box still held it |
+| 49 | F4 | A member could vouch for a checkpoint of its own making that said the others' changes were forgotten, or stood above any number they could write |
+| 50 | D5 | One stray name beside the settled checkpoints, before the first, and none was ever offered |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

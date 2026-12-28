@@ -231,6 +231,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         (!checkpoint.root.is_empty()).then(|| (checkpoint.root, self.seal.list_keys(), self.pages.clone()))
     }
 
+    /// Whether what a box holds as a settled checkpoint reads as one, that of an
+    /// empty store too
+    pub fn is_checkpoint(&self, head: &[u8]) -> bool {
+        read_acks(head).is_some_and(|(_, manifest)| Checkpoint::decode_manifest(manifest).is_some())
+    }
+
     /// The names of the pages of a checkpoint held here
     pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>> {
         checkpoint::page_names(&checkpoint.root, &self.seal.list_keys(), &*self.pages, None)
@@ -339,7 +345,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             .into_iter()
             .map(|log| {
                 let named = then.contains(log);
-                Word { then: named, now: self.access.upto(log) == u64::MAX, agreed: named && self.said(base, log), covered: count(&base.checkpoint.frontier, log) }
+                // what it says is forgotten of a writer it decides over as much
+                // as what it says it holds
+                let forgotten = base.checkpoint.floor.get(log).copied().unwrap_or(0);
+                Word { then: named, now: self.access.upto(log) == u64::MAX, agreed: named && self.said(base, log), covered: count(&base.checkpoint.frontier, log).max(forgotten) }
             })
             .collect();
         // nor may it hide what a writer since removed wrote and this device
@@ -349,7 +358,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             let floor = base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
             count(&self.fold.applied, log) > covered && self.chosen(log, covered).is_none_or(|h| !self.saw_all(&h.batch, floor))
         };
-        rules::vouched(&words) && !self.access.removed().any(|(log, _)| hides(log))
+        // no number in it is past what all it counts allows a batch: nobody
+        // could write above it
+        let counted = base.checkpoint.frontier.values().fold(0, |sum: u64, h| sum.saturating_add(h.count));
+        let most = rules::most_num(counted.saturating_sub(1), &[], self.closed());
+        let numbered = base.checkpoint.frontier.values().all(|h| h.num <= most);
+        numbered && rules::vouched(&words) && !self.access.removed().any(|(log, _)| hides(log))
     }
 
     /// The settled checkpoint and the agreements to it, to keep on the boxes
@@ -602,10 +616,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// An honest writer's number is one past one it saw, so it is always under
     /// this, whoever among those it saw stated a high one.
     fn most_num(&self, b: &Batch) -> u64 {
-        let forked = self.forks.keys().filter(|log| self.access.cut(log).is_none()).count();
-        let closed = self.access.removed().count() + forked;
         let seen: Vec<Need> = b.seen.iter().map(|(log, c)| Need { seen: *c, need: 0, upto: self.upto(log) }).collect();
-        rules::most_num(b.n, &seen, closed as u64)
+        rules::most_num(b.n, &seen, self.closed())
+    }
+
+    /// How many logs are at an end: removed, or two under one name
+    fn closed(&self) -> u64 {
+        let forked = self.forks.keys().filter(|log| self.access.cut(log).is_none()).count();
+        (self.access.removed().count() + forked) as u64
     }
 
     /// Whether `b`'s writer had seen all of `needs` that counts
