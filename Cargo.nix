@@ -6653,6 +6653,12 @@ rec {
             name = "serde_json";
             packageId = "serde_json";
           }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_Storage_FileSystem" ];
+          }
         ];
         devDependencies = [
           {
