@@ -11,24 +11,29 @@ import { el, icon } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { invoke, toast, fail } from "../../app.js";
 import { month, saidUnkept } from "./photos.js";
+import { spaceList } from "../../space.js";
 
 const ask = (action) => invoke("photos", { action });
 export const UNTITLED = "New album";
 export const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-// the person's albums and the shared ones, as targets
+// the libraries of the person's families, their albums and the shared ones, as targets
 async function targets() {
-  const [mine, shared] = await Promise.all([ask({ do: "albums" }), ask({ do: "sharedList" }).catch(() => [])]); // no box in reach: your own albums are still offered
-  return [...mine.map((a) => ({ key: a.id, name: a.name, own: true })), ...shared.map((a) => ({ key: a.album, name: a.name, own: false }))];
+  const [mine, shared, libraries] = await Promise.all([ask({ do: "albums" }), ask({ do: "sharedList" }).catch(() => []), // no box in reach: your own albums are still offered
+    Promise.all(spaceList().filter((s) => s.id && s.sections.includes("photos")).map((s) =>
+      ask({ do: "sharedFamily", org: s.id }).then((l) => (l.view?.canAdd === false ? null : { key: l.album, name: `${s.title} library`, own: false }), () => null)))]); // a library this device cannot say anything of is not offered
+  return [...libraries.filter(Boolean), ...mine.map((a) => ({ key: a.id, name: a.name, own: true })),
+    ...shared.filter((a) => !a.family).map((a) => ({ key: a.album, name: a.name, own: false }))];
 }
 
 // Whether all of them are in the shared album now. Its members would see what
-// is blurred here, so nothing is added before the person has said so
+// is blurred here, so nothing is added before the person has said so. The
+// album as it is then; false when the person said no
 export async function addShared(album, ids) {
-  let whole = false;
+  let whole = false, said;
   for (let i = 0; i < ids.length; i += 1000) {
     const add = () => ask({ do: "sharedAdd", album, ids: ids.slice(i, i + 1000), ...(whole ? { whole } : {}) });
-    let said = await add();
+    said = await add();
     if (said?.blurred) {
       whole = await new Promise((answer) => confirmPopup({ title: "Add without the blur?", danger: false,
         text: said.blurred === 1 ? "One of these photos has a blur. The album would show the whole photo, without the blur." : `${said.blurred} of these photos have a blur. The album would show the whole photos, without the blur.`,
@@ -38,7 +43,7 @@ export async function addShared(album, ids) {
     }
     saidUnkept(said);
   }
-  return true;
+  return said;
 }
 
 // `to` null makes a new album
@@ -48,7 +53,7 @@ export async function addTo(to, ids, name = UNTITLED) {
     await ask({ do: "albumNew", album: to.key, name: to.name });
   }
   if (to.own) for (let i = 0; i < ids.length; i += 1000) await ask({ do: "albumAdd", album: to.key, ids: ids.slice(i, i + 1000) });
-  else if (!await addShared(to.key, ids)) return false;
+  else if (await addShared(to.key, ids) === false) return false;
   toast(`Added to ${to.name}`);
   return true;
 }

@@ -625,7 +625,13 @@ All three in version one:
 - An album's thing is made from its maker's account, so its name counts
   only as its maker or a member who may manage it wrote it.
 - A family library: a library in a family organisation's space, so everyone
-  in the family sees it.
+  in the family sees it. It is a shared album with a fixed thing made from the
+  organisation's record (`photos_albums.rs`, `family`), so every device finds
+  the same one and nobody has to make it; any organisation with Photos has one.
+  A photo in it stays its adder's own, as in an album, and is shown by month.
+  An app from before it lists it among the shared albums, as "Family
+  library". The device keeps the entries it has read, sealed, each with the
+  version of its file, and asks the boxes only for new and changed ones.
 - Links for people without Commonty: "anyone with the link can view", with
   one photo's file key, or the album's epoch key, in the part of the link
   that never reaches a server (after `#`), and optionally an expiry date and

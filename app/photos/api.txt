@@ -104,10 +104,12 @@ crate::photos_agent: pub trait PhotosAgentExt :: fn photos_agent(&self, req: Req
 crate::photos_agent: pub trait PhotosAgentExt :: fn photos_agent_served(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
 crate::photos_agent: pub trait PhotosAgentExt :: fn photos_album_names(&self) -> Vec<Value>
 crate::photos_albums: impl Default for SharedTiles
+crate::photos_albums: impl Entries
 crate::photos_albums: impl OfSitting for Albums
 crate::photos_albums: impl OfSitting for SharedTiles
 crate::photos_albums: impl PhotosAlbumsExt for Device
 crate::photos_albums: impl album::Space for Space<'_, '_>
+crate::photos_albums: pub fn family(record: &str) -> Result<Namespace, String>
 crate::photos_albums: pub trait PhotosAlbumsExt
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn after_change(&self, ns: &Namespace, before: u64, removed: &[Key]) -> Value
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn photo_shared_bytes(&self, rest: &str) -> Result<Vec<u8>, String>
@@ -119,6 +121,7 @@ crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_cache_put(&self, na
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_card(&self, v: &Value) -> Value
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_family(&self, record: &str) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_members(&self, ns: &Namespace) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_refresh(&self) -> Result<Value, String>
