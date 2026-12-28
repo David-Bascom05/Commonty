@@ -5,6 +5,7 @@ pub mod checks;
 pub mod oidc;
 pub mod pins;
 pub mod trigger;
+pub mod warrant;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
