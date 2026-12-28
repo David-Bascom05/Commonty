@@ -717,7 +717,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             use tauri_plugin_dialog::DialogExt;
             device.photos_unlocked()?;
             let picked = app.dialog().file().set_title("Add photos").blocking_pick_files();
-            device.photos_add_picked(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(Picked::at).collect())
+            device.photos_add_paths(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
         }
         #[cfg(target_os = "android")]
         Some("add") => {
@@ -793,6 +793,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             Ok(serde_json::json!({ "ok": true }))
         }
         Some("importState") => { device.photos_unlocked()?; Ok(device.photos_import_state()) }
+        Some("addedLater") => { device.photos_unlocked()?; Ok(device.photos_added_later()) }
         Some("importClear") => { device.photos_unlocked()?; Ok(device.photos_import_clear()) }
         #[cfg(not(target_os = "android"))]
         Some("importPick") => {

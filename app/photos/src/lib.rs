@@ -15,6 +15,7 @@ pub mod map;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod photos;
+pub mod photos_adding;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
@@ -37,6 +38,7 @@ use prelude::*;
 /// What this crate adds to the device
 pub mod prelude {
     pub use crate::photos::PhotosExt;
+    pub use crate::photos_adding::PhotosAddingExt;
     pub use crate::photos_agent::PhotosAgentExt;
     pub use crate::photos_albums::PhotosAlbumsExt;
     pub use crate::photos_backup::PhotosBackupExt;
@@ -59,6 +61,8 @@ impl Service for Photos {
     fn after_unlock(&self, device: &Device) {
         // the weekly freeing pass, with storage just taken (photos.rs)
         device.photos_weekly();
+        // photos picked before a lock or a stop (photos_adding.rs)
+        device.photos_add_resume();
         // new files in the watched folders go up (photos_backup.rs)
         #[cfg(not(target_os = "android"))]
         device.photos_backup_pass(commonty_app_device::device::now() as i64);

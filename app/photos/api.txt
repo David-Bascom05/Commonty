@@ -4,6 +4,7 @@ crate: impl Service for Photos
 crate: pub fn register()
 crate: pub mod map
 crate: pub mod photos
+crate: pub mod photos_adding
 crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
@@ -94,6 +95,14 @@ crate::photos: pub trait PhotosExt :: fn video_bytes(&self, path: &str, start: u
 crate::photos: pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool)
 crate::photos: pub type Fetch = Box<dyn Fn(&Device, &str) -> Result<Vec<u8>, String> + Send>
 crate::photos: pub use commonty_app_device::played::Played
+crate::photos_adding: impl Adding
+crate::photos_adding: impl Drop for Adding
+crate::photos_adding: impl OfSitting for Here
+crate::photos_adding: impl PhotosAddingExt for Device
+crate::photos_adding: pub trait PhotosAddingExt
+crate::photos_adding: pub trait PhotosAddingExt :: fn photos_add_paths(&self, paths: Vec<PathBuf>) -> Result<Value, String>
+crate::photos_adding: pub trait PhotosAddingExt :: fn photos_add_resume(&self)
+crate::photos_adding: pub trait PhotosAddingExt :: fn photos_added_later(&self) -> Value
 crate::photos_agent: #[derive(Default)] pub struct Originals
 crate::photos_agent: impl Drop for Counts
 crate::photos_agent: impl OfSitting for Counts
@@ -169,6 +178,7 @@ crate::photos_glance: pub fn pass(device: &Device, lib: &Shared, g: &Glances)
 crate::photos_import: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Pending
 crate::photos_import: impl OfSitting for Import
 crate::photos_import: impl Pending
+crate::photos_import: impl Pending :: pub fn added(path: &std::path::Path) -> Option<Pending>
 crate::photos_import: impl PhotosImportExt for Device
 crate::photos_import: pub trait PhotosImportExt
 crate::photos_import: pub trait PhotosImportExt :: #[cfg(not(target_os = "android"))] fn photos_import_picked(&self, what: &str, paths: Vec<PathBuf>) -> Value
@@ -230,6 +240,7 @@ crate::photos_zoom: impl<T> Zoomed<T> :: pub fn leave(&self, id: &Id)
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn of(&self, id: &Id, make: impl FnOnce() -> Result<T, String>, still: impl FnOnce() -> bool) -> Result<Arc<T>, String>
 crate::photos_zoom: pub struct Zoomed<T>(Mutex<At<T>>)
 crate::prelude: pub use crate::photos::PhotosExt
+crate::prelude: pub use crate::photos_adding::PhotosAddingExt
 crate::prelude: pub use crate::photos_agent::PhotosAgentExt
 crate::prelude: pub use crate::photos_albums::PhotosAlbumsExt
 crate::prelude: pub use crate::photos_backup::PhotosBackupExt

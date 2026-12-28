@@ -862,6 +862,8 @@ export const photos = {
       if (running) note.textContent = st.total ? `Importing ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : st.done ? `Importing, ${st.done.toLocaleString()} so far` : "Importing";
       else if (/^Importing/.test(note.textContent)) note.textContent = "";
       if (running) open();
+      // photos picked before a lock, added since
+      invoke("photos", { action: { do: "addedLater" } }).then((r) => { if (r.length) { toast(...addedText(r)); if (!left) open(); } }, () => {}); // locked: told after the unlock
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);

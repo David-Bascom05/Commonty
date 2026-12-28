@@ -76,6 +76,11 @@ impl Pending {
         Some(Pending { path: f.path.clone(), size: m.len(), mtime: mtime(&m), hash: None, name: f.name.clone(), from: f.from.clone(), modified: f.modified,
             taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite, albums: f.albums.clone() })
     }
+    // a file the person added by picking it
+    pub fn added(path: &std::path::Path) -> Option<Pending> {
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        Pending::of(&Found { path: path.into(), name, from: "added".into(), ..Default::default() })
+    }
     fn upload(&self, bytes: Vec<u8>) -> Upload {
         Upload { name: self.name.clone(), bytes, from: Some(self.from.clone()), modified: self.modified,
             given: Given { taken: self.taken, place: self.place, caption: self.caption.clone(), favourite: self.favourite } }
