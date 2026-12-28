@@ -80,8 +80,13 @@ impl Pages {
         let behind = stood.iter().filter(|x| x.key == kinds::beside(&w.key)).find(|x| matches!((as_cell(&x.value), as_cell(&w.value)), (Cell::List(l), t) if l.first() == Some(&t)));
         if let Some(b) = behind { d.put_written(of, b.peer, b.counter).map_err(err)?; }
         self.touched.push(id);
+        let linking = table.clone().filter(|_| !is_title).and_then(|db| { let def = self.page_doc(&db).ok()?.schema().remove(&w.key)?; (def["type"] == "relation").then_some((db, def)) });
         if let Some(db) = table.filter(|_| !is_title) { self.rows_changed(&db, &[json!({ "do": "set_cell", "row": of, "prop": w.key })])?; }
         let was = stood.into_iter().find(|x| x.key == w.key && !x.lost);
+        // (links stand in both tables)
+        if let Some((db, def)) = linking {
+            if let Some(mut t) = self.there(&db, &w.key, &def)? { let l = both::ids(Some(&as_cell(&w.value))); self.link_rows(&mut t, of, &l)?; }
+        }
         Ok(json!({ "ok": true, "was": was.map(|x| json!({ "peer": x.peer, "counter": x.counter })) }))
     }
 

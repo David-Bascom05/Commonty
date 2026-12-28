@@ -66,6 +66,7 @@ impl Pages {
         if !order.iter().any(|r| r == row) { return Err("no such row".into()); }
         if order.len() >= db::MAX_ROWS { return Err("that database is full".into()); }
         let cells = d.rows().remove(row).unwrap_or_default();
+        let linking = d.schema();
         // its page first: a row is never without the words of the one it is a copy of
         let page = rows::page_of(db, row);
         if self.find(&page).is_some() { self.copy_of(&page, Some(&rows::page_of(db, &new)))?; }
@@ -73,6 +74,14 @@ impl Pages {
         d.add_row(&new, usize::MAX).map_err(err)?;
         for (prop, v) in &cells { d.set_cell(&new, prop, v).map_err(err)?; }
         d.place_row(&new, Some(row)).map_err(err)?;
+        // the rows it links know the copy too
+        for (col, def) in linking.iter().filter(|(_, d)| d["type"] == "relation") {
+            if let Some(mut t) = self.there(db, col, def)? {
+                let l = t.of(row, cells.get(col));
+                self.page_doc(db)?.set_cell(&new, col, &both::cell(&l)).map_err(err)?;
+                self.link_rows(&mut t, &new, &l)?;
+            }
+        }
         self.touched.push(id);
         Ok(json!({ "id": new }))
     }

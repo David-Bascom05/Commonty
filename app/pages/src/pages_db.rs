@@ -15,7 +15,6 @@ pub const MAX_ROWS: usize = 50_000;
 pub const MAX_COLUMNS: usize = 100;
 pub const MAX_CELL: usize = 10_000;
 pub(super) const TYPES: &[&str] = &["text", "number", "checkbox", "select", "date", "formula", "relation", "rollup"];
-const ROLLUPS: &[&str] = &["count", "sum", "min", "max", "list"];
 
 pub fn to_cell(v: &Value) -> Result<Cell, String> {
     Ok(match v {
@@ -67,7 +66,7 @@ pub fn said(v: &Value, options: &Value) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-fn column_ok(def: &Value) -> Result<(), String> {
+pub(super) fn column_ok(def: &Value) -> Result<(), String> {
     let kind = def["type"].as_str().ok_or("a column has a type")?;
     if def.to_string().len() > crate::pages::MAX_TEXT { return Err("that column's settings are too long".into()); }
     if !TYPES.contains(&kind) { return Err("not a column type".into()); }
@@ -80,9 +79,10 @@ fn column_ok(def: &Value) -> Result<(), String> {
     if kind == "relation" && def["target"].as_str().is_none_or(|t| unhex(t).is_none()) {
         return Err("a relation points at a database".into());
     }
+    if kind == "relation" && !def[both::BACK].is_null() { id_ok(def[both::BACK].as_str().ok_or("not a column")?)?; }
     if kind == "rollup" {
         if def["relation"].as_str().is_none() || def["prop"].as_str().is_none() { return Err("a rollup names a relation and a column".into()); }
-        if !def["fn"].as_str().is_some_and(|f| ROLLUPS.contains(&f)) { return Err("a rollup counts, sums, finds the least or most, or lists".into()); }
+        if !def["fn"].as_str().is_some_and(|f| both::WAYS.contains(&f)) { return Err("not a way to sum linked rows".into()); }
     }
     if !kinds::known(def) { return Err("not a column type".into()); }
     kinds::shown_ok(def)?;
@@ -185,6 +185,7 @@ impl Pages {
             let t = def["target"].as_str().unwrap_or_default().to_string();
             let Ok(d) = self.database(&t) else { options.insert(k.clone(), json!([])); continue };
             let (rows, order) = (d.rows(), d.order());
+            if let Some(p) = self.pair(&page, k, def) { both::joined(&mut values, k, &rows, &order, &p.col); }
             options.insert(k.clone(), json!(order.iter().filter_map(|id| rows.get(id).map(|r| json!({ "id": id, "name": r.get("name").map(formula::text_of).unwrap_or_default() }))).collect::<Vec<_>>()));
             targets.insert(k.clone(), (rows, order));
         }
@@ -197,16 +198,7 @@ impl Pages {
                 let there = targets.get(rel).map(|(r, _)| r);
                 let found: Vec<&BTreeMap<String, Cell>> = ids.iter().filter_map(|id| there?.get(id)).collect();
                 let prop = def["prop"].as_str().unwrap_or("name");
-                let vals: Vec<&Cell> = found.iter().filter_map(|r| r.get(prop)).collect();
-                let nums: Vec<f64> = vals.iter().filter_map(|v| if let Cell::Num(n) = v { Some(*n) } else { None }).collect();
-                let out = match def["fn"].as_str() {
-                    Some("count") => Cell::Num(found.len() as f64),
-                    Some("sum") => Cell::Num(nums.iter().sum()),
-                    Some("min") => nums.iter().copied().reduce(f64::min).map_or(Cell::Empty, Cell::Num),
-                    Some("max") => nums.iter().copied().reduce(f64::max).map_or(Cell::Empty, Cell::Num),
-                    _ => Cell::List(vals.iter().map(|v| Cell::Text(formula::text_of(v))).collect()),
-                };
-                cells.insert(k.clone(), out);
+                cells.insert(k.clone(), both::rolled(def["fn"].as_str().unwrap_or_default(), &found, prop));
             }
         }
         // formula columns, computed here from each row's other cells
@@ -299,8 +291,11 @@ impl Pages {
         let mut on: Option<std::collections::HashSet<String>> = None;
         // rows that came back without what was in them
         let mut lost: Vec<String> = vec![];
+        // what the other tables have of the links of a column, read once
+        let mut there: BTreeMap<String, Option<both::There>> = BTreeMap::new();
         for e in edits {
             let s = |k: &str| e[k].as_str().ok_or_else(|| format!("no {k}"));
+            if e["do"] != "set_cell" { there.clear(); }
             let d = self.database(&page)?;
             match e["do"].as_str() {
                 Some("add_row") => {
@@ -340,15 +335,21 @@ impl Pages {
                     if d.schema().contains_key(s("column")?) { continue; }
                     if d.schema().len() >= MAX_COLUMNS { return Err("too many columns".into()); }
                     d.put_back_schema(s("column")?).map_err(err)?;
+                    if let Some(def) = d.schema().remove(s("column")?) { self.relist(&page, s("column")?, &def)?; }
                 }
                 Some("set_cell") => {
                     let prop = s("prop")?;
                     let def = d.schema().get(prop).cloned().ok_or("no such column")?;
                     if def["type"] == "formula" || def["type"] == "rollup" { return Err("that column is worked out, not typed".into()); }
-                    if def["type"] == "relation" && !matches!(&e["value"], Value::Array(l) if l.iter().all(|x| x.as_str().is_some_and(|t| t.len() <= 64))) {
-                        return Err("a relation holds row ids".into());
-                    }
                     if !kinds::known(&def) { return Err(LATER.into()); }
+                    if def["type"] == "relation" {
+                        let (row, l) = (s("row")?, both::asked(&e["value"])?);
+                        if !on.get_or_insert_with(|| d.order().into_iter().collect()).contains(row) { return Err(err(commonty_pages_engine::Error::Refused("no such row".into()))); }
+                        d.set_cell(row, prop, &Cell::List(l.iter().cloned().map(Cell::Text).collect())).map_err(err)?;
+                        if !there.contains_key(prop) { let t = self.there(&page, prop, &def)?; there.insert(prop.into(), t); }
+                        if let Some(Some(t)) = there.get_mut(prop) { self.link_rows(t, row, &l)?; }
+                        continue;
+                    }
                     let new = match kinds::cells(prop, &def, &e["value"])? { Some(l) => l, None => vec![(prop.to_string(), to_cell(&e["value"])?)] };
                     if !on.get_or_insert_with(|| d.order().into_iter().collect()).contains(s("row")?) { return Err(err(commonty_pages_engine::Error::Refused("no such row".into()))); }
                     for (prop, cell) in &new { d.set_cell(s("row")?, prop, cell).map_err(err)?; }
@@ -361,20 +362,25 @@ impl Pages {
                     check_links(&e["def"], &d.schema())?;
                     if d.schema().len() >= MAX_COLUMNS { return Err("too many columns".into()); }
                     if d.schema().contains_key(col) { return Err("that column exists".into()); }
-                    d.set_schema(col, &e["def"]).map_err(err)?;
+                    let def = self.both_ways(&page, col, e, None)?;
+                    self.database(&page)?.set_schema(col, &def).map_err(err)?;
                 }
                 Some("set_column") => {
                     let col = s("column")?;
                     if !kinds::known(d.schema().get(col).ok_or("no such column")?) { return Err(LATER.into()); }
                     column_ok(&e["def"])?;
-                    check_links(&e["def"], &d.schema())?;
-                    d.set_schema(col, &e["def"]).map_err(err)?;
+                    let was = d.schema();
+                    check_links(&e["def"], &was)?;
+                    let def = self.both_ways(&page, col, e, was.get(col))?;
+                    self.database(&page)?.set_schema(col, &def).map_err(err)?;
                 }
                 Some("remove_column") => {
                     let col = s("column")?;
                     // the first column stays: a row is known by its name
                     if col == "name" { return Err("the Name column stays".into()); }
+                    let was = d.schema().remove(col);
                     d.remove_schema(col).map_err(err)?;
+                    if let Some(p) = was.and_then(|w| self.pair(&page, col, &w)) { self.unlist(&p)?; }
                 }
                 _ => return Err("unknown edit".into()),
             }

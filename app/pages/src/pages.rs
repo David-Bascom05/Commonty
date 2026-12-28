@@ -1185,6 +1185,8 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 mod db;
 #[path = "pages_kinds.rs"]
 mod kinds;
+#[path = "pages_both.rs"]
+mod both;
 #[path = "pages_shown.rs"]
 mod shown;
 #[path = "pages_views.rs"]
