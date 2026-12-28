@@ -330,7 +330,9 @@ pub fn follow_of(team: &Team) -> Follow {
 
 /// The team's "In review" status, if it has one
 pub fn review_status(team: &Team) -> Option<String> {
-    team.statuses().into_iter().find(|s| s.kind == StatusKind::Started && s.name.eq_ignore_ascii_case("in review")).map(|s| s.id)
+    let started: Vec<_> = team.statuses().into_iter().filter(|s| s.kind == StatusKind::Started).collect();
+    // by its name, else the one every team starts with, called something else since
+    started.iter().find(|s| s.name.eq_ignore_ascii_case("in review")).or_else(|| started.iter().find(|s| s.id == "review")).map(|s| s.id.clone())
 }
 
 fn rank(team: &Team, status: &str, review: Option<&str>) -> u8 {
