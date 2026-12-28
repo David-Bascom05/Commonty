@@ -9,6 +9,7 @@
     <string name="fill_yes">Fill</string>
     <string name="fill_no">Cancel</string>
     <string name="fill_none">No login saved for this</string>
+    <string name="fill_code">One-time code</string>
     <string name="fill_save">Save in Commonty</string>
     <string name="fill_change">New password for %1$s</string>
     <string name="fill_new">A new login</string>

@@ -134,9 +134,8 @@ button 'Set up'
 prove
 button 'Add a login'
 i=0
-for words in Shop ana@mail.example made-up-1 '' "androidapp://$other"; do
+for words in Shop ana@mail.example made-up-1 GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ "androidapp://$other"; do
   i=$((i + 1))
-  [ -n "$words" ] || continue
   field "$i"
   $adb shell input text "$words"
 done
@@ -158,6 +157,15 @@ touch_at Button 'Sign in'
 signed() { $adb logcat -d -s TestForm | grep -qF "signed in: ana@mail.example made-up-1"; }
 most=20 until_ok "both filled in the other app" signed || { $adb logcat -d -s TestForm >&2; exit 1; }
 say "after: a login filled in another app"
+# its one-time code, a digit into each of six boxes
+$adb shell am start -W -n $other/.Code >&2
+touch_at EditText '' 1
+most=30 until_ok "the login under a box for its code" offered Shop || { windows >&2; log >&2; exit 1; }
+$adb logcat -c
+press_offered Shop
+coded() { touch_at Button 'Go on' && $adb logcat -d -s TestForm | grep -qE "code: [0-9]{6}\b"; }
+most=30 until_ok "six digits in six boxes" coded || { windows >&2; $adb logcat -d -s TestForm >&2; exit 1; }
+say "after: a one-time code filled in another app"
 # another one typed there by hand: the system asks, and after a yes it is in
 # the real vault, and offered the next time
 sign_in_there

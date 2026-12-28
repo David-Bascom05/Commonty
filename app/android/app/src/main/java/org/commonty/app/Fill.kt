@@ -113,6 +113,7 @@ object Fill {
                         .put("label", listOfNotNull(n.hint, attrs["label"], n.contentDescription).joinToString(" ").take(200))
                         .put("input", n.inputType)
                         .put("focused", n.isFocused)
+                        .put("max", attrs["maxlength"]?.toIntOrNull() ?: n.maxTextLength)
                         .putOpt("host", h)
                         .putOpt("scheme", s),
                 )
@@ -168,7 +169,9 @@ object Fill {
             val l = logins.getJSONObject(i)
             // saved for another host of the site, or a site anybody on the way reads: said, and asked after the press
             val near = if (l.isNull("near")) "" else l.getString("near")
-            val under = if (near.isEmpty()) l.optString("user") else context.getString(R.string.fill_saved_for, near)
+            val user = l.optString("user")
+            val mine = if (offer.getJSONObject("places").has("code")) listOf(context.getString(R.string.fill_code), user).filter { it.isNotEmpty() }.joinToString(" · ") else user
+            val under = if (near.isEmpty()) mine else context.getString(R.string.fill_saved_for, near)
             val open = Intent(context, FillActivity::class.java)
                 .putExtra(FillActivity.SITE, site.toString())
                 .putExtra(FillActivity.ID, l.getString("id"))
@@ -271,8 +274,11 @@ object Fill {
     // locked: nothing typed is held any longer
     fun forget() = synchronized(this) { waiting = null }
 
-    private fun into(places: JSONObject, ids: List<AutofillId>) =
-        listOf("user", "password").filter { !places.isNull(it) }.map { ids[places.getInt(it)] }
+    private fun into(places: JSONObject, ids: List<AutofillId>): List<AutofillId> {
+        val code = places.optJSONArray("code")
+        if (code != null) return (0 until code.length()).map { ids[code.getInt(it)] }
+        return listOf("user", "password").filter { !places.isNull(it) }.map { ids[places.getInt(it)] }
+    }
 
     // the field the person is in, where the app says itself that it is a password's or a user name's
     private fun maybe(seen: Seen): List<AutofillId> {
@@ -292,6 +298,8 @@ object Fill {
     fun filled(context: Context, places: JSONObject, ids: List<AutofillId>, given: JSONObject): Dataset {
         @Suppress("DEPRECATION")
         val set = Dataset.Builder(row(context, context.getString(R.string.app_name), ""))
+        val code = given.optJSONArray("code")
+        if (code != null) into(places, ids).forEachIndexed { i, id -> set.setValue(id, AutofillValue.forText(code.getString(i))) }
         for ((place, key) in listOf("user" to "username", "password" to "password")) {
             if (!places.isNull(place) && !given.isNull(key)) set.setValue(ids[places.getInt(place)], AutofillValue.forText(given.getString(key)))
         }

@@ -789,7 +789,10 @@ is one to choose there; Settings, Passwords has a row that opens that setting.
   A login that asks for the PIN is never compared, so it is changed in Commonty
   alone. While Commonty is locked nothing is kept, and it says so. What was
   typed stays in Commonty's own process, and goes when it locks.
-- Not yet: one-time codes, passkeys, "not on this site".
+- **One-time codes** are offered in a field for one, or a row of boxes with one
+  digit each, from the logins that have them, and made after the press. A code
+  that has not as many digits as there are boxes is not filled.
+- Not yet: passkeys, "not on this site".
 
 ### Passwords made
 

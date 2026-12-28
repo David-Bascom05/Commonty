@@ -32,7 +32,7 @@ crate::passwords: pub trait Shell: Send + Sync
 crate::passwords: pub trait Shell: Send + Sync :: fn device(&self, f: &mut dyn FnMut(&Device))
 crate::passwords: pub trait Shell: Send + Sync :: fn show(&self)
 crate::passwords: pub trait Shell: Send + Sync :: fn tell(&self, js: &str)
-crate::phone: pub fn give(site: &Value, id: &str, sure: bool, shown: &str, serve: Serve, confirm: Confirm) -> Result<Value, String>
+crate::phone: pub fn give(site: &Value, id: &str, boxes: Option<usize>, sure: bool, shown: &str, serve: Serve, confirm: Confirm) -> Result<Value, String>
 crate::phone: pub fn keep(site: &Value, user: &str, password: &str, name: &str, as_: Option<&str>, serve: Serve) -> Result<Value, String>
 crate::phone: pub fn offer(seen: &Value, serve: Serve) -> Result<Value, String>
 crate::prelude: pub use crate::passwords::PasswordsExt
