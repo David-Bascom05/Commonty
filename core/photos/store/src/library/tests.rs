@@ -919,6 +919,75 @@ fn storage_is_read_with_the_library_let_go_and_nothing_new_writes_nothing() {
     assert!(two.take(look).is_some() && two.lib.get(&a[0]).unwrap().favourite);
 }
 
+// Another device's star is written alone, not the whole library with it. What
+// brings or takes away an entry, an album or a pack writes the whole
+#[test]
+fn a_refresh_writes_what_came_and_not_the_library() {
+    for shared in [false, true] {
+        let b = Mem::default();
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+        let refresh = |two: &mut Photos| if shared {
+            let s = crate::shared::Shared::new(two.clone());
+            s.refresh(&b).unwrap();
+            *two = s.read().as_ref().clone();
+        } else { two.refresh(&b).unwrap() };
+        let up_to = |n: u32| (1..=n).map(|i| up(&format!("{i}.jpg"), jpeg(i), T)).collect();
+        let a = ids(&one.add(&b, up_to(3), T).unwrap());
+        refresh(&mut two);
+        let whole = two.disk.get(STATE).unwrap();
+        one.change(&b, &a[0], T + 1, |l| l.favourite(&a[0], true)).unwrap();
+        one.change(&b, &a[1], T + 1, |l| l.hide(&a[1], true)).unwrap();
+        refresh(&mut two);
+        assert_eq!(two.disk.get(STATE).unwrap(), whole, "the library written again for two entries");
+        // there after a sudden stop, with one of its own
+        two.change(&b, &a[2], T + 2, |l| l.favourite(&a[2], true)).unwrap();
+        let mut two = device(d2.path());
+        assert!(two.lib.get(&a[0]).unwrap().favourite && two.lib.get(&a[1]).unwrap().hidden && two.lib.get(&a[2]).unwrap().favourite);
+        // and it goes on from there as the other device does
+        one.change(&b, &a[0], T + 3, |l| l.favourite(&a[0], false)).unwrap();
+        refresh(&mut two);
+        assert_eq!(two.disk.get(STATE).unwrap(), whole);
+        assert!(!device(d2.path()).lib.get(&a[0]).unwrap().favourite);
+        // a new photo: whole, and nothing noted beside it
+        one.add(&b, vec![up("new.jpg", jpeg(9), T)], T + 4).unwrap();
+        refresh(&mut two);
+        assert_eq!(two.disk.get(SINCE).unwrap(), b"[]");
+        assert_eq!(device(d2.path()).lib.items.len(), 4);
+        // gone from storage: gone here after a stop too
+        b.delete(&format!("photos/e/{}", hex::encode(a[2]))).unwrap();
+        refresh(&mut two);
+        assert!(device(d2.path()).lib.get(&a[2]).is_none());
+    }
+}
+
+// more than are noted alone: the whole once, and an entry changed after the
+// note was taken is not lost with it
+#[test]
+fn many_that_came_write_the_library_once() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    two.refresh(&b).unwrap();
+    let whole = two.disk.get(STATE).unwrap();
+    {
+        let other = two.lib.get(&a[1]).unwrap().clone();
+        let mut since = two.written.since.lock().unwrap();
+        for i in 0..MOST_SINCE { since.insert(format!("{i}"), (0, other.clone())); }
+    }
+    one.change(&b, &a[0], T + 1, |l| l.favourite(&a[0], true)).unwrap();
+    let look = two.look().read(&b).unwrap();
+    let alone = look.alone();
+    assert_eq!(two.take(look), Some(true));
+    let note = two.note_of(alone);
+    two.change(&b, &a[1], T + 2, |l| l.hide(&a[1], true)).unwrap();
+    note.keep().unwrap();
+    assert_ne!(two.disk.get(STATE).unwrap(), whole);
+    let after = device(d2.path());
+    assert!(after.lib.get(&a[0]).unwrap().favourite && after.lib.get(&a[1]).unwrap().hidden);
+}
+
 // a read holds no lock, so its bytes can come after a change let them go
 #[test]
 fn a_read_begun_before_a_change_keeps_nothing_of_what_it_let_go() {
