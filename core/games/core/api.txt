@@ -167,12 +167,16 @@ crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub
 crate::catalogue: #[derive(Debug, PartialEq, Eq)] pub struct Invalid(pub String)
 crate::catalogue: impl Catalogue
 crate::catalogue: impl Catalogue :: pub fn game(&self, id: &str) -> Option<&Game>
+crate::catalogue: impl Game
+crate::catalogue: impl Game :: pub fn open_ports(&self) -> (Vec<u16>, Vec<u16>)
 crate::catalogue: impl Site
 crate::catalogue: impl Site :: pub fn is_id(self, s: &str) -> bool
 crate::catalogue: impl Tell
 crate::catalogue: impl Tell :: pub fn file(&self) -> Option<&str>
 crate::catalogue: impl std::fmt::Display for Invalid
 crate::catalogue: pub const BUNDLED: &str
+crate::catalogue: pub const CLOSED: &[&str]
+crate::catalogue: pub const PLAYERS: &[&str]
 crate::catalogue: pub fn bundled() -> Catalogue
 crate::catalogue: pub fn check_game(g: &Game) -> Result<(), Invalid>
 crate::catalogue: pub fn is_id(s: &str) -> bool

@@ -45,6 +45,21 @@ pub struct Ask {
     pub node: String,
 }
 
+/// The other line the socket takes: which ports of a game server here its
+/// guests reach (`Router::open`), answered `{"open":true}`. Its own shape, so
+/// that a service from before it refuses the line and attaches nothing.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Opens {
+    pub open: Opened,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Opened {
+    pub network: String,
+    pub node: String,
+    pub ports: crate::rules::Open,
+}
+
 pub fn settings(router: &Router, net: &NetId, node: &str) -> Option<Settings> {
     let nets = router.networks();
     let n = nets.iter().find(|n| n.id == *net)?;
@@ -195,14 +210,21 @@ pub async fn serve_attach(router: Arc<Router>, listener: UnixListener) {
 async fn attach_one(router: Arc<Router>, mut s: UnixStream) -> std::io::Result<()> {
     let mut line = vec![];
     let mut b = [0u8; 1];
-    while s.read_exact(&mut b).await.is_ok() && b[0] != b'\n' && line.len() < 512 {
+    while s.read_exact(&mut b).await.is_ok() && b[0] != b'\n' && line.len() < 1024 {
         line.push(b[0]);
     }
     let refuse = |m: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, m.to_string());
+    let id = |hex: &str| {
+        let mut id = [0u8; 32];
+        hex::decode_to_slice(hex, &mut id).map_err(|_| refuse("not a network id"))?;
+        Ok::<_, std::io::Error>(NetId(id))
+    };
+    if let Ok(Opens { open }) = serde_json::from_slice(&line) {
+        let known = router.open(&id(&open.network)?, &open.node, open.ports);
+        return s.write_all(format!("{{\"open\":{known}}}\n").as_bytes()).await;
+    }
     let ask: Ask = serde_json::from_slice(&line).map_err(|_| refuse("not an attach line"))?;
-    let mut id = [0u8; 32];
-    hex::decode_to_slice(&ask.network, &mut id).map_err(|_| refuse("not a network id"))?;
-    let net = NetId(id);
+    let net = id(&ask.network)?;
     let Some(set) = settings(&router, &net, &ask.node) else {
         s.write_all(b"{\"refused\":\"no such node on this box\"}\n").await?;
         return Ok(());
