@@ -11,7 +11,7 @@ use commonty_links::seal::WHOLE;
 use commonty_links_boxes::{list_id, serving};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[test]
 fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
