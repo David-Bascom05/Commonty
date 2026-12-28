@@ -197,8 +197,10 @@ at the size it is shown. It is met by making loading and drawing fast:
     photos; the share of the screen's photos drawn over the drag's frames, 4
     cores, llvmpipe, 3 walks each): slowly 31 to 35 % before and 48 to 61 %
     since, fast 3 to 5 % and 14 to 28 %, one jump 41 to 52 % and 81 to 94 %.
-    PhotosBarFast and PhotosBarJump fail under 10 and 65 %; the slow drag's
-    share follows the machine's load too closely to have a limit.
+    PhotosBarJump fails under 65 %. In a drag the share follows the machine's
+    speed too closely to have a limit; PhotosBarFast fails when more than a
+    tenth of the photos passed are read one by one and not with their screen,
+    or when a picture that came is not drawn by the next frame.
   - Under them all, every photo in 16 colours (`commonty_photos_render::glance`,
     photos_glance.rs): 48 bytes a photo, a whole view of them in the page, so a
     place shows its photo's colours in the frame it comes on screen, before
@@ -598,7 +600,13 @@ All three in version one:
 - An album's thing is made from its maker's account, so its name counts
   only as its maker or a member who may manage it wrote it.
 - A family library: a library in a family organisation's space, so everyone
-  in the family sees it.
+  in the family sees it. It is a shared album with a fixed thing made from the
+  organisation's record (`photos_albums.rs`, `family`), so every device finds
+  the same one and nobody has to make it; any organisation with Photos has one.
+  A photo in it stays its adder's own, as in an album, and is shown by month.
+  An app from before it lists it among the shared albums, as "Family
+  library". The device keeps the entries it has read, sealed, each with the
+  version of its file, and asks the boxes only for new and changed ones.
 - Links for people without Commonty: "anyone with the link can view", with
   one photo's file key, or the album's epoch key, in the part of the link
   that never reaches a server (after `#`), and optionally an expiry date and

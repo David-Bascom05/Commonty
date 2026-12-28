@@ -9,9 +9,10 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
-import { ready, side, tileUrl, decoded, month, sharedTile, noted, saidUnkept } from "./photos.js";
+import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
 import { slideshow } from "./show.js";
+import { currentSpace } from "../../space.js";
 
 const UNDO_FOR = 12000;
 const ask = (action) => invoke("photos", { action });
@@ -27,22 +28,11 @@ function span(from, to) {
 }
 const counted = (n) => `${n.toLocaleString()} ${n === 1 ? "photo" : "photos"}`;
 
-function picture(box, url) {
-  decoded(url).then((img) => { if (img) box.prepend(img.isConnected ? img.cloneNode() : img); });
-}
-// a grid's pictures are asked for only as they come near the screen: an
-// album holds thousands
-const near = new IntersectionObserver((seen) => {
-  for (const s of seen) {
-    if (!s.isIntersecting) continue;
-    near.unobserve(s.target);
-    picture(s.target, s.target.dataset.url);
-  }
-}, { rootMargin: "400px" });
-function later(box, url) {
-  box.dataset.url = url;
-  near.observe(box);
-}
+const put = (box, img) => box.prepend(img.isConnected ? img.cloneNode() : img);
+// a cover, with the few small pictures read at once (photos.js, thumb)
+const picture = (from, box, url) => { thumb(from, url).then((img) => { if (img) put(box, img); }); };
+// a square's, once it is near the screen
+export const later = (from, box, url, done) => squarePicture(from, box, url, (img) => { put(box, img); done?.(); });
 const button = (label, onclick, more = {}) => el("c-button", { label, size: "small", onclick, ...more });
 const act = (label, name, onclick, className = "") => iconButton(label, name, onclick, { className: `ph-plain ${className}`.trim() });
 // with `icon`, a list of things to do; without, a button naming what is picked
@@ -67,16 +57,23 @@ export const photoAlbums = {
     window.__albums = { first: -1 };
     let show = "all", sort = "recent", mine = [], shared = [];
     const grid = el("div", { className: "ph-albums" });
+    // in a family's or an organisation's space: its albums alone
+    const org = currentSpace()?.id ?? null;
+    if (org) show = "shared";
     const make = async () => {
+      if (org) {
+        try { const v = await ask({ do: "sharedNew", org, name: UNTITLED }); saidUnkept(v); go("photoShared", { album: v.album }); } catch (e) { fail(e); }
+        return;
+      }
       const id = newId();
       try { await ask({ do: "albumNew", album: id, name: UNTITLED }); go("photoAlbum", { album: id, fresh: true }); } catch (e) { fail(e); }
     };
     const card = (a) => {
       const cover = el("span", { className: "ph-cover" });
       if (a.shared) {
-        if (a.cover) picture(cover, sharedTile(a.album, a.cover, a.coverTile));
+        if (a.cover) picture(sharedThumbs, cover, sharedTile(a.album, a.cover, a.coverTile));
         cover.append(el("span", { className: "ph-shared-mark", ariaLabel: "Shared" }, icon("team", 16)));
-      } else if (a.cover) { noted([{ id: a.cover, edit: a.edit }]); picture(cover, tileUrl(a.cover)); }
+      } else if (a.cover) { noted([{ id: a.cover, edit: a.edit }]); picture(ownThumbs, cover, tileUrl(a.cover)); }
       if (window.__albums.first < 0 && a.cover) window.__albums.first = performance.now() - t0;
       return el("button", { type: "button", className: "ph-album", dataset: a.shared ? { album: a.album } : { own: a.id }, // a whole cover is the button: the kit has no tile
         onclick: () => (a.shared ? go("photoShared", { album: a.album }) : go("photoAlbum", { album: a.id })) },
@@ -86,16 +83,16 @@ export const photoAlbums = {
     const draw = () => {
       const list = [...(show === "shared" ? [] : mine), ...(show === "mine" ? [] : shared)];
       list.sort(sort === "name" ? (a, b) => a.name.localeCompare(b.name) : (a, b) => (b.to ?? 0) - (a.to ?? 0));
-      grid.replaceChildren(...(list.length ? list.map(card) : [empty(show === "shared" ? "No shared albums" : "No albums")]));
+      grid.replaceChildren(...(list.length ? list.map(card) : [empty(show === "shared" && !org ? "No shared albums" : "No albums")]));
     };
-    const tabs = el("c-tabs", {});
+    const tabs = el("c-tabs", { hidden: Boolean(org) });
     tabs.tabs = [{ key: "all", label: "All" }, { key: "mine", label: "Mine" }, { key: "shared", label: "Shared" }];
     tabs.active = "all";
     tabs.addEventListener("change", (e) => { show = e.detail; draw(); });
     const order = menu("Sort", [{ value: "recent", label: "Recent" }, { value: "name", label: "Name" }], "recent", { pick: (v) => { sort = v; draw(); } });
     ready().then(async () => {
       ask({ do: "albums" }).then((l) => { mine = l; draw(); }, fail);
-      const theirs = (l) => { shared = l.map((a) => ({ ...a, shared: true })); draw(); };
+      const theirs = (l) => { shared = l.filter((a) => !a.family && (!org || a.org === org)).map((a) => ({ ...a, shared: true })); draw(); };
       theirs(await ask({ do: "sharedList" }));
       ask({ do: "sharedRefresh" }).then(theirs, () => {}); // no box in reach: the list kept here stays
     }).catch(fail);
@@ -190,9 +187,61 @@ function picking(grid, changed) {
 const pickTile = (e) => {
   const b = el("button", { type: "button", className: "ph-sq ph-pick", ariaLabel: `Photo, ${day(local(e))}`, ariaPressed: "false", dataset: { id: e.id } }, // a whole picture is the button: the kit has no tile
     el("span", { className: "ph-check" }, icon("check", 14)));
-  later(b, tileUrl(e.id));
+  later(ownThumbs, b, tileUrl(e.id));
   return b;
 };
+
+// The person's own library to pick from, those `there` left out: a month at
+// a time, newest first, in `main`
+export async function picker(main, there, { cancel, add }) {
+  const n = el("h2", { text: "0 selected" });
+  const done = button("Add", async () => {
+    done.disabled = true;
+    try { await add([...pick.chosen]); } catch (e) { fail(e); }
+    done.disabled = !pick.chosen.size;
+  });
+  done.disabled = true;
+  const days = el("div", { className: "ph-days" });
+  const pick = picking(days, (size) => { n.textContent = `${size} selected`; done.disabled = !size; });
+  main.replaceChildren(el("div", { className: "ph-head ph-pick-bar" },
+    act("Cancel", "x", cancel),
+    n, el("span", { className: "grow" }), done), days);
+  const o = await ask({ do: "open", view: "timeline", dpr: devicePixelRatio });
+  const order = [];
+  // newest first, a month at a time as the end comes near
+  let next = 0;
+  const more = async () => {
+    const m = o.summary[next++];
+    if (!m || !days.isConnected) return false;
+    const entries = next === 1 && o.first ? o.first.entries : await month("timeline", m.month, m.count);
+    let box = null, was = "";
+    for (const e of entries) {
+      if (there.has(e.id)) continue;
+      const d = local(e).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+      if (d !== was) {
+        was = d;
+        box = el("div", { className: "ph-sq-grid" });
+        days.append(el("section", { className: "ph-day" },
+          el("h3", {}, el("button", { type: "button", className: "ph-day-head", ariaPressed: "false" }, el("span", { className: "ph-check" }, icon("check", 14)), el("span", { text: d }))), box)); // a day’s heading that picks the day: the kit has no such part
+      }
+      box.append(pickTile(e));
+      order.push(e.id);
+    }
+    pick.ordered(order);
+    pick.show();
+    return true;
+  };
+  const end = el("div", { className: "ph-end" });
+  main.append(end);
+  let filling = false;
+  const fill = async () => {
+    if (filling) return;
+    filling = true;
+    while (end.isConnected && end.getBoundingClientRect().top < innerHeight * 2 && await more());
+    filling = false;
+  };
+  new IntersectionObserver((s, o) => { if (!end.isConnected) o.disconnect(); else if (s.some((x) => x.isIntersecting)) fill(); }, { rootMargin: "100%" }).observe(end);
+}
 
 // A download of several goes on behind the window: how far it is, a way to
 // stop it, and at its end the files that were not saved. Followed again on
@@ -261,7 +310,7 @@ export const photoAlbum = {
       const dates = entries.length ? span(Math.min(...entries.map((e) => e.taken)), Math.max(...entries.map((e) => e.taken))) : "";
       const cover = el("div", { className: "ph-album-cover" });
       const first = a.cover ?? entries[0]?.id;
-      if (first) picture(cover, tileUrl(first));
+      if (first) picture(ownThumbs, cover, tileUrl(first));
       const head = el("div", { className: "ph-album-head" }, first ? cover : null,
         el("div", { className: "ph-album-words" }, el("h1", {}, title),
           el("span", { className: "ph-count", text: [dates, entries.length ? counted(entries.length) : ""].filter(Boolean).join(" · ") }), about));
@@ -303,7 +352,7 @@ export const photoAlbum = {
           // the viewer stays among this album's photos, and comes back here
           onclick: () => go("photo", { view: "timeline", id: e.id, month: e.month, media: e.media, tapped: performance.now(),
             w: e.w, h: e.h, from: { album: id, at: document.getElementById("view").scrollTop || 0 } }) });
-        later(b, tileUrl(e.id));
+        later(ownThumbs, b, tileUrl(e.id));
         grid.append(b);
       }
       if (a.manual) byHand(grid);
@@ -355,7 +404,7 @@ export const photoAlbum = {
           }
           const ids = a.entries.map((e) => e.id);
           // not all of them, for the blur in one: the own album stays
-          if (!await addShared(theirs, ids)) return;
+          if (await addShared(theirs, ids) === false) return;
           // hidden here, or added elsewhere meanwhile: the own one stays
           if ((await change({ do: "albumDelete", album: id, shared: ids }))?.kept) toast("Your album is kept too");
           a = null;
@@ -415,56 +464,8 @@ export const photoAlbum = {
       grid.addEventListener("click", (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
     }
 
-    async function drawPick() {
-      const n = el("h2", { text: "0 selected" });
-      const done = button("Add", async () => {
-        done.disabled = true;
-        const ids = [...pick.chosen];
-        try { await change({ do: "albumAdd", album: id, ids }); a = await opened(); drawAlbum(); } catch (e) { fail(e); done.disabled = false; }
-      });
-      done.disabled = true;
-      const days = el("div", { className: "ph-days" });
-      const pick = picking(days, (size) => { n.textContent = `${size} selected`; done.disabled = !size; });
-      main.replaceChildren(el("div", { className: "ph-head ph-pick-bar" },
-        act("Cancel", "x", () => drawAlbum()),
-        n, el("span", { className: "grow" }), done), days);
-      const there = new Set(a.entries.map((e) => e.id));
-      const o = await ask({ do: "open", view: "timeline", dpr: devicePixelRatio });
-      const order = [];
-      // newest first, a month at a time as the end comes near
-      let next = 0;
-      const more = async () => {
-        const m = o.summary[next++];
-        if (!m || !days.isConnected) return false;
-        const entries = next === 1 && o.first ? o.first.entries : await month("timeline", m.month, m.count);
-        let box = null, was = "";
-        for (const e of entries) {
-          if (there.has(e.id)) continue;
-          const d = local(e).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-          if (d !== was) {
-            was = d;
-            box = el("div", { className: "ph-sq-grid" });
-            days.append(el("section", { className: "ph-day" },
-              el("h3", {}, el("button", { type: "button", className: "ph-day-head", ariaPressed: "false" }, el("span", { className: "ph-check" }, icon("check", 14)), el("span", { text: d }))), box)); // a day’s heading that picks the day: the kit has no such part
-          }
-          box.append(pickTile(e));
-          order.push(e.id);
-        }
-        pick.ordered(order);
-        pick.show();
-        return true;
-      };
-      const end = el("div", { className: "ph-end" });
-      main.append(end);
-      let filling = false;
-      const fill = async () => {
-        if (filling) return;
-        filling = true;
-        while (end.isConnected && end.getBoundingClientRect().top < innerHeight * 2 && await more());
-        filling = false;
-      };
-      new IntersectionObserver((s, o) => { if (!end.isConnected) o.disconnect(); else if (s.some((x) => x.isIntersecting)) fill(); }, { rootMargin: "100%" }).observe(end);
-    }
+    const drawPick = () => picker(main, new Set(a.entries.map((e) => e.id)), { cancel: () => drawAlbum(),
+      add: async (ids) => { await change({ do: "albumAdd", album: id, ids }); a = await opened(); drawAlbum(); } }).catch(fail);
 
     ready().then(async () => {
       a = await opened();
