@@ -1,6 +1,6 @@
 ---
 title: Change an Excel file
-description: Type into the cells of an Excel file in Files, undo, and save it as a new version.
+description: Type values and formulas into an Excel file in Files, undo, and save it as a new version.
 ---
 
 You can change the cells of your own Excel files (.xlsx, .xlsm) in Files. What you save is still an Excel file, with its charts, formats and macros as they were.
@@ -20,9 +20,17 @@ Type numbers, dates, money and percent as you would in Excel: `1,200`, `12/24/20
 
 Drag over the cells, or hold Shift and click the last one. Then copy, cut or paste as anywhere else, or press Delete to empty them. You can paste from and to Excel and other programs.
 
+To repeat a formula or a value, choose the cells from it down and press Ctrl+D, or to the right and press Ctrl+R. A formula you copy looks at the cells next to its new place.
+
+## Type a formula
+
+Start with `=`, as in `=SUM(B2:B9)` or `=IF(C2>100,"high","low")`. Write functions in English and put commas between their parts. The result appears at once, and changes when the cells it uses change.
+
+If Commonty can't take a formula, it says why, and what you typed stays in the cell so you can correct it.
+
 ## When a cell shows ?
 
-It is a result that a change of yours made out of date. Excel works it out when it opens the file.
+Commonty can't work out that result, for example because the formula uses a function it doesn't know. Excel works it out when it opens the file.
 
 ## What can't be changed here
 

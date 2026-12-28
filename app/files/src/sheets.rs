@@ -6,7 +6,7 @@ use crate::APP;
 use commonty_app_device::device::Device;
 use commonty_app_device::files::Sheet;
 use commonty_app_device::sitting::OfSitting;
-use commonty_sheets::{Book, Changed, Order, Value as Holds};
+use commonty_sheets::{Area, Book, Changed, Order, Value as Holds};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -44,18 +44,24 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
         Sheet::Open { name, sum } => open(d, name, *sum),
         Sheet::Close { session } => memory(d, |o| o.books.remove(session)).map(|_| Value::Null),
         Sheet::Save { session } => with(d, *session, |one| save(d, one)),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
     }
 }
 
 /// What is asked of a book alone, whatever file it came from
 pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
     let changed = match ask {
-        Sheet::Look { sheet, row, column, order, year, .. } => {
-            let said = book.said(place(book, sheet)?, *row, *column, order_of(order)?, *year);
+        Sheet::Look { sheet, row, column, order, now, .. } => {
+            let said = book.said(place(book, sheet)?, *row, *column, order_of(order)?, *now);
             return Ok(json!({ "text": said.text, "fixed": said.fixed.map(|f| f.0) }));
         }
-        Sheet::Set { sheet, cells, order, year, .. } => book.set(place(book, sheet)?, cells, order_of(order)?, *year).map_err(|e| e.0)?,
+        Sheet::Set { sheet, cells, order, now, .. } => book.set(place(book, sheet)?, cells, order_of(order)?, *now).map_err(|e| e.0)?,
+        Sheet::Copy { sheet, area, cut, .. } => {
+            book.copy(place(book, sheet)?, area_of(area), *cut).map_err(|e| e.0)?;
+            return Ok(Value::Null);
+        }
+        Sheet::Paste { sheet, area, now, .. } => book.paste(place(book, sheet)?, area_of(area), *now).map_err(|e| e.0)?,
+        Sheet::Fill { sheet, area, across, now, .. } => book.fill(place(book, sheet)?, area_of(area), *across, *now).map_err(|e| e.0)?,
         Sheet::Undo { .. } => book.undo(),
         Sheet::Redo { .. } => book.redo(),
         Sheet::Open { .. } | Sheet::Save { .. } | Sheet::Close { .. } => return Err("not of a book".into()),
@@ -96,6 +102,9 @@ fn with(d: &Device, session: u64, f: impl FnOnce(&mut One) -> Result<Value, Stri
 
 fn place(book: &Book, sheet: &str) -> Result<usize, String> {
     book.sheet(sheet).ok_or_else(|| "This sheet can't be changed here.".into())
+}
+fn area_of([top, left, bottom, right]: &[u32; 4]) -> Area {
+    Area { top: *top, left: *left, bottom: *bottom, right: *right }
 }
 fn order_of(s: &str) -> Result<Order, String> {
     match s {

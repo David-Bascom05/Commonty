@@ -1,12 +1,15 @@
 //! A formula as it stands in the file: cut into its parts, read as a tree,
 //! and moved to another cell. References are kept as they are from the cell
 //! the formula is in, so that a thousand rows of one formula are one tree
+use crate::graph::Around;
+use crate::{functions, Refused};
 use std::sync::Arc;
 
 pub(crate) const ROWS: u32 = 1_048_576;
 pub(crate) const COLUMNS: u32 = 16_384;
 const LONGEST: usize = 32_768;
 const DEEPEST: usize = 100;
+const HIGHEST: usize = 250;
 
 /// Part of a formula: where it stands in the text
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,6 +68,11 @@ pub struct Area {
 impl Area {
     pub fn holds(&self, r: u32, c: u32) -> bool {
         r >= self.top && r <= self.bottom && c >= self.left && c <= self.right
+    }
+
+    /// Within a sheet, its first cell before its last
+    pub(crate) fn is_real(&self) -> bool {
+        self.top <= self.bottom && self.left <= self.right && self.bottom < ROWS && self.right < COLUMNS
     }
 
     /// "B2:C5", as other parts of the file say where they are
@@ -341,7 +349,7 @@ pub(crate) fn moved(s: &str, down: i64, across: i64) -> Option<String> {
 /// The formula as a tree, as it stands in `r`, `c`; None where it can't be read
 pub(crate) fn read(s: &str, r: u32, c: u32) -> Option<Expr> {
     let parts = cut(s)?;
-    let mut p = Reader { s, parts, i: 0, r, c, deep: 0 };
+    let mut p = Reader { s, parts, i: 0, r, c, deep: 0, high: 0 };
     let e = p.two(0)?;
     p.space();
     (p.i == p.parts.len()).then_some(e)
@@ -354,6 +362,8 @@ struct Reader<'a> {
     r: u32,
     c: u32,
     deep: usize,
+    /// how many parts stand one within the other in what was read last
+    high: usize,
 }
 
 impl Reader<'_> {
@@ -379,6 +389,7 @@ impl Reader<'_> {
             return None;
         }
         let mut left = self.one()?;
+        let mut high = self.high;
         while let Some(sign) = self.sign() {
             let (op, how) = match sign {
                 "=" => (Op::Same, 1),
@@ -401,7 +412,12 @@ impl Reader<'_> {
             self.i += 1;
             let right = self.two(how)?;
             left = Expr::Two(op, left.into(), right.into());
+            high = high.max(self.high) + 1;
+            if high > HIGHEST {
+                return None;
+            }
         }
+        self.high = high;
         self.deep -= 1;
         Some(left)
     }
@@ -424,13 +440,17 @@ impl Reader<'_> {
         let mut e = self.plain()?;
         // cells of a list that grew, two areas joined or crossed: not known here
         loop {
+            if self.high > HIGHEST {
+                return None;
+            }
             if self.take("%") {
+                self.high += 1;
                 e = Expr::Percent(e.into());
             } else if self.take("#") {
                 e = Expr::Unknown;
             } else if self.take(":") {
                 e = match (e, self.plain()?) {
-                    (Expr::Ref(a), Expr::Ref(b)) if a.from == a.to && b.from == b.to && b.sheet.is_none() => Expr::Ref(Ref { sheet: a.sheet, from: a.from, to: b.to }),
+                    (Expr::Ref(a), Expr::Ref(b)) if a.from == a.to && b.from == b.to && (b.sheet.is_none() || b.sheet == a.sheet) => Expr::Ref(Ref { sheet: a.sheet, from: a.from, to: b.to }),
                     _ => Expr::Unknown,
                 };
             } else if matches!(self.parts.get(self.i).map(|p| p.part), Some(Part::Cell | Part::Whole | Part::Sheet | Part::Name | Part::Table | Part::Call)) {
@@ -440,6 +460,7 @@ impl Reader<'_> {
                 break;
             }
         }
+        self.high += signs.len();
         for minus in signs.into_iter().rev() {
             e = if minus { Expr::Minus(e.into()) } else { Expr::Plus(e.into()) };
         }
@@ -456,6 +477,7 @@ impl Reader<'_> {
         let p = self.parts.get(self.i)?;
         let (part, text) = (p.part, &self.s[p.from..p.to]);
         self.i += 1;
+        self.high = 1;
         Some(match part {
             Part::Number => Expr::Number(text.parse().ok()?),
             Part::Text => Expr::Text(text[1..text.len() - 1].replace("\"\"", "\"").into()),
@@ -500,10 +522,11 @@ impl Reader<'_> {
             }
             Part::Call => {
                 let name: Arc<str> = text[..text.len() - 1].to_uppercase().trim_start_matches("_XLFN.").trim_start_matches("_XLWS.").into();
-                let mut args = Vec::new();
+                let (mut args, mut high) = (Vec::new(), 0);
                 if !self.take(")") {
                     loop {
                         args.push(if matches!(self.sign(), Some("," | ")")) { Expr::Nothing } else { self.two(0)? });
+                        high = high.max(self.high);
                         if self.take(")") {
                             break;
                         }
@@ -512,6 +535,7 @@ impl Reader<'_> {
                         }
                     }
                 }
+                self.high = high + 1;
                 Expr::Call(name, args)
             }
             Part::Sign if text == "(" => {
@@ -571,4 +595,69 @@ impl Expr {
             _ => {}
         }
     }
+}
+
+const UNREAD: Refused = Refused("This formula can't be read. Look at its brackets, commas and quotes.");
+
+/// A formula as a person typed it, without its "=": as it goes into the file,
+/// and its tree. Only one that Excel is sure to open too
+pub(crate) fn typed(s: &str, r: u32, c: u32, around: &Around, of: usize) -> Result<(String, Expr), Refused> {
+    let s = s.trim();
+    let parts = cut(s).filter(|p| !p.is_empty()).ok_or(UNREAD)?;
+    let mut out = String::with_capacity(s.len());
+    for p in parts {
+        let text = &s[p.from..p.to];
+        match p.part {
+            Part::Call => {
+                let name = text[..text.len() - 1].to_uppercase();
+                let name = name.trim_start_matches("_XLFN.");
+                if !functions::is_known(name) {
+                    return Err(Refused("This formula uses a function that can't be worked out here yet."));
+                }
+                out.push_str(if functions::is_later(name) { "_xlfn." } else { "" });
+                out.push_str(name);
+                out.push('(');
+            }
+            Part::Cell | Part::Whole => out.push_str(&text.to_uppercase()),
+            Part::Name if matches!(text.to_uppercase().as_str(), "TRUE" | "FALSE") => out.push_str(&text.to_uppercase()),
+            // Excel takes no more in one text
+            Part::Text if text.chars().count() > 257 => return Err(Refused("A text in a formula has 255 characters at most.")),
+            Part::Sign if text == "@" => {}
+            Part::Space => out.push(' '),
+            _ => out.push_str(text),
+        }
+    }
+    let tree = read(&out, r, c).ok_or(UNREAD)?;
+    if out.len() > 8_192 {
+        return Err(Refused("This formula is too long."));
+    }
+    let mut why = None;
+    tree.each(&mut |e| {
+        let one = match e {
+            Expr::Unknown | Expr::Error("#SPILL!" | "#CALC!") => Some("This formula uses something that can't be worked out here yet."),
+            Expr::Name(n) if around.name(of, n).is_none() => Some("This formula has a name that is not in this file."),
+            Expr::Ref(Ref { sheet: Some(n), .. }) if around.sheet(n).is_none() => Some("This formula names a sheet that is not in this file."),
+            Expr::Table(n, part) if n.is_empty() || part.trim_start().starts_with('@') || around.table(n, (of, r, c)).is_none() => Some("Write a part of a table as Table[Column], or Table[[#This Row],[Column]] for one row."),
+            Expr::Call(n, args) => functions::unfit(n, args),
+            _ => None,
+        };
+        why = why.or(one);
+    });
+    match why {
+        Some(w) => Err(Refused(w)),
+        None => Ok((out, tree)),
+    }
+}
+
+/// A formula of the file as a person reads it: newer functions without the
+/// mark the file has before their names
+pub(crate) fn shown(s: &str) -> String {
+    if !s.contains("_xl") {
+        return s.to_string();
+    }
+    let Some(parts) = cut(s) else { return s.to_string() };
+    parts.iter().map(|p| {
+        let t = &s[p.from..p.to];
+        if p.part == Part::Call { t.trim_start_matches("_xlfn.").trim_start_matches("_xlws.") } else { t }
+    }).collect()
 }

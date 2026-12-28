@@ -63,15 +63,21 @@ pub enum Action {
 
 /// What a spreadsheet open is asked. Only `Open` names a file: a save goes to
 /// the one that was opened. `sheet` is a name of the file's; `order` how the
-/// region writes a day ("mdy", "dmy", "ymd"), `year` this one
+/// region writes a day ("mdy", "dmy", "ymd"), `now` this moment here, in days
+/// from 1900 as Excel counts them; `area` is top, left, bottom and right
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Sheet {
     /// `sum`: of the bytes the page shows, which must be the ones changed
     Open { name: String, sum: u32 },
     /// what stands in a cell as it is typed
-    Look { session: u64, sheet: String, row: u32, column: u32, order: String, year: i64 },
-    Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, year: i64 },
+    Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 },
+    Set { session: u64, sheet: String, cells: Vec<(u32, u32, String)>, order: String, now: f64 },
+    /// cells held, to be put elsewhere in the same file with their formulas
+    Copy { session: u64, sheet: String, area: [u32; 4], cut: bool },
+    Paste { session: u64, sheet: String, area: [u32; 4], now: f64 },
+    /// the first row of an area into its others, or its first column
+    Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },

@@ -1,6 +1,6 @@
 use crate::package::Package;
 use crate::{Book, Changed, Order, Refused, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 /// A package of these files, packed or as they are
@@ -72,7 +72,7 @@ pub(crate) fn budget() -> Vec<u8> {
 
 pub(crate) fn set(b: &mut Book, sheet: usize, cells: &[(&str, &str)]) -> Result<Changed, Refused> {
     let cells: Vec<_> = cells.iter().map(|(at, s)| { let a = crate::Area::read(at).unwrap(); (a.top, a.left, (*s).to_string()) }).collect();
-    b.set(sheet, &cells, Order::Mdy, 2026)
+    b.set(sheet, &cells, Order::Mdy, NOW)
 }
 pub(crate) fn value(b: &Book, sheet: usize, at: &str) -> Value {
     let a = crate::Area::read(at).unwrap();
@@ -80,7 +80,7 @@ pub(crate) fn value(b: &Book, sheet: usize, at: &str) -> Value {
 }
 fn said(b: &Book, at: &str) -> String {
     let a = crate::Area::read(at).unwrap();
-    b.said(0, a.top, a.left, Order::Mdy, 2026).text
+    b.said(0, a.top, a.left, Order::Mdy, NOW).text
 }
 pub(crate) fn number(n: f64) -> Value {
     Value::Number(n)
@@ -88,6 +88,8 @@ pub(crate) fn number(n: f64) -> Value {
 fn text(s: &str) -> Value {
     Value::Text(s.into())
 }
+/// 26 December 2026, noon
+pub(crate) const NOW: f64 = 46_382.5;
 fn file(b: &[u8], name: &str) -> String {
     Package::open(b.to_vec()).unwrap().text(name).unwrap()
 }
@@ -138,13 +140,16 @@ fn cells_rows_and_the_ends_of_a_sheet_are_made_where_they_are_missing() {
 
 #[test]
 fn a_result_out_of_date_is_never_left_in_the_file() {
+    // (a function that isn't known here: its result can't be worked out)
+    let unknown = |s: &str| s.replace("SUM(B1:B3)", "UNHEARD(B1:B3)");
+    let budget = || book(&[("Budget", &unknown(BUDGET)), ("Next", r#"<sheetData><row r="1"><c r="A1"><f>Budget!B4*2</f><v>4000</v></c></row></sheetData>"#)], &[], "");
     let mut b = Book::open(budget()).unwrap();
     let c = set(&mut b, 0, &[("B1", "1300")]).unwrap();
     // the total, the share of it, and the other sheet's twice of it
     let stale: Vec<_> = c.cells.iter().filter(|c| c.stale).map(|c| (c.sheet, c.row, c.column)).collect();
     assert_eq!((stale, c.stale), (vec![(0, 1, 2), (0, 3, 1), (1, 0, 0)], 3));
     let new = b.save().unwrap();
-    assert!(file(&new, SHEET).contains(r#"<c r="B4"><f>SUM(B1:B3)</f></c>"#) && file(&new, SHEET).contains(r#"<c r="C2" s="1"><f>B2/B$4</f></c>"#));
+    assert!(file(&new, SHEET).contains(r#"<c r="B4"><f>UNHEARD(B1:B3)</f></c>"#) && file(&new, SHEET).contains(r#"<c r="C2" s="1"><f>B2/B$4</f></c>"#));
     assert!(file(&new, "xl/workbook.xml").contains(r#"</sheets><calcPr fullCalcOnLoad="1"/></workbook>"#));
     // Excel's list of them still holds: no formula is gone
     assert!(file(&new, "xl/calcChain.xml").contains("B4"));
@@ -256,7 +261,7 @@ fn a_cell_that_can_t_be_changed_says_why_and_nothing_else_is() {
         let no = set(&mut b, 0, &[("A9", "x"), (at, "1")]).unwrap_err();
         assert!(no.0.contains(why), "{at}: {no}");
     }
-    assert!(set(&mut b, 0, &[("A9", "=1+1")]).unwrap_err().0.contains("Formulas"));
+    assert!(set(&mut b, 0, &[("A9", "x"), ("A10", "=1+")]).unwrap_err().0.contains("can't be read"));
     assert!(set(&mut b, 0, &[("A9", &"x".repeat(32_768))]).is_err() && set(&mut b, 9, &[("A1", "x")]).is_err() && !b.unsaved());
     assert!(set(&mut b, 0, &[("E2", "x"), ("A5", "y")]).is_ok());
     // a protected sheet: only what Excel lets one change
@@ -275,31 +280,47 @@ fn what_a_formula_reaches_is_found_in_every_way_it_can_name_a_cell() {
         ("A2", false), ("Unheard", false), ("\"A1\"", false), ("SUM(A2:A9)", false), ("LOG10(5)", false), ("{1,2;3,4}", false), ("#REF!+1", false), ("1.5E+3", false),
     ] {
         let mut b = Book::open(book(&[("My 'own' sheet", &cells(f))], &[], names)).unwrap();
-        assert_eq!(set(&mut b, 0, &[("A1", "2")]).unwrap().stale == 1, yes, "{f}");
+        // reached: worked out again, or out of date
+        let key = (0, 0, 1);
+        let around = crate::graph::Around { sheets: &b.sheets, names: &b.names, tables: &b.tables };
+        let mut g = crate::graph::Graph::built(1, std::iter::once((key, around.reads(b.formulas[1].tree.as_ref(), key))));
+        assert_eq!(g.reached(&[(0, 0, 0)]) == [key], yes, "{f}");
+        // and what is not reached stays as it was
+        let c = set(&mut b, 0, &[("A1", "2")]).unwrap();
+        assert!(yes || c.stale == 0, "{f}");
     }
 }
 
 #[test]
 fn a_formula_over_several_cells_goes_out_of_date_as_a_whole() {
-    let sheet = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="array" ref="B1:B3">A1:A3*2</f><v>2</v></c><c r="D1"><f>B3+1</f><v>7</v></c></row><row r="2"><c r="A2"><v>2</v></c><c r="B2"><v>4</v></c></row><row r="3"><c r="A3"><v>3</v></c><c r="B3"><v>6</v></c></row></sheetData>"#;
+    let known = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="array" ref="B1:B3">A1:A3*2</f><v>2</v></c><c r="D1"><f>B3+1</f><v>7</v></c></row><row r="2"><c r="A2"><v>2</v></c><c r="B2"><v>4</v></c></row><row r="3"><c r="A3"><v>3</v></c><c r="B3"><v>6</v></c></row></sheetData>"#;
+    // one that is known is worked out in each of its cells
+    let mut b = Book::open(book(&[("S", known)], &[], "")).unwrap();
+    assert_eq!(set(&mut b, 0, &[("A3", "4")]).unwrap().stale, 0);
+    assert_eq!((value(&b, 0, "B1"), value(&b, 0, "B3"), value(&b, 0, "D1")), (number(2.0), number(8.0), number(9.0)));
+    assert!(file(&b.save().unwrap(), SHEET).contains(r#"<c r="B3"><v>8</v></c>"#));
+    let sheet = &known.replace("A1:A3*2", "UNHEARD(A1:A3)");
     let mut b = Book::open(book(&[("S", sheet)], &[], "")).unwrap();
     // one it has nothing to do with
     assert_eq!(set(&mut b, 0, &[("F9", "1")]).unwrap().stale, 0);
     assert_eq!(set(&mut b, 0, &[("A3", "4")]).unwrap().stale, 4);
     let xml = file(&b.save().unwrap(), SHEET);
-    assert!(xml.contains(r#"<c r="B1"><f t="array" ref="B1:B3">A1:A3*2</f></c>"#) && xml.contains(r#"<c r="B3"/>"#), "{xml}");
+    assert!(xml.contains(r#"<c r="B1"><f t="array" ref="B1:B3">UNHEARD(A1:A3)</f></c>"#) && xml.contains(r#"<c r="B3"/>"#), "{xml}");
 }
 
 #[test]
 fn a_long_column_of_running_totals_is_followed_at_once() {
     let n = 50_000;
-    let rows: String = (1..=n).map(|r| format!(r#"<row r="{r}"><c r="A{r}"><v>1</v></c><c r="B{r}"><f>SUM($A$1:A{r})</f><v>{r}</v></c><c r="C{r}"><f>IF(ISNUMBER(C{0}),C{0},0)+B{r}</f><v>1</v></c></row>"#, r - 1)).collect();
+    let rows: String = (1..=n).map(|r| format!(r#"<row r="{r}"><c r="A{r}"><v>1</v></c><c r="B{r}"><f>SUM($A$1:A{r})</f><v>{r}</v></c><c r="C{r}"><f>IF(ISNUMBER(C{0}),C{0},0)+B{r}</f><v>{1}</v></c></row>"#, r - 1, r * (r + 1) / 2)).collect();
     let mut b = Book::open(book(&[("S", &format!("<sheetData>{rows}</sheetData>"))], &[], "")).unwrap();
     let t = std::time::Instant::now();
     // C1 names a cell above the first: that is an error, whatever changes
-    assert_eq!(set(&mut b, 0, &[("A1", "2")]).unwrap().stale, 2 * n);
+    let c = set(&mut b, 0, &[("A1", "2")]).unwrap();
+    assert_eq!((c.stale, c.cells.len()), (0, 2 * n + 1));
+    assert_eq!((value(&b, 0, &format!("B{n}")), value(&b, 0, &format!("C{n}"))), (number(n as f64 + 1.0), number((n * (n + 1) / 2 + n) as f64)));
     assert_eq!(b.undo().stale, 0);
-    assert_eq!(set(&mut b, 0, &[(&format!("A{n}"), "2")]).unwrap().stale, 2);
+    let c = set(&mut b, 0, &[(&format!("A{n}"), "2")]).unwrap();
+    assert_eq!((c.stale, c.cells.len()), (0, 3));
     assert!(t.elapsed() < std::time::Duration::from_secs(20), "{:?}", t.elapsed());
 }
 
@@ -364,4 +385,230 @@ fn libreoffice_reads_what_was_saved() {
     assert_eq!(sheets[0].lines().map(|l| l.trim_end_matches('|')).collect::<Vec<_>>(), [
         "|\"1300\"|\"60%\"|\"12/24/2026\"", "Food & drink|\"800\"|\"37.2093023255814%\"||\"TRUE\"", "\"Zoë & <Søn> \"\"x\"\"\"|\"50\"", "|\"2150\"|\"12/24/2026\"", "", "", "", "", "|||||007"]);
     assert_eq!(sheets[1].trim(), "\"4300\"");
+}
+
+/// Every formula of real workbooks against the results in them:
+/// SHEETS_REAL=<folder> cargo test --release -p commonty-sheets real_ -- --nocapture
+#[test]
+fn real_workbooks_come_to_their_own_results() {
+    let Ok(dir) = std::env::var("SHEETS_REAL") else { return };
+    let mut all = (0, 0, 0);
+    for f in std::fs::read_dir(dir).unwrap().flatten() {
+        let Ok(b) = Book::open(std::fs::read(f.path()).unwrap_or_default()) else { continue };
+        let mut told = 0;
+        let n = b.try_all(&mut |s| { told += 1; if told <= 4000 || s.starts_with("OTHER") { println!("  {s}") } });
+        if n != (0, 0, 0) {
+            println!("{}: {n:?}", f.file_name().to_string_lossy());
+        }
+        all = (all.0 + n.0, all.1 + n.1, all.2 + n.2);
+    }
+    println!("ALL same, other, not known: {all:?}");
+}
+
+/// Cells that the formulas below look at
+const GROUND: &str = r#"<sheetData><row r="1"><c r="A1"><v>5</v></c><c r="B1" t="str"><v>pear</v></c><c r="C1"><v>46023</v></c><c r="D1"><v>-1000</v></c><c r="E1"><v>1.005</v></c></row><row r="2"><c r="A2"><v>3</v></c><c r="B2" t="str"><v>apple</v></c><c r="C2"><v>46054.75</v></c><c r="D2"><v>300</v></c><c r="E2"><v>-2.5</v></c></row><row r="3"><c r="A3"><v>8</v></c><c r="B3" t="str"><v>Pear</v></c><c r="C3"><v>46081</v></c><c r="D3"><v>420</v></c><c r="E3" t="b"><v>1</v></c></row><row r="4"><c r="A4"><v>1</v></c><c r="B4" t="str"><v>fig tree</v></c><c r="C4"><v>46203</v></c><c r="D4"><v>680</v></c><c r="E4" t="str"><v>12</v></c></row><row r="5"><c r="A5"><v>3</v></c><c r="C5"><v>46388</v></c><c r="D5"><v>55.5</v></c><c r="E5" t="e"><v>#N/A</v></c></row></sheetData>"#;
+
+/// Every function, worked out by LibreOffice too
+const SUMS: &[&str] = &[
+    r##"1+2*3^2"##, r##"-2^2"##, r##"2^-1"##, r##"10%"##, r##"5-3-1"##, r##"1=1.0"##, r##""a"="A""##, r##"A1>B1"##, r##"B2<B1"##, r##"A9=0"##, r##"A9="""##, r##"0.1+0.2-0.3"##, r##"1/0"##, r##""3"+4"##, r##""x"+1"##, r##"-A1%"##, r##"2^3^2"##,
+    r##"SUM(A1:A5)"##, r##"SUM(A1:E2)"##, r##"SUM(E1:E5)"##, r##"PRODUCT(A1:A5)"##, r##"SUMSQ(A1:A3)"##, r##"AVERAGE(A1:A5)"##, r##"AVERAGEA(E1:E4)"##, r##"COUNTA(A1:E5)"##, r##"COUNTBLANK(A1:B6)"##, r##"MIN(A1:A5)"##, r##"MAX(A1:A5,99)"##, r##"MIN(B1:B2)"##, r##"MEDIAN(A1:A5)"##, r##"MEDIAN(A1:A4)"##, r##"MODE(A1:A5)"##, r##"LARGE(A1:A5,2)"##, r##"SMALL(A1:A5,2)"##, r##"RANK(A2,A1:A5)"##, r##"RANK(A2,A1:A5,1)"##, r##"RANK.EQ(A3,A1:A5)"##, r##"RANK.AVG(A2,A1:A5)"##,
+    r##"STDEV(A1:A5)"##, r##"STDEV.S(A1:A5)"##, r##"STDEVP(A1:A5)"##, r##"STDEV.P(A1:A5)"##, r##"VAR(A1:A5)"##, r##"VAR.S(A1:A5)"##, r##"VARP(A1:A5)"##, r##"VAR.P(A1:A5)"##, r##"STDEV(5)"##, r##"PERCENTILE(A1:A5,0.3)"##, r##"PERCENTILE.INC(A1:A5,0.9)"##, r##"QUARTILE(A1:A5,1)"##, r##"QUARTILE.INC(A1:A5,3)"##, r##"GEOMEAN(A1:A5)"##, r##"HARMEAN(A1:A5)"##, r##"AVEDEV(A1:A5)"##, r##"DEVSQ(A1:A5)"##, r##"CORREL(A1:A5,D1:D5)"##, r##"PEARSON(A1:A5,D1:D5)"##, r##"SLOPE(A1:A5,D1:D5)"##, r##"INTERCEPT(A1:A5,D1:D5)"##, r##"RSQ(A1:A5,D1:D5)"##, r##"MODE.SNGL(A1:A5)"##,
+    r##"SUMPRODUCT(A1:A4,D1:D4)"##, r##"SUMPRODUCT((A1:A4>2)*D1:D4)"##, r##"SUMPRODUCT(--(B1:B4="pear"),A1:A4)"##, r##"SUMIF(A1:A5,">2")"##, r##"SUMIF(B1:B5,"pear",A1:A5)"##, r##"SUMIF(B1:B5,"*e*",A1:A5)"##, r##"SUMIF(B1:B5,"p?ar",A1:A5)"##, r##"SUMIF(A1:A5,3,D1)"##, r##"SUMIFS(D1:D5,A1:A5,">1",B1:B5,"<>pear")"##, r##"COUNTIF(A1:A5,3)"##, r##"COUNTIF(B1:B9,"")"##, r##"COUNTIF(B1:B9,"<>")"##, r##"COUNTIF(A1:A5,"<>3")"##, r##"COUNTIFS(A1:A5,">=3",D1:D5,"<500")"##, r##"AVERAGEIF(A1:A5,">2",D1:D5)"##, r##"AVERAGEIF(A1:A5,">99")"##, r##"AVERAGEIFS(D1:D5,A1:A5,3)"##, r##"MAXIFS(D1:D5,A1:A5,"<6")"##, r##"MINIFS(D1:D5,A1:A5,"<4")"##, r##"SUBTOTAL(9,A1:A5)"##, r##"SUBTOTAL(1,A1:A5)"##, r##"SUBTOTAL(103,A1:A5)"##, r##"GCD(24,36,60)"##, r##"LCM(4,6,10)"##,
+    r##"IF(A1>3,"yes","no")"##, r##"IF(A1>9,1)"##, r##"IF(FALSE,1,)"##, r##"IFS(A1>9,"a",A1>2,"b")"##, r##"IFS(FALSE,1)"##, r##"IFERROR(1/0,"none")"##, r##"IFERROR(A1,0)"##, r##"IFNA(NA(),7)"##, r##"IFNA(1/0,7)"##, r##"SWITCH(A2,1,"one",3,"three","other")"##, r##"SWITCH(A1,1,"one","other")"##, r##"AND(A1>1,A2>1)"##, r##"OR(A1>9,A2>9)"##, r##"XOR(TRUE,TRUE,TRUE)"##, r##"NOT(A1)"##, r##"CHOOSE(2,"a","b")"##, r##"TRUE()"##, r##"FALSE()"##, r##"NA()"##,
+    r##"VLOOKUP(8,A1:D5,4,FALSE)"##, r##"VLOOKUP(4,A1:D5,4,FALSE)"##, r##"VLOOKUP("PEAR",B1:D5,2,0)"##, r##"VLOOKUP("fig*",B1:D5,3,0)"##, r##"VLOOKUP(4,{1,"a";3,"b";5,"c"},2)"##, r##"HLOOKUP(-1000,A1:E3,3,FALSE)"##, r##"LOOKUP(4,{1,3,5},{"a","b","c"})"##, r##"LOOKUP(46100,C1:C5)"##, r##"LOOKUP(46100,C1:C5,D1:D5)"##, r##"MATCH(8,A1:A5,0)"##, r##"MATCH(46100,C1:C5)"##, r##"MATCH("apple",B1:B5,0)"##, r##"MATCH(4,{9,5,3},-1)"##, r##"INDEX(A1:D5,3,4)"##, r##"INDEX(A1:A5,4)"##, r##"INDEX(A1:D1,3)"##, r##"SUM(INDEX(A1:D5,0,1))"##, r##"INDEX(A1:A5,9)"##, r##"ROW()"##, r##"ROW(B7)"##, r##"COLUMN(C1)"##, r##"ROWS(A1:B9)"##, r##"COLUMNS(A1:D1)"##, r##"SUM(OFFSET(A1,1,0,3,1))"##, r##"INDIRECT("A"&3)"##, r##"SUM(INDIRECT("A1:A3"))"##, r##"ISREF(A1)"##,
+    r##"CONCATENATE("a",1,"b")"##, r##"CONCAT(B1:B3)"##, r##"TEXTJOIN(", ",TRUE,B1:B5)"##, r##"TEXTJOIN("-",FALSE,A1:A3,"z")"##, r##"N(B1)"##, r##"N(TRUE)"##, r##"T(B1)"##, r##"T(A1)"##, r##"LEN("héllo")"##, r##"LEN(A3)"##, r##"LEFT(B2,3)"##, r##"LEFT(B2)"##, r##"RIGHT(B4,4)"##, r##"MID(B4,2,5)"##, r##"MID("abc",9,2)"##, r##"UPPER(B1)"##, r##"LOWER("ABC")"##, r##"PROPER("the fig-tree o'er")"##, r##"TRIM("  a   b ")"##, r##"CLEAN("ab")"##, r##"SUBSTITUTE("a-b-c","-","+")"##, r##"SUBSTITUTE("a-b-c","-","+",2)"##, r##"REPLACE("abcdef",2,3,"X")"##, r##"FIND("e",B2)"##, r##"FIND("E",B2)"##, r##"SEARCH("E",B2)"##, r##"SEARCH("e","eee",2)"##, r##"REPT("ab",3)"##, r##"EXACT("a","A")"##, r##"CHAR(65)"##, r##"CODE("a")"##, r##"UNICHAR(8364)"##, r##"UNICODE("€")"##, r##"VALUE("12.5")"##, 
+    r##"TEXT(1234.567,"#,##0.00")"##, r##"TEXT(0.256,"0.0%")"##, r##"TEXT(5,"000")"##, r##"TEXT(46023,"yyyy-mm-dd")"##, r##"TEXT(46023,"d mmmm yyyy")"##, r##"TEXT(46023,"ddd")"##, r##"TEXT(46054.75,"h:mm AM/PM")"##, r##"TEXT(46054.75,"hh:mm:ss")"##, r##"TEXT(-3.5,"0.00")"##, r##"TEXT(2.675,"0.00")"##, r##"TEXT(999.995,"0.00")"##, r##"TEXT(0,"#,##0")"##, r##"TEXT(1234567,"$#,##0")"##, r##"TEXT(12.5,"0.##")"##, r##"TEXT(46023,"mm/dd/yy")"##,
+    r##"ABS(-3)"##, r##"SIGN(-2)"##, r##"SQRT(16)"##, r##"EXP(1)"##, r##"LN(10)"##, r##"LOG(8,2)"##, r##"LOG(100)"##, r##"LOG10(1000)"##, r##"POWER(2,10)"##, r##"MOD(-7,3)"##, r##"MOD(7,-3)"##, r##"MOD(5,0)"##, r##"MOD(1.1,0.1)"##, r##"QUOTIENT(-7,2)"##, r##"INT(-2.5)"##, r##"TRUNC(-2.57,1)"##, r##"ROUND(2.5,0)"##, r##"ROUND(-2.5,0)"##, r##"ROUND(E1,2)"##, r##"ROUND(1234.5,-2)"##, r##"ROUNDUP(2.01,1)"##, r##"ROUNDDOWN(-2.99,1)"##, r##"MROUND(10,3)"##, r##"MROUND(7.5,2)"##, r##"CEILING(2.1,0.5)"##, r##"FLOOR(2.9,0.5)"##, r##"CEILING(-2.1,-1)"##, r##"FLOOR(-2.1,-1)"##, r##"EVEN(1.5)"##, r##"ODD(1.5)"##, r##"EVEN(-1)"##, r##"ODD(0)"##, r##"PI()"##, r##"SIN(1)"##, r##"COS(1)"##, r##"TAN(1)"##, r##"ASIN(0.5)"##, r##"ACOS(0.5)"##, r##"ATAN(1)"##, r##"ATAN2(1,2)"##, r##"SINH(1)"##, r##"COSH(1)"##, r##"TANH(1)"##, r##"DEGREES(PI())"##, r##"RADIANS(180)"##, r##"FACT(6)"##, r##"COMBIN(8,2)"##, r##"PERMUT(8,2)"##, r##"ISEVEN(4)"##, r##"ISODD(4)"##,
+    r##"DATE(2026,2,30)*1"##, r##"DATE(2026,14,1)*1"##, r##"DATE(2026,1,0)*1"##, r##"YEAR(C1)"##, r##"MONTH(C2)"##, r##"DAY(C3)"##, r##"HOUR(C2)"##, r##"MINUTE(0.77)"##, r##"SECOND(0.7777)"##, r##"TIME(13,30,15)*1"##, r##"WEEKDAY(C1)"##, r##"WEEKDAY(C1,2)"##, r##"WEEKDAY(C1,3)"##, r##"WEEKNUM(C3)"##, r##"WEEKNUM(C3,2)"##, r##"ISOWEEKNUM(C1)"##, r##"ISOWEEKNUM(C5)"##, r##"EDATE(C1,1)"##, r##"EDATE(DATE(2026,1,31),1)"##, r##"EOMONTH(C1,1)"##, r##"DAYS(C5,C1)"##, r##"DAYS360(C1,C4)"##, r##"DATEDIF(C1,C5,"m")"##, r##"DATEDIF(C1,C5,"y")"##, r##"DATEDIF(C1,C5,"d")"##, r##"YEARFRAC(C1,C4)"##, r##"YEARFRAC(C1,C4,3)"##, r##"DATEVALUE("2026-12-24")"##, r##"NETWORKDAYS(C1,C3)"##, r##"NETWORKDAYS(C1,C3,C1)"##, r##"WORKDAY(C1,10)"##, r##"WORKDAY(C1,-3)"##, r##"WEEKDAY(100)"##,
+    r##"PMT(0.05/12,360,200000)"##, r##"PMT(0,10,1000)"##, r##"PV(0.05,10,-100)"##, r##"FV(0.05,10,-100,-50,1)"##, r##"NPER(0.01,-100,1000)"##, r##"RATE(48,-200,8000)"##, r##"IPMT(0.1/12,1,36,8000)"##, r##"PPMT(0.1/12,2,36,8000)"##, r##"SLN(30000,7500,10)"##, r##"SYD(30000,7500,10,1)"##, r##"DB(1000000,100000,6,1,7)"##, r##"DB(1000000,100000,6,2,7)"##, r##"DDB(2400,300,10,1,2)"##, r##"DDB(2400,300,10,10)"##, r##"EFFECT(0.0525,4)"##, r##"NOMINAL(0.053543,4)"##, r##"NPV(0.1,D1:D4)"##, r##"IRR(D1:D4)"##, r##"XNPV(0.09,D1:D4,C1:C4)"##, r##"XIRR(D1:D4,C1:C4)"##,
+    r##"ISBLANK(A9)"##, r##"ISERROR(E5)"##, r##"ISERR(E5)"##, r##"ISNA(E5)"##, r##"ISNUMBER(A1)"##, r##"ISTEXT(B1)"##, r##"ISNONTEXT(B1)"##, r##"ISLOGICAL(E3)"##, r##"TYPE(B1)"##, r##"ERROR.TYPE(E5)"##, r##"ADDRESS(2,3)"##, r##"ADDRESS(2,3,4)"##, r##"E5+1"##, r##"SUM(D1:D4)/COUNT(D1:D4)"##, r##"SUM(IF(A1>3,A1:A3,D1:D3))"##,
+];
+
+// a sheet of these formulas in column H, without results; the newer ones as Excel writes them
+fn sheet_of(all: &[&str]) -> Vec<u8> {
+    let cells = Book::open(book(&[("S", GROUND)], &[], "")).unwrap();
+    let around = crate::graph::Around { sheets: &cells.sheets, names: &cells.names, tables: &cells.tables };
+    let rows: String = all.iter().enumerate().map(|(i, f)| {
+        let (f, _) = crate::formula::typed(f, i as u32 + 9, 7, &around, 0).unwrap_or_else(|e| panic!("{f}: {e}"));
+        format!(r#"<row r="{}"><c r="H{}"><f>{}</f></c></row>"#, i + 10, i + 10, crate::xml::escaped(&f))
+    }).collect();
+    book(&[("S", &GROUND.replace("</sheetData>", &format!("{rows}</sheetData>")))], &[], "")
+}
+
+#[test]
+fn every_function_comes_to_what_libreoffice_says() {
+    let mut b = Book::open(sheet_of(SUMS)).unwrap();
+    set(&mut b, 0, &[("Z1", "1")]).unwrap();
+    let Some(there) = libreoffice(&sheet_of(SUMS), 1) else { eprintln!("LibreOffice is not installed: not looked at"); return };
+    let mut wrong = Vec::new();
+    for (i, f) in SUMS.iter().enumerate() {
+        let said = there[0].lines().nth(i + 9).unwrap_or_default().rsplit('|').next().unwrap_or_default().trim_matches('"').replace("\"\"", "\"");
+        let cell = b.sheets[0].get(i as u32 + 9, 7).unwrap();
+        let same = !cell.stale && match &cell.value {
+            Value::Number(n) => said.strip_suffix('%').map_or_else(|| said.parse::<f64>(), |p| p.parse().map(|x: f64| x / 100.0)).is_ok_and(|x| (x - n).abs() <= 1e-9 * n.abs().max(1e-3)),
+            Value::Text(s) => **s == *said,
+            Value::Bool(b) => said == if *b { "TRUE" } else { "FALSE" },
+            Value::Error(e) => **e == *said,
+            Value::Empty => false,
+        };
+        if !same {
+            wrong.push(format!("{f}: {:?}{}, there {said}", cell.value, if cell.stale { " (not known)" } else { "" }));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn where_libreoffice_does_otherwise_excels_way_is_taken() {
+    let error = |s: &str| Value::Error(s.into());
+    let all = [
+        (r##""a"&1&TRUE"##, text("a1TRUE")),
+        (r##"TRUE>99"##, Value::Bool(true)),
+        (r##"SUM(A1,3,"4",TRUE)"##, number(13.0)),
+        (r##"COUNT(A1:E4)"##, number(14.0)),
+        (r##"MODE(1,2)"##, error("#N/A")),
+        (r##"SMALL(A1:A5,9)"##, error("#NUM!")),
+        (r##"CHOOSE(9,1)"##, error("#VALUE!")),
+        (r##"XLOOKUP("fig tree",B1:B5,A1:A5)"##, number(1.0)),
+        (r##"XLOOKUP("plum",B1:B5,A1:A5,"none")"##, text("none")),
+        (r##"XLOOKUP(4,A1:A5,D1:D5,,1)"##, number(-1000.0)),
+        (r##"XLOOKUP(4,A1:A5,D1:D5,,-1)"##, number(300.0)),
+        (r##"XLOOKUP(3,A1:A5,D1:D5,,0,-1)"##, number(55.5)),
+        (r##"XMATCH(3,A1:A5)"##, number(2.0)),
+        (r##"VALUE("abc")"##, error("#VALUE!")),
+        (r##"SQRT(-1)"##, error("#NUM!")),
+        (r##"DAY(60)"##, number(29.0)),
+    ];
+    let mut b = Book::open(sheet_of(&all.iter().map(|x| x.0).collect::<Vec<_>>())).unwrap();
+    set(&mut b, 0, &[("Z1", "1")]).unwrap();
+    for (i, (f, is)) in all.iter().enumerate() {
+        assert_eq!(value(&b, 0, &format!("H{}", i + 10)), *is, "{f}");
+    }
+}
+
+fn area(s: &str) -> crate::Area {
+    crate::Area::read(s).unwrap()
+}
+
+#[test]
+fn a_formula_is_typed_and_goes_on_being_worked_out() {
+    let mut b = Book::open(budget()).unwrap();
+    let c = set(&mut b, 0, &[("D1", "=sum(b1:b2)*Next!a1"), ("D2", "=xlookup(800, B1:B2 ,A1:A2)"), ("D4", "=c4+1"), ("D5", "=today()"), ("E1", "=c1")]).unwrap();
+    assert_eq!((c.stale, value(&b, 0, "D1"), value(&b, 0, "D2"), value(&b, 0, "D5")), (0, number(8_000_000.0), text("Food & drink"), number(46_382.0)));
+    assert_eq!((said(&b, "D1"), said(&b, "D2")), ("=SUM(B1:B2)*Next!A1".into(), "=XLOOKUP(800, B1:B2 ,A1:A2)".into()));
+    // a day's look, and a percent's, from the cells it is made of
+    assert_eq!(c.styles.iter().map(|s| s.2).collect::<BTreeSet<_>>(), BTreeSet::from([9, 14, 164]));
+    let day = b.sheets[0].style(3, 3);
+    assert_eq!(b.styles.get(day).shape, crate::styles::Shape::Date);
+    // typed again as it stands: nothing changes
+    assert!(set(&mut b, 0, &[("D2", "=XLOOKUP(800, B1:B2 ,A1:A2)")]).unwrap().cells.is_empty());
+    set(&mut b, 0, &[("B2", "900")]).unwrap();
+    assert_eq!((value(&b, 0, "D1"), value(&b, 0, "D2"), value(&b, 1, "A1")), (number(2100.0 * 4200.0), Value::Error("#N/A".into()), number(4200.0)));
+    let new = b.save().unwrap();
+    let xml = file(&new, SHEET);
+    assert!(xml.contains("<f>SUM(B1:B2)*Next!A1</f><v>8820000</v>") && xml.contains(r#"t="e"><f>_xlfn.XLOOKUP(800, B1:B2 ,A1:A2)</f>"#) && !file(&new, "xl/workbook.xml").contains("fullCalcOnLoad"), "{xml}");
+    let Some(there) = libreoffice(&new, 2) else { return };
+    assert!(there[0].starts_with("Rent|\"1200\"|\"60%\"|\"8820000\"|\"60%\""), "{}", there[0]);
+    for _ in 0..2 {
+        b.undo();
+    }
+    assert_eq!((b.unsaved(), file(&b.save().unwrap(), SHEET)), (false, file(&budget(), SHEET)));
+    b.redo();
+    b.redo();
+    assert_eq!(value(&b, 0, "D1"), number(2100.0 * 4200.0));
+}
+
+#[test]
+fn a_formula_excel_would_not_take_is_refused_and_changes_nothing() {
+    let mut b = Book::open(budget()).unwrap();
+    for (f, why) in [
+        ("=1+", "can't be read"), ("=(1", "can't be read"), ("=SUM(1", "can't be read"), ("=IF(A1)", "arguments"), ("=PI(1)", "arguments"), ("=ABS()", "arguments"), ("=SUMIFS(A1:A2,B1:B2)", "arguments"),
+        ("=COUNTIF({1,2},1)", "only cells"), ("=FILTER(A1:A2,B1:B2)", "function"), ("=WEBSERVICE(\"http://x\")", "function"), ("=nonsense", "name"), ("=Gone!A1", "sheet"), ("=[1]S!A1", "can't be worked out"),
+        ("=A1:A3*2", "several cells"), ("=B9", "own result"), ("=SUM(B1:B20)", "own result"), ("=B4*0+C9", "own result"), ("=T[a]", "part of a table"), ("=A1#", "can't be worked out"),
+    ] {
+        // (B4 adds up B1 to B3, and C9 looks at it)
+        let no = set(&mut b, 0, &[("A20", "x"), ("C9", "=B9"), ("B9", f)]).unwrap_err();
+        assert!(no.0.contains(why), "{f}: {no}");
+        assert_eq!((b.unsaved(), value(&b, 0, "A20"), value(&b, 0, "B4"), b.stale), (false, Value::Empty, number(2000.0), 0), "{f}");
+    }
+    assert!(set(&mut b, 0, &[("B9", &format!("=LEN(\"{}\")", "x".repeat(256)))]).is_err() && set(&mut b, 0, &[("B9", &format!("={}1", "1+".repeat(4_096)))]).is_err());
+    // (a circle through a formula of the file)
+    assert_eq!(set(&mut b, 0, &[("B3", "=B4")]).unwrap_err(), crate::work::ROUND);
+    assert_eq!(file(&b.save().unwrap(), SHEET), file(&budget(), SHEET));
+}
+
+#[test]
+fn a_formula_that_does_not_come_to_the_files_own_result_is_never_trusted() {
+    // the file says 7 where this says 3: something about it is not known here
+    let sheet = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><f>A1+B1</f><v>7</v></c><c r="D1"><f>C1*2</f><v>14</v></c><c r="E1"><f>A1*3</f><v>3</v></c></row></sheetData>"#;
+    let mut b = Book::open(book(&[("S", sheet)], &[], "")).unwrap();
+    assert_eq!(set(&mut b, 0, &[("A1", "5")]).unwrap().stale, 2);
+    assert_eq!(value(&b, 0, "E1"), number(15.0));
+    // nor where it is copied to
+    b.copy(0, area("C1:C1"), false).unwrap();
+    assert_eq!(b.paste(0, area("C2:C2"), NOW).unwrap().stale, 3);
+    // a file that asks to be worked out on opening, all of it 0: by a program that does no sums
+    let bare = sheet.replace("<v>7</v>", "<v>0</v>").replace("<v>14</v>", "<v>0</v>").replace("<f>A1*3</f><v>3</v>", "<f>A1*3</f>");
+    let mut b = Book::open(book(&[("S", &bare)], &[], r#"<calcPr calcId="1" fullCalcOnLoad="1"/>"#)).unwrap();
+    assert_eq!(set(&mut b, 0, &[("G1", "5")]).unwrap().stale, 0);
+    assert_eq!((value(&b, 0, "C1"), value(&b, 0, "D1"), value(&b, 0, "E1")), (number(3.0), number(6.0), number(3.0)));
+}
+
+#[test]
+fn cells_are_copied_as_they_are_and_their_formulas_go_along() {
+    let mut b = Book::open(budget()).unwrap();
+    set(&mut b, 0, &[("C1", "=1/3")]).unwrap();
+    b.copy(0, area("B1:C2"), false).unwrap();
+    // twice down: a third stays a third, and each formula looks as far from itself as before
+    let c = b.paste(0, area("E10:F13"), NOW).unwrap();
+    assert_eq!((c.cells.len(), c.at), (8, Some((0, 9, 4))));
+    assert_eq!((value(&b, 0, "F12"), said(&b, "F13"), b.sheets[0].style(9, 5)), (number(1.0 / 3.0), "=E13/E$4".into(), 1));
+    assert_eq!(value(&b, 0, "F13"), Value::Error("#DIV/0!".into()));
+    // where it would look at one that looks at it
+    set(&mut b, 0, &[("G2", "=F1"), ("E6", "=F7")]).unwrap();
+    b.copy(0, area("E6:E6"), false).unwrap();
+    assert_eq!(b.paste(0, area("F1:F1"), NOW).unwrap_err(), crate::work::ROUND);
+    // cut: they go on meaning the same cells
+    b.copy(0, area("B4:B4"), true).unwrap();
+    set(&mut b, 0, &[("B4", "")]).unwrap();
+    b.paste(1, area("C3:C3"), NOW).unwrap();
+    assert_eq!(b.formula(1, 2, 2).unwrap(), "SUM(B1:B3)");
+    // past the first row there is nothing
+    b.copy(0, area("C2:C2"), false).unwrap();
+    assert!(b.paste(0, area("A1:A1"), NOW).unwrap_err().0.contains("edge"));
+    let new = b.save().unwrap();
+    assert!(file(&new, SHEET).contains("<f>E13/E$4</f>"));
+    // down, and across
+    let mut b = Book::open(budget()).unwrap();
+    set(&mut b, 0, &[("D1", "=B1*2")]).unwrap();
+    b.fill(0, area("D1:D3"), false, NOW).unwrap();
+    assert_eq!((said(&b, "D3"), value(&b, 0, "D2")), ("=B3*2".into(), number(1600.0)));
+    b.fill(0, area("D2:E2"), true, NOW).unwrap();
+    assert_eq!(said(&b, "E2"), "=C2*2");
+    assert!(b.copy(9, area("A1:A1"), false).is_err());
+    let all = crate::Area { top: 0, left: 0, bottom: u32::MAX, right: u32::MAX };
+    b.copy(0, area("A1:A1"), false).unwrap();
+    for wrong in [all, crate::Area { top: 5, bottom: 1, ..area("A1:A1") }] {
+        assert!(b.copy(0, wrong, false).is_err() && b.paste(0, wrong, NOW).is_err() && b.fill(0, wrong, true, NOW).is_err());
+    }
+    assert!(b.paste(0, area("A1:XFD1048576"), NOW).is_err());
+}
+
+#[test]
+fn a_hostile_formula_ends_and_takes_no_room() {
+    let t = std::time::Instant::now();
+    let names = r#"<definedNames><definedName name="Loop">Loop+Loop</definedName><definedName name="One">Two&amp;Two</definedName><definedName name="Two">One&amp;One</definedName></definedNames>"#;
+    let long = "B1+".repeat(10_000) + "1";
+    let deep = "(".repeat(99) + "1" + &")".repeat(99);
+    let ifs = "IF(1,".repeat(90) + "1" + &")".repeat(90);
+    let minus = "-".repeat(99) + "1";
+    let heavy = "SUMPRODUCT(A1:Z1048576*A1:Z1048576)";
+    let many = "SUMPRODUCT(".repeat(40) + "ROW(1:60000)*ROW(1:60000)" + &")".repeat(40);
+    let rows: String = ["Loop", "One", &long, &deep, &ifs, &minus, heavy, &many, "REPT(\"x\",1E+300)", "FACT(1E+300)", "INDIRECT(\"C\"&ROW())", "OFFSET(A1,1E+15,-1E+15)", "NETWORKDAYS(1,1E+300)", "COMBIN(1E+14,1E+14)", "DATE(9999,1E+14,1)", "A2:A1048576+1", "POWER(10,308)*10"].iter().enumerate()
+        .map(|(i, f)| format!(r#"<row r="{0}"><c r="A{0}"><v>1</v></c><c r="C{0}"><f>{1}</f><v>0</v></c></row>"#, i + 1, crate::xml::escaped(f))).collect();
+    let mut b = Book::open(book(&[("S", &format!("<sheetData>{rows}</sheetData>"))], &[], &format!(r#"{names}<calcPr fullCalcOnLoad="1"/>"#))).unwrap();
+    set(&mut b, 0, &[("B1", "2")]).unwrap();
+    assert_eq!((value(&b, 0, "C4"), value(&b, 0, "C17")), (number(1.0), Value::Error("#NUM!".into())));
+    b.save().unwrap();
+    assert!(t.elapsed() < std::time::Duration::from_secs(20), "{:?}", t.elapsed());
 }

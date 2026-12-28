@@ -5,13 +5,17 @@
 //! caller gets bytes, already read back and compared
 #![forbid(unsafe_code)]
 mod book;
+mod eval;
 mod formula;
+mod functions;
 mod graph;
 mod load;
 mod package;
 mod save;
 mod styles;
 mod typed;
+mod work;
+mod written;
 mod xml;
 
 pub use book::{Book, Changed, Said, Shown};

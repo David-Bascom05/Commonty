@@ -222,6 +222,10 @@ test("cells changed since a sheet was read stand among the others, and are copie
   assert.equal(grid.words(40, 0, 41, 1), '0.1234567890123\t\n"say ""hi""\nnow"\t');
   // a style made since
   book.style(99, 0, 9);
+  // and one with a format of the file's own: money
+  book.style(98, 0, [...book.looks.codes].find(([, c]) => c.includes("$"))[0]);
+  grid.put([[43, 0, 2.5, 98, 0]]);
+  assert.equal(at(grid.block(0, 64, 0, 32), 43, 0), "$2.50");
   grid.put([[42, 0, 0.5, 99, 0]]);
   assert.equal(at(grid.block(0, 64, 0, 32), 42, 0), "50%");
 });

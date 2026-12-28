@@ -34,13 +34,16 @@ crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said
 crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said :: pub fixed: Option<Refused>
 crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said :: pub text: String
 crate::book: impl Book
+crate::book: impl Book :: pub fn copy(&mut self, sheet: usize, area: Area, cut: bool) -> Result<(), Refused>
+crate::book: impl Book :: pub fn fill(&mut self, sheet: usize, a: Area, across: bool, now: f64) -> Result<Changed, Refused>
 crate::book: impl Book :: pub fn formula(&self, sheet: usize, row: u32, column: u32) -> Option<String>
 crate::book: impl Book :: pub fn kept(&mut self, mark: u64)
 crate::book: impl Book :: pub fn mark(&self) -> u64
 crate::book: impl Book :: pub fn open(bytes: Vec<u8>) -> Result<Book, Refused>
+crate::book: impl Book :: pub fn paste(&mut self, sheet: usize, to: Area, now: f64) -> Result<Changed, Refused>
 crate::book: impl Book :: pub fn redo(&mut self) -> Changed
-crate::book: impl Book :: pub fn said(&self, sheet: usize, row: u32, column: u32, order: Order, year: i64) -> Said
-crate::book: impl Book :: pub fn set(&mut self, sheet: usize, cells: &[(u32, u32, String)], order: Order, year: i64) -> Result<Changed, Refused>
+crate::book: impl Book :: pub fn said(&self, sheet: usize, row: u32, column: u32, order: Order, now: f64) -> Said
+crate::book: impl Book :: pub fn set(&mut self, sheet: usize, cells: &[(u32, u32, String)], order: Order, now: f64) -> Result<Changed, Refused>
 crate::book: impl Book :: pub fn sheet(&self, name: &str) -> Option<usize>
 crate::book: impl Book :: pub fn sheet_name(&self, sheet: usize) -> &str
 crate::book: impl Book :: pub fn undo(&mut self) -> Changed
@@ -50,6 +53,8 @@ crate::book: impl Column
 crate::book: impl Formula
 crate::book: impl Sheet
 crate::book: pub struct Book
+crate::eval: impl Eval<'_>
+crate::eval: impl Many
 crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area
 crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area :: pub bottom: u32
 crate::formula: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Area :: pub left: u32
@@ -61,6 +66,8 @@ crate::formula: impl Coord
 crate::formula: impl Expr
 crate::formula: impl Reader<'_>
 crate::formula: impl Ref
+crate::functions: impl Eval<'_>
+crate::functions: impl Wants
 crate::graph: impl Around<'_>
 crate::graph: impl Graph
 crate::graph: impl Lines
@@ -69,5 +76,7 @@ crate::package: impl Package
 crate::save: impl Book
 crate::save: impl Book :: pub fn save(&self) -> Result<Vec<u8>, Refused>
 crate::styles: impl Styles
+crate::work: impl Book
+crate::work: impl Run
 crate::xml: impl<'a> Tag<'a>
 crate::xml: impl<'a> Tags<'a>

@@ -91,7 +91,7 @@ const FAR: [&str; 5] = ["INDIRECT", "OFFSET", "CELL", "INFO", "GETPIVOTDATA"];
 
 impl Around<'_> {
     pub(crate) fn sheet(&self, name: &str) -> Option<usize> {
-        self.sheets.iter().position(|s| s.name.to_lowercase() == name)
+        self.sheets.iter().position(|s| s.low == name)
     }
     /// What a name stands for: None where the file has no such name, and within
     /// it None where that is not known here
@@ -128,6 +128,11 @@ impl Around<'_> {
                 None => out.all = true,
             },
             Expr::Call(n, _) if FAR.contains(&&**n) => out.all = true,
+            // what is summed is as large as what is looked at, however it is said
+            Expr::Call(n, a) if matches!(&**n, "SUMIF" | "AVERAGEIF") && a.len() == 3 => {
+                let size = |e: &Expr| if let Expr::Ref(r) = e { r.at(at.1, at.2).map(|a| (a.bottom - a.top, a.right - a.left)) } else { None };
+                out.all = out.all || size(&a[0]).is_none() || size(&a[0]) != size(&a[2]);
+            }
             Expr::Unknown => out.all = true,
             _ => {}
         });
@@ -136,6 +141,9 @@ impl Around<'_> {
 
 pub(crate) struct Graph {
     lines: Vec<Lines>,
+    /// formulas typed since, few: sorted anew with each
+    late: Vec<Lines>,
+    added: Vec<(usize, Area, u32)>,
     who: Vec<Key>,
     all: Vec<u32>,
 }
@@ -155,7 +163,29 @@ impl Graph {
                 }
             }
         }
-        Graph { lines: lines.into_iter().map(Lines::built).collect(), who, all }
+        Graph { late: lines.iter().map(|_| Lines::default()).collect(), lines: lines.into_iter().map(Lines::built).collect(), added: Vec::new(), who, all }
+    }
+
+    /// More formulas
+    pub(crate) fn add(&mut self, more: Vec<(Key, Reads)>) {
+        let mut touched = HashSet::new();
+        for (key, reads) in more {
+            let n = self.who.len() as u32;
+            self.who.push(key);
+            if reads.all {
+                self.all.push(n);
+            } else {
+                touched.extend(reads.areas.iter().map(|a| a.0));
+                self.added.extend(reads.areas.into_iter().map(|(s, a)| (s, a, n)));
+            }
+        }
+        for s in touched {
+            self.late[s] = Lines::built(self.added.iter().filter(|a| a.0 == s).map(|(_, area, who)| Item { area: *area, who: *who }).collect());
+        }
+    }
+    /// So many came later that it is best made anew
+    pub(crate) fn is_crowded(&self) -> bool {
+        self.added.len() > 20_000
     }
 
     /// Every formula the changed cells reach, through others too
@@ -174,8 +204,9 @@ impl Graph {
             }
             let Some((s, r, c)) = queue.pop_front() else { break };
             self.lines[s].hit(r, c, &mut told);
+            self.late[s].hit(r, c, &mut told);
         }
-        self.lines.iter_mut().for_each(Lines::back);
+        self.lines.iter_mut().chain(&mut self.late).for_each(Lines::back);
         out
     }
 }

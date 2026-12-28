@@ -121,8 +121,10 @@ const APP = `() => {
     window.asked.push(ask);
     if (ask.do === "open") return { session: 7 };
     if (ask.do === "look") { const v = get([ask.sheet, ask.row, ask.column].join("|")); return { text: v === null ? "as it was" : String(v), fixed: ask.row === 0 ? "The headings of a table can't be changed here." : null }; }
-    if (ask.do === "set") {
+    if (ask.do === "set" || ask.do === "paste" || ask.do === "fill") {
+      if (ask.do !== "set") ask = { ...ask, cells: [[ask.area[0], ask.area[1], "5"]] };
       if (ask.cells.some((c) => c[2] === "x")) throw "This can't be typed here.";
+      if (ask.cells.some((c) => c[2] === "=1+")) throw "This formula can't be read. Look at its brackets, commas and quotes.";
       const to = [];
       for (const [r, c, t] of ask.cells) { const n = Number(t); to.push([[ask.sheet, r, c].join("|"), t === "" ? null : Number.isNaN(n) ? t : n]); if (c === 1) to.push([[ask.sheet, r, 2].join("|"), { stale: true }]); }
       steps.length = done;
@@ -370,7 +372,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const known = () => p.until("p.view.still && !p.querySelector('.pv-line textarea').readOnly", `what stands in the cell ${at}`);
   const type = async (text) => { for (const l of text) await p.key(l, l.toUpperCase().charCodeAt(0), l); };
   const line = () => p.run("p.querySelector('.pv-line textarea').value"), save = "p.querySelector('.pv-tools c-button button')";
-  const asked = (what) => p.run(`JSON.stringify(window.asked.filter((a) => a.do === '${what}').map(({ do: _, order, year, session, ...a }) => a))`);
+  const asked = (what) => p.run(`JSON.stringify(window.asked.filter((a) => a.do === '${what}').map(({ do: _, order, now, session, ...a }) => a))`);
   hold(await p.run(`window.asked.length === 0 && ${save}.disabled && !p.holds()`), `nothing is asked of the app before a cell is chosen ${at}`);
   await press(3, "B");
   await known();
@@ -432,6 +434,21 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await p.keep("chosen");
     const had = [await cell(8, "C"), await cell(8, "D"), await cell(9, "C"), await cell(9, "D")];
     hold(await clip("copy") === `${had[0]}\t${had[1]}\n${had[2]}\t${had[3]}`, `they are copied as they are seen: ${had}`);
+    // put back in the same file: the cells themselves, not their words
+    await press(12, "B"); await known();
+    await clip("paste", `${had[0]}\t${had[1]}\r\n${had[2]}\t${had[3]}\r\n`);
+    await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'B12:C13'", "put in again");
+    hold(await asked("copy") === '[{"sheet":"Budget","area":[7,2,8,3],"cut":false}]' && await asked("paste") === '[{"sheet":"Budget","area":[11,1,11,1]}]', `cells copied here go on as they are: ${await asked("copy")} ${await asked("paste")}`);
+    await p.run(`p.querySelector('.over').dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await p.until("window.asked.some((a) => a.do === 'fill')", "filled down");
+    hold(await asked("fill") === '[{"sheet":"Budget","area":[11,1,12,2],"across":false}]', `Ctrl+D fills down: ${await asked("fill")}`);
+    // a formula that is refused stays in its cell, to be put right
+    await press(15, "B"); await known(); await type("=1+"); await p.key("Enter", 13);
+    await p.until("p.view.still && !p.querySelector('.room > textarea').hidden && p.querySelector('.pv-line-said').textContent.includes(\"can't be read\")", "a formula refused");
+    hold(await line() === "=1+" && await p.run("p.querySelector('.pv-line .name').textContent") === "B15", "what was typed is still there");
+    await p.key("Escape", 27);
+    await press(8, "C");
+    await p.run(`p.querySelector('.over').dispatchEvent(new PointerEvent('pointerdown', { clientX: ${x}, clientY: ${y}, shiftKey: true, bubbles: true, pointerType: 'pen' }))`);
     await p.key("Delete", 46);
     await p.until("p.view.still && p.holds()", "emptied");
     hold(JSON.parse(await asked("set")).at(-1).cells.map((c) => c.join()).join(" ") === "7,2, 7,3, 8,2, 8,3,", "Delete empties what is chosen, and no more");

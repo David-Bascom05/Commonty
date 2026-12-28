@@ -87,7 +87,8 @@ async function styles(zip, file, colours, date, from1904) {
     look.write = made.get(code);
     return look;
   });
-  return looks.length ? looks : [plain];
+  // the file's own formats, for a style made later
+  return Object.assign(looks.length ? looks : [plain], { codes });
 }
 
 // Texts used by many cells, each once: kept as the file has them, read when shown
@@ -257,5 +258,5 @@ export async function xlsx(b, date) {
   const book = { zip, budget, from1904, texts: new Texts(shared && zip.has(shared) ? await zip.read(shared) : null), looks: await styles(zip, ofType(names, "styles"), await theme(zip, ofType(names, "theme")), date, from1904) };
   return { names: seen.map((s) => s.name), first: Math.max(0, seen.indexOf(active)), left, looks: book.looks, sheet: (i) => sheet(book, seen[i]),
     // a style made since: like another, but for its format's number
-    style: (n, like, id) => { const code = built(id, date); book.looks[n] = { ...(book.looks[like] ?? book.looks[0]), format: code, write: code === null ? null : format(code, from1904) }; } };
+    style: (n, like, id) => { const code = book.looks.codes?.get(id) ?? built(id, date); book.looks[n] = { ...(book.looks[like] ?? book.looks[0]), format: undefined, write: code === null ? null : format(code, from1904) }; } };
 }

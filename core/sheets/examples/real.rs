@@ -16,8 +16,8 @@ fn main() {
                 let opened = t.elapsed();
                 let (mut changed, mut stale, mut fixed) = (0, 0, 0);
                 for s in 0..64 {
-                    for (r, c, v) in [(0, 0, "4711"), (3, 1, "words & <more>"), (40, 9, "12/24/2026")] {
-                        match b.set(s, &[(r, c, v.into())], Order::Mdy, 2026) {
+                    for (r, c, v) in [(0, 0, "4711"), (3, 1, "words & <more>"), (40, 9, "12/24/2026"), (41, 9, "=SUM(A1:B9)+1"), (42, 9, "=IFS(A1=4711,\"yes\",TRUE,\"no\")")] {
+                        match b.set(s, &[(r, c, v.into())], Order::Mdy, 46_382.5) {
                             Ok(c) => { changed += 1; stale = c.stale }
                             Err(_) => fixed += 1,
                         }

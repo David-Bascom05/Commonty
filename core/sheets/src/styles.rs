@@ -81,6 +81,14 @@ fn built_in(id: u32) -> Shape {
 }
 
 impl Styles {
+    /// The number of a style's format
+    pub(crate) fn format(&self, n: u32) -> u32 {
+        self.ids.get(n as usize).copied().or_else(|| self.made(n).map(|m| m.1)).unwrap_or(0)
+    }
+    /// Whether a format of this number, used in the file, writes days
+    pub(crate) fn is_day(&self, id: u32) -> bool {
+        self.ids.iter().position(|i| *i == id).is_some_and(|i| matches!(self.all[i].shape, Shape::Date | Shape::Both))
+    }
     pub(crate) fn read(xml: Option<&str>) -> Result<Styles, Refused> {
         let plain = Style { shape: Shape::General, locked: true };
         let (mut own, mut all, mut ids, mut inside) = (HashMap::new(), Vec::new(), Vec::new(), false);
@@ -138,8 +146,9 @@ impl Styles {
             return None;
         }
         self.added.push((like, id));
+        let shape = self.ids[..self.of_file].iter().position(|i| *i == id).map_or_else(|| built_in(id), |i| self.all[i].shape);
         self.ids.push(id);
-        self.all.push(Style { shape: built_in(id), locked: self.all[like as usize].locked });
+        self.all.push(Style { shape, locked: self.all[like as usize].locked });
         Some(self.all.len() as u32 - 1)
     }
 

@@ -32,7 +32,8 @@ adopt("preview-sheets-edit", `
 
 // the order this region writes a day in
 const ORDER = (() => { const s = regional().replace(/[^mdy]/g, "").replace(/(.)\1+/g, "$1"); return ["mdy", "dmy"].includes(s) ? s : "ymd"; })();
-const year = () => new Date().getFullYear();
+// this moment here, in days from 1900 as Excel counts them
+const moment = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) / 864e5 + 25_569; };
 
 /// Cells as programs put them on the clipboard: lines and tabs, one with either in quotes
 export function cellsOf(text) {
@@ -59,6 +60,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   let now = null; // what is being typed: { was, bar, moves }
   let known = { text: "", fixed: null, key: "" }, state = { undo: false, redo: false, unsaved: false, stale: 0 };
   let busy = 0, asked = 0, words = null, dragging = false, then = null; // then: chosen once its sheet is there
+  let taken = null; // copied here: { text, rows, columns }; the app holds the cells themselves
 
   const icon = (label, sign, f) => el("c-iconbutton", { label, icon: sign, onclick: f, disabled: true });
   const undoes = icon("Undo", "undo", () => step("undo")), redoes = icon("Redo", "redo", () => step("redo"));
@@ -131,7 +133,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     const mine = ++asked;
     turn(async () => {
       if (mine !== asked) return;
-      const got = await asks({ do: "look", sheet, row: r, column: c, order: ORDER, year: year() });
+      const got = await asks({ do: "look", sheet, row: r, column: c, order: ORDER, now: moment() });
       if (mine !== asked || ended) return;
       known = { key, text: got.text, fixed: got.fixed };
       if (now) return;
@@ -180,12 +182,25 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     buttons();
   }
   function set(cells) {
+    if (cells.length) changes({ do: "set", cells, order: ORDER }, cells.length === 1 && cells[0][2].startsWith("=") ? cells[0] : null);
+  }
+  // `sum`: a formula typed, [row, column, text]: one that is refused goes back into its cell, to be put right
+  function changes(what, sum = null) {
     const sheet = view.name();
-    if (!cells.length) return;
     tell(null);
     turn(async () => {
-      try { heard(await asks({ do: "set", sheet, cells, order: ORDER, year: year() })); } catch (e) { known.key = ""; look(); throw e; }
+      try { heard(await asks({ do: what.do, sheet, ...what, now: moment() })); } catch (e) {
+        known.key = "";
+        if (sum && !now && !ended && at && view.name() === sheet) { choose(sum[0], sum[1]); last.then(() => { if (!now && !ended && at && at.r === sum[0] && at.c === sum[1]) begin(sum[2], false); }); } else look();
+        throw e;
+      }
     });
+  }
+  const area = () => [top(), left(), bottom(), right()];
+  // the first row chosen into the others, or the row above into the one; or columns so
+  function fill(across) {
+    const [t, l, b, r] = area(), one = across ? l === r : t === b, from = across ? [t, one ? l - 1 : l, b, r] : [one ? t - 1 : t, l, b, r];
+    if (from[0] >= 0 && from[1] >= 0) changes({ do: "fill", area: from, across });
   }
   function step(way) { end(true); tell(null); turn(async () => heard(await asks({ do: way }), true)); }
   function save() {
@@ -207,7 +222,16 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     return out;
   }
   function clear() { const all = chosen((r, c) => [r, c, ""]); if (all) set(all); else tell("That is more cells than can be changed at once."); }
+  const plain = (text) => text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
   function paste(text) {
+    // copied here, and nothing since: the cells themselves, with their formulas and looks
+    if (taken && plain(text) === plain(taken.text)) {
+      const times = (all, one) => (all % one ? 1 : all / one), [t, l, b, r] = area(), s = view.sheet();
+      changes({ do: "paste", area: [t, l, b, r] });
+      at = { r: t, c: l, r2: Math.min(s.shown - 1, t + taken.rows * times(b - t + 1, taken.rows) - 1), c2: Math.min(s.lefts.length - 2, l + taken.columns * times(r - l + 1, taken.columns) - 1) };
+      view.redraw();
+      return;
+    }
     let rows = cellsOf(text);
     const s = view.sheet(), out = [];
     // one is put into every cell chosen
@@ -256,6 +280,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     else if (key === "End") { done(); choose(mod ? s.rows - 1 : e.shiftKey ? at.r2 : at.r, s.columns - 1, e.shiftKey); }
     else if (key === "F2") { done(); change(); }
     else if (key === "Delete" || key === "Backspace") { done(); clear(); }
+    else if (mod && !e.shiftKey && !e.altKey && /^[dr]$/i.test(key)) { done(); fill(key.toLowerCase() === "r"); }
     else if (mod && key.toLowerCase() === "a") { done(); choose(0, 0); choose(s.rows - 1, s.columns - 1, true); }
     // the letter itself goes into the cell
     else if (key.length === 1 && !mod && !e.altKey) { e.stopPropagation(); begin("", true); if (!now) e.preventDefault(); }
@@ -285,6 +310,8 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     e.preventDefault();
     if (!words?.text && words?.text !== "") { tell(words ? "One moment: these cells are still being read." : "That is more cells than can be copied at once."); return; }
     e.clipboardData.setData("text/plain", words.text);
+    const mine = taken = { text: words.text, rows: bottom() - top() + 1, columns: right() - left() + 1 }, what = { do: "copy", sheet: view.name(), area: area(), cut: gone };
+    turn(async () => { try { await asks(what); } catch (e) { if (taken === mine) taken = null; throw e; } });
     if (gone) clear();
   }
   body.addEventListener("keydown", keys);

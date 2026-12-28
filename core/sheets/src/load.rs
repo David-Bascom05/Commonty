@@ -53,6 +53,10 @@ pub(crate) struct Loaded {
     pub(crate) names: HashMap<(Option<usize>, String), Option<Expr>>,
     pub(crate) tables: Vec<Table>,
     pub(crate) from_1904: bool,
+    /// everything is to be worked out on opening
+    pub(crate) undone: bool,
+    /// not worked out by what is shown, "precision as displayed"
+    pub(crate) exact: bool,
 }
 
 pub(crate) fn load(p: &Package) -> Result<Loaded, Refused> {
@@ -66,8 +70,10 @@ pub(crate) fn load(p: &Package) -> Result<Loaded, Refused> {
     let named = links(p, &main)?;
     let xml = p.text(&main)?;
     let (mut t, mut places, mut names, mut from_1904) = (Tags::new(&xml), Vec::new(), Vec::new(), false);
+    let (mut undone, mut exact) = (false, true);
     while let Some(tag) = t.next()? {
         match tag.name {
+            "calcPr" if tag.open => (undone, exact) = (tag.on("fullCalcOnLoad").unwrap_or(false), tag.on("fullPrecision").unwrap_or(true)),
             "workbookPr" if tag.open => from_1904 = tag.on("date1904").unwrap_or(false),
             "sheet" if tag.open => {
                 let to = tag.attr("id").and_then(|id| named.get(&*id)).filter(|(k, f)| k == "worksheet" && p.has(f));
@@ -91,10 +97,10 @@ pub(crate) fn load(p: &Package) -> Result<Loaded, Refused> {
         Some(f) => texts(&p.text(&f)?)?,
         None => Vec::new(),
     };
-    let mut out = Loaded { main, styles_file, sheets: Vec::new(), styles, formulas: vec![Formula::none()], names: names.into_iter().collect(), tables: Vec::new(), from_1904 };
+    let mut out = Loaded { main, styles_file, sheets: Vec::new(), styles, formulas: vec![Formula::none()], names: names.into_iter().collect(), tables: Vec::new(), from_1904, undone, exact };
     let mut left = CELLS;
     for (name, file) in places {
-        let mut s = Sheet { name, file, ..Sheet::default() };
+        let mut s = Sheet { low: name.to_lowercase(), name, file, ..Sheet::default() };
         if let Some(file) = s.file.clone() {
             cells(&p.text(&file)?, &shared, from_1904, &mut s, &mut out.formulas, &mut left)?;
             for (kind, f) in links(p, &file)?.into_values() {
@@ -109,7 +115,7 @@ pub(crate) fn load(p: &Package) -> Result<Loaded, Refused> {
                         "table" if tag.open => {
                             let area = tag.attr("ref").and_then(|r| Area::read(&r)).ok_or(DAMAGED)?;
                             let name = tag.attr("displayName").or_else(|| tag.attr("name")).unwrap_or_default().to_lowercase();
-                            table = Some(Table { name, sheet: out.sheets.len(), area, head: tag.num("headerRowCount").unwrap_or(1).min(1), columns: Vec::new() });
+                            table = Some(Table { name, sheet: out.sheets.len(), area, head: tag.num("headerRowCount").unwrap_or(1).min(1), foot: tag.num("totalsRowCount").unwrap_or(0).min(1), columns: Vec::new() });
                         }
                         "tableColumn" if tag.open => {
                             if let Some(t) = &mut table {
@@ -181,6 +187,9 @@ fn cells(xml: &str, shared: &[Arc<str>], from_1904: bool, s: &mut Sheet, formula
                 }
                 before = Some(r);
                 c = 0;
+                if tag.on("hidden") == Some(true) {
+                    s.hidden.insert(r);
+                }
                 if let Some(n) = tag.num("s").filter(|_| tag.on("customFormat") == Some(true)) {
                     s.row_looks.insert(r, n);
                 }
@@ -195,7 +204,7 @@ fn cells(xml: &str, shared: &[Arc<str>], from_1904: bool, s: &mut Sheet, formula
                     return Err(DAMAGED);
                 }
                 let (style, kind) = (tag.num("s").unwrap_or(0), tag.attr("t").unwrap_or("n".into()));
-                let (mut value, mut formula) = (Value::Empty, 0);
+                let (mut value, mut formula, mut bare) = (Value::Empty, 0, false);
                 if !tag.close {
                     loop {
                         let x = t.next()?.ok_or(DAMAGED)?;
@@ -219,19 +228,25 @@ fn cells(xml: &str, shared: &[Arc<str>], from_1904: bool, s: &mut Sheet, formula
                                     }
                                     let array = x.attr("t").as_deref() == Some("array");
                                     let tree = if known || array { formula::read(&text, r, c) } else { None };
-                                    formulas.push(Formula { text: text.into(), at: (r, c), tree, shared: group });
+                                    let over = if array { x.attr("ref").and_then(|a| Area::read(&a)) } else { None };
+                                    formulas.push(Formula { shared: group, over, ..Formula::of(text.into(), (r, c), tree) });
                                 }
                             }
                             "v" if x.open && !x.close => {
                                 let raw = t.words()?;
                                 value = read(&kind, raw, shared, from_1904)?;
                             }
+                            // a formula that comes to no letters
+                            "v" => bare = x.open && kind == "str",
                             _ => {}
                         }
                     }
                 }
+                if bare && value == Value::Empty {
+                    value = Value::Text("".into());
+                }
                 *left = left.checked_sub(1).ok_or(TOO_LARGE)?;
-                s.column(c).push(r, Cell { value, style, formula, stale: false }).ok_or(DAMAGED)?;
+                s.column(c).push(r, Cell { value, style, formula, ..Cell::default() }).ok_or(DAMAGED)?;
                 c += 1;
             }
             "col" if s.column_looks.len() < COLUMNS as usize => {
@@ -261,6 +276,10 @@ fn cells(xml: &str, shared: &[Arc<str>], from_1904: bool, s: &mut Sheet, formula
     for (r, c, g) in waiting {
         let f = *groups.get(&g).ok_or(DAMAGED)?;
         s.column(c).get_mut(r).ok_or(DAMAGED)?.formula = f;
+    }
+    // a program that works nothing out may write a formula and no result
+    for cell in s.columns.iter_mut().flat_map(|c| &mut c.cells) {
+        cell.stale = cell.formula != 0 && cell.value == Value::Empty;
     }
     Ok(())
 }
