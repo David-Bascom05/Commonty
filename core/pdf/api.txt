@@ -331,6 +331,7 @@ crate::links: #[derive(Clone, Debug, PartialEq)] pub enum Goal
 crate::links: #[derive(Clone, Debug, PartialEq)] pub enum Goal :: Address(String)
 crate::links: #[derive(Clone, Debug, PartialEq)] pub enum Goal :: Page(usize, Option<f64>)
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub at: ObjId
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub depth: usize
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub goal: Option<Goal>
 crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub title: String

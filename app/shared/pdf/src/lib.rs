@@ -16,7 +16,7 @@
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
-use commonty_pdf_edit::{crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -496,6 +496,11 @@ impl Viewer {
         if let Some(which) = runs(&action["run"]) {
             return self.run(which, &action["run"], cancel);
         }
+        if !action["contents"].is_null() {
+            let to = action["contents"].as_array().and_then(|a| a.iter().map(entry).collect::<Option<Vec<Entry>>>()).ok_or(Refused::OtherFile)?;
+            let make = std::panic::AssertUnwindSafe(|| contents(&self.doc, &to, cancel));
+            return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
+        }
         if action["marks"].is_null() {
             if !guests.is_empty() {
                 return self.mixed(&action["pages"], guests, cancel);
@@ -955,6 +960,14 @@ impl Sessions {
             _ => Err("unknown action".into()),
         }
     }
+}
+
+/// A line of the contents list: `{ "title", "depth" }` with its place in the list as it was (`"of"`), or the `"page"` it
+/// goes to and how far `"down"`
+fn entry(l: &Value) -> Option<Entry> {
+    let whole = |k: &str| usize::try_from(l[k].as_u64()?).ok();
+    let to = if l["of"].is_null() { To::Page(whole("page")?, l["down"].as_f64()?) } else { To::There(whole("of")?) };
+    Some(Entry { title: l["title"].as_str()?.into(), depth: whole("depth")?, to })
 }
 
 fn runs(to: &Value) -> Option<Runs> {

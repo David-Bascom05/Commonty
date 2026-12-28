@@ -61,6 +61,17 @@ also after the page's text was changed. Taken off, the file is written anew with
 - Numbers of another program are part of the page to us: Edit text or Redact takes them off.
 - A signed PDF is refused.
 
+## The contents list (`contents.rs`)
+
+Other programs call its lines bookmarks. `app/web/shared/pdf/contents.js`, under More: each line with its title and its page, and a
+menu to move it, with the lines under it, up, down, under another or out. The window sends the whole list as it is to be; a line that was
+there is named by its place in the list as it was.
+
+- A line that stays keeps its object: where it goes, its colour, whether it was closed. One given another page is a new one.
+- What a removed or renamed line said leaves the file: it is written anew. A signed file only gets an update, and keeps the old words.
+- A list of over 5,000 lines or 16 deep was not read whole, and is refused rather than cut. The window takes 1,000.
+- The list is read back, and each line must have its title, its depth and its goal.
+
 ## Pages of another PDF (`join.rs`)
 
 Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window
@@ -276,7 +287,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Crop | yes | yes, white edges by itself | different: by hand |
 | Page numbers, also with leading zeros and words | yes | yes | same (`running.rs`) |
 | Watermark | words or a picture | words or a picture | different: words |
-| Bookmarks made, renamed, moved | yes | yes | missing |
+| Bookmarks made, renamed, moved | yes | yes | same (`contents.rs`) |
 | Two versions compared | yes | yes | missing |
 | Text of the page changed | yes | yes | different: a line or a paragraph; not slanted, not in a drawing |
 | Pictures put on | yes | yes | same, JPEG and PNG |
@@ -303,7 +314,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | To and from Word, Excel | yes | yes | not here: belongs to the documents app |
 | Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
 
-What is missing is built in this order, most used first: bookmarks, comparing, every place of a word, splitting into many,
+What is missing is built in this order, most used first: comparing, every place of a word, splitting into many,
 title and hidden things, then the others.
 
 ## What it does not do

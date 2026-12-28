@@ -72,6 +72,13 @@ A total adds itself up while you type. Some forms work a box out in a way Common
 
 **Delete** also takes off a field the PDF already had. A field you saved cannot be moved: delete it and add it again.
 
+## Make or change the contents list
+
+1. Open the PDF in Files, go to a page, then choose **More** and **Change the contents list**.
+2. Choose **Add this page** and type a title. The number beside it is the page the line goes to.
+3. To move a line, put it under another or remove it, choose the three dots beside it. The lines under it go with it.
+4. Choose **Save**.
+
 ## Number the pages, or put a watermark on them
 
 1. Open the PDF in Files, then choose **More** and **Page numbers** or **Watermark**.
