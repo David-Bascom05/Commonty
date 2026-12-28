@@ -280,7 +280,7 @@ function load(page, here) {
     show(page, l);
     if (wantTitle) { const id = wantTitle; wantTitle = null; openTitle(id); }
     // an upload under way since the page was last open
-    ask({ do: "importState" }).then((s) => { if (s.running) followAdding(); }, () => {});
+    ask({ do: "importState" }).then((s) => { if (s.running || s.waiting) followAdding(); }, () => {});
     refreshed(page, again, 0);
   }, (e) => {
     opened = true;
@@ -1538,6 +1538,8 @@ let following = false;
 async function followAdding() {
   if (following) return;
   following = true;
+  // an import a lock stopped goes on a moment after the unlock: looked for a minute
+  const until = performance.now() + 60_000;
   try {
     for (;;) {
       const s = await ask({ do: "importState" }).catch(() => null);
@@ -1545,6 +1547,7 @@ async function followAdding() {
       adding = s.running ? (s.adding ?? []).filter((a) => a.done < a.of || !a.of) : [];
       const page = document.querySelector(".mv-page");
       if (page) drawAdding(page);
+      if (!s.running && s.waiting && !s.done && page && performance.now() < until) { await new Promise((ok) => setTimeout(ok, 1000)); continue; }
       if (!s.running) {
         if (s.errors?.length) fail(s.errors.join("\n"));
         const said = importSaid(s);

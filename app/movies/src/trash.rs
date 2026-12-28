@@ -47,3 +47,52 @@ fn a_film_added_twice_is_there_once() {
     let title = d.movies(&json!({ "do": "title", "id": home["films"][0] })).unwrap();
     assert_eq!(title["videos"].as_array().map(Vec::len), Some(1), "{title}");
 }
+
+// Locked while a film is going up, then unlocked, or the app begun anew: the
+// import goes on by itself, and each film is there once
+#[test]
+fn an_import_a_lock_stopped_goes_on_after_the_unlock() {
+    use commonty_app_device::testing::{again, PIN};
+    use std::time::{Duration, Instant};
+    crate::register();
+    let until = |what: &str, f: &dyn Fn() -> bool| {
+        let t = Instant::now();
+        while !f() { assert!(t.elapsed() < Duration::from_secs(20), "{what}"); std::thread::sleep(Duration::from_millis(20)); }
+    };
+    for anew in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let from = tempfile::tempdir().unwrap();
+        let first = crate::e2e_no_wait::film(from.path());
+        // a file whose bytes do not come until they are written: the import stands at it
+        let stands = from.path().join("Slow Test (2023).mp4");
+        assert!(std::process::Command::new("mkfifo").arg(&stands).status().unwrap().success());
+        let last = from.path().join("Third Test (2022).mp4");
+        std::fs::write(&last, [std::fs::read(&first).unwrap(), vec![3; 100]].concat()).unwrap();
+        let mut d = that_knows(tmp.path(), KNOWN[0]);
+        d.movies_import_picked(vec![first.clone(), stands.clone(), last], false).unwrap();
+        let at = d.clone();
+        let adds = std::thread::spawn(move || at.movies_import_run(&json!({ "titles": [{ "at": 0 }, { "at": 1 }, { "at": 2 }] })));
+        until("the second film's turn", &|| d.movies_import_state()["current"] == "Slow Test (2023).mp4");
+        d.lock(commonty_app_core::lock::Why::Asked);
+        // its bytes come now, to an import that is over
+        let bytes = [std::fs::read(&first).unwrap(), vec![2; 100]].concat();
+        while !adds.is_finished() {
+            use std::os::unix::fs::OpenOptionsExt;
+            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(0o4000).open(&stands) { let _ = std::io::Write::write_all(&mut f, &bytes); }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = adds.join().unwrap();
+        std::fs::remove_file(&stands).unwrap();
+        std::fs::write(&stands, &bytes).unwrap();
+        if anew { drop(d); d = again(tmp.path()); }
+        d.unlock(Some(PIN)).unwrap();
+        let films = || d.movies(&json!({ "do": "open" })).unwrap()["films"].as_array().unwrap().len();
+        until("the films left are added by themselves", &|| films() == 3 && d.movies_import_state()["running"] == false);
+        let st = d.movies_import_state();
+        assert_eq!((&st["errors"], &st["already"], &st["done"]), (&json!([]), &json!([]), &json!(2)), "{st}");
+        assert_eq!(st["waiting"], false);
+        // nothing is left to go on with
+        d.movies_resume();
+        assert_eq!(d.movies_import_state()["done"], 2);
+    }
+}

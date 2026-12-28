@@ -118,6 +118,27 @@ pub struct Importing {
     reading: (String, u64, u64),
 }
 
+/// A file an import still has to add, kept on this device until it is in: a
+/// lock or the app closed stops an import, and the next unlock goes on with it.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Job {
+    space: String,
+    kind: Kind,
+    name: String,
+    year: Option<u32>,
+    path: PathBuf,
+    parsed: commonty_movies_core::name::Parsed,
+}
+const PENDING: &str = "import-pending";
+fn pending(o: &Opened) -> Result<Vec<Job>, String> {
+    let kept = o.lib.read().unwrap_or_else(|e| e.into_inner()).local(PENDING)?;
+    kept.map_or(Ok(Vec::new()), |b| serde_json::from_slice(&b).map_err(|e| format!("the list of films still to add does not read: {e}")))
+}
+fn keep_pending(o: &Opened, list: &[Job]) {
+    let kept = serde_json::to_vec(list).map_err(|e| e.to_string()).and_then(|b| o.lib.read().unwrap_or_else(|e| e.into_inner()).put_local(PENDING, &b));
+    if let Err(e) = kept { eprintln!("movies: the import's list was not kept: {e}"); }
+}
+
 /// The device locked: what is not in its memory yet (sitting.rs).
 pub fn forget() {
     crate::movies_convert::forget();
@@ -299,6 +320,8 @@ pub trait MoviesExt {
     fn movies_import_dropped(&self) -> Result<Value, String>;
     fn movies_import_state(&self) -> Value;
     fn movies_import_run(&self, action: &Value) -> Result<(), String>;
+    fn movies_import_jobs(&self, fresh: Vec<Job>) -> Result<(), String>;
+    fn movies_resume(&self);
     fn movies_lookup(&self, action: &Value);
     fn movies_words(&self, space: &str);
     fn tmdb_token(&self) -> Option<String>;
@@ -663,50 +686,88 @@ impl MoviesExt for Device {
     }
 
     fn movies_import_state(&self) -> Value {
-        mem(self, |m| import_state(&m.importing)).unwrap_or_else(|| json!({ "plan": [], "running": false, "adding": [] }))
+        let Some(mut st) = mem(self, |m| import_state(&m.importing)) else { return json!({ "plan": [], "running": false, "adding": [] }) };
+        // files an import a lock stopped still has to add
+        let waits = st["running"] == json!(false) && self.dir.join("movies").exists() && opened(self, ME).and_then(|o| pending(&o)).is_ok_and(|l| !l.is_empty());
+        st["waiting"] = json!(waits);
+        st
     }
 
     /// Add what the screen settled on: `titles` [{ at, name, year, kind, skip }].
     /// Runs on its own thread; the screen reads `importState`.
     fn movies_import_run(&self, action: &Value) -> Result<(), String> {
         self.movies_unlocked()?;
-        let s = self.this_sitting().ok_or("locked")?;
-        let note = |f: &dyn Fn(&mut Importing)| { s.memory(|m: &mut Mem| f(&mut m.importing)); };
-        let jobs = s.memory(|m: &mut Mem| {
-            let st = &mut m.importing;
-            if st.running { return Err("already adding".to_string()); }
+        // into the library the window showed when Import ran
+        let space = space_of(action)?;
+        let jobs = mem(self, |m| {
+            let st = &m.importing;
             let mut jobs = Vec::new();
             for e in action["titles"].as_array().into_iter().flatten() {
                 let Some(t) = e["at"].as_u64().and_then(|i| st.plan.get(i as usize)) else { continue };
                 if e["skip"].as_bool() == Some(true) { continue; }
                 let name = e["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&t.name).to_string();
                 let year = e["year"].as_u64().and_then(|y| u32::try_from(y).ok()).or(t.year);
-                for (f, p) in t.files.iter().zip(&t.parsed) { jobs.push((t.kind, name.clone(), year, st.files[*f].0.clone(), p.clone())); }
+                for (f, p) in t.files.iter().zip(&t.parsed) {
+                    jobs.push(Job { space: space.clone(), kind: t.kind, name: name.clone(), year, path: st.files[*f].0.clone(), parsed: p.clone() });
+                }
             }
+            jobs
+        }).ok_or("locked")?;
+        self.movies_import_jobs(jobs)
+    }
+
+    /// An import a lock or the app's end stopped goes on, after the unlock.
+    /// Not while the person is choosing another: that one takes these along.
+    fn movies_resume(&self) {
+        if !self.dir.join("movies").exists() || mem(self, |m| m.importing.running || !m.importing.plan.is_empty()) != Some(false) { return; }
+        match opened(self, ME).and_then(|o| pending(&o)) {
+            Ok(list) if list.is_empty() => {}
+            Ok(_) => if let Err(e) = self.movies_import_jobs(Vec::new()) { eprintln!("movies: the import did not go on: {e}"); },
+            Err(e) => eprintln!("movies: {e}"),
+        }
+    }
+
+    // `fresh`, after what an import before it left
+    fn movies_import_jobs(&self, fresh: Vec<Job>) -> Result<(), String> {
+        let s = self.this_sitting().ok_or("locked")?;
+        let note = |f: &dyn Fn(&mut Importing)| { s.memory(|m: &mut Mem| f(&mut m.importing)); };
+        let mine = opened(self, ME)?;
+        // a list that does not read is left as it is, and this import not kept
+        let (mut left, keeps) = match pending(&mine) { Ok(l) => (l, true), Err(e) => { eprintln!("movies: {e}"); (Vec::new(), false) } };
+        // one of them may have come in just before the stop: nothing to say of it
+        let first = left.first().map(|j| j.path.clone());
+        s.memory(|m: &mut Mem| {
+            let st = &mut m.importing;
+            if st.running { return Err("already adding".to_string()); }
+            left.retain(|l| fresh.iter().all(|f| (&f.path, &f.space) != (&l.path, &l.space)));
+            left.extend(fresh);
             st.running = true;
-            st.total = jobs.len();
+            st.total = left.len();
             st.done = 0;
-            st.of = jobs.iter().map(|j| std::fs::metadata(&j.3).map_or(0, |m| m.len())).sum();
+            st.of = 0;
             st.bytes = 0;
             st.errors.clear();
             st.already.clear();
             st.adding.clear();
-            for j in &jobs {
-                let len = std::fs::metadata(&j.3).map_or(0, |m| m.len());
-                match st.adding.iter_mut().find(|a| a.0 == j.1) { Some(a) => a.1 += len, None => st.adding.push((j.1.clone(), len, 0)) }
+            for j in &left {
+                let len = std::fs::metadata(&j.path).map_or(0, |m| m.len());
+                st.of += len;
+                match st.adding.iter_mut().find(|a| a.0 == j.name) { Some(a) => a.1 += len, None => st.adding.push((j.name.clone(), len, 0)) }
             }
-            Ok(jobs)
+            Ok(())
         }).ok_or("locked")??;
-        // into the library the window showed when Import ran
-        let space = space_of(action)?;
-        let o = opened(self, &space)?;
+        if keeps { keep_pending(&mine, &left); }
         let now = commonty_app_device::device::now() as i64;
-        for (kind, name, year, path, parsed) in jobs {
+        let mut spaces = std::collections::BTreeSet::new();
+        while let Some(Job { space, kind, name, year, path, parsed }) = left.first().cloned() {
+            // locked: it goes on after the next unlock
+            if !s.now() || self.movies_unlocked().is_err() { return Ok(()); }
             let file = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let size = std::fs::metadata(&path).map_or(0, |m| m.len());
             note(&|st| st.current = file.clone());
+            let o = opened(self, &space);
             // each file its own session of a shared library, committed when it is in
-            let res = self.with_movies(&space, true, |b, _| {
+            let res = o.and_then(|o| self.with_movies(&space, true, |b, _| {
                 let p = path.clone();
                 // each read counted on its title's cover as it goes up
                 let (sitting, at) = (s.clone(), name.clone());
@@ -748,13 +809,18 @@ impl MoviesExt for Device {
                     }
                 }
                 Ok::<_, String>(false)
-            });
+            }));
+            if res.is_err() && (!s.now() || self.movies_unlocked().is_err()) { return Ok(()); }
+            left.remove(0);
+            if keeps { keep_pending(&mine, &left); }
+            spaces.insert(space);
             note(&|st| {
                 st.done += 1;
                 st.bytes += size;
                 st.reading = Default::default();
                 if let Some(a) = st.adding.iter_mut().find(|a| a.0 == name) { a.2 += size; }
                 match &res {
+                    Ok(true) if first.as_ref() == Some(&path) => {}
                     Ok(true) => st.already.push(file.clone()),
                     Ok(false) => {}
                     Err(e) => st.errors.push(format!("{file}: {e}")),
@@ -762,7 +828,7 @@ impl MoviesExt for Device {
             });
         }
         note(&|st| { st.running = false; st.current.clear(); });
-        self.movies_lookup(&json!({ "space": space }));
+        for space in spaces { self.movies_lookup(&json!({ "space": space })); }
         Ok(())
     }
 
