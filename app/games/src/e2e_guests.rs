@@ -133,10 +133,23 @@ fn a_guest_signs_up_by_link_joins_two_servers_leaves_one_and_is_taken_off() {
     // ann takes gus off craft: from that step the ledger no longer holds him
     let gus_key = gus.account_key().unwrap();
     let after = ask(&ann, json!({ "do": "revoke", "name": "craft", "guest": hex::encode(gus_key) })).unwrap();
-    assert!(after["guests"].as_array().unwrap().is_empty());
+    // no box has heard: the page says so, also at the next start, and he is no guest here
+    let leaving = |v: &Value| v["guests"].as_array().unwrap().iter().map(|g| (g["name"].clone(), g["username"].clone(), g["leaving"].clone())).collect::<Vec<_>>();
+    let still = vec![(json!("Gus"), json!("gus"), json!(true))];
+    assert_eq!(leaving(&after), still);
+    drop(ann);
+    let ann = device("ann");
+    ann.unlock(Some(PIN)).unwrap();
+    assert_eq!(leaving(&ask(&ann, json!({ "do": "told", "name": "craft" })).unwrap()), still);
+    assert!(leaving(&ask(&ann, json!({ "do": "told", "name": "arena" })).unwrap()).is_empty());
     let held = ann.privnet.held().unwrap();
     let g = commonty_network::book::Records::guests(held.as_ref());
     assert!(!commonty_accounts_guests::reach(&g, &gus_key, &commonty_accounts_guests::game_thing(&ann_key, "craft")));
+    // invited again before the box heard: a guest as any other
+    let again = ask(&ann, json!({ "do": "invite", "name": "craft" })).unwrap()["link"].as_str().unwrap().to_string();
+    ask(&gus, json!({ "do": "open", "link": again })).unwrap();
+    let l = ask(&ann, json!({ "do": "list", "name": "craft" })).unwrap();
+    assert_eq!(leaving(&l), vec![(json!("Gus"), json!("gus"), Value::Null)]);
 }
 
 /// A box behind the storage Worker's relay, on this machine: it answers what

@@ -48,6 +48,7 @@ pub trait GuestsExt {
     fn display_name(&self, account: &Key) -> String;
     fn username_of(&self, k: &Key) -> Option<String>;
     fn guests_at(&self, thing: &str) -> Vec<Value>;
+    fn guests_shown(&self, thing: &str) -> Vec<Value>;
     fn guest_servers(&self, account: &Key) -> Vec<Value>;
     fn guest_server_of(&self, account: &Key, thing: &str) -> Result<Value, String>;
     fn game_ask(&self, thing: &str, node: &str, req: Value) -> Option<Value>;
@@ -57,7 +58,8 @@ pub trait GuestsExt {
 
 impl GuestsExt for Device {
     /// The window's guest steps: `invite`, `revoke`, `list` (a server's
-    /// guests), `servers` (a guest's own), `open` (a guest takes a link)
+    /// guests), `told` (those as held here, nothing read: which boxes have
+    /// heard meanwhile), `servers` (a guest's own), `open` (a guest takes a link)
     /// and `leave`
     fn guests(&self, action: &Value) -> Result<Value, String> {
         let account = self.account_key()?;
@@ -66,14 +68,19 @@ impl GuestsExt for Device {
             Some("revoke") => {
                 let thing = thing_of(action, &account)?;
                 let guest = hex32(action["guest"].as_str().ok_or("which guest?")?)?;
+                let was = self.guests_at(&thing).into_iter().find(|g| g["id"] == hex::encode(guest)).unwrap_or_default();
                 self.guest_step(&account, &Act::Revoke { guest: hex::encode(guest), thing: thing.clone() })?;
-                Ok(json!({ "guests": self.guests_at(&thing) }))
+                // off the network once the server's own box has it (taken_off.rs)
+                self.taken_off_now(&thing, &guest, was["name"].as_str().unwrap_or_default(), was["username"].as_str().map(String::from));
+                Ok(json!({ "guests": self.guests_shown(&thing) }))
             }
             Some("list") => {
                 let thing = thing_of(action, &account)?;
                 self.ledger_read(&account);
-                Ok(json!({ "guests": self.guests_at(&thing) }))
+                self.taken_off_ask();
+                Ok(json!({ "guests": self.guests_shown(&thing) }))
             }
+            Some("told") => Ok(json!({ "guests": self.guests_shown(&thing_of(action, &account)?) })),
             Some("servers") => Ok(json!({ "servers": self.guest_servers(&account) })),
             Some("server") => self.guest_server(&account, &thing_of(action, &account)?),
             Some("join") => self.guest_join(&account, &thing_of(action, &account)?),
@@ -176,6 +183,14 @@ impl GuestsExt for Device {
                 json!({ "id": hex::encode(k), "name": name, "username": self.username_of(k), "guest": true })
             })
             .collect()
+    }
+
+    // those, and after them the ones taken off whose box has not heard
+    fn guests_shown(&self, thing: &str) -> Vec<Value> {
+        let mut all = self.guests_at(thing);
+        let off = self.taken_off_of(thing, &all);
+        all.extend(off);
+        all
     }
 
     /// The servers on a guest's list (my_servers.rs): each with its owner
