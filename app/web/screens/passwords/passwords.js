@@ -472,12 +472,12 @@ const day = (at) => (at ? new Date(at).toLocaleDateString() : "");
 async function choose(page, id, version) {
   let c;
   try { c = await ask({ do: "compare", id, version }); } catch (e) { fail(e); return load(page).catch(fail); }
-  const list = parts(c, data?.folders), all = kept(c), take = startsWith(list), out = new Set();
-  const theirs = c.device ? `From ${c.device}` : `From ${day(c.at)}`;
+  const theirs = `from ${c.device || day(c.at)}`;
+  const list = parts(c, data?.folders), all = kept(c, theirs), take = startsWith(list), out = new Set();
   const rows = el("div", { className: "pw-parts" });
   const draw = (open) => rows.replaceChildren(...list.map((p) => {
     const line = (v) => p.secret && !open && v !== "Empty" && v !== "None" ? "•".repeat(8) : v;
-    const pick = el("c-choice", { options: [{ value: "now", label: "This one", line: line(p.now) }, { value: "other", label: theirs, line: line(p.other) }], value: take.has(p.field) ? "other" : "now", cols: 2 });
+    const pick = el("c-choice", { options: [{ value: "now", label: "As it is now", line: line(p.now) }, { value: "other", label: `F${theirs.slice(1)}`, line: line(p.other) }], value: take.has(p.field) ? "other" : "now", cols: 2 });
     pick.addEventListener("change", (e) => { if (e.detail === "other") take.add(p.field); else take.delete(p.field); });
     return el("section", { ariaLabel: p.label }, el("h3", { text: p.label }), pick);
   }));
