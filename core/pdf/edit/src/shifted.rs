@@ -7,7 +7,7 @@ use crate::marks::{finish, from_view, key, to_view, Bounds, Out};
 use crate::redact::alike;
 use crate::retype::content;
 use crate::rewrite::may_delete;
-use crate::running::packed;
+use crate::running::{ours, packed, Runs};
 use crate::Refused;
 use commonty_pdf::content::{operations, Op};
 use commonty_pdf::layers::Layers;
@@ -126,7 +126,8 @@ fn find(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Found, Refused> 
             b"BMC" => marked.push(false),
             b"BDC" => {
                 let off = o.operands.first().and_then(Object::as_name).is_some_and(|n| *n == *"OC") && layers.hides(doc, o.operands.get(1).and_then(Object::as_name).and_then(|n| properties.get(n)));
-                marked.push(off);
+                // nor a picture of ours that runs over all pages: it is taken off as it was put on
+                marked.push(off || ours(o, Runs::Watermark));
             }
             b"EMC" => { marked.pop(); }
             b"m" | b"re" | b"l" | b"c" | b"v" | b"y" | b"h" => { path.get_or_insert(i); }

@@ -5,6 +5,12 @@ description: Highlight, underline, write notes and text, draw, add arrows, shape
 
 You can mark a PDF in Files and change its pages. What you save is in the PDF itself, so other programs show it too, and anyone you send it to can read it.
 
+## Read two pages at once, or on the whole screen
+
+Choose **More**, then **Two pages side by side**. For a book, choose **First page by itself** there too: the cover then stands alone, and the pages that face each other in print do so here.
+
+**Full screen**, also under **More** or with Ctrl+L, shows the PDF alone, a page at a time. Click or press an arrow key or the space bar to go on, and click on the left to go back. Esc ends it, at the page you were on.
+
 ## Open a PDF with a password
 
 Open it as any other file. Commonty asks for the password in its place: type it and choose **Open**. The one that opens the PDF works, and so does its owner's.
@@ -67,8 +73,9 @@ To send a filled-in form so that nobody changes the answers by accident, choose 
 
 ## Make a form
 
-1. Choose **Add fields** in the bar, and pick what to add: **Text**, **Several lines**, **Tick box**, **List** or **Total**.
+1. Choose **Add fields** in the bar, and pick what to add: **Text**, **Several lines**, **Tick box**, **One of several**, **List** or **Total**.
 2. Drag where it is to be, and say what it asks. For a **Total**, tick what it adds up.
+   For **One of several**, add a button for each answer and give them all the same question. Only one of them can then be picked.
 3. Drag a new field to move it, or drag its corner to change its size. **Change** and **Delete** are for the one you picked.
 4. Choose **Save**. Then **Fill in** fills in the form, here or in another PDF program.
 
@@ -100,6 +107,7 @@ Words that are in only one of the two are listed first. Commonty then looks for 
 
 1. Open the PDF in Files, then choose **More** and **Page numbers** or **Watermark**.
 2. For numbers, choose what they say and where they stand. They can begin on a later page, and with another number than 1.
+   A watermark is words or a picture, such as a logo: large and pale, so that the page can still be read.
 3. Choose **Save**.
 
 They are part of the PDF, so other programs show and print them. To change them, do the same again. To remove them, choose **Take off** there. After you move or delete pages, save the numbers once more so that they count right.

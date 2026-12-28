@@ -7,10 +7,12 @@ use crate::lines::{code, width};
 use crate::marks::{finish, from_view, key, name, Out};
 use crate::retype::{content, standard};
 use crate::rewrite::{deflated, may_delete};
+use crate::photo::Photo;
 use crate::{write, Refused};
 use commonty_pdf::content::{operations, Op};
 use commonty_pdf::{Cancel, Dict, Document, Object, Page, PdfString, Stream, StreamData};
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 /// The letters of a page's line, or of a watermark, at most
 pub const MOST_RUNNING: usize = 200;
@@ -23,6 +25,9 @@ const WATERMARK: &str = "CommontyWatermark";
 const ACROSS: f64 = 0.75;
 const TALLEST: f64 = 0.2;
 const SEEN: f64 = 0.2;
+// how much of the page a picture takes, either way, and what stands for it where words are read
+const PICTURE: f64 = 0.6;
+const PICTURED: &str = "\u{fffc}";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Running {
@@ -40,6 +45,8 @@ pub enum Running {
     },
     /// large pale words from corner to corner
     Watermark { text: String },
+    /// a pale picture in the middle, as a watermark
+    Picture { photo: Arc<Photo> },
 }
 
 /// Which of the two
@@ -62,7 +69,7 @@ impl Running {
     fn kind(&self) -> Runs {
         match self {
             Running::Numbers { .. } => Runs::Numbers,
-            Running::Watermark { .. } => Runs::Watermark,
+            Running::Watermark { .. } | Running::Picture { .. } => Runs::Watermark,
         }
     }
 }
@@ -72,15 +79,15 @@ pub fn running(doc: &Document, pages: &[Page], which: Runs) -> bool {
     pages.iter().any(|p| named(doc, p, which))
 }
 
-// told by the font of ours the page has: without reading what is on it
+// told by the font or the picture of ours the page has: without reading what is on it
 fn named(doc: &Document, page: &Page, which: Runs) -> bool {
-    fonts(doc, page).contains_key(&key(which.tag()))
+    ["Font", "XObject"].iter().any(|kind| held(doc, page, kind).contains_key(&key(which.tag())))
 }
 pub(crate) fn resources(doc: &Document, page: &Page) -> Dict {
     doc.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default()
 }
-fn fonts(doc: &Document, page: &Page) -> Dict {
-    doc.dict_get(&resources(doc, page), "Font").and_then(|f| f.as_dict().cloned()).unwrap_or_default()
+fn held(doc: &Document, page: &Page, kind: &str) -> Dict {
+    doc.dict_get(&resources(doc, page), kind).and_then(|f| f.as_dict().cloned()).unwrap_or_default()
 }
 
 /// `doc` with `what` on its pages in the place of what they have of that kind (`which`); with none, only without
@@ -98,7 +105,7 @@ pub fn run(doc: &Document, which: Runs, what: Option<&Running>, cancel: &Cancel)
     let mut clean = Clean::new(doc, cancel);
     let mut out = Out { changed: BTreeMap::new(), next: doc.size() };
     // one font, one opening and one paleness for all pages
-    let (mut font, mut open, mut pale) = (None, None, None);
+    let (mut font, mut open, mut pale, mut picture) = (None, None, None, None);
     let mut went = false;
     let mut want = vec![];
     for (n, page) in pages.iter().enumerate() {
@@ -130,10 +137,10 @@ pub fn run(doc: &Document, which: Runs, what: Option<&Running>, cancel: &Cancel)
             vec![out.add(packed(&kept)?)?]
         };
         let mut res = resources(doc, page);
-        let mut fonts = fonts(doc, page);
-        let mut states = doc.dict_get(&res, "ExtGState").and_then(|f| f.as_dict().cloned()).unwrap_or_default();
-        fonts.remove(&key(which.tag()));
-        states.remove(&key(which.tag()));
+        let [mut fonts, mut states, mut pictures] = ["Font", "ExtGState", "XObject"].map(|kind| held(doc, page, kind));
+        for all in [&mut fonts, &mut states, &mut pictures] {
+            all.remove(&key(which.tag()));
+        }
         if let (Some(what), Some(line)) = (what, line) {
             let left = left_open(&ops).ok_or(Refused::CannotOn(n, "its content is not in order"))?;
             let mut end = "\nQ".repeat(left);
@@ -149,11 +156,25 @@ pub fn run(doc: &Document, which: Runs, what: Option<&Running>, cancel: &Cancel)
             let mut data = end.into_bytes();
             data.extend(drawn(what, line, page)?);
             parts.push(out.add(packed(&data)?)?);
-            let font = match &font {
-                Some(f) => f,
-                None => &*font.insert(out.add(Object::Dict(standard("Helvetica")))?),
-            };
-            fonts.insert(key(which.tag()), Object::clone(font));
+            if let Running::Picture { photo } = what {
+                let picture = match &picture {
+                    Some(p) => p,
+                    None => {
+                        let (mut p, through) = photo.objects();
+                        if let Some(t) = through {
+                            p.dict.insert(key("SMask"), out.add(Object::Stream(t))?);
+                        }
+                        &*picture.insert(out.add(Object::Stream(p))?)
+                    }
+                };
+                pictures.insert(key(which.tag()), Object::clone(picture));
+            } else {
+                let font = match &font {
+                    Some(f) => f,
+                    None => &*font.insert(out.add(Object::Dict(standard("Helvetica")))?),
+                };
+                fonts.insert(key(which.tag()), Object::clone(font));
+            }
             if which == Runs::Watermark {
                 let pale = match &pale {
                     Some(p) => p,
@@ -162,7 +183,7 @@ pub fn run(doc: &Document, which: Runs, what: Option<&Running>, cancel: &Cancel)
                 states.insert(key(which.tag()), Object::clone(pale));
             }
         }
-        for (k, v) in [("Font", fonts), ("ExtGState", states)] {
+        for (k, v) in [("Font", fonts), ("ExtGState", states), ("XObject", pictures)] {
             if v.is_empty() {
                 res.remove(&key(k));
             } else {
@@ -192,6 +213,7 @@ pub fn run(doc: &Document, which: Runs, what: Option<&Running>, cancel: &Cancel)
 // what each page is to say; nothing on those that have none
 fn said(what: &Running, count: usize) -> Result<Vec<String>, Refused> {
     let all: Vec<String> = match what {
+        Running::Picture { .. } => return Ok(vec![PICTURED.to_string(); count]),
         Running::Watermark { text } => vec![text.trim().to_string(); count],
         Running::Numbers { text, side, size, from, first, .. } => {
             if *side > 2 || !SIZES.contains(size) || *from >= count {
@@ -201,8 +223,7 @@ fn said(what: &Running, count: usize) -> Result<Vec<String>, Refused> {
             (0..count).map(|n| if n < *from { String::new() } else { filled(text.trim(), u64::from(*first) + (n - from) as u64, last) }).collect()
         }
     };
-    let text = match what { Running::Numbers { text, .. } | Running::Watermark { text } => text };
-    if text.trim().is_empty() || all.iter().any(|t| t.chars().count() > MOST_RUNNING) {
+    if matches!(what, Running::Numbers { text, .. } | Running::Watermark { text } if text.trim().is_empty()) || all.iter().any(|t| t.chars().count() > MOST_RUNNING) {
         return Err(Refused::TooMuch);
     }
     match all.iter().flat_map(|t| t.chars()).find(|c| code(*c).is_none()) {
@@ -278,7 +299,7 @@ fn spans(ops: &[Op], which: Runs) -> Vec<std::ops::Range<usize>> {
     }
     out
 }
-fn ours(o: &Op, which: Runs) -> bool {
+pub(crate) fn ours(o: &Op, which: Runs) -> bool {
     o.operands.first().and_then(Object::as_name).is_some_and(|n| n == "Artifact")
         && o.operands.get(1).and_then(Object::as_dict).is_some_and(|d| d.contains_key(&key(which.tag())))
 }
@@ -289,7 +310,8 @@ fn reads(doc: &Document, page: &Page, which: Runs, cancel: &Cancel) -> Result<Op
         return Ok(None);
     }
     let ops = operations(&content(doc, page, cancel)?, doc.limits().operators, doc.limits().nesting, cancel)?;
-    let all: Vec<String> = spans(&ops, which).iter().flat_map(|s| ops.iter().filter(|o| o.is("Tj") && s.contains(&o.at.start))).filter_map(|o| match o.operands.first() {
+    let all: Vec<String> = spans(&ops, which).iter().flat_map(|s| ops.iter().filter(|o| (o.is("Tj") || o.is("Do")) && s.contains(&o.at.start))).filter_map(|o| match o.operands.first() {
+        Some(Object::Name(n)) if *n == *which.tag() => Some(PICTURED.to_string()),
         Some(Object::String(s)) => Some(s.bytes.iter().filter_map(|b| commonty_pdf::encoding::decode(commonty_pdf::encoding::Base::WinAnsi, *b)).collect()),
         _ => None,
     }).collect();
@@ -302,6 +324,23 @@ fn reads(doc: &Document, page: &Page, which: Runs, cancel: &Cancel) -> Result<Op
 fn drawn(what: &Running, line: &str, page: &Page) -> Result<Vec<u8>, Refused> {
     let (w, h) = page.size();
     let tag = what.kind().tag();
+    if let Running::Picture { photo } = what {
+        let (wide, high) = photo.size();
+        let (wide, high) = (wide.max(1) as f64, high.max(1) as f64);
+        let by = (w * PICTURE / wide).min(h * PICTURE / high);
+        let (wide, high) = (wide * by, high * by);
+        // its square's corner at the bottom left, and where its two sides lead, in the page's own space
+        let (x, y) = ((w - wide) / 2.0, (h + high) / 2.0);
+        let at = from_view(page, x, y);
+        let to = |dx: f64, dy: f64| { let p = from_view(page, x + dx, y + dy); (p.0 - at.0, p.1 - at.1) };
+        let (along, up) = (to(wide, 0.0), to(0.0, -high));
+        if ![at.0, at.1, along.0, along.1, up.0, up.1].iter().all(|v| v.is_finite()) || by <= 0.0 {
+            return Err(Refused::TooMuch);
+        }
+        let look = photo.look(1.0, 1.0).replace("/Im", &format!("/{tag}"));
+        return Ok(format!("\n/Artifact <</Type /Background /Subtype /Watermark /{tag} true>> BDC\nq /{tag} gs {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} cm {look}Q\nEMC\n",
+            along.0, along.1, up.0, up.1, at.0, at.1).into_bytes());
+    }
     // where the line begins as the page is shown, how large it is, and which way it goes (down is more)
     let (x, y, size, (cos, sin), kind) = match what {
         Running::Numbers { top, side, size, .. } => {
@@ -310,7 +349,7 @@ fn drawn(what: &Running, line: &str, page: &Page) -> Result<Vec<u8>, Refused> {
             let x = match side { 0 => edge, 1 => (w - wide) / 2.0, _ => w - edge - wide };
             (x, if *top { EDGE.min(h / 4.0) + size * 0.72 } else { h - EDGE.min(h / 4.0) }, *size, (1.0, 0.0), if *top { "Header" } else { "Footer" })
         }
-        Running::Watermark { .. } => {
+        Running::Watermark { .. } | Running::Picture { .. } => {
             let long = w.hypot(h);
             let size = (long * ACROSS / width(line, 1.0).max(0.1)).min(w.min(h) * TALLEST);
             let wide = width(line, size);

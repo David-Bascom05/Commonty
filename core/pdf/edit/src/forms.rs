@@ -16,7 +16,7 @@ pub(crate) const LOCKED: i64 = 1;
 pub(crate) const NEEDED: i64 = 1 << 1;
 pub(crate) const LINES: i64 = 1 << 12;
 const PASSWORD: i64 = 1 << 13;
-const RADIO: i64 = 1 << 15;
+pub(crate) const RADIO: i64 = 1 << 15;
 pub(crate) const PUSH: i64 = 1 << 16;
 pub(crate) const COMBO: i64 = 1 << 17;
 const TYPED: i64 = 1 << 18;
@@ -398,6 +398,22 @@ pub(crate) fn ticked(doc: &Document, widget: &Dict, on: bool) -> Stream {
     if on {
         let (x, y) = (edge + w * 0.2, edge + h * 0.2);
         look += &format!("0 0 0 RG {:.2} w 1 J {x:.2} {y:.2} m {:.2} {:.2} l {x:.2} {:.2} m {:.2} {y:.2} l S\n", (w.min(h) * 0.1).max(0.5), w - x, h - y, h - y, w - x);
+    }
+    form(look, &[0.0, 0.0, w, h], Dict::from([(key("Matrix"), reals(&turn))]))
+}
+
+// a round button, of which one of several is on: with a dot, or without
+pub(crate) fn rounded(doc: &Document, widget: &Dict, on: bool) -> Stream {
+    let (w, h, turn, ..) = boxed(doc, widget);
+    let circle = |r: f64| {
+        let (x, y, k) = (w / 2.0, h / 2.0, r * 0.5523);
+        let part = |[a, b, c, d, e, f]: [f64; 6]| format!("{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c ", x + a, y + b, x + c, y + d, x + e, y + f);
+        format!("{:.2} {y:.2} m ", x + r) + &[[r, k, k, r, 0.0, r], [-k, r, -r, k, -r, 0.0], [-r, -k, -k, -r, 0.0, -r], [k, -r, r, -k, r, 0.0]].map(part).concat()
+    };
+    let r = w.min(h) / 2.0;
+    let mut look = format!("0.55 G 1 w {}h S\n", circle(r - 0.5));
+    if on {
+        look += &format!("0 g {}h f\n", circle(r * 0.5));
     }
     form(look, &[0.0, 0.0, w, h], Dict::from([(key("Matrix"), reals(&turn))]))
 }

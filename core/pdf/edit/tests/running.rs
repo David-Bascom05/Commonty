@@ -1,7 +1,7 @@
 //! Numbers and a watermark over a file's pages, as other programs read them too
 mod support;
 use commonty_pdf::{Cancel, Document};
-use commonty_pdf_edit::{run, running, save, Arrangement, Refused, Running, Runs};
+use commonty_pdf_edit::{pictures, Photo, run, running, save, Arrangement, Refused, Running, Runs};
 use support::{objects, open, stream, table};
 
 fn numbers(text: &str, top: bool, side: u8, from: usize, first: u32) -> Running {
@@ -110,6 +110,58 @@ fn a_page_that_leaves_its_state_open_or_scaled_does_not_move_them() {
     let last = o.len() - 1;
     o[last].1 = "<< /Length 5 >>\nstream\nQ q Q\nendstream".into();
     assert!(matches!(put(&open(table(&o)), &numbers("{n}", false, 1, 0, 1)), Err(Refused::CannotOn(0, _))));
+}
+
+// 40 by 20 dots, blue on the left and red on the right, by another program
+fn logo(turned: bool) -> std::sync::Arc<Photo> {
+    let f = std::env::temp_dir().join(format!("commonty-logo-{}-{turned}.png", std::process::id()));
+    let mut c = std::process::Command::new("convert");
+    c.args(["-size", "20x20", "xc:blue", "xc:red", "+append"]);
+    assert!(c.arg(&f).status().unwrap().success());
+    let file = std::fs::read(&f).unwrap();
+    std::fs::remove_file(&f).unwrap();
+    std::sync::Arc::new(Photo::read(&file, &Cancel::new()).unwrap())
+}
+
+#[test]
+fn a_picture_goes_pale_in_the_middle_of_every_page_and_comes_off_again() {
+    let c = Cancel::new();
+    let d = open(table(&objects(5)));
+    let new = put(&d, &Running::Picture { photo: logo(false) }).unwrap();
+    assert!(has(&new, Runs::Watermark) && !has(&new, Runs::Numbers));
+    assert_eq!(says(&new), says(&d));
+    for (i, page) in new.pages(&c).unwrap().iter().enumerate() {
+        // it is no picture of the page's own, to be dragged about
+        assert_eq!(pictures(&new, page, &c).unwrap(), pictures(&d, &d.pages(&c).unwrap()[i], &c).unwrap());
+    }
+    // as poppler draws it: blue left of the middle and red right of it, both pale, however the page is turned
+    let ppm = |d: &Document, n: usize| {
+        let f = std::env::temp_dir().join(format!("commonty-logo-{}-{n}.pdf", std::process::id()));
+        std::fs::write(&f, d.data()).unwrap();
+        let n = (n + 1).to_string();
+        let out = std::process::Command::new("pdftoppm").args(["-r", "72", "-cropbox", "-f", &n, "-l", &n]).arg(&f).output().unwrap().stdout;
+        std::fs::remove_file(&f).unwrap();
+        let head = out.iter().enumerate().filter(|(_, b)| **b == b'\n').nth(2).unwrap().0 + 1;
+        let w: usize = String::from_utf8_lossy(&out[..head]).split_whitespace().nth(1).unwrap().parse().unwrap();
+        (w, out[head..].to_vec())
+    };
+    for n in 0..5 {
+        let (w, p) = ppm(&new, n);
+        let dot = |x: f64| { let i = ((p.len() / 3 / w / 2) * w + (w as f64 * x) as usize) * 3; [p[i], p[i + 1], p[i + 2]] };
+        let (blue, red, out) = (dot(0.35), dot(0.65), dot(0.1));
+        assert!(blue[2] > 240 && (180..230).contains(&blue[0]) && red[0] > 240 && (180..230).contains(&red[2]), "page {n}: {blue:?} {red:?}");
+        assert_eq!(out, [255; 3], "page {n}");
+    }
+    told(new.data(), "qpdf", &["--check", "FILE"]);
+    // one picture for all pages; words in its place take it out of the file, and it out of them
+    let images = |d: &Document| told(d.data(), "pdfimages", &["-list", "FILE"]).lines().skip(2).filter_map(|l| l.split_whitespace().nth(10).map(str::to_string)).collect::<std::collections::BTreeSet<_>>().len();
+    assert_eq!(images(&new), images(&d) + 1);
+    let words = put(&new, &watermark("Draft")).unwrap();
+    assert_eq!(images(&words), images(&d));
+    let again = put(&words, &Running::Picture { photo: logo(true) }).unwrap();
+    assert_eq!(says(&again), says(&d));
+    let bare = off(&again, Runs::Watermark);
+    assert_eq!((dots(&bare), images(&bare), has(&bare, Runs::Watermark)), (dots(&d), images(&d), false));
 }
 
 #[test]

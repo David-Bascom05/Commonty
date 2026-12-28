@@ -35,6 +35,7 @@ import { confirmPopup } from "../../kit/popup.js";
 import "../../kit/toolbar.js";
 import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
+import { pdfFull } from "./full.js";
 import { TOOLS, pdfMarks } from "./marks.js";
 import { printPages } from "./print.js";
 import { pdfCrop } from "./crop.js";
@@ -67,6 +68,7 @@ const INCH = 96 / 72;    // a point at 100 %, in the screen's pixels
 const PHONE = /Android/.test(navigator.userAgent);
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const percent = (z) => ({ value: String(z), label: `${Math.round(z * 100)} %` });
+let two = "";              // the pages side by side: "pair", or "cover" with the first by itself. As left, for the next PDF
 const FITS = [{ value: "wide", label: "Fit width" }, { value: "page", label: "Whole page" }];
 
 // how wide the pages will be in `host`, told as the file is opened, so that its first page is drawn meanwhile
@@ -79,7 +81,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const ask = (a) => call({ session, ...a });
   // with the marks, which are drawn over the pages here and nowhere else
   const marked = (of, page, scale) => `${tileUrl(of, page, scale)}/whole`;
-  const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages", tabIndex: 0, dataset: { zoom: "wide" } });
+  const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages", tabIndex: 0, dataset: { zoom: "wide", two } });
   const name = el("b", { className: "pdfv-name", text: title, title });
   const find = el("c-field", { label: "Search this PDF", placeholder: "Search", bare: true });
   const found = el("span", { className: "pdfv-found", role: "status" });
@@ -137,13 +139,18 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     { label: "Save a smaller copy", icon: "download", open: () => lightCopy({ ask, onSaved: saved }) },
     { label: "Save with a password", icon: "padlock", open: () => lockCopy({ ask, onSaved: saved }) },
     { label: "Save without the password", icon: "key", secret: true, open: () => ask({ do: "unlocked" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) }];
+  // how it is seen
+  const looks = () => [
+    ...(sizes.length > 1 ? [{ label: "Two pages side by side", icon: "spread", checked: Boolean(two), many: true, onpick: () => beside(two ? "" : "pair") }] : []),
+    ...(sizes.length > 1 && two ? [{ label: "First page by itself", icon: "file", checked: two === "cover", many: true, onpick: () => beside(two === "cover" ? "pair" : "cover") }] : []),
+    ...(document.fullscreenEnabled ? [{ label: "Full screen", icon: "full", hint: "Ctrl+L", disabled: !sizes.length || Boolean(mode), onpick: fullOn }] : [])];
   import("../../kit/menu.js").then((m) => {
     for (const g of groups) {
       m.menuButton(g.one, () => g.things.filter((it) => !it.none).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length,
         ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
     }
     m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() }))
-      .concat(wholes.filter((it) => (!it.secret || secret) && (!it.many || sizes.length > 1) && (!it.form || !fills.none)).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
+      .concat(looks(), wholes.filter((it) => (!it.secret || secret) && (!it.many || sizes.length > 1) && (!it.form || !fills.none)).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;
@@ -191,7 +198,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     unseek.hidden = !only;
     copies.hidden = !wide || copies.none;
     prints.hidden = !wide || prints.none;
-    also.hidden = only || (wide && !wholes.length);
+    also.hidden = only;
   }
   // to another thing to do, once the one under way is left; the one under way again: back to reading
   function choose(it) {
@@ -252,6 +259,8 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     const all = pages.children, top = pages.scrollTop + y;
     let lo = 0, hi = all.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (all[mid].offsetTop <= top) lo = mid; else hi = mid - 1; }
+    // of two side by side the one at x, and the left one between them
+    if (two && lo && all[lo - 1].offsetTop === all[lo].offsetTop && pages.scrollLeft + x < all[lo].offsetLeft) lo--;
     const b = all[lo];
     return { i: lo, x, y, fx: (pages.scrollLeft + x - b.offsetLeft) / b.offsetWidth, fy: Math.min(1, (top - b.offsetTop) / b.offsetHeight) };
   }
@@ -288,6 +297,30 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     size.value = String(zoom);
     if (!going) sharp();
     sharpen();
+  }
+  function beside(how) {
+    const at = spot(0);
+    two = pages.dataset.two = how;
+    whole();
+    if (!sizes.length) return;
+    putBack(at);
+    shown();
+    sharpen();
+  }
+  // which screenful a page is on
+  const rowOf = (i) => (two ? (i + (two === "cover")) >> 1 : i);
+  const full = pdfFull(root, pages, {
+    row: rowOf,
+    first: (r) => (two ? Math.max(0, 2 * r - (two === "cover")) : r),
+    count: () => rowOf(sizes.length - 1) + 1,
+    onEnter: () => { rest(); sharpen(); },
+    onLeave: (page) => { if (closed) return; turnTo(page); rest(); sharpen(); },
+  });
+  function fullOn() {
+    if (!sizes.length || mode || full.on()) return;
+    whole();
+    why.replaceChildren();
+    full.enter(spot().i);
   }
   const large = () => Number(zoom) || (() => { const { i } = spot(); return pages.children[i].offsetWidth / sizes[i].w / INCH; })();
   function step(by) {
@@ -335,6 +368,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   // to a page, or to a place on it, in points from its top left
   function turnTo(i, box = null) {
     whole();
+    if (full.on()) { full.to(i); return; }
     const b = pages.children[i], pt = b.offsetWidth / sizes[i].w;
     if (!box) { pages.scrollTo(pages.scrollLeft, b.offsetTop - 16); return; }
     const left = b.offsetLeft + box[0] * pt, right = b.offsetLeft + box[2] * pt;
@@ -347,7 +381,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     whole();
     trail.push(spot(0));
     back.hidden = false;
-    if (down === null || down === undefined) turnTo(page);
+    if (down === null || down === undefined || full.on()) turnTo(page);
     else {
       const b = pages.children[page];
       pages.scrollTo(pages.scrollLeft, b.offsetTop + down * b.offsetWidth / sizes[page].w - 16);
@@ -449,7 +483,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   function keys(e) {
     if (root.isConnected && !pages.hidden && !mode && e.altKey && e.key === "ArrowLeft" && trail.length) { e.preventDefault(); goBack(); return; }
     if (!root.isConnected || pages.hidden || !(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector(".c-popup")) return;
-    const does = { "f": () => { if (!sizes.length) return; if (searchbar.hidden) seekTo(true); find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide"),
+    const does = { "f": () => { if (!sizes.length) return; if (searchbar.hidden) seekTo(true); find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide"), "l": document.fullscreenEnabled ? fullOn : null,
       "s": mode || !sizes.length ? null : saveCopy, "p": mode || prints.none || !sizes.length ? null : print }[e.key.toLowerCase()];
     if (!does) return;
     e.preventDefault();
@@ -919,7 +953,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       if ((await ask({ do: "delete" })).signed) { why.replaceChildren(el("c-notice", { text: "This PDF is signed. A line on its pages would break the signature." })); return; }
       const had = (await ask({ do: "runs" }))[kind];
       if (closed) return;
-      (kind === "numbers" ? pageNumbers : pageWatermark)({ ask, count: sizes.length, had, onSaved: resaved });
+      (kind === "numbers" ? pageNumbers : pageWatermark)({ ask, count: sizes.length, had, picture: (n) => tileUrl(session, "photo", n), onSaved: resaved });
     } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
   }
   function openMake() {
@@ -1072,6 +1106,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     row.disconnect();
     clearTimeout(still);
     document.removeEventListener("keydown", keys);
+    full.close();
     going?.close();
     printing?.done();
     arranging?.close();

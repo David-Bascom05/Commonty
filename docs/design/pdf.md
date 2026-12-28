@@ -199,6 +199,15 @@ a file cannot be changed yet.
 
 A file with a handler or a version of another kind (public keys) says that it cannot be read here.
 
+### Two pages, and the whole screen
+
+Two pages side by side is a grid of two columns, the first page alone in the second one if it is a cover. It is a way to look and no change to the PDF, and
+the next PDF opens as the last was left, until the app is closed. The page being read is the left one of the two.
+
+Full screen (`full.js`) is the viewer's own element on the whole screen, by the web view's own way, so the kit's popups open over it. Each page, or two, has
+one screenful, so a turn is a scroll by the view's height. While it is on, the keys and the wheel turn pages and nothing else of the viewer has them.
+It is offered while reading, and only where the web view can do it. If the system refuses it all the same, the viewer fills the app's window.
+
 ### Where it opens
 
 - Files: `kinds.js` gives a name ending in `.pdf` to `pdf.js`, which asks `open_pdf` (a file of the person's own, not a
