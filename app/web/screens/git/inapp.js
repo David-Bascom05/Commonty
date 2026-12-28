@@ -6,7 +6,9 @@ import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
-import { currentSpace } from "../../space.js";
+import { currentSpace, inOrg } from "../../space.js";
+import { el } from "../../kit/dom.js";
+import * as device from "../../here.js";
 import { preview, changed } from "../../shared/preview/preview.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
@@ -49,6 +51,9 @@ const host = {
   fail,
   preview,
   changed,
+  // a private repository of the person's own, kept on this device
+  keep: (p, repo) => (repo.public || inOrg() || p.owner !== me() ? []
+    : [el("span", { className: "wl", text: "To read without a connection" }), el("div", { className: "row" }, device.button([{ app: "git", id: p.repo, title: p.repo }], { label: "Keep on this device" }))]),
 };
 
 let at = "/";
