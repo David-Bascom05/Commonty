@@ -76,7 +76,7 @@
 .network-tab c-row .meta { white-space: pre-line; }
 @media (max-width: 600px) { .network-tab .rows > .at { padding: 0 16px 12px; } .network-tab c-row .body { flex-basis: 120px; } .network-tab c-row .title { flex-wrap: wrap; gap: 4px 10px; } }
 .net-name { justify-content: flex-start; flex-wrap: wrap; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
-c-sections > .half > .net-name { min-height: 38px; }
+.net-name:is(c-sections > .half > *) { min-height: 38px; }
 .forward-form { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; align-items: start; }
 .forward-form c-notice { grid-column: 1 / -1; }
 .link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
