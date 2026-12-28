@@ -166,7 +166,7 @@ pub struct Tokens {
 /// Why there are none
 #[derive(Debug, PartialEq)]
 pub enum No {
-    /// it is over: signed out here
+    /// it is over, in OpenAI's own word for that: signed out here
     Refused(Why),
     /// it may work later
     Now(Why),
@@ -242,11 +242,15 @@ impl SignIn {
         Came::Code { code: code.clone(), client }
     }
 
-    /// The code exchanged for tokens, and those checked
+    /// The code exchanged for tokens, and those checked: what is not taken is ended at OpenAI
     pub fn finish(&self, http: &dyn Http, reach: &Reach, code: &str, client: &str) -> Result<Tokens, No> {
         let v = token(http, reach, "code for tokens", &[code, &self.verifier, &self.nonce, &self.state], &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", &self.redirect), ("client_id", client), ("code_verifier", &self.verifier), ("resource", RESOURCE)])?;
+        self.checked(&v, code, client).map_err(|no| not_taken(http, reach, client, &v, no))
+    }
+
+    fn checked(&self, v: &Value, code: &str, client: &str) -> Result<Tokens, No> {
         let not = |why: &str| {
-            let mut d = details("tokens read", Some(200), &v, &[code, &self.verifier]);
+            let mut d = details("tokens read", Some(200), v, &[code, &self.verifier]);
             if let (Some(d), Some(scope)) = (&mut d, v["scope"].as_str()) {
                 *d += &format!("\nScope: {}", harmless(scope, &[code]));
             }
@@ -263,7 +267,7 @@ impl SignIn {
             return Err(not("ChatGPT did not allow Commonty to use the plan"));
         }
         let email = said["email"].as_str().map(|e| e.chars().filter(|c| !c.is_control()).take(254).collect());
-        let t = tokens(&v, email)?;
+        let t = tokens(v, email)?;
         if t.refresh.is_none() {
             return Err(not("OpenAI gave no way to stay signed in"));
         }
@@ -291,7 +295,9 @@ fn token(http: &dyn Http, reach: &Reach, step: &str, secrets: &[&str], of: &[(&s
     let unknown = |words: String| Why { words, details: details(step, Some(status), &v, secrets) };
     match status {
         200 => Ok(v),
-        400 | 401 => Err(No::Refused(unknown("OpenAI refused the sign-in".into()))),
+        // the one word for a sign-in that is over (RFC 6749, 5.2); any other refusal may be a mistake of ours
+        400 | 401 if [&v["error"], &v["error"]["code"]].iter().any(|e| **e == "invalid_grant") => Err(No::Refused(unknown("OpenAI refused the sign-in".into()))),
+        400 | 401 => Err(No::Now(unknown("OpenAI refused the sign-in".into()))),
         403 => Err(No::Now(unknown(ELSEWHERE.into()))),
         _ => Err(No::Now(unknown(format!("ChatGPT answered {status}")))),
     }
@@ -299,7 +305,21 @@ fn token(http: &dyn Http, reach: &Reach, step: &str, secrets: &[&str], of: &[(&s
 
 /// New tokens for the refresh token, which is spent with this. One at a time: the caller's part
 pub fn refresh(http: &dyn Http, reach: &Reach, client: &str, refresh: &str) -> Result<Tokens, No> {
-    tokens(&token(http, reach, "new tokens", &[refresh], &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client), ("resource", RESOURCE)])?, None)
+    let v = token(http, reach, "new tokens", &[refresh], &[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client), ("resource", RESOURCE)])?;
+    tokens(&v, None).map_err(|no| not_taken(http, reach, client, &v, no))
+}
+
+/// `no`, for an answer that had a token all the same: it is ended, and that is said
+fn not_taken(http: &dyn Http, reach: &Reach, client: &str, v: &Value, no: No) -> No {
+    match (no, v["refresh_token"].as_str().filter(|t| !t.is_empty())) {
+        (No::Now(why), Some(t)) => No::Now(Why { words: format!("{}. {}", why.words, given_back(http, reach, client, t)), ..why }),
+        (no, _) => no,
+    }
+}
+
+/// A token nothing here keeps is ended at OpenAI: what the person is told of it
+pub fn given_back(http: &dyn Http, reach: &Reach, client: &str, refresh: &str) -> &'static str {
+    if revoke(http, reach, client, refresh) { "The sign-in was ended at OpenAI too" } else { "OpenAI has not confirmed that it ended. Disconnect Commonty in ChatGPT's settings" }
 }
 
 /// Ended at OpenAI too: true once they say so
