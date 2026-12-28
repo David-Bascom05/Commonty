@@ -108,7 +108,7 @@ export function chart(rows, relations, today, on, { px = 18, late = new Set() } 
   const y = new Map();
   rows.forEach((r, n) => {
     y.set(r.id, n * ROW + ROW / 2);
-    names.append(el("button", { type: "button", className: `pj-tl-name pj-gt-name${r.spans ? " parent" : ""}`, title: `${r.key} ${r.title}`, style: `padding-left:${16 + (r.depth ?? 0) * 18}px`, onclick: () => on.open(r) },
+    names.append(el("button", { type: "button", className: `pj-tl-name pj-gt-name${r.spans ? " parent" : ""}`, title: `${r.key} ${r.title}`, style: `padding-left:${16 + (r.depth ?? 0) * 18}px`, dataset: { id: r.id }, onclick: () => on.open(r) },
       el("span", { className: "key", text: r.key }), statusMark(r.kind), el("span", { className: "t", text: r.title })));
     const row = el("div", { className: "pj-tl-row" });
     if (r.start && r.finish) {
