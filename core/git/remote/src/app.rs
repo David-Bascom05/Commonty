@@ -102,7 +102,13 @@ pub enum Action {
         #[serde(default)]
         default_branch: Option<String>,
     },
-    Visibility { repo: String, public: bool },
+    Visibility {
+        repo: String,
+        public: bool,
+        /// going private, without what no box gives back
+        #[serde(default)]
+        lose_missing: bool,
+    },
     Last {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -131,7 +137,12 @@ pub enum Action {
         #[serde(default)]
         public: bool,
     },
-    Rename { repo: String, to: String },
+    Rename {
+        repo: String,
+        to: String,
+        #[serde(default)]
+        lose_missing: bool,
+    },
     Delete { repo: String },
     NewBranch { repo: String, name: String, from: String },
     DeleteBranch { repo: String, name: String },
@@ -644,6 +655,8 @@ struct Took {
     refs: u128,
     search: u128,
     first: u128,
+    // what of its packs is here (whole.rs)
+    held: String,
 }
 
 type Told = Box<dyn Fn(&str) + Send>;
@@ -941,7 +954,7 @@ impl Local {
         let got = self.fill_timed(c, repo, &mut took).and_then(|(l, want)| {
             let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
             let t = std::time::Instant::now();
-            let card = self.card(repo, &dir, &l, &want, meta);
+            let card = self.card(repo, &dir, &l, &want, meta, &took.held);
             took.search = t.elapsed().as_millis();
             card
         });
@@ -1207,7 +1220,13 @@ impl Local {
         let one = self.one_at_a_time(repo);
         let _one = one.lock().unwrap_or_else(|e| e.into_inner());
         c.renew();
-        self.fill_timed(c, repo, &mut Took::default())
+        let (before, mut took) = (crate::whole::held(&self.kept(repo))?, Took::default());
+        let got = self.fill_timed(c, repo, &mut took)?;
+        // more of one that was not whole: its card is made again before it is read
+        if before.is_some_and(|b| b != crate::whole::WHOLE && b != took.held) {
+            self.cards(|m| m.remove(&self.bare(repo)));
+        }
+        Ok(got)
     }
 
     fn fill_timed(&self, c: &mut dyn Storage, repo: &str, took: &mut Took) -> Result<(Loaded, BTreeMap<String, String>), String> {
@@ -1239,7 +1258,9 @@ impl Local {
             .lines()
             .map(str::to_string)
             .collect();
-        let missing: Vec<String> = area.packs().into_iter().filter(|p| !done.contains(p)).collect();
+        let listed = area.packs();
+        let had = done.len();
+        let missing: Vec<String> = listed.iter().filter(|p| !done.contains(*p)).cloned().collect();
         let first = crate::early::stage(&dir).is_some() && self.cold(repo);
         let sizes = if missing.is_empty() { BTreeMap::new() } else { area.pack_sizes() };
         let size = |p: &String| sizes.get(p).map_or(u64::MAX, |s| s.0);
@@ -1295,6 +1316,9 @@ impl Local {
             }
         }
         drop(area);
+        // none listed says no box was reached, not that all are here
+        let whole = listed.iter().all(|p| done.contains(p)) && (done.is_empty() || !listed.is_empty());
+        took.held = crate::whole::took_in(&kept, whole, done.len(), done.len() > had)?;
         let text: String = done.iter().map(|p| format!("{p}\n")).collect();
         commonty_storage::boxes::atomic_write(&kept, "packs", text.as_bytes(), None).map_err(|e| e.to_string())?;
         let t = std::time::Instant::now();
@@ -1312,19 +1336,22 @@ impl Local {
         l: &Loaded,
         want: &BTreeMap<String, String>,
         meta: crate::record::Meta,
+        held: &str,
     ) -> Result<(Card, BTreeMap<String, String>), String> {
         let (card, conflicts) = self.plain_card(l, want, meta);
         // private repositories are searched here, on the device
         let head = want.get(&format!("refs/heads/{}", card.default_branch)).cloned();
         let ixdir = self.dir.join("index");
-        let current = Index::load_one(&ixdir, &card.owner, repo);
+        let kept = self.kept(repo);
+        // one made while a pack was missing is made again once more is here
+        let current = if crate::whole::stands(&kept, held)? { Index::load_one(&ixdir, &card.owner, repo) } else { None };
         let card = match (current, head) {
             (Some(r), Some(h)) if r.commit == h && r.card.same_base(&card) => r.card,
             (_, Some(h)) => {
                 let r = Repo::open(dir).map_err(view)?;
                 let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
                 let ix = RepoIndex::build(&r, card, id).map_err(view)?;
-                Index::save(&ix, &ixdir).map_err(|e| e.to_string())?;
+                crate::whole::made(&kept, held, || Index::save(&ix, &ixdir).map_err(|e| e.to_string()))?;
                 ix.card
             }
             (_, None) => card,
@@ -1370,6 +1397,10 @@ impl Local {
             stars: 0,
         };
         (card, conflicts)
+    }
+
+    pub(crate) fn shown_branch(&self, repo: &str) -> Option<String> {
+        self.quick_card(repo).map(|(card, _)| card.default_branch)
     }
 
     /// Whether this device has no whole copy of it yet
@@ -1721,9 +1752,9 @@ impl Local {
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
             }
-            Action::Rename { repo, to } => {
+            Action::Rename { repo, to, lose_missing } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                let m = repo::rename(c, &repo, &to, &fresh)?;
+                let m = repo::rename_with(c, &repo, &to, &fresh, lose_missing)?;
                 self.forget(&repo);
                 crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
@@ -2143,9 +2174,9 @@ impl Local {
             Action::ActionUpdates { repo } => to_json(crate::actions::updates(c, self, &repo)?),
             Action::ActionUpdate { repo, uses, to } => to_json(crate::actions::take(c, self, &repo, &uses, &to)?),
             Action::ActionAdd { repo, uses } => to_json(crate::actions::add(c, self, &repo, &uses)?),
-            Action::Visibility { repo, public } => {
+            Action::Visibility { repo, public, lose_missing } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
-                let m = repo::move_to(c, &repo, public, &fresh)?;
+                let m = repo::move_to_with(c, &repo, public, &fresh, lose_missing)?;
                 let m = with_id(c, m, &fresh);
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
