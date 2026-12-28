@@ -514,48 +514,130 @@ pub trait PasswordsExt {
     /// own, fresh, every time it is asked, with the device's Bitwarden keys
     /// read under the PIN (None the first time, before any were made)
     fn passwords_check(&self, pin: Option<&str>) -> Result<Option<Vec<u8>>, String>;
-    /// The Passwords screen opened with the PIN (the lock card over the page).
-    /// Something back: its keys were made anew, as those kept here could not be
-    /// opened, and how many unfinished entries went with them
-    fn passwords_unlock(&self, pin: Option<&str>) -> Result<Option<Renewed>, String>;
+    /// The Passwords screen opened with the PIN (the lock card over the page)
+    fn passwords_unlock(&self, said: &Said) -> Result<Opened, String>;
     /// A Bitwarden app's sign-in approved in the window: the check runs
     /// every time, whether or not Passwords is already open
-    fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<Option<Renewed>, String>;
+    fn passwords_approve(&self, id: &str, said: &Said) -> Result<Opened, String>;
 }
 
-/// This device's Bitwarden keys made anew (`PasswordsExt::passwords_unlock`)
+/// What the person gave at the PIN step
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Said<'a> {
+    pub pin: Option<&'a str>,
+    /// the PIN they had before, asked for by `Opened::Asks`
+    pub earlier: Option<&'a str>,
+    /// or: go on without what is kept under it
+    pub without: bool,
+}
+
+/// What came of the PIN step
 #[derive(Debug, Clone, Copy)]
-pub struct Renewed {
-    pub unfinished: usize,
+pub enum Opened {
+    /// open, as it was left
+    AsItWas,
+    /// open, with this device's Bitwarden keys made anew: those kept could not
+    /// be opened, and this went with them
+    Renewed(Sealed),
+    /// Not open, and nothing changed: these would go. `earlier`: the PIN the
+    /// person had before opens them, else nothing does any more
+    Asks { sealed: Sealed, earlier: bool },
 }
 
-// what was sealed under keys that nothing opens any more goes with them, once the new ones are kept
-// (`lost`: old ones were there; without them, what they sealed tells of them)
-fn renewed(dir: &Path, lost: bool, made: bool) -> Option<Renewed> {
-    let unfinished = commonty_passwords::draft::held(dir).unwrap_or(0);
-    (made && (lost || unfinished > 0 || commonty_passwords::recent::any(dir))).then(|| {
-        commonty_passwords::draft::drop_all(dir);
-        commonty_passwords::recent::drop_all(dir);
-        Renewed { unfinished }
+/// What is on this device alone, sealed with its Bitwarden keys
+#[derive(Debug, Clone, Copy)]
+pub struct Sealed {
+    /// unfinished entries; none where they cannot be counted
+    pub unfinished: Option<usize>,
+    /// passwords made lately
+    pub made: bool,
+}
+
+impl Sealed {
+    fn on(dir: &Path) -> Sealed {
+        let unfinished = commonty_passwords::draft::held(dir).inspect_err(|e| eprintln!("unfinished entries cannot be read: {e}")).ok();
+        Sealed { unfinished, made: commonty_passwords::recent::any(dir) }
+    }
+    fn any(&self) -> bool {
+        self.unfinished != Some(0) || self.made
+    }
+    fn say(&self) -> serde_json::Value {
+        serde_json::json!({ "unfinished": self.unfinished, "made": self.made })
+    }
+}
+
+// The PIN step around the server's `open`, which is given the check and the
+// keeping of keys. Nothing sealed with keys the PIN does not open is dropped
+// before the person has chosen that
+fn pin_step(d: &Device, said: &Said, open: impl FnOnce(&Passwords, &mut dyn FnMut() -> Result<Option<Vec<u8>>, String>, &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<bool, String>) -> Result<Opened, String> {
+    use commonty_app_device::devkey::keep_passwords_keys;
+    let (store, dir, p) = (d.store.as_ref(), &d.dir, server(&d.dir));
+    let pin = said.pin.filter(|p| !p.is_empty());
+    let (mut asks, mut goes) = (None, None);
+    let mut check = || {
+        let own = check_in(store, dir, DEVICE_KEY, pin)?;
+        let mut earlier = matches!(own, Own::Shut);
+        if let Own::Keys(k) = own {
+            return Ok(Some(k));
+        }
+        // open: the keys it is open with are kept again, and nothing is lost
+        if p.api().is_some_and(|a| a.is_open()) {
+            return Ok(None);
+        }
+        if let Some(e) = said.earlier.filter(|e| earlier && !e.is_empty()) {
+            if Some(e) == pin {
+                return Err("that is the PIN you have now: enter the one before it".to_string());
+            }
+            match store.get(commonty_passwords::KEY_NAME, Some(e)) {
+                Ok(Some(k)) => {
+                    keep_passwords_keys(store, dir, &k, pin)?;
+                    return Ok(Some(k.to_vec()));
+                }
+                Ok(None) | Err(commonty_app_keystore::Error::Gone) => earlier = false,
+                Err(commonty_app_keystore::Error::Refused) => return Err("that is not the PIN they were kept under".into()),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        let sealed = Sealed::on(dir);
+        if sealed.any() && !said.without {
+            asks = Some(Opened::Asks { sealed, earlier });
+            return Err("what is kept here is asked about first".into());
+        }
+        if sealed.any() || !matches!(own, Own::None) {
+            goes = Some(sealed);
+        }
+        Ok(None)
+    };
+    let done = open(p, &mut check, &mut |keys| keep_passwords_keys(store, dir, keys, pin));
+    if let Some(a) = asks {
+        return Ok(a);
+    }
+    // once the new keys are kept
+    Ok(match goes.filter(|_| done == Ok(true)) {
+        Some(sealed) => {
+            commonty_passwords::draft::drop_all(dir);
+            commonty_passwords::recent::drop_all(dir);
+            Opened::Renewed(sealed)
+        }
+        None => done.map(|_| Opened::AsItWas)?,
     })
 }
 
 impl PasswordsExt for Device {
     fn passwords_check(&self, pin: Option<&str>) -> Result<Option<Vec<u8>>, String> {
-        check_in(self.store.as_ref(), DEVICE_KEY, pin).map(|(kept, _)| kept)
+        Ok(match check_in(self.store.as_ref(), &self.dir, DEVICE_KEY, pin)? {
+            Own::Keys(k) => Some(k),
+            _ => None,
+        })
     }
 
-    fn passwords_unlock(&self, pin: Option<&str>) -> Result<Option<Renewed>, String> {
+    fn passwords_unlock(&self, said: &Said) -> Result<Opened, String> {
         fingerprint_first(self.settings().passwords_fingerprint, BIOMETRIC.get().map(|b| b.as_ref()), "Open your passwords")?;
-        let pin = pin.filter(|p| !p.is_empty());
         let minutes = self.settings().passwords_minutes;
-        let mut lost = false;
-        let made = server(&self.dir).unlock(
-            minutes,
-            || check_in(self.store.as_ref(), DEVICE_KEY, pin).map(|(kept, l)| { lost = l; kept }),
-            |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
-        )?;
-        let renewed = renewed(&self.dir, lost, made);
+        let opened = pin_step(self, said, |p, check, keep| p.unlock(minutes, check, keep))?;
+        if matches!(opened, Opened::Asks { .. }) {
+            return Ok(opened);
+        }
         // those of the passwords made too long ago go, when they are read
         let dir = self.dir.clone();
         self.behind("passwords", move |_| {
@@ -565,21 +647,13 @@ impl PasswordsExt for Device {
             }
         });
         look_through(self);
-        Ok(renewed)
+        Ok(opened)
     }
 
-    fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<Option<Renewed>, String> {
+    fn passwords_approve(&self, id: &str, said: &Said) -> Result<Opened, String> {
         fingerprint_first(self.settings().passwords_fingerprint, BIOMETRIC.get().map(|b| b.as_ref()), "Let a Bitwarden app sign in")?;
-        let pin = pin.filter(|p| !p.is_empty());
         let minutes = self.settings().passwords_minutes;
-        let mut lost = false;
-        let made = server(&self.dir).approve(
-            id,
-            minutes,
-            || check_in(self.store.as_ref(), DEVICE_KEY, pin).map(|(kept, l)| { lost = l; kept }),
-            |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
-        )?;
-        Ok(renewed(&self.dir, lost, made))
+        pin_step(self, said, |p, check, keep| p.approve(id, minutes, check, keep))
     }
 
     fn passwords(&self, action: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -594,10 +668,18 @@ impl PasswordsExt for Device {
             v["fingerprint"] = serde_json::json!(self.settings().passwords_fingerprint);
             Ok(v)
         };
-        let with = |mut v: serde_json::Value, renewed: Option<Renewed>| {
-            v["renewed"] = renewed.map_or(serde_json::Value::Null, |r| serde_json::json!({ "unfinished": r.unfinished }));
+        let with = |mut v: serde_json::Value, opened: Opened| {
+            match opened {
+                Opened::AsItWas => {}
+                Opened::Renewed(sealed) => v["renewed"] = sealed.say(),
+                Opened::Asks { sealed, earlier } => {
+                    v["asks"] = sealed.say();
+                    v["asks"]["earlier"] = earlier.into();
+                }
+            }
             Ok(v)
         };
+        let said = Said { pin: action["pin"].as_str(), earlier: action["earlier"].as_str(), without: action["without"] == true };
         let follow = |p: &Passwords| if self.session().is_some() { p.unlocked() } else { p.locked() };
         match action["do"].as_str() {
             Some("status") => view(p, self.settings().passwords),
@@ -633,18 +715,18 @@ impl PasswordsExt for Device {
             // nothing running
             Some("start") => {
                 if self.settings().passwords {
-                    let renewed = self.passwords_unlock(action["pin"].as_str())?;
-                    return with(view(p, true)?, renewed);
+                    let opened = self.passwords_unlock(&said)?;
+                    return with(view(p, true)?, opened);
                 }
                 self.change_settings(|s| s.passwords = true)?;
                 p.start_if_set_up();
                 follow(p);
-                let renewed = self.passwords_unlock(action["pin"].as_str()).inspect_err(|_| {
+                let opened = self.passwords_unlock(&said).inspect_err(|_| {
                     let _ = self.change_settings(|s| s.passwords = false);
                     p.stop();
                     follow(p);
                 })?;
-                with(view(p, true)?, renewed)
+                with(view(p, true)?, opened)
             }
             Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("open Passwords first".into()),
             Some("setUp") => {
@@ -670,14 +752,14 @@ impl PasswordsExt for Device {
             }
             // the Passwords screen: its unlock, then its reads and writes
             Some("unlock") => {
-                let renewed = self.passwords_unlock(action["pin"].as_str())?;
-                with(view(p, true)?, renewed)
+                let opened = self.passwords_unlock(&said)?;
+                with(view(p, true)?, opened)
             }
             // the PIN step for a Bitwarden app's sign-in, asked in the window
             Some("approve") => {
                 let id = action["id"].as_str().ok_or("which sign-in")?;
-                let renewed = self.passwords_approve(id, action["pin"].as_str())?;
-                with(view(p, true)?, renewed)
+                let opened = self.passwords_approve(id, &said)?;
+                with(view(p, true)?, opened)
             }
             Some("refuse") => {
                 let api = p.api().ok_or("the app is still starting")?;
@@ -731,11 +813,9 @@ impl PasswordsExt for Device {
 /// own key first (the key store's check, under its lockout), so the first
 /// use, before any Passwords keys exist, never takes a PIN unchecked; a
 /// store whose key wants no PIN asks the system for the person. Then the
-/// device's Bitwarden keys, if any were made. True beside none: some are kept
-/// that this PIN, just proven, does not open, or nothing does any more. They
-/// are made anew then and take that place, so that the store is not asked for
-/// them again: each time it would count one more wrong PIN
-pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, pin: Option<&str>) -> Result<(Option<Vec<u8>>, bool), String> {
+/// device's Bitwarden keys. Where they are known to be under another PIN the
+/// store is not asked for them: it would count one more wrong PIN each time
+pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, dir: &Path, device_key: &str, pin: Option<&str>) -> Result<Own, String> {
     use commonty_app_keystore::Error;
     if store.needs_pin() {
         let pin = pin.ok_or("enter your PIN")?;
@@ -744,15 +824,33 @@ pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, p
             Ok(None) => return Err("this device's key is missing: sign in again".into()),
             Err(e) => return Err(e.to_string()),
         }
+        if commonty_app_device::devkey::passwords_shut(dir) {
+            return Ok(Own::Shut);
+        }
     } else {
         store.presence("Open your passwords").map_err(|e| e.to_string())?;
     }
     match store.get(commonty_passwords::KEY_NAME, pin) {
-        Ok(kept) => Ok((kept.map(|k| k.to_vec()), false)),
+        Ok(kept) => Ok(kept.map_or(Own::None, |k| Own::Keys(k.to_vec()))),
         // only where a PIN opens it: elsewhere it is the person who said no
-        Err(Error::Refused | Error::Gone) if store.needs_pin() => Ok((None, true)),
+        Err(Error::Refused) if store.needs_pin() => {
+            commonty_app_device::devkey::passwords_are_shut(dir);
+            Ok(Own::Shut)
+        }
+        Err(Error::Gone) if store.needs_pin() => Ok(Own::Gone),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// This device's Bitwarden keys, as the key store has them (`check_in`)
+#[derive(PartialEq)]
+pub enum Own {
+    None,
+    Keys(Vec<u8>),
+    /// under another PIN than the device's
+    Shut,
+    /// kept, and nothing opens them any more
+    Gone,
 }
 
 #[cfg(test)]
@@ -791,14 +889,14 @@ mod tests {
         let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         assert!(store.needs_pin());
         store.put(DEVICE_KEY, &[7u8; 32], Some("123456")).unwrap();
-        assert!(super::check_in(&store, DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
-        assert!(super::check_in(&store, DEVICE_KEY, None).is_err(), "no PIN");
-        assert_eq!(super::check_in(&store, DEVICE_KEY, Some("123456")).unwrap(), (None, false));
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, None).is_err(), "no PIN");
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, Some("123456")) == Ok(super::Own::None));
         store.put(commonty_passwords::KEY_NAME, b"keys", Some("123456")).unwrap();
-        assert_eq!(super::check_in(&store, DEVICE_KEY, Some("123456")).unwrap(), (Some(b"keys".to_vec()), false));
+        assert!(super::check_in(&store, dir.path(), DEVICE_KEY, Some("123456")) == Ok(super::Own::Keys(b"keys".to_vec())));
         // a device whose own key is gone is never taken as a first use
         let empty = FileStore::with_cost(dir.path().join("none"), 8 * 1024, 1);
-        assert!(super::check_in(&empty, DEVICE_KEY, Some("123456")).is_err());
+        assert!(super::check_in(&empty, dir.path(), DEVICE_KEY, Some("123456")).is_err());
     }
 
     struct Reader { works: bool, there: bool, asked: std::sync::atomic::AtomicUsize }
@@ -1240,7 +1338,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         };
-        d.passwords_unlock(Some(PIN)).unwrap();
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         wait("noted", &|| notes(&s) == 1);
         assert_eq!(Vault::load(&s).unwrap().items.len(), 1);
         let new = d.passwords(&json!({ "do": "save", "item": { "type": 1, "name": "new" } })).unwrap()["id"].clone();
@@ -1256,14 +1354,14 @@ mod tests {
             *service.lock().unwrap() = ahead;
             assert_eq!(d.confirmed_now(), None);
             super::synced(&d.dir);
-            d.passwords_unlock(Some(PIN)).unwrap();
+            d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(300));
             assert_eq!((Vault::load(&s).unwrap().items.len(), notes(&s)), (3, 2), "{ahead:?}");
         }
         d.passwords(&json!({ "do": "purge", "id": more })).unwrap();
         *service.lock().unwrap() = Some(2);
         super::synced(&d.dir);
-        d.passwords_unlock(Some(PIN)).unwrap();
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         wait("the old one gone", &|| Vault::load(&s).unwrap().items.len() == 1);
         assert_eq!(Vault::load(&s).unwrap().items.values().next().unwrap()["name"], "new", "its own date counts");
 
@@ -1289,7 +1387,7 @@ mod tests {
             super::locked(&d.dir);
             assert!(d.passwords(&json!({ "do": "madeRead" })).is_err(), "locked");
             super::unlocked(&d.dir);
-            d.passwords_unlock(Some(PIN)).unwrap();
+            d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
             assert_eq!(made(), 1);
             ends();
             assert!(!file.exists());
@@ -1317,7 +1415,7 @@ mod tests {
         // fewer agreed to than there are: the same
         assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["unsaved"], 2);
         // open: saved, then off
-        d.passwords_unlock(Some(PIN)).unwrap();
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         let v = ask(json!({ "do": "turn", "on": false }));
         assert_eq!((v["unsaved"].as_u64(), v["on"].as_bool(), d.settings().passwords), (None, Some(false), false));
         let kept = Vault::load(s).unwrap().items;
@@ -1337,7 +1435,7 @@ mod tests {
         assert_eq!(ask(json!({ "do": "draftRead" }))["drafts"].as_array().unwrap().len(), 1);
         assert_eq!(ask(json!({ "do": "turn", "on": false, "lose": 1 }))["on"], false);
         assert_eq!(commonty_passwords::draft::held(&d.dir), Ok(0));
-        d.passwords_unlock(Some(PIN)).unwrap();
+        d.passwords_unlock(&super::Said { pin: Some(PIN), ..Default::default() }).unwrap();
         for id in kept.keys() {
             ask(json!({ "do": "purge", "id": id }));
         }

@@ -62,9 +62,34 @@ const STAY = [[60, "1 hour"], [15, "15 minutes"], [240, "4 hours"], [0, "Until C
 // was kept under the old ones is said. It stays until it is read
 export function sayRenewed(s) {
   if (!s?.renewed) return;
-  const n = s.renewed.unfinished;
-  const lost = n ? ` ${n === 1 ? "One unfinished entry" : `${n} unfinished entries`} on this device could not be opened and ${n === 1 ? "is" : "are"} gone.` : "";
+  const { unfinished: n, made } = s.renewed;
+  const lost = sealedHere(s.renewed) ? ` ${upper(sealedHere(s.renewed))} on this device ${n === 1 && !made ? "is" : "are"} gone.` : "";
   toast(`Your passwords were opened anew on this device. Sign in again in the Bitwarden apps here.${lost}`, { ms: 30000 });
+}
+const upper = (words) => words[0].toUpperCase() + words.slice(1);
+// what is on this device alone, in words: `unfinished` is null where they could not be counted
+const sealedHere = ({ unfinished: n, made }) => [n === 0 ? null : n === 1 ? "one unfinished entry" : n ? `${n} unfinished entries` : "your unfinished entries", made ? "the passwords you made lately" : null].filter(Boolean).join(" and ");
+
+// The PIN step in the card over the page. Where what is kept on this device opens only with the PIN
+// the person had before, or not at all, the card asks about it before any of it goes
+export async function openWith(veil, cancel, action, done) {
+  const s = await ask(action);
+  if (!s?.asks) { veil.remove(); return done(s); }
+  if (!veil.isConnected) return;
+  const { earlier } = s.asks, what = sealedHere(s.asks);
+  const without = () => openWith(veil, cancel, { ...action, earlier: undefined, without: true }, done);
+  const leave = el("c-button", { label: "Open without them", variant: "secondary", full: true, onclick: () => without().catch(fail) });
+  veil.replaceChildren(lockCard({
+    id: "passwords-earlier-pin",
+    icon: "padlock",
+    state: "Passwords",
+    label: earlier ? "The PIN before" : null,
+    about: earlier ? `Enter the PIN you had before to keep ${what} on this device.` : `${upper(what)} on this device cannot be opened any more. Every saved entry is still there.`,
+    action: earlier ? "Keep them" : "Open without them",
+    below: earlier ? [leave, cancel] : [cancel],
+    unlock: earlier ? (pin) => openWith(veil, cancel, { ...action, earlier: pin }, done) : without,
+  }));
+  veil.querySelector("c-pin, c-button")?.focus?.();
 }
 export const lockCancel = (onclick) => el("c-button", { label: "Cancel", variant: "secondary", full: true, onclick });
 export function escCancels(veil, cancel) {
@@ -90,12 +115,10 @@ function pinStep({ id, app }) {
     icon: "padlock",
     state: `Passwords · Bitwarden ${app}`,
     below: [cancel],
-    unlock: async (pin) => {
-      const s = await ask({ do: "approve", id, pin });
-      veil.remove();
+    unlock: (pin) => openWith(veil, cancel, { do: "approve", id, pin }, (s) => {
       sayRenewed(s);
       toast(`Bitwarden ${app} signed in`);
-    },
+    }),
   }));
   if (!isOpen()) return;
   escCancels(veil, cancel);

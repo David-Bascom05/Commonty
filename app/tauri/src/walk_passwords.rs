@@ -11,6 +11,8 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 static DRAFTS: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
 // for the walk's saves: a slow one, the list failing once to be read, how many saves came, the id the last one carried
 static SLOW: AtomicBool = AtomicBool::new(false);
+// what is kept on the device is under the PIN before
+static EARLIER: AtomicBool = AtomicBool::new(false);
 static BREAK_ITEMS: AtomicBool = AtomicBool::new(false);
 static SAVES: AtomicUsize = AtomicUsize::new(0);
 static LAST_ID: Mutex<String> = Mutex::new(String::new());
@@ -114,8 +116,18 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             if action["pin"].as_str().is_some_and(|p| p.is_empty()) {
                 return Err("enter your PIN".into());
             }
+            if EARLIER.load(Ordering::SeqCst) && action["earlier"].is_null() {
+                let mut v = view();
+                v["asks"] = json!({ "unfinished": 2, "made": true, "earlier": true });
+                return Ok(v);
+            }
+            EARLIER.store(false, Ordering::SeqCst);
             OPEN.store(true, Ordering::SeqCst);
             Ok(view())
+        }
+        "earlierPin" => {
+            EARLIER.store(true, Ordering::SeqCst);
+            Ok(json!({}))
         }
         "slow" => {
             SLOW.store(action["on"].as_bool().unwrap_or(false), Ordering::SeqCst);

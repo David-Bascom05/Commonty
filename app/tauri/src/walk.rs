@@ -3770,6 +3770,8 @@ fn desktop() -> Vec<Step> {
         s("PasswordsCloseNowDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup')"),
         s("PasswordsHomeAgain", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
+        // what is kept on this device is under the PIN before: asked for, and the next step gives it
+        s("PasswordsEarlierPin", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'earlierPin' } })).then(() => { __w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button'); })", "=(() => { const v = document.querySelector('.locked.over'), n = [...(v?.querySelectorAll('c-button') ?? [])].map((b) => b.textContent.trim()).join(); return !!v?.textContent.includes('Enter the PIN you had before to keep 2 unfinished entries') && n === 'Keep them,Open without them,Cancel'; })()"),
         s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw c-sidenav') && !document.querySelector('.locked.over')"),
         // the entry discarded at Close now is gone, not back as an unfinished one
         still("PasswordsDiscardedStaysGone", "new Promise((r) => setTimeout(r, 600))", "=document.querySelectorAll('.pw c-listitem').length > 0 && !document.querySelector('.pw-unfinished') && !document.querySelector('.pw-name-input')", "what must not come back"),
