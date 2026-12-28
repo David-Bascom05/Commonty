@@ -17,7 +17,7 @@ const stands = {
   "photos/photos.js": `export const ready = async () => {}; export const side = () => null; export const tileUrl = (i) => i; export const videoUrl = tileUrl;
     export const viewUrl = tileUrl; export const deepUrl = tileUrl; export const views = new Map(); export const sharedTile = tileUrl;
     export const decoded = async () => null; export const picture = decoded; export const ahead = () => {}; export const fitAhead = () => {};
-    export const forgetMonths = () => {}; export const nowIn = () => {}; export const leftHidden = () => {}; export const photos = { lastScroll: 0 };
+    export const forgetMonths = () => {}; export const nowIn = () => {}; export const hiddenView = () => false; export const leftHidden = () => {}; export const photos = { lastScroll: 0 };
     export const month = async (view, m) => globalThis.page.months[m] ?? [];
     export const ownThumbs = {}; export const sharedThumbs = {}; export const thumb = decoded; export const squarePicture = () => {};
     export const saidUnkept = () => {}; export const noted = (l) => l; export const editOf = () => undefined;`,
