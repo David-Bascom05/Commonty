@@ -14,8 +14,7 @@ what is shown and how its page draws it.
 | The page, and a box's part (`os/services/links`) | built; on a box once its facts have `links` |
 | Files: a file, a folder; the list of one's links (`app/device/src/links.rs`) | built |
 | Adding through a link (`core/links/src/inbox.rs`, `app/device/src/links/added.rs`) | built |
-| Photos: a photo, one's own album (`app/photos/src/photos_links.rs`) | built |
-| Photos: an album shared in an organisation | to do |
+| Photos: a photo, one's own album, an album shared in an organisation (`app/photos/src/photos_links.rs`) | built |
 | Passwords: a login or a secure note, opened once (`app/passwords/src/passwords_links.rs`) | built |
 | Passwords: Sends made in a Bitwarden app (passwords.md) | to do |
 | Music: a playlist, as a list of words (`app/music/src/music_links.rs`) | built |
@@ -199,10 +198,22 @@ What waits whole is never dropped for its age.
   drawn, the photo waits; it is never given without them.
 - An album's link follows the album.
 - What others add goes to Files, as with every link, not into the library.
+- **An album shared in an organisation** has a link from whoever manages it, as
+  they already say who sees it; nobody else can make one. The other members are
+  not told. The person's own photos in it are shown as in their library: with
+  their edits and blur, and not when hidden or deleted there, though the album
+  holds them whole. Everyone else's are shown as they were added, never where
+  they were taken, called by when they were taken, and without who added them.
+  A blur someone else has in their own library is not known here.
+- The link is one manager's. It shows nothing once the users service says that
+  they no longer manage the album or are not in the organisation. A device finds
+  that out at the album's next change or within 15 minutes of being awake; while
+  it is not, the link goes on as it was.
 
 | Threat | Test |
 | --- | --- |
 | A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where` |
+| A member shows others' photos to strangers without the right to, or after losing it; a link says where another member was, or who they are | `a_shared_album_is_opened_by_who_manages_it_and_says_of_nobody_where_they_were` |
 | The place stays somewhere in the file, or all else is harmed | the tests in `whereabouts.rs` |
 
 ## Music
