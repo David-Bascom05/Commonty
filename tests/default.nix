@@ -1434,7 +1434,9 @@ in
   # and a returning visitor, and what compressing ahead saves (docs/design/sites.md)
   sites-speed = vm "sites" "speed" { };
   # a site from a push to being taken down, on two boxes
-  sites-whole = vm "sites" "whole" { };
+  sites-whole = vm "sites" "whole" { helpers = [ ./sites/member.py ]; };
+  # the same boxes, back to the release before and forward again with the site
+  sites-back = vm "sites" "back" { helpers = [ ./sites/member.py ]; timeout = 1500; };
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };
