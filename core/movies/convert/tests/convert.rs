@@ -655,3 +655,43 @@ fn ffmpeg_keeps_its_connection_open() {
         assert!(at("-multiple_requests") < at("-i"), "an option of the input's");
     }
 }
+
+// The soundtrack asked for is the one that comes out, rewrapped and encoded,
+// from Matroska and from MP4: the first is silent, the second is not.
+#[test]
+fn the_soundtrack_asked_for_plays() {
+    use commonty_movies_convert::plan::{args_copying, Copy};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let dir = std::env::temp_dir().join(format!("movies-sounds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for kind in ["mkv", "mp4"] {
+        let film = dir.join(format!("two.{kind}"));
+        let o = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=4",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-t", "4",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"]).arg(&film).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let bytes = std::fs::read(&film).unwrap();
+        for copy in [Copy { video: true, audio: true, hevc: false }, Copy { video: true, audio: false, hevc: false }, Copy::default()] {
+            for (sound, heard) in [(0, false), (1, true)] {
+                let (b2, total) = (bytes.clone(), bytes.len() as u64);
+                let pid = Arc::new(OnceLock::new());
+                let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+                    Arc::new(move |at, len| Ok(b2[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+                let a = args_copying(&s.url, kind, Encoder::Software, Target { height: 480, kbps: 1000 }, 0.0, Some(sound), None, copy).unwrap();
+                let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).expect("contained").stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+                pid.set(child.id()).unwrap();
+                let mut out = Vec::new();
+                child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
+                assert!(child.wait().unwrap().success());
+                let f = dir.join("out.mp4");
+                std::fs::write(&f, &out).unwrap();
+                let o = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-i"]).arg(&f).args(["-map", "0:a:0", "-f", "s16le", "-ac", "1", "-"]).output().unwrap();
+                assert!(o.status.success() && o.stdout.len() > 100_000, "{kind} {copy:?}: no sound track came out");
+                let peak = o.stdout.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
+                assert_eq!(peak > 1000, heard, "{kind} {copy:?}, soundtrack {sound}: loudest {peak}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

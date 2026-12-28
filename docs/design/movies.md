@@ -358,9 +358,15 @@ The Import screen (M4):
 ## Player
 
 - The picture fills the window. Over it, by the bar: play, ten seconds back
-  and on, the sound, the time; subtitles, speed, a TV when one answers, picture
+  and on, the sound, the time; the soundtrack when the film has
+  several, subtitles, speed, a TV when one answers, picture
   in picture where the window can, the whole screen. Each is an icon with its
   name for a pointer that rests on it. All fade after 3 s of a still pointer.
+- The soundtrack chosen plays on from the same place, and its language is the
+  person's (`movies/prefs`): a film that has it opens with it, else with its
+  first. An MP4 the window plays itself needs no converter for this. A box is
+  told in the order's copy byte; one from before this plays the first. A TV
+  plays the first.
 - Paused, the picture steps back behind the film's name, its year, length and
   quality, what it is about, and what to do: Play, Start over and, for an
   episode, Next episode (also in the row while it plays). They stand low at the
