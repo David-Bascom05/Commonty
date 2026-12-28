@@ -138,6 +138,8 @@ pub(crate) struct Places {
     searched: Option<Instant>,
     // held while the pictures of a page are read
     looking: Arc<std::sync::Mutex<()>>,
+    #[cfg(all(test, unix))]
+    out_of_reach: bool,
 }
 impl OfSitting for Places {
     const APP: &'static str = "pages";
@@ -476,7 +478,7 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
 // somebody else's turn in between: read again and once more
 fn turns(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
     #[cfg(all(test, unix))]
-    if OUT_OF_REACH.with(|x| x.borrow().as_ref() == Some(&d.dir)) { return Err("nothing answers".into()); }
+    if s.memory(|p: &mut Places| p.out_of_reach) == Some(true) { return Err("nothing answers".into()); }
     let (key, own) = (key_of(d)?, own_of(d)?);
     let (ns, dir, was) = s.memory(|p: &mut Places| p.all.get(at).map(|x| (x.ns.clone(), x.open.dir.clone(), x.has.clone()))).flatten().ok_or("locked")?;
     let has = standing(d, &ns, key.as_ref())?;
@@ -745,11 +747,9 @@ pub(crate) fn all(d: &Device) -> Result<(), String> {
 /// One of them, now
 #[cfg(all(test, unix))]
 pub(crate) fn one(d: &Device, at: &str) -> Result<bool, String> { sync_one(d, &d.this_sitting().ok_or("locked")?, at) }
-/// Whether anything answers this device, on this thread
+/// Whether anything answers this device
 #[cfg(all(test, unix))]
-pub(crate) fn reach(d: &Device, on: bool) { OUT_OF_REACH.with(|x| *x.borrow_mut() = (!on).then(|| d.dir.clone())); }
-#[cfg(all(test, unix))]
-thread_local!(static OUT_OF_REACH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
+pub(crate) fn reach(d: &Device, on: bool) { d.this_sitting().unwrap().memory(|p: &mut Places| p.out_of_reach = !on); }
 
 /// The name of one object that waits to go out, made now as a send makes it
 #[cfg(all(test, unix))]
