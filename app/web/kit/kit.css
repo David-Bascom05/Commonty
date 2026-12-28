@@ -560,7 +560,7 @@ c-meter b { color: var(--ink-3); }
 
 /* c-keep: Download, how far it is, and Downloaded */
 c-keep { display: inline-flex; }
-c-keep > button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: none; font: 500 var(--t-sm) var(--sans); color: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+c-keep > button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: none; font: 500 var(--t-sm) var(--sans); color: inherit; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
 c-keep > button:hover { background: var(--line-soft); }
 c-keep .size { color: var(--ink-4); font-weight: 400; }
 c-keep.kept .icon { color: var(--green); }

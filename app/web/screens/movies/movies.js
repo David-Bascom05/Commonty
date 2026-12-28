@@ -384,9 +384,7 @@ function onTitleKey(e) {
 // (here.js); none in a family's library, which has the one below
 function keepButton(t, show, next, season) {
   if (spaceId() || !next) return null;
-  const b = here.button([show ? { app: "movies", id: `s/${t.id}/${season}`, title: `${t.name}, season ${season}` } : { app: "movies", id: `f/${t.id}`, title: t.name }], show ? { label: `Download season ${season}` } : {});
-  b.classList.add("mv-keep");
-  return b;
+  return here.button([show ? { app: "movies", id: `s/${t.id}/${season}`, title: `${t.name}, season ${season}` } : { app: "movies", id: `f/${t.id}`, title: t.name }], show ? { label: `Download season ${season}` } : {});
 }
 
 // Download a family's film or season to this device (movies.md, Downloads); a

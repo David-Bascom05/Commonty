@@ -2045,7 +2045,7 @@ fn desktop() -> Vec<Step> {
         s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),
         s("MoviesRibbonFilm", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=document.querySelector('.mv-title .mv-t-copy h2')?.textContent === 'Charade' && document.activeElement?.classList.contains('white') && Math.abs(document.querySelector('.mv-title').getBoundingClientRect().width - 880) < 2"),
         // kept on this device from its ribbon, listed under Downloads, and let go of there
-        s("MoviesKeep", "document.querySelector('.mv-title .mv-keep button').click()", "=document.querySelector('.mv-title .mv-keep.kept')?.textContent.startsWith('Downloaded')"),
+        s("MoviesKeep", "document.querySelector('.mv-title c-keep button').click()", "=document.querySelector('.mv-title c-keep.kept')?.textContent.startsWith('Downloaded')"),
         s("MoviesRibbonClosed", "document.querySelector('.mv-t-close').click()", "=!document.querySelector('.mv-title')"),
         s("MoviesDownloads", "__w.click('.mv-page .mv-btn, .mv-page button', 'Downloads')", "=[...document.querySelectorAll('.mv-dl-list li')].length === 1 && document.querySelector('.mv-dl-list li').textContent.includes('Charade') && document.querySelector('.mv-dl-list c-keep.kept')"),
         s("MoviesLetGo", "document.querySelector('.mv-dl-list c-keep button').click()", "=document.querySelector('.mv-dl-list c-keep')?.textContent.startsWith('Download') && !document.querySelector('.mv-dl-list c-keep.kept')"),
