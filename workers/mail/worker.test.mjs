@@ -8,7 +8,7 @@ import {
 } from './arc.js';
 import { local } from './local.mjs';
 import worker, {
-  CONTEXT, MOST, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
+  CONTEXT, MOST, MOST_SEALED_HEAD, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
   makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex, smallOrder, verify, canonical,
 } from './worker.js';
 
@@ -332,9 +332,44 @@ test('unknown addresses, switched-off aliases, other domains and large messages 
   const liar = incoming('ann@commonty.org', bytes(MOST + 10), { rawSize: 100, chunk: 4 * 1024 * 1024 });
   await worker.email(liar, env);
   assert.match(liar.rejected, /too large/);
-  // an account with no mail key yet takes nothing
-  await publish(env, table(2, [account(ANN, ['ann'], [annPhone], null), account(BOB, ['bob'], [bobPhone], null)]));
-  assert.equal(await bounced('ann@commonty.org'), 'No such address here');
+  // an account with no mail key yet takes nothing for now; a removed one, no device left, for good
+  await publish(env, table(2, [account(ANN, ['ann'], [annPhone], null), account(BOB, ['bob'], [], null)]));
+  await assert.rejects(bounced('ann@commonty.org'), /no mail key yet/);
+  assert.equal(await bounced('bob@commonty.org'), 'No such address here');
+  await publish(env, ANN_AND_BOB(3));
+  assert.equal(await bounced('ann@commonty.org'), null);
+});
+
+test('while the names table is old mail is to come again later, and only what stays true bounces', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await call(env, annPhone, 'alias-make', { account: ANN, name: 'shop.off' });
+  await call(env, annPhone, 'alias-switch', { account: ANN, name: 'shop.off', on: false });
+  await call(env, annPhone, 'alias-make', { account: ANN, name: 'shop.on' });
+  const sent = async (to) => {
+    const m = incoming(`${to}@commonty.org`, bytes(10));
+    try {
+      await worker.email(m, env);
+    } catch (e) {
+      assert.equal(m.rejected, null);
+      return e.message;
+    }
+    return m.rejected;
+  };
+  later(900);
+  assert.equal(await sent('ann'), null);
+  later(1);
+  const old = 'the names table is old';
+  // a name may be newer than the table
+  assert.deepEqual([await sent('ann'), await sent('shop.on'), await sent('carol')], [old, old, old]);
+  assert.deepEqual([await sent('shop.off'), await sent('shop.none')], ['No such address here', 'No such address here']);
+  // a ban it states is one, however old
+  assert.equal((await publish(env, withPolicy(2, { state: 'export', deadline: now() + 300 })))[0], 200);
+  later(901);
+  assert.match(await sent('ann'), /not accepting/);
+  assert.equal(await sent('bob'), old);
+  assert.equal((await publish(env, ANN_AND_BOB(3)))[0], 200);
+  assert.deepEqual([await sent('ann'), await sent('carol')], [null, 'No such address here']);
 });
 
 test('a guest\'s name takes no mail, sends none and runs no hold', async () => {
@@ -881,6 +916,49 @@ test('a device leaves its push address signed; only the account\'s own devices m
   assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), undefined);
 });
 
+test('a subject cut in the middle of a character stays one the app can read', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  const m = incoming('ann@commonty.org', encoder.encode(`From: a@b.cc\r\nSubject: ${'x'.repeat(997)}\u{1F600}yy\r\n\r\nhi`));
+  await worker.email(m, env);
+  const [, [{ id }]] = await call(env, annPhone, 'list', { account: ANN });
+  const o = await messageOf(env, ANN, id);
+  const { subject } = JSON.parse(asText((await openSealed(annMail.secret, encodeSealed(o.head, o.pieces))).json));
+  assert.equal(subject, `${'x'.repeat(997)}\uFFFD`);
+});
+
+test('no message is kept whose head a box or a device would not take', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  // a member's: up to the limit, not a byte over it
+  const deliverOf = async (summary) => {
+    const s = await StreamSealer.start({ recipient: unhex(annMail.public), gen: 2, summary: new Uint8Array(summary) });
+    const sealed = encodeSealed(s.head, [await s.finish()]);
+    const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', sealed)));
+    const message = JSON.stringify({ op: 'deliver', at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(8))), to: 'ann', sha256: digest });
+    const signed = JSON.stringify({ key: bobPhone.pub, message, sig: hex(bobPhone.sign(encoder.encode(CONTEXT + message))) });
+    const answer = await worker.fetch(new Request('https://mail/mail/deliver', { method: 'POST', body: sealed, headers: { 'x-commonty-signed': signed, 'content-length': String(sealed.length) } }), env);
+    return [s.head.length, answer.status];
+  };
+  const [small] = await deliverOf(0);
+  assert.deepEqual(await deliverOf(MOST_SEALED_HEAD - small), [MOST_SEALED_HEAD, 200]);
+  assert.deepEqual(await deliverOf(MOST_SEALED_HEAD - small + 1), [MOST_SEALED_HEAD + 1, 413]);
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[1].length, 2);
+  // from outside: a sender address of any length, and every field at its worst
+  const control = '\u0001'.repeat(5000);
+  for (const head of [`From: a@${'b.'.repeat(30_000)}cc\r\nSubject: x\r\n\r\n`, `From: "${control}" <${control}@b.cc>\r\nSubject: ${control}\r\nDate: ${control}\r\n\r\n`]) {
+    const before = new Set((await call(env, annPhone, 'list', { account: ANN }))[1].map((m) => m.id));
+    const m = incoming('ann@commonty.org', encoder.encode(`${head}hi`), { from: `${'c'.repeat(5000)}@b.cc` });
+    await worker.email(m, env);
+    assert.equal(m.rejected, null);
+    const { id } = (await call(env, annPhone, 'list', { account: ANN }))[1].find((x) => !before.has(x.id));
+    const o = await messageOf(env, ANN, id);
+    assert.ok(o.head.length <= MOST_SEALED_HEAD, `${o.head.length}`);
+    const said = JSON.parse(asText((await openSealed(annMail.secret, encodeSealed(o.head, o.pieces))).json));
+    assert.equal(said.from_address, '');
+  }
+});
+
 test('mail arriving wakes the member\'s devices with the same few bytes, whatever the mail', async () => {
   const vapidKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const jwk = await crypto.subtle.exportKey('jwk', vapidKey.privateKey);
@@ -1070,6 +1148,8 @@ test('at most one wake a minute per device, and one failing again and again is f
   sent = fakePush((u) => (sent.length % 2 ? 500 : 201));
   for (let i = 0; i < WAKE_FAILURES * 2; i += 1) {
     later(WAKE_EVERY);
+    // or the names table grows old and no mail comes in
+    await publish(env, ANN_AND_BOB(2 + i));
     await worker.email(incoming('ann@commonty.org', bytes(10)), env);
   }
   assert.ok(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`));
@@ -1199,8 +1279,8 @@ test('a table older than its limit allows reading only, until a fresh one comes'
   assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 403);
   assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'stale.address' }))[0], 403);
   const inbound = incoming('ann@commonty.org', encoder.encode('new'));
-  await worker.email(inbound, env);
-  assert.match(inbound.rejected, /not accepting/);
+  await assert.rejects(worker.email(inbound, env), /table is old/);
+  assert.equal(inbound.rejected, null);
   assert.equal((await publish(env, ANN_AND_BOB(2)))[0], 200);
   assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 200);
 });
@@ -1228,8 +1308,8 @@ test('a table without its issue time allows reading only', async () => {
   assert.equal((await call(env, annPhone, 'aliases', { account: ANN }))[0], 200);
   assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'no.issued' }))[0], 403);
   const inbound = incoming('ann@commonty.org', encoder.encode('x'));
-  await worker.email(inbound, env);
-  assert.match(inbound.rejected, /not accepting/);
+  await assert.rejects(worker.email(inbound, env), /table is old/);
+  assert.equal(inbound.rejected, null);
   assert.ok(t.issued);
 });
 

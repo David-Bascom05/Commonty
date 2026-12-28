@@ -9657,6 +9657,10 @@ rec {
         libName = "commonty_games_mods";
         dependencies = [
           {
+            name = "commonty-games-core";
+            packageId = "commonty-games-core";
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -9716,6 +9720,10 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
           }
           {
             name = "zip";
