@@ -31,6 +31,7 @@ pub mod public;
 pub mod public_fetch;
 pub mod reach;
 pub mod replica;
+pub mod site_visits;
 pub mod front;
 pub mod removed;
 pub mod roots;

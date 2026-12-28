@@ -41,6 +41,8 @@ pub mod secrets;
 pub mod environments;
 pub mod signed;
 pub mod schedules;
+pub mod siteapp;
+pub mod sites;
 pub mod serve;
 pub mod talk;
 

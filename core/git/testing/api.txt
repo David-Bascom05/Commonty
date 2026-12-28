@@ -12,8 +12,11 @@ crate: impl commonty_git::order::Order for MemoryOrder
 crate: pub fn agent_for(storage: &Path, username: &str) -> PathBuf
 crate: pub fn command(storage: &Path, username: &str, args: &[&str]) -> Result<serde_json::Value, String>
 crate: pub fn open(dir: &Path) -> Result<Client, String>
+crate: pub mod site
 crate: pub struct FileBackend
 crate: pub struct FileBackend :: pub asked: Mutex<Vec<String>>
 crate: pub struct TestAgent
 crate: pub struct TestAgent :: pub address: PathBuf
 crate: pub struct TestAgent :: pub backend: Arc<FileBackend>
+crate::site: pub fn built(storage: &Path, repo: &str, commit: &str, branch: &str, turn: u64, archive: &Path) -> Result<String, String>
+crate::site: pub fn show(storage: &Path, repo: &str) -> Result<String, String>

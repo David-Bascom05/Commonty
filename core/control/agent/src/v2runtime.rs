@@ -323,6 +323,7 @@ fn connect(
             if let Err(e) = super::jobs::tick(config, journal, path, key) {
                 eprintln!("private jobs: {e}");
             }
+            super::jobs::follow(config, path);
         }
         // Status/ensure is idempotent across controller outages and agent restarts.
         applied(v2::apply(config, journal, &mut Installed));

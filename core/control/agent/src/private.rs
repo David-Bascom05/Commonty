@@ -114,6 +114,23 @@ pub fn failing(assignment: &JobAssignment, job: &str, told: &mut bool, exec: &mu
     Some(JobReport { job: job.into(), state: "failing".into(), outputs: vec![], at: 0, ran_seconds: None })
 }
 
+/// The log so far of a job running here, put where its sender reads it:
+/// sealed by the job's guest, so this only moves it. `last` is what was put
+/// before; whether anything new was
+pub fn follow(assignment: &JobAssignment, last: &mut String, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<bool, String> {
+    let id = serde_json::to_vec(&commonty_control_jobs::attempt_id(assignment)).map_err(|e| e.to_string())?;
+    let answer = exec.call("local-live", &id)?;
+    let Some(sealed) = answer.as_str().filter(|s| *s != last.as_str()) else { return Ok(false) };
+    store.put(&objects::live(&assignment.job), &base64_decode(sealed)?).map_err(|e| e.to_string())?;
+    *last = sealed.into();
+    Ok(true)
+}
+
+/// A job that is over is followed no more: its whole log is its result
+pub fn unfollow(job: &str, store: &dyn PieceStore) {
+    let _ = store.delete(&objects::live(job));
+}
+
 /// Ends a job its owner stopped
 pub fn stop(assignment: &JobAssignment, exec: &mut impl Executor) -> Result<(), String> {
     attempt(exec, assignment, "cancel").map(|_| ())

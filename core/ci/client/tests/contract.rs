@@ -164,6 +164,19 @@ fn a_sealed_blob_opens_whole_or_not_at_all() {
 }
 
 #[test]
+fn a_running_jobs_log_opens_only_for_its_sender_and_its_job() {
+    use commonty_ci_client::private::{open_live_with, seal_live, MOST_LIVE};
+    let sealed = seal_live(&[7; 32], "a", "> Build\none\n", true).unwrap();
+    let live = open_live_with(&[7; 32], "a", &sealed).unwrap();
+    assert_eq!((live.text.as_str(), live.cut), ("> Build\none\n", true));
+    assert!(open_live_with(&[8; 32], "a", &sealed).is_err());
+    assert!(open_live_with(&[7; 32], "b", &sealed).is_err());
+    // what a guest keeps fits even when its JSON is at its longest
+    assert!(seal_live(&[7; 32], "a", &"\u{1}".repeat(64 << 10), true).unwrap().len() <= MOST_LIVE);
+    assert!(seal_live(&[7; 32], "a", &"x".repeat(MOST_LIVE), true).is_err());
+}
+
+#[test]
 fn a_stored_object_comes_back_only_as_the_bytes_named() {
     let store = MemStore::new(1 << 30);
     let bytes = b"ciphertext".repeat(100);
