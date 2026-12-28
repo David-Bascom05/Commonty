@@ -91,6 +91,9 @@ function listen(on) {
   window[f]("blur", onBlur);
 }
 
+// every one closed, what had the focus before them has it again
+export function closeAll() { for (const l of [...stack].reverse()) l.close(); }
+
 // open `panel`; answers its close(giveFocusBack = true)
 export function open(panel, { anchor = null, at = null, tabCloses = false, find = null, onclose = null, ...opts }) {
   const back = document.activeElement;
