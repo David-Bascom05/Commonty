@@ -4038,7 +4038,7 @@ fn desktop_all() -> Vec<Step> {
 
 #[cfg(not(target_os = "android"))]
 fn phone_all() -> Vec<Step> {
-    player_part(in_sections(with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE), PHONE_SECTIONS, crate::walk_org::PHONE), &walk_player())
+    player_part(in_sections(with_orgs(phone(), "PhonePages", crate::walk_org::PHONE), PHONE_SECTIONS, crate::walk_org::PHONE), &walk_player())
 }
 
 /// Photos as David used it (2026-12-25), by the X server's own pointer and
@@ -5119,7 +5119,7 @@ mod sections {
     #[test]
     fn the_sections_split_the_whole_walk() {
         let desktop = with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP);
-        let phone = with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE);
+        let phone = with_orgs(phone(), "PhonePages", crate::walk_org::PHONE);
         for (table, steps) in [(DESKTOP_SECTIONS, &desktop), (PHONE_SECTIONS, &phone)] {
             assert_eq!(table[0].1, "shell", "a walk starts in the shell");
             for (name, section) in table {

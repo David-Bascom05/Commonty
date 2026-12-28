@@ -3,6 +3,7 @@
 // and translates; the page only asks what is new and draws it
 "use strict";
 
+import { says } from "../../kit/failure.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, size, toast } from "../../app.js";
 
@@ -35,6 +36,8 @@ async function act(action = { do: "state" }) {
     await call(action);
   } catch (e) {
     if (at !== page) return;
+    // nothing to show yet: said where it would be
+    if (at && !seen) { at.replaceChildren(says(el("div", { className: "empty" }), `Translate could not be read: ${e}`)); return; }
     fail(e);
   }
   if (at !== page || !at) return;
@@ -179,7 +182,7 @@ const translate = {
   service: "Translate",
   search: false,
   render() {
-    page = el("div", { className: "tr-screen" });
+    page = el("div", { className: "tr-screen" }, el("div", { className: "empty", text: "Loading…" }));
     drawn = "";
     act();
     return page;
