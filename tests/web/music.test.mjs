@@ -341,3 +341,32 @@ test("the first screen waits for one answer, and what is behind it for the windo
   assert.equal(hidden.asked.length, 7);
   assert.equal(hidden.timing.before, 1);
 });
+
+test("a record whose source did not answer is asked for again by the page itself, until it is there or the page is left", async () => {
+  const run = (answers) => {
+    const due = [], drawn = [], said = [];
+    const m = new Function("ask", "setTimeout", `let view = {}; const page = { isConnected: true };
+      ${cut("function kept(")}
+      return { kept, leave: () => { view = {}; } };`)(
+      ({ kept }) => (kept ? Promise.resolve({ old: true }) : answers.length > 1 ? Promise.reject(answers.shift()) : Promise.resolve(answers[0])),
+      (f, ms) => due.push([f, ms]));
+    m.kept({}, (r) => { if (!r.found) return false; drawn.push(r.found); return true; }, (e) => said.push(e));
+    return { due, drawn, said, leave: m.leave, next: async () => { due.shift()[0](); await settled(); } };
+  };
+  const AWAY = "that could not be opened just now", there = { found: "One" };
+  const a = run([AWAY, AWAY, there]);
+  await settled();
+  assert.deepEqual([a.said, a.drawn, a.due.map((d) => d[1])], [[AWAY], [], [1500]]);
+  await a.next();
+  assert.deepEqual([a.drawn, a.due.map((d) => d[1])], [[], [3000]]);
+  await a.next();
+  assert.deepEqual([a.said, a.drawn, a.due.length], [[AWAY], ["One"], 0], "it came, and nothing asks any more");
+  const left = run([AWAY, there]);
+  await settled();
+  left.leave();
+  await left.next();
+  assert.deepEqual([left.drawn, left.due.length], [[], 0]);
+  const gone = run(["that is not there any more", there]);
+  await settled();
+  assert.equal(gone.due.length, 0, "what is gone is not asked for again");
+});

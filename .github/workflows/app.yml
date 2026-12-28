@@ -34,7 +34,7 @@ env:
   CARGO_TERM_COLOR: always
   LINUX_DEPS: >-
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-    libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf
+    libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf cmake glslc libvulkan-dev spirv-headers
   LINUX_MEDIA: >-
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
     gstreamer1.0-libav gstreamer1.0-vaapi
@@ -160,12 +160,42 @@ jobs:
           # shellcheck disable=SC2086 # empty for main's cache, two words in a test
           cargo clippy --keep-going "${p[@]}" --all-targets -- $DENY
       # what draws a STEP file, a program outside the workspace: that it can do
-      # nothing else is tried from inside it (docs/design/previews.md, STEP)
+      # nothing else is tried from inside it (docs/design/previews.md, STEP).
+      # What it is made of is kept built by main, under the toolchain and
+      # what names those parts (docs/design/ci.md, Caches from main). The
+      # program itself is newer than any cache, so it is compiled and tried
+      # every time
+      - name: The reader of 3D files, what it is made of
+        id: shapes
+        if: contains(needs.changes.outputs.linux, 'commonty-shapes')
+        shell: bash
+        run: |
+          tools=$( (rustc -vV; cargo -V) | sha256sum | cut -c1-16)
+          made=$(cd ../core/shapes && git ls-files -s -- fetch.sh forgecad.patch program/Cargo.toml program/Cargo.lock | sha256sum | cut -c1-16)
+          echo "key=shapes-$RUNNER_OS-$RUNNER_ARCH-$tools-$made" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: shapes-kept
+        if: steps.shapes.outputs.key != ''
+        with:
+          lookup-only: ${{ env.MODE == 'cache' }}
+          path: |
+            core/shapes/forgecad
+            ${{ runner.temp }}/shapes
+          key: ${{ steps.shapes.outputs.key }}
       - name: The reader of 3D files, tried from inside
-        if: env.CARGO_CACHE_FRESH != 'true' && contains(needs.changes.outputs.linux, 'commonty-shapes')
+        if: contains(needs.changes.outputs.linux, 'commonty-shapes') && !(env.MODE == 'cache' && steps.shapes-kept.outputs.cache-hit == 'true')
         timeout-minutes: 15
         shell: bash
+        env:
+          SHAPES_TARGET_DIR: ${{ runner.temp }}/shapes
         run: bash ../core/shapes/build.sh
+      - if: needs.changes.outputs.mode == 'cache' && github.ref == 'refs/heads/main' && steps.shapes.outputs.key != '' && steps.shapes-kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            core/shapes/forgecad
+            ${{ runner.temp }}/shapes
+          key: ${{ steps.shapes.outputs.key }}
       # the window, the bundled commands and the test agent, the very build
       # the walk makes, so this job's cache holds it (the git test pushes with
       # stock git, which finds git-remote-commonty on PATH, answered by the
@@ -203,6 +233,8 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.linux }}
+          # the tests' own code is not optimised, what they test is
+          RUSTC_WRAPPER: ${{ github.workspace }}/.github/test-rustc.sh
         run: |
           p=(); keystore=
           for u in $UNITS; do
@@ -468,6 +500,9 @@ jobs:
         env:
           UNITS: ${{ matrix.units }}
         run: |
+          # the tests' own code is not optimised, what they test is (a script
+          # cargo cannot start on Windows)
+          if [ "$RUNNER_OS" != Windows ]; then export RUSTC_WRAPPER="$GITHUB_WORKSPACE/.github/test-rustc.sh"; fi
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
             # with the examples, the tests' features are on
@@ -491,9 +526,12 @@ jobs:
           UNITS: ${{ matrix.units }}
           # a made-up disk of the running Windows saved by its shadow copies: required here
           COMMONTY_BACKUP_SHADOW: "1"
+          # the longest takes half of the time by itself: two at a time end
+          # with it, and a Mac has three processors
+          TEST_RUN_JOBS: "2"
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          cargo test --no-fail-fast "${p[@]}"
+          python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" --no-fail-fast "${p[@]}"
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
@@ -599,7 +637,7 @@ jobs:
           cargo clippy --no-deps --target aarch64-linux-android --lib --keep-going \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
-            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-games -p commonty-app-backup -p commonty-app-updater -- $DENY
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-people -p commonty-app-games -p commonty-app-backup -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:
           job: android

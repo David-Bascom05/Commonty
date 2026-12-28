@@ -62,9 +62,23 @@ class Shapes(unittest.TestCase):
 
     def test_it_is_tried_when_it_changes(self):
         app = (ROOT / ".github/workflows/app.yml").read_text()
-        step = next(s for s in app.split("\n      - ") if CALL in s)
+        step = next(s for s in app.split("\n      - ") if f"bash ../{CALL}" in s)
         self.assertIn("contains(needs.changes.outputs.linux, 'commonty-shapes')", step)
         self.assertNotIn("continue-on-error", step)
+
+    def test_what_is_kept_is_mains_and_under_all_it_is_made_of(self):
+        steps = (ROOT / ".github/workflows/app.yml").read_text().split("\n      - ")
+        key = next(s for s in steps if "id: shapes\n" in s)
+        for made_of in ("rustc -vV", "cargo -V", " fetch.sh ", " forgecad.patch ", " program/Cargo.toml ", " program/Cargo.lock "):
+            self.assertIn(made_of, key)
+        kept = [s for s in steps if "steps.shapes.outputs.key }}" in s]
+        self.assertEqual(len(kept), 2)
+        # another key's build is never taken for this one's
+        self.assertNotIn("restore-keys", "".join(kept))
+        self.assertIn("needs.changes.outputs.mode == 'cache' && github.ref == 'refs/heads/main'", kept[1])
+        # only main's run that tests nothing may leave it out
+        run = next(s for s in steps if f"bash ../{CALL}" in s)
+        self.assertIn("!(env.MODE == 'cache' && steps.shapes-kept.outputs.cache-hit == 'true')", run)
 
     def test_it_is_tried_before_it_ships(self):
         lines = (ROOT / CALL).read_text().splitlines()
