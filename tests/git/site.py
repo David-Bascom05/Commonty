@@ -33,7 +33,7 @@ def summary(cid, text, name, ago, parents=None):
 def repo(owner, name, desc, lang, ago, public=True, branches=3, commits=12):
     return {"owner": owner, "name": name, "description": desc, "topics": [], "defaultBranch": "main", "public": public,
             "updated": NOW - ago, "branches": branches, "tags": 0, "cloneUrl": f"https://git.commonty.org/{owner}/{name}.git",
-            "conflicts": [], "language": lang, "commits": commits}
+            "conflicts": [], "language": lang, "commits": commits, "stars": 0}
 
 
 def thread(n, kind, title, author, ago, **more):
@@ -50,6 +50,8 @@ REPOS = [
     repo("ann", "recipes", "Family recipes, one Markdown file each.", "Markdown", DAY),
     repo("sam", "home-assistant", "Automations for the house.", "YAML", 3 * DAY),
 ]
+REPOS[2]["stars"] = 1200
+REPOS[0]["stars"] = 3
 TAKES = "members"
 ISSUE = thread(1, "issue", "It says <b>nothing</b>", "ann", DAY, labels=["bug"], comments=1)
 PULL = thread(2, "pull", "Say something", "ann", HOUR, head="louder", base="main", headRepo="ann/commonty")
@@ -90,7 +92,7 @@ def api(path, q):
     if path == "search/repos":
         words = q.get("q", "").lower().split()
         found = [r for r in REPOS if all(w in (r["name"] + " " + r["description"]).lower() for w in words)]
-        return hits(sorted(found, key=lambda r: -r["updated"]))
+        return hits(sorted(found, key=lambda r: -r["stars" if q.get("sort") == "stars" else "updated"]))
     if path == "search/code":
         if "main" not in q.get("q", ""):
             return {"total": 0, "page": 1, "hits": []}
@@ -98,7 +100,11 @@ def api(path, q):
                                                  "lines": [{"number": 4, "text": "fn main() {", "ranges": [[3, 7]]}]}]}
     parts = path.split("/")
     if path == "home":
-        return {"total": len(REPOS), "recent": REPOS[:3], "topics": [{"name": "nixos", "repos": 1}], "members": [{"name": "david", "repos": 2}, {"name": "ann", "repos": 1}]}
+        return {"total": len(REPOS), "recent": REPOS[:3], "starred": [REPOS[2], REPOS[0]], "topics": [{"name": "nixos", "repos": 1}], "members": [{"name": "david", "repos": 2}, {"name": "ann", "repos": 1}]}
+    if path == "users/david/stars":
+        return [REPOS[2]]
+    if parts[0] == "users" and parts[-1] == "stars":
+        return []
     if parts[0] == "users" and len(parts) == 3:
         return [r for r in REPOS if r["owner"] == parts[1]]
     if parts[0] != "repos" or len(parts) < 3:

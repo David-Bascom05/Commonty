@@ -33,6 +33,7 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
+import * as aiScreens from "./screens/ai/ai.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
@@ -172,6 +173,7 @@ const screens = {
   ...moviesScreens.screens,
   ...projectsScreens.screens,
   ...musicScreens.screens,
+  ...aiScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
   docs: docsScreens.docs,
@@ -275,7 +277,7 @@ function settle() {
   // every app's page starts empty where no one is let in: Photos' picture
   // addresses show nothing now
   const forget = () => {
-    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games, computerScreens].forEach((p) => p.forgetSession());
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, aiScreens, games, computerScreens].forEach((p) => p.forgetSession());
     // Pages hands over what it holds, and empties its own
     window.dispatchEvent(new CustomEvent("commonty-locked"));
     // what went wrong may name what is locked now. Once: what the lock and the
@@ -448,6 +450,13 @@ function photoScope(albums) {
     },
   };
 }
+// The words with the site in them set apart: whole, however long, and most
+// of all the part at its end that says whose it is
+function askWords(q) {
+  const [before, own] = q.site ?? [], at = q.site ? q.words.indexOf(before + own) : -1;
+  if (at < 0) return el("p", { className: "words", text: q.words });
+  return el("p", { className: "words" }, q.words.slice(0, at), el("span", { className: "ask-site" }, before, el("b", { text: own })), q.words.slice(at + before.length + own.length));
+}
 function renderAsk(q) {
   asked = q;
   $("agent-ask")?.remove();
@@ -471,7 +480,7 @@ function renderAsk(q) {
   };
   const box = el("div", { id: "agent-ask", className: "agent-ask", role: "alertdialog", ariaLabel: q.words },
     el("div", { className: "agent-card" },
-      el("p", { className: "words", text: q.words }),
+      askWords(q),
       el("p", { className: "path", text: q.path }),
       scope?.node,
       pin,
@@ -528,15 +537,31 @@ async function askLeaving(what, go) {
       : ["Files is not done", `If you ${word} now, what is not done is left.`];
   confirmPopup({ title, text, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
-    onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
+    onyes: async () => { gone = true; pagesScreens.letGo(); try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
 // what was typed (a screen's own unsaved words too) and what was changed in
 // Files is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+// The page takes nothing more meanwhile: what stands in it is what was handed
+// over. `covered`: the computer locks, and nothing of it shows until the lock
+// screen does
+const still = (on) => { document.body.inert = on; };
+const cover = (on) => {
+  const c = $("cover");
+  if (c.matches(":popover-open") !== on) c.togglePopover(on);
+};
+window.addEventListener("commonty-locked", () => { still(false); cover(false); });
+const sent = async (covered = false) => {
+  still(true);
+  if (covered) cover(true);
+  else setTimeout(() => { if (!$("cover").matches(":popover-open")) still(false); }, 3000);
+  await within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), aiScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+};
 // closing, quitting or locking from outside the window waits for this
-window.addEventListener("commonty-ending", async () => {
-  await sent();
+window.addEventListener("commonty-ending", async ({ detail }) => {
+  // asked twice (the screen locks, the computer sleeps), and locked by now
+  if (detail?.covered && !status?.unlocked) return;
+  await sent(detail?.covered);
   invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
@@ -545,11 +570,13 @@ async function lockNow() {
 }
 export async function lock() {
   await sent();
-  if (holdsAny()) await askLeaving("lock", lockNow);
+  if (holdsAny()) { still(false); await askLeaving("lock", lockNow); }
   else await lockNow();
 }
-window.addEventListener("commonty-leaving", ({ detail }) =>
-  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
+window.addEventListener("commonty-leaving", ({ detail }) => {
+  still(false);
+  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail }));
+});
 
 // a short word after an action, or what went wrong (tone "error": the error
 // itself, so that it can be copied whole; `undo`: what takes it back, or
