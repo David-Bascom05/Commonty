@@ -56,7 +56,23 @@ device in use never meets it. A laptop not unlocked for 30 days is off the
 network, on every box and device, without anybody doing anything.
 
 **An old one never beats a newer one.** The number is the time it was signed,
-in seconds, and always above the device's last. A node takes only a higher
+in seconds, or one more than the last number **a box accepted**, whichever is
+higher. Never one more than the last it signed: a device whose clock once ran
+a year ahead signed a number every box refused, and would else have to go on
+above it and be shut out for that year. A box says what it accepted by giving
+back the record it holds. The app counts only one signed by this very device
+and not more than a day ahead of its clock, so no box can push the number up.
+When a box refuses a number as too far ahead, the app says that this device's
+clock is wrong; once it is right, the next record is taken at once.
+
+A record refused for its number is not gone: somebody who kept it could show it
+when its time comes. The app remembers the highest it ever signed and signs
+above it as soon as the clock gets there, and it replaced that record's key
+long before (below). What is left: a thief with both that old record and a
+copy of that old key, from that day until the device's next unlock, 30 days at
+most.
+
+A node takes only a higher
 number than any it took for that device, keeps that mark on disk, and keeps it
 after the record itself has ended. It refuses one numbered more than a day
 ahead of its clock, or ending more than 30 days after its number. A node that
@@ -102,9 +118,10 @@ Two of these are changes, not what the code does already:
   network key would pass there. Both must ask for a **device key of the
   chain**, and refuse a network key by name.
 - The records come over the feed, which refuses a network key. They get a
-  protocol of their own, `commonty/net-records/1`: the box sends the records
-  of the networks that key is on, then each newer one. Nothing can be sent up
-  it, and it carries no names of files or notices.
+  protocol of their own, `commonty/net-records/1`: the box sends the owner's
+  account chain and the records of the networks that key is on, then each
+  newer one. Nothing can be sent up it, and it carries no names of files or
+  notices.
 
 **The relay** lets a key in by the account chain it shows. A network key shows
 the chain and its signed record. The relay serves it while the chain names the
@@ -212,6 +229,20 @@ or not, so nothing changes hands at a lock.
   polkit. Android: a foreground service with the system's own notice, and
   "always-on" if the person sets that in Android. Windows and Mac: the
   service of the network driver, built with it.
+- **Removals while locked.** The service asks every box of the owner for the
+  account's chain over `commonty/net-records/1`: at its start, when a
+  connection is made anew, and every 5 minutes; a box also sends a newer one at
+  once. It believes no box: it checks the chain itself, by the rule every
+  device and box uses (`account::newer`), takes only one that goes on from the
+  one it holds, and makes its networks from it.
+  - It writes the newest to its own folder, whole and flushed, **before** it
+    acts on it, and starts from that one. So a restart does not bring a
+    removed laptop back.
+  - One box that is silent, or shows an old chain, changes nothing: any other
+    box is enough to hear of a removal, and an older chain is never taken.
+  - A kept chain that cannot be read is not taken for none: the service does
+    not start until the next unlock, when the app gives it the chain anew.
+  - A chain without this very device ends the service and deletes its key.
 - **Records while locked**: placements last 36 hours, so the service keeps
   reading them from the person's boxes. If it hears from none for 36 hours,
   computers and sites drop off its networks, as they do now.
@@ -220,6 +251,12 @@ or not, so nothing changes hands at a lock.
 
 One switch in Settings, Devices, on this device's row: **"Keep the private
 network on while locked"**, on.
+
+**Each person is told once** (decided 2026-12-28): at the first unlock after
+the network has changed over on one of their devices, the app says in one
+sentence, with that switch beside it, "Your private network now stays on while
+Commonty is locked." That it was said is kept with the account, so no second
+device says it again. It is said when it starts, not when the app updates.
 
 | | Private network | Organisations | Forwards |
 |---|---|---|---|
@@ -300,6 +337,9 @@ chain, so it does not wait.
 | the network key used at the storage, users and control Workers, or Git | they know device keys | a signed request to each, refused |
 | a removed device's key, while its sign-in still waits its day | its device is not in the chain | refused when it dials, and an open connection with a running transfer ends |
 | the laptop off while it is removed, then back | the others hold the newer chain | the same, with the laptop stopped first |
+| a device's clock runs a year ahead, then is set right | numbers count from what a box accepted | its record is refused, and the next one after the clock is right taken at once |
+| a box names a number the device never signed, or one far ahead | only this device's own record counts, a day ahead at most | the next number does not move |
+| the locked service does not hear of a removal, or forgets it | it asks every box, checks the chain itself, keeps the newest on disk | one box silent and one showing the old chain; the service restarted; the kept chain damaged: the removed laptop is refused each time |
 | an old record said again, after the switch was turned off or the key replaced | the mark on disk | refused, also after a restart, and after the newer one has ended |
 | a laptop kept locked for good, never reported | the record's end | off every node after 30 days, open connections too |
 | a record that would last for ever | number and end checked against the clock | one from the future, and one with a longer life, refused |
