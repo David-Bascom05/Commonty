@@ -332,9 +332,44 @@ test('unknown addresses, switched-off aliases, other domains and large messages 
   const liar = incoming('ann@commonty.org', bytes(MOST + 10), { rawSize: 100, chunk: 4 * 1024 * 1024 });
   await worker.email(liar, env);
   assert.match(liar.rejected, /too large/);
-  // an account with no mail key yet takes nothing
-  await publish(env, table(2, [account(ANN, ['ann'], [annPhone], null), account(BOB, ['bob'], [bobPhone], null)]));
-  assert.equal(await bounced('ann@commonty.org'), 'No such address here');
+  // an account with no mail key yet takes nothing for now; a removed one, no device left, for good
+  await publish(env, table(2, [account(ANN, ['ann'], [annPhone], null), account(BOB, ['bob'], [], null)]));
+  await assert.rejects(bounced('ann@commonty.org'), /no mail key yet/);
+  assert.equal(await bounced('bob@commonty.org'), 'No such address here');
+  await publish(env, ANN_AND_BOB(3));
+  assert.equal(await bounced('ann@commonty.org'), null);
+});
+
+test('while the names table is old mail is to come again later, and only what stays true bounces', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await call(env, annPhone, 'alias-make', { account: ANN, name: 'shop.off' });
+  await call(env, annPhone, 'alias-switch', { account: ANN, name: 'shop.off', on: false });
+  await call(env, annPhone, 'alias-make', { account: ANN, name: 'shop.on' });
+  const sent = async (to) => {
+    const m = incoming(`${to}@commonty.org`, bytes(10));
+    try {
+      await worker.email(m, env);
+    } catch (e) {
+      assert.equal(m.rejected, null);
+      return e.message;
+    }
+    return m.rejected;
+  };
+  later(900);
+  assert.equal(await sent('ann'), null);
+  later(1);
+  const old = 'the names table is old';
+  // a name may be newer than the table
+  assert.deepEqual([await sent('ann'), await sent('shop.on'), await sent('carol')], [old, old, old]);
+  assert.deepEqual([await sent('shop.off'), await sent('shop.none')], ['No such address here', 'No such address here']);
+  // a ban it states is one, however old
+  assert.equal((await publish(env, withPolicy(2, { state: 'export', deadline: now() + 300 })))[0], 200);
+  later(901);
+  assert.match(await sent('ann'), /not accepting/);
+  assert.equal(await sent('bob'), old);
+  assert.equal((await publish(env, ANN_AND_BOB(3)))[0], 200);
+  assert.deepEqual([await sent('ann'), await sent('carol')], [null, 'No such address here']);
 });
 
 test('a guest\'s name takes no mail, sends none and runs no hold', async () => {
@@ -1070,6 +1105,8 @@ test('at most one wake a minute per device, and one failing again and again is f
   sent = fakePush((u) => (sent.length % 2 ? 500 : 201));
   for (let i = 0; i < WAKE_FAILURES * 2; i += 1) {
     later(WAKE_EVERY);
+    // or the names table grows old and no mail comes in
+    await publish(env, ANN_AND_BOB(2 + i));
     await worker.email(incoming('ann@commonty.org', bytes(10)), env);
   }
   assert.ok(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`));
@@ -1199,8 +1236,8 @@ test('a table older than its limit allows reading only, until a fresh one comes'
   assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 403);
   assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'stale.address' }))[0], 403);
   const inbound = incoming('ann@commonty.org', encoder.encode('new'));
-  await worker.email(inbound, env);
-  assert.match(inbound.rejected, /not accepting/);
+  await assert.rejects(worker.email(inbound, env), /table is old/);
+  assert.equal(inbound.rejected, null);
   assert.equal((await publish(env, ANN_AND_BOB(2)))[0], 200);
   assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 200);
 });
@@ -1228,8 +1265,8 @@ test('a table without its issue time allows reading only', async () => {
   assert.equal((await call(env, annPhone, 'aliases', { account: ANN }))[0], 200);
   assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'no.issued' }))[0], 403);
   const inbound = incoming('ann@commonty.org', encoder.encode('x'));
-  await worker.email(inbound, env);
-  assert.match(inbound.rejected, /not accepting/);
+  await assert.rejects(worker.email(inbound, env), /table is old/);
+  assert.equal(inbound.rejected, null);
   assert.ok(t.issued);
 });
 
