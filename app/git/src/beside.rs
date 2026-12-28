@@ -32,6 +32,7 @@ impl Beside<'_> {
 impl Storage for Beside<'_> {
     fn owner(&self) -> Key { self.view.owner() }
     fn signers(&self) -> Signers { self.view.signers() }
+    fn signers_ever(&self) -> Option<Signers> { self.view.signers_ever() }
     fn device_key(&self) -> Arc<dyn DeviceKey> { self.view.device_key() }
     fn dir(&self) -> &Path { self.view.dir() }
     fn boxes(&self) -> &[BoxRec] { &self.view.cat.boxes }
@@ -70,6 +71,7 @@ struct Held<'a> {
 impl Storage for Held<'_> {
     fn owner(&self) -> Key { self.c.owner() }
     fn signers(&self) -> Signers { self.c.signers() }
+    fn signers_ever(&self) -> Option<Signers> { self.c.signers_ever() }
     fn device_key(&self) -> Arc<dyn DeviceKey> { self.c.device_key() }
     fn dir(&self) -> &Path { self.c.dir() }
     fn boxes(&self) -> &[BoxRec] { &self.c.cat.boxes }

@@ -100,6 +100,8 @@ fn an_mls_place_round_trips_and_names_its_own_group() {
         Where::Everything,
         Where::Service(Svc::Files),
         Where::Service(Svc::Movies),
+        Where::Service(Svc::Later(4)),
+        Where::Thing(Svc::Later(15), [7; 32]),
         Where::Thing(Svc::Git, [7; 32]),
         Where::Thing(Svc::Photos, [7; 32]),
     ];
@@ -109,7 +111,7 @@ fn an_mls_place_round_trips_and_names_its_own_group() {
         assert!(groups.insert(group_id(&[1; 32], at)));
         assert_ne!(group_id(&[1; 32], at), group_id(&[2; 32], at));
     }
-    for junk in [&[][..], &[9], &[1, 9], &[2, 0, 1, 2]] {
+    for junk in [&[][..], &[9], &[1, 16], &[1, 255], &[2, 0, 1, 2]] {
         assert_eq!(place_from(junk), None);
     }
 }

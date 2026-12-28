@@ -1071,6 +1071,30 @@ in
     cat log
     mv log $out
   '';
+  # the browser extension in a real Chromium, a small set of its tests in four
+  # browsers side by side, and its finder on every form of ours: under two
+  # minutes. The app's side is the tests' own (tests/extension/stand-in.mjs), so
+  # that no Rust is built and only a change to the extension runs it. The whole
+  # set is run by hand (docs/design/extension.md, Tests)
+  extension-window = inBrowser "extension-window" [ pkgs.openssl ] ''
+    mkdir -p repo/tests repo/app/agent/src
+    cp -r ${../app/extension} repo/app/extension
+    cp -r ${./extension} repo/tests/extension
+    cp ${../app/agent/src/browser.rs} repo/app/agent/src/browser.rs
+    chmod -R u+w repo
+    export PLAYWRIGHT=${pkgs.playwright-driver} CHROMIUM="$chromium"
+    cd repo/tests/extension
+    parts=()
+    for part in 1 2 3 4; do
+      timeout 110 node fill.mjs --quick --part $part/4 > part$part 2>&1 & parts+=($!)
+    done
+    timeout 110 node browser.mjs > part5 2>&1 & parts+=($!)
+    ended=0
+    for one in "''${parts[@]}"; do wait "$one" || ended=1; done
+    cat part?
+    [ "$ended" = 0 ]
+    cat part? > $out
+  '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the tests beside the window's scripts (app/web/**/*.test.mjs), all in one:
@@ -1283,6 +1307,10 @@ in
 
   # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
   games-vm = vm "games" "games-vm" { };
+  # mods in a server's VM: files and ids, and nothing out of the game's folder
+  games-mods-vm = vm "games" "games-mods-vm" { };
+  # a server made by box release 0.48 rebuilt on this one: all of it there, cut short too
+  games-rebuild-vm = vm "games" "games-rebuild-vm" { timeout = 1800; };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };

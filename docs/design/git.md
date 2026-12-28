@@ -271,7 +271,16 @@ Decided 2026-12-05 (David approved the direction).
   `commonty git private <repo> --lose-missing`
   goes private without them (they are gone): a box can then hold
   going private up only until the owner says so, and nothing is ever left
-  in the clear to get there. Going public that fails part
+  in the clear to get there. Changing who sees a repository, renaming it, and
+  deleting a run, release, package or cache first read every record of it
+  (`left_out.rs`): while one signed by a device that has left the account names
+  what nothing else holds, or one cannot be read, or a box does not say what it
+  holds, nothing is changed, and what it is about is named. The records read
+  then are the ones moved. Issues and pull requests are held to the same.
+  Going private or taking a new name, the owner may go on without what is
+  missing (in the app, or with the same flag); both name everything that can be
+  lost: pushes, releases, packages, CI runs, issues, pull requests, comments and
+  large files. Going public that fails part
   way takes back the parts it wrote. Going public deletes from storage
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
@@ -337,6 +346,11 @@ almost nothing:
   It signs each number, and every reader checks that no number is given
   twice; a counter that lies can refuse or delay, never give one twice.
 - Comments and other changes are written like any storage write.
+- They are signed for the repository's id, so its owner's go with it as they
+  are under a new name, and into its encrypted storage when it goes private.
+  Those written before it was public stay encrypted while it is, and are
+  shown again when it is private. What other members wrote on a public
+  repository is in their own space, under the name it had.
 
 ### Who may post
 
@@ -1152,7 +1166,19 @@ the search) waits for the copy. A folder is drawn before who changed each
 entry last is known, and Go to file finds the paths known so far, says that
 more are coming, and asks again. A pack pushed before 2026-12-26 is in
 git's own order, a folder's list beside its files: there the front page is
-as quick, and the other folders fill in as the copy comes. Nothing but these reads ever sees the cuts, and they go once the
+as quick, and the other folders fill in as the copy comes, until a device
+that has the whole copy and may push has written its front once more
+(`front.rs`): one small pack of its commits, newest folders and files of up
+to 256 KB, at most a twentieth of the repository and small enough to be
+taken in first (4 MiB). It is made once, behind the page, for private
+repositories only, from what is there already, and is a pack like any other:
+nothing is changed or removed, and 0.14 reads the repository as before. Two
+devices that make it at once leave two of them. Measured 2026-12-26 with 320
+MB in the old order on the line below: folders, Go to file and code went from
+58 s to 0.7 s with a front of 3.9 MB, made in 0.1 s. A line that drops in
+the large pack leaves the branches with files missing: the search index and
+the counts made meanwhile are made again once more is here, and those an app
+before this kept are made again once (`whole.rs`). Nothing but these reads ever sees the cuts, and they go once the
 copy is whole. git names an object by its hash, and the branches' tips are
 signed, so a cut needs no check of its own. No count of commits is shown
 while some are missing. The list of repositories is drawn from their records
