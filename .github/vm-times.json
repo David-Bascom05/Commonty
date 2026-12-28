@@ -49,6 +49,7 @@
  "site-ci-vm": [60, 905],
  "sites-back": [420, 1270],
  "sites-speed": [45, 260],
+ "sites-owner": [90, 1270],
  "sites-whole": [114, 1270],
  "storage-boxes": [471, 556],
  "storage-disks": [84, 555],

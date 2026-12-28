@@ -1435,6 +1435,8 @@ in
   sites-speed = vm "sites" "speed" { };
   # a site from a push to being taken down, on two boxes
   sites-whole = vm "sites" "whole" { helpers = [ ./sites/member.py ]; };
+  # the owner's site under the domain Git is under too, through the same doors
+  sites-owner = vm "sites" "owner" { helpers = [ ./sites/member.py ]; };
   # the same boxes, back to the release before and forward again with the site
   sites-back = vm "sites" "back" { helpers = [ ./sites/member.py ]; timeout = 1500; };
   # a member's private network across two homes: VMs, a database standby,

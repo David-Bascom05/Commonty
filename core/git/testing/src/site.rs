@@ -62,5 +62,7 @@ pub fn show(storage: &Path, repo: &str) -> Result<String, String> {
     };
     let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
     let ways = Ways { there: &|_| true, place: &mut place, tell: &mut tell };
-    bring_up(&at.site.label, at.site.mine_only, &at.site.out, &signers, now(), &boxes, ways)
+    // as the app does where the fleet's file says `ownerOnly` (app/git, sites.rs)
+    let mine_only = at.site.mine_only || std::env::var_os("COMMONTY_TEST_OWNER_ONLY").is_some();
+    bring_up(&at.site.label, mine_only, &at.site.out, &signers, now(), &boxes, ways)
 }

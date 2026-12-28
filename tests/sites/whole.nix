@@ -7,6 +7,9 @@
   self,
   # the boxes start on the release before, which knows no sites (back.nix)
   older ? false,
+  # only the fleet's owner, Ann, has sites, under the domain the boxes' Git is
+  # under too (owner.nix)
+  ownerOnly ? false,
 }:
 { pkgs, lib, ... }:
 let
@@ -41,6 +44,32 @@ in
               enable = true;
               domain = "sites.example";
             };
+          }
+        ]
+        ++ lib.optionals ownerOnly [
+          ../../os/services/git
+          inputs.sops-nix.nixosModules.sops
+          {
+            commonty.sites = {
+              inherit ownerOnly;
+              # a1 and a2, as storage.nix has them
+              boxes = [
+                "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737"
+                "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21"
+              ];
+            };
+            commonty.git = {
+              enable = true;
+              package = self.packages.${pkgs.stdenv.hostPlatform.system}.git-box;
+              site = null;
+              tunnel = false;
+              namesFile = "${pkgs.writeText "names" "ann ${fixture.owner}\n"}";
+              every = 2;
+              stateDir = "/var/lib/git-served";
+              movedFrom = null;
+            };
+            networking.hosts."127.0.0.1" = [ "git.sites.example" ];
+            environment.systemPackages = [ pkgs.git ];
           }
         ];
         # what os/base/options.nix gives a box from the fleet's file
@@ -114,6 +143,7 @@ in
         mode = "0400";
       };
       laptop.environment.etc."fleet.json".text = builtins.toJSON { adminKeys = [ keys.snakeOilEd25519PublicKey ]; };
+      laptop.environment.variables = lib.mkIf ownerOnly { COMMONTY_TEST_OWNER_ONLY = "1"; };
       laptop.environment.systemPackages = [
         git
         pkgs.git
