@@ -259,7 +259,7 @@ pub enum Parsed {
     Op(Op),
 }
 
-fn kind_name(k: Kind) -> &'static str {
+pub(crate) fn kind_name(k: Kind) -> &'static str {
     match k {
         Kind::Family => "family",
         Kind::Work => "work",
@@ -711,6 +711,8 @@ pub struct Book {
     // the latest time of any change: names records are never dated before it
     pub latest_at: u64,
     pub pages: BTreeMap<String, String>,
+    // invitations read from storage for each answer, as the object does, in a test
+    pub reads: bool,
     // SNAPSHOT_MAX, but for tests
     pub snapshot_max: Option<usize>,
     // the names key, which signs each change's place (`Stored::attest`)
@@ -806,7 +808,7 @@ impl Book {
 
     // a stored value the object read because a request needed it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
-        if key.starts_with(SNAPSHOT) {
+        if key.starts_with(SNAPSHOT) || key.starts_with(crate::invited::STORED) {
             self.cold.insert(key.to_string(), value.unwrap_or_default());
         }
     }
@@ -877,7 +879,18 @@ impl Book {
         if !back && snap.len() + headroom > self.snapshot_max.unwrap_or(SNAPSHOT_MAX) {
             return Err(refused(access::Refused::Full));
         }
-        let mut w = Writes::default();
+        // nobody comes into an organisation without their own yes (invited.rs):
+        // the last check, as what it reads is not kept
+        let mut w = match (self.chains.get(&id).map(|h| h.access.clone()), op_from(&s.change.op)?) {
+            (Some(before), Parsed::Op(op)) => match self.agreed(&id, cr.kind, &before, &held.access, &account, &op, now) {
+                Ok(w) => w,
+                Err(asks) => return asks,
+            },
+            _ => Writes::default(),
+        };
+        for k in &w.delete {
+            self.cold.remove(k);
+        }
         w.put.insert(stored_key(&id, index), text.clone());
         // who belongs to it, for `mine`, changed only where it changed
         let after = people(&held.access, &cr.whose);
@@ -1049,7 +1062,7 @@ impl Book {
                 book.pages.insert(k, v);
                 continue;
             }
-            if k.starts_with(SNAPSHOT) || k.starts_with(MARK) {
+            if [SNAPSHOT, MARK, crate::invited::STORED, crate::invited::MARK].iter().any(|p| k.starts_with(p)) {
                 book.cold.insert(k, v);
                 continue;
             }

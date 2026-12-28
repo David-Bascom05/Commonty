@@ -4,10 +4,11 @@
 // Nothing the Worker says about who may do what is taken on its word.
 
 use crate::users::{hex32, Speaker, Users};
-use commonty_accounts_core::access::{Access, Kind};
+use commonty_accounts_core::access::{act, Access, Kind, Op};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::orgs::{change_bytes, mine_bytes, page_bytes, record_id, Chain, Checker, Seen, Stored, PAGE, RECORD_CHANGES};
+use commonty_accounts_worker::invited::{read_bytes, step_bytes, taken_in, Invitation, Say};
+use commonty_accounts_worker::orgs::{change_bytes, mine_bytes, op_from, page_bytes, Parsed, record_id, Chain, Checker, Seen, Stored, PAGE, RECORD_CHANGES};
 use commonty_accounts_worker::wire::{org_key, Act};
 use serde_json::{json, Value};
 
@@ -17,6 +18,17 @@ pub struct Listed {
     pub record: Key,
     pub whose: Key,
     pub kind: String,
+}
+
+/// An invitation, as the Worker lists it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invited {
+    pub record: Key,
+    pub whose: Key,
+    pub kind: String,
+    pub person: Key,
+    /// the change it is to, who invited, and the person's yes
+    pub what: Invitation,
 }
 
 fn now() -> u64 {
@@ -88,6 +100,99 @@ impl Users {
         };
         self.access_change(&id, 0, account, by, &json!({ "do": "create", "kind": kind, "whose": hex::encode(whose) }))?;
         Ok(id)
+    }
+
+    /// Whether this service takes nobody into an organisation without their
+    /// own yes (invited.rs); one from before it says nothing, and adds at once
+    pub fn invites(&self) -> Result<bool, String> {
+        Ok(self.info()?["invitations"] == true)
+    }
+
+    /// `account` invites `person` to
+    /// what `op` gives, the record having had `next` changes
+    pub fn access_invite(&self, record: &Key, next: u64, person: &Key, op: &Value, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        self.invitation(record, person, Say::Invite, &op.to_string(), next, account, by)
+    }
+
+    /// The account answers an invitation of its own, or withdraws one of its record's
+    pub fn access_answer(&self, i: &Invited, say: Say, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        self.invitation(&i.record, &i.person, say, &i.what.op, i.what.at, account, by)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn invitation(&self, record: &Key, person: &Key, say: Say, op: &str, since: u64, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
+        let sig = by.sign(&step_bytes(&self.owner(), record, person, say, op, since, account, &by.public(), at));
+        let body = json!({ "record": hex::encode(record), "person": hex::encode(person), "say": say, "op": op, "since": since,
+            "account": hex::encode(account), "by": hex::encode(by.public()), "at": at, "signature": hex::encode(sig) });
+        self.raw("POST", "/v1/access/invite", body.to_string().as_bytes()).map(|_| ())
+    }
+
+    /// The invitations a record waits on, for who may invite; without a
+    /// record the account's own. Each is as its inviter signed it, and its yes
+    /// as the person did; one that is not is left out
+    pub fn access_invited(&self, record: Option<&Key>, account: &Key, by: &dyn Speaker) -> Result<Vec<Invited>, String> {
+        let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
+        let sig = by.sign(&read_bytes(&self.owner(), record, account, &by.public(), at));
+        let mut body = json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "at": at, "signature": hex::encode(sig) });
+        if let Some(r) = record {
+            body["record"] = hex::encode(r).into();
+        }
+        let v = self.raw("POST", "/v1/access/invited", body.to_string().as_bytes())?;
+        let st = self.state()?;
+        let word = |v: &Value| hex32(v.as_str().unwrap_or_default());
+        v.as_array()
+            .ok_or("the users service's invitations are not a list")?
+            .iter()
+            .map(|r| {
+                let i = Invited {
+                    record: word(&r["record"])?,
+                    whose: word(&r["whose"])?,
+                    kind: r["kind"].as_str().unwrap_or_default().into(),
+                    person: word(&r["person"])?,
+                    what: serde_json::from_value(r["invitation"].clone()).map_err(|_| "the users service's invitation is not one")?,
+                };
+                // its own, or that record's, and the record that organisation's
+                let asked = record.map_or(i.person == *account, |x| *x == i.record);
+                if !asked || i.record != record_id(&self.owner(), &i.whose) {
+                    return Err("the users service's invitations are not the ones asked for".into());
+                }
+                Ok(i)
+            })
+            .filter(|i| !matches!(i, Ok(i) if !i.what.checks(&self.owner(), &st, &i.record, &i.person)))
+            .collect()
+    }
+
+    /// Whoever said yes to an invitation of this record is taken in, by
+    /// `account`. Both signatures count, not the service's word: the inviter
+    /// may make the change now, and the person neither came nor went since.
+    /// How many came in
+    pub fn access_take_in(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<usize, String> {
+        let mut came = 0;
+        for i in self.access_invited(Some(record), account, by)?.into_iter().filter(|i| i.what.yes.is_some()) {
+            let ch = self.access_read(record, account, by)?;
+            let Ok(Parsed::Op(op)) = op_from(&i.what.op) else { continue };
+            let inviter = hex32(&i.what.account)?;
+            let since = ch.changes.iter().skip(i.what.since as usize);
+            let moved = since.into_iter().any(|s| match op_from(&s.change.op) {
+                Ok(Parsed::Op(Op::Add(k, _) | Op::Remove(k))) => k == i.person,
+                Ok(Parsed::Op(Op::Leave)) => s.change.account == hex::encode(i.person),
+                _ => false,
+            });
+            let after = |who: &Key| {
+                let mut a = ch.access.clone();
+                act(&mut a, who, &op, now(), &[]).ok().map(|()| a)
+            };
+            // it takes this person in and nobody else
+            let takes = |a: &Access| taken_in(&ch.access, a, &op) == [i.person];
+            if moved || i.what.since > ch.changes.len() as u64 || after(&inviter).is_none() || !after(account).as_ref().is_some_and(takes) {
+                continue;
+            }
+            let op: Value = serde_json::from_str(&i.what.op).map_err(|e| e.to_string())?;
+            self.access_change(record, ch.changes.len() as u64, account, by, &op)?;
+            came += 1;
+        }
+        Ok(came)
     }
 
     // The records the account belongs to.
