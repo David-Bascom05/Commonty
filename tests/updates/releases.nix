@@ -86,8 +86,15 @@ let
     boot-proof-2 = release "boot-proof-2" { commonty.update.proveBoot = lib.mkForce true; };
     # restarts only from 0:00 to 1:00, or from 12:00 to 13:00: one of them is
     # hours away whenever the test runs (tests/updates/releases-now.py)
-    window-0 = release "window-0" { commonty.update.window = lib.mkForce "0-1"; };
-    window-12 = release "window-12" { commonty.update.window = lib.mkForce "12-13"; };
+    # Both say a restart half an hour ahead, as a real box does
+    window-0 = release "window-0" {
+      commonty.update.window = lib.mkForce "0-1";
+      commonty.update.notice = lib.mkForce 1800;
+    };
+    window-12 = release "window-12" {
+      commonty.update.window = lib.mkForce "12-13";
+      commonty.update.notice = lib.mkForce 1800;
+    };
     # another kernel, which hangs in the early boot, once the disks are open:
     # only the watchdog the early boot arms gets it back
     hangs-early = release "hangs-early" {

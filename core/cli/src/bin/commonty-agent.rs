@@ -12,8 +12,10 @@ use clap::{Parser, Subcommand};
 use commonty::admission;
 use commonty::health::{self, Network};
 use commonty::release::{self, Release, System};
+use commonty::restart::{self, Board, Due};
 use commonty::rollout;
 use commonty::update::{self, Plan, State, Trial};
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -48,10 +50,20 @@ struct Cli {
     /// 3-5. Any, if unset
     #[arg(long)]
     window: Option<String>,
-    /// Restart now if a release needs it, whatever the window says: the
-    /// admin asked for it (`commonty update`). Nothing else is skipped
+    /// Take a release now, whatever the window says: the admin asked for it
+    /// (`commonty update`). A restart it needs is said ahead (`notice`);
+    /// nothing else is skipped
     #[arg(long)]
     now: bool,
+    /// Restart without saying so ahead (`commonty update --at-once`)
+    #[arg(long, requires = "now")]
+    at_once: bool,
+    /// Seconds ahead that a restart is said, for those using the box
+    #[arg(long, default_value_t = restart::NOTICE)]
+    notice: u64,
+    /// Where the time of the next restart is said
+    #[arg(long, default_value = "/run")]
+    board: PathBuf,
     /// A command that must succeed before a restart: that the disks can be
     /// opened again
     #[arg(long)]
@@ -96,7 +108,18 @@ fn main() -> Result<()> {
     }
 }
 
+/// Look for a release; a restart said earlier that is not needed any more is
+/// taken back
 fn update(cli: &Cli) -> Result<()> {
+    let coming = Cell::new(false);
+    look(cli, &coming)?;
+    if !coming.get() {
+        Board::new(&cli.board).unsay()?;
+    }
+    Ok(())
+}
+
+fn look(cli: &Cli, coming: &Cell<bool>) -> Result<()> {
     let mut state = State::load(&cli.state)?;
     let mut running = current()?;
     if let Some(trial) = state.trial.clone() {
@@ -129,14 +152,14 @@ fn update(cli: &Cli) -> Result<()> {
         }
     }
 
-    match take_newest(cli, &mut state, &running)? {
+    match take_newest(cli, &mut state, &running, coming)? {
         Taken::Nothing => {}
         Taken::Restarting => return Ok(()),
         // asked for now: booting it is part of taking it
         Taken::Switched if cli.now => {}
         Taken::Switched => return Ok(()),
     }
-    boot_tonight(cli, &mut state, &current()?)
+    boot_tonight(cli, &mut state, &current()?, coming)
 }
 
 enum Taken {
@@ -148,7 +171,12 @@ enum Taken {
 }
 
 /// Try the newest release, if there is one to try now
-fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
+fn take_newest(
+    cli: &Cli,
+    state: &mut State,
+    running: &str,
+    coming: &Cell<bool>,
+) -> Result<Taken> {
     let Some((release, place)) = newest(cli, state.newest_counter())? else {
         println!("no release can be had from any source");
         return Ok(Taken::Nothing);
@@ -208,17 +236,21 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
     }
     println!("release {}: downloading", release.counter);
     fetch(cli, system, &place)?;
-    // A rollback boots the selected system immediately, even if the kernel
-    // is unchanged: it must not get stuck waiting for tonight after a switch.
+    // A rollback boots the selected system, even if the kernel is unchanged:
+    // it must not get stuck waiting for tonight after a switch.
     let restart = release.rollback.is_some()
         || update::needs_restart(Path::new("/run/booted-system"), Path::new(&system.system))?;
-    if restart && release.rollback.is_none() && !may_restart(cli)? {
-        println!("release {} waits for the restart window", release.counter);
-        return Ok(Taken::Nothing);
-    }
-    // asked last, when nothing else holds it: a box waiting for its window
-    // does not ask all day
-    if release.rollback.is_none() && !may_start(cli, &release) {
+    // asked last, when nothing else holds it: before a restart is said and
+    // again before it is done, not all day
+    let may = || release.rollback.is_some() || may_start(cli, &release);
+    let go = if restart {
+        // a release taken back does not wait for the window
+        let asked = cli.now || release.rollback.is_some();
+        may_restart(cli, asked, release.counter, coming, may)?
+    } else {
+        may()
+    };
+    if !go {
         return Ok(Taken::Nothing);
     }
     let before = health::Before {
@@ -369,7 +401,12 @@ fn may_start(cli: &Cli, release: &Release) -> bool {
 
 /// A release switched to is not healthy until the box has booted it: restart
 /// into it in the window, once the disks are sure to open again
-fn boot_tonight(cli: &Cli, state: &mut State, running: &str) -> Result<()> {
+fn boot_tonight(
+    cli: &Cli,
+    state: &mut State,
+    running: &str,
+    coming: &Cell<bool>,
+) -> Result<()> {
     let Some(u) = &state.unbooted else {
         return Ok(());
     };
@@ -385,7 +422,7 @@ fn boot_tonight(cli: &Cli, state: &mut State, running: &str) -> Result<()> {
         state.booted();
         return state.save(&cli.state);
     }
-    if !may_restart(cli)? {
+    if !may_restart(cli, cli.now, counter, coming, || true)? {
         println!("release {counter} is to be booted in the restart window");
         return Ok(());
     }
@@ -660,21 +697,47 @@ fn current() -> Result<String> {
         .into_owned())
 }
 
-/// In the window, or asked to update now
-fn may_restart(cli: &Cli) -> Result<bool> {
-    let Some(window) = cli.window.as_deref().filter(|_| !cli.now) else {
-        return Ok(true);
+/// Whether to restart now. Else the time it will is said (`coming`), once
+/// `may` allows it: nobody is told of a restart that is held back
+fn may_restart(
+    cli: &Cli,
+    asked: bool,
+    counter: u64,
+    coming: &Cell<bool>,
+    may: impl Fn() -> bool,
+) -> Result<bool> {
+    if cli.at_once {
+        return Ok(may());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let board = Board::new(&cli.board);
+    let open = |t| restart::open_at(cli.window.as_deref(), t);
+    let said = match restart::due(now, cli.notice, asked, board.read()?, open)? {
+        Due::Now => {
+            let go = may();
+            coming.set(go);
+            return Ok(go);
+        }
+        Due::Wait(s) => s,
+        Due::Say(s) => {
+            if !may() {
+                return Ok(false);
+            }
+            board.say(s)?;
+            s
+        }
     };
-    // the hour where the box is, summer time and all
-    let out = Command::new("date")
-        .arg("+%H")
-        .output()
-        .context("running date")?;
-    let hour = String::from_utf8(out.stdout)?
-        .trim()
-        .parse()
-        .context("date's hour")?;
-    update::within(window, hour)
+    coming.set(true);
+    if !said.asked {
+        println!("release {counter} waits for the restart window");
+    }
+    println!(
+        "release {counter} restarts this box at {}",
+        restart::clock(said.at, "%H:%M on %-d %B (%Z)")?
+    );
+    Ok(false)
 }
 
 fn run(program: &str, args: &[&str]) -> Result<()> {

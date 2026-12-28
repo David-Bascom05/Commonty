@@ -128,6 +128,7 @@ MAY = {
     "core/cli/src/shared/admission.rs": {OWN: "admit"},
     "core/cli/src/shared/release.rs": {OWN: "download"},
     "core/cli/src/shared/releaselog.rs": {OWN: "append"},
+    "core/cli/src/shared/restart.rs": {SPENT: "unsay"},
     "core/cli/src/shared/rollout.rs": {SPENT: "save"},
     "core/compute/box/src/games.rs": {OWN: "forget"},
     "core/compute/box/src/host.rs": {

@@ -254,12 +254,16 @@ is). To have one take the newest release now:
 ```
 commonty update <box> -i <admin key>                  # through its tunnel
 commonty update <box> -i <admin key> --address <ip>   # at home
+commonty update <box> -i <admin key> --at-once        # no half hour's notice
 ```
 
 It logs in as the admin, held to `fleet/boxes/<box>.hostkey` (required with
 `--address`), starts `commonty-update-now` on the box and prints its progress:
 downloading, switched, restarting, then back up on release N, or rolled back.
-It waits for the box through its restarts (`--wait`, 45 minutes). It exits
+A release that needs a restart: the box says it restarts half an hour later,
+the command prints the time and ends, and the box goes on by itself. With
+`--at-once` it restarts now, and the command waits for the box through its
+restarts (`--wait`, 45 minutes). It exits
 non-zero if the release was rolled back, failed, or waits for its wave or a
 paused rollout, which it does not skip: release a fix that cannot wait
 with `--urgent`. A box on a release from before the command says so and keeps
