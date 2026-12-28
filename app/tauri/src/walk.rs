@@ -4015,12 +4015,12 @@ fn in_sections(steps: Vec<Step>, table: &[(&str, &str)], orgs: &[(&str, &str, &s
     let mut section = "shell";
     steps
         .into_iter()
-        .filter_map(|st| {
+        .filter(|st| {
             if let Some((_, s)) = table.iter().find(|(n, _)| *n == st.name) {
                 section = s;
             }
             let here = if orgs.iter().any(|(n, _, _)| *n == st.name) { "org" } else { section };
-            chosen.as_ref().is_none_or(|c| c.contains(&here)).then_some(st)
+            chosen.as_ref().is_none_or(|c| c.contains(&here))
         })
         .collect()
 }
