@@ -26,6 +26,8 @@ To repeat a formula or a value, choose the cells from it down and press Ctrl+D, 
 
 Start with `=`, as in `=SUM(B2:B9)` or `=IF(C2>100,"high","low")`. Write functions in English and put commas between their parts. The result appears at once, and changes when the cells it uses change.
 
+To use cells without typing their names, click them or drag over them while you type the formula, right after `=`, `(`, a comma or a sign such as `+`. On a keyboard the arrow keys do the same. Press F4 to put the `$` signs in, so the cells stay the same when you copy the formula. For cells on another sheet, type the sheet's name, as in `=Sheet2!B4`.
+
 If Commonty can't take a formula, it says why, and what you typed stays in the cell so you can correct it.
 
 ## Change how cells look

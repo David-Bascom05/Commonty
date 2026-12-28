@@ -26,6 +26,11 @@ a file is shown is previews.md's.
   right: it can't be read, it has a name, a sheet or a function not known here, it
   needs its own result. A function not known here that the file already uses may
   be typed with as many arguments as there; it shows "?".
+- While a formula is typed, cells pressed, dragged over or gone to with the
+  arrows go into it wherever cells can stand, whole rows and columns by their
+  heads; pressed again, others take their place. F4 fixes them (`$A$1`, `A$1`,
+  `$A1`). Brackets left open at the end are closed. Cells of another sheet are
+  typed by name: going to it ends the typing.
 - What is typed is what Excel makes of it: a number, a share, money, a day in
   the order of the region, TRUE, an error, else words. A day in a cell without a
   format gets the look of one. `'` before anything keeps it as words.

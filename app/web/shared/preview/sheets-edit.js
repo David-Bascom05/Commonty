@@ -15,6 +15,7 @@ import { adopt } from "../../kit/style.js";
 import "../../kit/search.js";
 import "../../kit/toolbar.js";
 import { regional } from "./read/format.js";
+import { closed, fixes, takes } from "./read/typed.js";
 
 const COPIED = 50_000, FILLED = 100_000; // cells taken to the clipboard at once; put in at once
 // what cells are coloured with: greys, then each hue strong and light
@@ -44,6 +45,7 @@ adopt("preview-sheets-edit", `
 .pv-sheet.may .over { cursor: cell; user-select: none; -webkit-user-select: none; }
 .pv-sheet .sel { pointer-events: none; z-index: 2; border: 1px solid var(--focus); }
 .pv-sheet .sel::before { content: ""; position: absolute; inset: 0; background: var(--focus); opacity: .1; }
+.pv-sheet .point { pointer-events: none; z-index: 2; border: 2px dashed var(--focus); }
 .pv-sheet .cur { pointer-events: none; z-index: 2; border: 2px solid var(--focus); }
 .pv-sheet .room { flex: 1; min-height: 0; display: grid; grid-template: 100% / 100%; overflow: hidden; }
 .pv-sheet .room > * { grid-area: 1 / 1; min-width: 0; min-height: 0; }
@@ -301,6 +303,31 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     cell.setSelectionRange(text.length, text.length);
     buttons();
   }
+  // cells pressed while a formula is typed go into it: `now.point` those last put in, taken for others until something is typed
+  const field = () => (now.bar ? line : cell);
+  function pointing() {
+    if (!now) return null;
+    const t = field(), p = now.point, i = t.selectionStart;
+    if (p && i === p.to && t.selectionEnd === i && t.value.slice(p.from, p.to) === p.text) return p;
+    return takes(t.value, i) ? { from: i, to: t.selectionEnd } : null;
+  }
+  // `whole`: "row" or "column", all of those from r, c to r2, c2
+  function point(r, c, r2 = r, c2 = c, whole = null) {
+    const p = pointing(), t = field();
+    if (!p) return;
+    const [a, b] = [Math.min(r, r2), Math.max(r, r2)], [m, n] = [Math.min(c, c2), Math.max(c, c2)], one = (r, c) => `${view.letters(c)}${r + 1}`;
+    const text = whole === "row" ? `${a + 1}:${b + 1}` : whole === "column" ? `${view.letters(m)}:${view.letters(n)}` : a === b && m === n ? one(a, m) : `${one(a, m)}:${one(b, n)}`;
+    t.setRangeText(text, p.from, p.to, "end");
+    now.point = { from: p.from, to: p.from + text.length, text, r, c, r2, c2, whole };
+    t.dispatchEvent(new Event("input"));
+    view.reveal(whole === "column" ? view.first()[0] : r2, whole === "row" ? view.first()[1] : c2);
+    view.redraw();
+  }
+  function point_at(e, on) {
+    const hit = view.hit(e), head = hit ? null : view.head(e), p = now.point;
+    if (hit) { const [r, c] = merged(...hit) ?? hit; if (on && p && !p.whole) point(p.r, p.c, ...hit); else point(r, c); }
+    else if (head) { const whole = head[1] ? "column" : "row", n = head[0], from = on && p?.whole === whole ? (head[1] ? p.c : p.r) : n; if (head[1]) point(0, from, 0, n, whole); else point(from, 0, n, 0, whole); }
+  }
   const change = () => { if (!at || now) return; if (known.wait) last.then(() => { if (at && !now && !ended) begin(known.text, false); }); else begin(known.text, false); };
   function place() {
     if (!now || now.bar || !at) return;
@@ -319,7 +346,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     cell.hidden = true;
     view.redraw();
     if (document.activeElement === back || document.activeElement === document.body) over.focus({ preventScroll: true });
-    if (keep && text !== was) set([[at.r, at.c, text]]); else line.value = known.text;
+    if (keep && text !== was) set([[at.r, at.c, closed(text)]]); else line.value = known.text;
     grows();
     buttons();
   }
@@ -415,6 +442,9 @@ export function editing({ of, ask, body, root, tools, over, view }) {
       else if (key === "Enter" && e.altKey) { done(); const t = now.bar ? line : cell; t.setRangeText("\n", t.selectionStart, t.selectionEnd, "end"); t.dispatchEvent(new Event("input", { bubbles: true })); }
       else if (key === "Enter") { done(); end(true); move(e.shiftKey ? -1 : 1, 0); }
       else if (key === "Tab") { done(); end(true); move(0, e.shiftKey ? -1 : 1); }
+      else if (key === "F4" && !mod) { const t = field(), f = fixes(t.value, t.selectionStart); done(); if (f) { t.setRangeText(f[2], f[0], f[1], "end"); if (now.point) now.point = { ...now.point, to: f[0] + f[2].length, text: f[2] }; t.dispatchEvent(new Event("input")); } }
+      // from the cell typed in, or the one last put in, to the next
+      else if (ARROWS[key] && now.moves && !mod && pointing()) { done(); const p = now.point && pointing() === now.point ? now.point : null, k = (n, most) => Math.max(0, Math.min(most - 1, n)), r = k((p ? p.r2 : at.r) + ARROWS[key][0], s.shown), c = k((p ? p.c2 : at.c) + ARROWS[key][1], s.lefts.length - 1); if (p && e.shiftKey) point(p.r, p.c, r, c); else point(r, c); }
       else if (ARROWS[key] && now.moves && !mod && !e.shiftKey) { done(); end(true); move(...ARROWS[key]); }
       else e.stopPropagation();
       return;
@@ -441,6 +471,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     if (e.button || e.target.closest?.(".room > textarea")) return;
     const hit = view.hit(e), head = hit ? null : view.head(e);
     if (!hit && !head) return;
+    if (pointing()) { point_at(e, e.shiftKey); dragging = e.pointerType === "mouse" && "point"; if (dragging) over.setPointerCapture?.(e.pointerId); return; }
     end(true);
     if (head) line_of(head, e.shiftKey); else choose(...hit, e.shiftKey);
     dragging = e.pointerType === "mouse" && (head ? (head[1] ? "column" : "row") : "cell");
@@ -454,10 +485,12 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   // a finger scrolls: what it taps is chosen
   let tapped = "";
   over.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch" && !e.target.closest("a")) press(e); });
-  over.addEventListener("pointermove", (e) => { if (dragging && dragging !== "cell") { const head = view.head(e); if (head && head[1] === (dragging === "column") && head[0] !== (head[1] ? at.c2 : at.r2)) line_of(head, true); } else if (dragging) { const hit = view.hit(e); if (hit && (hit[0] !== at.r2 || hit[1] !== at.c2)) choose(...hit, true); } });
+  // what is typed in keeps the keys while cells are pressed for it
+  over.addEventListener("mousedown", (e) => { if ((dragging === "point" || pointing()) && (view.hit(e) || view.head(e))) e.preventDefault(); });
+  over.addEventListener("pointermove", (e) => { if (dragging === "point") { const p = now?.point, hit = p && !p.whole ? view.hit(e) : null; if (p?.whole ? view.head(e) : hit && (hit[0] !== p.r2 || hit[1] !== p.c2)) point_at(e, true); } else if (dragging && dragging !== "cell") { const head = view.head(e); if (head && head[1] === (dragging === "column") && head[0] !== (head[1] ? at.c2 : at.r2)) line_of(head, true); } else if (dragging) { const hit = view.hit(e); if (hit && (hit[0] !== at.r2 || hit[1] !== at.c2)) choose(...hit, true); } });
   for (const kind of ["pointerup", "pointercancel"]) over.addEventListener(kind, () => { dragging = false; });
-  over.addEventListener("click", (e) => { if (e.pointerType !== "touch" || e.target.closest("a")) return; press(e); const key = `${at?.r} ${at?.c}`; if (tapped === key) change(); tapped = key; });
-  over.addEventListener("dblclick", (e) => { if (view.hit(e)) change(); });
+  over.addEventListener("click", (e) => { if (e.pointerType !== "touch" || e.target.closest("a")) return; const typing = Boolean(now); press(e); if (typing && now) return; const key = `${at?.r} ${at?.c}`; if (tapped === key) change(); tapped = key; });
+  over.addEventListener("dblclick", (e) => { if (!now && view.hit(e)) change(); });
   // a press on what is chosen keeps it; anywhere else chooses there first
   contextMenu(over, (e) => {
     if (e.target.closest("a") || !view.sheet() || moving()) return null;
@@ -485,8 +518,8 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   }
   body.addEventListener("keydown", keys);
   line.addEventListener("focus", () => { if (now || line.readOnly || !at || moving()) return; now = { was: known.text, bar: true, moves: false }; buttons(); });
-  line.addEventListener("input", () => { grows(); buttons(); });
-  cell.addEventListener("input", () => { line.value = cell.value; place(); grows(); buttons(); });
+  line.addEventListener("input", () => { grows(); buttons(); if (now?.point) view.redraw(); });
+  cell.addEventListener("input", () => { line.value = cell.value; place(); grows(); buttons(); if (now?.point) view.redraw(); });
   for (const t of [line, cell]) t.addEventListener("blur", () => { if (now && (now.bar ? line : cell) === t && document.hasFocus()) end(true); });
   root.holds = () => state.unsaved || Boolean(now && typed() !== now.was);
 
@@ -497,6 +530,8 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     marks() {
       if (!at) return [];
       const m = merged(at.r, at.c), one = ["cur", at.r, at.c, m?.[2] ?? at.r, m?.[3] ?? at.c];
+      const p = pointing() === now?.point ? now?.point : null, s = view.sheet();
+      if (p) return [one, ["point", p.whole === "column" ? 0 : Math.min(p.r, p.r2), p.whole === "row" ? 0 : Math.min(p.c, p.c2), p.whole === "column" ? s.shown - 1 : Math.max(p.r, p.r2), p.whole === "row" ? s.lefts.length - 2 : Math.max(p.c, p.c2)]];
       return top() === bottom() && left() === right() ? [one] : [["sel", top(), left(), bottom(), right()], one];
     },
     /// what the worker says: true where it was for this

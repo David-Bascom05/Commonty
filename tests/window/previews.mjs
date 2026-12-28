@@ -387,7 +387,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const cell = async (r, c) => { const [, , x, y] = await spot(r, c); return p.run(`[...p.querySelectorAll('.c')].filter((e) => { const b = e.getBoundingClientRect(); return Math.abs(b.left - ${x}) < 2 && Math.abs(b.top - ${y}) < 2; }).map((e) => e.innerText).find(Boolean) ?? ''`); };
   const press = async (r, c) => { const [x, y] = await spot(r, c); await (coarse ? p.tap(x, y) : p.click(x, y)); await p.until(`p.querySelector('.pv-line .name').textContent === '${c}${r}'`, `${c}${r} chosen ${at}`); };
   const known = () => p.until("p.view.still && !p.querySelector('.pv-line textarea').readOnly", `what stands in the cell ${at}`);
-  const type = async (text) => { for (const l of text) await p.key(l, l.toUpperCase().charCodeAt(0), l); };
+  const type = async (text) => { for (const l of text) await p.key(l, /\w/.test(l) ? l.toUpperCase().charCodeAt(0) : 0, l); }; // (40 is an arrow, not a bracket)
   const line = () => p.run("p.querySelector('.pv-line textarea').value"), save = "p.querySelector('.pv-tools c-button button')";
   const asked = (what) => p.run(`JSON.stringify(window.asked.filter((a) => a.do === '${what}').map(({ do: _, order, now, session, ...a }) => a))`);
   hold(await p.run(`window.asked.length === 0 && ${save}.disabled && !p.holds()`), `nothing is asked of the app before a cell is chosen ${at}`);
@@ -574,6 +574,31 @@ const seen = await p.run("[...p.querySelectorAll('.pane.side > .h')].map((h) => 
     await p.run(`p.querySelector('.over').dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true, cancelable: true }))`);
     await p.until("window.asked.some((a) => a.do === 'fill')", "filled down");
     hold(await asked("fill") === '[{"sheet":"Budget","area":[11,1,12,2],"across":false}]', `Ctrl+D fills down: ${await asked("fill")}`);
+    // cells pressed while a formula is typed go into it, dragged over they are an area, and other ones take their place
+    const at_cell = async (kind, r, c, more = "") => { const [x, y] = await spot(r, c); await p.run(`(() => { const e = document.elementFromPoint(${x}, ${y}), o = { clientX: ${x}, clientY: ${y}, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', bubbles: true, cancelable: true ${more} }; e.dispatchEvent(new PointerEvent('pointer${kind}', o)); if ('${kind}' === 'down') window.stays = !e.dispatchEvent(new MouseEvent('mousedown', o)); })()`); };
+    await p.run("Element.prototype.setPointerCapture = () => {}");
+    await press(15, "B"); await known(); await type("=sum(");
+    await at_cell("down", 3, "C"); await at_cell("up", 3, "C");
+    hold(await line() === "=sum(C3" && await p.run("window.stays"), `a cell pressed goes into the formula: ${await line()}`);
+    await at_cell("down", 4, "C"); await at_cell("move", 6, "D"); await at_cell("up", 6, "D");
+    await p.rest();
+    await p.keep("cell-point");
+    hold(await line() === "=sum(C4:D6" && await p.run("Boolean(p.querySelector('.point'))"), `an area takes its place: ${await line()}`);
+    await p.key("F4", 115);
+    hold(await line() === "=sum($C$4:$D$6", `F4 fixes them: ${await line()}`);
+    await type(",");
+    await p.key("ArrowUp", 38); await p.key("ArrowUp", 38); await p.key("ArrowRight", 39);
+    hold(await line() === "=sum($C$4:$D$6,C13", `the arrows go to a cell too: ${await line()}`);
+    await type("*2");
+    const all = JSON.parse(await asked("set")).length;
+    await p.key("Enter", 13);
+    await p.until(`window.asked.filter((a) => a.do === 'set').length > ${all}`, "the formula asked for");
+    hold(JSON.stringify(JSON.parse(await asked("set")).at(-1).cells) === '[[14,1,"=sum($C$4:$D$6,C13*2)"]]', `its bracket is closed: ${await asked("set")}`);
+    await p.until("p.view.still", "the formula in");
+    // once a formula could end, a press ends it
+    await press(15, "B"); await known(); await type("=1");
+    await at_cell("down", 8, "C"); await at_cell("up", 8, "C");
+    await p.until("p.view.still && p.querySelector('.pv-line .name').textContent === 'C8' && p.querySelector('.room > textarea').hidden", "another cell chosen");
     // a formula that is refused stays in its cell, to be put right
     await press(15, "B"); await known(); await type("=1+"); await p.key("Enter", 13);
     await p.until("p.view.still && !p.querySelector('.room > textarea').hidden && p.querySelector('.pv-line-said').textContent.includes(\"can't be read\")", "a formula refused");

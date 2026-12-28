@@ -9,6 +9,7 @@ import { format, general } from "../../app/web/shared/preview/read/format.js";
 import { ods } from "../../app/web/shared/preview/read/ods.js";
 import { odt } from "../../app/web/shared/preview/read/odt.js";
 import { filtered, values } from "../../app/web/shared/preview/read/filter.js";
+import { closed, fixes, takes } from "../../app/web/shared/preview/read/typed.js";
 import { xlsx } from "../../app/web/shared/preview/read/xlsx.js";
 import * as made from "./preview/office.mjs";
 import { png, wrapped } from "./preview/pictures.mjs";
@@ -269,4 +270,17 @@ test("a filter wants what cells read as, days by the day, and goes with those of
   grid.edit = true;
   grid.put([[1, 0, null, 0, 1]]);
   assert.throws(() => filtered(grid, area, 0, [], false), /not worked out|kind/);
+});
+
+test("cells go into a formula where they can stand, brackets left open are closed, F4 fixes what is at the caret", () => {
+  const at = (t) => takes(t.replace("|", ""), t.indexOf("|"));
+  for (const yes of ["=|", "=SUM(|", "=A1+ |", "=IF(A1>|", "=A1:|", "=1*|2", "+|", '="a"&|']) assert.equal(at(yes), true, yes);
+  for (const no of ["=A1|", "=|SUM(".replace("=|", "|="), "a+|", '="a+|"', "=SUM(A1)|", "|"]) assert.equal(at(no), false, no);
+  assert.deepEqual(["=SUM(A1:A3", "=IF(A1,(2+3", '=LEN("(")', "='a(b'!A1+(1", "=1)", "sum(", '="a('].map(closed), ["=SUM(A1:A3)", "=IF(A1,(2+3))", '=LEN("(")', "='a(b'!A1+(1)", "=1)", "sum(", '="a(']);
+  const f4 = (t) => { const i = t.indexOf("|"), s = t.replace("|", ""), f = fixes(s, i); return f && s.slice(0, f[0]) + f[2] + s.slice(f[1]); };
+  assert.equal(f4("=A1|+B2"), "=$A$1+B2");
+  assert.deepEqual(["$A$1|", "A$1|", "$A1|"].map((t) => f4(`=${t}`)), ["=A$1", "=$A1", "=A1"]);
+  assert.equal(f4("=SUM(b2:c|9)"), "=SUM($b$2:$c$9)");
+  assert.equal(f4("=S!A1|"), "=S!$A$1");
+  for (const no of ['="A1|"', "=LOG10|(2)", "=1|"]) assert.equal(f4(no), null, no);
 });
