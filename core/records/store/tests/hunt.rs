@@ -2005,10 +2005,14 @@ fn written_after_a_sync_broken_off_over_a_lost_link() {
                     let _ = writer.syncer().unwrap().sync_at(&[&poor], days(1));
                     writer.refresh().unwrap();
                     all += 1;
-                    all += usize::from(writer.edit(&T, |e| {
+                    all += 1;
+                    let wrote = writer.edit(&T, |e| {
                         let id = e.new_record();
                         e.put(id, A, "after");
-                    }).is_ok());
+                    });
+                    if let Err(e) = wrote {
+                        wrong.push(format!("links {lost:?} lost, broken off after {calls} calls, joins {joins}: may not write: {e}"));
+                    }
                 }
                 let mut said = Vec::new();
                 for _ in 0..4 {
@@ -2449,4 +2453,94 @@ fn a_device_that_joins_late_shows_its_own_wherever_the_sync_breaks_off() {
         }
     }
     assert!(wrong.is_empty(), "{} times: {wrong:#?}", wrong.len());
+}
+
+/// The box lost the link of `b`, and another joined in its place. `a` says it
+/// again; the box says it kept that and lost it, as after a power cut, and
+/// `a` is closed there or once its sync is done. It opens again with all it
+/// showed, the notes of `b` too
+#[test]
+fn a_device_opens_though_a_link_it_said_again_was_lost() {
+    let mut wrong = Vec::new();
+    for lost in -1..12 {
+        for calls in [6, 8, 10, 12, 1000] {
+            let d = tempfile::TempDir::new().unwrap();
+            let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+            let boxes: [&dyn PieceStore; 1] = [&place];
+            let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
+            add(&mut a, "of a");
+            add(&mut b, "of b");
+            add(&mut c, "of c");
+            for _ in 0..2 {
+                sync(&mut a, &boxes, days(1));
+                sync(&mut b, &boxes, days(1));
+            }
+            sync(&mut a, &boxes, days(1));
+            place.delete(&keys(11).link_name(1)).unwrap();
+            sync(&mut c, &boxes, days(1));
+            add(&mut a, "of a, unsent");
+            let failing = Failing(&place, std::sync::atomic::AtomicI64::new(0), [-1, lost]);
+            let poor = Going(&failing, std::sync::atomic::AtomicI64::new(calls));
+            let ended = a.syncer().unwrap().sync_at(&[&poor], days(2)).map_err(|e| e.to_string());
+            drop(a);
+            let at = d.path().join("a");
+            let again = Db::open(&at, keys(11), Box::new(|_| Standing::Now), Indexes::default());
+            match again {
+                Err(e) => wrong.push(format!("call {lost} lost, broken off after {calls} calls ({ended:?}): does not open: {e}")),
+                Ok(mut a) => {
+                    let first = a.list(&T, 10).len();
+                    for _ in 0..3 {
+                        for db in [&mut a, &mut b, &mut c] {
+                            sync(db, &boxes, days(3));
+                        }
+                    }
+                    let ends = [&a, &b, &c].map(|db| db.list(&T, 10).len());
+                    if first < 3 || ends != [4; 3] {
+                        wrong.push(format!("call {lost} lost, broken off after {calls} calls ({ended:?}): opens with {first} of 3 notes, in the end {ends:?} of 4"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} times: {wrong:#?}", wrong.len());
+}
+
+/// The same, and `b` was a phone that never comes back: the others show its
+/// note still, and a new device does
+#[test]
+fn a_lost_phones_notes_outlive_a_link_said_again_and_lost() {
+    let mut wrong = Vec::new();
+    for lost in -1..12 {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
+        add(&mut a, "of a");
+        add(&mut b, "of b");
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut b, &boxes, days(1));
+        }
+        sync(&mut a, &boxes, days(1));
+        drop(b);
+        place.delete(&keys(11).link_name(1)).unwrap();
+        sync(&mut c, &boxes, days(1));
+        let shown = a.list(&T, 10).len();
+        let failing = Failing(&place, std::sync::atomic::AtomicI64::new(0), [-1, lost]);
+        let ended = a.syncer().unwrap().sync_at(&[&failing], days(2)).map_err(|e| e.to_string());
+        a.refresh().unwrap();
+        let after = a.list(&T, 10).len();
+        let mut new = open(&d.path().join("new"), 14);
+        for _ in 0..3 {
+            for db in [&mut a, &mut c, &mut new] {
+                let _ = db.syncer().unwrap().sync_at(&boxes, days(3));
+                db.refresh().unwrap();
+            }
+        }
+        let ends = [&a, &c, &new].map(|db| db.list(&T, 10).len());
+        if shown != 2 || after != 2 || ends != [2; 3] {
+            wrong.push(format!("call {lost} lost: that sync ended {ended:?}; of 2 notes a shows {shown} before it and {after} after; in the end {ends:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
