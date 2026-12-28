@@ -99,10 +99,28 @@ pub enum Sheet {
     Paste { session: u64, sheet: String, area: [u32; 4], now: f64 },
     /// the first row of an area into its others, or its first column
     Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
+    /// how cells look
+    Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },
     Close { session: u64 },
+}
+
+/// What of a look is changed: a colour is "#rrggbb", `across` "left", "center"
+/// or "right", and "" takes either off
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Dress {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub under: Option<bool>,
+    pub colour: Option<String>,
+    pub ground: Option<String>,
+    pub across: Option<String>,
+    /// "general", "number", "percent", "dollars", "euros", "pounds", "date",
+    /// "time", "text", or a digit "more" or "fewer" after the point
+    pub numbers: Option<String>,
 }
 
 impl Action {

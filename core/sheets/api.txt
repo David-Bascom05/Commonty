@@ -15,13 +15,14 @@ crate: impl std::fmt::Display for Refused
 crate: pub fn sum(bytes: &[u8]) -> u32
 crate: pub use book::
 crate: pub use formula::Area
+crate: pub use styles::
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub at: Option<(usize, u32, u32)>
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub cells: Vec<Shown>
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub kept: usize
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub redo: bool
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub stale: usize
-crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub styles: Vec<(u32, u32, u32)>
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub styles: Vec<Made>
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub undo: bool
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub unsaved: bool
 crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown
@@ -34,9 +35,11 @@ crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown :: pub style: u
 crate::book: #[derive(Clone, Debug, PartialEq)] pub struct Shown :: pub value: Value
 crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said
 crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said :: pub fixed: Option<Refused>
+crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said :: pub style: u32
 crate::book: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Said :: pub text: String
 crate::book: impl Book
 crate::book: impl Book :: pub fn copy(&mut self, sheet: usize, area: Area, cut: bool) -> Result<(), Refused>
+crate::book: impl Book :: pub fn dress(&mut self, sheet: usize, a: Area, look: Look, numbers: Option<Numbers>) -> Result<Changed, Refused>
 crate::book: impl Book :: pub fn fill(&mut self, sheet: usize, a: Area, across: bool, now: f64) -> Result<Changed, Refused>
 crate::book: impl Book :: pub fn formula(&self, sheet: usize, row: u32, column: u32) -> Option<String>
 crate::book: impl Book :: pub fn kept(&mut self, mark: u64)
@@ -78,7 +81,41 @@ crate::load: impl Column
 crate::package: impl Package
 crate::save: impl Book
 crate::save: impl Book :: pub fn save(&self) -> Result<Vec<u8>, Refused>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub across: Option<Option<Across>>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub bold: Option<bool>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub colour: Option<Option<Colour>>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub format: Option<u32>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub ground: Option<Option<Colour>>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub italic: Option<bool>
+crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub under: Option<bool>
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Across
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Across :: Center
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Across :: Left
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Across :: Right
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Date
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Dollars
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Euros
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Fewer
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: General
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: More
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Number
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Percent
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Pounds
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Text
+crate::styles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Numbers :: Time
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made :: pub code: Option<String>
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made :: pub like: u32
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made :: pub look: Look
+crate::styles: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Made :: pub style: u32
+crate::styles: impl Across
+crate::styles: impl Across :: pub fn name(self) -> &'static str
+crate::styles: impl Look
 crate::styles: impl Styles
+crate::styles: impl<'a> List<'a>
+crate::styles: pub type Colour = [u8; 3]
 crate::work: impl Book
 crate::work: impl Run
 crate::xml: impl<'a> Tag<'a>

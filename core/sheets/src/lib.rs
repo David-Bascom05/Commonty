@@ -21,6 +21,7 @@ mod xml;
 
 pub use book::{Book, Changed, Said, Shown};
 pub use formula::Area;
+pub use styles::{Across, Colour, Look, Made, Numbers};
 use std::sync::Arc;
 
 /// Why a file, a cell or a change is refused, in words for a person

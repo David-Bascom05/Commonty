@@ -39,7 +39,7 @@ fn a_save_is_a_new_version_and_the_one_before_stays() {
     assert_eq!((&out["sheets"]["Budget"][0], &out["unsaved"], &out["undo"], &out["redo"]), (&json!([0, 7, 4711.0, 0, 0]), &json!(true), &json!(true), &json!(false)));
     // nothing is written before it is saved
     assert_eq!(d.get_file(N).unwrap(), FILE);
-    assert_eq!(ask(&d, json!({ "do": "look", "session": s, "sheet": "Budget", "row": 0, "column": 7, "order": "mdy", "now": 46382.5 })).unwrap(), json!({ "text": "4711", "fixed": null }));
+    assert_eq!(ask(&d, json!({ "do": "look", "session": s, "sheet": "Budget", "row": 0, "column": 7, "order": "mdy", "now": 46382.5 })).unwrap(), json!({ "text": "4711", "fixed": null, "style": 0 }));
     assert_eq!(ask(&d, json!({ "do": "save", "session": s })).unwrap(), json!({ "beside": false }));
     assert_eq!(holds(&d, 0, 7), Holds::Number(4711.0));
     d.with_client(|c| {
@@ -102,4 +102,24 @@ fn a_formula_is_typed_copied_and_saved_with_its_result() {
     assert!(set(&d, s, json!([[0, 7, "=I1"]])).unwrap_err().contains("own result"));
     ask(&d, json!({ "do": "save", "session": s })).unwrap();
     assert_eq!((holds(&d, 0, 8), holds(&d, 1, 8), holds(&d, 2, 8)), (Holds::Number(40.0), Holds::Number(50.0), Holds::Number(0.0)));
+}
+
+#[test]
+fn a_look_is_given_told_to_the_page_and_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let dress = |look: Value| ask(&d, json!({ "do": "dress", "session": s, "sheet": "Budget", "area": [0, 7, 0, 7], "look": look }));
+    let out = dress(json!({ "bold": true, "colour": "#C00000", "ground": "", "across": "center", "numbers": "euros" })).unwrap();
+    let style = out["styles"][0].clone();
+    assert_eq!((&style[2]["bold"], &style[2]["colour"], &style[2]["ground"], &style[2]["across"]), (&json!(true), &json!("#c00000"), &json!(null), &json!("center")));
+    assert!(style[2]["code"].as_str().unwrap().contains('€') && out["sheets"]["Budget"] == json!([[0, 7, null, style[0], 0]]), "{out}");
+    assert_eq!(ask(&d, json!({ "do": "look", "session": s, "sheet": "Budget", "row": 0, "column": 7, "order": "mdy", "now": 46382.5 })).unwrap()["style"], style[0]);
+    for bad in [json!({ "colour": "red" }), json!({ "colour": "#12345é" }), json!({ "across": "up" }), json!({ "numbers": "[$x]" })] {
+        assert!(dress(bad).is_err());
+    }
+    assert!(serde_json::from_value::<Sheet>(json!({ "do": "dress", "session": s, "sheet": "Budget", "area": [0, 7, 0, 7], "look": { "font": "x" } })).is_err());
+    let before = heads(&d);
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((heads(&d), holds(&d, 0, 7)), (before, Holds::Empty));
 }

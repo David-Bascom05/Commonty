@@ -227,11 +227,18 @@ test("cells changed since a sheet was read stand among the others, and are copie
   grid.put([[3, 2, 8, 1, 0]]);
   assert.equal(grid.block(0, 64, 0, 32).find((x) => x.r === 3 && x.c === 2).kept, undefined);
   // a style made since
-  book.style(99, 0, 9);
+  book.style(99, 0, { format: 9 });
   // and one with a format of the file's own: money
-  book.style(98, 0, [...book.looks.codes].find(([, c]) => c.includes("$"))[0]);
+  book.style(98, 0, { format: [...book.looks.codes].find(([, c]) => c.includes("$"))[0] });
   grid.put([[43, 0, 2.5, 98, 0]]);
   assert.equal(at(grid.block(0, 64, 0, 32), 43, 0), "$2.50");
   grid.put([[42, 0, 0.5, 99, 0]]);
   assert.equal(at(grid.block(0, 64, 0, 32), 42, 0), "50%");
+  // like another but for what is said; null takes it off, and the numbers stay as they were
+  book.style(97, 98, { bold: true, ground: "#fff2b3", across: "right" });
+  book.style(96, 97, { ground: null, across: null, format: 170, code: '"€"#,##0.0' });
+  const { bold, ground, across, seen } = book.looks[97];
+  assert.deepEqual([bold, ground, across, seen, book.looks[96].bold, book.looks[96].ground, book.looks[96].across, book.looks[96].seen], [true, "#fff2b3", "right", true, true, undefined, undefined, false]);
+  grid.put([[44, 0, 2.5, 97, 0], [45, 0, 2.5, 96, 0]]);
+  assert.deepEqual([at(grid.block(0, 64, 0, 32), 44, 0), at(grid.block(0, 64, 0, 32), 45, 0)], ["$2.50", "€2.5"]);
 });

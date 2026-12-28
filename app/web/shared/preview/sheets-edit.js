@@ -5,12 +5,22 @@
 
 import { el } from "../../kit/dom.js";
 import "../../kit/button.js";
+import { swatch } from "../../kit/colour.js";
 import "../../kit/iconbutton.js";
+import { menuButton } from "../../kit/menu.js";
 import "../../kit/notice.js";
+import { popover } from "../../kit/popover.js";
 import { adopt } from "../../kit/style.js";
+import "../../kit/toolbar.js";
 import { regional } from "./read/format.js";
 
 const COPIED = 50_000, FILLED = 100_000; // cells taken to the clipboard at once; put in at once
+// what cells are coloured with: greys, then each hue strong and light
+const COLOURS = [["Black", "#000000"], ["Dark gray", "#595959"], ["Gray", "#a6a6a6"], ["Light gray", "#d9d9d9"], ["White", "#ffffff"], ["Brown", "#7f4f24"],
+  ["Red", "#c00000"], ["Orange", "#e36c09"], ["Yellow", "#ffc000"], ["Green", "#2e7d32"], ["Blue", "#1f5fbf"], ["Purple", "#7030a0"],
+  ["Light red", "#f8cbcb"], ["Light orange", "#fbe0c8"], ["Light yellow", "#fff2b3"], ["Light green", "#d3ebd3"], ["Light blue", "#cfe0f7"], ["Light purple", "#e4d3f0"]];
+const NUMBERS = [["General", "general"], ["Number", "number", "1,234.50"], ["Percent", "percent", "12.50%"], ["Dollars", "dollars", "$1,234.50"], ["Euros", "euros", "€1,234.50"], ["Pounds", "pounds", "£1,234.50"],
+  ["Date", "date"], ["Time", "time", "18:30"], ["Text", "text"], null, ["One decimal more", "more"], ["One decimal fewer", "fewer"]];
 const PAGE = 0.9; // of what is in view, for Page Down
 
 adopt("preview-sheets-edit", `
@@ -19,6 +29,9 @@ adopt("preview-sheets-edit", `
 .pv-line textarea { flex: 1; min-width: 0; box-sizing: border-box; height: 34px; max-height: 120px; padding: 6px 10px; resize: none; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: var(--t-sm)/20px var(--sans); }
 .pv-line textarea:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
 .pv-line textarea:read-only { color: var(--ink-3); background: none; }
+.pv-looks { flex: none; padding: 4px var(--s3); border-bottom: 1px solid var(--line); background: var(--bar); }
+.pv-colours { display: grid; grid-template-columns: repeat(6, auto); gap: 8px; justify-content: start; }
+@media (pointer: coarse) { .pv-colours { gap: 14px; } .pv-colours .c-swatch { width: 32px; height: 32px; } }
 .pv-line-said:not(:empty) { flex: none; padding: 8px var(--s3); border-bottom: 1px solid var(--line); background: var(--paper); font-size: var(--t-sm); }
 .pv-sheet.may .over { cursor: cell; user-select: none; -webkit-user-select: none; }
 .pv-sheet .sel { pointer-events: none; z-index: 2; border: 1px solid var(--focus); }
@@ -66,6 +79,39 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   const undoes = icon("Undo", "undo", () => step("undo")), redoes = icon("Redo", "redo", () => step("redo"));
   const saves = el("c-button", { label: "Save", variant: "primary", size: "small", disabled: true, onclick: save });
   tools.append(undoes, redoes, saves);
+  // how the cells chosen look; what the first one has already is down
+  let has = { style: -1, look: {} };
+  const tool = (label, sign, f) => el("c-iconbutton", { label, icon: sign, size: "small", onclick: f, disabled: true });
+  const mark = (label, sign, k, short) => tool(`${label} (Ctrl+${short})`, sign, () => dress({ [k]: !has.look[k] }));
+  const marks = { bold: mark("Bold", "bold", "bold", "B"), italic: mark("Italic", "italic", "italic", "I"), under: mark("Underline", "underline", "under", "U") };
+  const colours = (label, sign, k, none) => {
+    const b = tool(label, sign, () => {
+      let shown = null;
+      const give = (c) => { shown.close(); dress({ [k]: c }); };
+      shown = popover(b, { label, body: [el("div", { className: "pv-colours" }, ...COLOURS.map(([name, c]) => swatch(c, 1, { ariaLabel: name, title: name, onclick: () => give(c) }))), el("c-button", { label: none, variant: "secondary", size: "small", onclick: () => give("") })] });
+    });
+    return b;
+  };
+  const ink = colours("Text color", "text", "colour", "Automatic"), ground = colours("Fill color", "highlighter", "ground", "No fill");
+  const SIDES = [["Left", "left"], ["Center", "center"], ["Right", "right"]], sides = tool("Align", "align-left"), numbers = el("c-button", { label: "Format", variant: "quiet", size: "small", disabled: true });
+  // the one that is on, picked again, is taken off: numbers go right again, words left
+  menuButton(sides, () => SIDES.map(([label, across]) => ({ label, icon: `align-${across}`, checked: has.look.across === across, onpick: () => dress({ across: has.look.across === across ? "" : across }) })));
+  menuButton(numbers, () => NUMBERS.map((n) => (n ? { label: n[0], hint: n[2], onpick: () => dress({ numbers: n[1] }) } : "-")));
+  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), null, ink, ground, null, sides, null, numbers] });
+  function downs() {
+    for (const [k, b] of Object.entries(marks)) { b.disabled = !at; b.pressed = Boolean(at && has.look[k]); }
+    for (const b of [ink, ground, sides, numbers]) b.disabled = !at;
+    sides.icon = `align-${["center", "right"].includes(has.look.across) ? has.look.across : "left"}`;
+  }
+  function dress(what) {
+    if (!at) return;
+    end(true);
+    // cells made one look as one
+    const a = area(), m = view.sheet().merged.filter((m) => m[0] <= a[2] && m[2] >= a[0] && m[1] <= a[3] && m[3] >= a[1]);
+    for (const [t, l, b, r] of m) { a[0] = Math.min(a[0], t); a[1] = Math.min(a[1], l); a[2] = Math.max(a[2], b); a[3] = Math.max(a[3], r); }
+    changes({ do: "dress", area: a, look: what });
+    over.focus({ preventScroll: true });
+  }
   const name = el("span", { className: "name" });
   // a cell holds several lines and grows with them, which no field of the kit does
   const line = el("textarea", { rows: 1, ariaLabel: "Contents of the cell", readOnly: true, spellcheck: false }); // the kit has none that grows with its lines
@@ -123,6 +169,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     look();
   }
   function look() {
+    downs();
     if (!at) { name.textContent = ""; return; }
     const { r, c } = at, one = `${view.letters(c)}${r + 1}`, sheet = view.name(), key = `${sheet} ${r} ${c}`;
     name.textContent = top() === bottom() && left() === right() ? one : `${view.letters(left())}${top() + 1}:${view.letters(right())}${bottom() + 1}`;
@@ -137,6 +184,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
       const got = await asks({ do: "look", sheet, row: r, column: c, order: ORDER, now: moment() });
       if (mine !== asked || ended) return;
       known = { key, text: got.text, fixed: got.fixed };
+      if (got.style !== undefined) { has = { ...has, style: got.style }; ask({ look: got.style }); }
       if (now) return;
       line.value = got.text;
       line.readOnly = Boolean(got.fixed);
@@ -190,7 +238,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     const sheet = view.name();
     tell(null);
     turn(async () => {
-      try { heard(await asks({ do: what.do, sheet, ...what, now: moment() })); } catch (e) {
+      try { heard(await asks({ do: what.do, sheet, ...what, ...(what.do === "dress" ? {} : { now: moment() }) })); } catch (e) {
         known.key = "";
         if (sum && !now && !ended && at && view.name() === sheet) { choose(sum[0], sum[1]); last.then(() => { if (!now && !ended && at && at.r === sum[0] && at.c === sum[1]) begin(sum[2], false); }); } else look();
         throw e;
@@ -271,6 +319,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
       return;
     }
     if (e.target !== over) return;
+    if (at && mod && !e.altKey && !e.shiftKey && /^[biu]$/i.test(key)) { done(); const k = { b: "bold", i: "italic", u: "under" }[key.toLowerCase()]; dress({ [k]: !has.look[k] }); return; }
     if (!at) { if (ARROWS[key] && !mod) { done(); choose(...view.first()); } return; }
     const pages = Math.max(1, Math.floor((over.clientHeight / 20) * PAGE));
     if (ARROWS[key] && !mod) { done(); move(...ARROWS[key], e.shiftKey); }
@@ -323,7 +372,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   root.holds = () => state.unsaved || Boolean(now && typed() !== now.was);
 
   return {
-    bar, said, cell, place,
+    looks, bar, said, cell, place,
     /// what of the choice is drawn: [class, r, c, r2, c2]
     typing: (r, c) => Boolean(now && !now.bar && at?.r === r && at.c === c),
     marks() {
@@ -334,13 +383,14 @@ export function editing({ of, ask, body, root, tools, over, view }) {
     /// what the worker says: true where it was for this
     heard(data) {
       if (data.is === "sum") { summed?.(data.sum); return true; }
+      if (data.is === "look") { if (has.style === data.style) { has.look = data.look; downs(); } return true; }
       if (data.is === "words") { if (words?.of === data.of) words.text = data.text; return true; }
       return false;
     },
     /// a sheet is laid out
     laid() { if (then) { const [r, c] = then; then = null; choose(r, c); } },
     /// another sheet: nothing is chosen on it
-    left() { end(true); at = then = null; known = { text: "", fixed: null, key: "" }; line.value = ""; line.readOnly = true; name.textContent = ""; words = null; asked++; },
+    left() { end(true); at = then = null; known = { text: "", fixed: null, key: "" }; line.value = ""; line.readOnly = true; name.textContent = ""; words = null; asked++; has = { style: -1, look: {} }; downs(); },
     /// not saved: the page is not to be given up for one slow answer
     holds: () => root.holds?.() ?? false,
     leave() { ended = true; session?.then((id) => of.edit({ do: "close", session: id })).catch((e) => console.warn("sheets:", String(e))); },

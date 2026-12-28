@@ -1,6 +1,6 @@
 ---
 title: Change an Excel file
-description: Type values and formulas into an Excel file in Files, undo, and save it as a new version.
+description: Type values and formulas into an Excel file in Files, change how cells look, undo, and save it as a new version.
 ---
 
 You can change the cells of your own Excel files (.xlsx, .xlsm) in Files. What you save is still an Excel file, with its charts, formats and macros as they were.
@@ -28,6 +28,12 @@ Start with `=`, as in `=SUM(B2:B9)` or `=IF(C2>100,"high","low")`. Write functio
 
 If Commonty can't take a formula, it says why, and what you typed stays in the cell so you can correct it.
 
+## Change how cells look
+
+Choose the cells, then use the tools above the sheet: bold, italic, underline, the color of the words, the color behind them, and the side they stand to. To take a color off, choose **Automatic** or **No fill**.
+
+**Format** sets how numbers are written: as money, percent, a date or a time, and with one decimal more or fewer. The number itself stays the same.
+
 ## When a cell shows ?
 
 Commonty can't work out that result. Excel works it out when it opens the file.
@@ -36,7 +42,7 @@ If a formula uses a function Commonty doesn't know, the cell keeps the result th
 
 ## What can't be changed here
 
-Commonty says why when you try: the sheet is protected, or the cell belongs to a pivot table, to a table's headings or to a formula over several cells. Rows, columns, formats and charts can't be changed here yet, and OpenDocument spreadsheets (.ods) open only to read.
+Commonty says why when you try: the sheet is protected, or the cell belongs to a pivot table, to a table's headings or to a formula over several cells. Rows, columns, borders, fonts and charts can't be changed here yet, and OpenDocument spreadsheets (.ods) open only to read.
 
 ## Go back to an earlier version
 

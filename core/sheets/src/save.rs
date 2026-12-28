@@ -24,6 +24,8 @@ struct Edit {
     cell: Cell,
     /// what was last saved stays, though it is out of date
     kept: bool,
+    /// only its look is another: all that is in it stays, letter by letter
+    look: bool,
     sum: Sum,
 }
 
@@ -52,14 +54,15 @@ impl Book {
             }
             let sum = if new == 0 { Sum::None } else if new == old { Sum::Same } else { Sum::Text(self.text_of(new, *r, *c)) };
             let cell = now.cloned().unwrap_or_default();
-            looks = looks || self.styles.made(cell.style).is_some();
-            edits[*s].insert((*r, *c), Edit { cell, kept, sum });
+            let look = (kept || !cell.stale) && was.as_ref().is_some_and(|w| Cell { style: cell.style, ..w.clone() } == cell);
+            looks = looks || self.styles.is_new(cell.style);
+            edits[*s].insert((*r, *c), Edit { cell, kept, look, sum });
         }
         for (s, f) in lost {
             for (c, column) in self.sheets[s].columns.iter().enumerate() {
                 for (r, cell) in column.rows.iter().zip(&column.cells).filter(|(_, x)| x.formula == f) {
                     let at = (*r, c as u32);
-                    edits[s].insert(at, Edit { cell: cell.clone(), kept: self.keeps(cell), sum: Sum::Text(self.text_of(f, at.0, at.1)) });
+                    edits[s].insert(at, Edit { cell: cell.clone(), kept: self.keeps(cell), look: false, sum: Sum::Text(self.text_of(f, at.0, at.1)) });
                 }
             }
         }
@@ -87,7 +90,8 @@ impl Book {
             files.insert(list, None);
         }
         let out = self.package.with(&files)?;
-        if !self.same(&Book::open(out.clone()).map_err(|_| LOST)?) {
+        let new = Book::open(out.clone()).map_err(|_| LOST)?;
+        if !self.same(&new) || (looks && !self.styles.same(&new.styles)) {
             return Err(LOST);
         }
         Ok(out)
@@ -248,7 +252,11 @@ fn put(xml: &str, mut edits: BTreeMap<(u32, u32), Edit>) -> Result<String, Refus
                         let ((_, k), e) = e.remove_entry();
                         out.push_str(&xml[done..x.from]);
                         done = x.from;
-                        if k == c {
+                        if k == c && e.look {
+                            out.push_str(&x.with(&[("s", Some(e.cell.style).filter(|n| *n != 0).map(|n| n.to_string()))], x.close));
+                            out.push_str(&xml[x.to..to]);
+                            done = to;
+                        } else if k == c {
                             out.push_str(&written(x.prefix, (r, c), &e, true, sum));
                             done = to;
                         } else {

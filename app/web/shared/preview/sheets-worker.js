@@ -33,7 +33,7 @@ function sumOf(b) {
 // what a change came to, on every sheet; `no` is the one looked at
 function changed(no, { sheets, styles }) {
   const book = books.now;
-  for (const [n, like, id] of styles) if (!book.looks[n]) book.style(n, like, id);
+  for (const [n, like, more] of styles) if (!book.looks[n]) book.style(n, like, more);
   let grown = false;
   for (const [name, list] of Object.entries(sheets)) {
     const at = book.names.indexOf(name), had = book.read.get(at);
@@ -52,9 +52,10 @@ serve(["xlsx", "ods"], async ({ kind, old, now, edit }) => {
   if (may) books.given = now;
   const about = (book) => book && { names: book.names, first: book.first }, side = books.now ? "now" : "old";
   postMessage({ is: "done", old: about(books.old), now: about(books.now), sheet: await look(side, books[side].first) });
-}, async ({ side, no, block, sum, put, words }) => {
+}, async ({ side, no, block, sum, put, words, look: style }) => {
   if (sum) { postMessage({ is: "sum", sum: sumOf(books.given) }); return; }
   if (words) { postMessage({ is: "words", of: words.join(), text: books.now.read.get(no).grid.words(...words) }); return; }
+  if (style !== undefined) { const { bold, italic, under, colour, ground, across } = books.now.looks[style] ?? {}; postMessage({ is: "look", style, look: { bold, italic, under, colour, ground, across } }); return; }
   if (put) { changed(no, put); return; }
   if (!block) { postMessage({ is: "sheet", sheet: await look(side, no) }); return; }
   const book = books[side], [from, to, left, right] = block, cells = book.read.get(no).grid.block(from, to, left, right), looks = [];

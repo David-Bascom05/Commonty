@@ -257,6 +257,12 @@ export async function xlsx(b, date) {
   const shared = ofType(names, "sharedStrings"), budget = new Budget(MOST_CELLS, TOO_MANY);
   const book = { zip, budget, from1904, texts: new Texts(shared && zip.has(shared) ? await zip.read(shared) : null), looks: await styles(zip, ofType(names, "styles"), await theme(zip, ofType(names, "theme")), date, from1904) };
   return { names: seen.map((s) => s.name), first: Math.max(0, seen.indexOf(active)), left, looks: book.looks, sheet: (i) => sheet(book, seen[i]),
-    // a style made since: like another, but for its format's number
-    style: (n, like, id) => { const code = book.looks.codes?.get(id) ?? built(id, date); book.looks[n] = { ...(book.looks[like] ?? book.looks[0]), format: undefined, write: code === null ? null : format(code, from1904) }; } };
+    // a style made since: like another, but for what is said (core/sheets, Look)
+    style: (n, like, { format: id, code: own, ...more }) => {
+      const l = book.looks[n] = { ...(book.looks[like] ?? book.looks[0]) };
+      if (id !== undefined) { const code = own ?? book.looks.codes?.get(id) ?? built(id, date); l.format = undefined; l.write = code === null ? null : format(code, from1904); }
+      for (const k of ["bold", "italic", "under", "colour", "ground", "across"]) if (k in more) { if (more[k]) l[k] = more[k]; else delete l[k]; }
+      if ("across" in more) delete l.indent;
+      l.seen = Boolean(l.ground || l.left || l.right || l.top || l.bottom);
+    } };
 }
