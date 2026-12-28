@@ -157,7 +157,7 @@ at the size it is shown. It is met by making loading and drawing fast:
 - A device keeps no copy of the library (David, 2026-12-10). It keeps the
   library's small records (the timeline's index, entries, albums) and, in
   one recent cache, the pictures viewed lately: least recently used out
-  first, 200 MB by default, set in Settings, This device, Keep recently
+  first, 200 MB by default, set in Settings, Storage, Keep recently
   viewed (Nothing keeps none). The map's tiles, Movies' pictures and
   Games' covers share that budget. Everything else is fetched from the boxes when it is looked
   at, read with no client held while the boxes answer.
