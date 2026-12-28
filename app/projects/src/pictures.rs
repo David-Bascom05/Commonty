@@ -12,7 +12,7 @@ use commonty_app_device::sitting::Sitting;
 use serde_json::{json, Value};
 
 /// It goes through the window's memory
-const MOST: usize = 20_000_000;
+pub(crate) const MOST: usize = 20_000_000;
 
 // by its first bytes, whatever it was called; only what a window draws and
 // runs nothing of
@@ -30,6 +30,11 @@ fn mime(b: &[u8]) -> Option<&'static str> {
 fn id(name: &str) -> Option<&str> {
     let (_, id) = name.strip_prefix(".commonty/projects/")?.split_once("/f/")?;
     (commonty_app_core::names::keeper(name) == Some(APP)).then_some(id)
+}
+
+/// Whether a name is a picture's address
+pub(crate) fn is_one(name: &str) -> bool {
+    id(name).is_some()
 }
 
 pub(crate) fn kept(device: &Device) -> KeptFiles {
@@ -57,7 +62,12 @@ pub fn add(device: &Device, who: &str, a: &Value) -> Result<Value, String> {
 pub fn show(device: &Device, a: &Value) -> Result<Value, String> {
     device.unlocked_here()?;
     // nothing but a picture of Projects is read by its address
-    let bytes = kept(device).read(device, a["name"].as_str().unwrap_or(""))?;
+    let name = a["name"].as_str().unwrap_or("");
+    let bytes = match kept(device).read(device, name) {
+        // another person's, of a shared team
+        Err(_) if is_one(name) => crate::together::pictures::read(device, name)?,
+        own => own?,
+    };
     let mime = mime(&bytes).ok_or("That is not a picture")?;
     Ok(json!({ "mime": mime, "base64": STANDARD.encode(bytes) }))
 }

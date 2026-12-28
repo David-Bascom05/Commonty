@@ -3,10 +3,13 @@
 // at once, asked again behind; a change painted at once
 "use strict";
 
-import { el } from "../../kit/dom.js";
-import { invoke, fail } from "../../app.js";
+import { el, icon } from "../../kit/dom.js";
+import { invoke, fail, go as toApp } from "../../app.js";
 import { extraSections } from "./settings-extras.js";
-import { actRow, addLine, drawIdle, field, seg } from "./parts.js";
+import { popup, confirmPopup } from "../../kit/popup.js";
+import { addLine, choice, drawIdle, field, item, seg } from "./parts.js";
+import { spaceList } from "../../space.js";
+import { dot, face, markOfStatus, shortDate } from "./symbols.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -16,16 +19,19 @@ let picked = null;
 const follows = new Map(); // team id -> which Git steps its issues follow
 let root = null;
 let go = null; // to another page of the app
+let ask1Day = null; // asks for a day in a popup
 let form = null; // the New issue form, for a template
+let share = null; // moves a team into a space
 // a lock: what was read goes
-export function forget() { teams = null; git = false; metas.clear(); picked = null; follows.clear(); root = null; go = null; form = null; }
+export function forget() { teams = null; git = false; metas.clear(); picked = null; follows.clear(); root = null; go = null; ask1Day = null; form = null; share = null; }
 
 function section(title, ...body) {
   return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
 }
 
-function row(label, control) {
-  return el("div", { className: "pj-set-row" }, el("span", { text: label }), control);
+// `mark`: what stands before its name, as wherever else it is shown
+function row(label, control, mark = null) {
+  return el("div", { className: "pj-set-row" }, el("span", { className: "name" }, mark, el("span", { text: label })), control);
 }
 
 async function set(team, key, value, extra = {}) {
@@ -41,7 +47,25 @@ function toggle(label, on, change) {
   return t;
 }
 
-const SCALES = [["off", "Off"], ["points", "Points (1, 2, 3, 5, 8)"], ["tshirt", "Sizes (XS to XL)"], ["hours", "Hours"]];
+// what a new status can count as, and the colours a label is given
+const KINDS = [["backlog", "Backlog"], ["unstarted", "Not started"], ["started", "Under way"], ["completed", "Done"], ["cancelled", "Cancelled"]];
+const COLOURS = [["Grey", "#5B6B7F"], ["Red", "#C0392B"], ["Orange", "#C2571A"], ["Yellow", "#B7860B"], ["Green", "#1D5C42"], ["Teal", "#0F766E"], ["Sky", "#2B7BB9"], ["Blue", "#1D4470"], ["Purple", "#6D3FA9"], ["Pink", "#B5307E"]];
+
+const SCALES = [["off", "Off", "minus"], ["points", "Points (1, 2, 3, 5, 8)", "estimate"], ["tshirt", "Sizes (XS to XL)", "estimate"], ["hours", "Hours", "clock"]];
+
+// a team of one's own can go to a family or an organisation, whole
+function whoSees(m) {
+  const spaces = m.space ? [] : spaceList().filter((s) => s.id && s.sections.includes("files"));
+  if (!spaces.length) return null;
+  const who = choice("Who sees it", "", [["", "Only you", () => face(m.people[0]?.name ?? "")], ...spaces.map((s) => [s.id, `Everyone in ${s.title}`, s.kind === "family" ? "team" : "all"])], (to) => {
+    const s = spaces.find((x) => x.id === to);
+    if (!s) return;
+    draw(); // as it is until it is shared
+    confirmPopup({ title: `Share ${m.name} with ${s.title}?`, danger: false, yes: "Share", onyes: () => share(m.id, to).catch((e) => { fail(e); throw e; }),
+      text: `Everyone in ${s.title} sees its issues, comments and projects, and who can write there can change them. Its costs stay with you. It cannot be only yours again.` });
+  });
+  return section("People", row("Who sees it", who));
+}
 
 function body() {
   const m = metas.get(picked);
@@ -53,21 +77,62 @@ function body() {
   const others = m.people.length > 1; // who may do what is asked only with somebody else in the team
   const name = el("input", { value: m.name, ariaLabel: "Name", maxLength: 100, disabled: !manage,
     onchange: (e) => set(m.id, "name", e.target.value) });
-  const scale = el("select", { ariaLabel: "Estimates", disabled: !manage, onchange: (e) => set(m.id, "estimates", e.target.value) },
-    ...SCALES.map(([v, t]) => el("option", { value: v, text: t, selected: v === m.estimates })));
-  const weeks = el("select", { ariaLabel: "Cycle length", disabled: !manage, onchange: (e) => set(m.id, "cycleWeeks", Number(e.target.value)) },
-    ...[[0, "Off"], [1, "One week"], [2, "Two weeks"], [3, "Three weeks"], [4, "Four weeks"]].map(([v, t]) => el("option", { value: v, text: t, selected: v === m.cycleWeeks })));
-  const start = el("input", { type: "date", value: m.cycleStart ?? "", ariaLabel: "First cycle starts", disabled: !manage,
-    onchange: (e) => e.target.value && set(m.id, "cycleStart", e.target.value) });
-  const newLabel = field("New label", { readonly: !manage,
-    onkeydown: async (e) => {
-      const name = newLabel.value.trim();
-      if (e.key !== "Enter" || !name) return;
-      m.labels.push({ id: "new", name, color: "" });
+  const scale = choice("Estimates", m.estimates, SCALES, (v) => set(m.id, "estimates", v), { disabled: !manage });
+  const weeks = choice("Cycle length", m.cycleWeeks, [[0, "Off", "minus"], [1, "One week", "cycle"], [2, "Two weeks", "cycle"], [3, "Three weeks", "cycle"], [4, "Four weeks", "cycle"]], (v) => set(m.id, "cycleWeeks", v), { disabled: !manage });
+  const said = `First cycle starts: ${m.cycleStart ? shortDate(m.cycleStart) : "none"}`;
+  const start = el("button", { type: "button", className: "pj-sym pj-chooser", ariaHasPopup: "dialog", ariaLabel: said, title: said, disabled: !manage, dataset: { choice: "First cycle starts" }, // as every symbol of Projects (symbols.js)
+    onclick: () => ask1Day(m.cycleStart, (d) => d && set(m.id, "cycleStart", d), "First cycle starts") }, icon("calendar", 16), el("span", { className: "w", text: m.cycleStart ? shortDate(m.cycleStart) : "Pick a day" }));
+  // a label's name and colour, of a new one or one there is
+  const labelled = (l = null) => {
+    let color = l?.color ?? COLOURS.find(([, c]) => !m.labels.some((x) => x.color.toLowerCase() === c.toLowerCase()))?.[1] ?? COLOURS[0][1];
+    const name = field("Name", { value: l?.name ?? "", autofocus: true });
+    const all = COLOURS.some(([, c]) => c.toLowerCase() === color.toLowerCase()) ? COLOURS : [...COLOURS, ["Its own", color]];
+    const picks = el("div", { className: "pj-colours", role: "radiogroup", ariaLabel: "Colour" }, ...all.map(([word, c]) =>
+      el("button", { type: "button", role: "radio", className: "pj-colour", style: `--c:${c}`, title: word, ariaLabel: word, dataset: { colour: c }, onclick: () => { color = c; shown(); } }, icon("check", 14)))); // a round of its colour: the kit has none
+    const shown = () => { for (const b of picks.children) b.ariaChecked = String(b.dataset.colour.toLowerCase() === color.toLowerCase()); };
+    shown();
+    const done = async () => {
+      const n = name.value.trim();
+      if (!n) { name.focus(); return; }
+      p.close();
+      if (l) {
+        const was = { ...l };
+        Object.assign(l, { name: n, color });
+        draw();
+        if (n !== was.name) await set(m.id, "labelName", n, { label: l.id });
+        if (color !== was.color) await set(m.id, "labelColor", color, { label: l.id });
+        return;
+      }
+      m.labels.push({ id: "new", name: n, color });
       draw();
-      try { await ask({ do: "addLabel", team: m.id, name }); } catch (err) { fail(err); }
+      try { await ask({ do: "addLabel", team: m.id, name: n, color }); } catch (err) { fail(err); }
       load();
-    } });
+    };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(); } });
+    const p = popup({ title: l ? "Label" : "New label", className: "small", body: el("div", { className: "pj-form" }, name, picks), foot: el("c-button", { label: l ? "Save" : "Add", onclick: done }) });
+  };
+  // a status: its name, and of a new one what it counts as, which stays
+  const status = (s = null) => {
+    const name = field("Name", { value: s?.name ?? "", autofocus: true });
+    const kind = s ? null : choice("Counts as", "started", KINDS.map(([k, word]) => [k, word, () => markOfStatus(m, { kind: k })]));
+    const done = async () => {
+      const n = name.value.trim();
+      if (!n) { name.focus(); return; }
+      p.close();
+      if (s) { if (n !== s.name) { s.name = n; draw(); await set(m.id, "statusName", n, { status: s.id }); } return; }
+      await set(m.id, "addStatus", n, { kind: kind.value });
+    };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(); } });
+    const p = popup({ title: s ? "Rename status" : "New status", className: "small", body: el("div", { className: "pj-form" }, name, kind ? el("div", { className: "pj-select" }, el("span", { text: "Counts as" }), kind) : null),
+      foot: el("c-button", { label: s ? "Rename" : "Add", onclick: done }) });
+  };
+  const statusMenu = async (button, s) => {
+    const like = m.statuses.filter((x) => x.kind === s.kind), at = like.indexOf(s);
+    const { menu } = await import("../../kit/menu.js").catch((e) => { fail(e); return {}; });
+    menu?.(button, [{ label: "Rename", icon: "pen", onpick: () => status(s) },
+      ...(like.length > 1 ? [{ label: "Move up", icon: "up", disabled: !at, onpick: () => set(m.id, "statusMove", -1, { status: s.id }) }, { label: "Move down", icon: "down", disabled: at === like.length - 1, onpick: () => set(m.id, "statusMove", 1, { status: s.id }) }, "-",
+        { label: "Remove", icon: "trash", danger: true, onpick: () => confirmPopup({ title: `Remove ${s.name}?`, text: `Its issues go under ${like.find((x) => x !== s).name}.`, yes: "Remove", onyes: () => set(m.id, "removeStatus", s.id) }) }] : [])], { label: s.name, align: "end" });
+  };
   // two columns over the page's width; a section stays in its own whatever is added
   const part = (...all) => el("div", { className: "pj-set-part" }, ...all.filter(Boolean));
   out.push(part(
@@ -77,6 +142,9 @@ function body() {
       row("Estimates", scale),
       ...(others ? [row("Guests may make issues (into triage)", toggle("Guests may make issues", m.guestIssues, (on) => set(m.id, "guestIssues", on))),
       row("Private: only people added", toggle("Private", m.private, (on) => set(m.id, "private", on)))] : [])),
+    // a shared team has the people of its space, added and removed there
+    m.space && m.people.some((p) => p.account !== p.name) ? section("People", ...m.people.map((p) => row(p.name, el("span", { className: "pj-quiet", text: p.account === m.me ? "You" : p.kind === "guest" ? "Guest" : "" }), face(p.name))),
+      row("Who is in the space", el("c-button", { label: "Add or remove", variant: "secondary", size: "small", onclick: () => toApp("settings", { tab: "orgs", org: m.space }) }))) : whoSees(m),
     section("Cycles", row("Length", weeks), row("First cycle starts", start)),
     git ? section("Git", ...(follows.get(m.id) ? [
       ["pushed", "A branch pushed or a draft opened starts the issue"],
@@ -87,16 +155,17 @@ function body() {
       try { follows.set(m.id, await ask({ do: "setGitFollow", team: m.id, step, on })); } catch (e) { fail(e); }
       draw();
     }))) : [])) : null,
-    section("Statuses", ...m.statuses.map((s) => row(s.name,
+    section("Statuses", ...m.statuses.map((s) => row(s.name, el("span", { className: "pj-status-set" },
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
-        onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
-    section("Labels", ...m.labels.map((l) => actRow({ icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?` },
-      () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel)), part(
-    section("Templates", ...(m.issueTemplates ?? []).map((t) => actRow({ icon: "issue", title: t.name, meta: t.title, action: "Change" }, () => template(m, t))),
+        onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) }),
+      manage ? el("c-iconbutton", { icon: "more", label: `Change ${s.name}`, size: "small", onclick: (e) => statusMenu(e.currentTarget, s) }) : null), markOfStatus(m, s))), manage ? addLine("New status", () => status()) : null),
+    section("Labels", ...m.labels.map((l) => item({ mark: dot(l.color), title: l.name, change: manage ? [`Change ${l.name}`, () => labelled(l)] : null, act: manage ? "trash" : null, label: `Remove ${l.name}`, sure: ["It is taken from every issue.", "Remove"],
+      run: () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); } })), manage ? addLine("New label", () => labelled()) : null)), part(
+    section("Templates", ...(m.issueTemplates ?? []).map((t) => item({ mark: "issue", title: t.name, meta: t.title, act: "pen", label: `Change ${t.name}`, run: () => template(m, t) })),
       addLine("New template", () => template(m))),
     others ? section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))) : null,
-    ...extraSections(m, manage, section, row, draw, load),
-    section("Deleted", actRow({ icon: "clock", title: "Deleted issues", action: "Open" }, () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } })))));
+    ...extraSections(m, manage, section, row, draw, load, ask1Day),
+    section("Deleted", item({ mark: "clock", title: "Deleted issues", act: "down", label: "Open deleted issues", run: () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } }) }))));
   return out;
 }
 
@@ -139,9 +208,11 @@ export async function load(id = picked) {
 // The page at `place`: a team's settings, or with no team the person's own
 // (`mine`, the notification settings). The team's column stays the same
 // element while the page around it is drawn again
-export function page(place, { title, names, mine, moveTo, issueForm }) {
+export function page(place, { title, names, mine, moveTo, askDay, issueForm, share: shares }) {
   go = moveTo;
+  ask1Day = askDay;
   form = issueForm;
+  share = shares;
   const tabs = seg("Whose settings", [["", "For me"], ...names.map((t) => [t.id, t.name])], place.team ?? "", (id) => moveTo({ ...place, team: id || undefined }));
   const box = el("div", { className: "pj-listwrap pj-settings-page" }, el("div", { className: "pj-bar" }, ...title, tabs));
   if (!place.team) { box.append(mine()); return box; }

@@ -33,7 +33,8 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     match space {
         None => device.things(),
         Some(space) if space.is_empty() => device.personal_things(),
-        Some(space) => device.shared_things(&space),
+        // what an app keeps there (a team of Projects) is not among the files
+        Some(space) => device.shared_things(&space).map(|all| all.into_iter().filter(|t| !commonty_app_core::apps::hidden_from_files(&t.name)).collect()),
     }
 })}
 
@@ -156,6 +157,13 @@ pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>) {
 #[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()
+}
+
+/// Notifications (docs/design/notifications.md): the app the window shows,
+/// which says nothing while it is looked at, and what a press of one opens
+#[tauri::command(async)]
+pub fn notices(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.in_one_sitting(|| device.notices(&action))
 }
 
 /// Signing in or up; what is typed (PINs, a password, the recovery key)
@@ -400,10 +408,15 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
     let began = std::time::Instant::now();
+    let writes = commonty_app_git::git::writes(&action);
     let r = match space {
         None => device.git(action),
         Some(space) => device.git_in((!space.is_empty()).then_some(space.as_str()), action),
     };
+    if writes && r.is_ok() {
+        // a pull request opened or merged here moves the issues it names
+        commonty_app_projects::git_changed(&device);
+    }
     // the library's images with how they stand on boxes (images.rs)
     let r = if what == "library" { r.map(|v| device.with_builds(v)) } else { r };
     // a page waits on every call it shows: the slow ones are said, to be fixed
