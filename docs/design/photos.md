@@ -114,6 +114,10 @@ Version one backs up from Android and from computers. iPhone comes later.
 
 ## Import
 
+Photos picked with "Add photos" on a computer are listed until they are in,
+sealed beside the library: what a lock or a stop left goes in after the next
+unlock, and the page then names what is missing (photos_adding.rs).
+
 Version one imports:
 
 - The old system's Ente library: its rescued originals and its database dump,

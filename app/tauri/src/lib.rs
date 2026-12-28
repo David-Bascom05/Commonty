@@ -517,6 +517,7 @@ pub fn run() {
                     let device = handle.state::<Device>();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                    device.photos_add_resume();
                 });
             }
 
