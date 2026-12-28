@@ -691,6 +691,7 @@ crate::relay_gate: impl GuestPass :: pub fn parse(token: &str) -> Option<GuestPa
 crate::relay_gate: impl GuestPass :: pub fn signed_for(&self, key: &Key) -> bool
 crate::relay_gate: impl GuestPass :: pub fn token(&self) -> String
 crate::relay_gate: impl RelayGate
+crate::relay_gate: impl RelayGate :: pub fn admit_adder(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn admit_device(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn admit_guest(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn kept(boxes: Arc<Roster>, members: Option<Arc<RootGate>>, store: Option<Arc<dyn PieceStore>>, dir: Option<PathBuf>) -> Arc<RelayGate>
@@ -700,6 +701,7 @@ crate::relay_gate: impl RelayGate :: pub fn recheck(&self) -> usize
 crate::relay_gate: impl RelayGate :: pub fn sweep(&self) -> usize
 crate::relay_gate: impl RelayGate :: pub fn with_guests(self: Arc<Self>, ledger: Arc<dyn GuestLedger>) -> Arc<RelayGate>
 crate::relay_gate: pub const MOST_PASS: u64
+crate::relay_gate: pub fn adder_token(chain: &[u8], grant: &[u8]) -> String
 crate::relay_gate: pub fn invite_message(thing: &str, link: &Key, host: &Key, until: u64) -> String
 crate::relay_gate: pub fn token(account: &[u8]) -> String
 crate::relay_gate: pub struct RelayGate
