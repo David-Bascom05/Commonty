@@ -1633,6 +1633,21 @@ impl Device {
         self.feed.offer(|| self.privnet.offered(&me, &users.records(), users.signed_head(), &users.access_held()));
     }
 
+    /// An organisation's record as just read or changed here, handed to the box
+    /// at once: the network goes by the box's. Kept here as well, so a box that
+    /// is not reached now has it once one is, also after the app was closed
+    pub fn hand_over(&self) {
+        if let (Some(keeper), Ok(users)) = (self.privnet_keeper(), self.users()) {
+            // the log first: a record counts only under the one it was made on
+            let mut recs = commonty_network::kept::log_pages(&users.records());
+            recs.extend(users.signed_head().map(|head| commonty_network::kept::Rec::Head { head }.encode()));
+            recs.extend(users.access_held().iter().flat_map(|(id, changes)| commonty_network::kept::access_pages(id, changes)));
+            // (what it has already is refused as stale)
+            keeper.take(&recs, now());
+        }
+        self.offer_records();
+    }
+
     /// The invite list of this account's game server `name`, signed by this
     /// device and handed to its box at once: the network goes by the box's
     pub fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
