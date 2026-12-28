@@ -351,6 +351,7 @@ crate::device: pub struct Parts :: pub my_servers: crate::my_servers::MyServers
 crate::device: pub struct Parts :: pub net: Net
 crate::device: pub struct Parts :: pub offering: Mutex<Option<crate::account::Offering>>
 crate::device: pub struct Parts :: pub online: crate::online::Online
+crate::device: pub struct Parts :: pub opened: Mutex<Option<commonty_app_core::commands::Opened>>
 crate::device: pub struct Parts :: pub page: std::sync::OnceLock<Page>
 crate::device: pub struct Parts :: pub passkey: Option<Box<dyn Authenticator>>
 crate::device: pub struct Parts :: pub passkey_ok: std::sync::OnceLock<bool>
@@ -507,7 +508,7 @@ crate::instance: pub enum Start
 crate::instance: pub enum Start :: First
 crate::instance: pub enum Start :: Shown
 crate::instance: pub enum Start :: Silent(Option<Running>)
-crate::instance: pub fn first(dir: &Path, quiet: bool, show: impl Fn() -> bool + Send + Sync + 'static) -> Start
+crate::instance: pub fn first(dir: &Path, quiet: bool, link: Option<&str>, show: impl Fn(Option<&str>) -> bool + Send + Sync + 'static) -> Start
 crate::instance: pub fn release()
 crate::instance: pub struct Running(process::Handle)
 crate::instance::process: impl Drop for Handle

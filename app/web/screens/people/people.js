@@ -245,6 +245,7 @@ const friends = {
     found = null;
     parts.nameWas = "";
     const field = parts.field = el("c-field", { id: "friend-name", label: "Their exact username, or a friend link", placeholder: "ann", autofocus: true });
+    field.value = p?.link ?? "";
     field.addEventListener("input", () => { field.error = null; });
     const add = el("form", { onsubmit: (e) => { e.preventDefault(); look(field.value); } }, field, el("c-button", { label: "Find", type: "submit" }));
     const scan = status?.canScan ? el("c-button", { label: "Scan a friend's code", icon: "camera", variant: "secondary", size: "small" }) : null;

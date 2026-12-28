@@ -214,6 +214,9 @@ export function build(out, rel, { root = ROOT } = {}) {
   // what is after its #
   page("/friend/", "friend", { title: "A friend link · Commonty", description: "Somebody wants to be your friend on Commonty.", theme: "#070D18" });
 
+  // where a guest's invite to a game server leads, the same way
+  page("/guest/", "guest", { title: "An invite · Commonty", description: "You're invited to a game server on Commonty.", theme: "#070D18" });
+
   // the policy
   const policySrc = readFileSync(join(root, "docs", "policies", "privacy.md"), "utf8");
   const pol = frontMatter(policySrc);

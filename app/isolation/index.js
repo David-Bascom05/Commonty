@@ -27,7 +27,7 @@ const allowed = new Set([
   "control",
   "git",
   "scan_code",
-  "opened_code",
+  "opened_link",
   "org",
   "agent",
   "photos",

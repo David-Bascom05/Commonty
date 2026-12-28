@@ -87,6 +87,8 @@ struct World {
     joining: bool,
     /// this device's camera reads codes (a phone)
     camera: bool,
+    /// the link the app was opened with
+    opened: Option<commonty_app_core::commands::Opened>,
     /// a new device took the other's code rather than showing its own
     took: bool,
     /// the digits are there to compare, on both sides
@@ -122,6 +124,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     needs_lock: false,
     joining: false,
     camera: cfg!(target_os = "android"),
+    opened: None,
     took: false,
     compared: false,
     holding: None,
@@ -575,7 +578,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
-        "opened_code" => Ok(Value::Null),
+        "opened_link" => Ok(json!(world().opened.take())),
         "agent" => {
             let began = std::time::Instant::now();
             while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
@@ -1194,6 +1197,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.sync_holds = value["syncHolds"].as_bool().unwrap_or(w.sync_holds);
         w.guest = value["guest"].as_bool().unwrap_or(w.guest);
+        // a link the system hands the app
+        if let Some(l) = value["opened"].as_str() {
+            w.opened = commonty_app_core::commands::opened(l);
+        }
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
@@ -1649,6 +1656,8 @@ fn desktop() -> Vec<Step> {
         s("Scanned", "__w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'"),
         s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
         s("Join", "__w.click('.gate .out .link', 'Cancel'); __w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('login'); setTimeout(() => __w.click('.gate .out .link', 'Join with an invite'), 300); }))", "c-field#invite"),
+        // an invite's link opens the app with it filled in; nothing goes on before a press
+        s("JoinByLink", "document.querySelector('.gate .out .link')?.click(); __w.world({ opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=document.querySelector('#invite input')?.value === 'https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' && !document.querySelector('c-field#new-name')"),
         s("PickName", "__w.type('#invite input', 'K7D2P-4X9M2-C8QRT'); __w.click('.gate c-button button')", "c-field#new-name"),
         s("RecoveryShow", "__w.type('#new-name input', 'david'); __w.click('.gate c-button button')", "c-codebox code"),
         s("RecoveryCheck", "__w.click('.gate c-button button', \"I've saved it\")", "c-field#group-5"),
@@ -3071,7 +3080,11 @@ fn desktop() -> Vec<Step> {
         s("GuestGames", "__w.world({ guest: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('settings')).then(() => { window.__noSettings = !document.querySelector('.settings'); return m.go('games'); }))", "=window.__noSettings && !!document.querySelector('.games-page form.row') && !document.querySelector('.ggrid') && document.querySelector('.network-tab c-row')?.textContent.includes('Off:')"),
         s("GuestServer", "__w.click('.games-page .server', 'craft')", "=document.querySelector('.server-page .copy input')?.value === 'craft.sam.internal' && [...document.querySelectorAll('.server-page .network-tab button')].some((b) => b.textContent === 'Turn on')"),
         s("GuestNetworkOn", "__w.click('.server-page .network-tab button', 'Turn on'); setTimeout(() => __w.click('.server-page .network-tab c-button button', 'Allow'), 100)", "=document.querySelector('.server-page .network-tab c-row')?.textContent.includes('On:')"),
+        s("GuestLink", "__w.world({ opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=document.querySelector('.games-page form.row input')?.value === 'https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0'"),
         s("GuestGone", "__w.world({ guest: false }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('games')))", "=!!document.querySelector('.ggrid')"),
+        s("GuestLinkMember", "__w.world({ opened: 'commonty://guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=[...document.querySelectorAll('.c-toast')].some((x) => x.textContent.includes('someone new to Commonty')) && !!document.querySelector('.ggrid')"),
+        s("FriendLinkOpened", "__w.world({ opened: 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kd' }).then(() => window.dispatchEvent(new Event('commonty-link')))", "=document.querySelector('#friend-name input')?.value === 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kd' && document.querySelector('.looked-up').hidden"),
+        s("RepositoryLink", "__w.world({ opened: 'commonty://guest/garden' }).then(() => window.dispatchEvent(new Event('commonty-link'))); window.__r = 0; setTimeout(() => { window.__r = 1; }, 500)", "=window.__r === 1 && document.querySelector('#friend-name input')?.value === 'https://commonty.org/friend#x7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kdx7Kd'"),
         // Projects (docs/design/projects.md, Screens), on the real core with a
         // made-up world: My issues, a team's list grouped by status, the filter
         // language, keys on a picked issue painted in the same frame, the board
