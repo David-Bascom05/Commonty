@@ -160,7 +160,7 @@ harnesses (`serve.mjs` with `FAKE_CF=1`, Cloudflare's address list in memory).
   "devices": [hex Ed25519], "mail": {"gen": n, "key": hex X25519} | null}]}`.
   Not newer than the table held: 409 (the users Worker publishes again with a
   later `seq`). A name refused or moved: 422, which the users Worker never
-  skips (it asks again every 10 minutes). Taken only when `seq` grows and every name held before is still held by the
+  skips (it asks again after a minute, then after longer, to every 5 minutes). Taken only when `seq` grows and every name held before is still held by the
   same account. `mail.key` is `commonty_mail::keys::mail_public` of the
   account's current generation; an account without one receives nothing yet.
   Publish again whenever a device is added or removed, or the generation moves.
