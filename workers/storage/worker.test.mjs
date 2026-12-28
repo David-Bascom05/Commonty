@@ -2654,3 +2654,10 @@ test('a new account asked about too soon is told to ask again, then taken', asyn
   assert.equal((await take()).status, 200);
   assert.equal(reads, before + 1);
 });
+
+// the numbers of the requests, here and in the boxes' own code
+test('a request has one number, here and at the boxes', () => {
+  const wire = readFileSync(new URL('../../core/storage/net/src/wire.rs', import.meta.url), 'utf8');
+  const theirs = Object.fromEntries([...wire.matchAll(/^    ([A-Z][A-Za-z]*) = (\d+),$/gm)].map(([, n, v]) => [n.toLowerCase(), Number(v)]));
+  for (const [name, n] of Object.entries(OP)) assert.equal(theirs[name], n, name);
+});

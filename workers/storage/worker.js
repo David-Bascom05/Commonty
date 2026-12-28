@@ -2824,13 +2824,14 @@ export async function guestAsk(env, box, frame, peeked) {
     const head = r.bytes();
     r.raw(64);
     const body = r.rest();
-    // the signed head names its body by hash
-    if (hex(blake3(body)) !== hex(head.subarray(head.length - 32))) return false;
     const { chain } = JSON.parse(decoder.decode(body));
     const acc = decodeAccount(Uint8Array.from(atob(chain), (c) => c.charCodeAt(0)));
     const owner = hex(acc.owner);
     if (!acc.links.at(-1)?.devices.includes(peeked.from)) return false;
     if (!(await guestAt(env, owner, rootAt(acc, acc.links.length)))) return false;
+    // the signed head names its body by hash; hashed only for a guest's
+    // chain, so a stranger's frame costs little
+    if (hex(blake3(body)) !== hex(head.subarray(head.length - 32))) return false;
     return (await accountCheck(acc, owner)) !== null && Object.hasOwn(await fleetBoxes(env, box), box);
   } catch {
     return false;
