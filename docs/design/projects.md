@@ -72,6 +72,11 @@ His answers to the design's questions, the same day:
   device holds, within one frame on a laptop. Nothing waits on the network.
 - Keyboard-first: every action has a key, and the command menu reaches all
   of them.
+- The same keys act wherever issues are: a list, a board, a calendar, the Gantt
+  chart, the inbox and an issue's own page. Caps Lock changes none of them. Esc
+  goes one step back: the menu, the popup, the picked issues, the page. Ctrl+K
+  opens Find also over a menu and from a text, and closes it again; it never
+  takes away a popup being filled in.
 - A change on one device shows on a teammate's board within a second on one
   network and two across homes (feed.md, What it must show).
 - Works offline for weeks, creating issues included, and merges without
@@ -141,6 +146,62 @@ Jira           proprietary  Java             the incumbent    project roles mapp
 - Huly and Plane edit their documents with Yjs on a server that holds the
   plain text; Linear does similar for issue descriptions. That confirms the
   editing model (a text CRDT per description), not the trust model.
+
+## What Linear gives a small group, and what is here
+
+Projects' screens and actions gone through on 2026-12-26, beside what Linear is
+known to offer (its public documentation read through a search's summaries,
+not its app). "Missing" is in the order people meet it, and is the order it is
+built in; a line goes when it is.
+
+```
+                    here                                  missing
+List and board      grouped, lanes, order, shown symbols, groups staying folded after a lock
+                    parts (All, Active, Backlog), drag,
+                    groups that fold
+An issue            title, text, symbols, comments with   -
+                    answers and reactions, activity,
+                    its key copied, a copy made
+Sub-issues          under their parent, progress, typed   -
+                    one after another, pasted one a line,
+                    an issue made one
+Quick filters       by symbols, typed, find in the list   -
+Saved views         own or the team's, favourites,        -
+                    renamed, saved or put back when
+                    shown otherwise
+Cycles              made by themselves, carried over,     -
+                    dates, how each goes and who has
+                    what of it
+Triage              accept, decline, duplicate, snooze,   -
+                    each by its digit key too
+Labels, statuses    named, limits, a label's colour,      -
+                    a team's own statuses
+Relations           blocks, blocked by, related,          -
+                    duplicates, follows, sub-issue of
+Templates           issues, recurring issues              projects from one
+Projects            page as a document, symbols, "/",     -
+                    links, milestones, members, health,
+                    listed by how far they are
+Project updates     health and text, notified             changing or deleting one, answering
+Keyboard            every action, Find                    -
+```
+
+Linear is the specification: where Projects differs it is Projects that is
+wrong, unless encryption forces it. What comes next, in this order:
+
+1. Teams with other people: made in a space, built (Teams with other people,
+   below); a team moved into one, and guests on one project, next.
+2. Notifications of the device's own on phone and desktop: assigned to you,
+   mentioned, due today, with a choice for each kind in Projects' settings.
+3. An issue linked to pages, files, photos and Git, finished and switched on.
+4. On a phone, the list and an issue as screens of their own.
+
+Four need a new stored form that an older app skips, one PR each, each with
+a test of that: a project update changed, deleted or answered; projects from
+a template; issues archived by a rule of the team's own; which groups are
+folded.
+
+Open, not planned: chores that take turns, and a plain list for a household.
 
 ## How it fits together
 
@@ -347,6 +408,28 @@ links         Git links, page links, attachments (Integrations)
 - New issue is a title, a text and one row of these symbols. What was typed
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.
+- A team's issues are shown all, those planned or under way (Active) or those
+  in the backlog, a press apart in the list's bar; a part never shown before is
+  shown as the one it was pressed on. The layouts are symbols beside it.
+- A right click on an issue, and the last symbol of its page, hold what else can
+  be done to it: a copy of it opens New issue filled in as it is, its text too,
+  with a closed one's status left to choose.
+- Settings: whoever manages a team changes a label's name and colour, and adds,
+  renames, moves and removes its statuses. A status counts as what it was made
+  as; the last of a kind stays; the issues of one removed are shown under the
+  first of its kind, and are back under it when that is undone.
+- In triage `1` to `4` accept, decline, mark a duplicate and snooze.
+- A cycle's page has a line on how it goes: the cycles beside it, its days, what
+  is done, under way and carried over, and each person's part, a press from
+  only theirs.
+- A saved view shown otherwise than it is saved says so in its bar, with a
+  symbol to save it so and one to put it back; its last symbol renames, shares
+  or deletes it.
+- Sub-issues are typed under their parent: Enter makes one and begins the next,
+  pasted lines make one each, and a symbol beside it opens New issue for one
+  that needs more than a title.
+- A list's group folds to its head by a press on it, or `T` at one of its
+  issues, and is as it was left until the app is locked.
 - Projects: the list of a team's projects with progress, lead and target;
   a project page read from the top like a document: its icon and name, a
   summary of a line or two, its properties as symbols, its resources (web
@@ -359,7 +442,21 @@ links         Git links, page links, attachments (Integrations)
   changed, a cycle whether it has ended, is under way or is to come, a
   project on the roadmap its icon and health. New project and New initiative
   ask as New issue does. A rate or a cost is asked for in a popup, so the
-  money page holds only what is known.
+  money page holds only what is known. One of a few (how a list is grouped, a
+  setting, what reaches you, the issue time is logged on) is a symbol that
+  opens the kit's list beside it (`choice` in `parts.js`), never the browser's;
+  so does the filter. A recurring issue, a field and a holiday are added in a
+  popup. Every line of Find has a symbol, and a related issue its
+  status.
+- In a text a web link has a symbol and stands without its `https://`, and an
+  issue's key stands with its status and title and opens it. That is only how it
+  looks: the Markdown is kept as written, the line being written in shows just
+  that, and nothing is asked of the web. What can be done to a resource is
+  behind one symbol. A project's head also says how it goes, as its last
+  update does; a press there begins the next one.
+- In Settings a label, a template, a field and a recurring issue take one line
+  each: its mark, its name, and a symbol for what can be done to it. What is
+  taken from every issue is asked about first.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone
@@ -373,8 +470,8 @@ links         Git links, page links, attachments (Integrations)
   index and never move the row the keyboard is at. An issue's number typed
   whole comes first. What was opened last is forgotten at a lock.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
-  `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
-  copy branch name, `J`/`K` or the arrows move (left and right between a board's columns, and
+  `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+.` copy
+  its key (of several, a list of them), `Ctrl+B` copy branch name, `J`/`K` or the arrows move (left and right between a board's columns, and
   from project to project where projects are listed), `X` select, `Shift+X` select range,
   `Shift` and an arrow select on, `Ctrl+A` select all,
   `Enter` open, `Esc` back (to the issue's row, the list where it was), `G` then `I` inbox, `G` then `M` my issues,
@@ -1030,9 +1127,6 @@ team's changes, and `PersonalFile`, a person's own file.
 - Nothing is said to be saved before core has it: a change that could not
   be kept answers "not saved" with why. A file that cannot be read stops
   Projects and is never written over.
-- The files are the account's own, sealed as all of them are, so a team is
-  on all its account's devices and nobody else's yet. Teams with other
-  people, guests and the roles between them need Records.
 - Number blocks are given by the device itself, past every block it knows,
   not signed by a Worker. Two devices that both number issues before either
   hears of the other can give one number twice, settled as Numbers says.
@@ -1042,6 +1136,54 @@ Files and Photos as Projects' view of them, previews and wakes by tag, and
 Android's own views (a phone shows the same pages at its width). Until the app
 gives them, linking and following Git and the rest are not offered, and guests,
 private teams and roles only in a team that has other people.
+
+## Teams with other people, on the app's saves
+
+It uses the shared content, access records and saves that exist: no service
+of its own at the users Worker, and no second store of records
+(`app/projects/src/together.rs`).
+
+- A team made in a family's or organisation's space is one shared-content
+  namespace of the service `files` there, found by the team's id, never by a
+  name. The namespace's id holds the team's, so a listing says which are
+  teams and none is opened to find out.
+- Each device writes only files of its own, first in its account's own saves,
+  at once and offline as in any team. Behind the window they are carried into
+  the namespace and the others' brought: after a change, after a sync, and
+  when the feed says the namespace changed. No two devices write one file, so
+  two people changing one issue both keep their changes; the same field
+  changed twice is settled by the change's stamp, as between one person's
+  devices.
+- A file counts only for the account that signed its entry, and only for
+  changes that name that account as their author. A change is judged by the
+  rung its author held at the place in the access record it names, and never
+  by more than they held where the file was signed.
+- People are their account's key, never their username, which may change; a
+  text's `@name` is their username. A person's own teams go on naming them as
+  they do.
+- Whoever makes a team holds Manage in it for as long as they may write
+  there: the team's id is made from their account and a nonce, as an issue's
+  is. Anyone who may write adds labels.
+
+```
+Stored                                                where
+.commonty/projects/<team>/s/<peer>/<n>, own saves     each account's changes to shared teams
+the same names, in the team's namespace               everyone's, each entry signed
+Team register `founder`                               the nonce the team's id is made from
+the others' files and who may do what, sealed         this device only, made again from the
+                                                      namespace and the access record
+```
+
+- No version of the app shows what is under `.commonty/` among a person's own
+  files; an older app lists a shared team's files in its space's Files.
+- Keys: the namespace's own (shared-content.md); no new kind of key. Whoever
+  is taken out reads nothing written after.
+- Everyone with Files in the space sees its teams: an access record gives a
+  service to all or one thing to some, so a private team waits for a rule of
+  its own. The team's money stays with whoever made the team.
+
+Not built: a person's own team moved into a space; a guest given one project;
+pictures in a shared team's texts, which only their writer sees.
 
 ## Where integrations and notifications differ
 

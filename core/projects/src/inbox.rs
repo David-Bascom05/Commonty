@@ -6,7 +6,7 @@
 use crate::links::{self, From, Link, To};
 use crate::model::*;
 use crate::notify::{NoteKind, Reach, Scope, KINDS};
-use crate::store::{Entity, Key};
+use crate::store::{Entity, Key, NOW};
 use crate::workspace::Workspace;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -193,13 +193,12 @@ impl Workspace {
 
     /// What every team's merged changes tell the person since last looked
     pub fn notice(&mut self) {
-        let me = self.me.clone();
         let mut changed = false;
         for e in &self.teams {
             let seen = self.seen.entry(e.team.id.clone()).or_default();
             let before = self.personal.inbox.len();
             let subs = self.personal.subs.len();
-            crate::notify::scan(&e.team, &me, seen, &mut self.personal);
+            crate::notify::scan(&e.team, &e.me, seen, &mut self.personal);
             changed |= self.personal.inbox.len() != before || self.personal.subs.len() != subs;
         }
         if changed || self.personal_unsaved {
@@ -216,8 +215,8 @@ impl Workspace {
             if !Arc::ptr_eq(self.teams[t].team.git(), &git) {
                 self.teams[t].team.set_git(git.clone());
             }
-            let (rung, _) = self.teams[t].team.rung_of(&self.me, 0);
-            if rung < Rung::Write || self.access_kind() == Kind::Guest {
+            let (rung, _) = self.teams[t].team.rung_of(&self.teams[t].me, NOW);
+            if rung < Rung::Write || self.teams[t].team.access().kind(&self.teams[t].me) == Kind::Guest {
                 continue;
             }
             // links first; the statuses of what they link on the second pass
@@ -229,10 +228,6 @@ impl Workspace {
                 self.write(t, now, w);
             }
         }
-    }
-
-    fn access_kind(&self) -> Kind {
-        self.teams.first().map_or(Kind::Person, |e| e.team.access().kind(&self.me))
     }
 
     fn issue_ref(&self, issue: &str) -> Option<(usize, Issue)> {
@@ -344,7 +339,7 @@ impl Workspace {
             "off": st.off.iter().map(|(sc, k)| json!({ "scope": sc, "kind": k, "name": self.scope_name(sc) })).collect::<Vec<_>>(),
             "teams": self.teams.iter().map(|e| json!({ "id": e.team.id, "name": e.team.settings().name,
                 "projects": e.team.projects().into_iter().map(|p| json!({ "id": p.id, "name": p.name,
-                    "subscribed": self.personal.projects.get(&p.id).map(|s| s.on).unwrap_or(p.lead.as_deref() == Some(self.me.as_str())) })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+                    "subscribed": self.personal.projects.get(&p.id).map(|s| s.on).unwrap_or(p.lead.as_deref() == Some(e.me.as_str())) })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         })
     }
 
@@ -357,7 +352,7 @@ impl Workspace {
         for (t, e) in self.teams.iter().enumerate() {
             for i in e.team.issues() {
                 let Some(due) = i.due else { continue };
-                let mine = i.assignee.as_deref() == Some(self.me.as_str()) || self.personal.subscribed(&i.id);
+                let mine = i.assignee.as_deref() == Some(e.me.as_str()) || self.personal.subscribed(&i.id);
                 if !mine || i.archived.is_some() || e.team.status_kind(&i.status).is_some_and(|k| k.closed()) || due > today.add_days(7) {
                     continue;
                 }
@@ -394,7 +389,7 @@ impl Workspace {
         Ok(json!({
             "links": self.links_json(&mine), "repos": acting, "subscribed": self.personal.subscribed(id),
             "muted": st.muted.contains(&Scope::Issue(id.into())),
-            "rung": team.rung_of(&self.me, 0).0,
+            "rung": team.rung_of(&self.teams[t].me, NOW).0,
         }))
     }
 
@@ -423,9 +418,9 @@ impl Workspace {
         let lead = project.and_then(|p| p.lead);
         Ok(json!({
             "links": shown, "pulls": pulls,
-            "subscribed": self.personal.projects.get(id).map(|s| s.on).unwrap_or(lead.as_deref() == Some(self.me.as_str())),
+            "subscribed": self.personal.projects.get(id).map(|s| s.on).unwrap_or(lead.as_deref() == Some(self.teams[t].me.as_str())),
             "muted": self.personal.settings.muted.contains(&Scope::Project(id.into())),
-            "rung": team.rung_of(&self.me, 0).0,
+            "rung": team.rung_of(&self.teams[t].me, NOW).0,
         }))
     }
 
@@ -465,7 +460,7 @@ impl Workspace {
             From::Issue(i) => self.find(i)?,
         };
         let need = links::needs(&from, &to);
-        if self.teams[t].team.rung_of(&self.me, 0).0 < need {
+        if self.teams[t].team.rung_of(&self.teams[t].me, NOW).0 < need {
             return Err(if need == Rung::Manage { "linking a repository takes Manage on the team".into() } else { "linking takes Write on the team".into() });
         }
         let closes = a.get("closes").and_then(|c| c.as_bool()).unwrap_or(false);
@@ -535,7 +530,7 @@ impl Workspace {
             if !Arc::ptr_eq(self.teams[t].team.git(), &git) {
                 self.teams[t].team.set_git(git.clone());
             }
-            if self.teams[t].team.rung_of(&self.me, 0).0 < Rung::Write {
+            if self.teams[t].team.rung_of(&self.teams[t].me, NOW).0 < Rung::Write {
                 continue;
             }
             for _ in 0..2 {
@@ -555,7 +550,7 @@ impl Workspace {
     pub fn database_rows(&self, team: &str) -> Vec<Value> {
         let Ok(t) = self.at(team) else { return vec![] };
         let e = &self.teams[t].team;
-        let write = e.rung_of(&self.me, 0).0 >= Rung::Write;
+        let write = e.rung_of(&self.teams[t].me, NOW).0 >= Rung::Write;
         e.issues().into_iter().filter(|i| i.archived.is_none()).map(|i| json!({ "id": i.id, "key": self.key(t, &i), "title": i.title, "status": i.status, "readOnly": !write })).collect()
     }
 }
