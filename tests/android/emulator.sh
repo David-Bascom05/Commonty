@@ -79,4 +79,18 @@ EOF
   # the package manager answers once boot has really settled
   most=120 until_ok "the package manager" $adb shell pm path android
 }
+
+# The package `$1` installed. Copied there first, then installed by the
+# system's own command: adb's streamed install prints an empty reason when the
+# system closes the connection before adb has sent it all
+install() {
+  if $adb push "$1" /data/local/tmp/install.apk >&2 && $adb shell pm install -r /data/local/tmp/install.apk >&2; then
+    $adb shell rm /data/local/tmp/install.apk
+    return
+  fi
+  say "not installed: $(basename "$1"), $(stat -c %s "$1") bytes; system_server $($adb shell pidof system_server), started $($adb shell getprop sys.system_server.start_count) times"
+  $adb shell df -h /data >&2 || true
+  $adb logcat -d -v time -b main,system,crash | grep -E "PackageManager|PackageInstaller|AndroidRuntime|DEBUG|lowmemorykiller|Watchdog|FATAL" | tail -80 >&2 || true
+  return 1
+}
 booted() { [ "$($adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }

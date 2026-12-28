@@ -8,10 +8,23 @@ sdk=$2/libexec/android-sdk
 . "$3"
 
 emulator android-36/android-tv/x86_64 1920 1080 320
+# This system turns adb's setting on only once it has booted, and restarts
+# adbd for it: whatever adb carries then is cut off. So: its own home screen
+# in front, the setting on, and since then the same adbd for `quiet` seconds
+quiet=10 same=0 daemon=
+settled() {
+  local now
+  now=$($adb shell 'dumpsys window | grep "mFocusedApp=.*tvlauncher" >/dev/null && [ "$(settings get global adb_enabled)" = 1 ] && pidof adbd') || now=
+  if [ -z "$now" ] || [ "$now" != "$daemon" ]; then daemon=$now same=$(date +%s); fi
+  [ -n "$now" ] && [ $(( $(date +%s) - same )) -ge "$quiet" ]
+}
+most=${settle:-180} until_ok "the system settling" settled || { $adb logcat -d -v time -s AdbService adbd >&2; exit 1; }
 say "booted on $(nproc) host cores"
 features=$($adb shell pm list features)
 grep -qF android.software.leanback <<<"$features" || { say "this system is no TV's"; exit 1; }
-$adb install -r "$apk" >&2
+# Google Play is on this system, and would ask its servers about the package
+$adb shell settings put global verifier_verify_adb_installs 0
+install "$apk"
 # shellcheck disable=SC2154 # pkg: emulator.sh's
 $adb shell run-as "$pkg" mkdir -p files
 $adb shell run-as "$pkg" touch files/test-run
