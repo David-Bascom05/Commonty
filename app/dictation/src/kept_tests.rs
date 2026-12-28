@@ -44,7 +44,7 @@ fn nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_th
 
     let kept: Vec<String> = d.saves(APP).waiting().into_iter().filter_map(|w| w.name).collect();
     let kinds: BTreeSet<&str> = kept.iter().map(|n| n.strip_prefix(".commonty/dictation/").unwrap_or_else(|| panic!("{n}")).split(['/', '-']).next().unwrap()).collect();
-    let mut every = BTreeSet::from(["settings", "history", "library", "live", "claims"]);
+    let mut every = BTreeSet::from(["settings", "history", "library", "live", "claims", "helpers"]);
     if cfg!(target_os = "linux") {
         every.insert("portal");
     }
@@ -208,7 +208,7 @@ fn nothing_is_sent_to_another_device_before_the_person_said_yes_once() {
     // the window asks, and nothing is recorded meanwhile
     assert!(ask(start.clone()).unwrap()["askOthers"].is_string());
     assert_eq!(recorder(&d).unwrap().recording().map(|_| ()), None);
-    let send = || helper::ask(&d, &[0.1; 1600], vec![], vec![], &sha).unwrap_err();
+    let send = || helper::Remote::new(d.clone()).ask(&[0.1; 1600], &[], &[]).unwrap_err();
     assert!(send().contains("may hear"), "not asked yet: not sent");
     ask(json!({ "do": "others", "on": false })).unwrap();
     assert!(send().contains("may hear") && helper::unasked(&d).is_none(), "a no is a no, and asked once");
@@ -216,6 +216,198 @@ fn nothing_is_sent_to_another_device_before_the_person_said_yes_once() {
     assert!(!send().contains("may hear") && helper::unasked(&d).is_none());
     assert_eq!(ask(json!({ "do": "state" })).unwrap()["device"]["others"], true);
     d.lock(commonty_app_core::lock::Why::Asked);
+}
+
+/// Three of one person's devices joined in memory: `asks` has no speech model, the two others have one and offer to help, the
+/// first of them the faster. `heard`: what each was asked, in samples; `slow`: how long each takes over it.
+struct Three {
+    _tmp: tempfile::TempDir,
+    rt: tokio::runtime::Runtime,
+    asks: Device,
+    helps: Vec<Device>,
+    remote: Arc<helper::Remote>,
+    heard: [Arc<std::sync::Mutex<Vec<usize>>>; 2],
+    slow: [Arc<AtomicU64>; 2],
+    hurried: Arc<AtomicU64>,
+    connections: Arc<AtomicU64>,
+}
+
+struct Theirs(Arc<std::sync::Mutex<Vec<usize>>>, Arc<AtomicU64>, Arc<AtomicU64>, std::sync::atomic::AtomicBool);
+impl commonty_ai_runtime::backend::Backend for Theirs {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "test".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::{Done, Event, Finish, Job};
+        let Job::Transcribe { pcm, .. } = job else { panic!("only hearing is asked of another device") };
+        self.0.lock().unwrap().push(pcm.len());
+        self.3.store(false, Ordering::SeqCst);
+        let t = std::time::Instant::now();
+        while t.elapsed().as_millis() < self.1.load(Ordering::SeqCst) as u128 {
+            if self.3.load(Ordering::SeqCst) {
+                return Ok(Done { usage: Default::default(), finish: Finish::Stopped });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = out(Event::Segment { start: 0.0, end: 1.0, text: "Good morning.".into(), lang: Some("en".into()) });
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn hurry(&self) {
+        self.2.fetch_add(1, Ordering::SeqCst);
+        self.3.store(true, Ordering::SeqCst);
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+}
+
+fn three() -> Three {
+    use commonty_transport::{mem::Hub, Kind as Node, NodeKey, Peer, Roster, Transport};
+    register();
+    let tmp = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let all: Vec<Device> = ["asks", "first", "second"].iter().map(|n| { std::fs::create_dir(tmp.path().join(n)).unwrap(); alone(&tmp.path().join(n)) }).collect();
+    let keys: Vec<[u8; 32]> = all.iter().map(|d| { d.unlock(Some(PIN)).unwrap(); d.with_client(|c| Ok(c.device_key().public())).unwrap() }).collect();
+    let boxes = Roster::new();
+    for k in &keys {
+        boxes.set(NodeKey(*k), Peer { kind: Node::Device, name: "d".into(), owner: String::new() });
+    }
+    let hub = Hub::new();
+    let alpn = commonty_voice::helper::ALPN.as_bytes().to_vec();
+    let ends: Vec<Arc<dyn Transport>> = { let _in = rt.enter(); keys.iter().map(|k| hub.node(NodeKey(*k), boxes.clone(), vec![alpn.clone()]) as Arc<dyn Transport>).collect() };
+    for d in &all {
+        let now = keys.clone();
+        d.net.own().set(d.net.own().asked(), &[9; 32], keys.clone(), Arc::new(move || now.clone()));
+    }
+    let (heard, slow, hurried, connections): ([Arc<std::sync::Mutex<Vec<usize>>>; 2], [Arc<AtomicU64>; 2], Arc<AtomicU64>, Arc<AtomicU64>) = Default::default();
+    for (i, d) in all[1..].iter().enumerate() {
+        let mut settings = d.dictation(&json!({ "do": "state" }), no_decoder).unwrap()["device"].clone();
+        settings["helper"] = json!(true);
+        d.dictation(&json!({ "do": "setDevice", "device": settings }), no_decoder).unwrap();
+        let ears = Arc::new(Theirs(heard[i].clone(), slow[i].clone(), hurried.clone(), Default::default()));
+        let engines = commonty_voice_run::Engines { ears, brain: None, vad: None, warm: None };
+        let _ = sitting(d).unwrap().memory(|l: &mut Live| l.helping = Some(Arc::new(helper::Helping { engines, lane: Default::default(), used: std::sync::Mutex::new(std::time::Instant::now()) })));
+        let (d, end, n) = (d.clone(), ends[i + 1].clone(), connections.clone());
+        rt.spawn(async move { while let Some(c) = end.accept().await { n.fetch_add(1, Ordering::SeqCst); helper::take(&d, c); } });
+        let record = commonty_voice::helper::Helper { device: hex::encode(keys[i + 1]), reach: String::new(), models: vec![commonty_voice::models::wanted(Role::Ears).file.sha256], speed: 9.0 - i as f32, at: now() };
+        Own::new(&all[0]).put(&record.path().unwrap(), &serde_json::to_vec(&record).unwrap()).unwrap();
+    }
+    let (from, there, on) = (ends[0].clone(), ends.clone(), rt.handle().clone());
+    let names = keys.clone();
+    let way = Box::new(move |d: &Device, k: &[u8; 32]| {
+        let i = names.iter().position(|n| n == k).filter(|_| d.net.own().has(k))?;
+        Some((there[i].addr(), from.clone(), on.clone()))
+    });
+    let remote = Arc::new(helper::Remote::by(all[0].clone(), way));
+    all[0].dictation(&json!({ "do": "others", "on": true }), no_decoder).unwrap();
+    let mut all = all.into_iter();
+    Three { _tmp: tmp, rt, asks: all.next().unwrap(), helps: all.collect(), remote, heard, slow, hurried, connections }
+}
+
+/// A microphone that hears a tone, as fast as it sounds
+struct Tone;
+struct Heard(Arc<std::sync::atomic::AtomicBool>);
+impl commonty_voice_run::Capture for Heard {
+    fn level(&self) -> f32 {
+        0.5
+    }
+}
+impl Drop for Heard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+impl commonty_voice_run::Source for Tone {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn commonty_voice_run::Capture>, String> {
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let c = closed.clone();
+        std::thread::spawn(move || while !c.load(Ordering::SeqCst) {
+            sink(&(0..320).map(|i| (i as f32 * 0.3).sin() * 0.5).collect::<Vec<_>>());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        });
+        Ok(Box::new(Heard(closed)))
+    }
+}
+
+#[test]
+fn another_of_the_persons_devices_hears_a_dictation_while_it_is_spoken_over_one_connection() {
+    let t = three();
+    let rec = Arc::new(Recorder::new(Arc::new(Tone)));
+    rec.supervise(&models_dir(&t.asks), worker_command());
+    rec.use_helper(t.remote.clone());
+    let _ = sitting(&t.asks).unwrap().memory(|l: &mut Live| l.recorder = Some(rec.clone()));
+    let ask = |a: Value| t.asks.dictation(&a, no_decoder).unwrap();
+    assert_eq!(ask(json!({ "do": "start", "mode": "dictate" }))["recording"], true);
+    // its words are there, and the device that hears them is named, before the person has finished
+    until("nothing was heard while it was spoken", || ask(json!({ "do": "level" }))["heard"] == "Good morning.");
+    assert!(ask(json!({ "do": "level" }))["heardBy"]["name"].is_string());
+    until("not heard again as it went on", || t.heard[0].lock().unwrap().len() >= 2);
+    let done = ask(json!({ "do": "stop" }));
+    assert_eq!(done["text"], "Good morning.");
+    assert!(done["heardBy"]["name"].is_string(), "{done}");
+    assert_eq!((t.connections.load(Ordering::SeqCst), t.heard[1].lock().unwrap().len()), (1, 0), "one connection, and nobody else heard it");
+    // the next one is another connection, and names nobody before it is heard
+    ask(json!({ "do": "start", "mode": "dictate" }));
+    assert_eq!(ask(json!({ "do": "level" }))["heardBy"], Value::Null);
+    until("the second was not heard", || t.connections.load(Ordering::SeqCst) == 2);
+    ask(json!({ "do": "stop" }));
+    // a meeting is nobody else's to hear
+    assert!(t.asks.dictation(&json!({ "do": "start", "mode": "meeting" }), no_decoder).unwrap_err().contains("speech model"));
+}
+
+#[test]
+fn a_request_given_up_ends_on_the_other_device_and_the_next_is_answered_on_the_same_connection() {
+    use commonty_ai_runtime::backend::Backend;
+    let t = three();
+    t.slow[0].store(20_000, Ordering::SeqCst);
+    let began = std::time::Instant::now();
+    std::thread::scope(|s| {
+        let asked = s.spawn(|| t.remote.ask(&[0.1; 16_000], &[], &[]));
+        until("it was not asked", || t.heard[0].lock().unwrap().len() == 1);
+        t.remote.hurry();
+        assert_eq!(asked.join().unwrap(), Ok(None));
+    });
+    until("the other device goes on with it", || t.hurried.load(Ordering::SeqCst) == 1);
+    t.slow[0].store(0, Ordering::SeqCst);
+    // nobody asks: nothing is given up, now or later
+    t.remote.hurry();
+    assert_eq!(t.remote.ask(&[0.1; 16_000], &[], &[]).unwrap().unwrap().0, "Good morning.");
+    assert!(began.elapsed().as_secs() < 15, "it was waited for");
+    assert_eq!((t.connections.load(Ordering::SeqCst), t.heard[1].lock().unwrap().len()), (1, 0));
+}
+
+#[test]
+fn a_device_that_goes_while_it_hears_is_followed_by_the_next_and_both_are_named() {
+    let t = three();
+    let ask = || t.remote.ask(&[0.1; 16_000], &[], &[]);
+    assert!(ask().unwrap().is_some());
+    // turned off while it is at the next
+    t.slow[0].store(20_000, Ordering::SeqCst);
+    std::thread::scope(|s| {
+        let asked = s.spawn(ask);
+        until("it was not asked", || t.heard[0].lock().unwrap().len() == 2);
+        turn(&t.helps[0], false);
+        assert_eq!(asked.join().unwrap().unwrap().unwrap().0, "Good morning.");
+    });
+    assert_eq!(t.heard[1].lock().unwrap().len(), 1);
+    assert!(sitting(&t.helps[0]).unwrap().memory(|l: &mut Live| l.helping.is_none()).unwrap(), "its model is let go");
+    // each by its name, once
+    let _ = sitting(&t.asks).unwrap().memory(|l: &mut Live| l.heard_by = None);
+    ["Kitchen PC", "Kitchen PC", "Laptop", "Laptop"].iter().for_each(|n| helper::hears(&t.asks, n));
+    assert_eq!(heard_by(&t.asks)["name"], "Kitchen PC and Laptop");
+    // no longer allowed: the one that is still there is sent nothing either
+    t.asks.dictation(&json!({ "do": "others", "on": false }), no_decoder).unwrap();
+    assert!(ask().unwrap_err().contains("may hear"));
+    // allowed again, and the last one is no longer one of the person's devices
+    t.asks.dictation(&json!({ "do": "others", "on": true }), no_decoder).unwrap();
+    t.asks.net.own().set(t.asks.net.own().asked(), &[9; 32], vec![], Arc::new(Vec::new));
+    assert!(ask().is_err());
+    assert_eq!(t.heard[1].lock().unwrap().len(), 1, "nothing was sent to it");
+    drop(t.rt);
 }
 
 // an engine that hears "Good morning." and, while it is at it, does `meanwhile`

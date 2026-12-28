@@ -65,6 +65,8 @@ struct Live {
     hotkey: bool,
     /// seconds of audio this computer recognised per second of work, as last measured serving a helper request
     speed: Option<f32>,
+    /// the speech model while the member's other devices ask for it
+    helping: Option<Arc<helper::Helping>>,
     /// open portal connections: dropped with the sitting, which ends what waits on them
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     closers: Vec<Box<dyn std::any::Any + Send>>,
@@ -294,7 +296,7 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
                 // the models run in a process of their own, which is ended and started again if it stops answering
                 r.supervise(&models_dir(&d), worker_command());
                 // another of the member's devices recognises a dictation this one cannot (no speech model here)
-                r.use_helper(Arc::new(helper::Remote { device: d }));
+                r.use_helper(Arc::new(helper::Remote::new(d)));
                 Arc::new(r)
             })
             .clone())
@@ -479,7 +481,7 @@ fn begin_recording(device: &Device, api: &Api, kind: Kind, microphone: Option<&s
     rec.hint(settings.languages, vocab.context(400));
     let run = rec.start(kind, microphone)?;
     let meeting = (kind == Kind::Meeting).then(|| new_id(api.device));
-    let _ = sitting(device)?.memory(|l: &mut Live| (l.meeting, l.notice) = (meeting, None));
+    let _ = sitting(device)?.memory(|l: &mut Live| (l.meeting, l.notice, l.heard_by) = (meeting, None, None));
     // never the recorder itself: a lock drops it, and the microphone with it
     let watched = Arc::downgrade(&rec);
     let id = api.device.to_string();
@@ -589,7 +591,6 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
         Some(Ok(n)) => (meeting.clone().unwrap_or_default(), n.map(|n| n.notes).unwrap_or_default(), true),
         _ => (new_id(id), vec![], false),
     };
-    let _ = s.memory(|l: &mut Live| l.heard_by = None);
     let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &record, title: &title, now: now(), notes: &notes };
     let rec = recorder(device)?;
     if matches!(take, Take::Kept) && !rec.has_kept() {
@@ -800,9 +801,9 @@ fn end(device: &Device) {
         let closers = std::mem::take(&mut l.closers);
         #[cfg(not(all(target_os = "linux", not(target_os = "android"))))]
         let closers = ();
-        (l.recorder.take(), closers)
+        (l.recorder.take(), l.helping.take(), closers)
     });
-    if let Some((Some(rec), _)) = &held {
+    if let Some((Some(rec), ..)) = &held {
         rec.cancel();
     }
 }

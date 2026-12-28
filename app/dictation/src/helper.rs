@@ -9,12 +9,14 @@
 use super::*;
 use commonty_ai_runtime::backend::{Backend, Described, Done, Error as BackendError, Event, Finish, Flow, Job, LoadSpec};
 use commonty_app_device::own::announce;
-use commonty_transport::Conn;
+use commonty_transport::{Conn, NodeAddr, Transport};
 use commonty_voice::helper;
 use commonty_voice_net::{Helper, Power, Request};
 use commonty_voice_run::Engines;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// At the app's start: the transport is told to bind `commonty/ai/1`, so the member's own devices can reach it.
 pub fn register_protocol() {
@@ -35,20 +37,47 @@ pub fn end(device: &Device) {
     device.behind(APP, |sitting| publish(sitting.device()));
 }
 
-/// The speech model of this device, loaded when the first request needs it.
+/// The speech model as the member's other devices use it, in a process of its own beside the one this device hears its own member
+/// with. It stays for `READY` after the last request, so that the next dictation need not wait for it to load; a lock and `end` let it go.
+pub(crate) struct Helping {
+    pub(crate) engines: Engines,
+    /// one request at a time, so that the one given up is the one that runs
+    pub(crate) lane: Mutex<()>,
+    pub(crate) used: Mutex<Instant>,
+}
+
+const READY: Duration = Duration::from_secs(120);
+
+/// What one connection asks of it
 struct Ears {
-    device: Option<Device>,
-    dir: PathBuf,
-    engines: Mutex<Option<Arc<Engines>>>,
+    device: Device,
+    /// its request runs now, and it was given up
+    runs: AtomicBool,
+    given_up: AtomicBool,
 }
 
 impl Ears {
-    fn get(&self) -> Result<Arc<Engines>, BackendError> {
-        let mut e = self.engines.lock().unwrap_or_else(|e| e.into_inner());
-        if e.is_none() {
-            *e = Some(Arc::new(Engines::supervised(&self.dir, false, super::worker_command()).map_err(BackendError::Engine)?));
-        }
-        Ok(e.as_ref().expect("just set").clone())
+    fn get(&self) -> Result<Arc<Helping>, BackendError> {
+        let gone = |e: String| BackendError::Engine(e);
+        let dir = models_dir(&self.device);
+        sitting(&self.device)
+            .map_err(gone)?
+            .memory(|l: &mut Live| {
+                if !on(&self.device) {
+                    return Err(OFF.to_string());
+                }
+                if l.helping.is_none() {
+                    let engines = Engines::supervised(&dir, false, super::worker_command())?;
+                    l.helping = Some(Arc::new(Helping { engines, lane: Mutex::new(()), used: Mutex::new(Instant::now()) }));
+                }
+                Ok(l.helping.as_ref().expect("just set").clone())
+            })
+            .unwrap_or_else(|| Err("locked".into()))
+            .map_err(gone)
+    }
+
+    fn there(&self) -> Option<Arc<Helping>> {
+        sitting(&self.device).ok()?.memory(|l: &mut Live| l.helping.clone())?
     }
 }
 
@@ -59,25 +88,42 @@ impl Backend for Ears {
     fn load(&self, _: &LoadSpec, _: &Path, _: Option<&Path>) -> Result<(), BackendError> {
         Ok(())
     }
-    fn unload(&self) {
-        *self.engines.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
+    fn unload(&self) {}
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, BackendError> {
-        let started = std::time::Instant::now();
-        let done = self.get()?.ears.run(job, out)?;
-        // how fast this computer recognised: what the asking devices rank helpers by
-        if let (Job::Transcribe { pcm, .. }, Some(d)) = (job, self.device.as_ref()) {
-            let took = started.elapsed().as_secs_f32().max(0.001);
-            let speed = (pcm.len() as f32 / 16_000.0) / took;
-            if speed.is_finite() && speed > 0.0 {
-                let _ = sitting(d).map(|s| s.memory(|l: &mut Live| l.speed = Some(speed)));
-                publish(d);
+        self.given_up.store(false, Ordering::SeqCst);
+        let h = self.get()?;
+        let _lane = h.lane.lock().unwrap_or_else(|e| e.into_inner());
+        self.runs.store(true, Ordering::SeqCst);
+        // given up while it waited for its turn
+        if self.given_up.load(Ordering::SeqCst) {
+            self.runs.store(false, Ordering::SeqCst);
+            return Ok(Done { usage: Default::default(), finish: Finish::Stopped });
+        }
+        let started = Instant::now();
+        let done = h.engines.ears.run(job, out);
+        self.runs.store(false, Ordering::SeqCst);
+        *h.used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        let done = done?;
+        // how fast this computer recognised: what the asking devices rank helpers by. A few words say little of it
+        if let Job::Transcribe { pcm, .. } = job {
+            let heard = pcm.len() as f32 / 16_000.0;
+            let speed = heard / started.elapsed().as_secs_f32().max(0.001);
+            if heard > 3.0 && done.finish != Finish::Stopped && speed.is_finite() {
+                let _ = sitting(&self.device).map(|s| s.memory(|l: &mut Live| l.speed = Some(speed)));
             }
         }
         Ok(done)
     }
-    fn clear(&self, _: u32) -> Result<(), BackendError> {
-        Ok(())
+    fn hurry(&self) {
+        self.given_up.store(true, Ordering::SeqCst);
+        if self.runs.load(Ordering::SeqCst) {
+            if let Some(h) = self.there() {
+                h.engines.ears.hurry();
+            }
+        }
+    }
+    fn clear(&self, slot: u32) -> Result<(), BackendError> {
+        self.there().map_or(Ok(()), |h| h.engines.ears.clear(slot))
     }
 }
 
@@ -140,9 +186,10 @@ impl Gate {
 pub(crate) fn take(device: &Device, conn: Conn) {
     let device = device.clone();
     let (g1, g2, g3, g4) = (Arc::new(Gate { device: device.clone() }), Arc::new(Gate { device: device.clone() }), device.clone(), device.clone());
+    let ears = Arc::new(Ears { device: device.clone(), runs: AtomicBool::new(false), given_up: AtomicBool::new(false) });
     let helper = Arc::new(Helper {
         enabled: Arc::new(move || g1.enabled()),
-        backend: Arc::new(Ears { device: Some(device.clone()), dir: models_dir(&device), engines: Mutex::new(None) }),
+        backend: ears.clone(),
         // the account's list as the newest check of its log names it, asked again at each request
         devices: Arc::new(move || g3.net.own().hex()),
         power: Arc::new(move || g2.power()),
@@ -164,6 +211,17 @@ pub(crate) fn take(device: &Device, conn: Conn) {
             () = helper.handle(conn) => {}
             () = off => {}
         }
+        // it is over: the model keeps nothing of what it heard, and goes when nobody asks again soon
+        let over = tokio::task::spawn_blocking(move || {
+            let _ = ears.clear(0);
+            publish(&ears.device);
+        });
+        let _ = over.await;
+        tokio::time::sleep(READY).await;
+        let idle = tokio::task::spawn_blocking(move || {
+            sitting(&watched).ok()?.memory(|l: &mut Live| l.helping.take_if(|h| h.used.lock().unwrap_or_else(|e| e.into_inner()).elapsed() >= READY))
+        });
+        drop(idle.await);
     });
 }
 
@@ -212,46 +270,105 @@ pub fn ready(device: &Device) -> bool {
     others(device) == Some(true) && !helpers(device).is_empty()
 }
 
-/// Asks the right computer first, and the next when one refuses or is gone; with none left the asker finishes on
-/// itself. Nothing is sent unless the person allowed it, and the device that hears it is named to them.
-pub fn ask(device: &Device, pcm: &[f32], languages: Vec<String>, vocabulary: Vec<String>, model: &str) -> Result<(String, Option<String>), String> {
-    if others(device) != Some(true) {
-        return Err("none of your other devices may hear what this one records (Dictation settings)".into());
-    }
-    let say = |by: Option<String>| {
-        let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.heard_by = by.map(|n| (n, now()))));
-    };
-    let mut last = "none of your other devices is a helper right now".to_string();
-    for key in helpers(device) {
-        // trusted at this moment too, a moment before the dial
-        let Some((addr, transport, rt)) = device.net.own_dial(&key) else { continue };
-        let r = Request { languages: languages.clone(), vocabulary: vocabulary.clone(), model: model.into(), pcm, wait: None };
-        let answer = rt.block_on(async {
-            let conn = commonty_voice_net::dial(transport.as_ref(), &addr).await?;
-            // said from the moment sound goes out, not once an answer came
-            say(Some(name_of(device, &key)));
-            let answer = commonty_voice_net::ask_over(&conn, r).await;
-            conn.close("done");
-            answer
-        });
-        match answer {
-            Ok(answer) => return Ok(answer),
-            Err(e) => {
-                // one that refuses reads none of it
-                if matches!(e, commonty_voice_net::Error::Refused(_)) {
-                    say(None);
-                }
-                last = e.to_string();
-            }
-        }
-    }
-    Err(last)
+/// Recognition on another of the member's devices, as the recorder's engine when this device has no speech model.
+pub struct Remote {
+    device: Device,
+    way: Way,
+    /// the connection of this dictation, and whose it is
+    held: Mutex<Option<([u8; 32], Conn)>>,
+    given_up: tokio::sync::Notify,
 }
 
-/// Recognition on another of the member's devices, as a backend for one dictation: what the
-/// recorder falls back on when this device has no speech model.
-pub struct Remote {
-    pub device: Device,
+/// The way to another of the member's devices, while it is one: none for any other
+type Way = Box<dyn Fn(&Device, &[u8; 32]) -> Option<(NodeAddr, Arc<dyn Transport>, tokio::runtime::Handle)> + Send + Sync>;
+
+impl Remote {
+    pub fn new(device: Device) -> Remote {
+        Remote::by(device, Box::new(|d, key| d.net.own_dial(key)))
+    }
+
+    pub(crate) fn by(device: Device, way: Way) -> Remote {
+        Remote { device, way, held: Mutex::new(None), given_up: tokio::sync::Notify::new() }
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Option<([u8; 32], Conn)>> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Asks the device this dictation already goes to, or the right computer first and the next when one refuses or is gone.
+    /// Nothing is sent unless the person allowed it, and the device that hears it is named to them. None: given up (`hurry`).
+    pub fn ask(&self, pcm: &[f32], languages: &[String], vocabulary: &[String]) -> Result<Option<(String, Option<String>)>, String> {
+        let device = &self.device;
+        if others(device) != Some(true) {
+            return Err("none of your other devices may hear what this one records (Dictation settings)".into());
+        }
+        let mut last = "none of your other devices is a helper right now".to_string();
+        let held = self.held().as_ref().map(|h| h.0);
+        for key in held.into_iter().chain(helpers(device)) {
+            // trusted at this moment too, a moment before anything goes out
+            let Some((addr, transport, rt)) = (self.way)(device, &key) else {
+                self.close();
+                continue;
+            };
+            let r = Request { languages: languages.to_vec(), vocabulary: vocabulary.to_vec(), model: ears_sha(), pcm, wait: None };
+            let before = heard(device);
+            let asked = async {
+                let open = self.held().as_ref().filter(|h| h.0 == key).map(|h| h.1.clone());
+                let conn = match open {
+                    Some(c) => c,
+                    None => {
+                        let c = commonty_voice_net::dial(transport.as_ref(), &addr).await?;
+                        *self.held() = Some((key, c.clone()));
+                        c
+                    }
+                };
+                // said from the moment sound goes out, not once an answer came
+                hears(device, &name_of(device, &key));
+                commonty_voice_net::ask_over(&conn, r).await
+            };
+            let answer = rt.block_on(async {
+                tokio::select! {
+                    a = asked => Some(a),
+                    // the request is let go of, which the helper takes for what it is
+                    () = self.given_up.notified() => None,
+                }
+            });
+            match answer {
+                None => return Ok(None),
+                Some(Ok(answer)) => return Ok(Some(answer)),
+                Some(Err(e)) => {
+                    self.close();
+                    // one that refuses reads none of it
+                    if matches!(e, commonty_voice_net::Error::Refused(_)) {
+                        let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.heard_by = before));
+                    }
+                    last = e.to_string();
+                }
+            }
+        }
+        Err(last)
+    }
+
+    fn close(&self) {
+        if let Some((_, c)) = self.held().take() {
+            c.close("done");
+        }
+    }
+}
+
+/// The devices that heard the recording that goes on, or the last one, by name, and when
+fn heard(device: &Device) -> Option<(String, u64)> {
+    sitting(device).ok()?.memory(|l: &mut Live| l.heard_by.clone())?
+}
+
+pub(crate) fn hears(device: &Device, name: &str) {
+    let names = match heard(device) {
+        Some((all, _)) if all == name || all.ends_with(&format!(" and {name}")) => all,
+        // the first one went away while the person spoke
+        Some((all, _)) => format!("{all} and {name}"),
+        None => name.to_string(),
+    };
+    let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.heard_by = Some((names, now()))));
 }
 
 impl Backend for Remote {
@@ -265,16 +382,20 @@ impl Backend for Remote {
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, BackendError> {
         let Job::Transcribe { pcm, languages, context } = job else { return Err(BackendError::Unsupported("anything but recognition")) };
         // the transport's runtime is waited on from a thread of no runtime
-        let seconds = pcm.len() as f32 / 16_000.0;
-        let (text, lang) = std::thread::scope(|s| {
-            s.spawn(|| ask(&self.device, pcm, languages.clone(), context.clone(), &ears_sha())).join()
-        })
-        .map_err(|_| BackendError::Engine("the helper's answer was lost".into()))?
-        .map_err(BackendError::Engine)?;
-        let _ = out(Event::Segment { start: 0.0, end: seconds, text, lang });
+        let answer = std::thread::scope(|s| s.spawn(|| self.ask(pcm, languages, context)).join())
+            .map_err(|_| BackendError::Engine("the helper's answer was lost".into()))?
+            .map_err(BackendError::Engine)?;
+        let Some((text, lang)) = answer else { return Ok(Done { usage: Default::default(), finish: Finish::Stopped }) };
+        let _ = out(Event::Segment { start: 0.0, end: pcm.len() as f32 / 16_000.0, text, lang });
         Ok(Done { usage: Default::default(), finish: Finish::Stop })
     }
+    fn hurry(&self) {
+        // nobody waiting: nothing to give up, and nothing is remembered for the next request
+        self.given_up.notify_waiters();
+    }
+    /// The dictation is over
     fn clear(&self, _: u32) -> Result<(), BackendError> {
+        self.close();
         Ok(())
     }
 }

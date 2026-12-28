@@ -297,11 +297,17 @@ impl Helper {
         }
     }
 
+    /// An error is a broken protocol, which ends the connection. An asker that lets go of its request wants no answer to it, and may
+    /// ask again on the same connection.
     async fn request(&self, s: &mut Stream) -> Result<(), Error> {
         let Some(Frame::Ask { languages, vocabulary, .. }) = read_frame(s).await? else { return Err(Error::Protocol("a request starts with Ask")) };
         let mut intake = Intake::default();
         loop {
-            match read_frame(s).await? {
+            let frame = match read_frame(s).await {
+                Ok(None) | Err(Error::Net(_)) => return Ok(()),
+                f => f?,
+            };
+            match frame {
                 Some(Frame::Audio { pcm }) => {
                     let bytes = B64.decode(pcm).map_err(|_| Error::Protocol("audio is not base64"))?;
                     if intake.push(&bytes).is_err() {
@@ -315,7 +321,7 @@ impl Helper {
         }
         let pcm = intake.take();
         let backend = self.backend.clone();
-        let (text, lang) = bound("the model", tokio::task::spawn_blocking(move || {
+        let mut model = tokio::task::spawn_blocking(move || {
             let mut job = Job::Transcribe { pcm, languages, context: vocabulary };
             let mut text = Vec::new();
             let mut lang = None;
@@ -330,10 +336,23 @@ impl Helper {
             wipe(&mut job);
             run?;
             Ok::<_, commonty_ai_runtime::backend::Error>((text.join(" "), lang))
-        }))
-        .await?
-        .map_err(|_| Error::Protocol("the job was lost"))?
-        .map_err(|e| Error::Net(e.to_string()))?;
+        });
+        let mut given_up = false;
+        let done = bound("the model", async {
+            tokio::select! {
+                done = &mut model => return done,
+                // nothing comes after End: whatever is read here is the asker letting go
+                _ = s.recv.read_u8() => given_up = true,
+            }
+            self.backend.hurry();
+            model.await
+        })
+        .await?;
+        let (text, lang) = match done.map_err(|_| Error::Protocol("the job was lost"))? {
+            _ if given_up => return Ok(()),
+            Ok(done) => done,
+            Err(e) => return Err(Error::Net(e.to_string())),
+        };
         write_frame(s, &Frame::Final { text, lang }).await
     }
 }

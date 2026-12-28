@@ -370,7 +370,8 @@ impl Recorder {
         }
     }
 
-    /// A helper that recognises a dictation when this device cannot (its speech model is not here).
+    /// A helper that recognises a dictation when this device cannot (its speech model is not here): it is asked as the engine is,
+    /// while the person speaks and at the end.
     /// Its text is typed as heard: the clean-up model is on this device or not at all.
     pub fn use_helper(&self, helper: Arc<dyn Backend>) {
         *self.helper.lock().unwrap_or_else(|e| e.into_inner()) = Some(helper);
@@ -508,12 +509,20 @@ impl Recorder {
     }
 
     fn engines(&self, dir: &Path, kind: Kind) -> Result<Arc<Engines>, String> {
+        let helper = self.helper.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut e = self.engines.lock().unwrap_or_else(|e| e.into_inner());
-        if e.is_none() {
+        // with a helper for its engine it is looked at each time whether the model came here meanwhile
+        if e.as_ref().is_none_or(|e| helper.as_ref().is_some_and(|h| Arc::ptr_eq(&e.ears, h))) {
             let command = self.command.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            *e = Some(Arc::new(match command {
-                Some((_, c)) => Engines::supervised(dir, kind == Kind::Dictation, c)?,
-                None => Engines::from_store(dir, kind == Kind::Dictation)?,
+            let here = match command {
+                Some((_, c)) => Engines::supervised(dir, kind == Kind::Dictation, c),
+                None => Engines::from_store(dir, kind == Kind::Dictation),
+            };
+            *e = Some(Arc::new(match (here, kind, helper) {
+                (Ok(here), ..) => here,
+                // it loads its model when it is first asked, as an engine in its own process does
+                (Err(_), Kind::Dictation, Some(h)) => Engines { ears: h, brain: None, vad: None, warm: Some(Arc::new(|| {})) },
+                (Err(why), ..) => return Err(why),
             }));
         }
         Ok(e.as_ref().expect("just set").clone())
@@ -526,12 +535,7 @@ impl Recorder {
                 if let Some(h) = &hearing {
                     h.over(None);
                 }
-                let helper = self.helper.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                return match (kind, helper) {
-                    (Kind::Dictation, Some(h)) => dictate::dictate(h.as_ref(), None, pcm, ctx.app, ctx.account, ctx.device, ctx.vocab, ctx.device_name, ctx.id, ctx.now)
-                        .map(|d| Finished::Dictation(Box::new(d))),
-                    _ => Err(Refused::Engine(e)),
-                };
+                return Err(Refused::Engine(e));
             }
         };
         match kind {

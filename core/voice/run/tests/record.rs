@@ -180,7 +180,7 @@ fn a_device_with_no_speech_model_has_its_dictation_recognised_by_a_helper_and_a_
     let Finished::Dictation(done) = r.stop(&dir, &ctx(&a, &d, &v)).unwrap() else { panic!("not a dictation") };
     assert_eq!(done.outcome.text.trim(), "said on the helper");
     assert_eq!(*helper.0.lock().unwrap(), 1);
-    assert!(closed.load(Ordering::SeqCst), "the microphone was closed before the audio left");
+    assert!(closed.load(Ordering::SeqCst), "the microphone is closed");
     // a meeting stays on this device: it is long, and it is the person's notes beside it
     r.start(Kind::Meeting, None).unwrap();
     assert!(r.stop(&dir, &ctx(&a, &d, &v)).is_err());
