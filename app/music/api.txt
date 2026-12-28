@@ -119,6 +119,9 @@ crate::music_family: impl Record
 crate::music_family: impl<'a> InShared<'_, 'a>
 crate::music_folders: impl OfSitting for Folders
 crate::music_folders: impl Take for Taking<'_>
+crate::music_keys::system: impl App
+crate::music_keys::system: impl Controls
+crate::music_keys::system: impl Keys
 crate::music_lookup: impl Fetch for Http
 crate::music_lookup: impl commonty_app_device::sitting::OfSitting for Looking
 crate::music_phone::phone: impl OfSitting for Told

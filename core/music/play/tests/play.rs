@@ -738,3 +738,36 @@ fn the_sleep_timer_stops_after_minutes_the_song_or_the_album() {
     p.play().unwrap();
     assert!(clock.take(sec).iter().all(|s| (s - 0.25).abs() < 1e-4), "as loud as before");
 }
+
+#[test]
+fn whoever_looks_on_is_told_of_another_song_a_pause_and_a_jump_and_not_of_time_going_by() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let mut lib = Lib::default();
+    let refs = ["a", "b"].map(|n| steady(&mut lib, n, 3000, 8192, None));
+    let (p, clock) = player(R, 1);
+    let told = Arc::new(AtomicUsize::new(0));
+    let t = told.clone();
+    p.on_change(move || { t.fetch_add(1, Ordering::SeqCst); }).unwrap();
+    let mut n = 0;
+    let mut more = |what: &str| { eventually(what, || told.load(Ordering::SeqCst) > n); std::thread::sleep(std::time::Duration::from_millis(30)); n = told.load(Ordering::SeqCst); n };
+    more("at first");
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    let before = more("a queue");
+    for _ in 0..20 { clock.take(441); }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(told.load(Ordering::SeqCst), before, "time going by is no news");
+    p.pause();
+    more("a pause");
+    p.play().unwrap();
+    more("play");
+    p.seek(2000).unwrap();
+    more("a jump");
+    p.lock();
+    clock.take(R as usize + 441);
+    more("the next song, locked too");
+    assert_eq!(p.status().at, 1);
+    let weak = Arc::downgrade(&told);
+    drop((p, told));
+    eventually("the thread is gone with the player", || weak.strong_count() == 0);
+}

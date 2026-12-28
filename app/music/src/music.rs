@@ -239,6 +239,8 @@ fn player_from(device: &Device, out: impl FnOnce() -> Result<Box<dyn commonty_mu
     };
     plays_as_known(device);
     crate::music_sound::apply(device, &p);
+    #[cfg(any(target_os = "linux", windows))]
+    crate::music_keys::offer(&p);
     if device.unlocked_here().is_err() { p.lock_out(); }
     look_at_network(device);
     Ok(p)

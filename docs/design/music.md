@@ -1434,7 +1434,12 @@ pull request), **in main**.
      Controls on Windows (`windows`), Now Playing on a Mac (`objc2`), each
      written here. Locked, as on the phone.
    - Stands on: those three, which the app has already; no new library.
-   - State: not begun.
+   - State: Linux and Windows built (`app/music/src/music_keys.rs`): the
+     song's title, artist and album, play, pause, next, previous, and on
+     Linux a jump. The player says when something changes (`on_change`), so
+     it holds locked too, within the queue. Without the cover: Linux takes it
+     only as a file in the open. Not yet tried on a real desktop or on
+     Windows. The Mac is not begun.
 
 ## Built and not yet
 

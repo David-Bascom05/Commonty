@@ -14,7 +14,7 @@ use commonty_music_core::source::RangeSource;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -438,6 +438,17 @@ struct Inner {
     heard: Vec<Heard>,
     /// streams let go of, to be joined outside the lock
     dead: Vec<Stream>,
+    /// as it was when whoever looks on was last told (`on_change`)
+    told: Option<Look>,
+}
+
+/// What the system's own controls show, all but the place that goes on by itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Look {
+    queue: usize,
+    song: Option<usize>,
+    from_ms: u64,
+    playing: bool,
 }
 
 impl Inner {
@@ -451,6 +462,11 @@ impl Inner {
         let version = quality::choose(item.small.is_some(), self.network, self.original_on_data);
         let factor = gain::factor(self.gain, &item.track.tags());
         Some(Stream::spawn(at, item, version, start_ms, self.out, factor))
+    }
+
+    fn look(&self) -> Look {
+        let queue = self.queue.as_ref().map_or(0, |_| Arc::as_ptr(&self.alive.0) as usize);
+        Look { queue, song: self.order.get(self.at).copied(), from_ms: self.start_ms, playing: self.playing }
     }
 
     fn position_ms(&self) -> u64 {
@@ -814,11 +830,29 @@ impl Inner {
 
 struct Shared {
     inner: Mutex<Inner>,
+    onlooker: Arc<Onlooker>,
+}
+
+/// Who is told when something else plays: a thread of its own, so that the
+/// output's never waits for it.
+#[derive(Default)]
+struct Onlooker {
+    /// something changed; the player is gone
+    news: Mutex<(bool, bool)>,
+    came: Condvar,
+}
+
+impl Onlooker {
+    fn say(&self, over: bool) {
+        let mut n = self.news.lock().unwrap_or_else(|e| e.into_inner());
+        *n = (true, n.1 || over);
+        self.came.notify_one();
+    }
 }
 
 impl Shared {
     fn lock(&self) -> Guard<'_> {
-        let mut g = Guard(Some(self.inner.lock().unwrap_or_else(|e| e.into_inner())));
+        let mut g = Guard(Some(self.inner.lock().unwrap_or_else(|e| e.into_inner())), &self.onlooker);
         g.expire();
         g
     }
@@ -828,7 +862,7 @@ impl Shared {
 /// it was held, after the mutex is free: their file handles (and keys) are
 /// gone when the call that dropped them returns, and nobody waits on the
 /// lock meanwhile.
-struct Guard<'a>(Option<MutexGuard<'a, Inner>>);
+struct Guard<'a>(Option<MutexGuard<'a, Inner>>, &'a Onlooker);
 
 impl std::ops::Deref for Guard<'_> {
     type Target = Inner;
@@ -846,7 +880,14 @@ impl std::ops::DerefMut for Guard<'_> {
 impl Drop for Guard<'_> {
     fn drop(&mut self) {
         let dead = self.0.as_mut().map(|g| std::mem::take(&mut g.dead));
+        let news = self.0.as_mut().is_some_and(|g| {
+            let now = g.look();
+            g.told.as_mut().is_some_and(|t| std::mem::replace(t, now) != now)
+        });
         self.0 = None;
+        if news {
+            self.1.say(false);
+        }
         drop(dead);
     }
 }
@@ -914,10 +955,45 @@ impl Player {
             // whole from the start: the output's thread only fills it
             heard: Vec::with_capacity(HEARD_MOST),
             dead: Vec::new(),
+            told: None,
         };
-        let shared = Arc::new(Shared { inner: Mutex::new(inner) });
+        let shared = Arc::new(Shared { inner: Mutex::new(inner), onlooker: Arc::default() });
         output.start(Feed(shared.clone()))?;
         Ok(Player { shared, output: Mutex::new(Some(output)) })
+    }
+
+    /// `f` once now, and each time another song plays, or play stops, goes on
+    /// or jumps: on a thread of its own, until the player is gone. One only.
+    pub fn on_change(&self, mut f: impl FnMut() + Send + 'static) -> Result<(), Error> {
+        {
+            let mut g = self.inner();
+            if g.told.is_some() {
+                return Ok(());
+            }
+            g.told = Some(g.look());
+        }
+        let on = self.shared.onlooker.clone();
+        std::thread::Builder::new()
+            .name("music-look".into())
+            .spawn(move || loop {
+                f();
+                let mut n = on.news.lock().unwrap_or_else(|e| e.into_inner());
+                while !n.0 {
+                    n = on.came.wait(n).unwrap_or_else(|e| e.into_inner());
+                }
+                n.0 = false;
+                if n.1 {
+                    return;
+                }
+            })
+            .map(|_| ())
+            .map_err(Error::Io)
+    }
+
+    /// The tags of the song that plays, held with the queue, locked or not.
+    pub fn tags(&self) -> Option<commonty_music_core::tags::Tags> {
+        let g = self.inner();
+        g.item(g.at).map(|i| i.track.tags())
     }
 
     fn inner(&self) -> Guard<'_> {
@@ -1371,5 +1447,6 @@ impl Drop for Player {
         // quitting: the queue's keys go before the output stops
         self.inner().clear();
         *self.output.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.shared.onlooker.say(true);
     }
 }

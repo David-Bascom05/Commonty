@@ -164,6 +164,7 @@ crate::player: impl Feed
 crate::player: impl Feed :: pub fn fill(&self, out: &mut[f32])
 crate::player: impl Feed :: pub fn fill_waiting(&self, out: &mut[f32])
 crate::player: impl Inner
+crate::player: impl Onlooker
 crate::player: impl Player
 crate::player: impl Player :: pub fn add(&self, of: &Alive, more: LockedQueue) -> Result<bool, Refused>
 crate::player: impl Player :: pub fn alive(&self) -> Alive
@@ -175,6 +176,7 @@ crate::player: impl Player :: pub fn lock_out(&self)
 crate::player: impl Player :: pub fn move_to(&self, from: usize, to: usize, r: &TrackRef) -> Result<(), Refused>
 crate::player: impl Player :: pub fn new(mut output: Box<dyn Output>, seed: u64) -> Result<Player, Error>
 crate::player: impl Player :: pub fn next(&self) -> Result<(), Refused>
+crate::player: impl Player :: pub fn on_change(&self, mut f: impl FnMut() + Send + 'static) -> Result<(), Error>
 crate::player: impl Player :: pub fn pause(&self)
 crate::player: impl Player :: pub fn play(&self) -> Result<(), Refused>
 crate::player: impl Player :: pub fn play_item(&self, i: usize) -> Result<(), Refused>
@@ -197,6 +199,7 @@ crate::player: impl Player :: pub fn set_volume(&self, to: f32)
 crate::player: impl Player :: pub fn sleep_in(&self, ms: u64) -> Result<(), Refused>
 crate::player: impl Player :: pub fn snapshot(&self) -> State
 crate::player: impl Player :: pub fn status(&self) -> Status
+crate::player: impl Player :: pub fn tags(&self) -> Option<commonty_music_core::tags::Tags>
 crate::player: impl Player :: pub fn take_out(&self, at: usize, r: &TrackRef) -> Result<(), Refused>
 crate::player: impl Player :: pub fn take_played_out(&self) -> bool
 crate::player: impl Player :: pub fn toggle(&self) -> Result<(), Refused>

@@ -8,6 +8,8 @@ mod music_cast;
 mod music_cast_serve;
 mod music_family;
 mod music_folders;
+#[cfg(any(target_os = "linux", windows))]
+mod music_keys;
 mod music_lookup;
 mod music_network;
 // the phone's own controls: a computer has none
