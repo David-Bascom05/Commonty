@@ -33,7 +33,7 @@ const APP = `(() => {
 const why = "the disk does not answer";
 const section = (name) => `[...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.textContent.startsWith(${JSON.stringify(name)}))?.click()`;
 const button = (name) => `[...document.querySelectorAll(".pw c-button button, .pw button")].find((x) => x.checkVisibility() && x.textContent.trim() === ${JSON.stringify(name)})?.click()`;
-const later = (...steps) => steps.reduceRight((next, s) => `${s}; setTimeout(() => { ${next} }, 120);`, "");
+const later = (...steps) => steps.join("; await window.__settled(); ");
 const refused = [[why, true], ["Try again", true], ["start here", false]];
 const waiting = [["start here", false], ["No ", false]];
 const says = (full, empty) => ({ full: full.map((w) => [w, true]), empty: empty.map((w) => [w, true]), refused, waiting });
@@ -63,7 +63,7 @@ await look({
     await p.run(`[...document.querySelectorAll("#pw-list c-listitem")].find((x) => x.textContent.includes("Card")).click()`);
     await p.until(`${entry} === "Card" && !(${list})`, "the entry");
     await p.run(`[...document.querySelectorAll(".pw c-button")].find((x) => x.textContent.trim() === "Back").click()`);
-    await p.run("new Promise((r) => setTimeout(r, 300))");
+    await p.settled();
     return (await p.run(list)) ? [] : ["Back does not lead to the list"];
   },
 });

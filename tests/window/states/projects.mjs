@@ -76,7 +76,7 @@ const says = { empty: [["Start a team", true]], refused: [[why, true], ["Try aga
 // the timeline, the workload and the board, and on a phone the menu, are moved sideways
 const STRIP = `for (const e of document.querySelectorAll(".pj-nav, .pj-tl-scroll, .pj-load, .pj-board")) e.dataset.sideways = "";`;
 // `layout`: the layout picked there
-const pick = (layout) => (layout ? `[...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "${layout}")?.click(); setTimeout(() => { ${STRIP} }, 50);` : "");
+const pick = (layout) => (layout ? `[...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "${layout}")?.click(); await window.__settled(); ${STRIP}` : "");
 const at = (name, place, words, layout) => [name, "projects", { place }, pick(layout) + STRIP, { ...says, full: words.map((w) => [w, true]) }];
 const views = [
   at("mine", { kind: "mine" }, ["HM-1", "In progress"]),
@@ -104,7 +104,7 @@ const views = [
 async function board(p, mode) {
   if (mode !== "full") return [];
   await p.run(`import("./app.js").then((m) => m.go("projects", ${JSON.stringify({ place: { kind: "list", team: "T", scope: "" } })}))`);
-  await p.run(`(async () => { await new Promise((r) => setTimeout(r, 200)); ${pick("Board")} await new Promise((r) => setTimeout(r, 200)); })()`);
+  await p.run(`(async () => { await window.__settled(); ${pick("Board")} await window.__settled(); })()`);
   const off = await p.run(`(() => { const x = (q) => [...document.querySelectorAll(q)].map((e) => Math.round(e.getBoundingClientRect().left)); const a = x(".pj-colhead"), b = x(".pj-cell-col"); const cards = [...document.querySelectorAll(".pj-card")].filter((c) => c.textContent.includes("HM-")).length; return a.length === 4 && a.join() === b.join() && cards === 3 ? "" : a + " over " + b + " with cards: " + cards; })()`);
   // List and Board again: nothing they show is made, taken out or put in, and
   // the one put away is out of reach of screen readers and of Tab
@@ -123,9 +123,9 @@ async function board(p, mode) {
   const whole = await p.run(`(async () => { const $ = (q) => document.querySelector(q), said = [];
     if ([...document.querySelectorAll(".pj-colhead .name")].some((n) => n.textContent === "Triage")) said.push("the board has an empty Triage");
     if (innerWidth > 1000 && $(".pj-cell-col").getBoundingClientRect().bottom < innerHeight - 60) said.push("the board's columns end before the window does");
-    $(".pj-colhead .pj-add").click(); await new Promise((r) => setTimeout(r, 300));
+    $(".pj-colhead .pj-add").click(); await window.__settled();
     if (!$(".pj-create [data-prop=Status]")?.ariaLabel.includes("Backlog")) said.push("a column's + makes no issue in it");
-    $(".c-popup-x").click(); await new Promise((r) => setTimeout(r, 200)); return said; })()`);
+    $(".c-popup-x").click(); await window.__settled(); return said; })()`);
   return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...whole];
 }
 // a team with nothing in it yet: each part of it says so
@@ -133,7 +133,7 @@ async function bare(p) {
   const found = [];
   for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "RATES"],
     ["workload", { kind: "time", tab: "workload" }, "No one in this team yet"], ["reports", { kind: "reports" }, "Cycles are off for this team"], ["import", { kind: "import" }, "Nothing read yet"], ["projects", { kind: "projects" }, "No projects"], ["cycles", { kind: "cycles" }, "Cycles"]]) {
-    await p.run(`window.__bare = true; import("./app.js").then(async (m) => { m.go("projects", ${JSON.stringify({ place: { team: "T", ...place } })}); return new Promise((r) => setTimeout(r, 200)); })`);
+    await p.run(`window.__bare = true; import("./app.js").then(async (m) => { m.go("projects", ${JSON.stringify({ place: { team: "T", ...place } })}); return window.__settled(); })`);
     const said = await p.run("document.querySelector('.pj-main').innerText");
     if (!said.includes(words)) found.push(`${name} of a new team says ${JSON.stringify(said.slice(0, 200))}`);
   }
@@ -144,25 +144,25 @@ async function bare(p) {
 // that a digit picks from
 async function symbols(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), all = (q, e = document) => [...e.querySelectorAll(q)];
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), all = (q, e = document) => [...e.querySelectorAll(q)];
     const key = (k, to = document) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
-    const go = async (place) => { m.go("projects", { place }); await wait(200); };
+    const go = async (place) => { m.go("projects", { place }); await wait(); };
     const seen = (e) => e.getClientRects().length && !e.closest(".away"), list = { kind: "list", team: "T", scope: "" };
     const press = async (where, name, digit, sent) => {
       const b = all('button.pj-sym[data-prop="' + name + '"]', document.querySelector(where)).find(seen), at = where + ", " + name;
       if (!b) { found.push(at + ": not there"); return; }
       if (!b.ariaLabel.startsWith(name + ": ") || !b.title.startsWith(b.ariaLabel)) found.push(at + ": is called " + b.ariaLabel + " and " + b.title);
-      b.click(); await wait(60);
+      b.click(); await wait();
       const l = document.querySelector(".c-picker");
       if (l?.ariaLabel !== name || !l.querySelector("input")) { found.push(at + ": opens " + l?.ariaLabel); return; }
       const before = window.__sent.length;
-      key(digit, l.querySelector("input")); await wait(20);
+      key(digit, l.querySelector("input")); await wait();
       if (name !== "Labels" && document.querySelector(".c-picker")) found.push(at + ": the list stays after " + digit);
       if (sent) { const a = window.__sent[before]; for (const [k, v] of Object.entries(sent)) if (JSON.stringify(a?.[k]) !== JSON.stringify(v)) found.push(at + ": sends " + JSON.stringify(a)); }
       if (document.querySelector(".c-picker")) key("Escape", document.querySelector(".c-picker input"));
-      await wait(60);
+      await wait();
     };
-    const layout = async (t) => { all(".pj-bar button").find((b) => b.textContent === t).click(); await wait(200); };
+    const layout = async (t) => { all(".pj-bar button").find((b) => b.textContent === t).click(); await wait(); };
     await go(list); await layout("List");
     const row = '.pj-list .pj-row[data-id="i2"]';
     await press(row, "Priority", "1", { do: "set", ids: ["i2"], field: "priority", value: 1 });
@@ -175,26 +175,26 @@ async function symbols(p, width) {
     await layout("List");
     await go({ kind: "issue", id: "i2" });
     for (const n of ["Status", "Priority", "Assignee", "Labels", "Project", "Estimate", "Due date", "Cycle"]) await press(".pj-props", n, "1", { ids: ["i2"] });
-    await go(list); key("c"); await wait(60);
+    await go(list); key("c"); await wait();
     const asked = window.__sent.length;
     for (const n of ["Status", "Priority", "Assignee", "Labels", "Project", "Estimate", "Due date", "Cycle"]) await press(".pj-create", n, "1");
     if (window.__sent.slice(asked).some((a) => a.do === "set")) found.push("New issue sets an issue before there is one");
     const title = document.querySelector(".pj-in-title"); title.value = "Hang the door"; title.dispatchEvent(new Event("input", { bubbles: true }));
     // closed by a slip, all of it is there again
-    document.querySelector(".c-popup-x").click(); key("c"); await wait(60);
+    document.querySelector(".c-popup-x").click(); key("c"); await wait();
     if (document.querySelector(".pj-in-title").value !== "Hang the door" || document.querySelector('.pj-create [data-prop="Priority"]').ariaLabel !== "Priority: Urgent") found.push("what was typed and not made is lost");
     // and with a list open over it, the popup is no wider than the window
-    document.querySelector('.pj-create [data-prop="Priority"]').click(); await wait(60);
+    document.querySelector('.pj-create [data-prop="Priority"]').click(); await wait();
     for (const q of [".c-veil", ".c-popup", ".c-popup-body", ".c-popup-foot"]) { const e = document.querySelector(q); if (e.scrollWidth > e.clientWidth + 1) found.push("New issue with a kept draft: " + q + " is " + (e.scrollWidth - e.clientWidth) + " wider than its room"); }
     key("Escape", document.querySelector(".c-picker input"));
-    key("Enter", document.querySelector(".pj-in-title")); await wait(60);
+    key("Enter", document.querySelector(".pj-in-title")); await wait();
     const made = window.__sent.find((a) => a.do === "create"), want = { title: "Hang the door", team: "T", status: "s0", priority: 1, assignee: "ann", labels: ["l1"], project: "P", estimate: 1, cycle: "c1" };
     for (const [k, v] of Object.entries(want)) if (JSON.stringify(made?.[k]) !== JSON.stringify(v)) found.push("New issue sends " + k + " " + JSON.stringify(made?.[k]));
-    key("c"); await wait(60);
+    key("c"); await wait();
     if (document.querySelector(".pj-in-title").value) found.push("an issue that was made is offered again");
-    document.querySelector('.pj-create [data-prop="Template"]').click(); await wait(60); document.querySelector(".c-picker [role=option]").click(); await wait(30);
+    document.querySelector('.pj-create [data-prop="Template"]').click(); await wait(); document.querySelector(".c-picker [role=option]").click(); await wait();
     if (document.querySelector(".pj-in-title").value !== "Broken: ") found.push("a template fills in nothing");
-    document.querySelector(".c-popup-x").click(); key("c"); await wait(60);
+    document.querySelector(".c-popup-x").click(); key("c"); await wait();
     if (document.querySelector(".pj-in-title").value) found.push("a template nobody typed in is kept as a draft");
     document.querySelector(".c-popup-x").click();
     return found; })()`);
@@ -204,17 +204,18 @@ async function symbols(p, width) {
 // and one Undo takes it back. No bar at the bottom
 async function picked(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), all = (q, e = document) => [...e.querySelectorAll(q)];
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), all = (q, e = document) => [...e.querySelectorAll(q)];
     const key = (k, to = document) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
     const no = (what, ok) => { if (!ok) found.push("picked: " + what); };
-    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200);
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait();
+    all(".pj-bar button").find((b) => b.textContent === "List").click(); await wait();
     const row = (id) => document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + id + '"]'), panel = () => document.querySelector(".pj-picked");
     const say = (name) => all('.pj-picked button[data-prop="' + name + '"]').map((b) => b.ariaLabel).join(" and ");
     const top = row("i3").getBoundingClientRect().top;
-    row("i1").querySelector(".pj-pick-box").click(); await wait(30);
+    row("i1").querySelector(".pj-pick-box").click(); await wait();
     no("one is " + say("Priority"), say("Priority") === "Priority: High" && panel().querySelector("strong").textContent === "1 issue");
     if (Math.abs(row("i3").getBoundingClientRect().top - top) > 1) found.push("picked: the next row moves " + (row("i3").getBoundingClientRect().top - top) + " px under the pointer");
-    row("i3").querySelector(".pj-pick-box").click(); await wait(30);
+    row("i3").querySelector(".pj-pick-box").click(); await wait();
     no("they agree: " + say("Status"), say("Status") === "Status: Todo");
     no("they agree: " + say("Project"), say("Project") === "Project: Move");
     no("mixed: " + say("Priority"), say("Priority") === "Priority: mixed: High, none" && document.querySelector('.pj-picked [data-prop="Priority"] .w').textContent === "Mixed" && all('.pj-picked [data-prop="Priority"] .pj-prio').length === 2);
@@ -223,18 +224,18 @@ async function picked(p, width) {
     if (${width} > 860) no("the panel lies over the list or not at the right", r.left >= list.right - 1 && r.right === innerWidth && r.top < 80);
     else no("the sheet is not at the bottom, or covers the list", r.bottom === innerHeight && r.width === innerWidth && r.top > innerHeight / 2);
     window.__sent.length = 0;
-    document.querySelector('.pj-picked [data-prop="Priority"]').click(); await wait(60);
+    document.querySelector('.pj-picked [data-prop="Priority"]').click(); await wait();
     no("a value is ticked that not all have", !document.querySelector(".c-picker .i-check"));
-    key("4", document.querySelector(".c-picker input")); await wait(150);
+    key("4", document.querySelector(".c-picker input")); await wait();
     const sets = window.__sent.filter((a) => a.do === "set");
     no("sends " + JSON.stringify(sets), sets.length === 1 && sets[0].ids.join() === "i1,i3" && sets[0].value === 4);
     const said = all(".c-toast").filter((t) => t.textContent.includes("2 issues changed"));
     no("the change has no Undo", said.length === 1);
-    [...(said[0]?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Undo")?.click(); await wait(100);
+    [...(said[0]?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Undo")?.click(); await wait();
     no("Undo is not one undo", window.__sent.filter((a) => a.do === "undo").length === 1);
-    key("Escape"); await wait(30);
-    row("i1").querySelector(".pj-pick-box").click(); m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(100);
-    no("what was picked goes along to another page", !panel()); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(100);
+    key("Escape"); await wait();
+    row("i1").querySelector(".pj-pick-box").click(); m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait();
+    no("what was picked goes along to another page", !panel()); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait();
     no("Esc keeps the panel", !panel() && !document.querySelector(".pj-row.picked") && !document.querySelector(".pj-page.picking"));
     return found; })()`);
 }
@@ -242,27 +243,27 @@ async function picked(p, width) {
 // nothing where no list is
 async function reading(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q);
     const key = (k, more = {}, to = document) => { const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }); to.dispatchEvent(e); return e; };
     const no = (what, ok) => { if (!ok) found.push("reading: " + what); };
-    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250);
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait();
     const rows = [...document.querySelectorAll(".pj-list:not(.away) .pj-row")].map((r) => r.dataset.id), main = $(".pj-main");
     no("too few rows to go through", rows.length > 2);
     const low = new CSSStyleSheet(); low.replaceSync(".pj-main { height: 500px !important; align-self: start; } .pj-main .pj-list { min-height: 1500px; }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, low];
     main.scrollTop = 40; const top = main.scrollTop; no("the list does not scroll", top === 40);
-    document.querySelectorAll(".pj-list:not(.away) .pj-row")[0].click(); await wait(200);
+    document.querySelectorAll(".pj-list:not(.away) .pj-row")[0].click(); await wait();
     const asked = () => window.__sent.filter((a) => a.do === "issue").at(-1)?.id, n = () => $(".pj-walk .n")?.textContent;
     no("where it is in the list: " + n(), n() === "1 of " + rows.length && $(".pj-walk .before button").disabled);
     no("the next one is not read ahead", asked() === rows[1]);
-    key("j"); no("J does not go on at once", n() === "2 of " + rows.length && !$(".pj-loading")); await wait(150);
+    key("j"); no("J does not go on at once", n() === "2 of " + rows.length && !$(".pj-loading")); await wait();
     no("an arrow key is taken from the page", !key("ArrowDown").defaultPrevented && !key("Enter").defaultPrevented && n() === "2 of " + rows.length);
-    key("k"); await wait(100); key("k"); await wait(100); no("K goes before the first", n() === "1 of " + rows.length);
-    $(".pj-walk .before + c-iconbutton button").click(); await wait(150);
-    key("Escape"); await wait(200);
+    key("k"); await wait(); key("k"); await wait(); no("K goes before the first", n() === "1 of " + rows.length);
+    $(".pj-walk .before + c-iconbutton button").click(); await wait();
+    key("Escape"); await wait();
     no("back is not at its row", $(".pj-row.cursor")?.dataset.id === rows[1]);
     no("the list is not where it was: " + $(".pj-main").scrollTop + " for " + top, Math.abs($(".pj-main").scrollTop - top) < 2);
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== low); m.go("projects", { place: { kind: "inbox" } }); await wait(200); window.__sent.length = 0;
-    for (const k of ["x", "i", "s", "Enter"]) key(k); await wait(80);
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== low); m.go("projects", { place: { kind: "inbox" } }); await wait(); window.__sent.length = 0;
+    for (const k of ["x", "i", "s", "Enter"]) key(k); await wait();
     no("a key acts on a list that is not there", !window.__sent.some((a) => a.do === "set") && !$(".c-picker, .pj-picked") && !$(".pj-issue"));
     return found; })()`);
 }
@@ -272,35 +273,35 @@ async function reading(p) {
 // a late answer to what was typed before is left out
 async function finding(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q);
     const no = (what, ok) => { if (!ok) found.push("finding: " + what); }, core = window.__TAURI__.core, was = core.invoke, waits = [];
     const rows = (await was("projects", { action: { do: "list", team: "T" } })).rows, two = Object.values(rows).slice(0, 2);
     core.invoke = (c, a) => (a?.action?.do === "search" ? new Promise((ok) => waits.push({ text: a.action.text, ok })) : was(c, a));
     const labels = () => [...document.querySelectorAll(".pj-find .pj-opt .words")].map((x) => x.textContent), at = () => $(".pj-find .pj-opt.at .words")?.textContent;
     const type = (t) => { $(".pj-pick-find").value = t; $(".pj-pick-find").dispatchEvent(new Event("input", { bubbles: true })); };
     const press = (k, more = {}) => ($(".pj-pick-find") ?? document).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }));
-    m.go("projects", { place: { kind: "project", team: "T", project: "P" } }); await wait(200);
-    m.go("projects", { place: { kind: "inbox" } }); await wait(200);
-    press("k", { ctrlKey: true }); await wait(80);
+    m.go("projects", { place: { kind: "project", team: "T", project: "P" } }); await wait();
+    m.go("projects", { place: { kind: "inbox" } }); await wait();
+    press("k", { ctrlKey: true }); await wait();
     no("no key beside what has one", [...document.querySelectorAll(".pj-find .pj-opt")].some((o) => o.textContent.startsWith("New issue") && o.querySelector("kbd")?.textContent === "C"));
     no("the project just open is not among the recent", $(".pj-find .pj-find-head").textContent === "Recent");
-    type("road go"); await wait(20);
+    type("road go"); await wait();
     no("words in another order find nothing: " + labels(), at() === "Go to Roadmap");
     type("go to"); press("ArrowDown"); press("ArrowDown"); const kept = at();
-    waits.find((x) => x.text === "road go").ok({ rows: two }); await wait(30);
+    waits.find((x) => x.text === "road go").ok({ rows: two }); await wait();
     no("an answer to what was typed before is shown", !labels().some((l) => l.startsWith(two[0].key)));
-    waits.at(-1).ok({ rows: two }); await wait(30);
+    waits.at(-1).ok({ rows: two }); await wait();
     no("the answer moves the keyboard from " + kept + " to " + at(), at() === kept && labels().some((l) => l.startsWith(two[0].key)));
-    type("qq"); press("Enter"); await wait(20);
+    type("qq"); press("Enter"); await wait();
     no("Enter did something before anything was found", $(".pj-find"));
-    waits.at(-1).ok({ rows: two }); await wait(200);
+    waits.at(-1).ok({ rows: two }); await wait();
     no("what was entered does not open once it is found", !$(".pj-find") && $(".pj-issue"));
-    m.go("projects", { place: { kind: "inbox" } }); await wait(150);
-    $("c-header input").value = "o"; $("c-header input").dispatchEvent(new Event("input", { bubbles: true })); $("c-header").dispatchEvent(new CustomEvent("search", { detail: "o" })); await wait(50);
+    m.go("projects", { place: { kind: "inbox" } }); await wait();
+    $("c-header input").value = "o"; $("c-header input").dispatchEvent(new Event("input", { bubbles: true })); $("c-header").dispatchEvent(new CustomEvent("search", { detail: "o" })); await wait();
     no("the header's search does not open the list, with what was typed", $(".pj-pick-find")?.value === "o" && !labels().length);
-    waits.at(-1)?.ok({ rows: two }); await wait(30);
+    waits.at(-1)?.ok({ rows: two }); await wait();
     no("a search does not start with the issues", labels()[0]?.startsWith(two[0].key) && labels().length > 2);
-    press("Escape"); await wait(30); core.invoke = was;
+    press("Escape"); await wait(); core.invoke = was;
     return found; })()`);
 }
 
@@ -308,62 +309,62 @@ async function finding(p) {
 // where they stand, a web page is opened by its title, an update written there
 async function document_(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q);
     const key = (k, to) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
     const no = (what, ok) => { if (!ok) found.push("project page: " + what + " " + JSON.stringify(window.__sent.at(-1))); };
     const sent = (want) => window.__sent.some((a) => Object.entries(want).every(([k, v]) => JSON.stringify(a[k]) === JSON.stringify(v)));
-    m.go("projects", { place: { kind: "project", team: "T", project: "Q" } }); await wait(250); window.__sent.length = 0;
+    m.go("projects", { place: { kind: "project", team: "T", project: "Q" } }); await wait(); window.__sent.length = 0;
     const order = ["h1", ".pj-summary", ".pj-doc-syms", ".pj-resources", ".pj-desc", ".pj-miles", ".pj-updates", ".pj-project-issues"].map((q) => $(".pj-doc " + q)?.getBoundingClientRect().top ?? NaN);
     no("is not in its order: " + order, order.every((t, i) => !i || t > order[i - 1]));
     const say = (q, t) => { const e = $(q); e.focus(); e.textContent = t; key("Enter", e); };
-    say(".pj-doc h1", "The garden"); await wait(30); no("the name is not saved", sent({ do: "setProject", field: "name", value: "The garden" }));
-    const named = $(".pj-doc h1").textContent; window.__sent.length = 0; say(".pj-doc h1", " "); await wait(30); no("an empty name is taken", $(".pj-doc h1").textContent === named && !window.__sent.length);
-    say(".pj-summary", "Green by June"); await wait(30); no("the summary is not saved", sent({ do: "setProject", field: "summary", value: "Green by June" }));
+    say(".pj-doc h1", "The garden"); await wait(); no("the name is not saved", sent({ do: "setProject", field: "name", value: "The garden" }));
+    const named = $(".pj-doc h1").textContent; window.__sent.length = 0; say(".pj-doc h1", " "); await wait(); no("an empty name is taken", $(".pj-doc h1").textContent === named && !window.__sent.length);
+    say(".pj-summary", "Green by June"); await wait(); no("the summary is not saved", sent({ do: "setProject", field: "summary", value: "Green by June" }));
     const e = $(".pj-summary"); was = e.textContent; window.__sent.length = 0; e.focus(); e.textContent = "x"; key("Escape", e); no("Esc keeps what was typed", $(".pj-summary").textContent === was && !window.__sent.length);
     for (const [name, digit, want] of [["State", "4", { field: "state", value: "completed" }], ["Lead", "0", { field: "lead", value: null }], ["Members", "1", { field: "member:ann", value: false }], ["Target", "0", { field: "target", value: null }]]) {
       const b = $('.pj-doc-syms [data-prop="' + name + '"]'); no(name + " is called " + b?.ariaLabel, b?.ariaLabel.startsWith(name + ": ") && b.title);
-      b.click(); await wait(60); key(digit, $(".c-picker input")); await wait(30); no(name + " is not set", sent(want));
-      if ($(".c-picker")) key("Escape", $(".c-picker input")); await wait(30);
+      b.click(); await wait(); key(digit, $(".c-picker input")); await wait(); no(name + " is not set", sent(want));
+      if ($(".c-picker")) key("Escape", $(".c-picker input")); await wait();
     }
     document.querySelector('.pj-linkchip[data-kind="web"] .open').click(); no("a web page does not open", sent({ do: "openSite", url: "https://example.com/plan" }));
-    const add = async () => { $(".pj-resources .pj-addline button").click(); await wait(60); [...document.querySelectorAll(".pj-opt")].find((o) => o.textContent.includes("Web page")).click(); await wait(80); };
-    await add(); { const [u, t] = document.querySelectorAll(".c-popup input"); u.value = "example.org/a"; t.value = "Paint"; $(".pj-link-icon button").click(); await wait(120); [...document.querySelectorAll(".c-picker [role=option]")].find((o) => o.textContent === "Folder").click(); await wait(60); $(".c-popup-foot button").click(); } await wait(60);
+    const add = async () => { $(".pj-resources .pj-addline button").click(); await wait(); [...document.querySelectorAll(".pj-opt")].find((o) => o.textContent.includes("Web page")).click(); await wait(); };
+    await add(); { const [u, t] = document.querySelectorAll(".c-popup input"); u.value = "example.org/a"; t.value = "Paint"; $(".pj-link-icon button").click(); await wait(); [...document.querySelectorAll(".c-picker [role=option]")].find((o) => o.textContent === "Folder").click(); await wait(); $(".c-popup-foot button").click(); } await wait();
     no("a web page is not kept", sent({ do: "resource", project: "Q", url: "https://example.org/a", title: "Paint", icon: "folder" }) && !$(".c-veil"));
     const box = () => $(".pj-update-new .etext").text.me; box().focus(); document.execCommand("insertText", false, "Dug over");
-    $(".pj-update-new [data-prop=Health]").click(); await wait(60); key("3", $(".c-picker input")); await wait(60);
+    $(".pj-update-new [data-prop=Health]").click(); await wait(); key("3", $(".c-picker input")); await wait();
     no("half an update is lost with its health", box().value === "Dug over" && $(".pj-update-new [data-prop=Health]").ariaLabel === "Health: Off track");
-    $(".pj-update-new c-button button").click(); await wait(100); no("the update is not posted", sent({ do: "postUpdate", project: "Q", health: "offTrack", text: "Dug over" }) && !box().value);
+    $(".pj-update-new c-button button").click(); await wait(); no("the update is not posted", sent({ do: "postUpdate", project: "Q", health: "offTrack", text: "Dug over" }) && !box().value);
     return found; })()`);
 }
 // How a list is shown is behind one symbol: Shift V opens it, what is set there
 // shows behind it while it stays open, and it is in the window on a phone too
 async function displayed(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
-    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200);
-    [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(100);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait();
+    [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait();
     no("the bar has a list of its own", !$(".pj-bar select"));
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "V", bubbles: true })); await wait(150);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "V", bubbles: true })); await wait();
     const g = $('.pj-display-body select[aria-label="Group"]'); if (!g) return [...found, "Shift V opens nothing"];
     const r = $(".c-popover").getBoundingClientRect(); no("it is not in the window", r.left >= 0 && r.right <= innerWidth);
-    g.value = "assignee"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait(150);
+    g.value = "assignee"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait();
     no("the group is not asked for", window.__sent.some((a) => a.do === "list" && a.group === "assignee"));
-    const chip = [...document.querySelectorAll(".pj-shown button")].find((b) => b.textContent === "Priority"); chip.click(); await wait(60);
+    const chip = [...document.querySelectorAll(".pj-shown button")].find((b) => b.textContent === "Priority"); chip.click(); await wait();
     no("what a row has does not change", $(".c-popover") && chip.ariaPressed === "false" && getComputedStyle($(".pj-row .prio")).visibility === "hidden");
-    chip.click(); g.value = "status"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait(60);
-    $(".pj-display button").click(); await wait(60); no("the symbol does not shut it", !$(".c-popover"));
+    chip.click(); g.value = "status"; g.dispatchEvent(new Event("change", { bubbles: true })); await wait();
+    $(".pj-display button").click(); await wait(); no("the symbol does not shut it", !$(".c-popover"));
     return found; })()`);
 }
 // The inbox and the issue open beside it: J and K go on through the inbox, what
 // is opened is read, and Backspace archives it and opens the next
 async function beside(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
-    const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(250); };
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(); };
     const seen = (q) => Boolean($(q)?.getClientRects().length), sent = (action, ids) => window.__sent.some((a) => a.do === "note" && a.action === action && a.ids.join() === ids), wide = ${width} > 1000;
     const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false });
     window.__more = [note("a", "i9", "assigned"), note("b", "i9", "mentioned")];
-    m.go("projects", { place: { kind: "inbox" } }); await wait(300);
+    m.go("projects", { place: { kind: "inbox" } }); await wait();
     no("the inbox is not one page with the open issue's place", seen(".pj-inbox") && seen(".pj-split-open") === wide && !$(".pj-issue"));
     await key("j"); await key("j");
     no("J opens nothing beside the inbox", seen(".pj-issue") && seen(".pj-inbox") === wide && $(".pj-note-row.on"));
@@ -382,24 +383,24 @@ async function beside(p, width) {
 // issue's own page too
 async function rowsOfProjects(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
     for (const place of [{ kind: "projects", team: "T" }, { kind: "initiatives" }]) {
-      m.go("projects", { place }); await wait(300);
+      m.go("projects", { place }); await wait();
       const row = '.pj-project-row[data-id="P"] ', state = $(row + "[data-prop=State]");
-      state?.click(); await wait(200);
+      state?.click(); await wait();
       const paused = [...document.querySelectorAll(".pj-opt, .c-picker [role=option]")].find((o) => o.textContent.includes("Paused"));
       no(place.kind + ": the state opens no list", paused); if (!paused) continue;
-      paused.click(); await wait(200);
+      paused.click(); await wait();
       no(place.kind + ": the state is not set where it was opened", window.__sent.some((a) => a.do === "setProject" && a.id === "P" && a.value === "paused") && $(row));
       no(place.kind + ": the lead is not a symbol with a name", $(row + "[data-prop=Lead]")?.ariaLabel.startsWith("Lead: "));
-      $(row + ".name").click(); await wait(200); no(place.kind + ": the row does not open the project", $(".pj-project"));
+      $(row + ".name").click(); await wait(); no(place.kind + ": the row does not open the project", $(".pj-project"));
     }
-    m.go("projects", { place: { kind: "list", team: "T", scope: "triage" } }); await wait(300);
+    m.go("projects", { place: { kind: "list", team: "T", scope: "triage" } }); await wait();
     const acts = [...document.querySelectorAll(".pj-row .acts")][0]?.querySelectorAll("button") ?? [];
     no("Triage's answers have no names", [...acts].map((b) => b.ariaLabel).join() === "Accept,Decline,Duplicate,Snooze");
-    m.go("projects", { place: { kind: "mine" } }); await wait(300);
+    m.go("projects", { place: { kind: "mine" } }); await wait();
     for (const [name, scope] of [["Created", "created"], ["Subscribed", "subscribed"], ["Assigned", "mine"]]) {
-      [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === name)?.click(); await wait(200);
+      [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === name)?.click(); await wait();
       no("My issues: " + name + " is not asked for", window.__sent.findLast((a) => a.do === "list")?.scope === scope && $(".pj-nav-item.on .label")?.textContent === "My issues");
     }
     no("My issues shows groups of nothing", ![...document.querySelectorAll(".pj-group .n")].some((n) => n.textContent === "0"));
@@ -408,34 +409,34 @@ async function rowsOfProjects(p, width) {
 // one issue changed: its row is made anew, every other one is left as it is
 async function oneRow(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); };
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); };
     const rows = () => Object.fromEntries([...document.querySelectorAll(".pj-row")].map((r) => [r.dataset.id, r]));
     const dot = (id) => rows()[id].querySelector(".status").ariaLabel;
-    const set = async (word) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true })); await wait(250);
+    const set = async (word) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true })); await wait();
       const o = [...document.querySelectorAll("[role=option]")].find((x) => x.textContent.includes(word)); const was = rows(), said = was.i1 && dot("i1"); o?.click(); return { was, said, picked: Boolean(o) }; };
-    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(300);
-    [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(300);
-    rows().i1.querySelector(".pj-pick-box").click(); await wait(100);
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait();
+    [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait();
+    rows().i1.querySelector(".pj-pick-box").click(); await wait();
     const { was, said, picked } = await set("In progress"), now = rows();
     no("no status to pick", picked); no("the changed row says the old status", dot("i1") !== said && dot("i1").includes("In progress"));
     no("a row that did not change was made anew", now.i2 === was.i2 && now.i3 === was.i3 && now.i1 !== was.i1);
     no("the changed row is not picked any more", now.i1.classList.contains("picked") && now.i1.draggable && now.i1.dataset.g === was.i1.dataset.g);
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(150);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait();
     return found; })()`);
 }
 // M relates the issue at hand and Shift P gives it a parent, from the list as
 // from its page; what waits for another says so in its row
 async function related(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
-    const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(250); };
-    const pick = async (words) => { const o = [...document.querySelectorAll("[role=option]")].find((x) => x.textContent.includes(words)); o?.click(); await wait(250); return Boolean(o); };
-    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(300);
-    [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait(250);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(); };
+    const pick = async (words) => { const o = [...document.querySelectorAll("[role=option]")].find((x) => x.textContent.includes(words)); o?.click(); await wait(); return Boolean(o); };
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait();
+    [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await wait();
     no("a blocked issue does not say so", document.querySelectorAll('.pj-row [aria-label="Blocked"]').length === 1);
     await key("m"); no("M has no Blocked by", await pick("Blocked by")); no("no issue to pick", await pick("HM-"));
     const rel = window.__sent.findLast((a) => a.do === "relate"); no("the other one does not block this", rel?.kind === "blocks" && rel.to !== rel.from && rel.from);
-    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(300);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait();
     await key("P"); no("Shift P has no issue to pick", await pick("HM-"));
     const set = window.__sent.findLast((a) => a.do === "set"); no("the parent is not set", set?.field === "parent" && set.ids.join() === "i2" && /^i[13]$/.test(set.value));
     return found; })()`);
@@ -444,12 +445,12 @@ async function related(p) {
 // that opens its list
 async function choosers(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q);
     for (const [kind, name, to] of [["gantt", "Project", "longer than most"], ["reports", "Project", "longer than most"], ["reports", "Cycle", "Cycle 1"]]) {
-      m.go("projects", { place: { kind, team: "T" } }); await wait(300);
+      m.go("projects", { place: { kind, team: "T" } }); await wait();
       if ($(".pj-bar select")) found.push(kind + " has a list of the browser's own");
-      $(".pj-chooser[data-prop=" + name + "]")?.click(); await wait(200);
-      const o = [...document.querySelectorAll("[role=option]")].find((x) => x.textContent.includes(to)); o?.click(); await wait(300);
+      $(".pj-chooser[data-prop=" + name + "]")?.click(); await wait();
+      const o = [...document.querySelectorAll("[role=option]")].find((x) => x.textContent.includes(to)); o?.click(); await wait();
       if (!o || !$(".pj-chooser[data-prop=" + name + "]")?.textContent.includes(to)) found.push(kind + ": another " + name + " is not chosen");
     }
     return found; })()`);
@@ -458,13 +459,13 @@ async function choosers(p) {
 // their account, and is read by their name
 async function named(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
-    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(500);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait();
     const box = $(".pj-comment-box .etext")?.text.me; if (!box) return ["no comment to write"];
-    box.focus(); document.execCommand("insertText", false, "Ask @an"); await wait(80);
+    box.focus(); document.execCommand("insertText", false, "Ask @an"); await wait();
     const list = $(".pj-comment-box .slash"); no("@ offers nobody", list?.textContent.includes("@ann"));
     if (list) { const r = list.getBoundingClientRect(); no("the list of people is not in the window", r.left >= 0 && r.right <= innerWidth); }
-    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await wait(80);
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await wait();
     no("the one picked is not named: " + box.value, box.value.trim() === "Ask @ann" && !$(".pj-comment-box .slash"));
     box.value = ""; return found; })()`);
 }
@@ -472,23 +473,23 @@ async function named(p) {
 // press on an emoji under a comment gives one's own or takes it back
 async function answered(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
-    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(500);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait();
     const c = () => $('.pj-comment[data-id="c"]'), chip = (e) => [...c().querySelectorAll(":scope > .pj-reacts button")].find((b) => b.textContent.startsWith(e));
     no("the answer is not under its comment", c().querySelector('.pj-answers .pj-comment[data-id="c2"]'));
-    chip("👍").click(); await wait(20);
+    chip("👍").click(); await wait();
     no("a reaction is not shown at once: " + chip("👍")?.textContent, chip("👍")?.textContent === "👍2" && chip("👍").ariaPressed === "true");
-    chip("🎉").click(); await wait(20);
+    chip("🎉").click(); await wait();
     no("the last one taken back is still there", !chip("🎉"));
-    c().querySelector(".pj-answer").click(); await wait(200);
+    c().querySelector(".pj-answer").click(); await wait();
     const box = c().querySelector(".pj-comment-box .etext"); no("no answer to write, or not in it", box?.contains(document.activeElement));
     if (box) {
       const r = c().querySelector(".pj-comment-box").getBoundingClientRect(); no("the answer's field leaves the page", r.left >= 0 && r.right <= innerWidth);
-      document.execCommand("insertText", false, "Blue"); await wait(80);
-      [...c().querySelectorAll(".pj-comment-box c-button")].at(-1).querySelector("button").click(); await wait(20);
+      document.execCommand("insertText", false, "Blue"); await wait();
+      [...c().querySelectorAll(".pj-comment-box c-button")].at(-1).querySelector("button").click(); await wait();
       no("an answer is not shown at once", c().querySelector(".pj-answers").textContent.includes("Blue") && !c().querySelector(".pj-comment-box"));
     }
-    c().querySelector(":scope > .who .pj-react").click(); await wait(900);
+    c().querySelector(":scope > .who .pj-react").click(); await wait();
     const pick = $(".icopick"), at = pick?.getBoundingClientRect(); no("the emoji to pick are not in the window", at && at.left >= 0 && at.right <= innerWidth && at.top >= 0 && at.bottom <= innerHeight);
     document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     return found; })()`);
@@ -497,19 +498,19 @@ async function answered(p) {
 // "/" offers pictures and no other file
 async function pictured(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)];
-    m.go("projects", { place: { kind: "issue", id: "i1" } }); await wait(500);
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)];
+    m.go("projects", { place: { kind: "issue", id: "i1" } }); await wait();
     const c = Object.assign(document.createElement("canvas"), { width: 1600, height: 900 }); c.getContext("2d").fillRect(0, 0, 1600, 900);
     const png = await new Promise((r) => c.toBlob(r));
     const box = ".pj-thread > .pj-comment-box", t = $(box + " .etext").text.me; t.focus();
     const paste = (file) => { const d = new DataTransfer(); d.items.add(file); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); };
-    paste(new File([png], "floor plan.png", { type: "image/png" })); await wait(400);
+    paste(new File([png], "floor plan.png", { type: "image/png" })); await wait();
     const img = $(box + " .epic img"), r = img?.getBoundingClientRect();
     no("the picture is not in the text: " + t.value, img?.naturalWidth === 1600 && t.value.includes("![floor plan](.commonty/projects/T/f/"));
     no("the picture leaves the page", r && r.left >= 0 && r.right <= innerWidth);
-    all(box + " c-button").at(-1).querySelector("button").click(); await wait(400);
+    all(box + " c-button").at(-1).querySelector("button").click(); await wait();
     no("the picture is not in the comment", $(".pj-comment .pj-written .epic img")?.naturalWidth === 1600);
-    t.empty?.(); $(box + " .etext").text.me.focus(); document.execCommand("insertText", false, "/"); await wait(100);
+    t.empty?.(); $(box + " .etext").text.me.focus(); document.execCommand("insertText", false, "/"); await wait();
     const offered = $(box + " .slash")?.textContent ?? ""; no("what / offers: " + offered, offered.includes("Photo from this device") && !/Video|PDF|File from/.test(offered));
     return found; })()`);
 }
@@ -517,7 +518,7 @@ async function pictured(p) {
 // columns that hold as much on a wide window and in one on a narrow one
 async function wideSettings(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"); m.go("projects", { place: { kind: "settings", team: "T" } }); await new Promise((r) => setTimeout(r, 400));
+    const m = await import("./app.js"); m.go("projects", { place: { kind: "settings", team: "T" } }); await window.__settled();
     const page = document.querySelector(".pj-main"), left = page.getBoundingClientRect().left, all = [...document.querySelectorAll(".pj-settings .pj-set")].map((e) => e.getBoundingClientRect()), found = [];
     const gap = Math.round(left + page.clientWidth - Math.max(...all.map((r) => r.right)));
     if (gap > 40) found.push("Settings leaves " + gap + " px of the page unused");
@@ -528,17 +529,17 @@ async function wideSettings(p, width) {
 // What has a symbol is shown by it, and a page uses the room it has
 async function polished(p, width) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)], no = (what, ok) => { if (!ok) found.push(what); };
-    const go = async (place) => { m.go("projects", { place }); await wait(400); };
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)], no = (what, ok) => { if (!ok) found.push(what); };
+    const go = async (place) => { m.go("projects", { place }); await wait(); };
     await go({ kind: "issue", id: "i2" });
     no("activity has no symbols", all(".pj-act-line").length === 2 && all(".pj-act-line .mark > :first-child").length === 2);
     no("a comment is changed or deleted by a word", all(".pj-edit button, .pj-drop-it button").length === 2 && all(".pj-edit button, .pj-drop-it button").every((b) => b.ariaLabel && !b.textContent));
     const box = $(".pj-thread > .pj-comment-box").getBoundingClientRect(), send = $(".pj-thread > .pj-comment-box .foot c-button").getBoundingClientRect(); no("Comment is outside its box", send.right < box.right && send.bottom < box.bottom);
-    await go({ kind: "list", team: "T", scope: "" }); const layout = async (word) => { all(".pj-bar .pj-seg button").find((b) => b.textContent === word).click(); await wait(300); };
+    await go({ kind: "list", team: "T", scope: "" }); const layout = async (word) => { all(".pj-bar .pj-seg button").find((b) => b.textContent === word).click(); await wait(); };
     await layout("List"); const row = $(".pj-list:not(.away) .pj-row"), key = row.querySelector(".key"), words = document.createRange(); words.selectNodeContents(key);
     if (${width} > 720) no("a hole after an issue's key", row.querySelector(".status").getBoundingClientRect().left - words.getBoundingClientRect().right < 40); no("a key is cut off", key.scrollWidth <= key.clientWidth);
     await layout("Calendar"); no("the calendar's arrows are words", all(".pj-cal-bar c-iconbutton button").map((b) => b.ariaLabel).join() === "Earlier,Later");
-    const month = $(".pj-cal-bar h2").textContent; $(".pj-cal-bar .after button").click(); await wait(100); no("Later stays in the month", $(".pj-cal-bar h2").textContent !== month); $(".pj-cal-bar .before button").click(); await wait(100); no("Earlier does not come back", $(".pj-cal-bar h2").textContent === month);
+    const month = $(".pj-cal-bar h2").textContent; $(".pj-cal-bar .after button").click(); await wait(); no("Later stays in the month", $(".pj-cal-bar h2").textContent !== month); $(".pj-cal-bar .before button").click(); await wait(); no("Earlier does not come back", $(".pj-cal-bar h2").textContent === month);
     if (${width} > 720) no("the month leaves the window half empty", $(".pj-cal-grid").getBoundingClientRect().bottom > innerHeight - 100);
     await layout("List");
     await go({ kind: "cycles", team: "T" }); no("a cycle does not show whether it is under way", all(".pj-cycle .mark").map((x) => x.ariaLabel).includes("Current"));
@@ -546,13 +547,13 @@ async function polished(p, width) {
     await go({ kind: "gantt", team: "T" }); no("the Gantt chart's notes are banners", all(".pj-gt-notes .pj-slim").length > 1 && all(".pj-gt-notes > *").every((x) => x.offsetHeight < (${width} > 720 ? 40 : 90)));
     await go({ kind: "time", team: "T" }); no("hours are grouped by a browser's list", !$(".pj-tm select") && $(".pj-tm .pj-chooser")?.textContent === "Person");
     await go({ kind: "time", team: "T", tab: "money" }); no("money has forms standing open", !$(".pj-tm :is(input, select)")); no("a cost is cut off", all(".pj-tm .pj-tile").every((t) => t.scrollWidth <= t.clientWidth));
-    $('.pj-tm [aria-label="New cost"]').click(); await wait(200); no("a cost has nothing to write in", all(".c-popup input").length >= 2); all(".c-popup-foot button").at(-1).click(); await wait(60); no("a cost of nothing is sent", $(".c-popup"));
-    all(".c-popup input")[0].value = "12"; window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(200); no("a cost is not sent: " + JSON.stringify(window.__sent), window.__sent.find((a) => a.do === "addCost")?.amount === 12);
+    $('.pj-tm [aria-label="New cost"]').click(); await wait(); no("a cost has nothing to write in", all(".c-popup input").length >= 2); all(".c-popup-foot button").at(-1).click(); await wait(); no("a cost of nothing is sent", $(".c-popup"));
+    all(".c-popup input")[0].value = "12"; window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(); no("a cost is not sent: " + JSON.stringify(window.__sent), window.__sent.find((a) => a.do === "addCost")?.amount === 12);
     await go({ kind: "inbox" }); no("the inbox has a raw date", all(".pj-due-row time").length && all(".pj-due-row time").every((t) => !/\\d{4}-/.test(t.textContent)));
-    await go({ kind: "projects", team: "T" }); $(".pj-make button").click(); await wait(200);
+    await go({ kind: "projects", team: "T" }); $(".pj-make button").click(); await wait();
     no("New project is a form: " + all(".c-popup .pj-sym").map((b) => b.dataset.prop), !$('.c-popup input[type="date"]') && all(".c-popup .pj-sym").map((b) => b.dataset.prop).join() === "Lead,Start,Target");
-    $(".c-popup input").value = "Shed"; $('.c-popup [data-prop="Target"]').click(); await wait(200); all(".pj-opt, [role=option]").find((o) => o.textContent.includes("Tomorrow"))?.click(); await wait(200);
-    window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(200); const made = window.__sent.find((a) => a.do === "newProject");
+    $(".c-popup input").value = "Shed"; $('.c-popup [data-prop="Target"]').click(); await wait(); all(".pj-opt, [role=option]").find((o) => o.textContent.includes("Tomorrow"))?.click(); await wait();
+    window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(); const made = window.__sent.find((a) => a.do === "newProject");
     no("a new project is sent as " + JSON.stringify(made), made?.name === "Shed" && made.lead === "ann" && made.start === "" && /^\\d{4}-/.test(made.target));
     return found; })()`);
 }
@@ -560,16 +561,16 @@ async function polished(p, width) {
 // comment, one changed, an initiative's description, which reads as written
 async function commands(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
-    const go = async (place) => { m.go("projects", { place }); await wait(400); }, press = async (q, words = "") => { [...document.querySelectorAll(q)].find((b) => (b.textContent + " " + (b.ariaLabel ?? "")).includes(words))?.click(); await wait(250); };
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q);
+    const go = async (place) => { m.go("projects", { place }); await wait(); }, press = async (q, words = "") => { [...document.querySelectorAll(q)].find((b) => (b.textContent + " " + (b.ariaLabel ?? "")).includes(words))?.click(); await wait(); };
     const look = async (what, q) => {
       const e = $(q), hint = e?.querySelector("[data-placeholder]")?.dataset.placeholder ?? ""; if (!e?.text) { found.push(what + " is not written in the editor"); return; }
-      const was = e.text.me.value; e.text.me.value = ""; await wait(30);
+      const was = e.text.me.value; e.text.me.value = ""; await wait();
       const said = e.querySelector("[data-placeholder]")?.dataset.placeholder ?? hint; if (!said.includes("press / for commands") && !said.includes("Press / for commands")) found.push(what + " does not say what / does: " + said);
-      e.text.me.focus(); document.execCommand("insertText", false, "/"); await wait(120);
+      e.text.me.focus(); document.execCommand("insertText", false, "/"); await wait();
       const l = e.querySelector(".slash"), r = l?.getBoundingClientRect(); if (!l?.textContent.includes("Heading 1")) found.push(what + ": / opens nothing");
       else if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight || !l.contains(document.elementFromPoint((r.left + r.right) / 2, r.bottom - 12))) found.push(what + ": the commands are cut off");
-      document.execCommand("delete"); await wait(30); e.text.me.value = was; await wait(30);
+      document.execCommand("delete"); await wait(); e.text.me.value = was; await wait();
     };
     await go({ kind: "project", team: "T", project: "Q" }); await look("an update", ".pj-update-new .etext");
     await go({ kind: "issue", id: "i2" }); await look("a comment", ".pj-thread > .pj-comment-box .etext");
@@ -584,34 +585,34 @@ async function commands(p) {
 async function uncovered(p, width) {
   if (width !== 1280) return [];
   const found = [];
-  await p.run(`(async () => { window.__many = 60; const m = await import("./app.js"); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await new Promise((r) => setTimeout(r, 400)); [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await new Promise((r) => setTimeout(r, 200)); })()`);
+  await p.run(`(async () => { window.__many = 60; const m = await import("./app.js"); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await window.__settled(); [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await window.__settled(); })()`);
   for (const w of [1000, 861, 860, 721, 720, 360]) {
     await p.resize(w, 800);
-    const said = await p.run(`(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), key = (k) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
-      document.activeElement?.blur(); await wait(150); key("ArrowDown"); key("x"); await wait(60); for (let i = 0; i < 60; i++) key("ArrowDown"); await wait(100);
-      const s = document.querySelector(".pj-picked")?.getBoundingClientRect(), r = document.querySelector(".pj-list:not(.away) .pj-row.cursor")?.getBoundingClientRect(); key("Escape"); await wait(60);
+    const said = await p.run(`(async () => { const wait = () => window.__settled(), key = (k) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+      document.activeElement?.blur(); await wait(); key("ArrowDown"); key("x"); await wait(); for (let i = 0; i < 60; i++) key("ArrowDown"); await wait();
+      const s = document.querySelector(".pj-picked")?.getBoundingClientRect(), r = document.querySelector(".pj-list:not(.away) .pj-row.cursor")?.getBoundingClientRect(); key("Escape"); await wait();
       if (!s || !r) return "no panel or no row"; const side = innerWidth > 860;
       if (side ? s.left < r.right - 1 || s.right !== innerWidth : s.top < r.bottom - 1 || s.bottom !== innerHeight) return "the row at " + [r.left, r.top, r.right, r.bottom].map(Math.round) + " and the panel at " + [s.left, s.top, s.right, s.bottom].map(Math.round);
       if (innerWidth > 720) return "";
       // on a phone: the last row, pressed where the sheet comes, stays; and the page's end scrolls to just above the sheet
       const rows = [...document.querySelectorAll(".pj-list:not(.away) .pj-row")], last = rows.at(-1), end = () => { for (let e = last; e; e = e.parentElement) if (/auto|scroll/.test(getComputedStyle(e).overflowY) || e === document.documentElement) e.scrollTop = 1e6; };
-      end(); await wait(100); const top = last.getBoundingClientRect().top; last.querySelector(".pj-pick-box").click(); await wait(100);
-      const moved = document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + last.dataset.id + '"]').getBoundingClientRect().top - top; end(); await wait(100);
-      const low = document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + last.dataset.id + '"]').getBoundingClientRect().bottom, sheet = document.querySelector(".pj-picked").getBoundingClientRect().top; key("Escape"); await wait(60);
+      end(); await wait(); const top = last.getBoundingClientRect().top; last.querySelector(".pj-pick-box").click(); await wait();
+      const moved = document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + last.dataset.id + '"]').getBoundingClientRect().top - top; end(); await wait();
+      const low = document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + last.dataset.id + '"]').getBoundingClientRect().bottom, sheet = document.querySelector(".pj-picked").getBoundingClientRect().top; key("Escape"); await wait();
       if (Math.abs(moved) > 1) return "the pressed row moves " + moved; if (low > sheet + 1 || sheet - low > 120) return "the last row ends at " + low + ", the sheet begins at " + sheet;
       return ""; })()`);
     if (said) found.push(`picked, ${w} wide: ${said}`);
   }
-  await p.resize(1280, 720); await p.run("window.__many = 0; new Promise((r) => setTimeout(r, 200))");
+  await p.resize(1280, 720); await p.run("window.__many = 0; window.__settled()");
   return found;
 }
 // By the keyboard alone: Shift and an arrow pick on and back, Ctrl A picks all,
 // left and right go between a board's columns, up and down between projects
 async function keyed(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("keys: " + what); };
-    const key = async (k, more = {}) => { const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }); (document.activeElement ?? document).dispatchEvent(e); await wait(60); return e; };
-    const go = async (place) => { m.go("projects", { place }); await wait(350); document.activeElement?.blur(); }, seg = async (t) => { [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === t).click(); await wait(250); document.activeElement?.blur(); };
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("keys: " + what); };
+    const key = async (k, more = {}) => { const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }); (document.activeElement ?? document).dispatchEvent(e); await wait(); return e; };
+    const go = async (place) => { m.go("projects", { place }); await wait(); document.activeElement?.blur(); }, seg = async (t) => { [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === t).click(); await wait(); document.activeElement?.blur(); };
     const picked = () => [...document.querySelectorAll(".pj-list:not(.away) .pj-row.picked")].map((r) => r.dataset.id).join();
     await go({ kind: "list", team: "T", scope: "" }); await seg("List");
     const ids = [...document.querySelectorAll(".pj-list:not(.away) .pj-row")].map((r) => r.dataset.id);
@@ -626,7 +627,7 @@ async function keyed(p) {
     for (const place of [{ kind: "projects", team: "T" }, { kind: "initiatives" }]) {
       await go(place); await key("ArrowDown"); const one = document.activeElement.closest(".pj-project-row")?.dataset.id; await key("ArrowDown"); const row = document.activeElement.closest(".pj-project-row");
       no(place.kind + ": down goes nowhere", one && row && row.dataset.id !== one); if (!row) continue;
-      document.activeElement.click(); await wait(300); no(place.kind + ": Enter opens no project", $(".pj-project")); document.activeElement?.blur(); await key("Escape"); await wait(250);
+      document.activeElement.click(); await wait(); no(place.kind + ": Enter opens no project", $(".pj-project")); document.activeElement?.blur(); await key("Escape"); await wait();
       no(place.kind + ": Esc does not come back to it", document.activeElement.closest(".pj-project-row")?.dataset.id === row.dataset.id);
     }
     await go({ kind: "cycles", team: "T" }); await key("ArrowDown"); await key("ArrowDown"); no("cycles: down goes nowhere", document.activeElement.dataset.id === "c2");
@@ -637,7 +638,7 @@ async function keyed(p) {
 async function handles(p) {
   return p.run(`(async () => {
     const m = await import("./app.js"); m.go("projects", { place: { kind: "issue", id: "i2" } });
-    await new Promise((r) => setTimeout(r, 700));
+    await window.__settled();
     const all = [...document.querySelectorAll(".pj-desc .pgrip")], side = document.querySelector(".pj-main").getBoundingClientRect().right;
     return !all.length ? ["a text's lines have no handle"] : all.some((e) => e.getBoundingClientRect().right > side) ? ["a line's handle is past the page's side"] : []; })()`);
 }
@@ -645,18 +646,18 @@ async function handles(p) {
 // page is opened: not while it is open, and never an older one
 async function remembered(p) {
   return p.run(`(async () => {
-    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); };
-    const go = async (place) => { m.go("projects", { place }); await wait(300); }, list = { kind: "list", team: "T", scope: "all" }, by = "list T all";
+    const m = await import("./app.js"), found = [], wait = () => window.__settled(), no = (what, ok) => { if (!ok) found.push(what); };
+    const go = async (place) => { m.go("projects", { place }); await wait(); }, list = { kind: "list", team: "T", scope: "all" }, by = "list T all";
     const seg = (name) => [...document.querySelectorAll('.pj-bar [role="radio"], .pj-bar [role="tab"], .pj-bar button')].find((b) => b.textContent === name);
     const board = () => Boolean(document.querySelector(".pj-board")), sent = () => window.__sent.filter((a) => a.do === "shape" && a.place === by);
     const shape = (layout) => ({ layout, group: "status", lanes: "", order: "manual", filter: "", hide: [] });
     await go(list); no("a list shown as it always is was stored", !sent().length && !board());
-    seg("Board")?.click(); await wait(250);
+    seg("Board")?.click(); await wait();
     no("the chosen layout is not stored", sent().length === 1 && sent()[0].shape.layout === "board" && board());
     window.__shapes = { [by]: [5, shape("list")] };
     await go({ kind: "mine" }); await go(list); no("an older choice took the place of this one", board());
     window.__shapes = { [by]: [9e9, shape("list")] };
-    m.go("projects", { place: list }); await wait(50);
+    m.go("projects", { place: list }); await wait();
     await go({ kind: "mine" }); await go(list); no("a later choice made elsewhere is not taken", !board());
     no("what was only taken was stored again", sent().length === 1);
     window.__shapes = {};
@@ -665,11 +666,12 @@ async function remembered(p) {
 await look({
   app: APP,
   views,
+  alone: { full: [symbols, document_, named, answered, pictured, wideSettings, uncovered, commands, polished] },
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await board(p, mode), ...await picked(p, width), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
-    const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
+    const wait = "window.__settled()", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
     // the teams are known and the page's own answer is refused; Try again then shows it
     for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "board", "calendar", "import"].includes(v[0]))) {
       await p.run(`window.__mode = "part"; import("./app.js").then(async (m) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", ${JSON.stringify(params)}); return ${wait}; })`);

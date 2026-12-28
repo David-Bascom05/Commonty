@@ -1022,16 +1022,11 @@ in
   '';
   # the sidebar's tree in a real Chromium: keys, presses and drags, in Docs and
   # in Git (tests/window/tree.mjs)
-  tree-window =
-    pkgs.runCommand "tree-window"
-      {
-        nativeBuildInputs = [ pkgs.nodejs ];
-      }
-      ''
-        HOME=$TMPDIR node ${./window}/tree.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
-        cat log
-        mv log $out
-      '';
+  tree-window = inBrowser "tree-window" [ ] ''
+    node ${./window}/tree.mjs ${../app/web} "$chromium" > log
+    cat log
+    mv log $out
+  '';
   # Photos at a phone's and a window's sizes in a real Chromium: its photos
   # show below the menu (tests/window/photos.mjs)
   photos-window = inBrowser "photos-window" [ ] ''
@@ -1084,11 +1079,21 @@ in
   app-states = inBrowser "app-states" [ ] ''
     # the script in a message's frame, for Mail's states
     export MESSAGE_RS=${../app/core/src/message.rs}
-    for app in ${./window}/states/*.mjs; do
-      node "$app" ${../app/web} "$chromium" >> log
-    done
-    cat log
-    mv log $out
+    # two apps side by side, the longest first; each one's words together
+    one() {
+      mkdir "$2"
+      HOME=$PWD/$2 node "$1" ${../app/web} "$chromium" > "$2.log" 2>&1 || touch "$2.failed"
+      echo "== $2, $SECONDS s"
+      cat "$2.log"
+    }
+    export -f one
+    ls -S ${./window}/states/*.mjs | xargs -P 2 -I{} bash -c 'one {} "$(basename {} .mjs)"'
+    failed=$(find . -maxdepth 1 -name '*.failed')
+    if [ -n "$failed" ]; then
+      echo "not as they should be: $failed"
+      exit 1
+    fi
+    cat *.log > $out
   '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
