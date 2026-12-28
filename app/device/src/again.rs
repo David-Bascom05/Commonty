@@ -328,10 +328,63 @@ mod tests {
         let key = store.get(DEVICE_KEY, Some(was)).unwrap().unwrap();
         store.put(key_name(dir).unwrap(), &key, Some(pin)).unwrap();
         d.again.store(true, std::sync::atomic::Ordering::SeqCst);
+        d.inner().again = crate::device::Again::Tried;
     }
 
     fn take(d: &Arc<Device>, pin: &str) -> Result<Step, String> {
-        d.again_taken(&Some(Zeroizing::new(pin.into())), Step { done: true, ..Default::default() })
+        d.again_taken(&Some(Zeroizing::new(pin.into())), Step { done: true, ..Default::default() }, None)
+    }
+
+    // the person unlocks as before while a sign-in runs, and goes on working
+    #[test]
+    fn what_is_saved_during_a_sign_in_again_is_kept() {
+        let put = |d: &Device, n: &str, b: &[u8]| d.with_client_mut(|c| {
+            c.put(n, b).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        }).unwrap();
+        // while one call of the sign-in runs, and between two of them
+        for runs in [true, false] {
+            let (Kept(tmp, fresh), d) = with_saves();
+            let dir = tmp.path().join("app");
+            unlock(&d, OLD_PIN).unwrap();
+            put(&d, "before.txt", b"as it was");
+            d.lock(Why::Asked);
+            let up = runs.then(|| d.setting_up.lock().unwrap());
+            signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+            assert!(unlock(&d, "000000").is_err());
+            assert_eq!(d.signin_dir(), dir.join(AGAIN).join(STORAGE), "a wrong PIN changes nothing for it");
+            unlock(&d, OLD_PIN).unwrap();
+            put(&d, "later.txt", b"new");
+            put(&d, "before.txt", b"changed");
+            if runs {
+                let e = d.again_taken(&Some(Zeroizing::new(NEW_PIN.into())), Step { done: true, ..Default::default() }, up).unwrap_err();
+                assert!(e.contains("stays as it was"), "{e}");
+            } else {
+                drop(up);
+                assert!(!d.again.load(std::sync::atomic::Ordering::SeqCst));
+                d.lock(Why::Asked);
+                assert!(d.sign_in(&SignIn::Poll { pin: Some(Zeroizing::new(NEW_PIN.into())) }).is_err());
+                unlock(&d, OLD_PIN).unwrap();
+            }
+            let there = |d: &Device| {
+                assert_eq!(d.get_file("later.txt").unwrap(), b"new");
+                assert_eq!(d.get_file("before.txt").unwrap(), b"changed");
+                assert_eq!(d.get_file("one.txt").unwrap(), b"one");
+            };
+            there(&d);
+            assert!(!is_taking(&dir) && olds(&dir).unwrap().is_empty());
+            // and at the next start
+            drop(d);
+            let d = device(&dir);
+            unlock(&d, OLD_PIN).unwrap();
+            there(&d);
+            // a new try goes through, and from its take-over on no unlock does
+            d.lock(Why::Asked);
+            d.inner().again = crate::device::Again::TakesOver;
+            assert!(unlock(&d, OLD_PIN).unwrap_err().contains("being set up again"));
+            assert!(!d.inner().lock.is_unlocked());
+            d.inner().again = crate::device::Again::No;
+        }
     }
 
     struct Kept(tempfile::TempDir, PathBuf);
