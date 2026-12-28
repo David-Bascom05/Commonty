@@ -210,6 +210,59 @@ pub mod thunderstore {
         (ok(ns) && ok(name)).then(|| format!("{THUNDERSTORE}/api/experimental/package/{ns}/{name}/"))
     }
 
+    /// The loader a player of this game needs beside the mods, for the games
+    /// whose server runs nothing but it and what the mod folder holds
+    pub fn loader(game: &str) -> Option<&'static str> {
+        match game {
+            "valheim-bepinex" => Some("denikson/BepInExPack_Valheim"),
+            "v-rising-bepinex" => Some("BepInEx/BepInExPack_V_Rising"),
+            _ => None,
+        }
+    }
+
+    /// A package and version as its zip is named, `Author-Name-1.2.3`: as
+    /// `Author/Name` and the version's three numbers
+    pub fn named(stem: &str) -> Option<(String, [u32; 3])> {
+        let mut p = stem.split('-');
+        let (ns, name, version) = (p.next()?, p.next()?, p.next()?);
+        let word = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let v: Vec<u32> = version.split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+        (p.next().is_none() && word(ns) && word(name)).then_some((format!("{ns}/{name}"), v.try_into().ok()?))
+    }
+
+    /// What a profile's file says inside, as r2modman reads it (YAML)
+    pub fn profile(name: &str, mods: &[(String, [u32; 3])]) -> String {
+        let mut out = format!("profileName: {}\nmods:\n", Value::from(name));
+        for (project, [a, b, c]) in mods {
+            out += &format!("  - name: {}\n    version:\n      major: {a}\n      minor: {b}\n      patch: {c}\n    enabled: true\n", project.replace('/', "-"));
+        }
+        out
+    }
+
+    /// The code in Thunderstore's answer to a profile given to it
+    pub fn code(answer: &[u8]) -> Result<String, Error> {
+        let v: Value = serde_json::from_slice(answer).map_err(|_| Error::Answer("no code"))?;
+        let key = s(&v, "key");
+        let ok = (8..=64).contains(&key.len()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if ok { Ok(key) } else { Err(Error::Answer("no code")) }
+    }
+
+    /// A profile (its zip in base64) given to Thunderstore, which keeps it for
+    /// whoever has the code it answers
+    pub fn share(zip_b64: &str) -> Result<Vec<u8>, Error> {
+        use std::io::Read;
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(60))).max_redirects(0).build().into();
+        let r = agent
+            .post(format!("{THUNDERSTORE}/api/experimental/legacyprofile/create/"))
+            .header("User-Agent", USER_AGENT)
+            .header("Content-Type", "application/octet-stream")
+            .send(format!("#r2modman\n{zip_b64}"))
+            .map_err(|e| Error::Network(e.to_string()))?;
+        let mut body = vec![];
+        r.into_body().into_reader().take(4096).read_to_end(&mut body).map_err(|e| Error::Network(e.to_string()))?;
+        Ok(body)
+    }
+
     /// The latest version, and its dependencies as `namespace/name` (the
     /// BepInEx pack the game's egg installs itself is left to it).
     pub fn pick(answer: &Value) -> Result<(File, Vec<String>), Error> {
