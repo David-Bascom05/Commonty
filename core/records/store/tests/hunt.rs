@@ -4032,3 +4032,81 @@ fn a_folder_written_on_before_its_sync_writes_on_after_it() {
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// Two copies of a folder. On the first something is played and it is copied
+/// again before it syncs. The first copy is put back, something else is played
+/// there, that goes up and a checkpoint settles over it. Then the second copy is
+/// put back: its play is in nothing that went up. It is counted, or asked about
+#[test]
+fn a_play_only_a_second_copy_knows_is_counted_or_asked_about() {
+    let song = [7; 16];
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, first, second) = (d.path().join("c"), d.path().join("first"), d.path().join("second"));
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(3));
+        let put_back = |from: &Path| {
+            fs::remove_dir_all(&at).unwrap();
+            copy_dir(from, &at);
+            open(&at, 13)
+        };
+        let play = |c: &mut Db| {
+            c.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+            wait();
+        };
+        let (mut b, mut c) = (open(&d.path().join("b"), 12), open(&at, 13));
+        add(&mut b, "of b");
+        sync(&mut b, &boxes, days(1));
+        let mut plays = 2;
+        if on(0) {
+            play(&mut c);
+            plays += 1;
+        }
+        if on(1) {
+            sync(&mut c, &boxes, days(1));
+        }
+        drop(c);
+        copy_dir(&at, &first);
+        let mut c = open(&at, 13);
+        play(&mut c);
+        if on(2) {
+            add(&mut c, "beside it");
+        }
+        drop(c);
+        copy_dir(&at, &second);
+        let mut c = put_back(&first);
+        play(&mut c);
+        if on(3) {
+            play(&mut c);
+            plays += 1;
+        }
+        sync(&mut c, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+        if on(4) {
+            c.checkpoint(&boxes).unwrap();
+            for _ in 0..2 {
+                sync(&mut b, &boxes, days(1));
+                sync(&mut c, &boxes, days(1));
+            }
+        }
+        drop(c);
+        let mut c = put_back(&second);
+        if on(5) {
+            c.edit(&T, |e| e.put([13; 16], A, "page")).unwrap();
+        }
+        for _ in 0..3 {
+            for db in [&mut c, &mut b] {
+                sync(db, &boxes, days(1));
+            }
+        }
+        let asked: u64 = c.unsent().iter().filter(|u| u.field == "plays").map(|u| u64::from_le_bytes(u.value.clone().unwrap().try_into().unwrap())).sum();
+        let total = [&b, &c].map(|db| db.total(&T, song, PLAYS));
+        if total.iter().any(|t| *t > plays || t + asked < plays) {
+            wrong.push(format!("way {way:06b}: {total:?} of {plays}, asked about {asked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
