@@ -2,7 +2,7 @@
 //! behind its length and name, synced before the journal names one. Pages are
 //! sealed as they come. A torn end is cut off; a page damaged since reads as
 //! not what its name says, and whoever asked finds that out.
-use crate::files::{doubt, sure};
+use crate::files::doubt;
 use crate::journal::{folder, sync_names};
 use commonty_records::{Hash, PageStore};
 use std::collections::BTreeMap;
@@ -68,6 +68,21 @@ impl Held {
         self.file.read_exact(&mut bytes)?;
         Ok(bytes)
     }
+
+    /// The pages `keep` names, written whole into a file of their own
+    fn clear_into(&mut self, next: &Path, keep: &dyn Fn(&Hash) -> bool) -> io::Result<()> {
+        let mut out = File::create(next)?;
+        #[cfg(unix)]
+        out.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        let wanted: Vec<(Hash, (u64, u32))> = self.at.iter().filter(|(name, _)| keep(name)).map(|(n, at)| (*n, *at)).collect();
+        for (name, at) in wanted {
+            let bytes = self.read(at)?;
+            out.write_all(&at.1.to_le_bytes())?;
+            out.write_all(&name)?;
+            out.write_all(&bytes)?;
+        }
+        out.sync_all()
+    }
 }
 
 impl PageFile {
@@ -131,24 +146,22 @@ impl PageStore for PageFile {
     }
 
     fn retain(&self, keep: &dyn Fn(&Hash) -> bool) -> io::Result<()> {
-        let mut held = self.held()?;
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         let Some(h) = held.as_mut() else { return Ok(()) };
         let next = self.path.with_extension("next");
-        let mut out = File::create(&next)?;
-        #[cfg(unix)]
-        out.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-        let wanted: Vec<(Hash, (u64, u32))> = h.at.iter().filter(|(name, _)| keep(name)).map(|(n, at)| (*n, *at)).collect();
-        for (name, at) in wanted {
-            let bytes = h.read(at)?;
-            out.write_all(&at.1.to_le_bytes())?;
-            out.write_all(&name)?;
-            out.write_all(&bytes)?;
+        // until it takes the other's place, only room is lost
+        if h.clear_into(&next, keep).is_err() {
+            return Ok(());
         }
-        sure(folder(&self.path), out.sync_all())?;
-        drop(out);
         // Windows does not rename over an open file
         *held = None;
-        let done = fs::rename(&next, &self.path).and_then(|()| sync_names(folder(&self.path)));
-        sure(folder(&self.path), done)
+        if fs::rename(&next, &self.path).is_err() {
+            return Ok(());
+        }
+        let done = sync_names(folder(&self.path));
+        if done.is_err() {
+            doubt(folder(&self.path));
+        }
+        done
     }
 }

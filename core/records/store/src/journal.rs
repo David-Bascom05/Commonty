@@ -87,6 +87,10 @@ impl Disk for Journal {
         let renamed = fs::rename(&next, &self.path);
         self.file = Some(open_append(&self.path)?);
         let done = renamed.and_then(|()| sync_names(folder(&self.path)));
-        sure(folder(&self.path), done)
+        // full or not: it may have taken the other's place already
+        if done.is_err() {
+            doubt(folder(&self.path));
+        }
+        done
     }
 }

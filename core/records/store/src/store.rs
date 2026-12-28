@@ -103,6 +103,8 @@ pub type Accepts = Box<dyn Fn(&[u8; 32]) -> Standing + Send + Sync>;
 // box's logs stay short and a device that opens has little to fold
 const CHECKPOINT_BATCHES: usize = 256;
 const CHECKPOINT_BYTES: usize = 1 << 20;
+/// How often a box is read again where a checkpoint settled as it was read
+const MOST_LOOKS: usize = 8;
 /// How often what the boxes hold above the settled checkpoint is read back
 const CHECK_MS: u64 = 24 * 3600 * 1000;
 
@@ -1035,8 +1037,7 @@ impl Syncing<'_> {
             }
             // what it sent before it had read what is first to be read can never
             // count: made again in a new log, on top of that
-            if listed && self.tried() > 0 && self.replica.shut_out(&self.replica.log) {
-                let counts = self.replica.applied().get(&self.replica.log).map_or(0, |h| h.count);
+            if let Some(counts) = self.replica.shut_out(&self.replica.log).filter(|_| listed && self.tried() > 0) {
                 self.note_fork(counts)?;
             }
             // a later checkpoint settled meanwhile, and what it covers went off
@@ -1563,48 +1564,68 @@ impl Syncing<'_> {
     fn fetch(&mut self, able: &[&dyn PieceStore]) -> Result<There, Error> {
         let mut there = There::default();
         // but for its own: which of them a box has says where the log parted
-        let held: BTreeSet<String> = self.replica.batches().filter(|x| x.0 != self.replica.log).map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
+        let mut held: BTreeSet<String> = self.replica.batches().filter(|x| x.0 != self.replica.log).map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
         for &b in able {
-            let mut settled = self.settled(b)?;
-            while let Some((_, log, name)) = settled.pop() {
-                let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
-                if self.chain.signers.get(&log) != Some(&signer) {
-                    continue;
+            // a checkpoint settled meanwhile takes its batches off the box: read
+            // again with that, or what it covers would be missed
+            let mut looks = 0;
+            loop {
+                let settled = self.settled(b)?;
+                self.fetch_from(b, settled.clone(), &mut held, &mut there)?;
+                if self.settled(b)? == settled {
+                    break;
                 }
-                let keys = self.keys.clone();
-                let mut page = move |hash: &commonty_records::Hash| {
-                    let name = keys.page_name(hash);
-                    get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
-                };
-                // its pages are kept here: none is asked for twice
-                if let Some((root, list_keys, pages)) = self.replica.list_under(&plain) {
-                    if !self.away(|| commonty_records::checkpoint::gather(&root, &list_keys, &*pages, Some(&mut page))) {
-                        continue;
-                    }
-                }
-                there.heads.push(plain);
-                break;
-            }
-            let leaving = self.leaving();
-            let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
-            for log in logs {
-                for name in {
-                    let dir = self.keys.log_dir(&log);
-                    self.away(|| names(b, &dir))
-                }? {
-                    let Some(n) = number(&name) else { continue };
-                    if leaving.contains_key(&log) && n >= self.stood_on(&log) {
-                        continue;
-                    }
-                    if !held.contains(&name) {
-                        if let Some(bytes) = self.away(|| get(b, &name))?.filter(|bytes| self.keys.signed(&log, n, &name, bytes)) {
-                            there.batches.push((log, n, bytes));
-                        }
-                    }
+                looks += 1;
+                // nothing is moved on what may lack some of it: at a later sync
+                if looks == MOST_LOOKS {
+                    return Err(std::io::Error::other("the box changed each time it was read").into());
                 }
             }
         }
         Ok(there)
+    }
+
+    /// What one box holds, but for the batches named in `held`
+    fn fetch_from(&mut self, b: &dyn PieceStore, mut settled: Vec<(u64, LogId, String)>, held: &mut BTreeSet<String>, there: &mut There) -> Result<(), Error> {
+        while let Some((_, log, name)) = settled.pop() {
+            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            if self.chain.signers.get(&log) != Some(&signer) {
+                continue;
+            }
+            let keys = self.keys.clone();
+            let mut page = move |hash: &commonty_records::Hash| {
+                let name = keys.page_name(hash);
+                get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
+            };
+            // its pages are kept here: none is asked for twice
+            if let Some((root, list_keys, pages)) = self.replica.list_under(&plain) {
+                if !self.away(|| commonty_records::checkpoint::gather(&root, &list_keys, &*pages, Some(&mut page))) {
+                    continue;
+                }
+            }
+            there.heads.push(plain);
+            break;
+        }
+        let leaving = self.leaving();
+        let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
+        for log in logs {
+            for name in {
+                let dir = self.keys.log_dir(&log);
+                self.away(|| names(b, &dir))
+            }? {
+                let Some(n) = number(&name) else { continue };
+                if leaving.contains_key(&log) && n >= self.stood_on(&log) {
+                    continue;
+                }
+                if !held.contains(&name) {
+                    if let Some(bytes) = self.away(|| get(b, &name))?.filter(|bytes| self.keys.signed(&log, n, &name, bytes)) {
+                        there.batches.push((log, n, bytes));
+                        held.insert(name);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// `check`: each batch the box says it has is read back, and put again

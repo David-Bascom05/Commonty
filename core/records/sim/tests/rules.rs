@@ -435,6 +435,34 @@ fn an_offered_checkpoint_outlives_a_clean_up() {
     assert!(a.cells() == b.cells() && !a.broken());
 }
 
+/// A sync fails as old pages are cleared out, at each of its steps in turn, and
+/// the disk then says it is well: what is confirmed after that is on it, and so
+/// are the pages of what settled
+#[test]
+fn a_clean_up_that_fails_is_not_passed_over() {
+    let acc = access(&[A]);
+    let mut stopped = 0;
+    for step in 0..40 {
+        let mut a = device(A, &acc);
+        (a.flush_at, a.spare_pages) = (3, 0);
+        many(&mut a, 1);
+        a.next_checkpoint().unwrap();
+        a.disk.fails_after(step, false);
+        a.compact();
+        let agreed = a.make_checkpoint();
+        let done = a.write(Vec::new(), 0);
+        stopped += u32::from(done.is_err());
+        let settled = a.settled().map(|c| c.id());
+        assert_eq!(settled.is_some(), done.is_ok());
+        let a = power_cut(a, &acc);
+        if done.is_ok() {
+            assert_eq!(a.settled().map(|c| c.id()), agreed.map(|c| c.id()));
+        }
+        assert_eq!(a.cells().record("t", &[7; 16]).len(), 1);
+    }
+    assert!(stopped > 0);
+}
+
 /// A page fails to read: nothing is confirmed on top of what was not read
 #[test]
 fn nothing_is_written_over_a_page_that_fails() {
@@ -578,11 +606,11 @@ fn what_had_not_seen_the_forgotten_is_shut_out() {
     let mut b = device(B, &acc);
     put(&mut b, "g", "y");
     a.set_access(acc);
-    assert!(!a.shut_out(&B));
+    assert_eq!(a.shut_out(&B), None);
     for (l, n, bytes) in b.batches() {
         a.receive(l, n, bytes);
     }
-    assert!(a.shut_out(&B) && value(&a, "g").is_none());
+    assert!(a.shut_out(&B) == Some(0) && value(&a, "g").is_none());
 }
 
 /// What the list of writers says a new one is to see first is not joined into
