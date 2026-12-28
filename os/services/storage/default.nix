@@ -419,6 +419,7 @@ in
         let
           git = config.commonty.git or { enable = false; };
           mail = config.commonty.mail or { enable = false; };
+          sites = config.commonty.sites or { enable = false; };
           mib = 1024 * 1024;
         in
         {
@@ -443,8 +444,18 @@ in
             hosts = [ "*" ];
             service = "git";
           };
+        }
+        // lib.optionalAttrs sites.enable {
+          member_sites = {
+            inherit (sites) domain;
+            owner_only = sites.ownerOnly;
+            local = "127.0.0.1:${toString sites.port}";
+            doors = "/run/commonty-sites/doors.json";
+            # the sites' tunnel comes in here, and to nothing else of the box
+            front = "127.0.0.1:7498";
+          };
         };
-      defaultText = lib.literalMD "git and mail as this box runs them, the front door on 127.0.0.1:7495";
+      defaultText = lib.literalMD "git and mail as this box runs them, members' sites, the front door on 127.0.0.1:7495";
       description = "Copies across homes (docs/design/addresses.md): the fleet services this box can run, its room, its front door. null: none.";
     };
     computeGame = lib.mkOption {
@@ -456,6 +467,11 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = "The group that may use the attach socket: the compute service's. null: the storage service's own.";
+    };
+    publicAccounts = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Accounts whose requests wait in a queue of their own at the store: the sites program's.";
     };
     adminKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -588,6 +604,7 @@ in
       environment.RAYON_NUM_THREADS = "2";
       # disposable accounting caches, rebuilt at start, on disk rather than in /tmp
       environment.COMMONTY_USAGE_CACHE = "/var/cache/commonty-retention";
+      environment.COMMONTY_RETENTION_PUBLIC = lib.mkIf (cfg.publicAccounts != [ ]) (toString cfg.publicAccounts);
       serviceConfig = {
         Slice = lib.mkForce "commonty-storage.slice";
         MemoryMax = "20%";
@@ -719,6 +736,9 @@ in
           "+${config.commonty.tpm.run} ${lib.getExe bind}"
         ];
         ExecStart = "${cfg.package}/bin/commonty-storage-box serve";
+        # past what visitors may take together (front.rs, VISITORS): each of
+        # theirs is two, and members' saves need theirs whatever visitors do
+        LimitNOFILE = 16384;
         # a thread stuck on a failed disk does not hold up a shutdown for long
         TimeoutStopSec = "20s";
         # the piece server never takes the box down: past a quarter of its

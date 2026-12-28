@@ -46,6 +46,7 @@ const fn opt(name: &'static str, value: &'static str, about: &'static str) -> Op
 }
 const NOTHING: &str = "Nothing.";
 const REPO_LINE: &str = "The repository in one line: `owner/name`, `public` or `private`, its description, then its topics in brackets.";
+const SITE: &str = "The site in one line: its name and branch. Then one deployment a line: its id, when it was built, its commit, that commit's first line, and `live` on the one that is.";
 const JSON: &str = "The app's answer, as JSON.";
 
 pub const COMMANDS: &[Command] = &[
@@ -188,6 +189,37 @@ pub const COMMANDS: &[Command] = &[
         group: "git", verb: "action-add", usage: "<repo> <owner/repo@ref>", note: "", about: "Pins an action before a workflow uses it. One from GitHub is first copied into a public repository of yours.", opts: &[], does: Does::Asks,
         prints: "The pin, as `actions` prints it.",
     },
+    // a repository's site
+    Command { group: "site", verb: "show", usage: "<repo>", note: "(its deployments, and which is live)", about: "Shows a repository's site.", opts: &[], does: Does::Reads, prints: SITE },
+    Command {
+        group: "site", verb: "set-up", usage: "<repo> [--name <name>] [--install <command>] [--build <command>] [--folder <folder>] [--output <folder>]", note: "(asked in the app first)",
+        about: "Gives a repository a site, or changes how its site is built. What you leave out is found from the repository's files.",
+        opts: &[
+            opt("name", "<name>", "The first part of its address."),
+            opt("install", "<command>", "What installs what the build needs."),
+            opt("build", "<command>", "What builds it."),
+            opt("folder", "<folder>", "Where in the repository the site is."),
+            opt("output", "<folder>", "The folder in that one the build leaves its files in."),
+        ],
+        does: Does::Asks, prints: SITE,
+    },
+    Command { group: "site", verb: "build", usage: "<repo>", note: "(asked in the app first)", about: "Builds the newest push again, also one that was built already.", opts: &[], does: Does::Asks, prints: SITE },
+    Command { group: "site", verb: "again", usage: "<repo> never | hour | day | week", note: "(asked in the app first)", about: "Builds the site again on a schedule, without a push. Never: at pushes only.", opts: &[], does: Does::Asks, prints: SITE },
+    Command {
+        group: "site", verb: "live", usage: "<repo> <deployment> [--hold]", note: "(asked in the app first)", about: "Puts a deployment live. The start of its id is enough.",
+        opts: &[flag("hold", "Later pushes are built and wait until you put one live.")], does: Does::Asks, prints: SITE,
+    },
+    Command { group: "site", verb: "previews", usage: "<repo> on | off", note: "(asked in the app first)", about: "Gives pull requests' previews public addresses, or takes them away.", opts: &[], does: Does::Asks, prints: SITE },
+    Command { group: "site", verb: "mine-only", usage: "<repo> on | off", note: "(asked in the app first)", about: "Keeps the site on your own boxes only, or lets other members' boxes hold it too.", opts: &[], does: Does::Asks, prints: SITE },
+    Command { group: "site", verb: "let-back", usage: "<repo>", note: "(asked in the app first)", about: "Lets boxes that were taken out for a wrong answer hold the site again.", opts: &[], does: Does::Asks, prints: SITE },
+    Command {
+        group: "site", verb: "domain", usage: "<repo> [<domain> | --remove <domain>]", note: "(a change is asked in the app first)",
+        about: "Shows the site at a domain of your own. Prints each domain, the DNS records it needs and which of them are seen.",
+        opts: &[opt("remove", "<domain>", "The domain that shows the site no more.")],
+        does: Does::Asks, prints: "One line a domain: its name and how it stands. Under it one line a DNS record: its type, name, value and whether it is seen.",
+    },
+    Command { group: "site", verb: "forget", usage: "<repo> <deployment>", note: "(asked in the app first)", about: "Deletes a deployment that is not live, and its files.", opts: &[], does: Does::Asks, prints: SITE },
+    Command { group: "site", verb: "remove", usage: "<repo>", note: "(asked in the app first)", about: "Takes the site down and deletes its deployments. The repository stays.", opts: &[], does: Does::Asks, prints: SITE },
     // pull requests
     Command {
         group: "pr", verb: "list", usage: "<repo> [--state open|closed] [--search <text>] [--label <name>] [--author <name>]", note: "", about: "Lists pull requests, newest first.",
@@ -424,7 +456,7 @@ pub fn help(groups: &[&str]) -> String {
 pub fn usage() -> String {
     format!(
         "{}\ncommonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)\n{}\n  dates are YYYY-MM-DD",
-        help(&["git"]),
+        help(&["git", "site"]),
         help(&["files", "mail", "photos", "computer"])
     )
 }

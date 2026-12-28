@@ -281,6 +281,10 @@ impl Backend for AppBackend {
                 if let Request::GitAt { owner, request } = req {
                     return device.shared_git_agent(&owner, *request, input, confirm);
                 }
+                // asked of the controller, nobody kept from the client
+                if let Request::GitSiteDomains { repo, add, remove } = req {
+                    return commonty_app_git::domains::asked(&device, &repo, &commonty_app_git::domains::Wish { add, remove }).map(Reply::Json);
+                }
                 let me = self.username().ok_or("this device is not signed in to an account")?;
                 let local = commonty_app_git::git::local(&device, &device.dir.join("git"), &me);
                 device.order_ready();
@@ -305,7 +309,15 @@ impl Backend for AppBackend {
                         Ok(())
                     })
                 };
-                commonty_git::serve::handle(&with, &local, req, input, confirm)
+                let site = match &req {
+                    Request::GitSite { repo, change: Some(_) } => Some(repo.clone()),
+                    _ => None,
+                };
+                let done = commonty_git::serve::handle(&with, &local, req, input, confirm)?;
+                if let Some(repo) = site {
+                    commonty_app_git::sites::show_soon(&device, &repo);
+                }
+                Ok(done)
             }
             Service::Files => files(&device, req, input),
             Service::Mail => mail(&device, req),

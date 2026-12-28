@@ -123,6 +123,9 @@ fn fleet(args: &[String]) -> Result<(), String> {
 //   public stagers --key <admin.pub> --box <key>... [--devices]: who may
 //       stage, signed by the admin for 90 days: the admin's own boxes with
 //       room; this account's devices only with --devices
+//   public suspend|lift <name--member or a file's chunk hash> --key <admin.pub>:
+//       a member's site, or a file on any, no longer served, or served again
+//   public suspended: what is
 //   public stage <file> --version <YYYYMMDD>: the planet's pieces and record,
 //       signed by this device, left for an admin, with no admin key
 //   public sign planet.pmtiles --key <admin.pub>: what is staged, with each
@@ -237,17 +240,9 @@ fn public(args: &[String]) -> Result<(), String> {
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).map_err(|e| format!("{}: {e} (--fleet <fleet.json>)", f.display()))?).map_err(|e| e.to_string())?;
         Ok(v["adminKeys"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from)).collect())
     };
-    let sign = |key: &Path| {
+    let sign = |key: &Path, namespace: &'static str| {
         let key = key.to_path_buf();
-        move |bytes: &[u8]| -> Result<String, String> {
-            use std::io::Write;
-            let mut child = std::process::Command::new("ssh-keygen").args(["-q", "-Y", "sign", "-n", p::NAMESPACE, "-f"]).arg(&key)
-                .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("ssh-keygen: {e}"))?;
-            child.stdin.take().ok_or("ssh-keygen: no stdin")?.write_all(bytes).map_err(|e| e.to_string())?;
-            let out = child.wait_with_output().map_err(|e| e.to_string())?;
-            if !out.status.success() { return Err("ssh-keygen did not sign".into()); }
-            String::from_utf8(out.stdout).map_err(|e| e.to_string())
-        }
+        move |bytes: &[u8]| ssh_sign(&key, namespace, bytes)
     };
     let started = std::time::Instant::now();
     let progress = move |what: &str, done: u64, of: u64| {
@@ -256,7 +251,7 @@ fn public(args: &[String]) -> Result<(), String> {
         eprint!("\r{what}: {:.1} of {:.1} GB ({}%){eta}          ", done as f64 / 1e9, of as f64 / 1e9, done * 100 / of.max(1));
     };
     let put = |file: &Path, name: &str, version: u64, key: &Path| -> Result<(), String> {
-        let signed = p::publish(file, name, version, &boxes, &sign(key), &progress)?;
+        let signed = p::publish(file, name, version, &boxes, &sign(key, p::NAMESPACE), &progress)?;
         let r: p::Record = serde_json::from_str(&signed.record).map_err(|e| e.to_string())?;
         eprintln!();
         println!("{name} version {version}: {} bytes, blake3 {}, on {} boxes", r.size, r.blake3, boxes.len());
@@ -287,18 +282,25 @@ fn public(args: &[String]) -> Result<(), String> {
                 keys.push(commonty_storage::stripe::unhex(b).ok_or("--box takes a box's key, 64 hex digits")?);
             }
             let version = p::stagers(&admins()?, &boxes, now).map_or(1, |l| l.version + 1);
-            let sign_list = |bytes: &[u8]| -> Result<String, String> {
-                use std::io::Write;
-                let mut child = std::process::Command::new("ssh-keygen").args(["-q", "-Y", "sign", "-n", p::STAGERS_NAMESPACE, "-f"]).arg(&key)
-                    .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("ssh-keygen: {e}"))?;
-                child.stdin.take().ok_or("ssh-keygen: no stdin")?.write_all(bytes).map_err(|e| e.to_string())?;
-                let out = child.wait_with_output().map_err(|e| e.to_string())?;
-                if !out.status.success() { return Err("ssh-keygen did not sign".into()); }
-                String::from_utf8(out.stdout).map_err(|e| e.to_string())
-            };
+            let sign_list = sign(&key, p::STAGERS_NAMESPACE);
             if keys.is_empty() { return Err("name the boxes that stage: --box <its key, hex>".into()); }
             p::put_stagers(&keys, version, now + p::STAGERS_LIFE, &boxes, &sign_list)?;
             println!("{} keys may stage for 90 days (list version {version}); run this again before then", keys.len());
+            Ok(())
+        }
+        Some(how @ ("suspend" | "lift")) => {
+            let what = rest.get(1).ok_or("public suspend|lift <name--member, or a file's chunk hash> --key <admin key.pub>")?;
+            let key = key.ok_or("--key <admin key.pub>")?;
+            let away = p::change_suspended(what, how == "suspend", &admins()?, &boxes, now, &|_| full, &sign(&key, p::SUSPENDED_NAMESPACE))
+                .map_err(|e| if full { e } else { e.replace("suspended now\n", "suspended now; --full goes on with what the others say\n") })?;
+            println!("{what}: told {} of {} boxes; the others take it from them", boxes.len() - away.len(), boxes.len());
+            for a in away { eprintln!("{a}"); }
+            Ok(())
+        }
+        Some("suspended") => {
+            let (held, silent) = p::suspended(&admins()?, &boxes);
+            for s in held.iter().flat_map(|(_, l)| l.sites.iter().chain(&l.files)) { println!("{s}"); }
+            for s in silent { eprintln!("{s}"); }
             Ok(())
         }
         Some("stage") => {
@@ -322,7 +324,7 @@ fn public(args: &[String]) -> Result<(), String> {
                 Some(d) => {
                     let st = found.iter().find(|st| p::digest(&st.record) == *d).ok_or("nothing staged has that digest")?;
                     let builds = commonty_storage_net::public::upstream_builds()?;
-                    p::check_and_sign(&st.record, &boxes, &builds, &|done, of| progress("checking", done, of), &sign(&key))?;
+                    p::check_and_sign(&st.record, &boxes, &builds, &|done, of| progress("checking", done, of), &sign(&key, p::NAMESPACE))?;
                     eprintln!();
                     println!("{name} version {}: Protomaps' build of that date, every chunk read back and checked; signed and published", st.record.version);
                     Ok(())

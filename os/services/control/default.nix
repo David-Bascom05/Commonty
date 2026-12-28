@@ -266,7 +266,12 @@ in
     # this release starts what the boxes placed here by itself: the box says
     # so in its signed release, and only then does the controller let go of
     # its own placement here (scheduler.rs, PLACES_COPIES)
-    commonty.control.capabilities = lib.mkIf (copiesFile != "") [ "copies:boxes" ];
+    commonty.control.capabilities = lib.mkIf (copiesFile != "") (
+      [ "copies:boxes" ]
+      # its front door knows the sites' domain: it may be given the key of
+      # their tunnel (doors.rs, DOOR)
+      ++ lib.optional (config.commonty.sites.enable or false) "sites:door"
+    );
     environment.etc."commonty-control/config.json".source = settings;
     environment.etc."commonty-control/contracts.json".source = contracts;
     # the code to add this box, on the console's login screen
@@ -390,6 +395,26 @@ in
               "CAP_DAC_OVERRIDE"
               "CAP_CHOWN"
             ];
+          };
+        };
+        # one for each tunnel of members' sites this box is a door of: the
+        # agent keeps the keys and starts and stops them (agent, doors.rs)
+        "commonty-sites-tunnel@" = lib.mkIf (config.commonty.sites.enable or false) {
+          description = "Visitors of members' sites, tunnel %i";
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          unitConfig.ConditionPathExists = "${cfg.stateDir}/sites-doors/%i";
+          serviceConfig = {
+            ExecStart = "${lib.getExe pkgs.cloudflared} tunnel --no-autoupdate run --token-file %d/key";
+            LoadCredential = [ "key:${cfg.stateDir}/sites-doors/%i" ];
+            DynamicUser = true;
+            Restart = "always";
+            RestartSec = 10;
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            PrivateTmp = true;
+            NoNewPrivileges = true;
+            CapabilityBoundingSet = "";
           };
         };
         commonty-control-tunnel = lib.mkIf (cfg.tunnelTokenFile != null) {

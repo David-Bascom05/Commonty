@@ -149,7 +149,7 @@
           "type": "plain_text",
           "name": "DEPLOYMENT",
           "keep": ["text"],
-          "json_fleet": { "release_keys": "releaseKeysPeople", "provenance": "releaseProvenance", "admin_keys": "adminKeys" }
+          "json_fleet": { "release_keys": "releaseKeysPeople", "provenance": "releaseProvenance", "admin_keys": "adminKeys", "sites_under": "sites" }
         },
         { "type": "kv_namespace", "name": "ROUTES", "namespace_id": "c7722007c43144f297ee921b4ac5b03a" },
         { "type": "service", "name": "USERS", "service": "commonty-users", "environment": "production" },

@@ -388,7 +388,11 @@ pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::
 /// What an admin does for the fleet: members, invites, new admins
 #[tauri::command(async)]
 pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.admin(&action)
+    match &action {
+        Admin::Sites => commonty_app_git::all_sites::list(&device),
+        Admin::SuspendSite { site, on } => commonty_app_git::all_sites::suspend(&device, site, *on),
+        other => device.admin(other),
+    }
 })}
 
 /// Git (docs/design/git.md, API): the member's own repositories, private
@@ -414,6 +418,33 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
         eprintln!("git: {what} took {took} ms");
     }
     r
+})}
+
+/// A repository's site in the member's own browser: one deployment of it
+/// (`open`), or its public address (`visit`). The address is made here, never
+/// one the window names. Or how often it was opened
+/// (`visits`), or its own domains (`domains`)
+#[tauri::command(async)]
+pub fn git_site(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    use tauri_plugin_opener::OpenerExt;
+    commonty_app_git::git::action(action.clone())?;
+    let repo = action["repo"].as_str().filter(|_| action["do"] == "site").ok_or("not a site to open")?;
+    if action["visits"] == true {
+        return commonty_app_git::sites::visits(&device, repo);
+    }
+    if let Some(wish) = action.get("domains").filter(|d| !d.is_null()) {
+        return commonty_app_git::domains::asked(&device, repo, &serde_json::from_value(wish.clone()).map_err(|e| e.to_string())?);
+    }
+    let address = match (action["open"].as_str(), action["visit"].as_object()) {
+        (Some(id), None) => commonty_app_git::sites::open(&device, repo, id)?,
+        (None, Some(v)) => {
+            let pull = v.get("pull").map(|n| serde_json::from_value(n.clone())).transpose().map_err(|e| e.to_string())?;
+            commonty_app_git::sites::address(&device, repo, pull)?
+        }
+        _ => return Err("not a site to open".into()),
+    };
+    app.opener().open_url(address, None::<&str>).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "ok": true }))
 })}
 
 /// The add-a-device code read with this phone's camera, given to the

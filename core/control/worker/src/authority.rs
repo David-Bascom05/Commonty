@@ -244,7 +244,8 @@ pub fn stays_open(operation: &str, payload: &str) -> bool {
     match operation {
         // lists and states
         "computers" | "games" | "image-builds" | "box-status" | "job-status" | "job-placed" | "inspect" | "inspect-effect"
-        | "target" | "runner-owner" | "git-placement" | "ticket-pending" | "pin-unowned" => true,
+        | "target" | "runner-owner" | "git-placement" | "ticket-pending" | "pin-unowned"
+        | "site-domains" => true,
         // an end to what runs
         "job-stop" | "cancel" | "oidc-end" => true,
         "computer-change" | "game-change" => read(payload)["do"] == "stop",
@@ -277,6 +278,11 @@ pub fn asks(accounts: &Accounts, account: &[u8; 32], device: &[u8; 32], open: bo
 pub fn account_of(accounts: &Accounts, device: &[u8; 32], purpose: commonty_accounts_core::policy::Purpose, open: bool, now: u64) -> Option<[u8; 32]> {
     let w = accounts.signin.accounts.iter().find(|w| commonty_accounts_core::signin::speaks(w, device))?;
     (accounts.access(&w.account, purpose, now) && asks(accounts, &w.account, device, open).is_ok()).then_some(w.account)
+}
+
+/// The key an account's storage goes by
+pub fn storage_of(accounts: &Accounts, account: &[u8; 32]) -> Result<[u8; 32], String> {
+    accounts.signin.accounts.iter().find(|w| w.account == *account).map(|w| w.storage).ok_or_else(|| "no such account".into())
 }
 
 /// Before any request by `device` is read: refused in words once it is

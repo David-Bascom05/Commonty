@@ -14,7 +14,7 @@ use std::{
     process::{Child, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -149,6 +149,53 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         self.done.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// What a guest last sent of its log, if not written yet, and whether its
+/// attempt is over
+type Newest = (Option<Vec<u8>>, bool);
+
+/// Writes what a guest last sent of its log, at most once in `every` however
+/// often it sends: the newest waits its turn, those before it go unwritten.
+/// Dropped, it writes no more
+struct LiveLog {
+    newest: Arc<(Mutex<Newest>, Condvar)>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+impl LiveLog {
+    const EVERY: Duration = Duration::from_secs(2);
+
+    fn start(every: Duration, mut write: impl FnMut(&[u8]) + Send + 'static) -> Self {
+        let newest = Arc::new((Mutex::new(Newest::default()), Condvar::new()));
+        let shared = Arc::clone(&newest);
+        let thread = std::thread::spawn(move || {
+            let (held, told) = &*shared;
+            let mut now = held.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                now = told.wait_while(now, |(sealed, over)| sealed.is_none() && !*over).unwrap_or_else(|e| e.into_inner());
+                let (Some(sealed), false) = (now.0.take(), now.1) else { return };
+                drop(now);
+                write(&sealed);
+                now = held.lock().unwrap_or_else(|e| e.into_inner());
+                now = told.wait_timeout_while(now, every, |(_, over)| !*over).unwrap_or_else(|e| e.into_inner()).0;
+            }
+        });
+        Self { newest, thread: Some(thread) }
+    }
+
+    fn say(&self, sealed: &[u8]) {
+        self.newest.0.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(sealed.to_vec());
+        self.newest.1.notify_all();
+    }
+}
+impl Drop for LiveLog {
+    fn drop(&mut self) {
+        self.newest.0.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+        self.newest.1.notify_all();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -468,13 +515,23 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
             (machine, (stream, watch))
         };
         let (stream, watch) = stream;
+        let (live, partial) = (adapter::live_log(config, id), adapter::live_partial(config, id));
+        // whole or not at all, for the agent reading it meanwhile
+        let log = LiveLog::start(LiveLog::EVERY, move |sealed| {
+            let _ = fs::write(&partial, sealed).and_then(|_| fs::rename(&partial, &live));
+        });
         let output = watch.reason(
             guest::receive_telling(
                 DeadlineStream { stream, deadline },
                 &config.spool.join("outputs").join(id),
                 output_capacity,
-                &mut || {
-                    let _ = fs::write(crate::adapter::failing_mark(config, id), b"");
+                &mut |ahead| {
+                    match ahead {
+                        guest::Ahead::Failing => {
+                            let _ = fs::write(adapter::failing_mark(config, id), b"");
+                        }
+                        guest::Ahead::Live(sealed) => log.say(sealed),
+                    }
                 },
             ),
             write_cap,
@@ -493,6 +550,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         }
         store.candidate(output, &authorized)
     })();
+    adapter::drop_live(config, id);
     if result.is_err() {
         store.lost()?;
     }
@@ -624,6 +682,41 @@ fn run_windows(
 mod tests {
     // a network that died is the answer at once, though the VM still runs and
     // the job has hours left
+    #[test]
+    fn a_live_log_is_written_at_most_once_in_its_time_and_its_newest_always() {
+        let every = Duration::from_millis(50);
+        let wrote = Arc::new(Mutex::new(Vec::new()));
+        let log = LiveLog::start(every, {
+            let wrote = Arc::clone(&wrote);
+            move |b: &[u8]| wrote.lock().unwrap().push((Instant::now(), b.to_vec()))
+        });
+        // a guest that sends without pause, then nothing more
+        let began = Instant::now();
+        let mut n = 0u64;
+        while began.elapsed() < every * 6 {
+            n += 1;
+            log.say(&n.to_le_bytes());
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        while wrote.lock().unwrap().last().is_none_or(|(_, b)| *b != n.to_le_bytes()) {
+            assert!(Instant::now() < until, "the newest was never written");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        {
+            let wrote = wrote.lock().unwrap();
+            assert!(wrote.len() > 1 && (wrote.len() as u64) < n);
+            assert!(wrote.windows(2).all(|w| w[1].0 - w[0].0 >= every), "two within its time");
+        }
+        // over: what waits for its turn is not written after
+        log.say(b"a");
+        log.say(b"b");
+        drop(log);
+        let left = wrote.lock().unwrap().len();
+        std::thread::sleep(every * 3);
+        assert_eq!(wrote.lock().unwrap().len(), left);
+        assert_eq!(Arc::strong_count(&wrote), 1, "its thread is gone");
+    }
+
     #[test]
     fn a_network_that_ended_is_said_at_once() {
         use super::{result_stream, Machine, NETWORK_ENDED};

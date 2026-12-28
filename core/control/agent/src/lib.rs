@@ -28,6 +28,7 @@ pub fn save_value(path: &Path, journal: &impl Serialize) -> Result<(), String> {
 }
 
 pub mod compute;
+pub mod doors;
 pub mod feed;
 pub mod observe;
 pub mod private;

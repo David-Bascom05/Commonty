@@ -84,7 +84,9 @@ matrix leg at a time.
 
 The dispatcher keeps a run beside its queue (`<app dir>/ci/runs/`,
 `core/git/remote/src/runs.rs`) and queues each leg once what it needs is
-done. The app's sender takes the queue:
+done. The app's sender takes the queue, at once when a job is queued or a
+followed log says its job ended (`Followed`), and otherwise every 30 seconds
+while there are any:
 
 - A public repository's Linux job that needs nothing of the owner's goes to
   any box. Every other approved job (a private repository, Windows, Android,
@@ -263,6 +265,20 @@ plan each one as written.
 - On a stranger's box this protects the box from the job and jobs from each
   other. It does not hide the job from the box's owner, which is why only
   public code without secrets goes there.
+
+### What a job can reach
+
+A step runs as root in the job's VM. What it finds there, and what it does
+not; each "nothing" has a test, looked for from inside by `ci-reach` and
+`ci-reach-qemu` (VM tests), and written down whole for each engine in
+`core/ci/executor/tests/reach.rs`.
+
+| | It has | It has nothing of |
+| --- | --- | --- |
+| Network | the internet over IPv4, resolvers of the public kind | the box's addresses and services, its home, other boxes, metadata addresses, IPv6; and nobody comes in (`tests/lib/egress.sh` tries the rules without a VM) |
+| Storage | its own overlay, the source to read, and for the owner's own private code this repository's cache | the box's folders and disks, another job's disk, another repository's cache |
+| Secrets | the job's own token and the secrets it was given, which every step can read | the box's keys, its owner's, or a secret for a fork or a public job |
+| The box | its engine's devices for one disk set, one network card and the way results go out | its name for the machine, its processes, shared folders |
 
 ## VM engines
 
@@ -917,8 +933,12 @@ Threats, and the test for each:
   itself; git's `url.<copy>.insteadOf` sends each pinned action to its
   Commonty copy, and each `uses:` is rewritten to its pinned commit, so the
   unmodified engine runs exactly the locked code.
+- `actions/checkout`, `upload-artifact`, `download-artifact` and `cache` the
+  engine does itself, whatever version is named: nothing is fetched or pinned
+  for them, and a workflow that uses only these starts with no lock.
 - GitHub's own actions that talk to github.com are answered by Commonty's
-  core actions (`core/ci/actions`): `actions/checkout` is `commonty/checkout`,
+  core actions (`core/ci/actions`): `actions/checkout` of another repository is
+  `commonty/checkout`,
   which leaves the job's own commit as the guest checked it out and fetches
   anything else from Commonty Git.
 
@@ -1438,6 +1458,22 @@ itself (`commonty-control-agent`'s private jobs; `private-run` does one
 without the controller). The app opens them with `private::open_results`. The app reads them, opens them, and stores the run's logs and
 artifacts (`commonty_git::ci::store`, Logs above).
 
+### Following a job
+
+The log of a private or public job can be read while it runs. The guest has
+the engine say what each step prints (`--stream-output`), keeps the last
+64 KB, masks it as the log is, and sends it at most every two seconds, sealed
+with the delivery's output key (`private::seal_live`), ahead of its result
+(guest protocol 5). The host writes the newest every two seconds at most,
+however often a guest sends, and `commonty-ci-executor
+local-live` gives it to the box's agent, which looks every three seconds
+while jobs run and writes it to `ci/live/<job>` in the sender's space on this
+box. One name, written over, deleted when the job is over: the whole log is
+in the result. The sender's device reads it from there while its page shows
+it (`runLive`); the control Worker is not asked. The box and the storage see
+only sealed bytes, and only the device that sent the job has its key. A
+Windows guest does not say: its result is a disk read when the job is over.
+
 Notices, through the control Worker (`POST /v2/client`, each a signed
 `ClientRequest` under a challenge, types in `core/control/worker/src/jobs.rs`):
 
@@ -1478,7 +1514,8 @@ involved, so a box takes public jobs whether or not it has been claimed.
   from the controller (`allowance`, which the app's sender reads every half
   minute while unlocked and keeps beside the queue for an hour); a job that
   may go anywhere (`runs: any-box`) is a public one. A job with a secret or
-  an environment goes only to the owner's own boxes; one with an OIDC token,
+  an environment, or the build of the repository's site (sites.md), goes only to
+  the owner's own boxes; one with an OIDC token,
   or no runner image, is not sent to any box.
 - Submitted by the device: its own key is the subject (the controller takes
   a job only from a device that speaks for the account, and holds the
@@ -1740,7 +1777,7 @@ Not yet:
 - Triggers wired to the records that raise them (the dispatcher);
   publishing the core actions under the `commonty` account (`commonty` is a
   reserved username no one can claim, so the system's own account needs a
-  way to be made; until then `actions/checkout` cannot be pinned); boxes signing
+  way to be made; until then `actions/checkout` of another repository cannot be pinned); boxes signing
   check records with their identity key and storing them beside the
   repository's records; the cache service jobs talk to while they run
   (the store below is the device's side); uploading release files from the

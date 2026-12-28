@@ -73,14 +73,28 @@ pub fn all_of(bytes: &[u8]) -> Result<Vec<String>, String> {
     yaml_serde::from_slice::<Value>(bytes).map(|d| all(&d)).map_err(|e| e.to_string())
 }
 
-/// Every `uses:` in a workflow, steps' and jobs' (reusable workflows).
+/// GitHub's actions the engine in the job's VM carries out itself whatever
+/// version is named, never fetching their code (docs/design/ci.md, Actions)
+const ENGINES: &[&str] = &["checkout", "upload-artifact", "download-artifact", "cache"];
+
+/// Whether the engine does this step itself: nothing of it is copied or
+/// pinned. Its checkout leaves the job's own commit; another repository's is
+/// Commonty's own action's work.
+fn engines_own(step: &yaml_serde::Mapping, uses: &str) -> bool {
+    let Ok(Uses::Remote { owner, repo, .. }) = parse(uses) else { return false };
+    let other = step.get("with").and_then(|w| w.get("repository")).is_some();
+    owner == "actions" && ENGINES.contains(&repo.as_str()) && !(repo == "checkout" && other)
+}
+
+/// Every `uses:` in a workflow that needs a pin, steps' and jobs' (reusable
+/// workflows).
 pub fn all(document: &Value) -> Vec<String> {
     fn walk(v: &Value, out: &mut Vec<String>) {
         match v {
             Value::Mapping(m) => {
                 for (k, v) in m {
                     if k.as_str() == Some("uses") {
-                        if let Some(s) = v.as_str() {
+                        if let Some(s) = v.as_str().filter(|s| !engines_own(m, s)) {
                             out.push(s.into());
                         }
                     }
@@ -304,34 +318,40 @@ pub fn resolve(lock: &Lock, uses: &[String], resolver: &mut dyn Resolver) -> Res
 }
 
 /// For the job's VM: each `uses:` rewritten to its pinned commit, and the
-/// git config sending GitHub's addresses to the Commonty copies. A remote
-/// `uses:` with no pin is refused.
-pub fn rewrite(document: &mut Value, lock: &Lock) -> Result<Vec<(String, String)>, String> {
-    fn walk(v: &mut Value, lock: &Lock, redirects: &mut BTreeMap<String, String>) -> Result<(), String> {
+/// git config sending GitHub's addresses to the Commonty copies. What the
+/// engine does itself names the engine's own commit, `engine`. Any other
+/// remote `uses:` with no pin is refused.
+pub fn rewrite(document: &mut Value, lock: &Lock, engine: &str) -> Result<Vec<(String, String)>, String> {
+    fn walk(v: &mut Value, lock: &Lock, engine: &str, redirects: &mut BTreeMap<String, String>) -> Result<(), String> {
         match v {
             Value::Mapping(m) => {
+                let own = m.get("uses").and_then(Value::as_str).is_some_and(|u| engines_own(m, u));
                 for (k, v) in m.iter_mut() {
                     if k.as_str() == Some("uses") {
                         if let Some(text) = v.as_str() {
                             if let Uses::Remote { github, owner, repo, path, reference } = parse(text)? {
+                                let path = if path.is_empty() { String::new() } else { format!("/{path}") };
+                                if own {
+                                    *v = Value::String(format!("{owner}/{repo}{path}@{engine}"));
+                                    continue;
+                                }
                                 let pin = lock
                                     .pins
                                     .get(&key(github, &owner, &repo, &reference))
                                     .ok_or_else(|| format!("{text} is not in the action lock"))?;
                                 // the engine clones GitHub's address: point it at the copy
                                 redirects.insert(format!("https://github.com/{owner}/{repo}.git"), pin.clone_url());
-                                let path = if path.is_empty() { String::new() } else { format!("/{path}") };
                                 *v = Value::String(format!("{owner}/{repo}{path}@{}", pin.commit));
                                 continue;
                             }
                         }
                     }
-                    walk(v, lock, redirects)?;
+                    walk(v, lock, engine, redirects)?;
                 }
             }
             Value::Sequence(items) => {
                 for i in items {
-                    walk(i, lock, redirects)?;
+                    walk(i, lock, engine, redirects)?;
                 }
             }
             _ => {}
@@ -339,7 +359,7 @@ pub fn rewrite(document: &mut Value, lock: &Lock) -> Result<Vec<(String, String)
         Ok(())
     }
     let mut redirects = BTreeMap::new();
-    walk(document, lock, &mut redirects)?;
+    walk(document, lock, engine, &mut redirects)?;
     // git config lines: url.<commonty>.insteadOf <github>
     Ok(redirects.into_iter().map(|(github, commonty)| (format!("url.{commonty}.insteadOf"), github)).collect())
 }
@@ -380,7 +400,7 @@ mod tests {
         // named GitHub explicitly: never the Commonty repository
         assert!(matches!(lock.pins["github.com/commonty/checkout@v1"].source, Source::GitHub { .. }));
         let mut run = doc.clone();
-        let config = rewrite(&mut run, &lock).unwrap();
+        let config = rewrite(&mut run, &lock, "").unwrap();
         let text = yaml_serde::to_string(&run).unwrap();
         assert!(text.contains(&format!("actions/setup-node@{}", "a".repeat(40))));
         assert!(text.contains(&format!("commonty/checkout@{}", "d".repeat(40))));
@@ -388,18 +408,51 @@ mod tests {
             "url.https://git.commonty.org/david/github--actions--setup-node.git.insteadOf".into(),
             "https://github.com/actions/setup-node.git".into()
         )));
-        let core: Value = yaml_serde::from_str("steps: [{uses: actions/checkout@v4}]").unwrap();
+        // another repository's checkout, which the engine cannot do
+        let core: Value = yaml_serde::from_str("steps: [{uses: actions/checkout@v4, with: {repository: ann/lib}}]").unwrap();
         let lock = resolve(&lock, &all(&core), &mut Fake).unwrap();
         assert_eq!(lock.pins["actions/checkout@v4"].source, Source::Core("checkout".into()));
         let mut run = core.clone();
-        let config = rewrite(&mut run, &lock).unwrap();
+        let config = rewrite(&mut run, &lock, "").unwrap();
         assert!(yaml_serde::to_string(&run).unwrap().contains(&format!("actions/checkout@{}", "d".repeat(40))));
         assert!(config.contains(&(
             "url.https://git.commonty.org/commonty/checkout.git.insteadOf".into(),
             "https://github.com/actions/checkout.git".into()
         )));
         let mut unknown: Value = yaml_serde::from_str("steps: [{uses: other/x@v1}]").unwrap();
-        assert!(rewrite(&mut unknown, &lock).is_err());
+        assert!(rewrite(&mut unknown, &lock, "").is_err());
+    }
+
+    /// Commonty's copy of `actions/checkout` is not published, so a workflow
+    /// that needed a pin for it would never start: this is the start of nearly
+    /// every one, a site's too
+    #[test]
+    fn what_the_engine_does_itself_is_neither_fetched_nor_pinned() {
+        struct Nothing;
+        impl Resolver for Nothing {
+            fn commonty(&mut self, _: &str, _: &str, _: &str) -> Result<Option<String>, String> {
+                Err("asked".into())
+            }
+            fn import(&mut self, _: &str, _: &str, _: &str) -> Result<(String, String), String> {
+                Err("asked".into())
+            }
+        }
+        let text = "jobs: {a: {steps: [{uses: actions/checkout@v4}, {uses: actions/cache@v4, with: {path: x}}, {uses: actions/cache/restore@v4}, {uses: actions/upload-artifact@v4}, {uses: actions/download-artifact@v5}]}}";
+        let mut doc: Value = yaml_serde::from_str(text).unwrap();
+        let lock = resolve(&Lock::empty([7; 32], "tool"), &all_of(text.as_bytes()).unwrap(), &mut Nothing).unwrap();
+        assert!(lock.pins.is_empty());
+        let engine = "e".repeat(40);
+        assert!(rewrite(&mut doc, &lock, &engine).unwrap().is_empty());
+        let out = yaml_serde::to_string(&doc).unwrap();
+        for own in ["checkout", "cache", "cache/restore", "upload-artifact", "download-artifact"] {
+            assert!(out.contains(&format!("actions/{own}@{engine}")), "{own}\n{out}");
+        }
+        // no other owner's of the same name, and none by GitHub's address
+        for other in ["ann/checkout@v4", "github.com/ann/cache@v4", "actions/setup-node@v4"] {
+            let mut doc: Value = yaml_serde::from_str(&format!("steps: [{{uses: {other}}}]")).unwrap();
+            assert!(resolve(&lock, &all(&doc), &mut Nothing).is_err(), "{other}");
+            assert!(rewrite(&mut doc, &lock, &engine).is_err(), "{other}");
+        }
     }
 
     #[test]

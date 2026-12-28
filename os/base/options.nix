@@ -113,6 +113,39 @@
       default = null;
       description = "The git site, which boxes serve public repositories at (docs/design/git.md). null: no box serves git.";
     };
+    sites = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            domain = lib.mkOption {
+              type = lib.types.strMatching "[a-z0-9-]+(\\.[a-z0-9-]+)+";
+              description = "The domain sites stand under.";
+            };
+            zone = lib.mkOption {
+              type = lib.types.str;
+              description = "That domain's zone at Cloudflare, for the controller.";
+            };
+            ownerOnly = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Only the fleet's owner has sites, on boxes of the owner's; the domain may then be Commonty's own.";
+            };
+            doors = lib.mkOption {
+              type = lib.types.listOf (lib.types.strMatching "[0-9a-f]{64}");
+              default = [ ];
+              description = "With ownerOnly, the owner's boxes besides the pinned ones that visitors may come in by, by key.";
+            };
+            own = lib.mkOption {
+              type = lib.types.nullOr (lib.types.attrsOf lib.types.int);
+              default = null;
+              description = "How many domains of their own members may bring (core/control/worker/src/domains.rs, Limits). null: none.";
+            };
+          };
+        }
+      );
+      default = null;
+      description = "Members' sites (docs/design/sites.md, Switching it on): what the app, the boxes and the controller all go by. null: there are none.";
+    };
     usersOwner = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
       default = null;

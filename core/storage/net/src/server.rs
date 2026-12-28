@@ -216,6 +216,9 @@ pub struct PieceServer {
     shared: Option<Arc<crate::shared::SharedGate>>,
     // the fleet's public files (public.rs)
     public: Option<Arc<crate::public::PublicGate>>,
+    // where the box's program for sites writes its `doors` (site_visits.rs,
+    // site_list.rs)
+    sites: Option<std::path::PathBuf>,
     // per owner, who signs for it: its root, and the devices its account lists now
     signers: Mutex<HashMap<Key, Signers>>,
     // the hash of each owner's chain this box stored after checking it
@@ -404,6 +407,7 @@ impl PieceServer {
             roots: None,
             shared: None,
             public: None,
+            sites: None,
             signers: Mutex::new(HashMap::new()),
             checked: Mutex::new(HashMap::new()),
             roles,
@@ -537,6 +541,13 @@ impl PieceServer {
     // the fleet's public files, their records checked against these admin keys
     pub fn with_public(mut self, admins: Vec<String>) -> PieceServer {
         self.public = Some(Arc::new(crate::public::PublicGate::new(admins)));
+        self
+    }
+
+    // how often members' sites were opened here, told to each member, and which
+    // are here, told to the fleet's admins
+    pub fn with_sites(mut self, doors: Option<std::path::PathBuf>) -> PieceServer {
+        self.sites = doors;
         self
     }
 
@@ -948,6 +959,21 @@ impl PieceServer {
         }
         if !allowed(role, req.op, inner, &req.name) {
             return Answer::status(Status::Refused, "not allowed");
+        }
+        // as the box counted, never what someone may have put under that name
+        if let (Op::Get, crate::site_visits::NAME, Role::Owner, Some(o)) = (req.op, inner, &role, owner) {
+            let own = self.sites.as_ref().map(|d| crate::site_visits::read(d, &o)).unwrap_or_default();
+            return match serde_json::to_vec(&own) {
+                Ok(b) => Answer::ok(b),
+                Err(e) => Answer::status(Status::Bad, &e.to_string()),
+            };
+        }
+        // the sites here, never what a member may have put under that name
+        if let (Op::Get, crate::site_list::NAME, Some(o)) = (req.op, inner, owner) {
+            return match self.sites.as_ref().filter(|_| role == Role::Owner).and_then(|d| crate::site_list::read(d, &o)) {
+                Some(list) => Answer::ok(list),
+                None => Answer::status(Status::Refused, "only admins read which sites are here"),
+            };
         }
         // where the fleet's boxes answer, as each signed it, sealed to the
         // asker's one-time key: to the boxes of the list and members'
@@ -1844,6 +1870,69 @@ mod staged_tests {
     fn written_days_ago(dir: &std::path::Path, name: &str, days: u64) {
         let file = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
         file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
+    }
+
+    // How often a site was opened is told to its owner's device, in the
+    // owner's own space, and to nobody by asking in another's.
+    #[test]
+    fn a_member_reads_the_visits_of_their_own_sites_only() {
+        use crate::site_visits::{file, All, Own, NAME};
+        let dir = tempfile::tempdir().unwrap();
+        let (ann, bob, stranger) = ([4; 32], [5; 32], [6; 32]);
+        let store = Arc::new(DirStore::create_local(&dir.path().join("box")).unwrap());
+        let doors = dir.path().join("doors.json");
+        let s = PieceServer::new(store.clone(), SigningKey::from_bytes(&[8; 32]), &[ann, bob], &[], &[], 0).with_sites(Some(doors.clone()));
+        let asked = std::cell::RefCell::new(1u128);
+        let ask = |from: Key, space: Key| {
+            let mut r = Request::new(Op::Get, &format!("{}{NAME}", owner_prefix(&space)), 0, 0, s.me, vec![]);
+            r.from = from;
+            // as its signer stamps it
+            (r.time, r.nonce) = (now(), asked.replace_with(|n| *n + 1).to_be_bytes());
+            s.answer(&r)
+        };
+        // a request of the very second it started is refused
+        s.started.store(0, std::sync::atomic::Ordering::Relaxed);
+        let own = |a: &Answer| serde_json::from_slice::<Own>(&a.body).unwrap();
+        assert!(own(&ask(ann, ann)).is_empty(), "nothing counted yet");
+        let hers = Own::from([("blog--ann".into(), [(3, 4)].into())]);
+        std::fs::write(file(&doors), serde_json::to_vec(&All::from([(crate::wire::hex(&ann), hers.clone())])).unwrap()).unwrap();
+        assert_eq!(own(&ask(ann, ann)), hers);
+        store.put(&format!("{}{NAME}", owner_prefix(&bob)), b"their own").unwrap();
+        assert!(own(&ask(bob, bob)).is_empty());
+        for (from, space) in [(bob, ann), (stranger, ann), (stranger, stranger)] {
+            assert_eq!(ask(from, space).status, Status::Refused);
+        }
+    }
+
+    // Which sites are here is told to an admin's device, in the admin's own
+    // space, and to nobody by asking in another's or putting a list there.
+    #[test]
+    fn only_an_admin_reads_which_sites_are_here() {
+        use crate::site_list::{file, Here, Site, NAME};
+        let dir = tempfile::tempdir().unwrap();
+        let (admin, member, stranger) = ([4; 32], [5; 32], [6; 32]);
+        let store = Arc::new(DirStore::create_local(&dir.path().join("box")).unwrap());
+        let doors = dir.path().join("doors.json");
+        let s = PieceServer::new(store.clone(), SigningKey::from_bytes(&[8; 32]), &[admin, member], &[], &[], 0).with_sites(Some(doors.clone()));
+        let asked = std::cell::RefCell::new(1u128);
+        let ask = |from: Key, space: Key| {
+            let mut r = Request::new(Op::Get, &format!("{}{NAME}", owner_prefix(&space)), 0, 0, s.me, vec![]);
+            r.from = from;
+            // as its signer stamps it
+            (r.time, r.nonce) = (now(), asked.replace_with(|n| *n + 1).to_be_bytes());
+            s.answer(&r)
+        };
+        // a request of the very second it started is refused
+        s.started.store(0, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(ask(admin, admin).status, Status::Refused, "nothing written yet");
+        let sites = vec![Site { label: "blog--ann".into(), ..Default::default() }];
+        std::fs::write(file(&doors), serde_json::to_vec(&Here { readers: vec![crate::wire::hex(&admin)], sites: sites.clone() }).unwrap()).unwrap();
+        let told: Here = serde_json::from_slice(&ask(admin, admin).body).unwrap();
+        assert_eq!((told.sites, told.readers), (sites, vec![]));
+        store.put(&format!("{}{NAME}", owner_prefix(&member)), b"their own").unwrap();
+        for (from, space) in [(member, member), (member, admin), (stranger, admin), (admin, member)] {
+            assert_eq!(ask(from, space).status, Status::Refused);
+        }
     }
 
     // Stale pieces stayed for good (the clean-up did nothing), and once they

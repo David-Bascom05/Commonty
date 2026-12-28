@@ -1002,6 +1002,162 @@ impl Controller {
         };
         set_ingress(&token, &account, id, &host, crate::enrollment::tunnel_port(&engine, box_key)).await
     }
+    /// A door's tunnels for members' sites and their keys (doors.rs). That a
+    /// box was given a key is saved before it gets it.
+    async fn sites_door(&self, request: &ClientRequest) -> Result<Response> {
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        request.verify(&config.control.fleet, now).map_err(fault)?;
+        let ask: crate::doors::Ask = serde_json::from_str(&request.payload).map_err(fault)?;
+        let signer = self.signer()?;
+        let mut engine = self.load(&config, now)?;
+        // a paused or retired box is told to leave, not refused: a refused one
+        // stays on the tunnels it is on
+        if !engine.fleet.boxes.contains_key(&request.subject) && !engine.state.nodes.values().any(|n| n.key == request.subject) {
+            return Response::error("not a box of this fleet", 403);
+        }
+        engine
+            .transaction(|e| e.challenges.consume(&request.subject, &request.nonce, now))
+            .map_err(fault)?;
+        let open = config.sites_under.is_some() && crate::doors::wanted(&engine, now).contains(&request.subject);
+        let given = if open { engine.doors.give(&request.subject) } else { Vec::new() };
+        self.save(&engine)?;
+        let mut answer = crate::doors::Answer::default();
+        for (n, id) in given {
+            let key = if ask.have.contains(&n) {
+                None
+            } else {
+                let tunnels = config.tunnels.as_ref().ok_or_else(|| fault("tunnels are not configured"))?;
+                let token = self.env.secret("TUNNEL_TOKEN")?.to_string();
+                let key = cf(&token, Method::Get, &format!("accounts/{}/cfd_tunnel/{id}/token", tunnels.account), None).await?;
+                Some(key.as_str().ok_or_else(|| fault("no tunnel token"))?.to_string())
+            };
+            answer.tunnels.insert(n, key);
+        }
+        let mut engine = self.load(&config, Date::now().as_millis() / 1000)?;
+        let reply = engine
+            .reply(&config.control, request.subject.clone(), "client-v2".into(),
+                serde_json::to_string(&answer).map_err(fault)?, now, &signer)
+            .map_err(fault)?;
+        self.save(&engine)?;
+        Response::from_json(&reply)
+    }
+    /// The next step of the sites' tunnels, if one is due (doors.rs), and a
+    /// hint to every door when what it should be connected to changed
+    async fn sites_step(&self) -> Result<()> {
+        use crate::doors::{trusted, wanted, Step};
+        let config = self.config()?;
+        let (Some(sites), Some(tunnels)) = (config.sites_under.clone(), config.tunnels.clone()) else {
+            return Ok(());
+        };
+        sites.check(config.box_domain.as_deref()).map_err(fault)?;
+        let Some(engine) = self.current()? else { return Ok(()) };
+        let now = Date::now().as_millis() / 1000;
+        let doors = wanted(&engine, now);
+        let made = engine.doors.clone();
+        let Some(mut step) = engine.doors.due(&doors, |k| trusted(&engine, k), now) else {
+            return Ok(());
+        };
+        drop(engine);
+        let api = CfApi { token: self.env.secret("TUNNEL_TOKEN")?.to_string(), tunnels };
+        // a count that allows it is followed at once by the name going over
+        for _ in 0..2 {
+            let did = api.sites(&sites, &made).run(&step).await.map_err(fault)?;
+            // read again: it may have changed while Cloudflare answered
+            let now = Date::now().as_millis() / 1000;
+            let mut engine = self.load(&config, now)?;
+            let next = engine.doors.did(&step, did, doors.len(), now);
+            self.save(&engine)?;
+            if matches!(step, Step::Make(_) | Step::Drop(..)) {
+                self.hints_restore()?;
+                for door in &doors {
+                    let send = self.pace.borrow_mut().hint(door, crate::doors::HINT, now);
+                    self.send_hints(&engine, door, &send);
+                }
+                self.hints_store()?;
+            }
+            match next {
+                Some(n) => step = n,
+                None => break,
+            }
+        }
+        Ok(())
+    }
+    /// The names of sites that have one each (names.rs), a few at a time: two
+    /// calls a name, of the fifty one alarm may make
+    async fn names_step(&self) -> Result<()> {
+        let config = self.config()?;
+        let (Some(sites), Some(tunnels)) = (config.sites_under.clone().filter(|s| s.owner_only), config.tunnels.clone()) else {
+            return Ok(());
+        };
+        sites.check(config.box_domain.as_deref()).map_err(fault)?;
+        for _ in 0..10 {
+            let Some(engine) = self.current()? else { return Ok(()) };
+            let made = engine.doors.clone();
+            drop(engine);
+            let live = made.live_id().to_string();
+            let Some(step) = Some(&live).filter(|l| !l.is_empty()).and_then(|l| made.names.due(l, Date::now().as_millis() / 1000)) else { break };
+            let api = CfApi { token: self.env.secret("TUNNEL_TOKEN")?.to_string(), tunnels: tunnels.clone() };
+            let came = api.sites(&sites, &made).name(&step, &live).await;
+            if let Err(e) = &came {
+                console_log!("a site's name: {e}");
+            }
+            // read again: a device may have said something else meanwhile
+            let now = Date::now().as_millis() / 1000;
+            let mut engine = self.load(&config, now)?;
+            engine.doors.names.did(&step, &live, came, now);
+            self.save(&engine)?;
+        }
+        Ok(())
+    }
+    /// What is due of members' own domains (domains.rs), a few steps at a time
+    async fn domains_step(&self) -> Result<()> {
+        use crate::domains::{Did, Step};
+        let config = self.config()?;
+        let (Some(sites), Some(tunnels)) = (config.sites_under.clone(), config.tunnels.clone()) else {
+            return Ok(());
+        };
+        let Some(limits) = sites.own.clone() else { return Ok(()) };
+        // with nobody's domain there is nothing to read
+        if self.current()?.is_none_or(|e| e.domains.is_empty()) {
+            return Ok(());
+        }
+        // without the names log nobody loses a domain
+        let members = self.accounts().await.ok();
+        let api = CfApi { token: self.env.secret("TUNNEL_TOKEN")?.to_string(), tunnels };
+        for _ in 0..DOMAIN_STEPS {
+            let now = Date::now().as_millis() / 1000;
+            let mut engine = self.load(&config, now)?;
+            let before = engine.domains.clone();
+            if let Some((state, _)) = &members {
+                let member = |a: &str| crate::authority::key(a).is_ok_and(|k| state.access(&k, commonty_accounts_core::policy::Purpose::ReadExisting, now));
+                engine.domains.tidy(member, now);
+            }
+            let step = engine.domains.due(&limits, now);
+            if engine.domains != before {
+                self.save(&engine)?;
+            }
+            // names lead to the tunnel, so there must be one
+            let Some(step) = step.filter(|_| engine.doors.live != 0) else { break };
+            let live = engine.doors.tunnels.get(&engine.doors.live).map(|t| t.id.clone()).unwrap_or_default();
+            let made = engine.doors.clone();
+            drop(engine);
+            let failed = |e: worker::Error| Did::Failed(e.to_string());
+            let did = match &step {
+                Step::Open => api.domains_open(&live, &sites, &made).await.map_or_else(failed, |()| Did::Done),
+                Step::Look { base, hosts } => Did::Saw(api.domains_look(base, hosts, &sites).await),
+                Step::Add { host, .. } => api.domains_add(host, &sites).await.map_or_else(failed, Did::Added),
+                Step::Check { id, .. } => api.domains_check(id, &sites).await.map_or_else(failed, |()| Did::Done),
+                Step::Drop { id } => api.domains_drop(id, &sites).await.map_or_else(failed, |()| Did::Done),
+            };
+            // read again: it may have changed while the others answered
+            let now = Date::now().as_millis() / 1000;
+            let mut engine = self.load(&config, now)?;
+            engine.domains.did(&step, did, now);
+            self.save(&engine)?;
+        }
+        Ok(())
+    }
     /// Deletes the tunnels and DNS names of joined boxes that no longer take
     /// part (retired, removed, banned): their routes go with the tunnel, and
     /// its token stops working. Declared state wins: anything of the
@@ -1272,7 +1428,7 @@ async fn cf_whole(token: &str, method: Method, path: &str, body: Option<serde_js
     let mut response = bounded_fetch(request, 20).await?;
     let v: serde_json::Value = serde_json::from_slice(&bounded_body(&mut response, 256 * 1024).await?).map_err(fault)?;
     if v["success"] != serde_json::Value::Bool(true) {
-        return Err(fault(format!("Cloudflare refused {path}")));
+        return Err(fault(crate::tunnel::refused(path, &v)));
     }
     Ok(v)
 }
@@ -1280,6 +1436,128 @@ async fn cf_whole(token: &str, method: Method, path: &str, body: Option<serde_js
 struct CfApi {
     token: String,
     tunnels: crate::deployment::Tunnels,
+}
+/// At most so many steps of members' domains in one alarm
+const DOMAIN_STEPS: usize = 8;
+/// How a name's certificate is got: Cloudflare answers its authority's
+/// question itself, once the name leads here
+fn certificate() -> serde_json::Value {
+    serde_json::json!({ "ssl": { "method": "http", "type": "dv", "settings": { "min_tls_version": "1.2" } } })
+}
+/// One DNS question, over HTTPS: its answer in the JSON form
+async fn dns(name: &str, kind: &str) -> Option<serde_json::Value> {
+    let headers = Headers::new();
+    headers.set("accept", "application/dns-json").ok()?;
+    let mut init = RequestInit::new();
+    init.with_headers(headers);
+    let request = Request::new_with_init(&format!("https://cloudflare-dns.com/dns-query?name={name}&type={kind}"), &init).ok()?;
+    let mut response = bounded_fetch(request, 10).await.ok()?;
+    serde_json::from_slice(&bounded_body(&mut response, 64 * 1024).await.ok()?).ok()
+}
+/// Members' own domains (domains.rs), as Cloudflare's custom hostnames
+impl CfApi {
+    fn hostnames(sites: &crate::doors::Sites) -> String {
+        format!("zones/{}/custom_hostnames", sites.zone)
+    }
+    async fn domains_open(&self, live: &str, sites: &crate::doors::Sites, made: &crate::doors::Doors) -> Result<()> {
+        self.sites(sites, made).lead(&sites.target(), live).await.map_err(fault)?;
+        cf(&self.token, Method::Put, &format!("{}/fallback_origin", Self::hostnames(sites)), Some(serde_json::json!({ "origin": sites.target() }))).await?;
+        Ok(())
+    }
+    async fn domains_look(&self, base: &str, hosts: &std::collections::BTreeMap<String, Option<String>>, sites: &crate::doors::Sites) -> crate::domains::Seen {
+        use crate::domains::{at, records, At, Seen, A, CNAME, NS, TXT};
+        let proof = commonty_site_names::proof_at(base);
+        let (txt, ns) = futures_util::future::join(dns(&proof, "TXT"), dns(base, "NS")).await;
+        let mut seen = Seen {
+            proofs: txt.and_then(|v| records(&v, &proof, TXT)),
+            apex: ns.and_then(|v| records(&v, base, NS)).map(|n| !n.is_empty()),
+            hosts: Default::default(),
+        };
+        let target = sites.target();
+        for (host, id) in hosts {
+            let alias = dns(host, "CNAME").await.and_then(|v| records(&v, host, CNAME));
+            let points = match alias {
+                Some(a) if a.contains(&target) => Some(true),
+                // a zone's own name leads here by the addresses it was given
+                Some(a) if a.is_empty() => {
+                    let (one, ours) = futures_util::future::join(dns(host, "A"), dns(&target, "A")).await;
+                    let one = one.and_then(|v| records(&v, host, A));
+                    let ours = ours.and_then(|v| records(&v, &target, A));
+                    one.zip(ours).map(|(a, b)| a.intersection(&b).next().is_some())
+                }
+                Some(_) => Some(false),
+                None => None,
+            };
+            let kept = match id {
+                None => None,
+                Some(id) => match cf(&self.token, Method::Get, &format!("{}/{id}", Self::hostnames(sites)), None).await {
+                    Ok(v) => Some(at(&v)),
+                    // refused also when it is not there: the list says which
+                    Err(_) => self.domain_id(host, sites).await.ok().filter(Option::is_none).map(|_| At::None),
+                },
+            };
+            seen.hosts.insert(host.clone(), (points, kept));
+        }
+        seen
+    }
+    async fn domain_id(&self, host: &str, sites: &crate::doors::Sites) -> Result<Option<String>> {
+        let found = cf(&self.token, Method::Get, &format!("{}?hostname={host}", Self::hostnames(sites)), None).await?;
+        // the filter also finds longer names
+        let one = found.as_array().into_iter().flatten().find(|h| h["hostname"] == host);
+        Ok(one.and_then(|h| h["id"].as_str()).map(str::to_string))
+    }
+    async fn domains_add(&self, host: &str, sites: &crate::doors::Sites) -> Result<String> {
+        // there already: one whose adding was not written down
+        if let Some(id) = self.domain_id(host, sites).await? {
+            return Ok(id);
+        }
+        let mut body = certificate();
+        body["hostname"] = host.into();
+        let made = cf(&self.token, Method::Post, &Self::hostnames(sites), Some(body)).await?;
+        Ok(made["id"].as_str().ok_or_else(|| fault("a name without an id"))?.to_string())
+    }
+    async fn domains_check(&self, id: &str, sites: &crate::doors::Sites) -> Result<()> {
+        // sent as it is, it asks for the check to be made again
+        cf(&self.token, Method::Patch, &format!("{}/{id}", Self::hostnames(sites)), Some(certificate())).await?;
+        Ok(())
+    }
+    async fn domains_drop(&self, id: &str, sites: &crate::doors::Sites) -> Result<()> {
+        let at = format!("{}/{id}", Self::hostnames(sites));
+        match cf(&self.token, Method::Delete, &at, None).await {
+            Ok(_) => Ok(()),
+            // gone already?
+            Err(e) => {
+                let mut page = 1;
+                loop {
+                    let v = cf_whole(&self.token, Method::Get, &format!("{}?per_page=50&page={page}", Self::hostnames(sites)), None).await?;
+                    if v["result"].as_array().into_iter().flatten().any(|h| h["id"] == id) {
+                        return Err(e);
+                    }
+                    if page >= v["result_info"]["total_pages"].as_u64().unwrap_or(1) {
+                        return Ok(());
+                    }
+                    page += 1;
+                }
+            }
+        }
+    }
+}
+impl crate::tunnel::Api for CfApi {
+    async fn call(&self, method: &str, path: &str, body: Option<serde_json::Value>) -> std::result::Result<serde_json::Value, String> {
+        let method = match method {
+            "GET" => Method::Get,
+            "POST" => Method::Post,
+            "PUT" => Method::Put,
+            "DELETE" => Method::Delete,
+            other => return Err(format!("no such call: {other}")),
+        };
+        cf_whole(&self.token, method, path, body).await.map_err(|e| e.to_string())
+    }
+}
+impl CfApi {
+    fn sites<'a>(&'a self, sites: &'a crate::doors::Sites, doors: &crate::doors::Doors) -> crate::tunnel::Tunnels<'a, CfApi> {
+        crate::tunnel::Tunnels { api: self, account: &self.tunnels.account, sites, ours: doors.ours() }
+    }
 }
 impl crate::enrollment::Cloudflare for CfApi {
     async fn page(&mut self, what: crate::enrollment::Listing, page: u64) -> std::result::Result<(Vec<(String, String)>, u64), String> {
@@ -1500,6 +1778,9 @@ impl DurableObject for Controller {
             if request.operation == "box-tunnel" {
                 return self.box_tunnel(&request).await;
             }
+            if request.operation == "sites-door" {
+                return self.sites_door(&request).await;
+            }
             if request.operation == "box-release" {
                 let config = self.config()?;
                 let now = Date::now().as_millis() / 1000;
@@ -1538,13 +1819,14 @@ impl DurableObject for Controller {
                     | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement"
                     | "computer-create" | "computer-change" | "computers" | "image-builds" | "game-create" | "game-change" | "game-chip-in" | "games"
                     | "job-placed" | "inspect-effect" | "target" | "inspect" | "cancel"
+                    | "site-domain-add" | "site-domain-remove" | "site-domains" | "site-names"
             ) {
                 match self.accounts().await {
                     Ok(a) => Some(a),
                     Err(_) if matches!(request.operation.as_str(), "entitlement" | "entitlement-revoke") => None,
                     // an admin order is refused for it in words (503), not as a fault
                     Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-stop" | "job-status" | "pin-unowned" | "pin-claim" | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement" | "computer-create" | "computer-change" | "computers" | "image-builds" | "game-create" | "game-change" | "game-chip-in" | "games"
-                        | "job-placed" | "inspect-effect" | "target" | "inspect" | "cancel") => None,
+                        | "job-placed" | "inspect-effect" | "target" | "inspect" | "cancel" | "site-names" | "site-domain-add" | "site-domain-remove" | "site-domains") => None,
                     Err(e) => return Err(e),
                 }
             } else {
@@ -1580,6 +1862,11 @@ impl DurableObject for Controller {
             let net_changed = std::mem::take(&mut engine.net.changed);
             let compute_changed = std::mem::take(&mut engine.compute.changed);
             self.save(&engine)?;
+            // a domain just asked for is looked at within seconds, while the
+            // member is making its records
+            if matches!(request.operation.as_str(), "site-domain-add" | "site-domain-remove" | "site-names") {
+                self.arm_in(2).await?;
+            }
             // boxes whose things moved on the private networks, or with new
             // orders for their computers, ask again now: a box hinted at most
             // once a minute, what is paced kept and sent by the alarm
@@ -1645,6 +1932,16 @@ impl DurableObject for Controller {
                 console_log!("box tunnels not swept: {e}");
             }
         }
+        if let Err(e) = self.sites_step().await {
+            console_log!("sites' tunnel: {e}");
+        }
+        if let Err(e) = self.names_step().await {
+            console_log!("sites' names: {e}");
+        }
+        if let Err(e) = self.domains_step().await {
+            console_log!("sites' domains: {e}");
+        }
+        let stored = self.current()?;
         // readiness probes on what was read: they await the network, and
         // nothing may await between the read below and its save (a report
         // saved in between would be overwritten: its reply sequence reused,
@@ -1753,6 +2050,13 @@ impl DurableObject for Controller {
         // slow mode: four times as long while busy
         let wait = if reason.is_some() { if slow { 120 } else { 30 } } else { 600 + (Date::now().as_millis() / 1000) % 300 };
         let wait = deferred.map_or(wait, |d| wait.min(d));
+        // a change of the sites' tunnel under way goes on within the minute
+        let wait = if engine.doors.busy() { wait.min(30) } else { wait };
+        let name = Some(engine.doors.live_id()).filter(|id| !id.is_empty()).and_then(|id| engine.doors.names.next(id, Date::now().as_millis() / 1000));
+        let wait = name.map_or(wait, |d| wait.min(d.max(30)));
+        // a domain is looked at when it is due, never more than twice a minute
+        let domain = engine.sites_under.as_ref().and_then(|s| s.own.as_ref()).and_then(|_| engine.domains.next(Date::now().as_millis() / 1000));
+        let wait = domain.map_or(wait, |d| wait.min(d.max(30)));
         // a hint paced and kept goes within a minute (pace.rs)
         let wait = if self.pace.borrow().waiting() { wait.min(30) } else { wait };
         self.state.storage().set_alarm(std::time::Duration::from_secs(wait)).await?;
