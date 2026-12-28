@@ -53,22 +53,40 @@ pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String> 
 }
 
 pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R> {
-    if bytes.len() > 1 << 20 {
-        return None;
-    }
-    let e: Envelope = serde_json::from_slice(bytes).ok()?;
-    let body = e.body.into_bytes();
-    let r: R = serde_json::from_slice(&body).ok()?;
-    let signer: Key = hex_bytes(&e.signer)?.try_into().ok()?;
-    let sig: [u8; 64] = hex_bytes(&e.sig)?.try_into().ok()?;
+    by_its_signer(bytes, owner, repo).ok().filter(|(_, k)| signers.accepts(k)).map(|(r, _)| r)
+}
+
+/// Why bytes are no record here
+pub enum Not {
+    /// not a record as this version reads one
+    Read,
+    /// another repository's, or not signed by the key it names
+    Signed,
+}
+
+/// Whether these bytes have a signed record's shape, whatever is in it
+pub fn is_signed(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Envelope>(bytes).is_ok()
+}
+
+/// The repository's record with the key that signed it, whoever's that is
+pub fn by_its_signer<R: Record>(bytes: &[u8], owner: &Key, repo: &str) -> Result<(R, Key), Not> {
+    let read = || {
+        let e: Envelope = serde_json::from_slice(bytes).ok().filter(|_| bytes.len() <= 1 << 20)?;
+        let body = e.body.into_bytes();
+        let r: R = serde_json::from_slice(&body).ok()?;
+        let signer: Key = hex_bytes(&e.signer)?.try_into().ok()?;
+        let sig: [u8; 64] = hex_bytes(&e.sig)?.try_into().ok()?;
+        Some((r, body, signer, sig))
+    };
+    let (r, body, signer, sig) = read().ok_or(Not::Read)?;
     let ok = r.owner() == *owner
         && commonty_git_core::name::same_repo(r.repo(), repo)
         && r.shape_ok()
-        && signers.accepts(&signer)
         && VerifyingKey::from_bytes(&signer)
             .and_then(|k| k.verify_strict(&message(R::DIR, &body), &Signature::from_bytes(&sig)))
             .is_ok();
-    ok.then_some(r)
+    if ok { Ok((r, signer)) } else { Err(Not::Signed) }
 }
 
 fn hex_bytes(s: &str) -> Option<Vec<u8>> {
