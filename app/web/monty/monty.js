@@ -135,8 +135,10 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   function lead([screen, params]) { if (innerWidth < WIDE) toggle(false); document.dispatchEvent(new CustomEvent("monty-open", { detail: { screen, params } })); }
   // the member said yes: what the card said, and nothing else
   async function done(action, of) {
-    let end = { text: "That didn't work." };
-    try { if (of?.a?.action === action) end = await run(action, of.a.args, of.c, of.picked); } catch (e) { end = { text: String(e?.message ?? e) }; }
+    let end = { text: "That didn't work." }, ok = false;
+    try { if (of?.a?.action === action) { end = await run(action, of.a.args, of.c, of.picked); ok = true; } } catch (e) { end = { text: String(e?.message ?? e) }; }
+    // he may say that it is done from here on, and not before
+    if (of) await invoke("monty", { action: { do: "did", ask_id: of.id, ok } }).catch(() => { /* locked meanwhile: the conversation is gone */ });
     st = { ...st, lines: end.text ? [...st.lines, { who: "monty", text: end.text }] : st.lines, open: end.open ?? null, working: false };
     draw();
     if (end.go) lead(end.go);

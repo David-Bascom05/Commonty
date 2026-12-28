@@ -25,6 +25,7 @@ crate: pub mod route
 crate: pub mod routines
 crate: pub mod session
 crate: pub mod short
+crate: pub mod truth
 crate: pub mod types
 crate::actions: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AskWhy
 crate::actions: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AskWhy :: ByMode
@@ -600,6 +601,7 @@ crate::session: impl Session
 crate::session: impl Session :: pub fn approve(&mut self, ask_id: u64, choice: Choice, e: &Env) -> Vec<Event>
 crate::session: impl Session :: pub fn asks(&mut self, by: &str, away: bool)
 crate::session: impl Session :: pub fn close(&mut self)
+crate::session: impl Session :: pub fn did(&mut self, ask_id: u64, ok: bool)
 crate::session: impl Session :: pub fn finish(&mut self, backend: &dyn Generate, now: u64) -> usize
 crate::session: impl Session :: pub fn last_message_id(&self) -> Option<MessageId>
 crate::session: impl Session :: pub fn new(chat_id: &str, app: &str, place: &str, now: u64) -> Session
@@ -657,6 +659,9 @@ crate::short: pub enum Written :: Words(String)
 crate::short: pub fn free(text: &str, reg: &Registry, codes: &CodeTable, guides: &[Guide], whole: bool) -> Free
 crate::short: pub fn named(words: &str, codes: &CodeTable, whole: bool) -> Option<String>
 crate::short: pub fn parse(text: &str, codes: &CodeTable, choices: &[ChoicePoint], t: &Thresholds) -> Written
+crate::truth: impl Tongue
+crate::truth: pub fn sayable<'a>(message: &str, text: &'a str) -> &'a str
+crate::truth: pub fn told(message: &str, text: &str, done: &[String], card: bool) -> String
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps :: pub fields: usize
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps :: pub items: usize

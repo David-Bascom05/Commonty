@@ -94,6 +94,18 @@ pub(crate) fn told(reg: &Registry) -> String {
 /// A model forgets the DO now and then, or writes it small: that is one too
 const OPEN: [&str; 2] = ["do {", "{\"do\""];
 
+/// What a press on its card did, told of when he is asked about it
+pub(crate) fn did(action: &str, args: &Args) -> Option<String> {
+    let of = |n: &str| args.iter().find_map(|(k, v)| if let (true, Value::Str(s)) = (k == n, v) { Some(s.as_str()) } else { None });
+    Some(match action {
+        "search" => format!("Searched {} for “{}”.", of("in")?, of("for")?),
+        "pages.new" => format!("Made the page “{}”.", of("title")?),
+        "git.new-issue" => format!("Made the issue “{}”.", of("title")?),
+        "pages.new-event" => format!("Made the event “{}”.", of("title")?),
+        _ => return None,
+    })
+}
+
 /// Where a line that is to be done begins. `whole`: no more comes. Before
 /// that, a last line that may still become one counts
 pub(crate) fn begins(text: &str, whole: bool) -> Option<usize> {

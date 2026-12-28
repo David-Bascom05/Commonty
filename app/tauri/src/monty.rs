@@ -66,11 +66,13 @@ pub struct Talk {
     turn: AtomicU64,
     /// Settings changed what he remembers
     changed: AtomicBool,
+    /// which cards were done, for the next answer: `inner` may be held till then
+    did: Mutex<Vec<(u64, bool)>>,
 }
 
 impl Default for Talk {
     fn default() -> Self {
-        Talk { inner: Mutex::new(Inner { session: None, memory_ok: true, corrections_ok: true }), turn: AtomicU64::new(0), changed: AtomicBool::new(false) }
+        Talk { inner: Mutex::new(Inner { session: None, memory_ok: true, corrections_ok: true }), turn: AtomicU64::new(0), changed: AtomicBool::new(false), did: Mutex::default() }
     }
 }
 
@@ -310,6 +312,8 @@ enum Req {
     Stop,
     Press { id: u64 },
     Answer { ask_id: u64, choice: String },
+    /// the window did what a card said after its press, or could not
+    Did { ask_id: u64, ok: bool },
     Close,
     /// Settings, Monty: what he remembers, visible and editable
     MemoryList,
@@ -388,6 +392,11 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
             }
             return Ok(serde_json::json!({ "tours": tours(off), "who": backend.who().view() }));
         }
+        // (no answer being written ends for it)
+        Req::Did { ask_id, ok } => {
+            talk.did.lock().unwrap_or_else(|e| e.into_inner()).push((*ask_id, *ok));
+            return Ok(serde_json::json!({}));
+        }
         Req::Who => return Ok(serde_json::json!({ "who": backend.who().view() })),
         _ => {}
     }
@@ -429,6 +438,9 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
             }
             ensure(inner, store, &state, t);
             let s = inner.session.as_mut().ok_or("no session")?;
+            for (id, ok) in std::mem::take(&mut *talk.did.lock().unwrap_or_else(|e| e.into_inner())) {
+                s.did(id, ok);
+            }
             s.asks(&by.id(), by.away());
             s.send(&text, &env(backend, &settings, &registry, &guides, &state, t), &mut |words| {
                 let go = talk.turn.load(Ordering::SeqCst) == mine;
