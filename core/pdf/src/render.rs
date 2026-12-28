@@ -533,7 +533,7 @@ impl R<'_> {
             return;
         }
         // device -> unit square
-        let inv = |x: f64, y: f64| {
+        let inv = move |x: f64, y: f64| {
             let (dx, dy) = (x - c[4], y - c[5]);
             ((c[3] * dx - c[2] * dy) / det, (-c[1] * dx + c[0] * dy) / det)
         };
@@ -553,33 +553,72 @@ impl R<'_> {
             let o = (iy * pic.width + ix) * 4;
             [pic.rgba[o] as f64, pic.rgba[o + 1] as f64, pic.rgba[o + 2] as f64, pic.rgba[o + 3] as f64]
         };
-        for py in by0..by1 {
-            if py % 64 == 0 && self.cancel.stopped() {
-                return;
-            }
-            for px in bx0..bx1 {
-                let (u, v) = inv(px as f64 + 0.5, py as f64 + 0.5);
-                if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
-                    continue;
-                }
-                // bilinear between the four nearest samples
-                let (fx, fy) = (u * pw - 0.5, (1.0 - v) * ph - 0.5);
-                let (ix, iy) = (fx.floor() as i64, fy.floor() as i64);
-                let (tx, ty) = (fx - ix as f64, fy - iy as f64);
-                let (a, b, c2, d) = (at(ix, iy), at(ix + 1, iy), at(ix, iy + 1), at(ix + 1, iy + 1));
-                let mix = |k: usize| (a[k] * (1.0 - tx) + b[k] * tx) * (1.0 - ty) + (c2[k] * (1.0 - tx) + d[k] * tx) * ty;
-                let mut k = mix(3) / 255.0 * gs.fa;
-                if let Some(m) = &gs.clip {
-                    k *= m.data[py * self.bm.width + px] as f64 / 255.0;
-                }
-                if k <= 0.0 {
-                    continue;
-                }
-                let rgb = if pic.stencil { [gs.fill[0] as f64, gs.fill[1] as f64, gs.fill[2] as f64] } else { [mix(0), mix(1), mix(2)] };
-                let o = (py * self.bm.width + px) * 4;
-                self.bm.put(o, rgb, k);
-            }
+        if self.bm.off || bx0 >= bx1 || by0 >= by1 {
+            return;
         }
+        // a picture that stands upright has each column's place once for all rows
+        let upright = c[1] == 0.0 && c[2] == 0.0;
+        // it has a sample for each dot, as `load` made it: they are taken as they are
+        let fits = upright && (pw - c[0].abs()).abs() <= 1.0 && (ph - c[3].abs()).abs() <= 1.0;
+        // where a dot lies between the samples of its row or column: the one before it and how far on
+        let between = |at: f64, n: f64| {
+            if fits {
+                return ((at * n) as i64, 0.0);
+            }
+            let f = at * n - 0.5;
+            (f.floor() as i64, f - f.floor())
+        };
+        let columns: Vec<Option<(i64, f64)>> = if upright {
+            (bx0..bx1).map(|px| inv(px as f64 + 0.5, 0.0).0).map(|u| (0.0..1.0).contains(&u).then(|| between(u, pw))).collect()
+        } else { vec![] };
+        let (width, blend, clip, cancel) = (self.bm.width, self.bm.blend, gs.clip.as_ref(), self.cancel);
+        let fill = [gs.fill[0] as f64, gs.fill[1] as f64, gs.fill[2] as f64];
+        let plain = fits && !pic.stencil && blend == Blend::Normal && gs.fa == 1.0 && clip.is_none();
+        let runs = crate::bands::runs(by1 - by0, (by1 - by0) * (bx1 - bx0));
+        crate::bands::each(&mut self.bm.data[by0 * width * 4..by1 * width * 4], width * 4, runs, |run, out| {
+            for (row, py) in out.chunks_exact_mut(width * 4).zip(run.start + by0..) {
+                if py % 64 == 0 && cancel.stopped() {
+                    return;
+                }
+                let v = inv(0.0, py as f64 + 0.5).1;
+                if upright && !(0.0..1.0).contains(&v) {
+                    continue;
+                }
+                let level = between(1.0 - v, ph);
+                for px in bx0..bx1 {
+                    let ((ix, tx), (iy, ty)) = if upright {
+                        let Some(across) = columns[px - bx0] else { continue };
+                        (across, level)
+                    } else {
+                        let (u, v) = inv(px as f64 + 0.5, py as f64 + 0.5);
+                        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+                            continue;
+                        }
+                        (between(u, pw), between(1.0 - v, ph))
+                    };
+                    if plain {
+                        let o = (iy as usize).min(pic.height - 1) * pic.width + (ix as usize).min(pic.width - 1);
+                        let s = &pic.rgba[o * 4..o * 4 + 4];
+                        if s[3] == 255 {
+                            row[px * 4..px * 4 + 4].copy_from_slice(s);
+                            continue;
+                        }
+                    }
+                    // bilinear between the four nearest samples
+                    let (a, b, c2, d) = (at(ix, iy), at(ix + 1, iy), at(ix, iy + 1), at(ix + 1, iy + 1));
+                    let mix = |k: usize| (a[k] * (1.0 - tx) + b[k] * tx) * (1.0 - ty) + (c2[k] * (1.0 - tx) + d[k] * tx) * ty;
+                    let mut k = mix(3) / 255.0 * gs.fa;
+                    if let Some(m) = clip {
+                        k *= m.data[py * width + px] as f64 / 255.0;
+                    }
+                    if k <= 0.0 {
+                        continue;
+                    }
+                    let rgb = if pic.stencil { fill } else { [mix(0), mix(1), mix(2)] };
+                    blend.put(&mut row[px * 4..px * 4 + 4], rgb, k);
+                }
+            }
+        });
     }
 
     /// Paints a shading through `mask` (the shape it fills; none is everywhere) and the clip
@@ -841,8 +880,7 @@ impl R<'_> {
                 return Some(f.clone());
             }
         }
-        let obj = self.doc.resolve(entry);
-        let f = Arc::new(Font::load(self.doc, obj.as_dict()?, self.cancel));
+        let f = self.doc.font(entry, self.cancel)?;
         if let Object::Ref(r) = entry {
             if self.fonts.len() < 1024 {
                 self.fonts.insert(*r, f.clone());
@@ -889,10 +927,10 @@ impl R<'_> {
                     let st = Stroke { width: 0.6, cap: Cap::Butt, join: Join::Miter, miter_limit: 10.0, dash: vec![], phase: 0.0 };
                     self.bm.fill(&stroke(&p.polys(), &st), Rule::NonZero, gs.fill, gs.fa * 0.5, gs.clip.as_ref());
                 }
-                if let Some(cmds) = outline(&font, &g) {
+                if let Some(cmds) = font.drawn.get(g.code, || outline(&font, &g).map(Arc::new)) {
                     let m = Mat([gs.size * gs.th, 0.0, 0.0, gs.size, 0.0, gs.rise]).then(*tm).then(gs.ctm);
                     let mut p = Path::default();
-                    for c in cmds {
+                    for c in cmds.iter().copied() {
                         match c {
                             Cmd::Move(x, y) => p.move_to(m.apply(x, y)),
                             Cmd::Line(x, y) => p.line_to(m.apply(x, y)),

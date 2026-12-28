@@ -57,6 +57,16 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "extract" {
         return extract(device, action);
     }
+    if action["do"] == "pictures" {
+        return own_files(device, action, &PICTURES);
+    }
+    if action["do"] == "picture" {
+        let name = action["name"].as_str().ok_or("no such file")?;
+        if !own_files(device, action, &PICTURES)?.as_array().is_some_and(|all| all.iter().any(|n| n == name)) {
+            return Err("no such file".into());
+        }
+        return picture(device, action, &device.get_file(name)?);
+    }
     sessions(device, |s| s.handle(action))?
 }
 
@@ -73,6 +83,16 @@ pub fn link(device: &Device, action: &Value) -> Result<String, String> {
 /// shown (the app then shows its file card)
 pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String> {
     sessions(device, |s| s.open(bytes, &commonty_pdf::Cancel::new()).map_err(|e: Failure| e.to_string()))?
+}
+
+/// The PDF just opened, its first page begun for a window `room` wide (`Viewer::begin`) while the window is
+/// told of it
+pub fn begun(device: &Device, id: u64, room: Option<(f64, f64)>) -> Result<u64, String> {
+    if let Some(draw) = sessions(device, |s| s.get(id))?.and_then(|v| v.begin(room)) {
+        // locked meanwhile: whoever asks for the page is told so
+        device.behind("pdf", move |_| draw());
+    }
+    Ok(id)
 }
 
 /// A mail's attachment, which is only read; `name` is what a copy of it is called
@@ -120,7 +140,7 @@ fn keep(device: &Device, id: u64, kept: Kept) -> Result<(), String> {
     s.memory(|o: &mut Open| {
         let Open(open, files) = o;
         // those closed since are let go
-        files.retain(|id, _| open.get(*id).is_some());
+        files.retain(|id, _| open.holds(*id));
         files.insert(id, kept);
     })
     .ok_or_else(|| "locked".to_string())
@@ -144,9 +164,27 @@ fn guests(device: &Device, action: &Value) -> Result<Guests, String> {
 
 /// The person's own PDFs, whose pages can be put into one of them
 fn addable(device: &Device, action: &Value) -> Result<Value, String> {
+    own_files(device, action, &["pdf"])
+}
+
+/// The endings of the pictures that can be put on a page
+pub const PICTURES: [&str; 3] = ["jpg", "jpeg", "png"];
+
+/// A picture for a page of an open PDF of the person's own, held until it is saved
+pub fn picture(device: &Device, action: &Value, file: &[u8]) -> Result<Value, String> {
+    own(device, action)?.1.hold(file, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())
+}
+
+/// Whether a picture can be put into it, asked before the person picks one
+pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String> {
+    own(device, action).map(drop)
+}
+
+// the person's own files with one of these endings
+fn own_files(device: &Device, action: &Value, endings: &[&str]) -> Result<Value, String> {
     own(device, action)?;
     let mut names: Vec<String> = device.things()?.into_iter().filter(|t| t.namespace.is_none() && !t.name.starts_with(".commonty/")).map(|t| t.name).collect();
-    names.retain(|n| n.char_indices().rev().nth(3).is_some_and(|(i, _)| n[i..].eq_ignore_ascii_case(".pdf")));
+    names.retain(|n| n.rsplit_once('.').is_some_and(|(_, end)| endings.iter().any(|e| end.eq_ignore_ascii_case(e))));
     Ok(json!(names))
 }
 
@@ -159,6 +197,10 @@ fn add(device: &Device, action: &Value) -> Result<Value, String> {
     }
     let cannot = |e: String| format!("“{}” cannot be added: {e}", last(name));
     let id = open(device, device.get_file(name)?).map_err(cannot)?;
+    if sessions(device, |s| s.locked(id))? {
+        sessions(device, |s| s.close(id))?;
+        return Err(cannot(Failure::Encrypted.to_string()));
+    }
     let viewer = sessions(device, |s| s.get(id))?.ok_or("locked")?;
     if let Err(e) = viewer.may_arrange(&commonty_pdf::Cancel::new()) {
         sessions(device, |s| s.close(id))?;
@@ -250,7 +292,30 @@ static DRAWING: AtomicUsize = AtomicUsize::new(0);
 const AT_ONCE: usize = 3;
 const WAIT_MS: u64 = 10_000;
 
-/// The `pdf:` scheme: "/<session>/<page>/<scale>" answers with that page as a
+/// A page's turn to be drawn, over when it is dropped
+pub struct Turn;
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        DRAWING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Waits until fewer than `AT_ONCE` pages are drawn; None: it took too long,
+/// or nobody waits for it `still`
+pub fn turn(still: impl Fn() -> bool) -> Option<Turn> {
+    let waited = std::time::Instant::now();
+    while DRAWING.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
+        DRAWING.fetch_sub(1, Ordering::SeqCst);
+        if !still() || waited.elapsed().as_millis() as u64 > WAIT_MS {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Some(Turn)
+}
+
+/// The `pdf:` scheme: "/<session>/<page>/<scale>" (and "/whole", with its marks), or "/<session>/begun", answers with that page as a
 /// PNG, drawn on a thread of this sitting, stoppable and bounded in time
 pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder) {
     let responder = Arc::new(std::sync::Mutex::new(Some(responder)));
@@ -272,22 +337,12 @@ pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder
     let started = {
         let answer = answer.clone();
         device.behind("pdf", move |sitting| {
-            let mut it = path.trim_start_matches('/').split('/');
-            let asked = (|| Some((it.next()?.parse::<u64>().ok()?, it.next()?.parse::<usize>().ok()?, it.next()?.parse::<f64>().ok()?)))();
-            let Some((id, page, scale)) = asked else { return answer(404, b"bad address".to_vec()) };
+            let Some((id, which)) = commonty_shared_pdf::asked(&path) else { return answer(404, b"bad address".to_vec()) };
             // the viewer is taken out of the sitting's memory, and drawn outside it
             let Some(Some(viewer)) = sitting.memory(|o: &mut Open| o.0.get(id)) else { return answer(404, b"not open".to_vec()) };
-            let waited = std::time::Instant::now();
-            while DRAWING.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
-                DRAWING.fetch_sub(1, Ordering::SeqCst);
-                if !sitting.now() || waited.elapsed().as_millis() as u64 > WAIT_MS {
-                    return answer(503, b"busy".to_vec());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            let stop = commonty_pdf::Cancel::new();
-            let out = viewer.tile(page, scale, &stop);
-            DRAWING.fetch_sub(1, Ordering::SeqCst);
+            let Some(mine) = turn(|| sitting.now()) else { return answer(503, b"busy".to_vec()) };
+            let out = viewer.picture(which, &commonty_pdf::Cancel::new());
+            drop(mine);
             match out {
                 Ok(png) if sitting.now() => answer(200, png),
                 Ok(_) => answer(404, b"locked".to_vec()),
@@ -430,6 +485,39 @@ mod tests {
         let d = commonty_pdf::Document::open(f.to_vec(), commonty_pdf::Limits::default(), &commonty_pdf::Cancel::new()).unwrap();
         let c = commonty_pdf::Cancel::new();
         d.pages(&c).unwrap().iter().any(|p| d.page_text(p, &c).unwrap().plain().contains(what)) || f.windows(what.len()).any(|w| w == what.as_bytes())
+    }
+
+    #[test]
+    fn a_picture_of_the_persons_own_goes_onto_a_page_and_nothing_else_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let png = commonty_pdf::raster::Bitmap::new(30, 20, 1000).unwrap().to_png().unwrap();
+        d.save_file("Holiday/Beach.PNG", &png).unwrap();
+        d.save_file("torn.jpg", b"no picture").unwrap();
+        d.save_file("notes.txt", b"words").unwrap();
+        let id = json!(open_file(&d, N.into()).unwrap());
+        let ask = |a: Value| { let mut a = a; a["session"] = id.clone(); handle(&d, &a) };
+        let names = ask(json!({ "do": "pictures" })).unwrap();
+        let mut names: Vec<&str> = names.as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        names.sort();
+        assert_eq!(names, ["Holiday/Beach.PNG", "torn.jpg"]);
+        for name in ["notes.txt", N, "gone.png", "../Holiday/Beach.PNG"] {
+            assert!(ask(json!({ "do": "picture", "name": name })).is_err(), "{name}");
+        }
+        assert!(ask(json!({ "do": "picture", "name": "torn.jpg" })).unwrap_err().contains("Only JPEG and PNG"));
+        assert_eq!(ask(json!({ "do": "picture", "name": "Holiday/Beach.PNG" })).unwrap(), json!({ "picture": 0, "w": 30, "h": 20 }));
+        let mark = json!({ "page": 0, "kind": "picture", "color": "#000000", "text": "", "picture": 0, "from": [10, 20], "to": [70, 60] });
+        let new = ask(json!({ "do": "save", "marks": { "gone": [], "new": [mark] } })).unwrap();
+        assert_eq!(handle(&d, &json!({ "do": "marks", "session": new["session"], "page": 0 })).unwrap()["marks"][0]["kind"], "picture");
+        assert!(d.get_file(N).unwrap().starts_with(&file) && d.get_file("Holiday/Beach.PNG").unwrap() == png);
+        // a mail's PDF takes none, nor does one that is closed
+        let mail = open_attached(&d, "lease.pdf".into(), file).unwrap();
+        for session in [json!(mail), id.clone(), json!(null)] {
+            for a in [json!({ "do": "pictures", "session": session }), json!({ "do": "picture", "name": "Holiday/Beach.PNG", "session": session })] {
+                assert!(handle(&d, &a).is_err(), "{a}");
+            }
+            assert!(takes_pictures(&d, &json!({ "session": session })).is_err());
+        }
     }
 
     #[test]

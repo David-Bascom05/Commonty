@@ -13,23 +13,31 @@
 mod anew;
 mod append;
 mod arrange;
+mod crop;
 mod cut;
 mod forms;
 mod join;
 pub mod lines;
+mod made;
 mod marks;
+mod photo;
 mod redact;
 mod retype;
 mod rewrite;
+mod totals;
 mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
-pub use forms::{fields, fill, has_form, has_sums, Field, Kind};
+pub use crop::{crop, LEAST_PAGE};
+pub use forms::{fields, fill, has_form, has_sums, totals, Field, Kind};
 pub use join::join;
-pub use marks::{laid, mark, marks, stamped, tall, unmarked, words, Bounds, Change, Found, Mark, Shape, Stamped, Word, BOLD, FRAME};
+pub use made::{make, Made, Making, Of, LEAST_FIELD};
+pub use marks::{laid, mark, marks, stamped, tall, unmarked, words, Answer, Bounds, Change, Figure, Found, Mark, Shape, Stamped, Word, BOLD, FRAME};
+pub use photo::{pictured, Photo, MOST_FILE};
 pub use redact::{redact, Redacted};
 pub use retype::{retype, typed, Typed};
 pub use rewrite::may_delete;
+pub use totals::{How, Total};
 
 use std::fmt;
 
