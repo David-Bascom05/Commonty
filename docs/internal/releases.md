@@ -65,6 +65,9 @@ below).
 `.github/release/workers.py deploy --rev <commit>` deploys every Worker of
 `fleet/workers.json` whose code or declared settings changed, then checks all
 of them; `verify` checks only, `deploy --dry-run` says what would change.
+An older commit does not replace a newer one: the deploy fails and says which
+one is live. To go back on purpose, give `--repo` a plain copy of the older
+commit (`git archive`) and `--rev` its full id.
 The token is `CLOUDFLARE_API_TOKEN` or `--token-file`. A Worker's first
 deploy, and setting a secret, are by hand: its deploy script
 (`workers/*/deploy.sh`, `core/*/worker/deploy.sh`, `commonty alerts|storage|unlock
