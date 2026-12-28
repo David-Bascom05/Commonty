@@ -260,6 +260,7 @@ crate::recipe: impl Recipe
 crate::recipe: impl Recipe :: pub fn adjust(&self, rgba: &mut[u8])
 crate::recipe: impl Recipe :: pub fn blurs(&self) -> bool
 crate::recipe: impl Recipe :: pub fn check(&self) -> Result<(), String>
+crate::recipe: impl Recipe :: pub fn frame(&self, w: u32, h: u32) -> (u32, u32, u32, u32)
 crate::recipe: impl Recipe :: pub fn is_empty(&self) -> bool
 crate::recipe: impl Recipe :: pub fn solid(self) -> Self
 crate::recipe: pub const FILTERS: [(&str, &[(Look, f32)]); 9]

@@ -150,7 +150,8 @@ impl Entry {
         self.labels.iter().any(|l| l == ARCHIVED)
     }
 
-    fn matches(&self, f: &Filter) -> bool {
+    /// Whether a list with this filter shows it
+    pub fn matches(&self, f: &Filter) -> bool {
         let text = |t: &str| {
             let t = t.to_lowercase();
             self.subject.to_lowercase().contains(&t)
