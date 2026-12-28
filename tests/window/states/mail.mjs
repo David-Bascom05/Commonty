@@ -187,6 +187,9 @@ await look({
         await p.resize(960, 680);
         await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "boiler" }))`);
         await see(`(() => { const h = document.querySelector(".list-head h1"); return h.textContent === "Results" && h.scrollWidth <= h.clientWidth; })()`, "a search's heading is cut off in a window as it opens");
+        // a day in a search is sent as the moment it began here; one there is not stays as typed
+        await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "loud after:2026-03-09 before:2026 before:2026-1 after:2026-13" }))`);
+        await see(`window.__mail.some((a) => a.do === "list" && a.filter.text === "loud after:" + new Date(2026, 2, 9) / 1000 + " before:" + new Date(2026, 0, 1) / 1000 + " before:" + new Date(2026, 0, 1) / 1000 + " after:2026-13")`, "a day in a search does not reach the app as a moment");
         await p.run(`document.querySelector('.list-head [aria-label="Clear search"]').click()`);
         await p.resize(1280, 720);
         await see(there("1"), "the list does not come back after a search");
