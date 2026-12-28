@@ -24,6 +24,7 @@ pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
 pub mod kept;
+pub mod links;
 pub mod net;
 pub mod notify;
 pub mod online;
@@ -66,6 +67,8 @@ mod e2e_no_lock;
 mod e2e_adding;
 #[cfg(all(test, unix))]
 mod e2e_take;
+#[cfg(all(test, unix))]
+mod e2e_links;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]

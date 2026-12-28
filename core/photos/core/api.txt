@@ -8,6 +8,7 @@ crate: pub mod pack
 crate: pub mod raw
 crate: pub mod recipe
 crate: pub mod takeout
+crate: pub mod whereabouts
 crate: pub use commonty_storage_media::fingerprint
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
 crate::exif: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub camera: Option<String>
@@ -275,3 +276,7 @@ crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub title: Option<String>
 crate::takeout: pub fn pair(paths: &[String]) -> BTreeMap<&str, &str>
 crate::takeout: pub fn parse(json: &[u8]) -> Option<Sidecar>
+crate::whereabouts: impl Tiff
+crate::whereabouts: pub fn blank(b: &mut[u8])
+crate::whereabouts: pub fn index(b: &mut[u8])
+crate::whereabouts: pub fn says_where(b: &[u8]) -> bool

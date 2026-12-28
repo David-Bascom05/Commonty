@@ -1,0 +1,453 @@
+// The page a link opens, in a real browser (docs/design/links.md): what is
+// shared is seen, played from its middle and saved whole; a password is asked
+// for; an ended link says so; what was shared is never run, whatever it is
+// named and holds; nothing is asked of anywhere else; the key is sent to nobody.
+//   node page.mjs <the page's files> <core/links> <chromium> <ffmpeg> [folder for pictures]
+// The door is made up here, and seals as core/links does: that both seal alike
+// is held by core/links/tests/vectors.json, which is opened here too.
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
+import { browser, page } from "../window/corner.mjs";
+
+const [files, core, chromium, ffmpeg, pictures] = process.argv.slice(2);
+const { subtle } = globalThis.crypto;
+const bad = [];
+let held = 0;
+const check = (what, ok, got = "") => { if (ok) held++; else bad.push(`${what}${got === "" ? "" : `: ${JSON.stringify(got)}`}`); };
+const text = new TextEncoder(), hex = (b) => Buffer.from(b).toString("hex"), cat = (...a) => Buffer.concat(a.map((x) => Buffer.from(x)));
+
+// ---- the keys and the seals
+
+const derived = async (from, what) => new Uint8Array(await subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: text.encode(`commonty link v1 ${what}`) }, await subtle.importKey("raw", from, "HKDF", false, ["deriveBits"]), 256));
+const gcm = async (key, iv, additionalData, data) => new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv, additionalData }, await subtle.importKey("raw", key, "AES-GCM", false, ["encrypt"]), data));
+const SEGMENT = 256 * 1024;
+
+async function link({ title, items, password = null, kind = "files", coming, adds, secret = crypto.getRandomValues(new Uint8Array(32)) }) {
+  const id = await derived(secret, "id");
+  let list = await derived(secret, "list"), proof = null;
+  if (password) {
+    const typed = await subtle.importKey("raw", text.encode(password), "PBKDF2", false, ["deriveBits"]);
+    const both = cat(secret, new Uint8Array(await subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: await derived(secret, "password salt"), iterations: 600_000 }, typed, 256)));
+    [list, proof] = [await derived(both, "list with password"), await derived(both, "proof")];
+  }
+  const packs = {}, said = [];
+  let n = 0, at = 0, out = [];
+  const sealed1 = async (data) => {
+    const key = crypto.getRandomValues(new Uint8Array(32)), from = at, many = Math.max(1, Math.ceil(data.length / SEGMENT));
+    for (let i = 0; i < many; i++) {
+      const iv = Buffer.alloc(12);
+      iv.writeUInt32BE(i, 7);
+      iv[11] = i + 1 === many ? 1 : 0;
+      const s = await gcm(key, iv, text.encode("commonty link part v1"), data.subarray(i * SEGMENT, (i + 1) * SEGMENT));
+      out.push(s);
+      at += s.length;
+    }
+    return { pack: n, at: from, size: data.length, key: hex(key) };
+  };
+  for (const [name, data, about, small = {}] of items) {
+    const parts = { whole: await sealed1(data) };
+    for (const [what, d] of Object.entries(small)) parts[what] = await sealed1(d);
+    said.push({ name, parts, about });
+  }
+  packs[n++] = cat(...out);
+  let plain = Buffer.from(JSON.stringify({ kind, title, items: said, coming, adds }));
+  plain = cat(plain, Buffer.alloc(4096 - 28 - (plain.length - (4096 - 28)) % 4096 % 4096, " ")).subarray(0, Math.ceil((plain.length + 28) / 4096) * 4096 - 28);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = cat(iv, await gcm(list, iv, cat(text.encode("commonty link list v1"), id), plain));
+  return { id: hex(id), hash: Buffer.from(cat([1], secret)).toString("base64url"), secret, packs, list: sealed, proof: proof && hex(proof) };
+}
+
+// ---- the door
+
+const TYPES = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
+// the page's rules, as the box's program sends them
+const rules = /RULES: &str = "([^;]+(?:;[^"]*)?)"/s.exec(await readFile(join(core, "boxes/src/serving.rs"), "utf8"))[1].replace(/\\\n\s*/g, "");
+const links = new Map(), asked = [], came = new Map();
+let slow = 0, busy = 0, lost = 0;
+const door = createServer(async (req, res) => {
+  const url = new URL(req.url, "http://x");
+  asked.push({ url: req.url, headers: JSON.stringify(req.headers), method: req.method });
+  const say = (status, headers = {}, body = "") => { res.writeHead(status, { "x-content-type-options": "nosniff", ...headers }); res.end(body); };
+  if (url.pathname === "/") return say(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": rules, "referrer-policy": "no-referrer" }, await readFile(join(files, "index.html")));
+  const file = /^\/_\/([\w./-]+)$/.exec(url.pathname)?.[1];
+  if (file && !file.includes("..") && TYPES[extname(file)]) {
+    return readFile(join(files, file)).then((b) => say(200, { "content-type": TYPES[extname(file)], "service-worker-allowed": "/" }, b), () => say(404));
+  }
+  const [, into, given] = /^\/v1\/added\/([0-9a-f]{64})\/([0-9a-f]{64})$/.exec(url.pathname) ?? [];
+  if (into) {
+    const l = links.get(into), at = Number(url.searchParams.get("at")), of = Number(url.searchParams.get("of")), body = [];
+    for await (const b of req) body.push(b);
+    if (!l?.takes) return say(404);
+    if (l.proof && req.headers["link-proof"] !== l.proof) return say(401);
+    if (l.full) return say(507);
+    if (busy > 0) { busy--; return say(429, { "retry-after": "1" }); }
+    const one = came.get(given) ?? { of, bytes: Buffer.alloc(0) }, piece = Buffer.concat(body);
+    if (at !== one.bytes.length || piece.length > 4 << 20 || at + piece.length > of) return say(409, { "link-have": String(one.bytes.length) });
+    one.bytes = Buffer.concat([one.bytes, piece]);
+    came.set(given, one);
+    // the answer is lost on its way: the page asks again and hears how far it is
+    if (lost > 0) { lost--; return req.socket.destroy(); }
+    return say(200, { "link-have": String(one.bytes.length) });
+  }
+  const [, id, pack] = /^\/v1\/packs\/([0-9a-f]{64})\/(list|\d+)$/.exec(url.pathname) ?? [];
+  const l = links.get(id);
+  if (!l) return say(404);
+  if (l.proof && req.headers["link-proof"] !== l.proof) return say(401);
+  if (busy > 0) { busy--; return say(429, { "retry-after": "1" }); }
+  if (l.late) return say(429, { "retry-after": "5000" });
+  const all = pack === "list" ? l.list : l.packs[pack], from = Number(url.searchParams.get("from")), to = Number(url.searchParams.get("to"));
+  if (!all || !(from < to && to <= all.length && to - from <= 4 << 20)) return say(404);
+  if (slow) await new Promise((r) => setTimeout(r, slow));
+  say(200, { "content-type": "application/octet-stream", "link-length": String(all.length), "content-disposition": "attachment", "content-security-policy": "sandbox; default-src 'none'" }, all.subarray(from, to));
+});
+await new Promise((done) => door.listen(0, "127.0.0.1", done));
+const site = `http://127.0.0.1:${door.address().port}/`;
+
+// ---- what is shared
+
+function png(w, h) {
+  const rows = Buffer.concat(Array.from({ length: h }, (_, y) => Buffer.from([0, ...Array.from({ length: w }, (_, x) => [40 + x, 90 + y, 160]).flat()])));
+  const chunk = (type, data) => { const b = cat(text.encode(type), data), n = Buffer.alloc(4), c = Buffer.alloc(4); n.writeUInt32BE(data.length); c.writeUInt32BE(crc32(b)); return cat(n, b, c); };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head.set([8, 2, 0, 0, 0], 8);
+  return cat([137, 80, 78, 71, 13, 10, 26, 10], chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", new Uint8Array()));
+}
+const dir = await mkdtemp(join(tmpdir(), "links-"));
+execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=40", "-f", "lavfi", "-i", "sine=frequency=440:duration=40", "-c:v", "libvpx", "-b:v", "1500k", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libvorbis", join(dir, "film.webm")]);
+const film = await readFile(join(dir, "film.webm"));
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/OpenAction<</S/JavaScript/JS(app.alert\\(1\\))>>>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n");
+const RUNS = "try{(window.top||window).ran=1}catch(e){};fetch('/ran');";
+const HOSTILE = {
+  "page.html": `<!doctype html><script>${RUNS}</script><img src=x onerror="${RUNS}">`,
+  "drawing.svg": `<svg xmlns="http://www.w3.org/2000/svg" onload="${RUNS}"><script>${RUNS}</script></svg>`,
+  "notes.md": `# Hello\n\n<script>${RUNS}</script>\n<img src=x onerror="${RUNS}">\n\n[press](javascript:${encodeURIComponent(RUNS)}) [out](https://elsewhere.example/)\n\n![p](https://elsewhere.example/p.png)\n`,
+  "script.js": RUNS,
+  "not a picture.png": `<!doctype html><script>${RUNS}</script>`,
+  "not a film.webm": `<!doctype html><script>${RUNS}</script>`,
+  "not a paper.pdf": `<!doctype html><script>${RUNS}</script>`,
+  '<img src=x onerror="fetch(`\/ran`)">.txt': "a name that is markup",
+  "../../out of here.txt": "climbs",
+};
+const long = Buffer.from(Array.from({ length: 3_000_000 }, (_, i) => (i * 7 + (i >> 9)) & 255));
+const items = [
+  ["beach.png", png(300, 200)], ["film.webm", film], ["long.bin", long], ["empty.txt", Buffer.alloc(0)], ["plan.txt", Buffer.from("Open the house\nin May")], ["a paper.pdf", PDF],
+  ["Dinner/soup.md", Buffer.from("# Soup\n\n- onions\n")], ["Dinner/Summer/bread.txt", Buffer.from("flour")],
+  ...Object.entries(HOSTILE).map(([n, d]) => [`Odd/${n}`, Buffer.from(d)]),
+];
+const all = await link({ title: "Lake house <b>2027</b>", items });
+const one = await link({ title: "beach.png", items: [items[0]] });
+const secret = await link({ title: "Only for Oma", items: [items[4]], password: "caf\u00e9 au lait" });
+for (const l of [all, one, secret]) links.set(l.id, l);
+
+// ---- the page
+
+const b = await browser(chromium);
+const shot = async (p, name) => { if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${name}.png`), await p.shot()); } };
+// what is saved is kept here instead of on a disk
+const SAVED = `window.saved = []; const real = URL.createObjectURL; const blobs = new Map();
+  URL.createObjectURL = (b) => { const u = real.call(URL, b); blobs.set(u, b); return u; };
+  HTMLAnchorElement.prototype.click = function () { window.saved.push({ name: this.download, blob: blobs.get(this.href), type: blobs.get(this.href)?.type }); };
+  delete window.showSaveFilePicker;`;
+const open = async (hash, o = {}) => { const p = await page(b, { width: 1100, height: 760, script: SAVED, ...o }); await p.open(`${site}#${hash}`); return p; };
+const press = (p, find) => p.run(`(${find}).click()`);
+const row = (name) => `[...document.querySelectorAll(".lk-open")].find((r) => r.querySelector("b").textContent === ${JSON.stringify(name)})`;
+const words = (p) => p.run("document.body.innerText");
+const settled = (p) => p.until("document.querySelector('.lk-stage') && !document.querySelector('.lk-stage > .c-spin')", "what is open");
+const bytesOf = (p) => p.run("saved.at(-1).blob.arrayBuffer().then((b) => crypto.subtle.digest('SHA-256', b)).then((d) => Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, '0')).join(''))");
+const sha = async (d) => hex(await subtle.digest("SHA-256", d));
+
+async function vectors() {
+  // the page's own code against what the Rust is held to
+  const { openList, openSegment, keys, read, Newer } = await import(join(files, "site/opens.js"));
+  const v = JSON.parse(await readFile(join(core, "tests/vectors.json"), "utf8"));
+  const l = read(`#AQIC${"AgIC".repeat(10)}`), un = (s) => new Uint8Array(Buffer.from(s, "hex"));
+  const k = await keys(l), w = await keys(l, "correct horse");
+  check("the keys are core/links's", hex(k.id) === v.open.id && hex(k.list) === v.open.list && hex(w.list) === v.password.list && hex(w.proof) === v.password.proof);
+  const list = await openList(un(v.open.sealed), k);
+  check("a list opens", list.title === "Pinned");
+  const part = list.items[0].parts.whole;
+  const key = await subtle.importKey("raw", un(part.key), "AES-GCM", false, ["decrypt"]);
+  check("a part opens", Buffer.from(await openSegment(key, part.size, 0, un(v.part))).toString() === "hello");
+  const { sealer } = await import(join(files, "site/adds.js"));
+  const curve = { name: "ECDH", namedCurve: "P-256" }, a = v.added;
+  const own = { privateKey: await subtle.importKey("jwk", a.own, curve, true, ["deriveBits"]), publicKey: await subtle.importKey("jwk", { ...a.own, d: undefined }, curve, true, []) };
+  const made = await sealer({ to: a.to }, un(a.id), new File(["hello"], "Größe.txt"), own);
+  check("what is added is sealed as core/links opens it", hex(await made.bytes(0, made.length)) === a.sealed);
+  let newer = false;
+  try { read(`#BQIC${"AgIC".repeat(10)}`); } catch (e) { newer = e instanceof Newer; }
+  check("another version is not taken for this one", newer && read("#abc") === null && read("") === null);
+}
+
+async function seen() {
+  busy = 2; // the box asks for a moment first
+  const p = await open(all.hash);
+  await p.until("document.querySelector('.lk-list')", "the list");
+  check("the title is text", await p.run("document.querySelector('h1').textContent") === "Lake house <b>2027</b>");
+  check("folders and files", (await p.run("[...document.querySelectorAll('.lk-open b')].map((b) => b.textContent).join('|')")) === "Dinner|Odd|a paper.pdf|beach.png|empty.txt|film.webm|long.bin|plan.txt");
+  await shot(p, "list");
+  await press(p, row("Dinner"));
+  await press(p, row("Summer"));
+  check("a folder in a folder", await p.run(`Boolean(${row("bread.txt")})`));
+  await press(p, "document.querySelector('.lk-path button')");
+  await press(p, row("beach.png"));
+  await p.until("document.querySelector('.lk-stage img')?.naturalWidth === 300", "the picture");
+  await p.rest();
+  await shot(p, "picture");
+  await press(p, "document.querySelector('[aria-label=\"Back\"]')");
+  await press(p, row("plan.txt"));
+  await settled(p);
+  check("a text is read", (await p.run("document.querySelector('.lk-text').textContent")) === "Open the house\nin May");
+  await press(p, "document.querySelector('[aria-label=\"Back\"]')");
+  await press(p, row("a paper.pdf"));
+  await settled(p);
+  check("a PDF is in the browser's own viewer, or to be saved", await p.run("navigator.pdfViewerEnabled ? document.querySelector('.lk-stage iframe')?.src.startsWith('blob:') : Boolean(document.querySelector('.lk-none'))"));
+  await p.close();
+}
+
+async function plays() {
+  const p = await open(all.hash);
+  await p.until(row("film.webm"), "the list");
+  const before = asked.length;
+  await press(p, row("film.webm"));
+  await p.until("document.querySelector('.lk-stage video')?.readyState >= 1", "the film's start");
+  const first = asked.slice(before).filter((a) => a.url.includes("/v1/packs/")).reduce((n, a) => n + Number(/to=(\d+)/.exec(a.url)[1]) - Number(/from=(\d+)/.exec(a.url)[1]), 0);
+  await p.run("(() => { const v = document.querySelector('video'); v.muted = true; v.currentTime = 30; return v.play(); })()");
+  await p.until("(() => { const v = document.querySelector('video'); return v.currentTime > 30.3 && !v.error; })()", "the film from its middle");
+  await p.run("document.querySelector('video').pause()");
+  await shot(p, "film");
+  check("a film starts before all of it is here", first < film.length, { first, film: film.length });
+  const src = await p.run("document.querySelector('video').src");
+  check("nothing but a player is answered", await p.run(`Promise.all([fetch(${JSON.stringify(src)}).then((r) => r.status), new Promise((done) => { const f = document.createElement('iframe'); f.onload = () => done(1); f.src = ${JSON.stringify(src)}; document.body.append(f); setTimeout(() => done(1), 1500); })]).then(([s]) => s)`) === 404);
+  await p.close();
+}
+
+async function saves() {
+  const p = await open(all.hash);
+  await p.until(row("long.bin"), "the list");
+  await press(p, "document.querySelector('[aria-label=\"Download long.bin\"]')");
+  await p.until("saved.length === 1", "the file saved");
+  check("a file is saved whole", await bytesOf(p) === await sha(long) && await p.run("saved[0].name") === "long.bin");
+  check("as nothing a browser would open", await p.run("saved[0].type") === "application/octet-stream");
+  await press(p, "[...document.querySelectorAll('c-button button')].find((x) => x.textContent === 'Download all')");
+  await p.until("saved.length === 2", "all of it saved");
+  const zip = Buffer.from(await p.run("saved[1].blob.arrayBuffer().then((b) => { let s = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); })"), "base64");
+  await writeFile(join(dir, "all.zip"), zip);
+  const got = JSON.parse(execFileSync("python3", ["-I", "-c", "import zipfile,json,sys,hashlib\nz=zipfile.ZipFile(sys.argv[1])\nassert z.testzip() is None\nprint(json.dumps({n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist()}))", join(dir, "all.zip")]).toString());
+  const names = Object.keys(got);
+  check("all of it, each whole", names.length === items.length && got["film.webm"] === await sha(film) && got["Dinner/Summer/bread.txt"] === await sha(Buffer.from("flour")) && got["empty.txt"] === await sha(Buffer.alloc(0)), names);
+  check("no name leads out of its folder", names.every((n) => !n.split("/").includes("..") && !n.startsWith("/")) && names.includes("Odd/out of here.txt"), names);
+  check("nothing is said once it is done", await p.run("document.querySelector('#saving').textContent") === "");
+  // stopped: nothing is saved
+  slow = 300;
+  await press(p, "document.querySelector('[aria-label=\"Download film.webm\"]')");
+  await p.until("document.querySelector('.lk-saving')", "how far it is");
+  await shot(p, "saving");
+  await press(p, "document.querySelector('.lk-saving button')");
+  slow = 0;
+  await new Promise((r) => setTimeout(r, 900));
+  check("a stopped one is not saved", await p.run("saved.length") === 2);
+  await p.close();
+}
+
+// a page that runs what was shared
+async function hostile() {
+  const p = await open(all.hash);
+  await p.until(row("Odd"), "the list");
+  await press(p, row("Odd"));
+  await p.rest();
+  const names = await p.run("[...document.querySelectorAll('.lk-open b')].map((b) => b.textContent)");
+  check("a name that is markup is text", names.some((n) => n.startsWith("<img")) && await p.run("!document.querySelector('.lk-list img')"), names);
+  for (const name of names) {
+    if (!await p.run(`Boolean(${row(name)})`)) { check(`${name} is there`, name === ".."); continue; }
+    await press(p, row(name));
+    if (await p.run("Boolean(document.querySelector('.lk-list'))")) { await press(p, "[...document.querySelectorAll('.lk-path button')].at(-2)"); continue; }
+    await settled(p);
+    await new Promise((r) => setTimeout(r, 300));
+    const stage = await p.run("(() => { const s = document.querySelector('.lk-stage'), a = [...s.querySelectorAll('a')].map((x) => x.getAttribute('href')), f = s.querySelector('iframe'); return { scripts: s.querySelectorAll('script').length, on: s.querySelectorAll('[onerror],[onload]').length, a, frame: f && f.src }; })()");
+    check(`${name} is shown and not run`, !stage.scripts && !stage.on && !stage.a.some((h) => /^\s*javascript/i.test(h)), stage);
+    if (name.endsWith(".svg")) check("an SVG is only saved", await p.run("Boolean(document.querySelector('.lk-none'))"));
+    if (name === "notes.md") check("its links leave without saying from where", await p.run("[...document.querySelectorAll('.lk-stage a')].every((x) => x.rel.includes('noreferrer') && x.target === '_blank')"));
+    await press(p, "document.querySelector('[aria-label=\"Back\"]')");
+  }
+  check("nothing shared ran", await p.run("window.ran === undefined"));
+  await p.close();
+}
+
+async function password() {
+  const p = await open(secret.hash);
+  await p.until("document.querySelector('#password input')", "the question");
+  const type = async (w) => { await p.run(`document.querySelector('#password input').value = ${JSON.stringify(w)}`); await press(p, "document.querySelector('.lk-ask c-button button')"); };
+  check("no name before the password", !(await words(p)).includes("Oma") && await p.run("document.title") === "Commonty");
+  await type("wrong");
+  await p.until("document.querySelector('#password .wrong')?.textContent.includes('not the password')", "that it is not");
+  await shot(p, "password");
+  // the same word as another keyboard writes it
+  await type("cafe\u0301 au lait");
+  await p.until("document.querySelector('.lk-text')", "what is shared");
+  await p.close();
+}
+
+async function ends() {
+  const gone = await open(Buffer.from(cat([1], crypto.getRandomValues(new Uint8Array(32)))).toString("base64url"));
+  await gone.until("document.body.innerText.includes('This link has ended')", "that it has ended");
+  await shot(gone, "ended");
+  await gone.close();
+  const cut = await open(all.hash.slice(0, 30));
+  await cut.until("document.body.innerText.includes('Part of this link is missing')", "that it is cut");
+  await cut.close();
+  // ended while someone looks
+  const p = await open(one.hash, { width: 390, height: 780 });
+  await p.until("document.querySelector('.lk-stage img')?.naturalWidth === 300", "the one picture at once");
+  await p.rest();
+  check("nothing past a phone's edge", await p.run("document.documentElement.scrollWidth <= innerWidth"));
+  await shot(p, "phone");
+  links.delete(one.id);
+  await press(p, "document.querySelector('.lk-bar c-button button')");
+  await p.until("document.querySelector('#saving').textContent.includes('This link has ended')", "that it has ended meanwhile");
+  await p.close();
+  links.set(one.id, { ...one, late: true });
+  const late = await open(one.hash);
+  await late.until("document.body.innerText.includes('It opens again at')", "when it opens again");
+  await late.close();
+}
+
+// opened while its files are still being sent
+async function comes() {
+  const early = await link({ title: "Garden", items: [items[0]], coming: 1 });
+  links.set(early.id, early);
+  const p = await open(early.hash);
+  await p.until("document.querySelector('.lk-top .said')?.textContent.includes('1 more is still being sent')", "that more is coming");
+  check("what is there is shown", (await words(p)).includes("beach.png"));
+  // all there: the same link, with a list of its own
+  const whole = await link({ title: "Garden", items: [items[0], items[4]], secret: early.secret });
+  links.set(early.id, whole);
+  await p.until("document.querySelectorAll('.lk-row').length === 2 && !document.querySelector('.lk-top .said').textContent.includes('sent')", "the rest by itself", 30);
+  await p.close();
+}
+
+// ---- adding
+
+const curve = { name: "ECDH", namedCurve: "P-256" };
+const owner = await subtle.generateKey(curve, true, ["deriveBits"]);
+const ownerTo = hex(await subtle.exportKey("raw", owner.publicKey));
+// what came, opened as the owner's device does
+async function got(id, { of, bytes }) {
+  if (bytes.length !== of) return null;
+  const from = bytes.subarray(0, 65), un = (s) => new Uint8Array(Buffer.from(s, "hex"));
+  const shared = await subtle.importKey("raw", await subtle.deriveBits({ name: "ECDH", public: await subtle.importKey("raw", from, curve, false, []) }, owner.privateKey, 256), "HKDF", false, ["deriveKey"]);
+  const key = (what) => subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: cat(text.encode(`commonty link added v1 ${what}\0`), un(id), from, un(ownerTo)) }, shared, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const name = JSON.parse(Buffer.from(await subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(12), additionalData: text.encode("commonty link added name v1") }, await key("name"), bytes.subarray(65, 1105))).toString()).name;
+  const file = await key("file"), body = bytes.subarray(1105), step = SEGMENT + 16, many = Math.ceil(body.length / step), out = [];
+  for (let i = 0; i < many; i++) {
+    const iv = Buffer.alloc(12);
+    iv.writeUInt32BE(i, 7);
+    iv[11] = i + 1 === many ? 1 : 0;
+    out.push(Buffer.from(await subtle.decrypt({ name: "AES-GCM", iv, additionalData: text.encode("commonty link part v1") }, file, body.subarray(i * step, (i + 1) * step))));
+  }
+  return { name, data: Buffer.concat(out) };
+}
+// files given to the page as a drop gives them; what is made is `size` bytes of its place's number
+const drop = (p, list) => p.run(`(() => { const d = new DataTransfer(); for (const [name, size] of ${JSON.stringify(list)}) d.items.add(new File([Uint8Array.from({ length: size }, (_, i) => (i * 7 + (i >> 9)) & 255)], name));
+  dispatchEvent(new DragEvent("drop", { dataTransfer: d, cancelable: true })); })()`);
+const said = (p, what, seconds = 30) => p.until(`document.querySelector("#adding").textContent.includes(${JSON.stringify(what)})`, what, seconds);
+
+async function adds() {
+  const may = { to: ownerTo, most: 9_000_000 };
+  const open1 = await link({ title: "Wedding", items: [items[0]], adds: may, password: "for the family" });
+  links.set(open1.id, { ...open1, takes: true });
+  const p = await open(open1.hash, { width: 390, height: 780 });
+  await p.until("document.querySelector('#password input')", "the password");
+  await p.run("(() => { const f = document.querySelector('#password'); f.value = 'for the family'; document.querySelector('.lk-ask').requestSubmit(); })()");
+  await p.until("[...document.querySelectorAll('c-button')].some((b) => b.textContent.trim() === 'Add files')", "Add files");
+  check("who sees it is said", (await words(p)).includes("Only whoever made this link sees what you add"));
+  await shot(p, "adds");
+  check("a phone is wide enough", await p.run("document.documentElement.scrollWidth <= innerWidth"));
+  busy = 1; lost = 1;
+  const odd = `<img src=x onerror="fetch('/ran')">.jpg`;
+  await drop(p, [["Oma dances.mov", 6_000_000], [odd, 5], ["empty", 0], ["too large.bin", 9_000_001]]);
+  await said(p, "3 files added");
+  const all = await Promise.all([...came.values()].map((c) => got(open1.id, c)));
+  const byName = new Map(all.map((c) => [c?.name, c?.data]));
+  check("each came whole, once", all.length === 3 && Buffer.from(Array.from({ length: 6_000_000 }, (_, i) => (i * 7 + (i >> 9)) & 255)).equals(byName.get("Oma dances.mov") ?? Buffer.alloc(0)) && byName.get(odd)?.length === 5 && byName.get("empty")?.length === 0, all.map((c) => [c?.name, c?.data.length]));
+  check("what did not is said", (await words(p)).includes("too large.bin: it is larger than 9.0 MB"));
+  await shot(p, "added");
+  check("what is on its way is under no name", ![...came.values()].some((c) => c.bytes.includes("dances")));
+  // no room, then none taken any more
+  links.get(open1.id).full = true;
+  await drop(p, [["a.txt", 5], ["b.txt", 5]]);
+  await said(p, "Nothing was added");
+  check("both are said, and why", (await words(p)).match(/there is no room for more now/g)?.length === 2);
+  Object.assign(links.get(open1.id), { full: false, takes: false });
+  await drop(p, [["a.txt", 5]]);
+  await said(p, "takes no more files");
+  // stopped half way
+  Object.assign(links.get(open1.id), { takes: true });
+  busy = 5;
+  const before = came.size;
+  await drop(p, [["a.txt", 5], ["b.txt", 5]]);
+  await p.until("document.querySelector('#adding c-iconbutton[label=\"Stop adding\"], #adding [aria-label=\"Stop adding\"]')", "a way to stop");
+  await press(p, "document.querySelector('#adding button')");
+  await said(p, "Stopped");
+  busy = 0;
+  check("nothing more is sent", came.size === before);
+  await p.close();
+  // a link that takes none has no such button, and what is dropped on it stays where it was
+  const none = await open(all1.hash);
+  await none.until("document.querySelector('.lk-list')", "the list");
+  await drop(none, [["a.txt", 5]]);
+  await none.rest();
+  check("no adding where nobody said so", came.size === before && !(await words(none)).includes("Add files") && (await none.run("document.querySelector('#adding').textContent")) === "");
+  await none.close();
+}
+const all1 = all;
+
+// ---- photos
+
+async function photos() {
+  const small = { tile: items[0][1], screen: items[0][1] };
+  const many = Array.from({ length: 60 }, (_, i) => [`IMG_${100 - i}.heic`, Buffer.from("no browser here opens this"), { w: 300, h: 200 }, small]);
+  const album = await link({ title: "Lake", kind: "photos", items: [...many, ["dive.mp4", Buffer.alloc(9), { length: 75_000 }, {}], ["odd.png", items[0][1], null, { tile: Buffer.from("broken") }]] });
+  links.set(album.id, album);
+  const p = await open(album.hash, { width: 390, height: 780 });
+  await p.until("document.querySelectorAll('.lk-photo img').length >= 9", "the photos");
+  await p.rest();
+  check("as they were taken, and how many", (await p.run("document.querySelector('.lk-photo').title")) === "IMG_100.heic" && (await words(p)).includes("62 photos"));
+  check("those far below are not fetched yet", (await p.run("document.querySelectorAll('.lk-photo img').length")) < 60);
+  check("a film says how long", (await p.run("document.querySelector('.lk-photo .long').textContent")) === "1:15");
+  check("three beside each other on a phone", (await p.run("new Set([...document.querySelectorAll('.lk-photo')].map((c) => c.offsetLeft)).size")) === 3 && await p.run("document.documentElement.scrollWidth <= innerWidth"));
+  await shot(p, "photos");
+  await p.run("scrollTo(0, 1e6)");
+  await p.until("document.querySelectorAll('.lk-photo')[59].querySelector('img')", "the last ones as they come near");
+  check("one whose picture is broken is still there", await p.run("Boolean(document.querySelectorAll('.lk-photo')[61].querySelector('.icon'))"));
+  await press(p, "document.querySelector('.lk-photo')");
+  await p.until("document.querySelector('.lk-stage img')?.naturalWidth === 300", "its larger picture, where the browser cannot open the file");
+  const swipe = (x) => p.run(`(() => { const s = document.querySelector(".lk-stage"), t = (clientX) => [new Touch({ identifier: 1, target: s, clientX, clientY: 300 })];
+    s.dispatchEvent(new TouchEvent("touchstart", { touches: t(200) })); s.dispatchEvent(new TouchEvent("touchend", { changedTouches: t(200 + ${x}) })); return document.querySelector(".lk-bar .name").textContent; })()`);
+  check("a swipe goes on, and back", (await swipe(-120)) === "IMG_99.heic" && (await swipe(-20)) === "IMG_99.heic" && (await swipe(120)) === "IMG_100.heic");
+  await p.close();
+}
+
+for (const f of [vectors, adds, photos, seen, plays, saves, hostile, password, ends, comes]) {
+  try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
+}
+
+// what the box was told, all along
+const told = asked.map((a) => `${a.method} ${a.url} ${a.headers}`).join("\n");
+check("a shared script asked for nothing", !told.includes("/ran"));
+check("only the page's files and sealed parts are asked for", asked.every((a) => (a.method === "GET" && /^\/($|_\/|v1\/packs\/|favicon\.ico$)/.test(a.url)) || (a.method === "PUT" && /^\/v1\/added\/[0-9a-f]{64}\/[0-9a-f]{64}\?at=\d+&of=\d+$/.test(a.url))), asked.filter((a) => !/^\/($|_\/|v1\/packs\/)/.test(a.url)).map((a) => a.url));
+for (const l of [all, one, secret]) check("the key is sent to nobody", ![l.hash, hex(l.secret), Buffer.from(l.secret).toString("base64")].some((s) => told.includes(s)));
+check("nor a name", !/beach|film\.webm|Dinner|Oma/.test(told.replaceAll(/\/_\/kit\/\S+/g, "")));
+const own = (await readdir(files, { recursive: true, withFileTypes: true })).filter((f) => f.isFile() && /\.(js|css|html)$/.test(f.name));
+for (const f of own) {
+  const at = join(f.parentPath, f.name), s = await readFile(at, "utf8");
+  check(`${f.name} names no other site`, !/https?:\/\//.test(s));
+}
+check("the page's rules allow nothing else", !/https?:|\*|unsafe|data: ;/.test(rules) && rules.startsWith("default-src 'none'; script-src 'self';"), rules);
+
+await b.close();
+door.close();
+if (bad.length) { console.error(`${bad.length} wrong, ${held} right:\n${bad.join("\n")}`); process.exit(1); }
+console.log(`the page a link opens: ${held} things right`);
