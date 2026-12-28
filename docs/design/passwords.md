@@ -306,6 +306,18 @@ passwords/vault/                     (and the same in each shared folder)
   the server answers from the device, never waiting on a box. An index of
   the records is built in memory when Passwords opens and dropped when it
   closes.
+- Kept on this device: what is used stays only within 32 MB shared with other
+  apps' small files, and an attachment is fetched when it is opened. "All
+  entries and their files" in Passwords' settings keeps all of it here, for
+  good, and what comes later follows (storage.md, Kept on this device;
+  `app/passwords/src/passwords_here.rs`). It does not open Passwords: what is on
+  the disk is the sealed chunks the boxes hold.
+
+  | Threat | Met by | Tested |
+  | --- | --- | --- |
+  | Kept entries read with the app locked | the keys go with the lock, as for every kept thing | `kept_passwords_have_their_files_with_no_box_and_off_lets_go` |
+  | They stay after Passwords is turned off on the device | while it is off nothing of it is kept, and what was is let go of | the same |
+  | The list of what is kept tells which entries there are | one line for all of it, "Passwords" | `only_all_of_it_is_kept` |
 - Item writes are checked as every shared write is: a device takes a record
   only when its signer had Write there in the access record it holds
   (accounts.md, The access record). A record from a writer without Write is

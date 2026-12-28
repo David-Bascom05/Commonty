@@ -5,6 +5,7 @@
 //! gives it a `Shell` (events and bringing itself forward) when it starts
 pub mod icons;
 pub mod passwords;
+mod passwords_here;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -28,6 +29,9 @@ impl Service for Passwords {
     }
     fn revoked(&self) {
         passwords::left();
+    }
+    fn kept_files(&self, device: &Device, id: &str) -> Result<Option<Vec<String>>, String> {
+        passwords_here::kept_files(device, id)
     }
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {
