@@ -8,14 +8,11 @@
 //! - `again/taking` is there from the sign-in until the new storage is in
 //!   place and the new key is this device's. It says under which name that
 //!   key is: a new try meanwhile makes its key under the other one;
-//! - `again/old-keys` are the keys this device had, until they are out of the
-//!   account;
 //! - `again/old`, `again/old-2`... are storages replaced. One goes only when
 //!   nothing in it is still to be carried.
 use crate::device::{AGAIN, STORAGE};
 use crate::devkey::{DEVICE_KEY_AGAIN, DEVICE_KEY_AGAIN_2};
 use crate::saves;
-use commonty_accounts_core::log::Key;
 use commonty_storage::client::Client;
 use commonty_storage::inbox::{INBOX, INBOX_HELD};
 use commonty_storage::{folder, kept};
@@ -24,7 +21,6 @@ use std::path::{Path, PathBuf};
 
 const TAKING: &str = "taking";
 const OLD: &str = "old";
-const OLD_KEYS: &str = "old-keys";
 // the folders whose files may exist nowhere else
 const CARRIED: [&str; 4] = [INBOX, INBOX_HELD, saves::FOLDER, saves::HERE];
 
@@ -97,53 +93,30 @@ fn olds(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(found.into_iter().map(|f| f.1).collect())
 }
 
-// `taking`: the name the new key is kept under, that key, and the keys it
-// takes the place of, a line each
-struct Taking {
-    name: &'static str,
-    new: Key,
-    old: Vec<Key>,
-}
-
-fn key_of(line: &str) -> Option<Key> {
-    hex::decode(line).ok()?.try_into().ok()
-}
-
-fn lines(keys: &[Key]) -> String {
-    keys.iter().map(|k| format!("{}\n", hex::encode(k))).collect()
-}
-
-fn read_taking(dir: &Path) -> io::Result<Option<Taking>> {
+/// While the sign-in went through and the rest did not: the name its key is
+/// kept under
+pub(crate) fn taking_key(dir: &Path) -> io::Result<Option<&'static str>> {
     let Some(b) = kept::read(&dir.join(AGAIN).join(TAKING))? else { return Ok(None) };
-    let text = String::from_utf8_lossy(&b);
-    let mut l = text.lines();
-    let name = l.next().and_then(|n| [DEVICE_KEY_AGAIN, DEVICE_KEY_AGAIN_2].into_iter().find(|k| *k == n));
-    let read = name.zip(l.next().and_then(key_of)).map(|(name, new)| Taking { name, new, old: l.filter_map(key_of).collect() });
-    read.map(Some).ok_or_else(|| io::Error::other("what setting this device up again left does not read"))
+    let name = [DEVICE_KEY_AGAIN, DEVICE_KEY_AGAIN_2].into_iter().find(|k| k.as_bytes() == b.trim_ascii());
+    name.map(Some).ok_or_else(|| io::Error::other("what setting this device up again left does not read"))
 }
 
 /// The name a new try makes its key under: never that of a key which is the
 /// only one to the storage in place
 pub(crate) fn key_name(dir: &Path) -> io::Result<&'static str> {
-    Ok(match read_taking(dir)? {
-        Some(t) if t.name == DEVICE_KEY_AGAIN => DEVICE_KEY_AGAIN_2,
+    Ok(match taking_key(dir)? {
+        Some(DEVICE_KEY_AGAIN) => DEVICE_KEY_AGAIN_2,
         _ => DEVICE_KEY_AGAIN,
     })
 }
 
-/// The sign-in went through, with the key `new` under `name`: from here on
-/// the new storage is this device's, whenever the app ends. `old`: the key it
-/// had. Gives back what stood there, for `not_taken`
-pub(crate) fn taking(dir: &Path, name: &str, new: &Key, old: Option<Key>) -> io::Result<Option<Vec<u8>>> {
+/// The sign-in went through, with its key under `name`: from here on the new
+/// storage is this device's, whenever the app ends. Gives back what stood
+/// there, for `not_taken`
+pub(crate) fn taking(dir: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
     let path = dir.join(AGAIN).join(TAKING);
     let before = kept::read(&path)?;
-    // one cut short before: its key was this device's too
-    let mut keys = read_taking(dir)?.map_or(vec![], |t| [t.old, vec![t.new]].concat());
-    keys.extend(old);
-    keys.sort();
-    keys.dedup();
-    keys.retain(|k| k != new);
-    kept::write(&path, format!("{name}\n{}{}", lines(&[*new]), lines(&keys)).as_bytes())?;
+    kept::write(&path, name.as_bytes())?;
     step();
     Ok(before)
 }
@@ -157,42 +130,17 @@ pub(crate) fn not_taken(dir: &Path, before: Option<Vec<u8>>) -> io::Result<()> {
     }
 }
 
-/// While the sign-in went through and the rest did not: the name its key is
-/// kept under
-pub(crate) fn taking_key(dir: &Path) -> io::Result<Option<&'static str>> {
-    Ok(read_taking(dir)?.map(|t| t.name))
-}
-
 pub(crate) fn is_taking(dir: &Path) -> bool {
     dir.join(AGAIN).join(TAKING).exists()
 }
 
-/// The new storage is in place under the new key; the keys before it are
-/// still to be taken out of the account
+/// The new storage is in place under the new key
 pub(crate) fn taken(dir: &Path) -> io::Result<()> {
-    let Some(t) = read_taking(dir)? else { return Ok(()) };
-    let mut keys = [old_keys(dir)?, t.old].concat();
-    keys.sort();
-    keys.dedup();
-    if !keys.is_empty() {
-        kept::write(&dir.join(AGAIN).join(OLD_KEYS), lines(&keys).as_bytes())?;
+    if !is_taking(dir) {
+        return Ok(());
     }
     step();
     std::fs::remove_file(dir.join(AGAIN).join(TAKING))
-}
-
-/// The keys this device had that may still be in the account
-pub(crate) fn old_keys(dir: &Path) -> io::Result<Vec<Key>> {
-    let b = kept::read(&dir.join(AGAIN).join(OLD_KEYS))?.unwrap_or_default();
-    Ok(String::from_utf8_lossy(&b).lines().filter_map(key_of).collect())
-}
-
-/// They are out of it
-pub(crate) fn old_keys_out(dir: &Path) -> io::Result<()> {
-    match std::fs::remove_file(dir.join(AGAIN).join(OLD_KEYS)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
 }
 
 /// The new storage in the old one's place, if a sign-in went through and it
@@ -380,10 +328,91 @@ mod tests {
         let key = store.get(DEVICE_KEY, Some(was)).unwrap().unwrap();
         store.put(key_name(dir).unwrap(), &key, Some(pin)).unwrap();
         d.again.store(true, std::sync::atomic::Ordering::SeqCst);
+        d.inner().again = crate::device::Again::Tried;
     }
 
     fn take(d: &Arc<Device>, pin: &str) -> Result<Step, String> {
-        d.again_taken(&Some(Zeroizing::new(pin.into())), Step { done: true, ..Default::default() })
+        d.again_taken(&Some(Zeroizing::new(pin.into())), Step { done: true, ..Default::default() }, None)
+    }
+
+    // the person unlocks as before while a sign-in runs, and goes on working
+    #[test]
+    fn what_is_saved_during_a_sign_in_again_is_kept() {
+        let put = |d: &Device, n: &str, b: &[u8]| d.with_client_mut(|c| {
+            c.put(n, b).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        }).unwrap();
+        // while one call of the sign-in runs, and between two of them
+        for runs in [true, false] {
+            let (Kept(tmp, fresh), d) = with_saves();
+            let dir = tmp.path().join("app");
+            unlock(&d, OLD_PIN).unwrap();
+            put(&d, "before.txt", b"as it was");
+            d.lock(Why::Asked);
+            let up = runs.then(|| d.setting_up.lock().unwrap());
+            signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+            assert!(unlock(&d, "000000").is_err());
+            assert_eq!(d.signin_dir(), dir.join(AGAIN).join(STORAGE), "a wrong PIN changes nothing for it");
+            unlock(&d, OLD_PIN).unwrap();
+            put(&d, "later.txt", b"new");
+            put(&d, "before.txt", b"changed");
+            if runs {
+                let e = d.again_taken(&Some(Zeroizing::new(NEW_PIN.into())), Step { done: true, ..Default::default() }, up).unwrap_err();
+                assert!(e.contains("stays as it was"), "{e}");
+            } else {
+                drop(up);
+                assert!(!d.again.load(std::sync::atomic::Ordering::SeqCst));
+                d.lock(Why::Asked);
+                assert!(d.sign_in(&SignIn::Poll { pin: Some(Zeroizing::new(NEW_PIN.into())) }).is_err());
+                unlock(&d, OLD_PIN).unwrap();
+            }
+            let there = |d: &Device| {
+                assert_eq!(d.get_file("later.txt").unwrap(), b"new");
+                assert_eq!(d.get_file("before.txt").unwrap(), b"changed");
+                assert_eq!(d.get_file("one.txt").unwrap(), b"one");
+            };
+            there(&d);
+            assert!(!is_taking(&dir) && olds(&dir).unwrap().is_empty());
+            // and at the next start
+            drop(d);
+            let d = device(&dir);
+            unlock(&d, OLD_PIN).unwrap();
+            there(&d);
+            // a new try goes through, and from its take-over on no unlock does
+            d.lock(Why::Asked);
+            d.inner().again = crate::device::Again::TakesOver;
+            assert!(unlock(&d, OLD_PIN).unwrap_err().contains("being set up again"));
+            assert!(!d.inner().lock.is_unlocked());
+            d.inner().again = crate::device::Again::No;
+        }
+    }
+
+    // its key is there until it is the device's, and goes with a try given up
+    #[test]
+    fn an_unlock_during_the_sign_in_leaves_its_key() {
+        let (Kept(tmp, fresh), d) = with_saves();
+        let dir = tmp.path().join("app");
+        let store = FileStore::with_cost(dir.join("keys"), 8 * 1024, 1);
+        let up = d.setting_up.lock().unwrap();
+        signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+        unlock(&d, OLD_PIN).unwrap();
+        assert!(store.get(DEVICE_KEY_AGAIN, Some(NEW_PIN)).unwrap().is_some());
+        assert!(d.change_pin(OLD_PIN, "246810").unwrap_err().contains("being set up again"));
+        drop(up);
+        d.lock(Why::Asked);
+        unlock(&d, OLD_PIN).unwrap();
+        assert!(store.get(DEVICE_KEY_AGAIN, Some(NEW_PIN)).unwrap().is_none());
+        // a sign-in that finds its key gone makes no other in its place
+        d.lock(Why::Asked);
+        assert!(take(&d, NEW_PIN).is_err());
+        assert!(!is_taking(&dir) && store.get(DEVICE_KEY_AGAIN, Some(NEW_PIN)).unwrap().is_none());
+        unlock(&d, OLD_PIN).unwrap();
+        // and one that goes through leaves none
+        d.lock(Why::Asked);
+        signed_in_beside(&d, &dir, NEW_PIN, OLD_PIN, &fresh);
+        take(&d, NEW_PIN).unwrap();
+        assert!(store.get(DEVICE_KEY_AGAIN, Some(NEW_PIN)).unwrap().is_none());
+        assert!(unlock(&d, OLD_PIN).is_err());
     }
 
     struct Kept(tempfile::TempDir, PathBuf);
@@ -568,29 +597,22 @@ mod tests {
         }
     }
 
-    // the keys before the new one are noted until they are out of the account
+    // the name of the key that went through stands until its storage is in place
     #[test]
-    fn a_stop_leaves_the_old_keys_noted() {
+    fn a_stop_leaves_the_name_of_the_key_that_went_through() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         std::fs::create_dir_all(dir.join(AGAIN)).unwrap();
         assert_eq!(key_name(dir).unwrap(), DEVICE_KEY_AGAIN);
-        assert!(taking(dir, DEVICE_KEY_AGAIN, &[2; 32], Some([1; 32])).unwrap().is_none());
+        assert!(taking(dir, DEVICE_KEY_AGAIN).unwrap().is_none());
         assert_eq!((key_name(dir).unwrap(), taking_key(dir).unwrap()), (DEVICE_KEY_AGAIN_2, Some(DEVICE_KEY_AGAIN)));
         // a second one that goes through, but for its key: as before it
-        let before = taking(dir, DEVICE_KEY_AGAIN_2, &[3; 32], Some([1; 32])).unwrap();
+        let before = taking(dir, DEVICE_KEY_AGAIN_2).unwrap();
         not_taken(dir, before).unwrap();
         assert_eq!(taking_key(dir).unwrap(), Some(DEVICE_KEY_AGAIN));
-        taking(dir, DEVICE_KEY_AGAIN_2, &[3; 32], Some([1; 32])).unwrap();
+        taking(dir, DEVICE_KEY_AGAIN_2).unwrap();
         taken(dir).unwrap();
         assert!(!is_taking(dir));
-        assert_eq!(old_keys(dir).unwrap(), [[1; 32], [2; 32]]);
-        // one more before those are out
-        taking(dir, DEVICE_KEY_AGAIN, &[4; 32], Some([3; 32])).unwrap();
-        taken(dir).unwrap();
-        assert_eq!(old_keys(dir).unwrap(), [[1; 32], [2; 32], [3; 32]]);
-        old_keys_out(dir).unwrap();
-        assert!(old_keys(dir).unwrap().is_empty());
     }
 
     // a draft typed in the new storage before the old one's was carried: both

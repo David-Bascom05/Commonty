@@ -49,7 +49,7 @@ MAY = {
         "storage a sign-in made that did not go through; one that did was put in place first": "begin",
         "a replaced storage once each folder to carry was listed and is empty; not listed keeps it": "emptied",
         "the same bytes, or a later one an app keeps here, are in place; what does not read is set aside, a write never finished goes": "move_all",
-        SPENT: "not_taken old_keys_out taken",
+        SPENT: "not_taken taken",
     },
     "app/device/src/android.rs": {OWN: "background_test keystore_test"},
     "app/device/src/crash.rs": {ASKED: "java_switch", SPENT: "adopt_java"},
