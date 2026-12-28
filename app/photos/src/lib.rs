@@ -11,6 +11,10 @@ mod e2e_filing;
 #[cfg(all(test, unix))]
 mod e2e_locked;
 #[cfg(all(test, unix))]
+mod e2e_locked_box;
+#[cfg(all(test, unix))]
+mod e2e_locked_stops;
+#[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
 // they stand on the test device, which is unix-only
