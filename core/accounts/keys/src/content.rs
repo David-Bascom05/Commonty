@@ -480,6 +480,11 @@ impl<'a> Content<'a> {
     pub fn entries(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
     }
+    /// How many edits the space has had, as its last receipt counts them.
+    pub fn edits(&self) -> u64 { self.receipt.as_ref().map_or(0, |r| r.request.version.sequence) }
+    /// The version of a file: another with every save, and the same as long
+    /// as nobody saves it. None for a file from before entries.
+    pub fn version(&self, name: &str) -> Option<Key> { self.manifest.entries.get(name).map(|e| e.id) }
     pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String> {
         let receipt = self.receipt.as_ref().ok_or("this shared content is not admitted yet")?;
         let ciphertext = receipt.request.version.parsed().map_err(|e| e.message())?.ciphertext;

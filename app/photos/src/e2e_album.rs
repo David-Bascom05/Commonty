@@ -122,7 +122,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
         let key = SigningKey::from_bytes(&[20 + n; 32]);
         let public = key.verifying_key().to_bytes();
         let gate = box_gate(public, owner_key, names_key, &url);
-        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, &[ann.test_storage_root()], gate, key);
         BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
     }).collect();
     // a box takes nothing signed in the second it started
@@ -240,7 +240,7 @@ fn a_shared_change_members_see_is_never_said_to_have_failed() {
         let key = SigningKey::from_bytes(&[20 + n; 32]);
         let public = key.verifying_key().to_bytes();
         let gate = box_gate(public, owner_key, names_key, &url);
-        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, &[ann.test_storage_root()], gate, key);
         BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
     }).collect();
     std::thread::sleep(std::time::Duration::from_millis(1100));
@@ -360,7 +360,7 @@ fn a_space_that_cannot_be_read_never_stops_the_others_upkeep() {
         let key = SigningKey::from_bytes(&[20 + n; 32]);
         let public = key.verifying_key().to_bytes();
         let gate = box_gate(public, owner_key, names_key, &url);
-        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, &[ann.test_storage_root()], gate, key);
         BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
     }).collect();
     // a box takes nothing signed in the second it started

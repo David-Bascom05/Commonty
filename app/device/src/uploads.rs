@@ -1718,6 +1718,8 @@ mod tests {
 
     fn action(d: &Device, a: Value) -> Value { d.files(&serde_json::from_value(a).unwrap()).unwrap() }
 
+    fn top_name(name: &str) -> String { name.rsplit('/').next().unwrap().to_string() }
+
     // so many of the queue in, and no more
     fn so_many(d: &Device, n: u64) {
         queue(d, |q| q.halt = Some(n)).unwrap();
@@ -1793,11 +1795,14 @@ mod tests {
         crate::testing::arranging(&d, true);
         paused(&d, vec![a_folder(tmp.path(), 12)], "In");
         so_many(&d, 6);
-        action(&d, json!({ "do": "rename", "name": "In/trip/0/", "to": "In/trip/zero" }));
-        d.upload_pause(false).unwrap();
-        quiet(&d);
         let n = |p: &str| all_of(&d, p).into_iter().filter(|n| !n.ends_with('/')).count();
-        assert_eq!((n("In/trip/1/"), n("In/trip/0/"), n("In/trip/zero/"), n("In/trip/2/")), (4, 0, 4, 4));
+        // one of the three has some of its four: which, the file system says
+        let half = (0..3).find(|i| (1..4).contains(&n(&format!("In/trip/{i}/")))).expect("one half in");
+        action(&d, json!({ "do": "rename", "name": format!("In/trip/{half}/"), "to": "In/trip/half" }));
+        d.upload_pause(false).unwrap();
+        assert_eq!(quiet(&d)["items"], json!([]));
+        for i in 0..3 { assert_eq!(n(&format!("In/trip/{i}/")), if i == half { 0 } else { 4 }, "{i}, renamed {half}"); }
+        assert_eq!(n("In/trip/half/"), 4);
     }
 
     // Renamed while one of its files is half in, by the drive or by a sync:
@@ -1852,7 +1857,7 @@ mod tests {
     // nor is one of that name from before
     #[test]
     fn an_upload_does_not_follow_a_file_out_of_its_folder() {
-        for out in [json!({ "do": "move", "names": ["In/trip/1/001.txt"], "to": "" }), json!({ "do": "delete", "names": ["In/trip/1/001.txt"] })] {
+        for moved in [true, false] {
             let tmp = tempfile::tempdir().unwrap();
             let d = opened(&tmp.path().join("app"));
             crate::testing::arranging(&d, true);
@@ -1861,11 +1866,18 @@ mod tests {
             action(&d, json!({ "do": "rename", "name": "In/trip/", "to": "Before" }));
             paused(&d, vec![a_folder(tmp.path(), 12)], "In");
             so_many(&d, 1);
-            action(&d, out.clone());
+            // the one that is in: which comes first is the file system's to say
+            let files = |p: &str| all_of(&d, p).into_iter().filter(|n| !n.ends_with('/')).collect::<Vec<_>>();
+            let first = files("In/trip/");
+            assert_eq!(first.len(), 1, "{first:?}");
+            action(&d, if moved { json!({ "do": "move", "names": first, "to": "" }) } else { json!({ "do": "delete", "names": first }) });
             d.upload_pause(false).unwrap();
-            quiet(&d);
-            assert_eq!(all_of(&d, "In/trip/").into_iter().filter(|n| !n.ends_with('/')).count(), 11, "{out}");
-            assert_eq!(all_of(&d, "Before/").len(), 1);
+            assert_eq!(quiet(&d)["items"], json!([]));
+            let mut rest: Vec<String> = (0..12).map(|i| format!("In/trip/{}/{i:03}.txt", i % 3)).filter(|n| *n != first[0]).collect();
+            rest.sort();
+            assert_eq!(files("In/trip/"), rest, "{first:?} taken out, moved {moved}");
+            assert_eq!(files("").contains(&top_name(&first[0])), moved);
+            assert_eq!(files("Before/"), ["Before/0/old.txt"]);
         }
     }
 

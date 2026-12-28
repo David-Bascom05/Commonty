@@ -1,6 +1,7 @@
 //! What stands in a shared space, for the person who looks at it: who has it
 //! and what they may do, and taking back what one gave (docs/design/files.md,
 //! Shared spaces). Taking back is the space's own edit that leaves a file out.
+use crate::added;
 use crate::device::Device;
 use crate::shared::{read_limited, Way};
 use commonty_accounts_core::access::{allows, role_of, Access, Rung, Service, Where, Who};
@@ -72,7 +73,7 @@ impl Device {
     }
 
     /// Who has `items` of a space and whether they
-    /// may change them; and which of the files this person put there
+    /// may change them; and which of the files this device put there
     pub fn space_who(&self, items: &[Item], record: &str) -> Result<Value, String> {
         let account = self.account_key()?;
         let (mut mine, mut others) = (BTreeSet::new(), 0);
@@ -82,11 +83,11 @@ impl Device {
             let here: Vec<&Item> = items.iter().filter(|i| i.thing == thing).collect();
             if here.is_empty() { continue; }
             let place = namespace.parsed().map_err(|e| e.message())?;
-            self.with_shared(namespace, false, |content| {
+            self.with_shared_device(namespace, false, |content, device| {
+                let own = added::mine(&self.dir, device.as_ref(), account, content);
                 for e in content.entries().into_iter().filter(|e| picked(&here, &e.name)) {
                     at.insert(place.2);
-                    // one whose author nothing vouches for is nobody's to take
-                    if content.author(&e.name).ok().flatten() == Some(account) {
+                    if own.contains(&e.name) {
                         mine.insert(Given { thing: thing.clone(), name: e.name, size: e.size, time: e.time });
                     } else {
                         others += 1;
@@ -111,13 +112,13 @@ impl Device {
         Ok(json!({ "people": who.into_iter().map(|(_, name, change)| json!({ "name": name, "change": change })).collect::<Vec<_>>(), "all": inside, "mine": mine, "others": others }))
     }
 
-    /// Files this person gave to a space are gone from it, for everyone. Kept
+    /// Files this device gave to a space are gone from it, for everyone. Kept
     /// here until the space has it, so what cuts the network off loses nothing
     pub fn take_back(&self, files: &[Given], record: &str) -> Result<Value, String> {
         self.may_write_space()?;
         commonty_accounts::users::hex32(record)?;
         if files.is_empty() {
-            return Err("Only who added it can take it back".into());
+            return Err("Only the device that added it can take it back".into());
         }
         let back = Back { account: self.account_key()?, record: record.into(), files: files.to_vec() };
         let plain = Zeroizing::new(serde_json::to_vec(&back).map_err(|e| e.to_string())?);
@@ -172,12 +173,13 @@ impl Device {
             let place = namespace.parsed().map_err(|e| e.message())?;
             let mut went = Ok(());
             for _ in 0..TRIES {
-                went = self.with_shared(namespace.clone(), true, |content| {
+                went = self.with_shared_device(namespace.clone(), true, |content, device| {
+                    let own = added::mine(&self.dir, device.as_ref(), account, content);
                     let there: BTreeSet<Given> = content.entries().into_iter().map(|e| Given { thing: thing.into(), name: e.name, size: e.size, time: e.time }).collect();
                     let mut left_out = false;
                     for f in files.iter().filter(|f| there.contains(**f) && !an_apps(&f.name)) {
-                        // the one it was asked for, and this person's own
-                        if content.author(&f.name).ok().flatten() == Some(account) {
+                        // the one it was asked for, and this device's own
+                        if own.contains(&f.name) {
                             content.remove(&f.name)?;
                             left_out = true;
                         }

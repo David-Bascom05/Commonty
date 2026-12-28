@@ -53,6 +53,7 @@ crate::content: impl<'a> Content<'a> :: pub fn authorize_creation(&mut self, cre
 crate::content: impl<'a> Content<'a> :: pub fn boxes(&self) -> &[BoxStore]
 crate::content: impl<'a> Content<'a> :: pub fn commit(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn delete(&mut self) -> Result<Receipt, String>
+crate::content: impl<'a> Content<'a> :: pub fn edits(&self) -> u64
 crate::content: impl<'a> Content<'a> :: pub fn entries(&self) -> Vec<Entry>
 crate::content: impl<'a> Content<'a> :: pub fn file_key(&self, name: &str) -> Result<Zeroizing<Key>, String>
 crate::content: impl<'a> Content<'a> :: pub fn get(&self, name: &str) -> Result<Vec<u8>, String>
@@ -72,6 +73,7 @@ crate::content: impl<'a> Content<'a> :: pub fn remove(&mut self, name: &str) -> 
 crate::content: impl<'a> Content<'a> :: pub fn reseal(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn set_second(&mut self, note: &str)
 crate::content: impl<'a> Content<'a> :: pub fn set_store_first(&mut self)
+crate::content: impl<'a> Content<'a> :: pub fn version(&self, name: &str) -> Option<Key>
 crate::content: pub const PURPOSE_ORIGINAL: &str
 crate::content: pub fn current_reader(ring: &KeyRing, access: &access::Access, namespace: &Namespace) -> Result<Zeroizing<Key>, String>
 crate::content: pub fn reader_public(seed: &Key) -> Key
