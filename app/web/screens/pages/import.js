@@ -84,8 +84,8 @@ export async function bringFolder(list, section, { ask, base64, open, fail }) {
   window.removeEventListener("commonty-locked", lock);
   if (locked) { panel.remove(); return; }
   // (a page that was here is not read again, so what it shows is not known)
-  const hidden = plan.out.filter((x) => x.hidden).length;
-  if (!had && !stopped) for (const x of plan.out) if (!x.hidden && !used.has(x.path)) out.push({ path: x.path, why: "In no page, and not a page or a table itself" });
+  const hidden = plan.out.filter((x) => x.hidden).length, rest = stopped ? [] : plan.out.filter((x) => !x.hidden && !used.has(x.path));
+  if (!had) for (const x of rest) out.push({ path: x.path, why: "In no page, and not a page or a table itself" });
   const { head, groups } = told({ made, had, out, stopped, left: total - n });
   const again = panel.isConnected || out.length;
   await open(plan.top);
@@ -93,6 +93,7 @@ export async function bringFolder(list, section, { ask, base64, open, fail }) {
   stop.remove();
   const up = (t) => t[0].toUpperCase() + t.slice(1);
   body.replaceChildren(el("p", { text: head }), ...(out.length ? [el("h3", { text: "Did not come in" })] : []), ...groups.map(({ why, names }) => el("section", {}, el("b", { text: up(why) }), el("ul", {}, ...names.map((t) => el("li", { text: t }))))),
+    ...(had && rest.length ? [el("p", { text: `${count(rest.length, "other file")} in the folder ${rest.length === 1 ? "was" : "were"} not looked at again: a page that was here keeps the pictures and files it has.` })] : []),
     ...(hidden ? [el("p", { text: `${count(hidden, "hidden file")} of other programs left out.` })] : []));
   show();
 }
