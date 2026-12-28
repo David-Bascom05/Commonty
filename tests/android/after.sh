@@ -79,8 +79,6 @@ unlock_app() {
 # chosen; what is on the phone stays as it is
 photo_on_phone() {
   $adb exec-out screencap -p > "$2"
-  # not one still being written
-  touch -d '10 minutes ago' "$2"
   $adb shell mkdir -p "/sdcard/$1"
   $adb push -a "$2" "/sdcard/$1/$2" >&2
 }
@@ -89,7 +87,7 @@ photo_on_phone DCIM/Camera walk-one.png
 $adb shell input keyevent KEYCODE_VOLUME_UP # another picture on the screen
 photo_on_phone DCIM/Camera walk-two.png
 photo_on_phone Pictures/Screenshots walk-screen.png
-printf 'more' >> walk-screen.png && touch -d '10 minutes ago' walk-screen.png && $adb push -a walk-screen.png /sdcard/Pictures/Screenshots/walk-screen.png >&2
+printf 'more' >> walk-screen.png && $adb push -a walk-screen.png /sdcard/Pictures/Screenshots/walk-screen.png >&2
 $adb shell content call --uri content://media --method scan_volume --arg external_primary >&2
 most=60 until_ok "the phone's gallery listing them" in_gallery walk-screen.png
 sums() { $adb shell 'cd /sdcard && md5sum DCIM/Camera/* Pictures/Screenshots/*'; }
@@ -127,18 +125,21 @@ switch 'Back up new photos and videos'
 asked() { local f; f=$(focus); grep -qF GrantPermissions <<<"$f"; }
 most=30 until_ok "Android asking for the photos" asked || { dump >&2; log >&2; exit 1; }
 touch_at Button 'permission_allow_button'
-expect "Everything is in Photos" "the camera's photos are up" 90
+in_photos() { expect "Everything is in Photos" "$1" 90 || {
+  $adb shell "date +%s; content query --uri content://media/external/images/media --projection relative_path:_size:date_modified:is_pending" >&2
+  log | grep -F "photos:" >&2; exit 1; }; }
+in_photos "the camera's photos are up"
 says '"Screenshots"' || { say "photos: no folder but the camera's"; dump >&2; exit 1; }
 say "after: Android let Commonty see the photos, and the camera's went up"
 # a folder chosen goes up too, then a new photo of the camera's
 switch 'Screenshots'
-expect "Everything is in Photos" "the screenshots after them" 90
+in_photos "the screenshots after them"
 # looked for again now, not in five minutes: a setting changed looks at once
 photo_on_phone DCIM/Camera walk-three.png
 $adb shell content call --uri content://media --method scan_volume --arg external_primary >&2
 most=60 until_ok "the new photo in the gallery" in_gallery walk-three.png
 switch 'Only while charging'
-expect "Everything is in Photos" "a new photo" 90
+in_photos "a new photo"
 log | grep -F "photos:" >&2 || true
 if log | grep -qF "photos: no backup from this phone"; then exit 1; fi
 $adb shell am force-stop $pkg
