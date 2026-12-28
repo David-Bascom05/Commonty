@@ -9,7 +9,7 @@ jobs:
     steps:
       - run: |
           test ! -e /data/ci
-          cat said.txt > artifact.txt
+          echo NAME > artifact.txt
       - uses: actions/upload-artifact@0000000000000000000000000000000000000000
         with:
           name: proof
@@ -22,7 +22,8 @@ def job(name, image):
     """A push's job from the owner's app to the opened result, in the image of the release that runs"""
     root, git = f"/tmp/{name}", "git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid"
     box.succeed(
-        f"mkdir -p {root} && echo {name} > /tmp/source/said.txt && {git} add . && {git} commit -q -m {name}",
+        f"mkdir -p {root} && printf %s {shlex.quote(WORKFLOW.replace('NAME', name))} > /tmp/source/.commonty/workflows/check.yml",
+        f"{git} add . && {git} commit -q -m {name}",
         f"commonty-ci-fixture private-send {root} /tmp/source nixos",
         f"timeout 600 commonty-control-agent private-run {root}/notice.json {root}/store > {root}/report.json",
     )
@@ -56,7 +57,6 @@ box.succeed(
     f"install -D -m 0644 {nix['list']} /var/lib/commonty-ci-installed/images.json",
     f"echo {shlex.quote(json.dumps({'key': nix['owner'], 'version': 1, 'box_epoch': 2, 'at': now}))} > {KEPT}/owner-key",
     "mkdir -p /tmp/source/.commonty/workflows && git -C /tmp/source init -q -b main",
-    f"printf %s {shlex.quote(WORKFLOW)} > /tmp/source/.commonty/workflows/check.yml",
 )
 keys = kept()
 assert len(keys.splitlines()) > 1, keys
