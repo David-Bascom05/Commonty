@@ -364,12 +364,13 @@ impl Doc {
         let mut out = vec![];
         self.doc
             .travel_change_ancestors(&tips, &mut |c| {
-                out.push(Version { peer: c.id.peer, counter: c.id.counter + c.len as i32 - 1, at: c.timestamp });
+                out.push((c.lamport, Version { peer: c.id.peer, counter: c.id.counter + c.len as i32 - 1, at: c.timestamp }));
                 std::ops::ControlFlow::Continue(())
             })
             .map_err(corrupt)?;
-        out.sort_by(|a, b| b.at.cmp(&a.at).then(b.counter.cmp(&a.counter)));
-        Ok(out)
+        // (a time is in seconds: of two devices' changes in one, the one that knew of the other came after it)
+        out.sort_by_key(|(lamport, v)| std::cmp::Reverse((v.at, *lamport, v.counter)));
+        Ok(out.into_iter().map(|(_, v)| v).collect())
     }
 
     /// Of `all` (from `history`), the places right before several lines were taken

@@ -365,6 +365,21 @@ fn schema_views_and_entries() {
     assert!(a.put_entry("elsewhere", "x", &json!(1)).is_err());
 }
 
+// a time is in whole seconds: what another device wrote right after is the newest all the
+// same, though it has written less, and did not take out what it never touched
+#[test]
+fn history_of_one_second_goes_by_what_knew_of_what() {
+    let mut a = Doc::new([7; 16], &[1; 32]).unwrap();
+    for i in 0..20 { a.add_block(None, i, "text").unwrap(); }
+    let mut b = Doc::load([7; 16], &[2; 32], &a.snapshot().unwrap()).unwrap();
+    b.add_block(None, 20, "text").unwrap();
+    a.import(&b.snapshot().unwrap()).unwrap();
+    let h = a.history().unwrap();
+    assert_eq!(h[0].peer, b.peer());
+    assert_eq!(a.blocks_at(&h[0]).unwrap().len(), 21);
+    assert_eq!(a.blocks_at(&h[1]).unwrap().len(), 20);
+}
+
 #[test]
 fn history_lists_changes_and_shows_the_page_as_it_was() {
     let mut a = Doc::new(ID, &dev(1)).unwrap();
