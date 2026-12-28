@@ -28,8 +28,8 @@ inline script, so the public pages' content policy can take it as it is.
 ## A file open
 
 An app opens a file in one place, `app/web/shared/file/file.js`, whatever kind
-it is. Files does, and a page's file opens there too; Mail and Git
-don't yet (below).
+it is. Files does, a page's file opens there too, and so do a mail's
+attachment and a file of the member's own repositories in Git.
 
 - One bar everywhere: Back, the name, what the app itself does with the file,
   and Save. Under it is the kind's viewer with its own buttons.
@@ -42,6 +42,16 @@ don't yet (below).
   limits as in Git and Mail.
 - In Files the bytes come by address, a part at a time (`files_open.rs`;
   `app/tauri/src/opened.rs` for a page's file and for shapes).
+- In Mail an attachment opens over the mail, from its View, with the message's
+  other files a key away. Its bytes come by an address of their own that names
+  the message and the place in it (`attachment_part` in `app/mail`), its text by
+  `look`. A PDF can be read and saved there, not changed. A HEIC has no View.
+- In Git the viewer stands in the file's page, under its branch and path, for all
+  but what is read as text: that keeps its numbered lines. Its address names the
+  repository, the commit and the path, so another version never answers there,
+  and the files it names are of the same commit. `inapp.js` hands it to `git.js`:
+  the public pages, which run the same `git.js`, have none. Two versions side by
+  side stay `changed`'s. A file over 64 MB is not shown or saved there.
 - In a shared space only text, code and Markdown open, and a table as its text.
 
 | What could go wrong | What holds it | Test |
@@ -49,49 +59,26 @@ don't yet (below).
 | a page's large file fills the memory | the read ends at 100 MB, 64 MB for shapes | `a_pages_file_too_large_ends_the_read` |
 | an address outlives a lock | it carries the sitting's token, and shapes end at a lock | `nothing_is_read_or_drawn_without_this_sittings_address` |
 | a file names an app's file, or one outside the person's | only the person's own names are looked up | `a_file_is_opened_by_this_sittings_address_a_part_at_a_time` |
+| an attachment names the person's own files | only the files of its own message are looked up, and none for what the app makes of it | none |
+| a large attachment fills the memory | a message is 25 MB at most (`message.rs`), and one attachment is held, until its last part is given | the bound: `tests/contract.rs` in `app/mail` |
+| a key acts on the mail behind an open file | keys are the viewer's while one is open | `tests/window/states/mail.mjs` |
+| a file moves to another commit while it is read or saved | the address and Save name the commit, and two versions are never put together | `a_repositorys_file_comes_in_parts_and_whole_of_one_version` |
 | stepping through a folder leaves a row of programs running | the next file's shapes end the one before | none |
 
-### Mail and Git, not done yet
+### An app that opens files
 
-Both still open files their own way. What whoever takes them on needs to know:
-
-**The shared part.** `fileViewer({ back, before, after })` gives `node`,
-`show(file)`, `stop()`, `holds()` and `takes(e)`; the head of `file.js` lists
-what a file may hand over. `screens/files/view.js` is the example to follow,
-and `holds()` must be asked before the screen is left: a PDF may be unsaved.
-Kinds with a viewer read by address (`url`), a range at a time, not from the
-`bytes()` that `preview` takes.
-
-**Mail** (`filesOf` and `openPdf` in `screens/mail/mail.js`)
-- A PDF opens over the mail with Close, other kinds under the message with View
-  and Hide. Save stands beside each file. Video and sound have no viewer.
-- An attachment has no address yet, only `look`, which gives it in pieces. It
-  needs a kind of its own beside `fv` and `fs` in `app/tauri/src/opened.rs`, with
-  this sitting's token, the read ended at a size, and nothing given after a lock.
-- `pdf` is handed `open_mail_pdf`. The PDF must be closed when the message is
-  left: only so many are held open, and the next one would not open.
-- `save` is Mail's own action. In Mail a PDF is only read, not changed.
-
-**Git** (`screens/git/git.js`, where a file is drawn; `inapp.js`)
-- The public pages run the same `git.js`. They get no viewer because `preview` is
-  handed over by `inapp.js` alone: hand the file viewer over the same way, and
-  never import it in `git.js`.
-- Only the person's own repositories have previews. A PDF and a video say
-  "not text". Download is there only for a file that can't be shown.
-- A file belongs to a version: the address must name the blob, not the path, and
-  `beside` must read the same version.
-- `changed` (two versions side by side) stays as it is; it is not a file open.
-
-**With either**
+- Hand the viewer the file as `screens/files/view.js` does; the head of `file.js`
+  lists what it takes. `stop()` it when the screen is left: only so many PDFs
+  are held open. Ask `holds()` first where a PDF can be changed.
 - Add the app to `app/web/shared/file` in `.github/units.py`, or its tests are
   not run when the shared part changes. Apps don't import each other
   (`test_web_layers.py`).
-- The limits in this document stay. An attachment and another person's
-  repository are the most hostile files there are.
-- A new address or action gets its line in `doortest.rs`, and each kind a step
-  in the walk (`FilePicture` to `FileOfPage` are Files').
+- The limits in this document stay. Another person's repository
+  and an attachment are the most hostile files there are.
+- A new address or action gets its line in `doortest.rs`, and each app a step in
+  the walk for what it opens.
 - STEP, .fg and DWG need the `commonty-shapes` program beside the app. Without it
-  the window says so; they were not seen drawn in Files.
+  the window says so.
 
 ## Smooth on any machine
 
@@ -134,6 +121,10 @@ Pictures and tables on the same machine, the page held as they open:
 
 All of them scroll, move and grow at 60 pictures a second.
 
+Measured on 2026-12-26 on four shared processors of a cloud machine, headless
+Chrome: an Excel file of 200 000 rows and 8 columns is shown in 2.9 s, an
+OpenDocument text of 104 pages in 0.5 s. No task held the page for 50 ms.
+
 A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 
 ## Types
@@ -156,6 +147,8 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | DXF, as text | layers with their colours, those off in the file off here too; lines, bends, curves, hatching, blocks, dimensions, texts in our own strokes. What stands on a sheet of paper isn't shown, solids are counted beside the size | the same |
 | DWG since AutoCAD 2000, on Linux | the model space, worked out by the same program that draws STEP files: layers with their colours, those off or frozen off here too, blocks, line types, hatching, dimensions, texts in strokes. Sheets of paper aren't shown, nor what hides other things (a wipeout); solids and pictures are counted beside the size. An older file says that it is one | the same, by entity |
 | CSV, TSV | rows and columns; the first row names them. Lines of notes before it, begun with #, stand whole above the table | by cell, and rows and columns added or removed; the changed rows alone, or all |
+| Excel (.xlsx, .xlsm) and OpenDocument (.ods) | the sheets as tabs; each cell as Excel shows it (days, money, percent, colours of its format), or in the words an .ods keeps; widths and heights, cells made one, rows and columns that stand still, plain looks, links. A formula shows its result as last saved; none is worked out. A number without room is shorter or ####, never cut. Charts, pictures, comments, colours by value, macros and hidden sheets are left out and named beside the size | after or before, sheet by sheet; not marked what changed |
+| Word (.docx, .docm) and OpenDocument (.odt) | pages one under the other: headings, looks of letters, lists with their numbers, tables, pictures, links, notes, what stands at the head and foot. A page ends where the document says so or where its program last ended one; where the file doesn't say, there are no page numbers. On a phone the words take the width there is. Text put in by tracked changes is shown, deleted text is left out; formulas, shapes, charts, comments and macros too, and named beside the size | after or before |
 
 An overlay compares surfaces, not triangles: the same shape cut into other
 triangles is no change.
@@ -272,6 +265,10 @@ and `tests/window/previews.mjs` (a real browser).
 | its source changed under us | fetched by its commit, which git and Nix check | the build stops |
 | a change of a 3D model too small to be drawn, or of its names or colours alone | "The same file" is said only of equal bytes. Else how fine the comparison was, and that only of closed surfaces that agree at every place and corner compared; a surface with openings has "No difference in shape found". Parts of another colour are marked, a changed name is said | a move below the limit, a pit too small to be drawn, an open surface, one face of another colour, a renamed part (tests/web/preview.test.mjs, tests/web/shapes.test.mjs, tests/window/previews.mjs) |
 | a change made not to be seen: another value with the same short number | such a number only finds what may be the same; the same is said after comparing the whole of both. Past a budget of tries what stayed may be shown as changed, never the other way about | cells of one number, in a row, in a name, in every row (tests/web/pictures.test.mjs, tests/window/previews.mjs); items of a drawing all given one number, a letter of another script changed (tests/web/kicad.test.mjs) |
+| a Word, Excel or OpenDocument file that runs or fetches: macros, a remote picture or template, a link to a script | nothing but the package's own files is read, macros never; the page is made of our own elements, with words set as text. Only http, https and mail addresses are links, and one that is pressed says where it leads, to be copied: it opens nothing | nothing is read from outside the package (tests/web/office.test.mjs); a link goes nowhere (window) |
+| such a file that stands for far more than it holds: a row repeated a million times, a note called for again and again, tags in tags | one budget for the file: 5 million cells, a million blocks and runs, 40 million characters, repeats counted each time; tables 24 deep, tags 250; a style after itself ends | a small file that asks for too much ends soon (tests/web/office.test.mjs) |
+| a sheet shown otherwise than Excel shows it | a cell out of its order or its row, two in one place, a number that is none refuse the file; a number's format we don't know is said beside the size | a sheet that says two things of one place is refused; numbers, days and hours as Excel writes them (tests/web/office.test.mjs) |
+| a file with a password, or from before 2007, taken for a damaged one | each has a sentence of its own | refused in words (tests/web/office.test.mjs) |
 | a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
 | numbers that are none, or without measure | such triangles are left out | what is not a number is left out |
 | a file seen after the app is locked, or its repository gone | the app holds the file it hands over in pieces in the device's memory, for its sitting only, and not past its last piece or 10 s with nobody asking on; after a move, rename or delete of any repository it is read again; the page ends the reader, the picture and the element at the lock, and 1 s after the file is left | `a_file_in_pieces_is_not_held_past_a_lock`; nothing held after a lock, once left, or locked while it is read (tests/window/previews.mjs) |

@@ -185,6 +185,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("git_keys", json!({ "action": { "do": "replace", "id": id } })),
         ("git_keys", json!({ "action": { "do": "stop", "id": id } })),
         ("git_save", json!({ "action": { "do": "publicSave", "owner": "bo", "repo": "x", "oid": "ab".repeat(32), "name": "a.pdf" } })),
+        ("git_save", json!({ "action": { "do": "bytes", "repo": "x", "ref": "main", "path": "a.pdf" } })),
         ("files", json!({ "action": { "do": "list" } })),
         ("files", json!({ "action": { "do": "trash" } })),
         ("files", json!({ "action": { "do": "newFolder", "name": "x" } })),
@@ -198,6 +199,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "downloadStop" } })),
         ("files", json!({ "action": { "do": "copy", "names": ["notes.txt"], "to": "" } })),
         ("files", json!({ "action": { "do": "versions", "name": "notes.txt" } })),
+        ("files", json!({ "action": { "do": "search", "query": "rent" } })),
         ("files", json!({ "action": { "do": "restore", "name": "notes.txt", "version": "1.1" } })),
         ("files", json!({ "action": { "do": "uploads" } })),
         ("files", json!({ "action": { "do": "pick", "to": "", "folders": false } })),
@@ -211,6 +213,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
         ("open_pdf", json!({ "name": format!("{MARKER}.pdf"), "room": [900, 1] })),
         ("open_mail_pdf", json!({ "id": key, "index": 0 })),
+        ("open_git_pdf", json!({ "repo": "x", "at": "main", "path": "a.pdf", "room": null })),
+        ("file_token", json!({})),
         ("unlock", json!({ "pin": pin })),
         ("lock", json!({})),
         ("leave", json!({ "holds": false, "go": null })),
@@ -366,7 +370,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("crash", &["next", "send", "discard", "always"]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
-        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
+        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "modAdd", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "modPage", "modPick", "modDropped", "modOrder", "rebuild", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
             "session", "open", "month", "named", "ahead", "deep", "deepDone", "shot", "pixels", "edits", "draft", "colours", "colourUsed", "colourSave", "colourForget", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
@@ -509,6 +513,26 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         org("hide", r#","apps":[]"#),
         org("open", r#","service":"files""#),
     ];
+    let one = |d: &str| format!(r#"{{"do":"{d}","person":"{key}"}}"#);
+    let mut people: Vec<String> = ["list", "count", "link", "scan"].iter().map(|d| format!(r#"{{"do":"{d}"}}"#)).collect();
+    people.extend(["ask", "accept", "decline", "withdraw", "remove", "block", "unblock"].iter().map(|d| one(d)));
+    people.extend(
+        [
+            r#"{"do":"find","name":"bo"}"#,
+            r#"{"do":"who","who":"nobody"}"#,
+            r#"{"do":"servers"}"#,
+            r#"{"do":"showServer","server":"x","game":"y","on":true}"#,
+            r#"{"do":"joinServer","id":"00"}"#,
+            r#"{"do":"unlink","address":"https://commonty.org/friend#x"}"#,
+            r#"{"do":"look","link":"https://commonty.org/friend#x"}"#,
+            r#"{"do":"listAgain"}"#,
+            r#"{"do":"setName","name":"Bo"}"#,
+            r#"{"do":"setPicture","pictures":[]}"#,
+            r#"{"do":"open","link":"https://commonty.org/friend#x"}"#,
+        ]
+        .map(String::from),
+    );
+    all.extend(people.iter().map(|a| ("people", json!({ "action": parsed(a) }))));
     all.extend(orgs.iter().map(|a| ("org", json!({ "action": parsed(a) }))));
     all
 }

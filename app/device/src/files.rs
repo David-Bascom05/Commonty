@@ -54,6 +54,9 @@ pub enum Action {
     Download { names: Vec<String> },
     DownloadRetry {},
     DownloadStop {},
+    /// the files that say every word of `query`, each with the line found
+    /// (commonty-app-files, search.rs)
+    Search { query: String },
 }
 
 impl Action {
@@ -122,6 +125,26 @@ fn entries(c: &Client) -> Vec<Entry> {
     }));
     out.sort_by(|a, b| a.shown.cmp(&b.shown));
     out
+}
+
+/// One of the person's own files as it is now, for what reads them all
+/// behind the window (the search inside files)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub name: String,
+    /// the name storage has it under
+    pub stored: String,
+    /// what is in it: two files with the same bytes have the same
+    pub content: [u8; 32],
+    pub size: u64,
+    pub time: u64,
+}
+
+pub fn shown(c: &Client) -> Vec<Shown> {
+    entries(c).into_iter().filter(|e| !is_folder(&e.shown)).filter_map(|e| {
+        let content = c.resolve(&e.stored).ok()?.content;
+        Some(Shown { name: e.shown, stored: e.stored, content, size: e.size, time: e.time })
+    }).collect()
 }
 
 // every name taken: the files, and each folder there is, with its slash
@@ -489,6 +512,21 @@ mod tests {
 
     // as people have it until the new form is agreed on: what is stored holds
     // only what earlier versions store too
+    #[test]
+    fn what_friends_keeps_is_no_file_of_the_persons() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let kept = [".commonty/people/ab", ".commonty/people-faces/ab"];
+        put(&d, &kept);
+        put(&d, &["mine.txt"]);
+        assert_eq!(all(&d), ["mine.txt"]);
+        for n in kept {
+            assert!(ask(&d, json!({ "do": "rename", "name": n, "to": "x" })).is_err(), "{n}");
+            assert!(ask(&d, json!({ "do": "delete", "names": [n] })).is_err(), "{n}");
+            assert_eq!(d.get_file(n).unwrap(), n.as_bytes());
+        }
+    }
+
     #[test]
     fn without_arranging_only_files_and_deletions_are_stored() {
         let tmp = tempfile::tempdir().unwrap();

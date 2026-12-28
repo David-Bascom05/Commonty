@@ -48,8 +48,11 @@
     "allow-buckets",
     "allow-git-keys",
     "allow-git-save",
+    "allow-open-git-pdf",
+    "allow-file-token",
     "allow-projects",
     "allow-passwords",
+    "allow-people",
     "allow-explain",
     "allow-files"
   ]

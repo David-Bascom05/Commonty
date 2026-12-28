@@ -1197,9 +1197,9 @@ function file(p, host, root) {
         const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
         return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
       };
-      // a file with a viewer of its own (app/web/shared/preview), in a
+      // a file with a viewer of its own (app/web/shared/file), in a
       // repository of the member's own: the site's files are not read here
-      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path), shapes: () => host.data.bytes(p.repo, b.commit ?? ref, path, true) , beside: (at) => host.data.bytes(p.repo, b.commit ?? ref, at) }) ?? plain());
+      body.replaceWith((p.owner === host.me?.() ? host.opened : null)?.(body, { id: b.id, repo: p.repo, at: b.commit ?? ref, name: path, size: b.size, plain: text ? plain : undefined, link: (at) => to.blob(p.owner, p.repo, ref, at) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
@@ -1820,6 +1820,15 @@ function setting(title, control, refused) {
 
 const TOPIC = /^[a-z0-9-]+$/;
 
+// A move that stopped as some comments cannot be read now (talk.rs, WITHOUT):
+// whether to go on without them is the owner's to say. True when asked
+const askWithout = (e, yes, onyes) => {
+  if (!String(e?.message ?? e).includes("or go on without what is missing")) return false;
+  confirmPopup({ title: "Some comments cannot be read now", yes, onyes,
+    text: "A box does not answer, or a comment it lists is on none of them. Try again when every box is back, and nothing is lost. If you go on now, comments that are missing are gone for good." });
+  return true;
+};
+
 function general(p, host, repo, root) {
   const name = el("c-field", { label: "Repository name", bare: true, value: repo.name });
   const rename = el("c-button", { variant: "secondary", label: "Rename" });
@@ -1831,9 +1840,15 @@ function general(p, host, repo, root) {
     named.save(async () => {
       const bad = nameProblem(n);
       if (bad) throw bad;
-      await host.data.rename(p.repo, n);
-      host.toast(`Renamed to ${n}`);
-      host.go(to.settings(p.owner, n));
+      const go = async (without) => {
+        await host.data.rename(p.repo, n, without);
+        host.toast(`Renamed to ${n}`);
+        host.go(to.settings(p.owner, n));
+      };
+      try { await go(false); } catch (e) {
+        askWithout(e, "Rename without them", () => go(true).catch((e2) => { host.fail(e2); throw e2; }));
+        throw e;
+      }
     }).finally(() => { rename.disabled = false; });
   };
   const about = el("c-field", { label: "Description", bare: true, value: repo.description ?? "", maxlength: 350 });
@@ -1872,13 +1887,16 @@ function general(p, host, repo, root) {
 
 function access(p, host, repo) {
   const full = `${p.owner}/${p.repo}`;
-  const change = async (open) => {
+  const change = async (open, without = false) => {
     flip.disabled = true;
     try {
-      const r = await host.data.setPublic(p.repo, open);
+      const r = await host.data.setPublic(p.repo, open, without);
       host.toast(r.public ? "Now public" : "Now private. Copies already fetched stay where they are.");
       host.go(to.settings(p.owner, p.repo, "access"));
-    } catch (e) { host.fail(e); flip.disabled = false; }
+    } catch (e) {
+      flip.disabled = false;
+      if (without || !askWithout(e, "Make private without them", () => change(open, true))) host.fail(e);
+    }
   };
   const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
     onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
@@ -2599,10 +2617,10 @@ export function appData(call, me, onChange) {
         return card;
       }, (e) => { k.drop(key); k.changed(); throw e; });
     },
-    rename: (r, toName) => wrote(call({ do: "rename", repo: r, to: toName })),
+    rename: (r, toName, loseMissing = false) => wrote(call({ do: "rename", repo: r, to: toName, loseMissing })),
     // gone from every list at once, not drawn from what was kept
     remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
-    setPublic: (r, isPublic) => wrote(call({ do: "visibility", repo: r, public: isPublic })),
+    setPublic: (r, isPublic, loseMissing = false) => wrote(call({ do: "visibility", repo: r, public: isPublic, loseMissing })),
     rulesets: (r) => call({ do: "rulesets", repo: r }),
     rulesetSave: (r, set) => wrote(call({ do: "rulesetSave", repo: r, set })),
     rulesetDelete: (r, name) => wrote(call({ do: "rulesetDelete", repo: r, name })),

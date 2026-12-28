@@ -13,6 +13,8 @@ pub const COMMANDS: &[&str] = &[
     "open_thing",
     "open_pdf",
     "open_mail_pdf",
+    "open_git_pdf",
+    "file_token",
     "unlock",
     "lock",
     "leave",
@@ -53,6 +55,7 @@ pub const COMMANDS: &[&str] = &[
     "git_save",
     "projects",
     "passwords",
+    "people",
     "explain",
     "emoji",
     "files",
@@ -577,9 +580,8 @@ pub enum Mail {
     /// one attachment, written where the person picks in the system's own
     /// dialog; never opened
     Save { id: String, index: usize },
-    /// a piece of one attachment from byte `from` on, for the page's own
-    /// viewer: `size`, `id` (which bytes these are) and `data` in base64
-    Look { id: String, index: usize, #[serde(default)] from: usize },
+    /// one attachment's text, as `view` gives a file's
+    Look { id: String, index: usize },
     /// a link of the message, by its place in `MailMessage::links`, opened in
     /// the system browser
     OpenLink { id: String, index: usize },
@@ -709,6 +711,9 @@ pub struct MailMessage {
     /// these and finds no link itself
     pub parts: Vec<crate::message::TextPart>,
     pub attachments: Vec<crate::message::Part>,
+    /// what the addresses of the attachments' bytes begin with, for this
+    /// sitting (app/tauri/src/opened.rs)
+    pub token: String,
     /// remote images and other content, left out
     pub blocked: usize,
     pub note: Option<String>,

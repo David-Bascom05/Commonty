@@ -10,6 +10,7 @@
 //   as the app has it; the viewer adds `session` to every action
 // - tileUrl(session, page, scale): the address of a page's picture (a PNG), the app's own scheme; `whole` makes it one with the marks
 //   (`pdf:` in the shell); only pages near the screen are asked for, and far ones are let go
+// - found: what a search outside found in it: { page, from 1, query }, to begin there
 // - begunUrl: the address of the first page's picture, if the app began it while it opened the file (`roomOf`)
 // - title: the file's name, shown where the viewer has a Close of its own (else the app's screen shows it);
 //   the file's own title is used when none
@@ -55,6 +56,7 @@ import { pdfShift } from "./shift.js";
 
 const AT_ONCE = 3;         // pictures asked for at a time, as many as the app draws together
 const READ_AT_ONCE = 6;    // and with those of the page being read, which waits for no other
+const PAST = 40;         // screens a second from which no page is seen long enough to be worth its picture
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
 const MOST = 16e6;       // pixels of one page's picture, at most
@@ -72,7 +74,7 @@ export const roomOf = (host) => [host.clientWidth, window.devicePixelRatio || 1]
 
 const tile = (src) => el("img", { className: "pdfv-tile", alt: "", draggable: false, src });
 
-export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, saves = true, onClose = null }) {
+export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, saves = true, onClose = null, found: sought = null }) {
   // another PDF's session, where the action names it (its pages are being added)
   const ask = (a) => call({ session, ...a });
   // with the marks, which are drawn over the pages here and nowhere else
@@ -317,7 +319,19 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }
   let frame = 0;
   let moved = false;   // whether the pages were scrolled since they were laid out
-  pages.addEventListener("scroll", () => { moved = pages.scrollTop > 0 || moved; frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
+  // flown past: no picture is asked for until the pages slow down. A single jump is no flight
+  let flying = false, quick = false, slows = 0, last = { t: 0, top: 0 };
+  function pace() {
+    const t = performance.now(), { scrollTop: top, clientHeight: tall } = pages, took = t - last.t;
+    const fast = took < 100 && Math.abs(top - last.top) > PAST * tall * took / 1000;
+    flying = fast && quick;
+    quick = fast;
+    last = { t, top };
+    clearTimeout(slows);
+    if (flying) slows = setTimeout(() => { flying = quick = false; draw(); }, 40);
+    else draw();
+  }
+  pages.addEventListener("scroll", () => { pace(); moved = pages.scrollTop > 0 || moved; frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
   // to a page, or to a place on it, in points from its top left
   function turnTo(i, box = null) {
     whole();
@@ -488,7 +502,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const seen = early ? Promise.race([early.there, new Promise((done) => setTimeout(done, 1000))]) : Promise.resolve();
   const picture = (i, sc) => tile(tileUrl(draft ?? session, i, sc));
   function draw() {
-    if (closed || !waits.size || !sizes.length) return;
+    if (closed || flying || !waits.size || !sizes.length) return;
     const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
     if (drawing.size >= (i === here ? READ_AT_ONCE : AT_ONCE)) return;
     const make = waits.get(i);
@@ -1043,6 +1057,9 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     if (early) Promise.race([early.there, new Promise((done) => setTimeout(done, 150))]).then(() => setTimeout(() => whole(), 30)); // a frame, and its painting
     // so that the arrows, Page Down and End scroll it at once
     if (free()) rest();
+    // opened from a search: at its page, with its words looked for from there
+    if (sought?.page && sizes[sought.page - 1]) turnTo(sought.page - 1);
+    if (sought?.query) { if (searchbar.hidden) seekTo(true); find.value = find._last = sought.query; search(sought.query); }
   }).catch((e) => { if (root.isConnected) pages.replaceChildren(says(el("div", { className: "pdfv-note", role: "alert" }), e)); });
   begun();
 
