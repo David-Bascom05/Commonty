@@ -1,6 +1,7 @@
 # commonty-ai: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod attest
 crate: pub mod chat
+crate: pub mod chatgpt
 crate: pub mod context
 crate: pub mod engine
 crate: pub mod keep
@@ -48,6 +49,7 @@ crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub at: u64
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub folder: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub pin: Limit
+crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub thorough: bool
 crate::chat: #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)] pub struct Meta :: pub title: String
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record
 crate::chat: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Record :: pub at: u64
@@ -85,6 +87,49 @@ crate::chat: pub fn id_ok(id: &str) -> bool
 crate::chat: pub fn meta_path(chat: &str) -> Option<String>
 crate::chat: pub fn new_id() -> String
 crate::chat: pub fn record_path(chat: &str, msg: &str) -> Option<String>
+crate::chatgpt: #[cfg(feature = "testing")] pub static INSTEAD: std::sync::OnceLock<Reach>
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub api: String
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub authorize: String
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub configuration: String
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub issuer: String
+crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub token: String
+crate::chatgpt: #[derive(Clone, Debug, PartialEq)] pub struct Why
+crate::chatgpt: #[derive(Clone, Debug, PartialEq)] pub struct Why :: pub details: Option<String>
+crate::chatgpt: #[derive(Clone, Debug, PartialEq)] pub struct Why :: pub words: String
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Code { code: String, client: String }
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Other
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Refused(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail :: Said(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail :: Token(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No :: Now(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No :: Refused(Why)
+crate::chatgpt: impl From<&str> for Why
+crate::chatgpt: impl SignIn
+crate::chatgpt: impl SignIn :: pub fn address(&self, reach: &Reach, host: &str) -> String
+crate::chatgpt: impl SignIn :: pub fn came(&self, target: &str) -> Came
+crate::chatgpt: impl SignIn :: pub fn finish(&self, http: &dyn Http, reach: &Reach, code: &str, client: &str) -> Result<Tokens, No>
+crate::chatgpt: impl SignIn :: pub fn new(client: Option<String>, port: u16) -> Result<SignIn, String>
+crate::chatgpt: pub const CALLBACK: &str
+crate::chatgpt: pub const ID: &str
+crate::chatgpt: pub const NAME: &str
+crate::chatgpt: pub const PORT: u16
+crate::chatgpt: pub fn given_back(http: &dyn Http, reach: &Reach, client: &str, refresh: &str) -> &'static str
+crate::chatgpt: pub fn models(http: &dyn Http, reach: &Reach, access: &str) -> Result<Vec<(String, String)>, Fail>
+crate::chatgpt: pub fn new_host() -> Result<String, String>
+crate::chatgpt: pub fn reach() -> Reach
+crate::chatgpt: pub fn refresh(http: &dyn Http, reach: &Reach, client: &str, refresh: &str) -> Result<Tokens, No>
+crate::chatgpt: pub fn revoke(http: &dyn Http, reach: &Reach, client: &str, refresh: &str) -> bool
+crate::chatgpt: pub fn run(http: &dyn Http, reach: &Reach, access: &str, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Option<String>), Fail>
+crate::chatgpt: pub struct SignIn
+crate::chatgpt: pub struct Tokens
+crate::chatgpt: pub struct Tokens :: pub access: String
+crate::chatgpt: pub struct Tokens :: pub email: Option<String>
+crate::chatgpt: pub struct Tokens :: pub lasts: u64
+crate::chatgpt: pub struct Tokens :: pub refresh: Option<String>
 crate::context: #[derive(Debug, Default, Clone, Serialize, Deserialize)] pub struct Index
 crate::context: #[derive(Debug, Default, Clone, Serialize, Deserialize)] pub struct Index :: pub passages: Vec<Passage>
 crate::context: #[derive(Debug, Default, Clone, Serialize, Deserialize)] pub struct Index :: pub vectors: Vec<Vec<f32>>
@@ -260,7 +305,7 @@ crate::provider: pub const ANTHROPIC_VERSION: &str
 crate::provider: pub const PROVIDERS: &[Provider]
 crate::provider: pub fn anthropic_body(model: &str, messages: &[Message], tools: &[Tool], max_tokens: u32) -> Value
 crate::provider: pub fn base_ok(url: &str) -> Result<(String, bool), String>
-crate::provider: pub fn chat_request(key: &Key, model: &str, job: &Job) -> Result<Request, String>
+crate::provider: pub fn has_levels(p: &Provider) -> bool
 crate::provider: pub fn models_request(key: &Key) -> Result<Request, String>
 crate::provider: pub fn parse_models(body: &[u8]) -> Vec<String>
 crate::provider: pub fn provider(id: &str) -> Option<&'static Provider>

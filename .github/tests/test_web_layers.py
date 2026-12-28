@@ -24,7 +24,7 @@ STILL = {
 }
 
 # what a shared part takes from another shared part, always this way round
-USES = {("editor", "emoji")}
+USES = {("editor", "emoji"), ("file", "pdf"), ("file", "preview"), ("file", "video")}
 # a shared part that still reaches into the shell: only ever fewer
 STILL_SHELL = {("editor", "app.js")}
 

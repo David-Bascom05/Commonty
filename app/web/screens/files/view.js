@@ -1,12 +1,38 @@
-// One file open, in the viewer its kind has (kinds.js); the files beside it a
-// key away
+// One file open, in the shared viewer (shared/file/file.js); the files beside
+// it a key away
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { go, size } from "../../app.js";
-import { kindOf, viewerOf } from "./kinds.js";
-import { base, download, list, look, remove, spaceKey, upload, uploads, watch } from "./store.js";
+import { el } from "../../kit/dom.js";
+import { fail, go, invoke, size } from "../../app.js";
+import { barButton, fileViewer } from "../../shared/file/file.js";
+import { base, bytesOf, download, known, list, look, pictureOf, remove, shapesOf, spaceKey, upload, uploads, watch } from "./store.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
+
+// where the `pdf:` scheme answers on this system (pdf://localhost/ on Linux and Mac, http://pdf.localhost/ on Windows and Android)
+const pdfBase = () => { try { return window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { return "pdf://localhost/"; } };
+
+// what can be had of the file `t` (shared/file/file.js)
+function had(t) {
+  const { name, namespace } = t, other = (path) => list()?.things.find((x) => x.name === path);
+  return {
+    name, id: `${name} ${t.time ?? ""} ${t.size ?? ""}`,
+    text: async () => {
+      const v = await invoke("open_thing", { name, namespace: namespace ?? null });
+      if (v.text === null) throw new Error("not text");
+      return v.text;
+    },
+    url: async () => bytesOf(await known(t)), shapes: async () => shapesOf(await known(t)), picture: async () => pictureOf(await known(t)),
+    found: t.found,
+    // files are named by others beside them in the person's own folders alone
+    beside: t.page ? undefined : async (path) => { const o = other(path); return o ? bytesOf(o) : null; },
+    // a shared space's PDF has no viewer yet
+    pdf: namespace ? undefined : async (room) => {
+      const session = await invoke("open_pdf", { name, room });
+      return { arrange: !t.page, session, call: (action) => invoke("pdf", { action }),
+        begunUrl: `${pdfBase()}${session}/begun`, tileUrl: (s, page, scale) => `${pdfBase()}${s}/${page}/${scale}` };
+    },
+  };
+}
 
 export const file = {
   frame: "app",
@@ -21,71 +47,50 @@ export const file = {
     const folder = p.name.includes("/") ? p.name.slice(0, p.name.lastIndexOf("/")) : "";
     // a file of a page goes back to the page
     const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { ...(p.from ?? { folder }), sel: among[at]?.name }));
-    const title = el("span", { className: "name" });
-    const count = el("span", { className: "count" });
-    const stage = el("div", { className: "fv-stage", tabIndex: 0, autofocus: true });
-    const act = (label, ic, f, size) => el("c-iconbutton", { className: "fv-act", icon: ic, label, size, onclick: f });
     const step = (d) => {
       const t = among[at + d];
       // with changes not saved the app asks first
       if (t && this.unsaved()) go("file", { ...p, among, name: t.name, namespace: t.namespace });
       else if (t) { at += d; show(); }
     };
-    const prev = act("Previous", "back", () => step(-1), "large"), next = act("Next", "back", () => step(1), "large");
-    prev.classList.add("prev", "c-dark"); next.classList.add("next", "c-dark");
-    const mid = el("div", { className: "fv-mid" }, stage);
-    // saved to this computer, where the system's dialog says: how far it is, and
-    // why it is not. A page's or a space's file, and an app's, is not to save here
+    const prev = barButton("Previous", "back", () => step(-1)), next = barButton("Next", "back", () => step(1));
+    prev.classList.add("prev"); next.classList.add("next");
+    // a page's file is the page's to delete
+    const mayDrop = !spaceKey() && !p.page;
+    // saved to this computer, where the system's dialog says; under the bar how
+    // far it is, or why it is not. A space's file, and an app's, is not to save here
     let unsaid = null;
+    const saveOf = (t) => (p.page ? () => invoke("pages", { action: { do: "file_save", name: t.name } }).catch(fail)
+      : spaceKey() || t.namespace || t.app ? undefined : () => download([t]));
     const saving = (t) => {
       unsaid?.(); unsaid = null;
-      if (spaceKey() || p.page || t.namespace || t.app) return null;
-      const box = el("div", { className: "fv-save" });
-      let drawn = null;
+      if (p.page || !saveOf(t)) return null;
+      const box = el("div", { className: "fv-save c-dark" });
+      let drawn = "";
       const draw = () => {
         const d = uploads()?.down, bad = d?.active ? null : d?.failed?.find((f) => f.name === t.name);
         const as = d?.active ? "on" : bad ? `bad ${bad.why}` : "";
         if (as !== drawn) {
           drawn = as;
           box.replaceChildren(...(d?.active ? [el("span", { role: "status" }), el("c-button", { label: "Stop", variant: "secondary", onclick: () => upload({ do: "downloadStop" }) })]
-            : [bad ? el("span", { className: "bad" }, el("span", { text: `Not saved: ${bad.why}` }), copyDetails(keep(failure(bad.why)))) : null,
-              el("c-button", { label: "Download", variant: "secondary", onclick: () => download([t]) })].filter(Boolean)));
+            : bad ? [el("span", { className: "bad" }, el("span", { text: `Not saved: ${bad.why}` }), copyDetails(keep(failure(bad.why))))] : []));
         }
-        if (d?.active) box.firstChild.textContent = `Downloading, ${size(d.sent)} of ${size(d.total)}`;
+        if (d?.active) box.firstChild.textContent = `Saving, ${size(d.sent)} of ${size(d.total)}`;
       };
       unsaid = watch(draw);
       draw(); look();
       return box;
     };
-    const none = (t) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: base(t.name) }), el("span", { text: [kindOf(t.name, true), ...[t.size ?? list()?.things.find((x) => x.name === t.name)?.size].filter((n) => n !== undefined).map(size)].join(", ") }), saving(t));
-    const mayDrop = !spaceKey() && !p.page; // a page's file is the page's to delete
-    const failed = (e) => { import("../../kit/empty.js"); return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => show() }) })); };
-    let stop = null, turn = 0;
-    this.unsaved = () => Boolean(stop?.holds?.());
-    const end = () => { turn++; stop?.(); stop = null; unsaid?.(); unsaid = null; };
-    const letGo = new AbortController();
-    this.leave = () => { end(); letGo.abort(); };
-    const show = () => {
-      end();
-      const t = among[at], mine = turn;
-      title.textContent = title.title = base(t.name);
-      count.textContent = among.length > 1 ? `${at + 1} of ${among.length}` : "";
-      prev.hidden = at <= 0; next.hidden = at >= among.length - 1;
-      stage.dataset.kind = kindOf(t.name); // no style name: `mail` and `other` are Mail's own
-      // over a PDF's pages they would cover what is read or marked there
-      if (kindOf(t.name) === "pdf") count.after(prev, next); else mid.append(prev, next);
-      stage.replaceChildren();
-      // what the app itself answered is said, and asked again; an Error is the
-      // viewer's own: this file is not one it shows
-      const cannot = (e) => { if (mine === turn) stage.replaceChildren(e === undefined || e instanceof Error ? none(t) : failed(e)); };
-      const view = viewerOf(t.name);
-      if (!view) { cannot(); return; }
-      // drawn into a box of its own: one that comes late is in no page
-      const box = el("div", { className: "fv-box" });
-      stage.replaceChildren(box);
-      view().then((f) => f(box, t, cannot)).then((over) => { if (mine === turn) stop = over; else over?.(); }, cannot);
-    };
     const drop = () => { const t = among[at]; among.splice(at, 1); at = Math.min(at, among.length - 1); this.leave(); remove([t]); up(); };
+    const v = fileViewer({ back: up, before: among.length > 1 ? [prev, next] : [], after: mayDrop ? [barButton("Delete", "trash", drop)] : [] });
+    this.unsaved = v.holds;
+    const letGo = new AbortController();
+    this.leave = () => { v.stop(); unsaid?.(); unsaid = null; letGo.abort(); };
+    const show = () => {
+      const t = { ...among[at], page: p.page };
+      prev.disabled = at <= 0; next.disabled = at >= among.length - 1;
+      v.show({ ...had(t), size: t.size ?? list()?.things.find((x) => x.name === t.name)?.size, note: among.length > 1 ? `${at + 1} of ${among.length}` : "", save: saveOf(t), saving: saving(t) });
+    };
     this.up = up;
     // a letter in the search: the list of what is found, and the field, made
     // anew with the screen, goes on where it was. Not within a word an input
@@ -103,16 +108,14 @@ export const file = {
       field.setSelectionRange(at, at);
     };
     for (const kind of ["input", "compositionend"]) header.addEventListener(kind, search, { signal: letGo.signal });
-    const page = el("div", { className: "fv", onkeydown: (e) => {
-      // in a PDF every key is its viewer's: Delete there takes a page or a mark, never the file
-      if (stop && kindOf(among[at].name) === "pdf") return;
+    v.node.addEventListener("keydown", (e) => {
+      // a key of the viewer's own is no step to the next file: in a PDF Delete takes a page or a mark, never the file
+      if (v.takes(e) && (e.key !== "Escape" || v.stage.dataset.kind === "pdf")) return;
       if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1); else if (e.key === "Escape") up();
       else if (e.key === "Delete" && mayDrop) drop();
-    } },
-      el("div", { className: "fv-bar c-dark" }, act("Back", "back", up), title, count, el("span", { className: "grow" }), !mayDrop ? null : act("Delete", "trash", drop)),
-      mid);
+    });
     show();
-    return page;
+    return v.node;
   },
   back() { this.up?.(); return true; },
 };

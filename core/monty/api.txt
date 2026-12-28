@@ -23,6 +23,7 @@ crate: pub mod prompt
 crate: pub mod route
 crate: pub mod routines
 crate: pub mod session
+crate: pub mod short
 crate: pub mod types
 crate::actions: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AskWhy
 crate::actions: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AskWhy :: ByMode
@@ -73,8 +74,10 @@ crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct ChoicePoint :: pub
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub grammar: String
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub max_tokens: usize
+crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub open: &'static str
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub prompt: String
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub seed: u64
+crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct GenerateRequest :: pub start: usize
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation :: pub choices: Vec<ChoicePoint>
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation :: pub output_tokens: usize
@@ -82,15 +85,18 @@ crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation :: pub 
 crate::backend: #[derive(Clone, Debug, PartialEq)] pub struct Generation :: pub text: String
 crate::backend: #[derive(Clone, Debug, PartialEq, Eq)] pub enum GenerateError
 crate::backend: #[derive(Clone, Debug, PartialEq, Eq)] pub enum GenerateError :: Failed(String)
+crate::backend: #[derive(Clone, Debug, PartialEq, Eq)] pub enum GenerateError :: Stopped
 crate::backend: #[derive(Clone, Debug, PartialEq, Eq)] pub enum GenerateError :: Unavailable
 crate::backend: impl Generate for Scripted
 crate::backend: impl Scripted
 crate::backend: impl Scripted :: pub fn new(mut answers: Vec<Result<Generation, GenerateError>>) -> Self
 crate::backend: impl Scripted :: pub fn text(t: &str) -> Self
+crate::backend: pub fn ask(r: &GenerateRequest) -> serde_json::Value
+crate::backend: pub fn choice(open: &str, options: impl IntoIterator<Item = (String, f64)>) -> ChoicePoint
 crate::backend: pub struct Scripted
 crate::backend: pub struct Scripted :: pub seen: RefCell<Vec<GenerateRequest>>
 crate::backend: pub trait Generate
-crate::backend: pub trait Generate :: fn generate(&self, req: &GenerateRequest) -> Result<Generation, GenerateError>
+crate::backend: pub trait Generate :: fn generate(&self, req: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError>
 crate::chat: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct AnswerTo(u64, bool)
 crate::chat: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ButtonId(pub u64)
 crate::chat: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct MessageId(pub u64)
@@ -163,15 +169,23 @@ crate::corrections: pub const SHARE_OFFER_AT: usize
 crate::corrections: pub fn adapter_wins(base: (usize, usize), tuned: (usize, usize), common_base: (usize, usize), common_tuned: (usize, usize)) -> bool
 crate::debug: pub fn explain(reg: &Registry, state: &AppState, items: &[ItemRef], message: &str, seed: u64) -> String
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome
+crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: Answered { text: String, places: Vec<Decision>, guides: Vec<String>, tainted: bool }
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: AskWhich { actions: Vec<String> }
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: Buttons { options: Vec<Decision>, tainted: bool }
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: Decided { decision: Decision, tainted: bool }
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: NoRoute
+crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: Stopped { said: String }
 crate::decide: #[derive(Debug, PartialEq)] pub enum Outcome :: Unclear
 crate::decide: impl Default for Settings
-crate::decide: pub fn decide(backend: &dyn Generate, route: Route, s: &Settings, extras: &mut Extras, reference: &dyn Reference, i: &Input) -> Outcome
+crate::decide: impl Settings
+crate::decide: impl Settings :: pub fn at_a_provider() -> Settings
+crate::decide: impl Settings :: pub fn on_a_box() -> Settings
+crate::decide: impl Settings :: pub fn on_a_device() -> Settings
+crate::decide: pub fn decide(backend: &dyn Generate, route: Route, s: &Settings, extras: &mut Extras, reference: &dyn Reference, i: &Input, said: &mut dyn FnMut(&str) -> bool) -> Outcome
+crate::decide: pub fn warm(reg: &Registry, s: &Settings) -> GenerateRequest
 crate::decide: pub struct Input<'a>
 crate::decide: pub struct Input<'a> :: pub allowed_tools: &'a[String]
+crate::decide: pub struct Input<'a> :: pub guides: &'a[Guide]
 crate::decide: pub struct Input<'a> :: pub history: &'a[Turn]
 crate::decide: pub struct Input<'a> :: pub memory: &'a[String]
 crate::decide: pub struct Input<'a> :: pub message: &'a str
@@ -183,11 +197,14 @@ crate::decide: pub struct Input<'a> :: pub shortlist: &'a[ItemRef]
 crate::decide: pub struct Input<'a> :: pub state: &'a AppState
 crate::decide: pub struct Input<'a> :: pub today: u32
 crate::decide: pub struct Settings
+crate::decide: pub struct Settings :: pub answers: bool
+crate::decide: pub struct Settings :: pub away: bool
 crate::decide: pub struct Settings :: pub caps: StateCaps
 crate::decide: pub struct Settings :: pub global_apps: Vec<String>
 crate::decide: pub struct Settings :: pub grammar_max_bytes: usize
 crate::decide: pub struct Settings :: pub max_output_tokens: usize
 crate::decide: pub struct Settings :: pub route: RouteSettings
+crate::decide: pub struct Settings :: pub small: bool
 crate::decide: pub struct Settings :: pub thresholds: Thresholds
 crate::decision: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ctl
 crate::decision: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ctl :: Back
@@ -424,9 +441,16 @@ crate::persist: pub trait Store
 crate::persist: pub trait Store :: fn conflict_copies(&self, _name: &str) -> Result<Vec<Vec<u8>>, String>
 crate::persist: pub trait Store :: fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::persist: pub trait Store :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::persona: pub const AT_A_PROVIDER: &str
 crate::persona: pub const FORMAT: &str
+crate::persona: pub const ON_A_BOX: &str
+crate::persona: pub const ON_A_DEVICE: &str
 crate::persona: pub const PERSONA: &str
 crate::persona: pub const PERSONA_VERSION: u32
+crate::prompt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Page
+crate::prompt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Page :: Aside
+crate::prompt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Page :: Told
+crate::prompt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Page :: Untold
 crate::prompt: #[derive(Clone, Debug)] pub struct RoutineLine
 crate::prompt: #[derive(Clone, Debug)] pub struct RoutineLine :: pub id: String
 crate::prompt: #[derive(Clone, Debug)] pub struct RoutineLine :: pub paused: bool
@@ -438,6 +462,7 @@ crate::prompt: #[derive(Debug)] pub struct Built
 crate::prompt: #[derive(Debug)] pub struct Built :: pub cached_prefix: usize
 crate::prompt: #[derive(Debug)] pub struct Built :: pub tainted: bool
 crate::prompt: #[derive(Debug)] pub struct Built :: pub text: String
+crate::prompt: pub const HISTORY: (usize, usize)
 crate::prompt: pub fn build(i: &PromptInput) -> Built
 crate::prompt: pub fn escape(s: &str) -> String
 crate::prompt: pub struct PromptInput<'a>
@@ -446,8 +471,11 @@ crate::prompt: pub struct PromptInput<'a> :: pub hint: Option<&'a str>
 crate::prompt: pub struct PromptInput<'a> :: pub history: &'a[Turn]
 crate::prompt: pub struct PromptInput<'a> :: pub memory: &'a[String]
 crate::prompt: pub struct PromptInput<'a> :: pub message: &'a str
+crate::prompt: pub struct PromptInput<'a> :: pub most: (usize, usize)
+crate::prompt: pub struct PromptInput<'a> :: pub page: Page
 crate::prompt: pub struct PromptInput<'a> :: pub registry: &'a Registry
 crate::prompt: pub struct PromptInput<'a> :: pub routine: Option<&'a RoutineLine>
+crate::prompt: pub struct PromptInput<'a> :: pub short: Option<String>
 crate::prompt: pub struct PromptInput<'a> :: pub state: &'a AppState
 crate::route: #[derive(Clone, Copy, Debug, Default)] pub struct RouteSettings
 crate::route: #[derive(Clone, Copy, Debug, Default)] pub struct RouteSettings :: pub my_devices_only: bool
@@ -554,6 +582,7 @@ crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Buttons(Vec
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Done
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Execute { action: String, args: Args }
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Go { place: String, item: Option<String> }
+crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Guides(Vec<(String, String)>)
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: HandOff { task: String, big: bool, tools: Vec<String> }
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: NoModel
 crate::session: #[derive(Clone, Debug, PartialEq)] pub enum Event :: Point { control: String, text: String }
@@ -567,18 +596,20 @@ crate::session: impl Generate for NoRuntime
 crate::session: impl Rules for NoRules
 crate::session: impl Session
 crate::session: impl Session :: pub fn approve(&mut self, ask_id: u64, choice: Choice, e: &Env) -> Vec<Event>
+crate::session: impl Session :: pub fn asks(&mut self, by: &str, away: bool)
 crate::session: impl Session :: pub fn close(&mut self)
 crate::session: impl Session :: pub fn finish(&mut self, backend: &dyn Generate, now: u64) -> usize
 crate::session: impl Session :: pub fn last_message_id(&self) -> Option<MessageId>
 crate::session: impl Session :: pub fn new(chat_id: &str, app: &str, place: &str, now: u64) -> Session
 crate::session: impl Session :: pub fn press(&mut self, button_id: u64, e: &Env) -> Vec<Event>
 crate::session: impl Session :: pub fn routine_event(&mut self, ev: routines::Event, e: &Env) -> Vec<Event>
-crate::session: impl Session :: pub fn send(&mut self, text: &str, e: &Env) -> Vec<Event>
+crate::session: impl Session :: pub fn send(&mut self, text: &str, e: &Env, said: &mut dyn FnMut(&str) -> bool) -> Vec<Event>
 crate::session: impl Session :: pub fn tick(&mut self, e: &Env) -> Vec<Event>
 crate::session: pub struct Env<'a>
 crate::session: pub struct Env<'a> :: pub allowed_tools: &'a[String]
 crate::session: pub struct Env<'a> :: pub backend: &'a dyn Generate
 crate::session: pub struct Env<'a> :: pub ctx: Ctx
+crate::session: pub struct Env<'a> :: pub guides: &'a[Guide]
 crate::session: pub struct Env<'a> :: pub now: u64
 crate::session: pub struct Env<'a> :: pub reference: &'a dyn Reference
 crate::session: pub struct Env<'a> :: pub registry: &'a Registry
@@ -602,6 +633,27 @@ crate::session: pub struct Session :: pub extras: Extras
 crate::session: pub struct Session :: pub memory: Memory
 crate::session: pub struct Session :: pub memory_loaded_at: u64
 crate::session: pub struct Session :: pub scripts: HashMap<String, Script>
+crate::short: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form
+crate::short: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Codes
+crate::short: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Free
+crate::short: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Form :: Names
+crate::short: #[derive(Debug, Default, PartialEq)] pub struct Free
+crate::short: #[derive(Debug, Default, PartialEq)] pub struct Free :: pub guides: Vec<String>
+crate::short: #[derive(Debug, Default, PartialEq)] pub struct Free :: pub places: Vec<String>
+crate::short: #[derive(Debug, Default, PartialEq)] pub struct Free :: pub words: String
+crate::short: impl Form
+crate::short: impl Form :: pub fn codes(self, reg: &Registry) -> CodeTable
+crate::short: impl Form :: pub fn grammar(self, codes: &CodeTable) -> String
+crate::short: impl Form :: pub fn open(self) -> &'static str
+crate::short: impl Form :: pub fn start(self, reg: &Registry, codes: &CodeTable, guides: &[Guide]) -> String
+crate::short: pub const EXAMPLES: &[Example]
+crate::short: pub const MORE: &[Example]
+crate::short: pub enum Written
+crate::short: pub enum Written :: Places(Vec<Decision>)
+crate::short: pub enum Written :: Words(String)
+crate::short: pub fn free(text: &str, codes: &CodeTable, guides: &[Guide], whole: bool) -> Free
+crate::short: pub fn named(words: &str, codes: &CodeTable, whole: bool) -> Option<String>
+crate::short: pub fn parse(text: &str, codes: &CodeTable, choices: &[ChoicePoint], t: &Thresholds) -> Written
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps :: pub fields: usize
 crate::types: #[derive(Clone, Copy, Debug)] pub struct StateCaps :: pub items: usize
@@ -631,6 +683,10 @@ crate::types: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserial
 crate::types: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Registry :: pub actions: Vec<Action>
 crate::types: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Registry :: pub places: Vec<Place>
 crate::types: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Registry :: pub routines: Vec<Routine>
+crate::types: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Guide
+crate::types: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub description: String
+crate::types: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub id: String
+crate::types: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Guide :: pub title: String
 crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType
 crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType :: Bool
 crate::types: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum ParamType :: Enum(Vec<String>)

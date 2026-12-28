@@ -13,3 +13,12 @@ path = "src/main.rs"
 [dependencies]
 commonty-decision-eval = { path = ".." }
 serde_json = "1"
+
+[dev-dependencies]
+# Monty as a box's model answers him (examples/on_a_box.rs)
+commonty-ai-box = { path = "../../../core/ai/box" }
+commonty-ai-device = { path = "../../../core/ai/device" }
+commonty-ai-engine = { path = "../../../core/ai/engine" }
+commonty-ai-runtime = { path = "../../../core/ai/runtime" }
+commonty-monty = { path = "../../../core/monty" }
+commonty-monty-all = { path = "../../../core/monty/all" }
