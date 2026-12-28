@@ -558,6 +558,19 @@ const tests = {
 };
 
 // made-up photos, by the names the device gives them
+tests["names stand in one order, also where no language is set"] = async () => {
+  const { inOrder } = await import("/screens/files/kinds.js");
+  const all = ["b.txt", "File 10", "a.txt", "File 9", "C.txt", "Éa.txt"], sorted = (c) => [...all].sort(c.compare).join();
+  // as ICU has it for C.UTF-8: by the letters' numbers
+  class Plain { constructor(l, o) { return l ? new Intl.Collator(l, o) : this; } compare(a, b) { return a < b ? -1 : a > b ? 1 : 0; } }
+  check("capitals are among the small letters", sorted(inOrder(Plain)) === "a.txt,b.txt,C.txt,Éa.txt,File 9,File 10", sorted(inOrder(Plain)));
+  // a language that is set stays
+  let asked = "none";
+  class Swedish { constructor(l) { asked = l; } compare(a, b) { return new Intl.Collator("sv").compare(a, b); } }
+  inOrder(Swedish);
+  check("the person's own language stays", asked === undefined, asked);
+};
+
 tests["photos are shown by their names, opened, and changed nowhere here"] = async () => {
   const { go, status } = await import("/app.js");
   const id = (n) => String(n).repeat(64), dir = "Photos/2026/12 December";
@@ -780,6 +793,7 @@ tests["what is added in a shared space names that space, and its rows are that s
   await until("picked there", () => device.asked.filter((a) => a.do === "pick").length === 2);
   check("that space", device.asked.at(-1).space === "b1", device.asked.at(-1));
   await pickSpace(null);
+};
 
 // 10,000 files: sorting what was found held the window at each letter
 tests["a search in a large library sorts nothing at a letter, and finds in the same order"] = async () => {
