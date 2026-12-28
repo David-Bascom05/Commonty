@@ -16,11 +16,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { real, realPage, site as siteOf } from "./real.mjs";
-const { chromium } = createRequire(import.meta.url)("playwright");
+import { standIn } from "./stand-in.mjs";
+// PLAYWRIGHT: where it is; CHROMIUM: another browser than its own
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? "playwright");
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const built = join(process.env.CARGO_TARGET_DIR ?? join(root, "target"), "debug");
-const cli = realpathSync(join(built, "commonty-cli")), app = realpathSync(join(built, "examples/passwords_stand_in"));
+// --quick: a small set of them with an app's side of its own (stand-in.mjs) and
+// no Rust, as CI runs it (tests/default.nix, extension-window)
+const quick = process.argv.includes("--quick");
+const app = quick ? null : realpathSync(join(built, "examples/passwords_stand_in"));
 const extension = join(root, "app/extension");
 const rust = readFileSync(join(root, "app/agent/src/browser.rs"), "utf8");
 const [HOST, ID] = ["HOST", "CHROMIUM_ID"].map((n) => rust.match(new RegExp(`${n}: &str = "([^"]+)"`))[1]);
@@ -30,6 +35,7 @@ const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf
 const [part, parts] = (process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1] : "1/1").split("/").map(Number);
 const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : null;
 
+let seen = []; // what the app was asked
 const dir = mkdtempSync(join(tmpdir(), "commonty-fill-"));
 const socket = join(dir, "agent", "agent.sock");
 const passkey = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -37,6 +43,8 @@ const env = { ...process.env, COMMONTY_AGENT: socket, PASSKEY: passkey.privateKe
 const profile = join(dir, "profile");
 mkdirSync(join(profile, "NativeMessagingHosts"), { recursive: true });
 const known = (name, path, id) => writeFileSync(join(profile, `NativeMessagingHosts/${name}.json`), JSON.stringify({ name, description: "A test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }));
+const inside = quick && await standIn(dir, (l) => seen.push(l));
+const cli = quick ? inside.command : realpathSync(join(built, "commonty-cli"));
 known(HOST, cli, ID);
 
 // ---- the made-up sites, over https with a certificate made now ----
@@ -72,6 +80,7 @@ const PAGES = {
   "/two-ways": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("Sign in</button>", "Sign in</button><button>Log in</button>")),
   "/card": page(`<form onsubmit="return false"><label>Name on card <input id="n" name="ccname"></label><label>Card number <input id="c" name="cardnumber" inputmode="numeric"></label><label>Expiry <input id="x" name="exp-date" placeholder="MM/YY"></label><button>Pay</button></form>`),
   // a security code, a phone and an e-mail asked for where nobody sees it: `sly` says how
+  "/login-sly": page(`<style>#w{position:relative;width:260px;height:60px}#p{width:200px;height:30px}</style><form onsubmit="return false"><input id="u" name="username" autocomplete="username"><div id="o"><div id="w"><input id="p" type="password" autocomplete="current-password"></div></div><button>Sign in</button></form>`),
   "/card-sly": page(`<style>.s{position:relative;height:40px}</style><form onsubmit="return false"><label>Card number <input id="c" autocomplete="cc-number"></label><label>Expiry <input id="x" autocomplete="cc-exp" placeholder="MM/YY"></label><div class="s" id="w"><input id="s" autocomplete="cc-csc" aria-label="Security code"><label for="s" id="l"></label></div><button>Pay</button></form>`),
   // a payment company's frames in a shop: one part of a card in each, or all in one
   "/part-number": page(`<style>body{margin:0}</style><input id="c" autocomplete="cc-number" aria-label="Card number">`),
@@ -101,8 +110,8 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 serverPort = server.address().port;
 
 // ---- the stand-in app, and what a person sees of it ----
-let child, seen = [], tell;
-const start = () => new Promise((ready) => {
+let child, tell;
+const start = async () => inside || new Promise((ready) => {
   child = spawn(app, [socket, cli], { env, stdio: ["pipe", "pipe", "inherit"] });
   let rest = "";
   child.stdout.on("data", (d) => {
@@ -110,7 +119,7 @@ const start = () => new Promise((ready) => {
     for (const l of lines) l === "ready" ? ready() : l === "done" ? tell?.() : seen.push(l);
   });
 });
-const say = (w) => new Promise((done) => { tell = done; child.stdin.write(`${w}\n`); });
+const say = (w) => inside ? inside.say(w) : new Promise((done) => { tell = done; child.stdin.write(`${w}\n`); });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, what) => { for (let i = 0; i < 80; i++) { const v = await f(); if (v) return v; await wait(50); } assert.fail(`never: ${what ?? f}; the app saw ${JSON.stringify(seen)}`); };
 
@@ -1216,7 +1225,7 @@ test("fills an address, and nothing the form does not show", async () => {
 
 const SLY = {
   "faded": "#s{opacity:.2}", "faded with what it is in": "#w{opacity:.5} #s{opacity:.5}", "cut off": "#w{height:0;overflow:hidden}", "clipped": "#s{clip-path:inset(50%)}",
-  "moved away": "#s{position:absolute;left:-9000px}", "tiny": "#s{width:2px;height:2px;padding:0;border:0}", "under something": "#w::after{content:'';position:absolute;inset:0;background:#fff}",
+  "moved away": "#s{position:absolute;left:-9000px}", "off to the right, sideways hidden": "body{overflow-x:hidden} #s{position:absolute;left:9000px}", "tiny": "#s{width:2px;height:2px;padding:0;border:0}", "under something": "#w::after{content:'';position:absolute;inset:0;background:#fff}",
   "under its own label": "#l{position:absolute;inset:0;background:#fff}",
 };
 test("a field nobody sees is neither asked for nor filled", async () => {
@@ -1225,11 +1234,41 @@ test("a field nobody sees is neither asked for nor filled", async () => {
     await freshCounts();
     const p = await visit("/card-sly"); seen = [];
     await p.addStyleTag({ content: css || "i{}" });
-    await p.click("#c"); const m = await menuUp(p); await wait(300);
+    await p.click("#c"); const m = await menuUp(p).catch((e) => { throw new Error(`${how}: ${e.message}`); }); await wait(300);
     await m.locator(".row").click();
     await until(async () => (await has(p, ["c"]))[0], "filled");
     const got = [(await has(p, ["s"]))[0], questions()[0].includes("security code"), seen.some((l) => l.startsWith("gave") && l.includes("cardCode"))];
     if (JSON.stringify(got) !== JSON.stringify(how === "in sight" ? ["123", true, true] : ["", false, false])) wrong.push([how, got]);
+    await p.close();
+  }
+  assert.deepEqual(wrong, []);
+});
+
+// ways to keep a field in the page and out of sight, and what real pages do
+// that must not be taken for one. Covered by something is not looked at for a
+// login: many a site draws the label over its field (extension.md)
+const UNSEEN = {
+  "opacity .15": "#p{opacity:.15}", "faded with what it is in": "#w{opacity:.5} #p{opacity:.5}", "inset(49.9%)": "#p{clip-path:inset(49.9%)}", "inset from one side": "#p{clip-path:inset(0 100% 0 0)}",
+  "circle(0)": "#p{clip-path:circle(0)}", "an empty polygon": "#p{clip-path:polygon(0 0,0 0,0 0)}", "filter opacity(0)": "#p{filter:opacity(0)}", "a mask": "#p{mask-image:linear-gradient(transparent,transparent)}",
+  "a box of 5 px": "#w{width:5px;overflow:hidden}", "out of its box": "#w{overflow:hidden} #p{position:absolute;left:300px}", "before a box that scrolls": "#w{overflow:auto} #p{position:absolute;left:-300px}",
+  "off to the right, sideways hidden": "body{overflow-x:hidden} #p{position:absolute;left:9000px}", "the same, by the root": "html{overflow-x:hidden} #p{position:absolute;left:9000px}", "below, the page held": "body{overflow:hidden} #p{position:absolute;top:9000px}",
+  "fixed beside the window": "#p{position:fixed;left:3000px}",
+};
+const SEEN = {
+  "plain": "", "round corners by a clip": "#w{clip-path:inset(0 round 8px)}", "its label over it": "#w::after{content:'Password';position:absolute;inset:0}", "far down the page": "#o{margin-top:3000px}",
+  "far down a box that scrolls": "#o{height:80px;overflow:auto} #w{margin-top:900px}", "drawn out of a flat box": "form{height:12px;overflow:hidden} #u,#w{position:absolute} #u{top:200px} #w{top:240px}", "sideways hidden, in its place": "body{overflow-x:hidden}",
+};
+test("a password goes into no field that nobody sees", async () => {
+  const wrong = [];
+  for (const [how, css] of [...Object.entries(UNSEEN), ...Object.entries(SEEN)]) {
+    await freshCounts();
+    const p = await visit("/login-sly");
+    await p.addStyleTag({ content: css || "i{}" });
+    await p.click("#u"); const m = await menuUp(p).catch((e) => { throw new Error(`${how}: ${e.message}`); }); await wait(300);
+    await m.locator(".row").first().click();
+    await until(async () => (await values(p))[0], "the user name filled"); await wait(200);
+    const got = (await values(p))[1];
+    if (got !== (how in SEEN ? "made-up-ana" : "")) wrong.push([how, got]);
     await p.close();
   }
   assert.deepEqual(wrong, []);
@@ -1815,14 +1854,20 @@ try {
   await start();
   await say("unlock");
   ctx = await chromium.launchPersistentContext(profile, {
-    channel: "chromium", headless: true, env, ignoreHTTPSErrors: true, viewport: null,
+    ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: "chromium" }), headless: true, env, ignoreHTTPSErrors: true, viewport: null,
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
-  const mine = tests.filter(([name], i) => (!only || name.includes(only)) && (Math.floor(i * parts / tests.length) === part - 1 || name === "what is stored"));
+  // each of the extension's own parts once: what a change to it breaks first
+  const QUICK = ["nothing_before_a_press", "chosen, pressed, filled", "by the keyboard", "a form put in later, and", "hidden_and_foreign_frames", "other_site_gets_nothing", "a new login is saved", "a one-time code, in one field",
+    "a strong password for a new", "covered_menu_takes_no_press", "page_learns_no_item", "locked, closed, away", ...["p03", "p05", "p07", "p08", "p09", "p14", "p21", "p31"].map((p) => `a real page: ${p}`)];
+  if (quick) for (const q of QUICK) assert.equal(tests.filter(([name]) => name.startsWith(q)).length, 1, `one test for "${q}"`);
+  const mine = tests.filter(([name]) => (!quick || QUICK.some((q) => name.startsWith(q))) && (!only || name.includes(only)))
+    .filter(([name], i, all) => Math.floor(i * parts / all.length) === part - 1 || name === "what is stored");
   for (const [name, f] of mine) {
-    try { const more = await f(); console.log(`ok   ${name}${more ? ` (${more})` : ""}`); }
+    const began = performance.now();
+    try { const more = await f(); console.log(`ok   ${name}, ${((performance.now() - began) / 1000).toFixed(1)} s${more ? ` (${more})` : ""}`); }
     catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 8).join("\n     ")}`); }
     for (const p of ctx.pages().slice(1)) await p.close();
   }
