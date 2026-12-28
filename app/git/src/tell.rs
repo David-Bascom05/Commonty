@@ -28,7 +28,9 @@ struct Telling {
     chosen: bool,
     last: Option<Instant>,
 }
-impl OfSitting for Telling {}
+impl OfSitting for Telling {
+    const APP: &'static str = "git";
+}
 
 /// Looks for news behind the window. `now`: something of Git's changed;
 /// otherwise only when the last look is a while ago
