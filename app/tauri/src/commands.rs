@@ -851,7 +851,7 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
             if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
             // a lock while the dialog was open: nothing picked in it is imported, even after an unlock
             if device.sitting() != began { return Err("locked".into()); }
-            device.music_import_picked(&app, picked)
+            device.music_import_picked(picked)
         }
         // a playlist file the person picks: its text goes to the window to be read (at most what a playlist may be)
         #[cfg(not(target_os = "android"))]

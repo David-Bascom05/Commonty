@@ -56,6 +56,7 @@ crate: pub mod recovery_certificate
 crate: pub mod recovery_list
 crate: pub mod reference_index
 crate: pub mod repair
+crate: pub mod restore
 crate: pub mod retention
 crate: pub mod retention_lifecycle
 crate: pub mod retention_rpc
@@ -2166,6 +2167,73 @@ crate::repair: pub trait Frames :: fn notes(&self) -> bool
 crate::repair: pub trait Frames :: fn owes_account(&self, _owner: &[u8; 32], _place: u64) -> bool
 crate::repair: pub trait Frames :: fn rebuild(&self, frames: u32) -> bool
 crate::repair: pub trait Frames :: fn said(&self, _place: u64, _holds: bool)
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Amount
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Amount :: Everything
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Amount :: Sample { bytes: u64, seed: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Outcome
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Outcome :: Failed
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Outcome :: Good
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Outcome :: Nothing
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Outcome :: Weakened
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stop
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stop :: AccountAltered
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stop :: KeyReplaced
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stop :: NoBoxAnswered
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Stop :: WrongKey
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Unproven
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Unproven :: HiddenByAll
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Unproven :: HomeLoss
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Unproven :: NotRead { files: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Unproven :: NotWhole { files: u64, oldest: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Unproven :: SharedByOthers
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: AlteredAccount { place: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: AlteredCatalog { place: u64, device: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: AlteredPieces { place: u64, pieces: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: LostCatalog { place: u64, device: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: MissingPieces { place: u64, pieces: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: NoCatalog { device: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: OldAccount { place: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: OldCatalog { place: u64, device: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: OldCatalogEverywhere { device: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: Silent { place: u64 }
+crate::restore: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Fault :: WrongSpares { bundles: u64 }
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub again: bool
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub devices: BTreeMap<u64, u64>
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub failed: Vec<Private>
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub faults: Vec<Fault>
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub files: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub lost: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub not_read: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub not_whole: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub not_whole_since: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub older: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub older_restored: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub places: Vec<u64>
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub read_bytes: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub requests: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub restored: u64
+crate::restore: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub restored_bytes: u64
+crate::restore: #[derive(Clone, PartialEq, Eq)] pub struct Private(pub String)
+crate::restore: impl Outcome
+crate::restore: impl Report
+crate::restore: impl Report :: pub fn lines(&self) -> Vec<String>
+crate::restore: impl Report :: pub fn outcome(&self) -> Outcome
+crate::restore: impl Report :: pub fn unproven(&self) -> Vec<Unproven>
+crate::restore: impl Source<'_>
+crate::restore: impl std::fmt::Debug for Private
+crate::restore: impl std::fmt::Display for Stop
+crate::restore: pub const SENDING: u64
+crate::restore: pub fn restore(ask: &Ask) -> Result<Report, Stop>
+crate::restore: pub struct Ask<'a>
+crate::restore: pub struct Ask<'a> :: pub account: Option<Key>
+crate::restore: pub struct Ask<'a> :: pub amount: Amount
+crate::restore: pub struct Ask<'a> :: pub key: &'a Keys
+crate::restore: pub struct Ask<'a> :: pub known: BTreeMap<u64, u64>
+crate::restore: pub struct Ask<'a> :: pub now: u64
+crate::restore: pub struct Ask<'a> :: pub places: &'a Places
+crate::restore: pub type Places = BTreeMap<u64, Arc<dyn PieceStore>>
 crate::retention: #[cfg(all(target_os="linux", target_pointer_width="64"))] impl PinCursor
 crate::retention: #[cfg(not(all(target_os="linux", target_pointer_width="64")))] impl PinCursor
 crate::retention: #[derive(Clone)] pub struct PinEvidence

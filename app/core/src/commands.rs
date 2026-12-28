@@ -250,12 +250,44 @@ pub struct AccountView {
     /// a device asked to replace the recovery key (a lost one): shown on
     /// every device, called off from any
     pub root_ask: Option<RootAskView>,
+    /// "Test my recovery": whether one runs, and what the last one found
+    #[serde(default)]
+    pub recovery_test: RecoveryTestView,
     /// closed with the recovery key (accounts.md, Closing an account): it
     /// only restores or downloads now, until `until`
     pub closed: Option<ClosedView>,
     /// declared in the fleet's config: "test" (accounts.md, Declared accounts)
     #[serde(default)]
     pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryTestView {
+    pub running: bool,
+    pub last: Option<TestedView>,
+}
+
+/// Some files brought back with the recovery key alone (storage.md, Testing a
+/// restore). A good result never stands without what it did not prove
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TestedView {
+    /// when it ended, seconds since 1970
+    pub at: u64,
+    /// "good", "weakened", "failed", "nothing" or "notTested", and then `why`
+    pub outcome: String,
+    pub why: Option<String>,
+    /// the account's files, those brought back and compared, and their bytes
+    pub files: u64,
+    pub restored: u64,
+    pub bytes: u64,
+    /// files and older versions not whole on the boxes
+    pub not_whole: u64,
+    pub faults: Vec<String>,
+    /// some of the files that did not come back
+    pub failed: Vec<String>,
+    pub not_proved: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -508,6 +540,9 @@ pub enum Manage {
     /// the recovery key typed to show it is still at hand (the periodic
     /// check): nothing changes but when it is next asked for
     CheckRecovery { key: Zeroizing<String> },
+    /// some files brought back with the recovery key alone and compared: it
+    /// runs behind the window (AccountView::recovery_test)
+    TestRecovery { key: Zeroizing<String> },
     /// a lost recovery key: a new one made and shown (Step::recovery,
     /// Step::check), nothing asked yet
     AskRecovery { pin: Option<Zeroizing<String>> },

@@ -91,6 +91,8 @@ struct World {
     took: bool,
     /// the digits are there to compare, on both sides
     compared: bool,
+    /// "Test my recovery", as the status shows it
+    recovery_test: Value,
     holding: Option<String>,
     update_ready: bool,
     empty: bool,
@@ -124,6 +126,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     camera: cfg!(target_os = "android"),
     took: false,
     compared: false,
+    recovery_test: Value::Null,
     holding: None,
     update_ready: false,
     empty: false,
@@ -204,7 +207,7 @@ fn status_now() -> Value {
         "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "newComputer": *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
-        "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
+        "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10, "recoveryTest": w.recovery_test.clone() })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| joining(&w)),
         "username": w.set_up.then_some("david"),
@@ -778,6 +781,11 @@ fn manage(action: Value) -> Result<Value, String> {
         // a made-up key in the shape sign-up shows
         "newRecovery" => Ok(json!({ "recovery": "CRK1-QW3RT-Y7UPA-SDF2G-HJK9L-ZXC4V-BNM8Q-W2E5R-T6YU7-IOP0A-SDF3G-HJ", "check": [1, 4], "done": false })),
         "replaceRecovery" if action["check"].as_str() != Some("QW3RT HJK9L") => Err("those groups are not the new recovery key's: check the key you saved".into()),
+        "testRecovery" if action["key"].as_str() != Some("CRK1-AAAAA") => Err("that is not a recovery key: check it was typed as written".into()),
+        "testRecovery" => {
+            world().recovery_test = json!({ "running": true, "last": null });
+            Ok(json!({ "done": true }))
+        }
         _ => Ok(json!({ "done": true })),
     }
 }
@@ -1201,6 +1209,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
         w.camera = value["camera"].as_bool().unwrap_or(w.camera);
+        if let Some(t) = value.get("recoveryTest") {
+            w.recovery_test = t.clone();
+        }
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
@@ -2932,6 +2943,17 @@ fn desktop() -> Vec<Step> {
         s("AddKey", "__w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300); })", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "=document.querySelector('c-pin#again') && [...document.querySelectorAll('h1')].some((h) => h.textContent === 'Add a passkey')"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
+        // the recovery key tested behind the window: a wrong one refused, then
+        // told when it ends; "Good" stands beside what it did not prove
+        s("TestRecovery", "__w.click('.back-link'); setTimeout(() => [...document.querySelectorAll('.tab c-row')].find((r) => r.querySelector('.title')?.textContent === 'Test my recovery').querySelector('.act').click(), 300)", "c-field#test-recovery"),
+        s("TestRecoveryWrong", "__w.type('#test-recovery input', 'CRK1-BBBBB'); __w.click('.flow c-button button', 'Test')", "=document.querySelector('.flow form c-notice:not([hidden])')?.textContent.includes('not a recovery key')"),
+        s("TestRecoveryRuns", "__w.type('#test-recovery input', 'CRK1-AAAAA'); __w.click('.flow c-button button', 'Test')", "=document.querySelector('.flow c-notice')?.textContent.includes('Testing') && !document.querySelector('c-field#test-recovery')"),
+        s("TestRecoveryLeft", "__w.click('.back-link')", "=[...document.querySelectorAll('.tab c-row')].find((r) => r.querySelector('.title')?.textContent === 'Test my recovery')?.querySelector('.meta')?.textContent === 'Testing…'"),
+        s("TestRecoveryGood", "__w.world({ recoveryTest: { running: false, last: { at: Math.floor(Date.now() / 1000), outcome: 'good', why: null, files: 230, restored: 41, bytes: 64000000, notWhole: 2, faults: [], failed: [], notProved: ['189 files not read this time', '2 files or older versions not whole on the boxes', 'that the files outlive the loss of a home', 'what others share with this account', 'that every box did not hold back something newer'] } } }).then(() => dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['settings'] } })))",
+          "=(() => { const r = [...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent.startsWith('Test my recovery')); return r?.querySelector('c-badge')?.textContent === 'Good' && r.querySelector('.meta').textContent.startsWith('41 of 230 files restored and checked, 64 MB · 2 not whole on the boxes · '); })()"),
+        s("TestRecoveryResult", "[...document.querySelectorAll('.tab c-row')].find((r) => r.querySelector('.title')?.textContent.startsWith('Test my recovery')).querySelector('.act').click()", "=document.querySelectorAll('.tested li').length === 5 && document.querySelector('.tested').textContent.includes('2 files or older versions not whole on the boxes') && document.querySelector('c-field#test-recovery')"),
+        s("TestRecoveryFailed", "document.activeElement.blur(); __w.world({ recoveryTest: { running: false, last: { at: Math.floor(Date.now() / 1000), outcome: 'failed', why: null, files: 230, restored: 40, bytes: 63000000, notWhole: 0, faults: ['disk 2 of 4 does not answer', 'did not come back as recorded: 1'], failed: ['Letters/2024.odt'], notProved: ['that the files outlive the loss of a home'] } } }).then(() => dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['settings'] } })))",
+          "=document.querySelector('.tested c-badge')?.textContent === 'Failed' && document.querySelectorAll('.tested c-notice').length === 2 && document.querySelector('.tested li')?.textContent === 'Letters/2024.odt'"),
         s("ReplaceRecovery", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Replace'), 300)", "c-field#current-recovery"),
         s("ReplaceRecoveryShown", "__w.type('#current-recovery input', 'CRK1-AAAAA'); __w.type('#again input', '123456'); __w.click('.flow c-button button', 'Continue')", ".flow c-codebox.print-this"),
         s("ReplaceRecoveryCheck", "__w.click('.flow c-button button', \"I've saved it\")", "c-field#group-4"),

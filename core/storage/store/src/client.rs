@@ -385,7 +385,19 @@ fn put_setting<T>(settings: &mut Vec<Setting<T>>, folder: String, value: T, now:
     settings.push(Setting { folder, value, time, device });
 }
 
-fn change_key_of(c: &Catalog) -> String {crate::stripe::hex(&c.quiet_digest(true)[..12])}
+/// A file's recorded hash: its chunks' names and lengths, each name a hash of
+/// the chunk's contents, both keyed to the owner
+pub(crate) fn manifest_id(naming: &Key, refs: &[ChunkRef]) -> Hash {
+    let mut w = Writer::default();
+    w.raw(b"manifest");
+    for r in refs {
+        w.raw(&r.id);
+        w.u64(r.len);
+    }
+    chunk_id(naming, &w.buf)
+}
+
+pub(crate) fn change_key_of(c: &Catalog) -> String {crate::stripe::hex(&c.quiet_digest(true)[..12])}
 
 /// Whether a device holding `held` follows `offered`, as far as hand-overs a
 /// device signed go (a lost recovery key replaced): only at the root it stands
@@ -4280,13 +4292,7 @@ impl Client {
     }
 
     fn manifest_hash(&self, refs: &[ChunkRef]) -> Hash {
-        let mut w = Writer::default();
-        w.raw(b"manifest");
-        for r in refs.iter() {
-            w.raw(&r.id);
-            w.u64(r.len);
-        }
-        chunk_id(self.ring.naming(), &w.buf)
+        manifest_id(self.ring.naming(), refs)
     }
 
     // whether nothing at hand was saved over a version, nor let it go
