@@ -449,7 +449,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 :is(.pj-web, .pj-named.known) { position: relative; padding-left: 18px; } :is(.pj-web, .pj-named) > .icon { position: absolute; left: 0; top: .18em; width: 14px; height: 14px; } .pj-web > .icon { color: var(--ink-4); } .pj-web .scheme { display: none; }
 .pj-named.known { font-weight: 500; cursor: pointer; } .pj-named.known:hover { color: var(--link); }
 .pj-named.known::after { content: " " attr(data-title); } .pj-named:is(.k-completed, .k-cancelled) { color: var(--ink-4); }
-.txt:focus :is(.pj-web, .pj-named) { padding-left: 0; } .txt:focus :is(.pj-web, .pj-named) > .icon { display: none; } .txt:focus .pj-named::after { content: none; } .txt:focus .scheme { display: inline; }
+.pj-web:is(.txt:focus *), .pj-named:is(.txt:focus *) { padding-left: 0; } .pj-web:is(.txt:focus *) > .icon, .pj-named:is(.txt:focus *) > .icon { display: none; } .pj-named:is(.txt:focus *)::after { content: none; } .pj-web:is(.txt:focus *) .scheme { display: inline; }
 .pj-link-name { display: flex; align-items: flex-end; gap: var(--s2); } .pj-link-name c-field { flex: 1; min-width: 0; }
 .pj-linkchips { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .pj-linkchip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; padding: 3px 6px 3px 10px; font-size: 13px; background: var(--paper); color: var(--ink-2); }
@@ -458,7 +458,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-linkchip .open { display: flex; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; } .pj-linkchip .open:hover { color: var(--link); text-decoration: underline; } .pj-linkchip .host { color: var(--ink-5); }
 .pj-linkchip.shut .title { color: var(--ink-5); font-style: italic; }
 .pj-linkchip .x { border: 0; background: none; color: var(--ink-off); cursor: pointer; padding: 2px; border-radius: 50%; display: inline-flex; }
-.pj-linkchip .x:is(:hover, [aria-expanded="true"]) { color: var(--ink); background: var(--panel); }
+.pj-linkchip .x:hover, .pj-linkchip .x[aria-expanded="true"] { color: var(--ink); background: var(--panel); }
 .pj-pull .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-pull { grid-template-columns: minmax(0, 1fr) auto; }
 .pj-links { display: flex; flex-direction: column; }
