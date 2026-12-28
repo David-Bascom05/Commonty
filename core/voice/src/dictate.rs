@@ -77,7 +77,7 @@ impl Tidy {
     pub fn run(&self, brain: &dyn Backend) -> Option<String> {
         let room = self.room;
         let mut cleaner = |messages: &[Message]| -> Option<String> {
-            let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: room, ..Limits::default() }, slot: None };
+            let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: room, ..Limits::default() }, slot: None, shape: None, start: false };
             let mut answer = String::new();
             brain
                 .run(&job, &mut |e| {
@@ -158,7 +158,7 @@ fn dictation(
     let room = ((raw.chars().count() / 2) as u32 + 48).min(1024);
     let mut cleaner = |messages: &[Message]| -> Option<String> {
         let brain = brain?;
-        let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: room, ..Limits::default() }, slot: None };
+        let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: room, ..Limits::default() }, slot: None, shape: None, start: false };
         let mut answer = String::new();
         brain
             .run(&job, &mut |e| {

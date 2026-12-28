@@ -59,11 +59,11 @@ native! {
     fn ce_llama_forget(l: *mut Raw);
     fn ce_llama_start_take(l: *mut Raw, out: *mut u8, cap: usize) -> usize;
     fn ce_llama_start_give(l: *mut Raw, bytes: *const u8, size: usize);
-    fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, shape: *const RawShape, said: Said, to: *mut c_void, done: *mut RawDone) -> c_int;
+    fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, shape: *const RawShape, said: Tells, to: *mut c_void, done: *mut RawDone) -> c_int;
     fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
 
-type Said = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, c_int, c_int) -> c_int;
+type Tells = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, c_int, c_int) -> c_int;
 
 type Chose = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *const *const c_char, *const c_float);
 

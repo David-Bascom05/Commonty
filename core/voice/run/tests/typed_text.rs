@@ -31,7 +31,7 @@ fn a_recording_becomes_typed_text_through_both_models() {
     .unwrap();
 
     let mut cleaner = |messages: &[commonty_ai_runtime::backend::Message]| {
-        let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: 200, ..Limits::default() }, slot: None };
+        let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: 200, ..Limits::default() }, slot: None, shape: None, start: false };
         let mut answer = String::new();
         brain.run(&job, &mut |e| {
             if let Event::Text { text } = e { answer.push_str(&text) }

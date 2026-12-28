@@ -113,7 +113,7 @@ fn what_the_clean_up_model_says() {
     let messages = commonty_voice::cleanup::messages("so um and so my fellow americans uh ask not what your country can do for you ask what you can do for your country", None, &[]);
     let t = Instant::now();
     let mut answer = String::new();
-    let job = Job::Generate { messages, tools: vec![], limits: Limits { max_output: 1024, ..Limits::default() }, slot: None };
+    let job = Job::Generate { messages, tools: vec![], limits: Limits { max_output: 1024, ..Limits::default() }, slot: None, shape: None, start: false };
     brain.run(&job, &mut |e| {
         if let Event::Text { text } = e {
             answer.push_str(&text);
@@ -140,7 +140,7 @@ fn what_the_clean_up_model_makes_of_messy_speech() {
     ] {
         let t = Instant::now();
         let mut answer = String::new();
-        let job = Job::Generate { messages: commonty_voice::cleanup::messages(said, None, &[]), tools: vec![], limits: Limits { max_output: 200, ..Limits::default() }, slot: None };
+        let job = Job::Generate { messages: commonty_voice::cleanup::messages(said, None, &[]), tools: vec![], limits: Limits { max_output: 200, ..Limits::default() }, slot: None, shape: None, start: false };
         brain.run(&job, &mut |e| {
             if let Event::Text { text } = e {
                 answer.push_str(&text);
@@ -258,7 +258,7 @@ fn how_fast_the_chat_model_answers() {
         let messages = vec![Message::text(Role::User, ask.to_string())];
         let t = Instant::now();
         let mut answer = String::new();
-        let job = Job::Generate { messages, tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None };
+        let job = Job::Generate { messages, tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None, shape: None, start: false };
         let done = brain.run(&job, &mut |e| {
             if let Event::Text { text } = e {
                 answer.push_str(&text);
