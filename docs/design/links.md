@@ -188,7 +188,7 @@ What waits whole is never dropped for its age.
   once, and a HEIC where the browser has none.
 - **Never where it was taken.** The place is overwritten in the copy, byte for
   byte in its stead (`core/photos/core/src/whereabouts.rs`): EXIF's GPS part and
-  XMP's in a photo, the place in a video's index. The date and the camera stay.
+  XMP's in a photo, as a camera or a drone writes it, the place in a video's index. The date and the camera stay.
   A photo that still says a place after that is not given. Not covered: the
   track an action camera writes along with the film.
 - Hidden and deleted photos are in no link. One that is hidden later leaves it.
@@ -199,7 +199,7 @@ What waits whole is never dropped for its age.
 
 | Threat | Test |
 | --- | --- |
-| A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where` |
+| A link tells where someone lives; shows a hidden or deleted photo, or one beside the album; shows what was blurred | `an_album_opens_for_a_stranger_as_its_owner_sees_it_and_never_says_where`, `nor_in_what_a_drone_writes` |
 | The place stays somewhere in the file, or all else is harmed | the tests in `whereabouts.rs` |
 
 ## An app's part
