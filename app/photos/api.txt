@@ -209,10 +209,13 @@ crate::photos_locked: impl OfSitting for Pending
 crate::photos_locked: impl PhotosLockedExt for Device
 crate::photos_locked: impl Place<'_>
 crate::photos_locked: pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<(), String>
+crate::photos_locked: pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, now: u64, going: &dyn Fn() -> bool) -> Result<(), String>
 crate::photos_locked: pub struct To<'a>
 crate::photos_locked: pub struct To<'a> :: pub adder: &'a SigningKey
 crate::photos_locked: pub struct To<'a> :: pub boxes: &'a[(u64, String)]
 crate::photos_locked: pub struct To<'a> :: pub owner: Key
+crate::photos_locked: pub struct To<'a> :: pub relays: &'a Relays
+crate::photos_locked: pub struct To<'a> :: pub shows: &'a str
 crate::photos_locked: pub trait Keys
 crate::photos_locked: pub trait Keys :: fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, String>
 crate::photos_locked: pub trait Keys :: fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, String>
