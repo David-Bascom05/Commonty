@@ -549,6 +549,25 @@ fn a_strangers_server_is_joined_after_a_yes_and_a_friends_at_once() {
     assert_eq!(on(), of(&["ben"]), "blocked");
 }
 
+// An app put back to an older version writes the file with what it knows, and
+// leaves the rest as the newer one had it
+#[test]
+fn what_a_newer_app_wrote_is_kept_when_an_older_one_writes() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    ann.people(&Ask::Block { person: id(ben) }).unwrap();
+    let name = format!("{}{}", crate::kept::FOLDER, hex::encode(ann.with_client(|c| Ok(c.device_key().public())).unwrap()));
+    let file = || serde_json::from_slice::<Value>(&ann.get_file(&name).unwrap()).unwrap();
+    let mut v = file();
+    v["later"] = json!({ "game:ab:craft": 1_800_000_000u64, "deep": [{ "a": null }] });
+    ann.by("people").save_file(&name, v.to_string().as_bytes()).unwrap();
+    ann.people(&Ask::Unblock { person: id(ben) }).unwrap();
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&[ann, ben], "the ask comes", || names(ben, "asks") == ["ann"]);
+    assert_eq!(file()["later"], v["later"]);
+    assert_ne!(file()["people"], v["people"], "it was written");
+}
+
 // what a person's other device chose counts on this one, and a list that
 // cannot be read is an error: taken for empty, it would let a blocked person in
 #[test]
