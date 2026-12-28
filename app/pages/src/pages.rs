@@ -213,6 +213,7 @@ impl Pages {
             Some("history") => self.history(action),
             Some("history_view") => self.history_view(action, false),
             Some("history_restore") => self.history_view(action, true),
+            Some("history_put_back") => self.written_back(action),
             Some("import_folder") => self.import_folder(action),
             Some("import_enex") => self.import_enex(action),
             Some("duplicate") => self.duplicate(action),
@@ -776,7 +777,8 @@ impl Pages {
             }
             last = Some((v.peer, v.at));
         }
-        Ok(json!({ "versions": out.into_iter().take(200).collect::<Vec<_>>() }))
+        let written = self.written(&page)?;
+        Ok(json!({ "versions": out.into_iter().take(200).collect::<Vec<_>>(), "written": written }))
     }
 
     /// A page as it was at a place in its history; with `restore`, the page
@@ -1235,6 +1237,8 @@ mod links;
 mod own;
 #[path = "pages_words.rs"]
 mod words;
+#[path = "pages_written.rs"]
+mod written;
 #[path = "pages_rows.rs"]
 mod rows;
 #[path = "pages_table.rs"]
