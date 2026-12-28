@@ -363,15 +363,55 @@ fn commonty_command(name: &str) -> Result<std::path::PathBuf, String> {
 /// The same command as a terminal of the app's own runs it (terminal.rs)
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn command_here(name: &str) -> Result<std::process::Command, String> {
-    let mut c = std::process::Command::new(commonty_command(name)?);
+    let mut c = program_here(commonty_command(name)?);
+    c.args(["computer", "ssh", name]);
+    c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
+    Ok(c)
+}
+
+// a program of the system's, with the person's environment and not the app's
+// own; what the app was started from says nothing of a terminal of its own
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn program_here(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut c = std::process::Command::new(program);
     let vars: Vec<(String, String)> = std::env::vars().collect();
     #[cfg(target_os = "linux")]
     let vars = desktop_env(vars).0;
-    c.args(["computer", "ssh", name]);
-    // what the app was started from says nothing of this terminal
     c.env_clear().envs(vars.into_iter().filter(|(k, _)| !["TERMINFO", "COLUMNS", "LINES"].contains(&k.as_str())));
-    c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
-    Ok(c)
+    c
+}
+
+/// What runs on a computer (reach.rs): `reach` starts the way there and says
+/// how far it is, then what listens; `reachOpen` puts one port on this
+/// device; `reachEnd` lets go of all of it
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn reached(sitting: &Sitting, action: &Value, id: &str, name: &str) -> Result<Value, String> {
+    use crate::reach::{Is, Way, Ways};
+    let ssh = || program_here("ssh");
+    if action["do"] == "reachEnd" {
+        sitting.memory(|w: &mut Ways| w.end(id));
+        return Ok(json!({ "ended": true }));
+    }
+    let way = if action["do"] == "reach" {
+        sitting.memory(|w: &mut Ways| w.to(id, || Way::start(command_here(name)?))).ok_or("locked")??
+    } else {
+        sitting.memory(|w: &mut Ways| w.of(id)).flatten().ok_or("not connected to it")?
+    };
+    match way.is() {
+        Is::Connecting => return Ok(json!({ "connecting": true })),
+        // the next ask starts again
+        Is::Over(why) => {
+            sitting.memory(|w: &mut Ways| w.end(id));
+            return Err(why);
+        }
+        Is::There => {}
+    }
+    if action["do"] == "reachOpen" {
+        let port = action["port"].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|p| *p > 0).ok_or("a port is a number up to 65535")?;
+        return Ok(json!({ "here": way.open(ssh, port)? }));
+    }
+    way.look(ssh())?;
+    Ok(way.shown())
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -618,6 +658,16 @@ impl ComputersExt for Device {
                 let size = |k: &str, or: u16| action[k].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(or).min(1000);
                 let n = terminal_here(c["name"].as_str().unwrap_or_default(), size("cols", 80), size("rows", 24), sitting)?;
                 Ok(json!({ "terminal": n }))
+            }
+            "reach" | "reachOpen" | "reachEnd" => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    let c = self.computer_by_id(sitting, &username, id)?;
+                    reached(sitting, action, id, c["name"].as_str().unwrap_or_default())
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                Err(format!("{id}: not on this system yet"))
             }
             "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" => {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]

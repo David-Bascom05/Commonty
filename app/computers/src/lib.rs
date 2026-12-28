@@ -3,6 +3,8 @@
 pub mod computers;
 pub mod images;
 pub mod kept;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod reach;
 pub mod saves;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod terminal;
