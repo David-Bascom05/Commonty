@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 const MAGIC: &[u8] = b"commonty-backup";
 pub const VERSION: u16 = 1;
 const LIST_MAGIC: &[u8] = b"commonty-chunk-list";
+const CHECK_MAGIC: &[u8; 8] = b"CTYBCHK1";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BackupKind {
@@ -94,6 +95,9 @@ pub struct Snapshot {
     pub volumes: Vec<VolumeImage>,
     pub parent: Option<String>,
     pub exclusions: Vec<Vec<u8>>,
+    // what was to be in the backup and is not, and why: files that could not
+    // be read, or did not hold still
+    pub left_out: Vec<(Vec<u8>, String)>,
     pub checks: Vec<CheckRecord>,
     // a live Linux image whose frozen re-read rounds settled
     pub settled: bool,
@@ -117,6 +121,45 @@ fn kind_code(k: CheckKind) -> u8 {
     }
 }
 
+impl CheckRecord {
+    fn write(&self, w: &mut Writer) {
+        w.u8(kind_code(self.kind)).u64(self.when).bool(self.ok).list(&self.bad, |w, b| {
+            w.raw(b);
+        });
+    }
+
+    fn read(r: &mut Reader) -> Result<Self> {
+        let kind = match r.u8()? {
+            0 => CheckKind::Commit,
+            1 => CheckKind::Full,
+            2 => CheckKind::Added,
+            3 => CheckKind::Monthly,
+            4 => CheckKind::RestoreTest,
+            _ => return corrupt("check kind"),
+        };
+        Ok(CheckRecord { kind, when: r.u64()?, ok: r.bool()?, bad: r.list(|r| r.array())? })
+    }
+
+    /// As a file of its own, for a store that keeps checks beside the record
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.raw(CHECK_MAGIC).u16(VERSION);
+        self.write(&mut w);
+        w.buf
+    }
+
+    pub fn decode(b: &[u8]) -> Result<Self> {
+        let mut r = Reader::new(b);
+        r.magic(CHECK_MAGIC)?;
+        if r.u16()? != VERSION {
+            return corrupt("check of an unknown version");
+        }
+        let c = Self::read(&mut r)?;
+        r.done()?;
+        Ok(c)
+    }
+}
+
 impl Snapshot {
     pub fn new(device: &str, time: &str, kind: BackupKind) -> Self {
         Snapshot {
@@ -130,6 +173,7 @@ impl Snapshot {
             volumes: vec![],
             parent: None,
             exclusions: vec![],
+            left_out: vec![],
             checks: vec![],
             settled: true,
             on_demand: true,
@@ -182,11 +226,10 @@ impl Snapshot {
         w.list(&self.exclusions, |w, e| {
             w.bytes(e);
         });
-        w.list(&self.checks, |w, c| {
-            w.u8(kind_code(c.kind)).u64(c.when).bool(c.ok).list(&c.bad, |w, b| {
-                w.raw(b);
-            });
+        w.list(&self.left_out, |w, (path, why)| {
+            w.bytes(path).str(why);
         });
+        w.list(&self.checks, |w, c| c.write(w));
         w.bool(self.settled).bool(self.on_demand).bool(self.pinned);
         w.list(&self.damaged, |w, b| {
             w.raw(b);
@@ -227,23 +270,14 @@ impl Snapshot {
         let volumes = r.list(VolumeImage::read)?;
         let parent = r.opt(|r| r.str())?;
         let exclusions = r.list(|r| r.bytes())?;
-        let checks = r.list(|r| {
-            let kind = match r.u8()? {
-                0 => CheckKind::Commit,
-                1 => CheckKind::Full,
-                2 => CheckKind::Added,
-                3 => CheckKind::Monthly,
-                4 => CheckKind::RestoreTest,
-                _ => return corrupt("check kind"),
-            };
-            Ok(CheckRecord { kind, when: r.u64()?, ok: r.bool()?, bad: r.list(|r| r.array())? })
-        })?;
+        let left_out = r.list(|r| Ok((r.bytes()?, r.str()?)))?;
+        let checks = r.list(CheckRecord::read)?;
         let (settled, on_demand, pinned) = (r.bool()?, r.bool()?, r.bool()?);
         let damaged = r.list(|r| r.array())?;
         let (scanned_files, scanned_bytes) = (r.u64()?, r.u64()?);
         let chunk_list = read_refs(&mut r)?;
         r.done()?;
-        Ok(Snapshot { device, time, kind, started, took_secs, source, roots, volumes, parent, exclusions, checks, settled, on_demand, pinned, damaged, scanned_files, scanned_bytes, chunk_list })
+        Ok(Snapshot { device, time, kind, started, took_secs, source, roots, volumes, parent, exclusions, left_out, checks, settled, on_demand, pinned, damaged, scanned_files, scanned_bytes, chunk_list })
     }
 
     // the newest check that read everything back and passed
@@ -379,6 +413,7 @@ mod tests {
         s.source.boot_current = Some(1);
         s.parent = Some("2026-12-13T10:00:00Z".into());
         s.exclusions = vec![b"pagefile.sys".to_vec()];
+        s.left_out = vec![(b"/home/x/open.db".to_vec(), "changed while it was read".into())];
         s.checks.push(CheckRecord { kind: CheckKind::Full, when: 5, ok: true, bad: vec![] });
         s.volumes.push(VolumeImage::empty(crate::usedmap::FsKind::Ntfs, 1 << 29));
         s

@@ -11,7 +11,8 @@
 //!
 //! Both answer with a `Restored`. **Only `Restored::whole` says that everything
 //! came back**: one file that cannot be read or written does not end the
-//! others, it is named in `left_out`.
+//! others, it is named in `left_out`. What the backup itself never had is in
+//! its record, `Snapshot::left_out`: say that too.
 //!
 //! What they keep (docs/design/files-safety.md, g and j): every byte is checked
 //! against its chunk's keyed name before it is written; a file is there whole

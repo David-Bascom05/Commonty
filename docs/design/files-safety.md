@@ -252,6 +252,10 @@ called complete.
 - A disk goes only if the backup holds what is on it now
   (`a_disk_written_to_since_its_backup_gets_no_permit`). Between that check and
   the erase only the disk's edges and each partition's start are looked at again.
+- What a backup of folders never had is in its own record, with the reason
+  (`a_chosen_folder_that_is_gone_is_named_in_the_backup`). A file changed within
+  one tick of the clock as it was backed up is read again the next time
+  (`a_file_written_while_the_backup_ran_is_read_again`).
 - Names that climb out are refused (`restore_never_escapes_target`), and nothing
   is written through a link (`a_link_that_stands_there_is_never_written_through`).
 - `restore_refuses_unconfirmed_disk` is named in the design and does not exist
@@ -399,6 +403,20 @@ test that failed:
   filesystem had shrunk.
 - *(j)* A box that was away marked a backup damaged for good; saving a check
   could undo what another device had written of the backup.
+
+Of backups of folders, all but the last mended. Tests that failed: for the second
+and third; that a folder cannot be listed to its end no test provokes:
+
+- *(j)* What could not be listed, and links that could not be read, were left
+  out with nothing said, and no backup's record named what it lacks.
+- *(j)* A file changed in the moment it was backed up, with the same size and
+  times, was taken as unchanged by every later backup.
+- *(j)* A link that took a file's name after the scan was followed, and a pipe
+  held the backup up for ever.
+- *(j)* **Open.** A chunk that no box has whole any more is found damaged and
+  told, but the next backup does not send it again, though its bytes are on the
+  disk: storage still lists the chunk, and takes it as there. It needs a way to
+  say "this one is lost" in storage.
 
 ## The order of proving
 

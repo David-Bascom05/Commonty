@@ -470,6 +470,7 @@ crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: p
 crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub device: String
 crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub exclusions: Vec<Vec<u8>>
 crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub kind: BackupKind
+crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub left_out: Vec<(Vec<u8>, String)>
 crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub on_demand: bool
 crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub parent: Option<String>
 crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug)] pub struct Snapshot :: pub pinned: bool
@@ -492,6 +493,9 @@ crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Sour
 crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub machine: String
 crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub system: String
 crate::snapshot: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Source :: pub version: String
+crate::snapshot: impl CheckRecord
+crate::snapshot: impl CheckRecord :: pub fn decode(b: &[u8]) -> Result<Self>
+crate::snapshot: impl CheckRecord :: pub fn encode(&self) -> Vec<u8>
 crate::snapshot: impl Snapshot
 crate::snapshot: impl Snapshot :: pub fn collect_chunks(&self, store: &dyn BackupStore) -> Result<BTreeSet<ChunkId>>
 crate::snapshot: impl Snapshot :: pub fn decode(b: &[u8]) -> Result<Self>
