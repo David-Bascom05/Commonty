@@ -8,6 +8,8 @@
 
 import { picker } from "../../shared/people/picker.js";
 import { el, icon } from "../../kit/dom.js";
+import { planned } from "./plan.js";
+import { scheduleSection } from "./schedule.js";
 import { networkSwitch } from "../settings/network.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 
@@ -449,7 +451,7 @@ export const games = {
 
 // A server's page: how to join, its state and Start/Stop, then its sections
 const SECTIONS = [
-  ["players", "Players"], ["settings", "Settings"], ["chip", "Chip in"], ["worlds", "Worlds"],
+  ["players", "Players"], ["settings", "Settings"], ["schedule", "Schedule"], ["chip", "Chip in"], ["worlds", "Worlds"],
   ["mods", "Mods"], ["console", "Console"],
 ];
 
@@ -819,7 +821,7 @@ function modsSection(s, again) {
   const results = el("ul", { className: "plist" });
   const running = s.state.state === "running";
   // one that is off has it with its next start
-  if (["stopped", "asleep"].includes(s.state.state)) kept.restart = false;
+  if (["stopped", "asleep", "down"].includes(s.state.state)) kept.restart = false;
   const restart = el("div", { className: "row restart", hidden: !kept.restart },
     el("span", { text: g.mods === "ids" ? "Restart the server to use the change: it fetches new mods as it starts." : "Restart the server to use the change." }),
     main("Restart", () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); }));
@@ -858,7 +860,7 @@ const sentence = (t) => `${String(t).slice(0, 1).toUpperCase()}${String(t).slice
 function consoleSection(s) {
   const place = el("div", { className: "screen" });
   const note = el("p", { className: "term-note", role: "status" });
-  const off = () => ["stopped", "asleep", "trash"].includes((pages.get(s.id) ?? s).state.state);
+  const off = () => ["stopped", "asleep", "down", "trash"].includes((pages.get(s.id) ?? s).state.state);
   const wait = (text) => { note.textContent = text; note.hidden = !text; };
   wait(off() ? "The server is off. Its console starts with it." : "Waiting for the server's box to answer…");
   let next = 0;
@@ -956,6 +958,7 @@ function head(s, again) {
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ...[g?.name ?? s.game, s.owner && `${s.owner}'s`].filter(Boolean).map((x) => ` · ${x}`)),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
+      planned(s) ? el("p", { className: "spec planned", text: planned(s) }) : null,
       copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
       s.owner && st === "stopped" && !s.can.start ? stopped(s.owner, s.can.up) : null,
@@ -972,10 +975,10 @@ function unheard(s, again) {
 }
 
 // the tabs this person's place has
-const sections = (s) => SECTIONS.filter(([k]) => (k !== "console" || s.can.console) && (k !== "worlds" || s.can.worlds));
+const sections = (s) => SECTIONS.filter(([k]) => (k !== "console" || s.can.console) && (k !== "worlds" || s.can.worlds) && (k !== "schedule" || s.can.schedule));
 
 function serverPage(s, again, tab, pick) {
-  const bodies = { players: playersSection, settings: settingsSection, chip: chipSection, worlds: worldsSection, mods: modsSection, console: consoleSection };
+  const bodies = { players: playersSection, settings: settingsSection, schedule: scheduleSection, chip: chipSection, worlds: worldsSection, mods: modsSection, console: consoleSection };
   const shown = sections(s);
   if (!shown.some(([k]) => k === tab)) tab = "players";
   const tabs = el("c-tabs", { tabs: shown.map(([key, label]) => ({ key, label })), active: tab });
@@ -994,7 +997,7 @@ function serverPage(s, again, tab, pick) {
     const busy = body.contains(a) && a.matches("input, select, textarea");
     // a guest link just made stays until the page is left
     const linkShown = body.querySelector(".invite-link .copy");
-    if (t === "console" || (t === "settings" && !(n.settings && body.querySelector("[data-waits]"))) || busy || linkShown) return;
+    if (t === "console" || (t === "schedule" && !(n.plan && body.querySelector("[data-waits]"))) || (t === "settings" && !(n.settings && body.querySelector("[data-waits]"))) || busy || linkShown) return;
     body.replaceChildren(bodies[t](n, again));
   };
   return page;
@@ -1061,10 +1064,11 @@ export const guestServer = {
             el("h2", { text: s.name }),
             el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", `${s.state ? " · " : ""}${s.owner}'s`),
             copyable(s.address, "Address"),
+            planned(s) ? el("p", { className: "spec planned", text: planned(s) }) : null,
             s.state?.state === "stopped" ? stopped(s.owner, s.up) : null,
             el("p", { className: "spec", text: "Needs this device on the server's network." }),
             net,
-            el("div", { className: "row" }, ["stopped", "failed"].includes(s.state?.state) ? null : join,
+            el("div", { className: "row" }, ["stopped", "failed", "down"].includes(s.state?.state) ? null : join,
               btn("Leave", async () => {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),
