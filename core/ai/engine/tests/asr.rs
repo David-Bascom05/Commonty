@@ -154,43 +154,66 @@ fn a_model_that_is_not_a_gguf_with_a_projector_is_refused_and_a_missing_projecto
     assert!(e.contains("audio part"), "{e}");
 }
 
-/// How much slower than an idle machine this one is right now: a fixed piece of arithmetic, timed, against the time it takes on
-/// the machine the budget was set on (four cores of a 2.1 GHz Xeon, idle: 0.04 s). A busy builder or a laptop on battery gets
-/// its budget stretched to match, up to four times; a build that is slower than the machine explains is still over it.
-fn slowness() -> f32 {
+/// How much slower than idle this machine is right now for so many threads: each does a fixed piece of arithmetic, and the last to
+/// finish counts, as it does for the engine. Against the machine the budget was set on (four cores of a 2.1 GHz Xeon, idle).
+fn slowness(threads: u32) -> f32 {
     let t = Instant::now();
-    let mut x = [1.0f32; 64];
-    let mut acc = 0.0f32;
-    for i in 0..60_000_000u32 {
-        let k = (i & 63) as usize;
-        x[k] = x[k] * 1.000_000_1 + 1e-9;
-        acc += x[(k + 7) & 63];
-    }
-    std::hint::black_box(acc);
-    (t.elapsed().as_secs_f32() / 0.04).clamp(1.0, 4.0)
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                let mut x = [1.0f32; 64];
+                let mut acc = 0.0f32;
+                for i in 0..300_000_000u32 {
+                    let k = (i & 63) as usize;
+                    x[k] = x[k] * 1.000_000_1 + 1e-9;
+                    acc += x[(k + 7) & 63];
+                }
+                std::hint::black_box(acc);
+            });
+        }
+    });
+    t.elapsed().as_secs_f32() / 0.2
 }
 
-/// The 11 s recording, on the processor, with the models loaded and warm. It takes 3.5 s on four cores of a 2.1 GHz Xeon; the budget
-/// is 6 s (stretched by `slowness`), so a busy machine passes and a build that is slower than that (an engine that lost its fast
-/// instruction sets, a window that grew) fails here. `COMMONTY_ASR_BUDGET_S` sets the budget on another machine.
-#[test]
-fn the_11_second_recording_is_recognised_on_the_processor_within_its_budget() {
-    let stated: f32 = std::env::var("COMMONTY_ASR_BUDGET_S").ok().and_then(|v| v.parse().ok()).unwrap_or(6.0);
-    let g = loaded(4);
+/// The 11 s recording three times, as if never heard before, by so many threads: (seconds, how much slower than idle the machine was
+/// before and after, the lesser and the greater)
+fn timed(threads: u32) -> Vec<(f32, f32, f32)> {
+    let g = loaded(threads);
     let pcm = jfk();
     hear(&g, &pcm, &[], &[]); // the first run pays for graphs and caches
-    let slow = slowness();
-    let budget = stated * slow;
-    let mut best = f32::MAX;
-    for _ in 0..3 {
-        g.clear(0).unwrap(); // each time as if it had never heard it
+    let mut before = slowness(threads);
+    let runs = (0..3).map(|_| {
+        g.clear(0).unwrap();
         let t = Instant::now();
         let got = hear(&g, &pcm, &[], &[]);
-        best = best.min(t.elapsed().as_secs_f32());
+        let took = t.elapsed().as_secs_f32();
         assert!(words(&got[0].2).contains("ask not what your country can do for you"));
+        let after = slowness(threads);
+        let run = (took, before.min(after), before.max(after));
+        before = after;
+        println!("the 11 s recording, {threads} threads: {took:.2} s, the machine {:.1} to {:.1} times slower than idle", run.1, run.2);
+        run
+    });
+    runs.collect()
+}
+
+/// The 11 s recording, on the processor, with the models loaded and warm, so that a build that is slower (an engine that lost its fast
+/// instruction sets, a window that grew) fails here and a busy machine does not.
+/// - Four threads take 3.5 s on four idle cores of a 2.1 GHz Xeon; the budget is 6 s, held to whenever the machine is idle. On a busy
+///   one it says nothing: the four wait for each other after every step, and how long depends on what else runs.
+/// - One thread waits for none, and gets the share of the machine that one thread of plain arithmetic gets. It is held to 20 s, the same
+///   room over what it takes, stretched by that share, four times at most: on any machine, busy or not.
+///
+/// `COMMONTY_ASR_BUDGET_S` sets the budget of four threads on another machine, and that of one with it.
+#[test]
+fn the_11_second_recording_is_recognised_on_the_processor_within_its_budget() {
+    let budget: f32 = std::env::var("COMMONTY_ASR_BUDGET_S").ok().and_then(|v| v.parse().ok()).unwrap_or(6.0);
+    let least = |all: Vec<f32>| all.into_iter().reduce(f32::min);
+    if let Some(best) = least(timed(4).iter().filter(|r| r.2 < 1.25).map(|r| r.0).collect()) {
+        assert!(best <= budget, "four threads took {best:.2} s for the 11 s recording on an idle machine, over the budget of {budget:.1} s");
     }
-    println!("the 11 s recording: {best:.2} s on the processor (budget {stated} s, this machine {slow:.1} times slower than the one it was set on: {budget:.1} s)");
-    assert!(best <= budget, "the recognition of the 11 s recording took {best:.2} s, over its budget of {budget:.1} s");
+    let (best, budget) = (least(timed(1).iter().map(|r| r.0 / r.1.clamp(1.0, 4.0)).collect()).unwrap(), budget * 20.0 / 6.0);
+    assert!(best <= budget, "one thread took {best:.2} s for the 11 s recording, over its budget of {budget:.1} s");
 }
 
 /// Reads every `.wav` (16 kHz, 16-bit mono) in `COMMONTY_WAV_DIR` and prints `name<TAB>seconds<TAB>words` for each: for measuring word

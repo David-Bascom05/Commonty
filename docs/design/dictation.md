@@ -1020,7 +1020,8 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 
   Someone else talking is what does harm: some of their words get in.
 - **The budget.** The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
-  6 s, stretched on a loaded machine by timing a fixed piece of arithmetic), so that this cannot come back unseen.
+  6 s for four threads on an idle machine; and on any, 20 s for one thread, stretched on a busy machine by timing a fixed piece of arithmetic beside
+  it), so that this cannot come back unseen.
 - **The narrow Whisper window** (the audio context cut to the speech) makes the encoder see less than it was trained on; it then repeats a sentence or runs on. A guard
   catches it and asks again with the full window (30 s). That path is only for the six Whisper-only languages now, and a rerun is not waited for by anything else.
 - **Text at once, clean-up behind it.** The text is typed as the recogniser wrote it, with the spoken punctuation and the vocabulary applied; a sentence that has a
