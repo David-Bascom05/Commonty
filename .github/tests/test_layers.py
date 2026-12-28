@@ -253,6 +253,8 @@ WRITES = {
     "core/passwords/src/icons.rs": (1, 0, "no: sites' icons"),
     "core/git/remote/src/app.rs": (8, 0, "no: lists, copies and archives made from the repositories, and which delete they are from"),
     "core/git/remote/src/stars.rs": (1, 0, "no: which stars still are to say whether the list shows"),
+    "core/git/remote/src/whole.rs": (1, 0, "no: which packs are here, and which of them the index was made of"),
+    "core/git/remote/src/front.rs": (1, 0, "no: which large packs were looked at already"),
     "core/git/remote/src/mirrors.rs": (1, 0, "no: when a copy was last used"),
     "core/git/remote/src/area.rs": (1, 0, "no: a file fetched and checked"),
     "core/git/remote/src/lfs.rs": (1, 0, "no: a file fetched"),
