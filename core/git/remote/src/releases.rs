@@ -152,10 +152,12 @@ pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Resu
     let commit = target.ok_or_else(|| format!("no tag {} in {repo}: push the tag first", new.tag))?;
     let here: BTreeSet<String> = area(c, repo, clear).lfs_objects().into_iter().collect();
     let there: BTreeSet<String> = if public { area(c, repo, !clear).lfs_objects().into_iter().collect() } else { BTreeSet::new() };
-    let copied: Vec<Asset> = new.assets.iter().filter(|a| !here.contains(&a.oid)).cloned().collect();
-    if let Some(missing) = copied.iter().find(|a| !there.contains(&a.oid)) {
+    if let Some(missing) = new.assets.iter().find(|a| !here.contains(&a.oid) && !there.contains(&a.oid)) {
         return Err(format!("{}: not stored yet", missing.name));
     }
+    // into the clear, all the owner's storage holds, whatever the boxes list:
+    // one may lack what it lists, or be the only one that has it
+    let copied: Vec<Asset> = new.assets.iter().filter(|a| if clear { there.contains(&a.oid) } else { !here.contains(&a.oid) }).cloned().collect();
     let before = held.newest.get(&new.tag);
     let mut seq = before.map_or(0, |r| r.seq) + 1;
     // the number between is the clear's, saying it is gone there
@@ -217,6 +219,16 @@ fn copy_files(c: &mut dyn Storage, repo: &str, files: &[Asset], to_clear: bool) 
         r.map_err(|e| format!("{}: {e}", f.name))?;
     }
     Ok(())
+}
+
+// Whether the boxes give the file back whole from the clear, read and checked
+// against its oid
+fn reads_back(c: &mut dyn Storage, repo: &str, f: &Asset) -> bool {
+    let tmp = c.dir().join("git-lfs-tmp");
+    let at = tmp.join(format!("release-back-{}-{}", f.oid, std::process::id()));
+    let got = std::fs::create_dir_all(&tmp).is_ok() && area(c, repo, true).lfs_get(&f.oid, f.size, &at).is_ok();
+    let _ = std::fs::remove_file(&at);
+    got
 }
 
 // A tag's records in the place it left: all of them in the owner's storage,
@@ -317,7 +329,13 @@ pub fn asset(c: &mut dyn Storage, repo: &str, tag: &str, name: &str, dest: &Path
     let held = Held::read(c, repo, public);
     let r = held.newest.get(tag).filter(|r| !r.deleted).ok_or("no such release")?;
     let a = r.assets.iter().find(|a| a.name == name).ok_or("no such file in this release")?;
-    area(c, repo, held.in_clear(tag)).lfs_get(&a.oid, a.size, dest)
+    let clear = held.in_clear(tag);
+    let got = area(c, repo, clear).lfs_get(&a.oid, a.size, dest);
+    match got {
+        // the owner's copy stays until the boxes give the file back
+        Err(e) if clear => area(c, repo, false).lfs_get(&a.oid, a.size, dest).map_err(|_| e),
+        r => r,
+    }
 }
 
 /// Deletes a release: a newer record saying so, then its files, but none
@@ -374,11 +392,20 @@ fn drop_files(c: &mut dyn Storage, repo: &str, files: &[Asset], elsewhere: BTree
         let mut kept = named(false);
         let mut a = area(c, repo, false);
         kept.extend(crate::ci::for_move(a.as_mut(), &owner, repo, &signers).1.into_keys());
-        let mut there: BTreeSet<String> = a.lfs_objects().into_iter().collect();
-        for f in files {
-            if !kept.contains(&f.oid) && there.remove(&f.oid) {
-                a.lfs_delete(&f.oid)?;
-            }
+        let there: BTreeSet<String> = a.lfs_objects().into_iter().collect();
+        drop(a);
+        // one named in the clear goes only once the boxes give it back
+        // whole; until then both stay, and the next change looks again
+        let clear = named(true);
+        let gone: BTreeSet<&str> = files
+            .iter()
+            .filter(|f| !kept.contains(&f.oid) && there.contains(&f.oid))
+            .filter(|f| !(clear.contains(&f.oid) || elsewhere.contains(&f.oid)) || reads_back(c, repo, f))
+            .map(|f| f.oid.as_str())
+            .collect();
+        let mut a = area(c, repo, false);
+        for oid in gone {
+            a.lfs_delete(oid)?;
         }
         a.done()?;
     }

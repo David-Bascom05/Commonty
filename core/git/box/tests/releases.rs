@@ -521,6 +521,51 @@ fn a_draft_stays_in_the_owners_storage() {
     assert_eq!(tags(&site), ["v1"]);
 }
 
+// Publishing takes the owner's copy of a draft's file only once the file reads
+// back from the boxes, whatever they list: here box1 still lists the file from
+// when it was public before, once with other bytes under its name and once as
+// it was, the box having been away when the release became a draft.
+#[test]
+fn a_published_drafts_files_are_whatever_a_box_lists() {
+    use commonty_git::releases;
+    let w = World::new();
+    devices(&w);
+    w.ok("laptop", w.tmp.path(), &["git", "init", "-q", "-b", "main", "a"]);
+    let a = w.p("a");
+    std::fs::write(a.join("README.md"), "# Tool\n").unwrap();
+    w.ok("laptop", &a, &["git", "add", "-A"]);
+    w.ok("laptop", &a, &["git", "commit", "-q", "-m", "one"]);
+    w.ok("laptop", &a, &["git", "tag", "v1"]);
+    w.ok("laptop", &a, &["git", "push", "-q", "commonty://ann/tool", "main", "v1"]);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["public", "tool"]).unwrap();
+    let (file, back, bytes) = (w.p("one"), w.p("back"), noise(9_000, 31));
+    std::fs::write(&file, &bytes).unwrap();
+    let oid = commonty_git::area::sha256_file(&file).unwrap().0;
+    let parts = |b: &str| -> Vec<(String, Vec<u8>)> {
+        let d = DirStore::open(&w.p(b)).unwrap();
+        d.list("git/pub/").unwrap().into_iter().filter(|n| n.contains(&format!("lfs/{oid}"))).map(|n| (n.clone(), d.get(&n).unwrap())).collect()
+    };
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let f = fresh(&mut c);
+    let up = releases::upload(&mut c, "tool", "tool.zip", &file).unwrap();
+    let new = |draft: bool| releases::New { tag: "v1".into(), name: "v1".into(), notes: String::new(), draft, prerelease: false, assets: vec![up.clone()], now: 100 };
+    releases::publish(&mut c, "tool", new(false), &f).unwrap();
+    let was = parts("box1");
+    assert_eq!((was.len(), parts("box2").len()), (1, 1));
+    for spoiled in [true, false] {
+        releases::publish(&mut c, "tool", new(true), &f).unwrap();
+        assert!(parts("box1").is_empty() && parts("box2").is_empty());
+        let bytes_there = if spoiled { b"not it".to_vec() } else { was[0].1.clone() };
+        DirStore::open(&w.p("box1")).unwrap().put(&was[0].0, &bytes_there).unwrap();
+        releases::publish(&mut c, "tool", new(false), &f).unwrap();
+        releases::asset(&mut c, "tool", "v1", "tool.zip", &back).unwrap();
+        assert_eq!(std::fs::read(&back).unwrap(), bytes);
+        // whole on both boxes, so either may go; and the owner's copy went
+        assert_eq!((parts("box1"), parts("box2")), (was.clone(), was.clone()), "spoiled: {spoiled}");
+        assert!(!c.list().iter().any(|l| !l.path.starts_with("git/pub/") && l.path.ends_with(&format!("lfs/{oid}"))));
+    }
+}
+
 // Actions (docs/design/ci.md): a workflow's GitHub action copied into the
 // member's own public repository on first use and pinned to the exact
 // commit; a Commonty repository's pinned as it is; an update looked for and
