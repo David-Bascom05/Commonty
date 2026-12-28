@@ -1051,8 +1051,11 @@ impl Controller {
             return Ok(());
         };
         sites.check(config.box_domain.as_deref()).map_err(fault)?;
-        let Some(engine) = self.current()? else { return Ok(()) };
+        let Some(mut engine) = self.current()? else { return Ok(()) };
         let now = Date::now().as_millis() / 1000;
+        // read back after a start it knows neither the pinned boxes nor whose
+        // sites these are, and would take the owner's own box for a stranger's
+        config.pin(&mut engine, now).map_err(fault)?;
         let doors = wanted(&engine, now);
         let made = engine.doors.clone();
         let Some(mut step) = engine.doors.due(&doors, |k| trusted(&engine, k), now) else {
@@ -1087,16 +1090,24 @@ impl Controller {
     /// calls a name, of the fifty one alarm may make
     async fn names_step(&self) -> Result<()> {
         let config = self.config()?;
-        let (Some(sites), Some(tunnels)) = (config.sites_under.clone().filter(|s| s.owner_only), config.tunnels.clone()) else {
+        let (Some(sites), Some(tunnels)) = (config.sites_under.clone(), config.tunnels.clone()) else {
             return Ok(());
         };
         sites.check(config.box_domain.as_deref()).map_err(fault)?;
         for _ in 0..10 {
-            let Some(engine) = self.current()? else { return Ok(()) };
+            let Some(mut engine) = self.current()? else { return Ok(()) };
+            let now = Date::now().as_millis() / 1000;
+            config.pin(&mut engine, now).map_err(fault)?;
             let made = engine.doors.clone();
             drop(engine);
             let live = made.live_id().to_string();
-            let Some(step) = Some(&live).filter(|l| !l.is_empty()).and_then(|l| made.names.due(l, Date::now().as_millis() / 1000)) else { break };
+            // after a change of domain the old names go first, where they were
+            let (sites, step) = match &made.before {
+                Some(old) => (old.clone(), made.names.leaving(now)),
+                None if sites.owner_only && !live.is_empty() => (sites.clone(), made.names.due(&live, now)),
+                None => break,
+            };
+            let Some(step) = step else { break };
             let api = CfApi { token: self.env.secret("TUNNEL_TOKEN")?.to_string(), tunnels: tunnels.clone() };
             let came = api.sites(&sites, &made).name(&step, &live).await;
             if let Err(e) = &came {

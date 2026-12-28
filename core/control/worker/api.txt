@@ -424,12 +424,14 @@ crate::domains: pub fn records(v: &Value, name: &str, kind: u64) -> Option<BTree
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Answer
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Answer :: pub tunnels: BTreeMap<u64, Option<String>>
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors
+crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub before: Option<Sites>
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub last: u64
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub live: u64
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub looked: u64
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub names: crate::names::Names
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub since: u64
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub tunnels: BTreeMap<u64, Tunnel>
+crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors :: pub under: Option<Sites>
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites :: pub boxes: BTreeSet<String>
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites :: pub domain: String
@@ -460,6 +462,7 @@ crate::doors: impl Doors :: pub fn give(&mut self, key: &str) -> Vec<(u64, Strin
 crate::doors: impl Doors :: pub fn is_empty(&self) -> bool
 crate::doors: impl Doors :: pub fn live_id(&self) -> &str
 crate::doors: impl Doors :: pub fn ours(&self) -> BTreeSet<String>
+crate::doors: impl Doors :: pub fn settle(&mut self, sites: &Sites, now: u64)
 crate::doors: impl Sites
 crate::doors: impl Sites :: pub fn check(&self, own: Option<&str>) -> Result<(), String>
 crate::doors: impl Sites :: pub fn name(&self) -> String
@@ -887,6 +890,7 @@ crate::names: impl Names :: pub fn at(&self, tunnel: &str) -> bool
 crate::names: impl Names :: pub fn did(&mut self, step: &Step, live: &str, came: Result<(), String>, now: u64)
 crate::names: impl Names :: pub fn due(&self, live: &str, now: u64) -> Option<Step>
 crate::names: impl Names :: pub fn is_empty(&self) -> bool
+crate::names: impl Names :: pub fn leaving(&self, now: u64) -> Option<Step>
 crate::names: impl Names :: pub fn next(&self, live: &str, now: u64) -> Option<u64>
 crate::names: impl Names :: pub fn say(&mut self, say: &Say, member: &str) -> Result<(), String>
 crate::names: impl Names :: pub fn told(&self, live: &str) -> serde_json::Value

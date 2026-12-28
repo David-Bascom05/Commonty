@@ -236,12 +236,22 @@ Commonty's own; without it everything refuses that domain as before.
   the owner published asking the owner to touch such a key.
 
 **Moving to a domain of their own** is one change of that object: the new `domain`
-and `zone`, and no `ownerOnly`. The controller then makes a wildcard there, the
-boxes serve the new names, and a device brings each site up under its new address
-at its next look. The old records stay until this is added at Cloudflare, by
-hand: a redirect rule that sends `*--david.commonty.org` to the same name and path
-under the new domain (301). Cloudflare answers it, so no box needs a name under
-`commonty.org` again.
+and `zone`, and no `ownerOnly`. The controller then takes the sites' records under
+`commonty.org` away, then the tunnel, and only then makes a new tunnel and a
+wildcard for it under the new domain (`Doors::settle`). So a member's box that
+becomes a door by the change never has a key the old names lead to. Nobody has a
+key meanwhile, so sites are away for some minutes. The boxes serve the new
+names, and a device brings each site up under its new address at its next look.
+Every change of the domain or of `ownerOnly` goes this way; one the check refuses
+is a mistake in the file and changes nothing.
+
+- The controller's token has to have DNS rights for both zones until the old
+  records are gone. One that cannot be deleted is tried again every five
+  minutes, and after ten the old tunnel goes all the same.
+- Old addresses send on by a redirect rule at Cloudflare, by hand, after that:
+  `*--david.commonty.org` to the same name and path under the new domain (301). A
+  rule needs a proxied record for the name, which leads nowhere else.
+- A wildcard under a domain that is left later is deleted by hand.
 
 ### A member's own domain
 
@@ -566,6 +576,7 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | A script on one site sets a cookie for the whole domain | **not met**: only the domain being on the Public Suffix List stops it. Under commonty.org only the owner has sites | |
 | A member's box says it is the owner's, to be sent visitors | the owner's boxes are listed in the fleet's file, for the app and for the doors | `no_visitor_is_sent_to_a_box_that_only_says_it_is_the_owners` (`homes.rs`), `a_site_of_the_owners_alone_is_on_no_other_box` (`app/git/src/sites.rs`) |
 | `ownerOnly` lost from the file under Commonty's own domain | no box is given the tunnel's key | `a_domain_the_check_refuses_gives_nobody_a_key` (`core/control/worker/tests/doors.rs`) |
+| A member's box becomes a door as the sites move, and answers for the old names | the old names and tunnel go before the new one is made | `moving_to_a_domain_of_their_own_makes_its_name_and_a_key_only_the_new_doors_have`, `the_old_names_go_before_the_old_tunnel_and_hold_up_no_key_for_long` (`core/control/worker/tests/doors.rs`) |
 | Somebody at Cloudflare's end points the tunnel at the box's other services or the home | the program's account reaches the way in for sites and Cloudflare alone | `sites-config`; `tests/lib/egress.sh` tries the rules without a VM |
 | Another member's site, or a name of Commonty's, is answered for under commonty.org | the owner's key, and names with `--` alone | `while_only_the_owner_has_sites_a_box_shows_nobody_elses`, `under_commontys_own_domain_its_other_names_stay_as_they_are`, `a_name_that_could_pass_as_commontys_is_not_shown` (`homes.rs`), `only_the_fleets_owner_asks_for_names_under_commontys_own_domain` (`core/control/worker/tests/fleet.rs`) |
 | The controller overwrites or deletes a DNS record that is not its own | it looks first, and touches only a name leading to a tunnel it made | `a_site_takes_no_name_that_has_a_record_and_leaves_it_when_it_goes`, `a_record_somebody_else_made_is_never_touched` (`core/control/worker/tests/tunnel.rs`) |
@@ -601,9 +612,9 @@ site. A member can write lines of their own instead; the tab then leaves them.
 Off now: `sites` in `fleet/fleet.json` is null and no box's facts name `sites`. In
 this order, each step after the one before:
 
-1. Both hosting groups in main, `sites-whole`, `sites-speed` and `site-ci-vm`
+1. The three hosting groups in main, `sites-whole`, `sites-speed` and `site-ci-vm`
    green on that commit.
-2. The box release made from it, the first after 0.49 that holds both groups, on
+2. The box release made from it, the first that holds all three groups, on
    the owner's boxes. Their CI images are built anew (guest protocol 5).
 3. The app's release from the same main, on the owner's devices.
 4. **David** makes a Cloudflare API token with two rights and no more: Account,

@@ -100,6 +100,10 @@ impl Deployment {
         engine.sites_under = self.sites_under.clone();
         engine.own_domains = self.box_domain.iter().chain(self.sites.keys()).cloned().collect();
         engine.box_domain = self.box_domain.clone();
+        // one the check refuses is a mistake in the file, not a change
+        if let Some(s) = self.sites_under.as_ref().filter(|s| s.check(self.box_domain.as_deref()).is_ok()) {
+            engine.doors.settle(s, now);
+        }
         engine.tombstone();
         // a pin that does not read is passed over: one bad entry in a deploy
         // never stops the controller answering for every other box

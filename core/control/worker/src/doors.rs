@@ -58,6 +58,10 @@ impl Sites {
     pub fn target(&self) -> String {
         format!("domains.{}", self.domain)
     }
+    /// The same names, for the same people: one tunnel may serve both
+    fn same(&self, other: &Sites) -> bool {
+        (&self.domain, self.owner_only) == (&other.domain, other.owner_only)
+    }
     /// Every site's name in DNS
     pub fn name(&self) -> String {
         format!("*.{}", self.domain)
@@ -105,6 +109,12 @@ pub struct Doors {
     /// each site's own name, where there is no wildcard (names.rs)
     #[serde(default, skip_serializing_if = "crate::names::Names::is_empty")]
     pub names: crate::names::Names,
+    /// what the tunnels are for
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<Sites>,
+    /// what they were for, until all of it is gone (`settle`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Sites>,
 }
 
 /// One thing to do at Cloudflare. It is worked out, done, and only then
@@ -133,9 +143,31 @@ impl Doors {
         *self == Doors::default()
     }
 
+    /// Told at every turn where sites are now. Another domain, or sites for
+    /// others than before, never goes on with the tunnel there is: the old
+    /// names are taken away, then the tunnels, and only then is the first of
+    /// the new ones made. So no box that becomes a door by the change ever has
+    /// a key the old names lead to. Nobody is given any key meanwhile.
+    pub fn settle(&mut self, sites: &Sites, now: u64) {
+        let clear = self.tunnels.is_empty() && self.names.tunnels().next().is_none();
+        if self.under.as_ref().is_some_and(|u| !u.same(sites)) && !clear && self.before.is_none() {
+            self.before = self.under.take();
+            self.since = now;
+        }
+        if clear && self.before.take().is_some() {
+            self.live = 0;
+        }
+        self.under = Some(Sites { domain: sites.domain.clone(), zone: sites.zone.clone(), owner_only: sites.owner_only, ..Sites::default() });
+    }
+
     /// The next thing to do, if any. `wanted` are the doors now, `trusted`
     /// says whether a box may go on having a key it was given.
     pub fn due(&self, wanted: &BTreeSet<String>, trusted: impl Fn(&str) -> bool, now: u64) -> Option<Step> {
+        if self.before.is_some() {
+            // a name that cannot be taken away does not keep an old key good
+            let over = self.names.tunnels().next().is_none() || now >= self.since.saturating_add(AT_MOST);
+            return self.tunnels.iter().next().filter(|_| over).map(|(n, t)| Step::Drop(*n, t.id.clone()));
+        }
         let newest = self.tunnels.last_key_value();
         if let Some((n, t)) = self.tunnels.iter().find(|(n, _)| **n != self.live && Some(*n) != newest.map(|x| x.0)) {
             // names that go over one by one do so first, but none holds up a
@@ -176,7 +208,7 @@ impl Doors {
                 self.live = *n;
                 self.since = now;
             }
-            (Step::Drop(n, id), Did::Done) if *n != self.live && self.tunnels.get(n).is_some_and(|t| t.id == *id) => {
+            (Step::Drop(n, id), Did::Done) if (*n != self.live || self.before.is_some()) && self.tunnels.get(n).is_some_and(|t| t.id == *id) => {
                 self.tunnels.remove(n);
             }
             _ => {}
@@ -198,6 +230,9 @@ impl Doors {
     /// change, the next. Each is noted as given, which must be saved before
     /// the box gets a key.
     pub fn give(&mut self, key: &str) -> Vec<(u64, String)> {
+        if self.before.is_some() {
+            return Vec::new();
+        }
         let (live, newest) = (self.live, self.tunnels.last_key_value().map(|t| *t.0));
         self.tunnels.iter_mut()
             .filter(|(n, _)| **n == live || Some(**n) == newest)
@@ -210,7 +245,7 @@ impl Doors {
 
     /// Whether something here goes on within minutes, so the alarm must too
     pub fn busy(&self) -> bool {
-        self.tunnels.len() > 1 || self.tunnels.last_key_value().is_some_and(|t| *t.0 != self.live)
+        self.before.is_some() || self.tunnels.len() > 1 || self.tunnels.last_key_value().is_some_and(|t| *t.0 != self.live)
     }
 }
 
