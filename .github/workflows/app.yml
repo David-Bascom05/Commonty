@@ -34,7 +34,7 @@ env:
   CARGO_TERM_COLOR: always
   LINUX_DEPS: >-
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-    libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf
+    libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf cmake glslc libvulkan-dev spirv-headers
   LINUX_MEDIA: >-
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
     gstreamer1.0-libav gstreamer1.0-vaapi
@@ -233,6 +233,8 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.linux }}
+          # the tests' own code is not optimised, what they test is
+          RUSTC_WRAPPER: ${{ github.workspace }}/.github/test-rustc.sh
         run: |
           p=(); keystore=
           for u in $UNITS; do
@@ -496,6 +498,9 @@ jobs:
         env:
           UNITS: ${{ matrix.units }}
         run: |
+          # the tests' own code is not optimised, what they test is (a script
+          # cargo cannot start on Windows)
+          if [ "$RUNNER_OS" != Windows ]; then export RUSTC_WRAPPER="$GITHUB_WORKSPACE/.github/test-rustc.sh"; fi
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
             # with the examples, the tests' features are on
