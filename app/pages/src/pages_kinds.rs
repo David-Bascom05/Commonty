@@ -41,7 +41,7 @@ pub(super) fn options_ok(def: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn beside(col: &str) -> String { format!("{col}*") }
+pub(super) fn beside(col: &str) -> String { format!("{col}*") }
 
 /// What is written for a cell of such a column: its words, and what they stand for
 pub(super) fn cells(col: &str, def: &Value, v: &Value) -> Result<Option<Vec<(String, Cell)>>, String> {

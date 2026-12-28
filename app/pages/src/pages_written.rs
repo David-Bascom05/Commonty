@@ -49,7 +49,7 @@ impl Pages {
             let next = later.insert((w.of.clone(), w.key.clone()), w.clone());
             // one way of typing it, or the same put there again when two devices met
             if next.is_some_and(|n| (n.peer == w.peer && n.at - w.at <= PAUSE && n.lost == w.lost) || n.value == w.value) { continue; }
-            let cell: Cell = if is_title { Cell::Text(w.value.as_str().unwrap_or_default().to_string()) } else { serde_json::from_value(w.value.clone()).unwrap_or(Cell::Empty) };
+            let cell: Cell = if is_title { Cell::Text(w.value.as_str().unwrap_or_default().to_string()) } else { as_cell(&w.value) };
             let now = if is_title { cell == Cell::Text(title.clone()) } else {
                 let Some(row) = rows.get(&w.of) else { continue };
                 row.get(&w.key).unwrap_or(&Cell::Empty) == &cell
@@ -76,6 +76,9 @@ impl Pages {
         let d = self.doc_at(&page, id)?;
         let stood = d.writes(Some(of)).map_err(err)?;
         let w = d.put_written(of, peer, counter).map_err(err)?;
+        // whom or what its words stood for comes back with them
+        let behind = stood.iter().filter(|x| x.key == kinds::beside(&w.key)).find(|x| matches!((as_cell(&x.value), as_cell(&w.value)), (Cell::List(l), t) if l.first() == Some(&t)));
+        if let Some(b) = behind { d.put_written(of, b.peer, b.counter).map_err(err)?; }
         self.touched.push(id);
         if let Some(db) = table.filter(|_| !is_title) { self.rows_changed(&db, &[json!({ "do": "set_cell", "row": of, "prop": w.key })])?; }
         let was = stood.into_iter().find(|x| x.key == w.key && !x.lost);
@@ -96,6 +99,8 @@ impl Pages {
         Ok(())
     }
 }
+
+fn as_cell(v: &Value) -> Cell { serde_json::from_value(v.clone()).unwrap_or(Cell::Empty) }
 
 #[cfg(test)]
 mod tests {
@@ -208,5 +213,30 @@ mod tests {
         assert!(a.push(&mut ma).unwrap() > 0);
         b.pull(&mb).unwrap();
         for p in [&mut a, &mut b] { assert_eq!(act(p, json!({ "do": "db_read", "page": db }))["rows"][0]["cells"]["name"], "two"); }
+    }
+
+    #[test]
+    fn a_person_put_back_is_that_person_again() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let db = act(&mut a, json!({ "do": "add_page", "section": "private", "kind": "database" }))["id"].as_str().unwrap().to_string();
+        act(&mut a, json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_column", "column": "who", "def": { "name": "Who", "type": "text", "as": "people" } }, { "do": "add_row", "row": "r1" }] }));
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        let (ada, bo) = (json!([{ "id": "a1".repeat(32), "name": "ada" }]), json!([{ "id": "b2".repeat(32), "name": "bo" }]));
+        cell(&mut a, &db, "who", ada.clone());
+        wait();
+        cell(&mut b, &db, "who", bo.clone());
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        let who = |p: &mut Pages| act(p, json!({ "do": "db_read", "page": db }))["rows"][0]["with"]["who"].clone();
+        assert_eq!(who(&mut b), bo, "the later one stands, with its person");
+        let l = act(&mut b, json!({ "do": "history", "page": db }))["written"].clone();
+        assert!(l.as_array().unwrap().iter().all(|w| w["column"] == "Who" || w["column"] == "Title"), "what stands behind is no line of its own: {l}");
+        let w = l.as_array().unwrap().iter().find(|w| w["text"] == "ada").unwrap().clone();
+        let r = act(&mut b, json!({ "do": "history_put_back", "page": db, "of": w["of"], "peer": w["peer"], "counter": w["counter"] }));
+        assert_eq!(who(&mut b), ada);
+        act(&mut b, json!({ "do": "history_put_back", "page": db, "of": w["of"], "peer": r["was"]["peer"], "counter": r["was"]["counter"] }));
+        assert_eq!(who(&mut b), bo);
     }
 }
