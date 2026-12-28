@@ -3293,6 +3293,29 @@ fn without_the_allowance_seed_only_tokens_are_off() {
     assert_eq!(w.call("GET", "/v1/info", None, b"").status, 200);
 }
 
+// Without a seed the Worker says so itself, word for word as the object does;
+// from the first request after one is set, the object is asked and gives the key
+#[test]
+fn a_missing_allowance_key_is_said_without_the_object_and_a_new_one_is_seen_at_once() {
+    use commonty_accounts_worker::answers::{keepable, no_allowance_key};
+    let mut w = World::new();
+    w.s.set_allowance(None, Some([7; 32]));
+    let month = commonty_accounts_worker::allowance::month_of(w.now);
+    for query in [None, Some(format!("month={month}")), Some("month=1".into())] {
+        let object = w.call("GET", "/v1/allowance/key", query.as_deref(), b"");
+        assert_eq!(no_allowance_key("GET", "/v1/allowance/key", false), Some((object.status, object.body.as_str())));
+    }
+    w.s.set_allowance(Some([9; 32]), Some([7; 32]));
+    assert_eq!(no_allowance_key("GET", "/v1/allowance/key", true), None);
+    assert!(!keepable("GET", "/v1/allowance/key", None), "no answer about the key is kept");
+    let key = w.call("GET", "/v1/allowance/key", Some(&format!("month={month}")), b"");
+    assert_eq!((key.status, key.body.contains("\"key\"")), (200, true), "{}", key.body);
+    // everything else is the object's, seed or none
+    for (method, path) in [("POST", "/v1/allowance/key"), ("POST", "/v1/allowance/check"), ("POST", "/v1/allowance/issue"), ("GET", "/v1/info"), ("GET", "/v1/log")] {
+        assert_eq!(no_allowance_key(method, path, false), None, "{method} {path}");
+    }
+}
+
 // Shared content's rows in the object's memory and storage (content.rs)
 mod content_rows {
     use super::*;

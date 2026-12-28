@@ -55,6 +55,7 @@ impl Engine {
         proof: &Proof,
         accounts: Option<&Accounts>,
         purpose: Purpose,
+        open: bool,
         now: u64,
         tag: &crate::fleet::Tagger,
     ) -> Result<(), String> {
@@ -73,7 +74,7 @@ impl Engine {
                     .and_then(|k| k.verify_strict(&proof_bytes(fleet, box_key, owner_key, &proof.account, nonce), &sig))
                     .is_ok()
             });
-        let speaks = commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &account, &device);
+        let speaks = crate::authority::asks(accounts, &account, &device, open).is_ok();
         let allowed = accounts.access(&account, purpose, now);
         let tag_matches = tag.tag(box_key, &account) == joined.owner_tag;
         // the request's own signature by the per-box key was checked before
@@ -82,6 +83,7 @@ impl Engine {
             return Err(if !signed {
                 refuse(403, "bad-proof", "the proof is not signed by that device for this request")
             } else if !speaks {
+                crate::authority::not_removed(accounts, &device, open)?;
                 refuse(403, "not-speaker", "the device no longer speaks for the account")
             } else if !allowed {
                 refuse(403, "not-allowed", "the account may not do that now")
