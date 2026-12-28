@@ -84,7 +84,7 @@ our own voice can take its place. Off until the person turns Speak on.
   uses the speaker.
 - Earbuds gone: their voice stops and does not move to the speaker.
 - Falling behind: what waits is said together and faster, from the voice's own
-  speed up to 1.3 times it for what has waited a second. The screen
+  speed up to 1.3 times it for what has waited a second or takes 1.5 s to say. The screen
   keeps every word; the voice leaves out only what means nothing (`unsaid.rs`:
   "um", "you know" between commas, words said twice in a row);
   pauses inside what it says are cut to 0.3 s, and to 0.1 s at its fastest;
