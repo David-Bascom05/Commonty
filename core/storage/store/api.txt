@@ -1142,6 +1142,9 @@ crate::keys: pub trait KeySigner: Send + Sync :: fn public(&self) -> Key
 crate::keys: pub trait KeySigner: Send + Sync :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::keys: pub type Key = [u8; 32]
 crate::left: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Stays(Arc<BTreeMap<Key, BTreeSet<Hash>>>)
+crate::left: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Waiting
+crate::left: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Waiting :: pub device: Key
+crate::left: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Waiting :: pub named: BTreeSet<Hash>
 crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line
 crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line :: pub account: Key
 crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line :: pub device: Key
@@ -1152,7 +1155,7 @@ crate::left: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Line :: pub signe
 crate::left: impl Client
 crate::left: impl Client :: pub fn keep_left(&mut self, device: Key, records: &BTreeSet<Hash>) -> Result<usize, Error>
 crate::left: impl Client :: pub fn left_counts(&self, device: &Key, record: &Hash) -> bool
-crate::left: impl Client :: pub fn left_done(&self, device: &Key, app: &str) -> Result<(), Error>
+crate::left: impl Client :: pub fn left_done(&self, waited: &Waiting, app: &str) -> Result<bool, Error>
 crate::left: impl Client :: pub fn left_files(&self, theirs: &dyn Fn(&str) -> bool) -> (BTreeSet<Hash>, bool)
 crate::left: impl Client :: pub fn left_lines(&self) -> usize
 crate::left: impl Client :: pub fn left_waiting(&self, app: &str) -> Result<Vec<Waiting>, Error>
@@ -1165,9 +1168,6 @@ crate::left: impl Stays
 crate::left: impl Stays :: pub fn devices(&self) -> impl Iterator<Item = &Key>
 crate::left: impl Stays :: pub fn has(&self, device: &Key, record: &Hash) -> bool
 crate::left: pub const MOST: usize
-crate::left: pub struct Waiting
-crate::left: pub struct Waiting :: pub device: Key
-crate::left: pub struct Waiting :: pub named: BTreeSet<Hash>
 crate::left: pub type Hash = [u8; 32]
 crate::locate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named
 crate::locate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub at: u64

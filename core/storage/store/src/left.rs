@@ -128,19 +128,29 @@ fn checked(bytes: &[u8], account: &Key, path: &str) -> Option<Line> {
 }
 
 fn name(l: &Line, bytes: &[u8]) -> String {
-    format!("{FOLDER}{}/{}", hex(&l.device), hex(blake3::hash(bytes).as_bytes()))
+    path(&l.device, blake3::hash(bytes).as_bytes())
+}
+
+fn path(device: &Key, line: &Hash) -> String {
+    format!("{FOLDER}{}/{}", hex(device), hex(line))
 }
 
 /// A device that left, whose records an app has not been through here
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Waiting {
     pub device: Key,
     /// the public records boxes named just before it was taken off, where it
     /// was taken off here: nothing it signed afterwards is among them
     pub named: BTreeSet<Hash>,
+    // lines about it whose own signer has left since, or that could not be
+    // read: this look is for them too
+    lines: BTreeSet<Hash>,
+    unread: bool,
 }
 
 // a file for each device being taken off: the hashes public files were named
-// by, one after another; and an empty one for each app that is through
+// by, one after another; and one for each app that is through, with the lines
+// its look was for
 const WAITING: &str = "left-waiting";
 
 fn hex(b: &[u8]) -> String {
@@ -218,18 +228,48 @@ impl Client {
     }
 
     /// The devices that left for which `app` has not been through its records
-    /// here: each device looks once, so what one could not see is not missed
+    /// here: each device looks once, so what one could not see is not missed.
+    /// One comes again when the signer of a line about it leaves: that line
+    /// counts no more, and nothing is taken from it but what was there before
+    /// its signer left. The app says anew what it finds
     pub fn left_waiting(&self, app: &str) -> Result<Vec<Waiting>, Error> {
         let now = self.signers();
         let dir = self.dir().join(WAITING);
         let ever = self.account().signers_ever();
+        self.stays(&now);
+        let of: Vec<(Key, Hash)> = self.list_under(FOLDER).iter().filter_map(|f| {
+            let (d, h) = f.path.strip_prefix(FOLDER)?.split_once('/')?;
+            Some((unhex(d)?, unhex(h)?))
+        }).collect();
+        let note = |device: &Key| -> Result<BTreeSet<Hash>, Error> {
+            let b = crate::kept::read(&dir.join(hex(device)))?.unwrap_or_default();
+            Ok(b.chunks_exact(32).map(|c| c.try_into().unwrap_or_default()).collect())
+        };
         let mut out = Vec::new();
         for device in ever.devices.into_iter().chain(ever.root).collect::<BTreeSet<Key>>() {
-            if now.accepts(&device) || dir.join(format!("{}.{app}", hex(&device))).exists() {
+            if now.accepts(&device) {
                 continue;
             }
-            let named = crate::kept::read(&dir.join(hex(&device)))?.unwrap_or_default().chunks_exact(32).map(|c| c.try_into().unwrap_or_default()).collect();
-            out.push(Waiting { device, named });
+            let through = crate::kept::read(&dir.join(format!("{}.{app}", hex(&device))))?;
+            let mut w = Waiting { device, named: BTreeSet::new(), lines: BTreeSet::new(), unread: false };
+            for (_, h) in of.iter().filter(|(d, _)| *d == device) {
+                let line = self.left.0.lock().unwrap_or_else(|e| e.into_inner()).read.get(&path(&device, h)).cloned();
+                match line {
+                    None => w.unread = true,
+                    Some(Some(l)) if !now.accepts(&l.signer) => {
+                        w.lines.insert(*h);
+                        let before = note(&l.signer)?;
+                        w.named.extend(l.records.iter().filter(|r| before.contains(*r)));
+                    }
+                    Some(_) => {}
+                }
+            }
+            let seen: Option<BTreeSet<Hash>> = through.map(|b| b.chunks_exact(32).map(|c| c.try_into().unwrap_or_default()).collect());
+            if !w.unread && seen.is_some_and(|s| w.lines.is_subset(&s)) {
+                continue;
+            }
+            w.named.extend(note(&device)?);
+            out.push(w);
         }
         Ok(out)
     }
@@ -250,17 +290,23 @@ impl Client {
         (out, whole)
     }
 
-    /// `app` is through with what that device signed
-    pub fn left_done(&self, device: &Key, app: &str) -> Result<(), Error> {
+    /// `app` is through with what that device signed. False, and it comes
+    /// again, while a line about it could not be read
+    pub fn left_done(&self, waited: &Waiting, app: &str) -> Result<bool, Error> {
+        if waited.unread {
+            return Ok(false);
+        }
         let dir = self.dir().join(WAITING);
         std::fs::create_dir_all(&dir)?;
-        crate::boxes::atomic_write(&dir, &format!("{}.{app}", hex(device)), b"", None)?;
-        Ok(())
+        let lines: Vec<u8> = waited.lines.iter().flatten().copied().collect();
+        crate::boxes::atomic_write(&dir, &format!("{}.{app}", hex(&waited.device)), &lines, None)?;
+        Ok(true)
     }
 
-    /// Writes down which records of a device that left count, and signs again
-    /// what lines of its own said of others. Those a line by a listed device
-    /// has already are not said twice. How many lines were made
+    /// Writes down which records of a device that left count: those the app
+    /// found there itself, never on the word of a device that left. Those a
+    /// line by a listed device has already are not said twice. How many lines
+    /// were made
     pub fn keep_left(&mut self, device: Key, records: &BTreeSet<Hash>) -> Result<usize, Error> {
         let now = self.signers();
         if now.accepts(&device) || !self.account().signers_ever().accepts(&device) {
@@ -271,23 +317,14 @@ impl Client {
             return Err(Error::Refused("this device is not in the account".into()));
         }
         let stays = self.stays(&now);
-        let mut say: BTreeMap<Key, BTreeSet<Hash>> = BTreeMap::from([(device, records.clone())]);
-        {
-            let l = self.left.0.lock().unwrap_or_else(|e| e.into_inner());
-            for line in l.read.values().flatten().filter(|l| l.signer == device && !now.accepts(&l.device)) {
-                say.entry(line.device).or_default().extend(&line.records);
-            }
-        }
         let link = self.account().len() as u64;
         let mut made = 0;
-        for (of, records) in say {
-            let new: Vec<Hash> = records.into_iter().filter(|r| !stays.has(&of, r)).collect();
-            for part in new.chunks(MOST) {
-                let line = Line::sign(now.owner, of, link, &part.iter().copied().collect(), me.as_ref())?;
-                let bytes = line.encode();
-                self.put(&name(&line, &bytes), &bytes)?;
-                made += 1;
-            }
+        let new: Vec<Hash> = records.iter().filter(|r| !stays.has(&device, r)).copied().collect();
+        for part in new.chunks(MOST) {
+            let line = Line::sign(now.owner, device, link, &part.iter().copied().collect(), me.as_ref())?;
+            let bytes = line.encode();
+            self.put(&name(&line, &bytes), &bytes)?;
+            made += 1;
         }
         Ok(made)
     }
