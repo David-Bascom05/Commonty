@@ -1000,7 +1000,7 @@ impl Syncing<'_> {
         }
         let listed = self.listed();
         let links;
-        let mut moved = false;
+        let (mut moved, mut again) = (false, false);
         loop {
             let moving = self.set_aside_itself() || (self.fork().is_some() && listed);
             // what is there is pulled first, so that what was not sent is made
@@ -1038,6 +1038,20 @@ impl Syncing<'_> {
             if listed && self.tried() > 0 && self.replica.shut_out(&self.replica.log) {
                 let counts = self.replica.applied().get(&self.replica.log).map_or(0, |h| h.count);
                 self.note_fork(counts)?;
+            }
+            // a later checkpoint settled meanwhile, and what it covers went off
+            // the box between two calls: read again, now with that. Where it
+            // still lacks some of its own, nothing it writes under those
+            // numbers could count: it goes on in a new log
+            if listed && self.fork().is_none() && self.holed() {
+                if !again {
+                    again = true;
+                    continue;
+                }
+                if self.tried() > self.sent() {
+                    self.keep_local("uncounted", &[1])?;
+                }
+                self.note_fork(self.sent().min(self.replica.own_whole_to()))?;
             }
             // a pull may find only now that a copy wrote on: dealt with at once
             if moved || self.fork().is_none() || !listed {
@@ -1374,6 +1388,13 @@ impl Syncing<'_> {
         from >= self.sent().max(self.tried()) && self.replica.joined_there(from, there)
     }
 
+    /// Whether a box has a batch of this log past a number that is neither there
+    /// nor here: a later self of this folder wrote what is missing, and whatever
+    /// is written here under those numbers is another
+    fn holed(&self) -> bool {
+        self.signed_to.get(&self.replica.log).is_some_and(|to| *to > self.replica.own_whole_to())
+    }
+
     /// Whether a box's settled checkpoint counted other batches of this
     /// device's log than those here: noted, to be made again in a new one
     fn apart(&mut self, head: &[u8]) -> Result<bool, Error> {
@@ -1501,6 +1522,16 @@ impl Syncing<'_> {
                 let parted = self.fork().unwrap_or(u64::MAX);
                 fetched.retain(|x| x.0 < parted);
             }
+            // nor any past a number that is not there (see `holed`): what is
+            // written here would run into it, and be refused
+            if log == mine {
+                fetched.sort_by_key(|x| x.0);
+                let mut whole = self.replica.own_whole_to();
+                fetched.retain(|x| {
+                    whole += u64::from(x.0 == whole);
+                    x.0 < whole
+                });
+            }
             for (n, bytes) in fetched {
                 self.replica.receive(log, n, &bytes);
             }
@@ -1585,7 +1616,8 @@ impl Syncing<'_> {
         // its own only once it has joined: until then it may have to write them
         // again on top of what others did, which it can while none has left
         let mut logs: BTreeSet<LogId> = self.replica.batches().map(|x| x.0).collect();
-        if !self.chain.signers.contains_key(&self.replica.log) {
+        // and none under numbers a later self of this folder took
+        if !self.chain.signers.contains_key(&self.replica.log) || self.holed() {
             logs.remove(&self.replica.log);
         }
         // what of its own this push takes to the box: noted as it is gathered,

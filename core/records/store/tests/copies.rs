@@ -281,3 +281,186 @@ fn a_folder_put_back_knows_its_changes_that_went_up_joined() {
         assert_eq!(a.unsent(), [], "{before} before, {later} later");
     }
 }
+
+/// The same, where the folder wrote more after it was copied, and that went up
+/// joined with the rest; a checkpoint may have settled over it. What was sent
+/// counts once, what is written on the folder put back is added, and nobody is
+/// asked about a play. A note changed on both sides is shown with one of them,
+/// and the other is put to the person
+#[test]
+fn a_folder_put_back_knows_what_went_up_joined_with_more() {
+    let mut wrong = Vec::new();
+    for case in 0..16 {
+        let [before, settles, later, both] = [1, 2, 4, 8].map(|bit| case & bit != 0);
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (home, kept) = (d.path().join("a"), d.path().join("kept"));
+        let mut b = open(&d.path().join("b"), 12);
+        let write = |db: &mut Db, text: &str| {
+            db.edit(&T, |e| {
+                let id = e.new_record();
+                e.put(id, A, text);
+                e.count([7; 16], PLAYS, 1);
+            })
+            .unwrap();
+        };
+        let change = |db: &mut Db, text: &str| db.edit(&T, |e| e.put([8; 16], A, text)).unwrap();
+        let mut a = open(&home, 11);
+        a.edit(&T, |e| e.put([8; 16], A, "the note")).unwrap();
+        for _ in 0..2 {
+            a.sync(&boxes).unwrap();
+            b.sync(&boxes).unwrap();
+        }
+        let mut every = 0;
+        if before {
+            write(&mut a, "before");
+            a.sync(&boxes).unwrap();
+            every += 1;
+        }
+        write(&mut a, "copied, one");
+        write(&mut a, "copied, two");
+        drop(a);
+        copy(&home, &kept);
+        let mut a = open(&home, 11);
+        write(&mut a, "gone on");
+        if both {
+            change(&mut a, "gone on");
+        }
+        a.sync(&boxes).unwrap();
+        every += 3;
+        if settles {
+            a.checkpoint(&boxes).unwrap();
+            for _ in 0..2 {
+                b.sync(&boxes).unwrap();
+                a.sync(&boxes).unwrap();
+            }
+            assert!(b.store().unwrap().replica.settled().is_some());
+        }
+        drop(a);
+        fs::remove_dir_all(&home).unwrap();
+        copy(&kept, &home);
+        let mut a = open(&home, 11);
+        if later {
+            write(&mut a, "put back");
+            every += 1;
+        }
+        if both {
+            change(&mut a, "put back");
+        }
+        for _ in 0..3 {
+            a.sync(&boxes).unwrap();
+            b.sync(&boxes).unwrap();
+        }
+        let shown: Vec<_> = [&a, &b].iter().map(|db| (db.list(&T, 100).len() as u64 - 2, db.total(&T, [7; 16], PLAYS))).collect();
+        let asked: Vec<_> = a.unsent().iter().map(|u| (u.field.clone(), u.value.clone())).collect();
+        let note = a.text(&T, [8; 16], A);
+        let told = asked.iter().any(|(_, v)| v.as_deref() == Some(b"put back")) || note.as_deref() == Some("put back");
+        if shown != [(every, every); 2] || asked.iter().any(|(field, _)| field == "plays") || both && !told {
+            wrong.push(format!("before {before}, settles {settles}, later {later}, both {both}: {shown:?} of {every}, the note {note:?}, asked {asked:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A box that answers a call only where `at_call` says so
+struct Calls<'a> {
+    of: &'a dyn PieceStore,
+    at_call: &'a (dyn Fn() -> bool + Sync),
+}
+impl Calls<'_> {
+    fn to(&self) -> io::Result<&dyn PieceStore> {
+        (self.at_call)().then_some(self.of).ok_or(io::ErrorKind::NotConnected.into())
+    }
+}
+impl PieceStore for Calls<'_> {
+    fn put(&self, n: &str, b: &[u8]) -> io::Result<()> { self.to()?.put(n, b) }
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.to()?.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.to()?.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> io::Result<bool> { self.to()?.exists(n) }
+    fn delete(&self, n: &str) -> io::Result<()> { self.to()?.delete(n) }
+    fn list(&self, p: &str) -> io::Result<Vec<String>> { self.to()?.list(p) }
+    fn list_page(&self, p: &str, after: &str, limit: usize) -> io::Result<Vec<String>> { self.to()?.list_page(p, after, limit) }
+    fn free(&self) -> io::Result<u64> { self.of.free() }
+    fn space(&self) -> io::Result<(u64, u64)> { self.of.space() }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.of.disks() }
+    fn takes_checkpoints(&self) -> io::Result<bool> { Ok(true) }
+    fn takes_records(&self) -> io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+/// A folder is put back from an early copy, and in the middle of its first sync
+/// a later checkpoint settles: the box has only the end of this device's own
+/// batches. Wherever the sync breaks off, it writes on, and all of it stays
+#[test]
+fn a_folder_put_back_writes_on_where_a_checkpoint_settles_in_its_sync() {
+    let mut wrong = Vec::new();
+    for (settles, cut) in [9, 10, 12].into_iter().flat_map(|s| (s..s + 24).step_by(5).chain([s + 9]).map(move |c| (s, c))) {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (home, kept) = (d.path().join("a"), d.path().join("kept"));
+        let write = |db: &mut Db, text: &str| {
+            db.edit(&T, |e| {
+                let id = e.new_record();
+                e.put(id, A, text);
+            })
+        };
+        let mut a = open(&home, 11);
+        a.sync(&boxes).unwrap();
+        drop(a);
+        copy(&home, &kept);
+        let (mut a, mut b, mut c) = (open(&home, 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
+        for db in [&mut a, &mut b, &mut c] {
+            db.sync(&boxes).unwrap();
+        }
+        for text in ["one", "two"] {
+            write(&mut a, text).unwrap();
+            a.sync(&boxes).unwrap();
+            c.checkpoint(&boxes).unwrap();
+            a.sync(&boxes).unwrap();
+            if text == "one" {
+                b.sync(&boxes).unwrap();
+                c.sync(&boxes).unwrap();
+            }
+        }
+        drop(a);
+        fs::remove_dir_all(&home).unwrap();
+        copy(&kept, &home);
+        let mut a = open(&home, 11);
+        let (calls, last) = (std::sync::atomic::AtomicU64::new(0), std::sync::Mutex::new(b));
+        let at_call = || match calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+            n if n == settles => last.lock().unwrap().sync(&boxes).is_ok(),
+            n => n < cut,
+        };
+        let _ = a.sync(&[&Calls { of: &place, at_call: &at_call }]);
+        let mut b = last.into_inner().unwrap();
+        a.refresh().unwrap();
+        let after: Vec<String> = (0..6).filter_map(|n| write(&mut a, &format!("after {n}")).err()).map(|e| e.to_string()).collect();
+        for _ in 0..3 {
+            for db in [&mut a, &mut b, &mut c] {
+                db.sync(&boxes).unwrap();
+            }
+        }
+        let shown = [&a, &b, &c].map(|db| all(db).len());
+        if !after.is_empty() || shown != [8; 3] || !a.unsent().is_empty() {
+            wrong.push(format!("settled at call {settles}, cut at {cut}: refused {after:?}, {shown:?} of 8, asked {:?}", a.unsent()));
+        }
+    }
+    assert!(wrong.is_empty(), "{} {:#?}", wrong.len(), &wrong[..wrong.len().min(8)]);
+}
+
+/// A call to a box that panics ends that sync, and the app goes on
+#[test]
+fn a_call_that_panics_ends_only_the_sync() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let mut a = open(&d.path().join("a"), 11);
+    add(&mut a, "one").unwrap();
+    let of = Calls { of: &place, at_call: &|| panic!("a call that panics") };
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.syncer().unwrap().sync(&[&of]).is_ok()));
+    assert!(ended.is_err());
+    add(&mut a, "two").unwrap();
+    a.sync(&[&place]).unwrap();
+    assert_eq!(all(&a), ["one", "two"]);
+}

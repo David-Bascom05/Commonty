@@ -1375,19 +1375,71 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.loose = false;
     }
 
-    /// Whether what is settled here counts another batch of `old`'s log right
-    /// where its own batch `from` stands: then nothing `old` wrote from there on
-    /// has been counted. False where that does not show
-    pub fn parted_at(&self, old: &Self, from: u64) -> bool {
-        let Some(mine) = old.held.get(&(old.log, from)).and_then(|v| v.iter().find(|h| h.own)) else { return false };
-        let ops = old.ops(&old.log, from, mine);
-        let mut another = false;
-        checkpoint::cells_of(&self.base.checkpoint.root, &self.seal.list_keys(), &self.pages, &self.failed).each(|key, values| {
-            another |= values.iter().filter(|v| v.at.log == old.log && v.at.n == from).any(|v| {
-                !ops.get(v.at.index as usize).is_some_and(|o| o.table == *key.table && o.record == key.record && o.field == *key.field && o.member == key.member && o.value.as_ref() == Some(&v.bytes))
+    /// How far what counts of this log as `now` holds it is what was written
+    /// here from batch `from` on: some of it may have been sent, joined into
+    /// fewer batches, before this folder was put back from a copy
+    pub fn along(&self, from: u64, now: &Self) -> Along {
+        let own: Vec<(u64, &Held)> = (from..).map_while(|n| self.held.get(&(self.log, n)).and_then(|v| v.iter().find(|h| h.own)).map(|h| (n, h))).collect();
+        let mut along = Along { from, to: (from, 0), known: false };
+        if count(&now.base.checkpoint.frontier, &self.log) > from {
+            // its batches are gone: only what still stands of the first shows
+            let mut there: BTreeMap<u32, (Key, crate::state::Value)> = BTreeMap::new();
+            checkpoint::cells_of(&now.base.checkpoint.root, &now.seal.list_keys(), &now.pages, &now.failed).each(|key, values| {
+                there.extend(values.iter().filter(|v| v.at.log == self.log && v.at.n == from).map(|v| (v.at.index, (key.clone(), v.clone()))));
             });
-        });
-        another
+            let mut end = 0;
+            for (n, h) in own {
+                let ops = self.ops(&self.log, n, h);
+                let start = end;
+                end += ops.len() as u32;
+                let mut shown = there.range(start..end).map(|(i, (key, v))| {
+                    let o = &ops[(i - start) as usize];
+                    o.table == *key.table && o.record == key.record && o.field == *key.field && o.member == key.member && o.kind == key.kind && o.time == v.time && o.value.as_ref() == Some(&v.bytes)
+                });
+                match shown.next() {
+                    None => {}
+                    Some(first) if first && shown.all(|same| same) => (along.from, along.to) = (n + 1, (from, end)),
+                    Some(_) => {
+                        along.known = true;
+                        break;
+                    }
+                }
+            }
+            return along;
+        }
+        let counted = count(&now.fold.applied, &self.log);
+        let mut moved: BTreeMap<(u64, u32), (u64, u32)> = BTreeMap::new();
+        let mut own = own.into_iter().peekable();
+        for at in from..counted {
+            let Some(there) = now.chosen(&self.log, at) else { return along };
+            let there = now.ops(&self.log, at, there);
+            let mut end = 0;
+            while let Some((n, h)) = own.next_if(|_| end < there.len() || there.is_empty()) {
+                let ops = self.ops(&self.log, n, h);
+                let same = end + ops.len() <= there.len() && ops.iter().zip(&there[end..]).enumerate().all(|(i, (o, t))| {
+                    moved.insert((n, i as u32), (at, (end + i) as u32));
+                    let replaces = o.replaces.iter().map(|r| match moved.get(&(r.n, r.index)) {
+                        Some(&(n, index)) if r.log == self.log => OpRef { log: r.log, n, index },
+                        _ => *r,
+                    });
+                    o.table == t.table && o.record == t.record && o.field == t.field && o.member == t.member && o.kind == t.kind && o.time == t.time && o.creates == t.creates && o.value == t.value && replaces.eq(t.replaces.iter().copied())
+                });
+                if !same {
+                    along.known = true;
+                    return along;
+                }
+                end += ops.len();
+                (along.from, along.to) = (n + 1, (at, end as u32));
+                if there.is_empty() {
+                    break;
+                }
+            }
+            if end < there.len() {
+                break;
+            }
+        }
+        along.known = counted > from;
+        along
     }
 
     /// Own writes that do not count, for a device that must join again with a
@@ -1408,18 +1460,24 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             let here = self.base.checkpoint.frontier.get(&self.log);
             here.is_some_and(|mine| mine == *h) || h.count.checked_sub(1).and_then(|last| self.held.get(&(self.log, last))).is_some_and(|v| v.iter().any(|x| x.own && x.hash == h.last))
         });
-        let from = from.max(stands.map_or(0, |h| h.count));
+        // or on one made over it
+        let over = self.base.id.is_some() && now.base.checkpoint.after == self.base.id;
+        let over = if over { count(&self.base.checkpoint.frontier, &self.log) } else { 0 };
+        let from = from.max(stands.map_or(0, |h| h.count)).max(over);
+        let along = self.along(from, now);
+        let folded = from < count(&self.base.checkpoint.frontier, &self.log);
+        // what counts there already is not made again
+        let first = if folded { from } else { along.from };
         let floor = &now.base.checkpoint.floor;
         let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
         let now = now.cells();
-        let own = || self.held.range((self.log, from)..=(self.log, u64::MAX)).flat_map(|((_, n), v)| v.iter().filter(|h| h.own).map(move |h| (*n, h)));
+        let own = || self.held.range((self.log, first)..=(self.log, u64::MAX)).flat_map(|((_, n), v)| v.iter().filter(|h| h.own).map(move |h| (*n, h)));
         let mut created = std::collections::BTreeSet::new();
         for (n, h) in own().filter(|(_, h)| seen_floor(&h.batch)) {
             created.extend(self.ops(&self.log, n, h).iter().filter(|o| o.creates).map(|o| (o.table.clone(), o.record)));
         }
         let (mut safe, mut unsure) = (Vec::new(), Vec::new());
         let under = &self.base.checkpoint;
-        let folded = from < count(&under.frontier, &self.log);
         // what of its own part of a counter counts already
         let counts = |key: &Key| {
             let held = now.get(key).and_then(|v| v.last().filter(|v| v.at.log == self.log && v.at.n < from).map(|v| v.bytes.clone()));
@@ -1432,7 +1490,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             let saw_floor = floor.iter().all(|(log, n)| *n <= count(&under.frontier, log));
             let left = checkpoint::cells_of(&under.root, &self.seal.list_keys(), &self.pages, &self.failed);
             left.each(|key, values| {
-                for v in values.iter().filter(|v| v.at.log == self.log && v.at.n >= from) {
+                let same = |v: &crate::state::Value| now.get(key).is_some_and(|there| there.contains(v));
+                for v in values.iter().filter(|v| v.at.log == self.log && v.at.n >= from && !same(v)) {
                     let mut value = v.bytes.clone();
                     if key.kind == Kind::Counter && key.member == self.log {
                         let total = value.as_slice().try_into().map_or(0, u64::from_le_bytes);
@@ -1460,20 +1519,22 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
             // past there a copy of this device may have written
-            let seen = |v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes))))))));
+            let seen = |v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n, v.at.index) < along.to || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes))))))));
             for op in self.ops(&self.log, n, h).iter() {
                 let mut op = op.clone();
                 let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
                 // another part of the counter is written whole each time
                 if op.kind == Kind::Counter && op.member == self.log {
                     let total = op.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
-                    let counted = if folded { counts(&key) } else { self.own_total(&op, from) };
+                    let counted = if folded { counts(&key) } else { self.own_total(&op, first) };
                     op.value = Some(total.saturating_sub(counted).to_le_bytes().to_vec());
                 }
                 let record = now.record(&op.table, &op.record);
                 let exists = !record.is_empty() || created.contains(&(op.table.clone(), op.record));
                 let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !seen(v));
-                if exists && !deleted_unseen && now.get(&key).is_none_or(|v| seen(&v)) {
+                // its own count, where what of it counts is known, adds to any
+                let adds = along.known && op.kind == Kind::Counter && op.member == self.log;
+                if exists && !deleted_unseen && (adds || now.get(&key).is_none_or(|v| seen(&v))) {
                     safe.push(op);
                 } else if !(exists && !deleted_unseen && op.kind != Kind::Counter && now.get(&key).is_some_and(|v| v.last().is_some_and(|v| Some(&v.bytes) == op.value.as_ref()))) {
                     // what is shown there already is no question
@@ -1483,6 +1544,17 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         (!self.failed.load(Ordering::Relaxed)).then_some((safe, unsure))
     }
+}
+
+/// How far what counts of a log goes along with what its writer holds of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Along {
+    /// the first batch held that does not count
+    pub from: u64,
+    /// up to where in what counts, by batch and change, it is the same
+    pub to: (u64, u32),
+    /// whether that is all that counts of it: otherwise more may
+    pub known: bool,
 }
 
 /// A damaged journal made whole from what in it proves itself
