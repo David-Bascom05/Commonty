@@ -278,7 +278,9 @@ Decided 2026-12-05 (David approved the direction).
   holds, nothing is changed, and what it is about is named. The records read
   then are the ones moved. Issues and pull requests are held to the same.
   Going private or taking a new name, the owner may go on without what is
-  missing (in the app, or with the same flag). Going public that fails part
+  missing (in the app, or with the same flag); both name everything that can be
+  lost: pushes, releases, packages, CI runs, issues, pull requests, comments and
+  large files. Going public that fails part
   way takes back the parts it wrote. Going public deletes from storage
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
