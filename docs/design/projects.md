@@ -194,8 +194,7 @@ wrong, unless encryption forces it. What comes next, in this order:
 2. Notifications of the device's own on phone and desktop: built
    (Notifications, below) while Commonty is unlocked; a phone that is locked
    or closed waits for the preview notes there.
-3. An issue linked to pages, files, photos and Git: built (Integrations)
-   but for "Link issue" and the linked issues on Git's own pages, next.
+3. An issue linked to pages, files, photos and Git: built (Integrations).
 4. On a phone, the list and an issue as screens of their own.
 
 Four need a new stored form that an older app skips, one PR each, each with
@@ -821,8 +820,10 @@ issues, and people join the two with links where they want them.
   stands, and one never read is judged as by someone who cannot read it. The
   commits' words are read from the repository's copy, so a device without one
   goes by the title, the text and the branch.
-- Not built: "Link issue" on a pull request's page and the linked issues on
-  Git's pages; repositories of a shared space, which have no pull requests
+- Built: on a pull request's and an issue's page in Git, the member's own
+  repositories, the issues linked to it: each opens in Projects, a link is
+  removed, and "Link issue" makes one (app/web/screens/git/issues.js).
+- Not built: repositories of a shared space, which have no pull requests
   or issues in the app, and other members' public ones.
 
 ### Pages
@@ -1355,11 +1356,7 @@ sections above:
 - The personal file is a versioned JSON form (On the app's saves). Two devices make the same note with
   the same id, so merged files keep one.
 - Not built: sealing preview notes to the preview key, their tags, quiet
-  follows and wakes by tag (feed.md); the app's Git records as Projects'
-  view of Git (the app's Projects reads no repository yet), and with it
-  "Link issue" on a pull request's page in Git and closing at once when a
-  pull request is merged in the app (the core's side, `mergedHere`, is
-  built).
+  follows and wakes by tag (feed.md).
 - Projects' settings are a page of the app, not a tab of Commonty's
   Settings: For me (notifications, also under You), and each team's, its
   Git steps among them.

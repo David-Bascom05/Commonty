@@ -137,6 +137,7 @@ impl Workspace {
             }
             "library" => Ok(json!({ "items": self.library.offer().into_iter().filter(|x| x.1.to_lowercase().contains(&s(a, "text").to_lowercase())).map(|(id, title, kind)| json!({ "id": id, "title": title, "kind": kind })).collect::<Vec<_>>() })),
             "pickIssues" => Ok(self.pick_issues(&s(a, "text"))),
+            "linkedFromGit" => Ok(self.linked_from_git(a)),
             "linkFromGit" => self.link_from_git(a, now),
             "gitFollow" => {
                 let t = self.at(&s(a, "team"))?;
@@ -566,16 +567,44 @@ impl Workspace {
         json!({ "issues": rows })
     }
 
-    /// "Link issue" from a pull request's page in Git, named there by
-    /// `owner/name`
-    fn link_from_git(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+    // a pull request's or a Git issue's end of a link, as Git's page names it
+    fn git_end(&self, a: &Value) -> Result<To, String> {
         let name = s(a, "repo");
-        let repo = self.git.repos().into_iter().find(|r| r.name == name || r.id == name).ok_or("you cannot read that repository")?;
-        let pull = a.get("pull").and_then(|p| p.as_u64()).ok_or("which pull request")?;
+        let repo = self.git.repos().into_iter().find(|r| r.name == name || r.id == name).ok_or("you cannot read that repository")?.id;
+        let number = |k: &str| a.get(k).and_then(|p| p.as_u64());
+        match (number("pull"), number("gitIssue")) {
+            (Some(pull), None) => Ok(To::Pull { repo, pull }),
+            (None, Some(number)) => Ok(To::GitIssue { repo, number }),
+            _ => Err("which pull request or issue".into()),
+        }
+    }
+
+    /// The issues linked to a pull request or a Git issue, for its page in Git
+    fn linked_from_git(&self, a: &Value) -> Value {
+        let mut out = vec![];
+        if let Ok(to) = self.git_end(a) {
+            for (t, e) in self.teams.iter().enumerate() {
+                let write = e.team.rung_of(&e.me, NOW).0 >= Rung::Write;
+                for l in links::links(&e.team).into_iter().filter(|l| l.to == to) {
+                    let From::Issue(id) = &l.from else { continue };
+                    let Some(i) = e.team.issue(id) else { continue };
+                    out.push(json!({ "link": l.id, "id": i.id, "key": self.key(t, &i), "title": i.title, "closes": l.closes, "write": write,
+                        "done": e.team.status_kind(&i.status).is_some_and(|k| k.closed()) }));
+                }
+            }
+        }
+        json!({ "issues": out })
+    }
+
+    /// "Link issue" from a pull request's or an issue's page in Git, named
+    /// there by `owner/name`
+    fn link_from_git(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let to = self.git_end(a)?;
+        let repo = to.repo().unwrap_or_default().to_string();
         let issue = s(a, "issue");
-        let r = self.link(&json!({ "from": { "on": "issue", "id": issue }, "to": { "kind": "pull", "repo": repo.id, "pull": pull }, "closes": a.get("closes") }), now)?;
+        let r = self.link(&json!({ "from": { "on": "issue", "id": issue }, "to": to, "closes": a.get("closes") }), now)?;
         let (t, i) = self.issue_ref(&issue).ok_or("no such issue")?;
-        let acting = links::acting(&links::links(&self.teams[t].team), &i).contains(&repo.id);
+        let acting = links::acting(&links::links(&self.teams[t].team), &i).contains(&repo);
         Ok(json!({ "id": r["id"], "key": self.key(t, &i), "acting": acting }))
     }
 

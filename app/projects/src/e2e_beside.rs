@@ -105,6 +105,12 @@ fn an_issue_follows_the_pull_requests_that_name_it() {
     assert_eq!(seen, ["doing", "review", "done"]);
     let shown = ask(&d, json!({ "do": "issueLinks", "id": i })).unwrap()["links"][0].clone();
     assert_eq!((&shown["kind"], &shown["title"], &shown["state"], &shown["repo"]), (&json!("pull"), &json!("Refuse old tickets"), &json!("merged"), &json!("ann/gate")));
+    // "Link issue" on a pull request's page
+    let made = id(ask(&d, json!({ "do": "create", "team": t, "title": "The hinge" })).unwrap());
+    let a = json!({ "do": "linkFromGit", "repo": "ann/gate", "pull": 3, "issue": made, "closes": false });
+    ask(&d, beside::before(&d, WHO, &a).unwrap().into_owned()).unwrap();
+    let on = ask(&d, json!({ "do": "linkedFromGit", "repo": "ann/gate", "pull": 3 })).unwrap();
+    assert_eq!(on["issues"].as_array().unwrap().len(), 2, "{on}");
     // the records not whole this time, and none read yet in a new sitting:
     // what they said stays
     change(&|h| h.pulls.clear());
