@@ -29,7 +29,7 @@ impl OfSitting for Running {
     const APP: &'static str = "photos";
 }
 // one pass at a time: the last sitting's ends at its next file
-pub(crate) static ONE: Mutex<()> = Mutex::new(());
+static ONE: Mutex<()> = Mutex::new(());
 // what is kept is read, changed and written by one at a time
 static KEEPING: Mutex<()> = Mutex::new(());
 

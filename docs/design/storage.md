@@ -1008,7 +1008,8 @@ closes it at its end. An unlock makes a new grant once the last
 is a day old, and looks at each file sent while locked: filed in, it counts as
 backed up, also if its photo was deleted since; half sent, or at no box whole
 for a week, it is given up on the list first and then sent by the unlocked
-phone. Until one of these is so the unlocked backup leaves the file alone. No
+phone. Until one of these is so the unlocked backup leaves the file alone. A
+run and that backup take turns by a lock on `photos/locked.turn`. No
 phone has such a key yet (`Phone::keys`), so none of this runs.
 
 - One of the account's devices puts the grant at `adders/<add key>` in the

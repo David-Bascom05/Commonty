@@ -329,6 +329,7 @@ crate::boxes: pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) 
 crate::boxes: pub fn says_absent(e: &io::Error) -> bool
 crate::boxes: pub fn sync_dir(path: &Path) -> io::Result<()>
 crate::boxes: pub fn sync_file(path: &Path) -> io::Result<()>
+crate::boxes: pub fn try_exclusive_file_lock(file: File) -> io::Result<Option<File>>
 crate::boxes: pub fn unasked(why: String) -> io::Error
 crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>

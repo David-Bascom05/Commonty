@@ -7,7 +7,6 @@
 //! each file: filed into the library by any device, waiting for that, or lost
 //! and to be sent again.
 use crate::photos::used_here;
-use crate::photos_backup::ONE;
 use crate::photos_phone::{camera, change, read, waits, Listed, Phone, Settings, SENT, SETTINGS};
 #[allow(unused_imports)]
 use crate::prelude::*;
@@ -135,10 +134,23 @@ pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, now: u64, going: &dy
     run(dir, keys, phone, &reach, now, going)
 }
 
+/// This device's backup and its run while locked, which may be in a process of
+/// its own: one at a time. None while the other goes on, unless it is waited for.
+pub(crate) fn turn(dir: &Path, wait: bool) -> Result<Option<std::fs::File>, String> {
+    use commonty_storage::boxes::{exclusive_file_lock, try_exclusive_file_lock};
+    let dir = dir.join("photos");
+    let open = || {
+        std::fs::create_dir_all(&dir)?;
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("locked.turn"))?;
+        if wait { exclusive_file_lock(f).map(Some) } else { try_exclusive_file_lock(f) }
+    };
+    open().map_err(|e: std::io::Error| format!("the turn to send photos: {e}"))
+}
+
 /// One run of a locked phone, as far as `going` lets it: first what was begun,
 /// then what is new in the chosen folders. `dir` is the app's own folder.
 pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<(), String> {
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(_turn) = turn(dir, false)? else { return Ok(()) };
     let at = place(dir, keys);
     let Some(mut k) = at.state()? else { return Ok(()) };
     let Some(may) = k.may.clone().filter(|m| now < m.ends) else { return Ok(()) };
@@ -211,7 +223,7 @@ impl OfSitting for Pending {
 }
 
 pub trait PhotosLockedExt {
-    /// Before each pass of the unlocked backup. False when what the phone
+    /// Before each pass of the unlocked backup, which has the `turn`. False when what the phone
     /// sent while locked is not known, and no pass may follow.
     fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool;
 }
@@ -220,8 +232,6 @@ impl PhotosLockedExt for Device {
     fn phone_locked_settle(&self, keys: &dyn Keys, now: u64) -> bool {
         if self.photos_unlocked().is_err() || !used_here(self) { return false; }
         let Some(sitting) = self.this_sitting() else { return false };
-        // a run under way ends at its next part
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let at = place(&self.dir, keys);
         let mut k = match at.state() {
             Ok(k) => k.unwrap_or_default(),
@@ -236,7 +246,7 @@ impl PhotosLockedExt for Device {
 }
 
 /// What the unlocked phone has sent, as it goes: a run right after a lock
-/// sends none of it again. The caller holds `ONE`.
+/// sends none of it again. The caller has the `turn`.
 pub(crate) fn noted(dir: &Path, keys: &dyn Keys, known: &Watched) -> Result<(), String> {
     let at = place(dir, keys);
     let Some(mut k) = at.state()? else { return Ok(()) };

@@ -11,7 +11,7 @@
 //! is tested without one.
 #[allow(unused_imports)]
 use crate::prelude::*;
-use crate::photos_backup::{Running, ONE};
+use crate::photos_backup::Running;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_photos_store::Added;
@@ -189,13 +189,15 @@ impl PhotosPhoneExt for Device {
     fn phone_backup_pass(&self, phone: &dyn Phone, now: i64) {
         if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
         let Some(sitting) = self.this_sitting() else { return };
+        // one pass at a time, and none beside a run while locked: such a one
+        // ends at its next part
+        let Some(_one) = Passing::begin(&sitting) else { return };
+        let _turn = match crate::photos_locked::turn(&self.dir, true) {
+            Ok(turn) => turn,
+            Err(e) => return eprintln!("photos: no backup from this phone now: {e}"),
+        };
         // first what became of the files sent while locked
         if phone.keys().is_some_and(|keys| !self.phone_locked_settle(keys, now.max(0) as u64)) { return; }
-        let _one = match ONE.try_lock() {
-            Ok(one) => one,
-            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return,
-        };
         let once = || {
             // off, nothing of the gallery is read
             if !read::<Settings>(self, SETTINGS)?.on { return Ok(true); }
@@ -216,6 +218,22 @@ impl PhotosPhoneExt for Device {
             }
         }
     }
+}
+
+// A pass goes on for this sitting
+#[derive(Clone, Default)]
+struct Pass(bool);
+impl OfSitting for Pass {
+    const APP: &'static str = "photos";
+}
+struct Passing<'a>(&'a Sitting);
+impl Passing<'_> {
+    fn begin(sitting: &Sitting) -> Option<Passing<'_>> {
+        sitting.memory(|p: &mut Pass| !std::mem::replace(&mut p.0, true))?.then_some(Passing(sitting))
+    }
+}
+impl Drop for Passing<'_> {
+    fn drop(&mut self) { self.0.memory(|p: &mut Pass| p.0 = false); }
 }
 
 struct Backup<'a> { device: &'a Device, sitting: &'a Sitting, phone: &'a dyn Phone, set: Settings }
