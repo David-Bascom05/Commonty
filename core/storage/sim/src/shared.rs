@@ -7,7 +7,7 @@ use commonty_drive::space::{SharedFiles, Spaces, NO_FILE};
 use commonty_drive::store::StoreError;
 use commonty_drive::VersionId;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io::Read;
 
 pub const RECORD: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
@@ -112,7 +112,7 @@ impl Spaces for Call<'_> {
     fn own_put(&self, path: &str, bytes: &[u8], over: Option<VersionId>) -> Result<VersionId, String> {
         use commonty_drive::store::{Spot, StageId};
         let c = Content::of_token(bytes).ok_or("not a token")?;
-        let staged = HashMap::from([(StageId(0), c)]);
+        let staged = BTreeMap::from([(StageId(0), c)]);
         let mut out = Err("not made".to_string());
         self.own.borrow_mut().with_store(&staged, &mut |s| out = s.put_on(&Spot::own(path), StageId(0), over).map_err(|e| e.to_string()));
         out
@@ -120,7 +120,7 @@ impl Spaces for Call<'_> {
     fn own_delete(&self, path: &str, base: Option<VersionId>) -> Result<bool, String> {
         use commonty_drive::store::Spot;
         let mut out = Err("not made".to_string());
-        self.own.borrow_mut().with_store(&HashMap::new(), &mut |s| {
+        self.own.borrow_mut().with_store(&BTreeMap::new(), &mut |s| {
             out = match s.delete(&Spot::own(path), base) {
                 Ok(()) => Ok(true),
                 Err(StoreError::Changed(_)) => Ok(false),

@@ -9,7 +9,7 @@ use commonty_drive::store::{DriveStore, Root, Spot, StageId};
 use commonty_drive::tree::{build, Sources, Tree};
 use commonty_storage::boxes::MemStore;
 use commonty_storage::client::Client;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
@@ -38,7 +38,7 @@ fn own(p: &str) -> Target {
 
 // staged bytes as the platform layer keeps them
 #[derive(Default, Clone)]
-struct Staged(Arc<Mutex<HashMap<StageId, Vec<u8>>>>);
+struct Staged(Arc<Mutex<BTreeMap<StageId, Vec<u8>>>>);
 impl Staged {
     fn put(&self, n: u64, b: &[u8]) -> StageId {
         self.0.lock().unwrap().insert(StageId(n), b.to_vec());

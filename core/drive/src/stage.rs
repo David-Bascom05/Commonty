@@ -14,7 +14,7 @@ use crate::photos::{self, Action};
 use crate::store::{DriveStore, Held, Made, Root, Spot, StageId, StoreError};
 use crate::tree::{Home, Id, Kind, Node, Tree};
 use commonty_storage_core::index::VersionId;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
 /// Seconds the folder is quiet before its changes commit, so an editor's
@@ -225,7 +225,7 @@ pub struct Waiting {
 // device to device, and one limit on failed calls for the whole drive
 #[derive(Debug, Default)]
 struct Pace {
-    waiting: HashMap<Spot, Waiting>,
+    waiting: BTreeMap<Spot, Waiting>,
     // failed calls paid for up to this time
     paid: u64,
     // handed in, as the time is
@@ -274,7 +274,7 @@ pub struct Batch {
     todo: Vec<Todo>,
     refused: Vec<(Spot, String)>,
     // roots a call was put off in: the calls after it touching them wait too
-    stopped: HashSet<Root>,
+    stopped: BTreeSet<Root>,
     // the call given and not answered
     given: Option<usize>,
     // how far every call is answered or passed over
@@ -496,16 +496,18 @@ struct Stored {
     version: Option<VersionId>,
 }
 
+// Everything here is in an order of its own, never a hash table's: the same
+// events always come to the same calls
 // The staged entries, the stored files they are about, and by each file the
 // entries that carry it
 #[derive(Default)]
 struct Overlay {
     at: BTreeMap<Spot, Pending>,
-    files: HashMap<FileNo, Stored>,
+    files: BTreeMap<FileNo, Stored>,
     // the number at each stored place, and of each version
     spots: BTreeMap<Spot, FileNo>,
-    versions: HashMap<(u64, u64), FileNo>,
-    carry: HashMap<FileNo, BTreeSet<Spot>>,
+    versions: BTreeMap<(u64, u64), FileNo>,
+    carry: BTreeMap<FileNo, BTreeSet<Spot>>,
     next: FileNo,
 }
 
@@ -583,7 +585,7 @@ impl Overlay {
     }
     // files nothing staged is about any more
     fn let_go(&mut self) {
-        let used: HashSet<FileNo> = self.at.values().filter_map(|p| match p.local {
+        let used: BTreeSet<FileNo> = self.at.values().filter_map(|p| match p.local {
             Local::File { file, .. } | Local::Gone { file, .. } => file,
             Local::Folder { .. } => None,
         }).collect();
@@ -638,17 +640,17 @@ pub struct Stage {
     // goes by its version
     doomed: BTreeMap<VersionId, Pending>,
     // what storage says became of a version that is not listed any more
-    became: HashMap<(u64, u64), VersionId>,
+    became: BTreeMap<(u64, u64), VersionId>,
     // each version a commit made here replaced, and with what: a file opened
     // before its save landed still names the one before
-    mine: HashMap<(u64, u64), VersionId>,
+    mine: BTreeMap<(u64, u64), VersionId>,
     // and every version whose bytes were saved from here
-    made: HashSet<(u64, u64)>,
+    made: BTreeSet<(u64, u64)>,
     // a batch was taken and not finished
     out: bool,
     pub guard: Guard,
     // files open for writing now: never committed half written
-    held: HashMap<Spot, u32>,
+    held: BTreeMap<Spot, u32>,
     seq: u64,
 }
 
@@ -790,7 +792,7 @@ impl Stage {
     }
     /// Every place a staged change waits on (a file being committed reads
     /// from its staging)
-    pub fn spots(&self) -> HashSet<Spot> {
+    pub fn spots(&self) -> BTreeSet<Spot> {
         self.overlay.keys().cloned().collect()
     }
 
@@ -801,8 +803,8 @@ impl Stage {
         let there = self.doomed_now(tree);
         self.doomed.retain(|v, _| there.contains_key(v));
         let (files, folders) = self.claims(tree);
-        let files: HashSet<Spot> = files.into_keys().cloned().collect();
-        let folders: HashSet<Spot> = folders.into_keys().cloned().collect();
+        let files: BTreeSet<Spot> = files.into_keys().cloned().collect();
+        let folders: BTreeSet<Spot> = folders.into_keys().cloned().collect();
         let keep = |s: &Spot, e: &Pending| match &e.local {
             // as stored: nothing but a place it is kept at
             Local::File { stage: None, .. } => self.overlay.moved_from(e).is_some_and(|(_, f)| f.at != *s),
@@ -826,8 +828,11 @@ impl Stage {
         let Some(p) = self.overlay.get(s).cloned() else { return };
         self.overlay.remove(s);
         let Some(&n) = self.overlay.spots.get(s) else { return };
-        if matches!(p.local, Local::File { .. }) && self.overlay.moved_to(n, s) {
-            let over = self.overlay.files[&n].version;
+        let over = self.overlay.files[&n].version;
+        // new bytes on the version they moved, and storage has a newer one
+        // here: they never saw that one, so it is not away, it shows
+        let unseen = self.overlay.carry.get(&n).into_iter().flatten().any(|x| matches!(self.overlay.at.get(x).map(|e| &e.local), Some(Local::File { stage: Some(_), base, moved: true, .. }) if *base != over));
+        if matches!(p.local, Local::File { .. }) && self.overlay.moved_to(n, s) && !unseen {
             self.seq += 1;
             self.overlay.insert(s.clone(), Pending { local: Local::Gone { folder: false, file: Some(n) }, refused: None, seq: self.seq, del: None, over, writing: None, ..p });
         }
@@ -858,8 +863,8 @@ impl Stage {
             .map(|(n, _)| *n)
             .collect();
         if !lost.is_empty() {
-            let want: HashSet<(u64, u64)> = lost.iter().filter_map(|n| self.overlay.files[n].version).flat_map(|v| [Some(key(v)), self.became.get(&key(v)).map(|w| key(*w))]).flatten().collect();
-            let listed: HashMap<(u64, u64), Spot> = tree.nodes().filter_map(|n| Some((key(n.version.filter(|v| want.contains(&key(*v)))?), spot_of(n)?))).collect();
+            let want: BTreeSet<(u64, u64)> = lost.iter().filter_map(|n| self.overlay.files[n].version).flat_map(|v| [Some(key(v)), self.became.get(&key(v)).map(|w| key(*w))]).flatten().collect();
+            let listed: BTreeMap<(u64, u64), Spot> = tree.nodes().filter_map(|n| Some((key(n.version.filter(|v| want.contains(&key(*v)))?), spot_of(n)?))).collect();
             for n in lost {
                 let was = self.overlay.files[&n].clone();
                 let Some(v) = was.version else {
@@ -951,8 +956,15 @@ impl Stage {
         self.overlay.unstored(n);
     }
 
+    // whether the person still has file `n` somewhere in the folder. Then a
+    // name without it is one it was moved away from, and never its deletion
+    fn kept_somewhere(&self, n: FileNo) -> bool {
+        self.overlay.carry.contains_key(&n)
+    }
+
     // a deletion goes with the file the person removed, under whatever name
-    // it is listed now
+    // it is listed now, and so does the empty name a move left: the file is
+    // still to go from there, unless it is where they put it already
     fn follow_deletions(&mut self) {
         let away: Vec<(Spot, FileNo)> = self
             .overlay
@@ -966,12 +978,18 @@ impl Stage {
             let Some(e) = self.overlay.get(&was).cloned() else { continue };
             let (to, v) = (self.overlay.files[&n].at.clone(), e.over);
             self.overlay.remove(&was);
+            let kept = self.kept_somewhere(n);
+            if kept && self.overlay.carry[&n].contains(&to) {
+                continue;
+            }
             match (self.overlay.get_mut(&to), v) {
                 (None, _) => self.overlay.insert(to, e),
                 (Some(x), Some(v)) => {
                     // what is there takes its place should it be deleted where it went
                     x.over.get_or_insert(v);
-                    self.doomed.insert(v, e);
+                    if !kept {
+                        self.doomed.insert(v, e);
+                    }
                 }
                 (Some(_), None) => {}
             }
@@ -990,7 +1008,7 @@ impl Stage {
                 _ => None,
             })
             // not one they moved: that goes where they put it
-            .filter(|(_, v)| !self.overlay.versions.get(&key(*v)).is_some_and(|n| self.overlay.carry.contains_key(n)))
+            .filter(|(_, v)| !self.overlay.versions.get(&key(*v)).is_some_and(|n| self.kept_somewhere(*n)))
             .collect();
         if away.is_empty() {
             return;
@@ -1019,15 +1037,15 @@ impl Stage {
     // where to: it left its place, and one staged elsewhere carries it. New
     // bytes made on a version another device replaced since are no rename:
     // they are a file of their own, and that version stays where it is
-    fn claims<'a>(&'a self, tree: &Tree) -> (HashMap<&'a Spot, &'a Spot>, HashMap<&'a Spot, &'a Spot>) {
+    fn claims<'a>(&'a self, tree: &Tree) -> (BTreeMap<&'a Spot, &'a Spot>, BTreeMap<&'a Spot, &'a Spot>) {
         let vacated = |o: &Spot| match self.overlay.get(o) {
             Some(Pending { local: Local::Gone { .. }, .. }) => true,
             Some(e @ Pending { local: Local::File { .. }, .. }) => self.overlay.moved_from(e).map(|x| &x.1.at) != Some(o) && matches!(e.local, Local::File { moved: true, .. } | Local::File { file: None, .. }),
             Some(Pending { local: Local::Folder { origin }, .. }) => origin.as_ref() != Some(o),
             None => false,
         };
-        let mut files: HashMap<&Spot, &Spot> = HashMap::new();
-        let mut folders: HashMap<&Spot, &Spot> = HashMap::new();
+        let mut files: BTreeMap<&Spot, &Spot> = BTreeMap::new();
+        let mut folders: BTreeMap<&Spot, &Spot> = BTreeMap::new();
         for (p, e) in self.overlay.iter() {
             if litter(p.name(), false) || e.refused.is_some() {
                 continue;
@@ -1075,6 +1093,16 @@ impl Stage {
     // each keeps its own place: the file one beside
     fn both(&self, tree: &Tree, s: &Spot) -> bool {
         !self.overlay.contains_key(s) && stored_as(tree, s, Kind::File).is_some() && self.shows_inside(tree, s)
+    }
+
+    // A stored file that is not to be seen, as one put here since has its
+    // name: neither that one's earlier version nor one the person took away.
+    // It shows again, beside the new one, once that is saved
+    fn covered(&self, tree: &Tree, s: &Spot) -> Option<VersionId> {
+        let e = self.overlay.get(s).filter(|e| matches!(e.local, Local::File { .. }))?;
+        let v = stored_as(tree, s, Kind::File)?.version?;
+        let taken = self.overlay.versions.get(&key(v)).is_some_and(|n| self.kept_somewhere(*n));
+        (e.over != Some(v) && !taken && !self.doomed.contains_key(&v)).then_some(v)
     }
 
     // what is at a place once its file is gone: the folder of its name, if
@@ -1172,7 +1200,7 @@ impl Stage {
 
     /// Every staged file's bytes still waited on: the platform layer drops
     /// the rest
-    pub fn stage_ids(&self) -> HashSet<StageId> {
+    pub fn stage_ids(&self) -> BTreeSet<StageId> {
         self.staged_files().into_iter().chain(self.closed_files()).map(|f| f.1).collect()
     }
 
@@ -1408,7 +1436,7 @@ impl Stage {
                 // the deepest first, each while the folder it is in is there
                 let all = self.inside(tree, &a);
                 let inside: Vec<(Spot, Local)> = all.into_iter().rev().filter_map(|c| Some((c.clone(), self.current(tree, &c)?))).collect();
-                let both: HashSet<Spot> = inside.iter().map(|x| &x.0).filter(|c| self.both(tree, c)).cloned().collect();
+                let both: BTreeSet<Spot> = inside.iter().map(|x| &x.0).filter(|c| self.both(tree, c)).cloned().collect();
                 for (c, local) in inside {
                     if matches!(local, Local::Gone { .. }) {
                         continue;
@@ -1430,10 +1458,25 @@ impl Stage {
                         Local::File { file, .. } => *file,
                         _ => None,
                     };
+                    let covered = self.covered(tree, &c);
                     self.put(tree, c.moved(&a, &b), moved(local), program, now);
                     self.writing(&c.moved(&a, &b), before);
                     if !copy_only {
-                        self.put(tree, c, Local::Gone { folder, file }, program, now);
+                        self.put(tree, c.clone(), Local::Gone { folder, file }, program, now);
+                    }
+                    // what it covers is in the folder too, and goes along
+                    if let Some(v) = covered {
+                        let n = self.overlay.meet(&c, Some(v));
+                        let to = self.beside(tree, &c.moved(&a, &b), " (conflict");
+                        self.put(tree, to, Local::File { stage: None, file: Some(n), base: Some(v), moved: true }, program, now);
+                        if let Some(e) = self.overlay.get_mut(&c).filter(|e| matches!(e.local, Local::Gone { .. })) {
+                            e.over = Some(v);
+                            self.overlay.set(&c, |l| *l = Local::Gone { folder: false, file: Some(n) });
+                            if a.root != b.root {
+                                let id = self.guard.deleted(program, now);
+                                dels.push((c, id));
+                            }
+                        }
                     }
                 }
                 self.put(tree, b, Local::Folder { origin }, program, now);
@@ -1526,7 +1569,7 @@ impl Stage {
     /// where they were moved to
     pub fn plan(&self, tree: &Tree, now: u64) -> Vec<Planned> {
         // folders renamed file by file, not as one: each other's names in a circle
-        let mut apart: HashSet<Spot> = HashSet::new();
+        let mut apart: BTreeSet<Spot> = BTreeSet::new();
         let (wants, order, circles) = loop {
             let wants = self.wants(tree, now, &apart);
             let after = afters(&wants);
@@ -1550,14 +1593,14 @@ impl Stage {
             .iter()
             .map(|(at, version)| Planned { op: Op::Restore { at: at.clone(), version: *version }, spots: vec![], by: String::new(), after: vec![], saved: None, on_itself: false, aside: false })
             .collect();
-        let mut place: HashMap<usize, usize> = HashMap::new();
+        let mut place: BTreeMap<usize, usize> = BTreeMap::new();
         for (i, after) in order {
             place.insert(i, out.len());
             let w = &wants[i];
             out.push(Planned { op: w.op.clone(), spots: w.spots.clone(), by: w.by.clone(), after: after.iter().map(|j| place[j]).collect(), saved: save_before(&wants, &after, i).map(|j| place[&j]), on_itself: w.on_itself, aside: false });
         }
         // names in a circle: one file aside first, the rest at the next step
-        let mut moved: HashSet<Spot> = HashSet::new();
+        let mut moved: BTreeSet<Spot> = BTreeSet::new();
         for c in circles {
             if !c.iter().all(|i| wants[*i].ready) {
                 continue;
@@ -1588,7 +1631,7 @@ impl Stage {
             .expect("names without end")
     }
 
-    fn wants(&self, tree: &Tree, now: u64, apart: &HashSet<Spot>) -> Vec<Want> {
+    fn wants(&self, tree: &Tree, now: u64, apart: &BTreeSet<Spot>) -> Vec<Want> {
         let quiet = self
             .overlay
             .iter()
@@ -1599,7 +1642,7 @@ impl Stage {
         let (claims, folder_claims) = self.claims(tree);
         // stored files whose bytes only a change that stays on this device
         // carries (refused, or a name never uploaded): not deleted under it
-        let mut kept: HashSet<&Spot> = HashSet::new();
+        let mut kept: BTreeSet<&Spot> = BTreeSet::new();
         for (p, e) in self.overlay.iter() {
             if let (Local::File { stage: None, .. }, Some((_, f))) = (&e.local, self.overlay.moved_from(e)) {
                 if f.at != *p && (litter(p.name(), false) || e.refused.is_some()) {
@@ -1721,12 +1764,12 @@ impl Stage {
     // outermost first so it takes the folders in it along. In the person's
     // own files only: a space's store commits file by file, so each file's
     // rename there is its own call
-    fn whole_folders(&self, tree: &Tree, claims: HashMap<&Spot, &Spot>, apart: &HashSet<Spot>, out: &mut Vec<Want>, ready: &dyn Fn(&Pending) -> bool) {
+    fn whole_folders(&self, tree: &Tree, claims: BTreeMap<&Spot, &Spot>, apart: &BTreeSet<Spot>, out: &mut Vec<Want>, ready: &dyn Fn(&Pending) -> bool) {
         let mut claims: Vec<(&Spot, &Spot)> = claims.into_iter().filter(|(o, _)| o.root == Root::Own && !apart.contains(*o)).collect();
         claims.sort_by_key(|(o, _)| (o.path.matches('/').count(), (*o).clone()));
-        let saved: HashSet<&Spot> = out.iter().filter(|w| w.first.is_some()).map(|w| w.op.at()).collect();
+        let saved: BTreeSet<&Spot> = out.iter().filter(|w| w.first.is_some()).map(|w| w.op.at()).collect();
         // each file's rename as wanted, by where it leaves
-        let renames: HashMap<&Spot, &Want> = out
+        let renames: BTreeMap<&Spot, &Want> = out
             .iter()
             .filter_map(|w| match &w.op {
                 Op::Rename { from, over: None, .. } if !saved.contains(from) => Some((from, w)),
@@ -1753,7 +1796,7 @@ impl Stage {
         }
         // onto a name a stored folder has, only once that one leaves whole
         loop {
-            let left: HashSet<&Spot> = whole.iter().map(|(o, _)| *o).collect();
+            let left: BTreeSet<&Spot> = whole.iter().map(|(o, _)| *o).collect();
             let n = whole.len();
             whole.retain(|(_, p)| stored_as(tree, p, Kind::Folder).is_none() || left.contains(*p));
             if whole.len() == n {
@@ -2020,20 +2063,19 @@ impl Stage {
         // a file put in another's place: that one is not there any more,
         // whatever storage calls what replaced it
         let replaced = match op {
-            Op::Rename { from, over, .. } | Op::Copy { from, over, .. } => over.map(|v| (v, self.overlay.file_at(from))),
-            Op::Put { base, .. } if !t.call.on_itself => base.map(|v| (v, None)),
+            Op::Rename { from, to, over, .. } | Op::Copy { from, to, over, .. } => over.map(|v| (to, v, self.overlay.file_at(from))),
+            Op::Put { at, base, .. } if !t.call.on_itself => base.map(|v| (at, v, None)),
             _ => None,
         };
-        if let Some((v, moving)) = replaced {
-            if let Some(n) = self.overlay.versions.get(&key(v)).copied().filter(|n| Some(*n) != moving) {
+        // only the file at that very place: one saved on elsewhere is where it was
+        if let Some((at, v, moving)) = replaced {
+            if let Some(n) = self.overlay.versions.get(&key(v)).copied().filter(|n| Some(*n) != moving && self.overlay.files[n].at == *at) {
                 self.file_replaced(n);
             }
         }
         match (op, made.version) {
             (Op::Put { at, base, .. }, Some(v)) => {
-                if let Some(b) = base {
-                    self.mine.insert(key(*b), v);
-                }
+                // another file put in its place is no later version of it
                 if t.call.on_itself {
                     self.follow(at, *base, at, v);
                 }
@@ -2223,10 +2265,10 @@ fn depth(op: &Op) -> usize {
 // file's bytes elsewhere, a folder's after what leaves from inside it
 fn afters(wants: &[Want]) -> Vec<Vec<usize>> {
     let mut leaves: BTreeMap<&Spot, Vec<usize>> = BTreeMap::new();
-    let mut folders: HashMap<&Spot, usize> = HashMap::new();
-    let mut files_gone: HashMap<&Spot, usize> = HashMap::new();
+    let mut folders: BTreeMap<&Spot, usize> = BTreeMap::new();
+    let mut files_gone: BTreeMap<&Spot, usize> = BTreeMap::new();
     let mut carried: BTreeMap<&Spot, Vec<usize>> = BTreeMap::new();
-    let mut first: HashMap<&Spot, usize> = HashMap::new();
+    let mut first: BTreeMap<&Spot, usize> = BTreeMap::new();
     for (i, w) in wants.iter().enumerate() {
         match &w.op {
             Op::Rename { from, .. } | Op::Copy { from, .. } => leaves.entry(from).or_default().push(i),

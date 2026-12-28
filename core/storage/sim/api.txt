@@ -64,7 +64,7 @@ crate::remote: pub trait Files :: fn listing(&self) -> Listing
 crate::remote: pub trait Files :: fn read(&self, path: &str) -> Option<Content>
 crate::remote: pub trait Files :: fn replica(&mut self) -> Option<&mut Replica>
 crate::remote: pub trait Files :: fn set_time(&mut self, now: u64)
-crate::remote: pub trait Files :: fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore))
+crate::remote: pub trait Files :: fn with_store(&mut self, staged: &BTreeMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore))
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub boxes: bool
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub clocks: bool

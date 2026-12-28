@@ -10,7 +10,7 @@
 use crate::names::System;
 use crate::tree::{Id, Kind, Tree};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MB: u64 = 1 << 20;
 /// The budget's default: 5 GB or a tenth of the disk, whichever is smaller
@@ -104,7 +104,7 @@ pub struct Arrived {
 pub struct Cache {
     budget: u64,
     pins: Pins,
-    kept: HashMap<Id, Kept>,
+    kept: BTreeMap<Id, Kept>,
     tick: u64,
     locked: bool,
     // what other caches sharing the budget hold now (Photos, Movies, the map)

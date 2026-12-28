@@ -4,7 +4,7 @@ use commonty_drive::names::{self, System, ALL};
 use commonty_drive::tree::{build, File, Kind, Sources};
 use commonty_storage_core::index::VersionId;
 use proptest::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn hostile_part() -> impl Strategy<Value = Vec<u8>> {
     let piece = prop_oneof![
@@ -55,7 +55,7 @@ proptest! {
         for sys in ALL {
             let shown: Vec<String> = parts.iter().map(|p| names::shown(p, sys).0).collect();
             let settled = names::settle(&shown, &[], sys);
-            let mut back: HashMap<String, &Vec<u8>> = HashMap::new();
+            let mut back: BTreeMap<String, &Vec<u8>> = BTreeMap::new();
             for (p, n) in parts.iter().zip(&settled) {
                 prop_assert!(sys.allows(n), "{sys:?} refuses {n:?} from {p:?}");
                 prop_assert!(back.insert(sys.key(n), p).is_none(), "{sys:?}: {n:?} twice");
@@ -76,7 +76,7 @@ proptest! {
             };
             let src = Sources { files: paths.iter().cloned().map(file).collect(), spaces: vec![space], ..Default::default() };
             let t = build(&src, sys);
-            let mut seen = HashSet::new();
+            let mut seen = BTreeSet::new();
             for n in t.nodes() {
                 if n.parent.is_none() { continue; }
                 prop_assert!(sys.allows(&n.name), "{sys:?} refuses {:?}", n.name);

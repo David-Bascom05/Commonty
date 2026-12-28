@@ -2,9 +2,9 @@
 //! shortest script and kept by name. None was ever in a release. Each
 //! failed on the stage and stores it was found in; all must pass.
 use commonty_storage_sim::script::Trouble::{Down, Lost};
-use commonty_sim::run_script;
+use commonty_sim::{run_script, run_seed};
 use commonty_storage_sim::script::{Step, Step::*};
-use commonty_storage_sim::{Shape, Storage};
+use commonty_storage_sim::{Config, Shape, Storage};
 
 const DOWN: bool = false;
 const SPACE: bool = true;
@@ -120,4 +120,34 @@ fn a_save_after_a_move_out_of_a_space_goes_on_the_file() {
 #[test]
 fn a_space_rename_whose_answer_is_lost_settles() {
     passes(490, 1, 5, 3, vec![save(1983591825, SPACE), settle(61), rename(3527458451, 1065880878, SPACE), Trouble { dev: 0, what: Lost(0) }, settle(61)]);
+}
+
+// Whole random runs, by their number: too long to cut down by hand. Each
+// took a version the person never saw for one they had, and removed or
+// replaced it
+fn run_passes(seed: u64, space: bool) {
+    let model = Storage { cfg: Config { space, ..Default::default() }, ..Default::default() };
+    let o = run_seed(&model, seed, true);
+    assert_eq!(o.kind(), None, "{:?}\n{}", o.failure, o.story.join("\n"));
+}
+
+#[test]
+fn the_name_a_moved_file_left_is_never_its_deletion() {
+    run_passes(30165239987179572, false);
+}
+
+#[test]
+fn a_file_put_in_anothers_place_is_no_later_version_of_it() {
+    run_passes(7000107918, false);
+}
+
+#[test]
+fn a_file_saved_on_elsewhere_stays_known_where_it_is() {
+    run_passes(7000149945, true);
+}
+
+#[test]
+fn a_version_never_seen_is_not_deleted_when_a_change_there_is_dropped() {
+    run_passes(7000132595, true);
+    run_passes(7000138539, true);
 }

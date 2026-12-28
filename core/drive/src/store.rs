@@ -4,7 +4,7 @@
 use crate::tree::File;
 use commonty_storage_core::index::VersionId;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Whose storage: the person's own, or a space's (by its access record)
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -156,7 +156,7 @@ pub struct MemStore {
     pub folders: BTreeSet<Spot>,
     /// every version ever made or deleted, by path: nothing is lost
     pub history: BTreeMap<Spot, Vec<(VersionId, bool, Vec<u8>)>>,
-    pub stages: HashMap<StageId, Vec<u8>>,
+    pub stages: BTreeMap<StageId, Vec<u8>>,
     /// roots whose writes the edge refuses
     pub refuse: BTreeSet<Root>,
     /// roots that cannot be reached now (a space's boxes away)

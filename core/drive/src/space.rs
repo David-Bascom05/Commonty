@@ -11,7 +11,7 @@ use crate::client::unread;
 use crate::store::{DriveStore, Held, Listing, Made, Moved, Root, Spot, StageId, StoreError};
 use crate::tree::Space;
 use crate::VersionId;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::Read;
 
 /// The shared content's word for a name it holds no file under
@@ -120,7 +120,7 @@ fn still<T>(c: &mut dyn SharedFiles, name: &str, base: Option<VersionId>, f: imp
 pub struct SpaceStore<'a> {
     pub spaces: &'a dyn Spaces,
     pub listing: &'a [Space],
-    pub things: &'a HashMap<Spot, String>,
+    pub things: &'a BTreeMap<Spot, String>,
     pub staged: &'a dyn Fn(StageId) -> std::io::Result<Box<dyn Read>>,
 }
 

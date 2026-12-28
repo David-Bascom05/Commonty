@@ -10,7 +10,7 @@
 //! shown in the same notice when one program rewrites more than 200.
 use crate::store::Spot;
 use commonty_storage_core::index::VersionId;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 pub const WINDOW: u64 = 300;
 pub const MOST: usize = 200;
@@ -54,7 +54,7 @@ impl Seen {
 
 #[derive(Clone, Debug, Default)]
 pub struct Guard {
-    programs: HashMap<String, Seen>,
+    programs: BTreeMap<String, Seen>,
     // every deletion not answered yet: its number, when, and whose
     log: VecDeque<(u64, u64, String)>,
     // all programs together went over the line: held until each is answered
@@ -127,7 +127,7 @@ impl Guard {
     pub fn questions(&mut self, now: u64) -> Vec<Question> {
         self.trim_log(now);
         let all = self.all_holding;
-        let mut held: HashMap<&str, (usize, u64)> = HashMap::new();
+        let mut held: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
         for (id, _, p) in &self.log {
             if all || self.programs.get(p).is_some_and(|s| s.held) {
                 let e = held.entry(p.as_str()).or_default();

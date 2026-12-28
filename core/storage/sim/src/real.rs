@@ -10,7 +10,7 @@ use commonty_drive::VersionId;
 use commonty_storage::boxes::MemStore;
 use commonty_storage::Client;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::Arc;
 
@@ -44,7 +44,7 @@ fn content_of(bytes: &[u8]) -> Content {
 }
 
 impl Files for Real {
-    fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore)) {
+    fn with_store(&mut self, staged: &BTreeMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore)) {
         let reader = |id: StageId| -> std::io::Result<Box<dyn Read>> {
             let c = staged.get(&id).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no staged bytes"))?;
             Ok(Box::new(std::io::Cursor::new(c.bytes())))

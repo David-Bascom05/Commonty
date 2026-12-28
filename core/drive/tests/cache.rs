@@ -5,7 +5,7 @@ use commonty_drive::names::System;
 use commonty_drive::tree::{build, File, Id, Sources, Tree};
 use commonty_storage_core::index::VersionId;
 use proptest::prelude::*;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 const GB: u64 = 1000 * MB;
 
@@ -224,8 +224,8 @@ proptest! {
                 Step::Free(gb) => room.free = gb * GB,
                 Step::Others(mb) => c.set_others(mb * MB),
             }
-            let keep: HashSet<Id> = names.iter().map(|n| id(n)).filter(|i| c.pinned(i) || c.is_open(i) || c.is_unsaved(i)).collect();
-            let kept_before: HashSet<Id> = c.kept().into_iter().map(|k| k.0).collect();
+            let keep: BTreeSet<Id> = names.iter().map(|n| id(n)).filter(|i| c.pinned(i) || c.is_open(i) || c.is_unsaved(i)).collect();
+            let kept_before: BTreeSet<Id> = c.kept().into_iter().map(|k| k.0).collect();
             let evicted = c.evict(room);
             for e in &evicted {
                 prop_assert!(!keep.contains(e), "{e:?} evicted though pinned, open or unsaved");

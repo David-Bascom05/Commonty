@@ -21,7 +21,7 @@ use commonty_drive::VersionId;
 use commonty_storage_core::history::{thin, Policy};
 use commonty_storage_core::index::Index;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 const T0: u64 = 1_000_000;
 const BOXES: usize = 3;
@@ -123,7 +123,7 @@ struct Device {
     trouble: Trouble,
     skew: i64,
     // every content this device has shown or saved
-    known: HashSet<Content>,
+    known: BTreeSet<Content>,
     // the view is not exactly the store's: others' changes came in while
     // changes waited, or the program crashed
     mixed: bool,
@@ -145,7 +145,7 @@ struct World<'r> {
     space: SpaceFiles,
     boxes: Vec<Boxed>,
     delayed: Vec<(usize, Index)>,
-    staged: HashMap<StageId, Content>,
+    staged: BTreeMap<StageId, Content>,
     stage_seq: u64,
     content_seq: u64,
     live: BTreeSet<Content>,
@@ -194,7 +194,7 @@ fn pick<T: Clone>(all: impl Iterator<Item = T> + Clone, n: u32) -> Option<T> {
 impl<'r> World<'r> {
     fn new(shape: Shape, mut make: impl FnMut(u64) -> Box<dyn Files>, run: &'r mut Run) -> World<'r> {
         let devices = (0..shape.devices)
-            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), looked: 0, moved: Vec::new(), showed: Vec::new(), unclosed: Vec::new() })
+            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: BTreeSet::new(), mixed: false, space_mixed: false, open: Vec::new(), looked: 0, moved: Vec::new(), showed: Vec::new(), unclosed: Vec::new() })
             .collect();
         let mut w = World {
             now: T0,
@@ -202,7 +202,7 @@ impl<'r> World<'r> {
             space: SpaceFiles::default(),
             boxes: (0..BOXES).map(|_| Boxed { index: Index::default(), deaf: 0 }).collect(),
             delayed: Vec::new(),
-            staged: HashMap::new(),
+            staged: BTreeMap::new(),
             stage_seq: 0,
             content_seq: 0,
             live: BTreeSet::new(),
@@ -237,7 +237,7 @@ impl<'r> World<'r> {
         let dev = &mut self.devices[d];
         let mut view = View::default();
         let own = dev.own.listing();
-        let versions: HashMap<&[u8], Option<VersionId>> = own.files.iter().map(|f| (f.path.as_slice(), f.version)).collect();
+        let versions: BTreeMap<&[u8], Option<VersionId>> = own.files.iter().map(|f| (f.path.as_slice(), f.version)).collect();
         for (path, c, _) in dev.own.files() {
             view.files.insert(Spot::own(&path), (c, versions.get(path.as_bytes()).copied().flatten()));
         }
@@ -701,8 +701,8 @@ impl<'r> World<'r> {
             files: vec![],
             folders: vec![],
         }];
-        let things: HashMap<Spot, String> = dev.space.keys().map(|p| (spot(true, p), THING.into())).collect();
-        let bytes: &HashMap<StageId, Content> = staged;
+        let things: BTreeMap<Spot, String> = dev.space.keys().map(|p| (spot(true, p), THING.into())).collect();
+        let bytes: &BTreeMap<StageId, Content> = staged;
         let reader = |id: StageId| -> std::io::Result<Box<dyn std::io::Read>> {
             let c = bytes.get(&id).ok_or_else(|| std::io::Error::other("no staged bytes"))?;
             Ok(Box::new(std::io::Cursor::new(c.token())))
@@ -1028,7 +1028,7 @@ impl<'r> World<'r> {
             }
         }
         let mut all: Vec<Vec<(Spot, u64)>> = Vec::new();
-        let mut listed: HashSet<Content> = self.space.files.values().map(|x| x.0).collect();
+        let mut listed: BTreeSet<Content> = self.space.files.values().map(|x| x.0).collect();
         for dev in &self.devices {
             let mut rows = Vec::new();
             for (path, c, _) in dev.own.files() {

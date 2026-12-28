@@ -2,7 +2,7 @@ use commonty_drive::space::{SharedFiles, SpaceStore, Spaces};
 use commonty_drive::store::{DriveStore, Spot, StageId, StoreError};
 use commonty_drive::VersionId;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 // a service that refuses every save, and counts what it was made to hold
 #[derive(Default)]
@@ -35,7 +35,7 @@ impl Spaces for Refusing {
 #[test]
 fn threat_a_thousand_refused_saves_leave_the_service_holding_one_name() {
     let spaces = Refusing::default();
-    let things = HashMap::new();
+    let things = BTreeMap::new();
     let staged = |_| Ok(Box::new(std::io::empty()) as Box<dyn std::io::Read>);
     let mut store = SpaceStore { spaces: &spaces, listing: &[], things: &things, staged: &staged };
     for _ in 0..1000 {

@@ -8,7 +8,7 @@ use commonty_drive::store::{DriveStore, Held, Listing, Made, Moved, Root, Spot, 
 use commonty_drive::tree::File;
 use commonty_drive::VersionId;
 use commonty_storage_core::index::{compare_version, conflict_name, forget, listing, merge, Index, Version};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
 pub struct Replica {
@@ -246,7 +246,7 @@ impl Trouble {
 /// A device's own files, whichever way they are kept: the index alone (fast)
 /// or the real client (real.rs)
 pub trait Files {
-    fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore));
+    fn with_store(&mut self, staged: &BTreeMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore));
     fn listing(&self) -> Listing;
     fn content(&self, version: VersionId) -> Option<Content>;
     /// Every file and conflict copy: its shown name and what it holds
@@ -259,7 +259,7 @@ pub trait Files {
 }
 
 impl Files for Replica {
-    fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore)) {
+    fn with_store(&mut self, staged: &BTreeMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore)) {
         f(&mut Own { replica: self, staged })
     }
     fn listing(&self) -> Listing {
@@ -363,7 +363,7 @@ impl<S: DriveStore + ?Sized> DriveStore for Faulty<'_, S> {
 
 struct Own<'a> {
     replica: &'a mut Replica,
-    staged: &'a HashMap<StageId, Content>,
+    staged: &'a BTreeMap<StageId, Content>,
 }
 
 fn path(at: &Spot) -> Result<&str, StoreError> {

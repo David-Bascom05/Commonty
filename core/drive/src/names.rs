@@ -161,9 +161,9 @@ pub fn shown(part: &[u8], sys: System) -> (String, bool) {
 /// folder settles the same on every device. `fixed` are names already
 /// taken in the folder (a space's folder), which nothing else may use.
 pub fn settle(shown: &[String], fixed: &[String], sys: System) -> Vec<String> {
-    use std::collections::{HashMap, HashSet};
-    let mut taken: HashSet<String> = fixed.iter().map(|n| sys.key(n)).collect();
-    let mut first: HashMap<String, usize> = HashMap::new();
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut taken: BTreeSet<String> = fixed.iter().map(|n| sys.key(n)).collect();
+    let mut first: BTreeMap<String, usize> = BTreeMap::new();
     for (i, n) in shown.iter().enumerate() {
         first.entry(sys.key(n)).or_insert(i);
     }

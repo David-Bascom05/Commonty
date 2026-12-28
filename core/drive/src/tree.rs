@@ -9,7 +9,7 @@ use commonty_accounts_core::access::{level, Rung};
 use commonty_photos_core::library::{Item, Library};
 use commonty_storage_core::index::VersionId;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 /// Never in the drive, as never on the Files screen: the inbox's own files
@@ -156,9 +156,10 @@ pub struct Sources<'a> {
 
 #[derive(Clone, Debug, Default)]
 pub struct Tree {
-    nodes: HashMap<Id, Node>,
-    kids: HashMap<Id, Vec<Id>>,
-    names: HashMap<(Id, String), Id>,
+    // in an order of its own: whoever goes through it does so the same way each time
+    nodes: BTreeMap<Id, Node>,
+    kids: BTreeMap<Id, Vec<Id>>,
+    names: BTreeMap<(Id, String), Id>,
     sys: Option<System>,
     /// stored names refused while building (a part that would climb out)
     pub refused: usize,
@@ -203,9 +204,9 @@ fn plain_part(name: &str, fallback: &str) -> String {
 }
 
 struct Builder {
-    nodes: HashMap<Id, Node>,
+    nodes: BTreeMap<Id, Node>,
     // each node's stored part, which orders and names it
-    parts: HashMap<Id, Vec<u8>>,
+    parts: BTreeMap<Id, Vec<u8>>,
     refused: usize,
 }
 
@@ -266,7 +267,7 @@ impl Builder {
 
 /// The tree as `sys` shows it, from what the device holds
 pub fn build(src: &Sources<'_>, sys: System) -> Tree {
-    let mut b = Builder { nodes: HashMap::new(), parts: HashMap::new(), refused: 0 };
+    let mut b = Builder { nodes: BTreeMap::new(), parts: BTreeMap::new(), refused: 0 };
     let root = Id::root();
     b.add(
         Node { parent: None, ..folder(root.clone(), &root, Home::Root, true, true) },
@@ -333,7 +334,7 @@ pub fn build(src: &Sources<'_>, sys: System) -> Tree {
 // those, one in 65,536, are told apart as any clash is, with "(2)")
 fn photo_nodes(b: &mut Builder, lib: &Library, photos: &Id, sys: System) {
     let shown: Vec<&Item> = lib.items.values().filter(|i| !i.hidden && i.trashed.is_none()).collect();
-    let mut groups: HashMap<String, Vec<&Item>> = HashMap::with_capacity(shown.len());
+    let mut groups: BTreeMap<String, Vec<&Item>> = BTreeMap::new();
     for i in &shown {
         groups.entry(sys.key(&plain_part(&i.name, "photo"))).or_default().push(i);
     }
@@ -380,8 +381,8 @@ fn photo_nodes(b: &mut Builder, lib: &Library, photos: &Id, sys: System) {
 // every folder's children named for `sys`: shown, then clashes settled in
 // stored order. In Files, the spaces' folders keep their names and an own
 // folder with one of them shows as "<name> (mine)"
-fn name_folders(nodes: &mut HashMap<Id, Node>, parts: &HashMap<Id, Vec<u8>>, spaces: &[String], sys: System) {
-    let mut kids: HashMap<Id, Vec<Id>> = HashMap::new();
+fn name_folders(nodes: &mut BTreeMap<Id, Node>, parts: &BTreeMap<Id, Vec<u8>>, spaces: &[String], sys: System) {
+    let mut kids: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     for n in nodes.values() {
         if let Some(p) = &n.parent {
             if !matches!(n.home, Home::Space { ref path, .. } if path.is_empty()) && n.parent.as_ref() != Some(&Id::root()) {
@@ -389,7 +390,7 @@ fn name_folders(nodes: &mut HashMap<Id, Node>, parts: &HashMap<Id, Vec<u8>>, spa
             }
         }
     }
-    let space_keys: std::collections::HashSet<String> = spaces.iter().map(|s| sys.key(s)).collect();
+    let space_keys: std::collections::BTreeSet<String> = spaces.iter().map(|s| sys.key(s)).collect();
     for (parent, ids) in kids {
         let mut by_part: Vec<(&[u8], Id)> = ids.into_iter().map(|id| (parts[&id].as_slice(), id)).collect();
         by_part.sort_unstable();
@@ -416,9 +417,9 @@ fn name_folders(nodes: &mut HashMap<Id, Node>, parts: &HashMap<Id, Vec<u8>>, spa
 
 /// A tree from its nodes: each folder's children by name, and the names
 /// the system compares, to find a child by the name it was shown as
-pub fn from_nodes(nodes: HashMap<Id, Node>, sys: Option<System>) -> Tree {
-    let mut kids: HashMap<Id, Vec<Id>> = HashMap::new();
-    let mut names = HashMap::with_capacity(nodes.len());
+pub fn from_nodes(nodes: BTreeMap<Id, Node>, sys: Option<System>) -> Tree {
+    let mut kids: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+    let mut names = BTreeMap::new();
     let key = |s: &str| sys.map_or_else(|| s.to_string(), |sys| sys.key(s));
     for n in nodes.values() {
         if let Some(p) = &n.parent {
@@ -450,7 +451,7 @@ impl Tree {
     pub fn nodes(&self) -> impl Iterator<Item = &Node> {
         self.nodes.values()
     }
-    pub(crate) fn into_nodes(self) -> HashMap<Id, Node> {
+    pub(crate) fn into_nodes(self) -> BTreeMap<Id, Node> {
         self.nodes
     }
 

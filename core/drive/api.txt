@@ -157,7 +157,7 @@ crate::space: pub struct SpaceStore<'a>
 crate::space: pub struct SpaceStore<'a> :: pub listing: &'a[Space]
 crate::space: pub struct SpaceStore<'a> :: pub spaces: &'a dyn Spaces
 crate::space: pub struct SpaceStore<'a> :: pub staged: &'a dyn Fn(StageId) -> std::io::Result<Box<dyn Read>>
-crate::space: pub struct SpaceStore<'a> :: pub things: &'a HashMap<Spot, String>
+crate::space: pub struct SpaceStore<'a> :: pub things: &'a BTreeMap<Spot, String>
 crate::space: pub trait SharedFiles
 crate::space: pub trait SharedFiles :: fn commit(&mut self) -> Result<(), String>
 crate::space: pub trait SharedFiles :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
@@ -258,8 +258,8 @@ crate::stage: impl Stage :: pub fn plan(&self, tree: &Tree, now: u64) -> Vec<Pla
 crate::stage: impl Stage :: pub fn record(&mut self, tree: &Tree, ev: Event, program: &str, now: u64) -> Result<Outcome, Refused>
 crate::stage: impl Stage :: pub fn set_salt(&mut self, salt: u64)
 crate::stage: impl Stage :: pub fn settle(&mut self, batch: &mut Batch, now: u64)
-crate::stage: impl Stage :: pub fn spots(&self) -> HashSet<Spot>
-crate::stage: impl Stage :: pub fn stage_ids(&self) -> HashSet<StageId>
+crate::stage: impl Stage :: pub fn spots(&self) -> BTreeSet<Spot>
+crate::stage: impl Stage :: pub fn stage_ids(&self) -> BTreeSet<StageId>
 crate::stage: impl Stage :: pub fn staged(&self, s: &Spot) -> Option<Staged>
 crate::stage: impl Stage :: pub fn staged_files(&self) -> Vec<(Spot, StageId, Option<VersionId>)>
 crate::stage: impl Stage :: pub fn staged_in(&self, dir: &Spot) -> Vec<(Spot, Staged)>
@@ -297,7 +297,7 @@ crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub histor
 crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub now: u64
 crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub refuse: BTreeSet<Root>
 crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub seq: u64
-crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub stages: HashMap<StageId, Vec<u8>>
+crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub stages: BTreeMap<StageId, Vec<u8>>
 crate::store: #[derive(Clone, Debug, Default)] pub struct MemStore :: pub stages_later: bool
 crate::store: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Listing
 crate::store: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Listing :: pub files: Vec<File>
@@ -440,6 +440,6 @@ crate::tree: impl Tree :: pub fn under(&self, id: &Id) -> Vec<&Node>
 crate::tree: impl Tree :: pub fn within(&self, id: &Id, folder: &Id) -> bool
 crate::tree: pub const HIDDEN: &[&str]
 crate::tree: pub fn build(src: &Sources<'_>, sys: System) -> Tree
-crate::tree: pub fn from_nodes(nodes: HashMap<Id, Node>, sys: Option<System>) -> Tree
+crate::tree: pub fn from_nodes(nodes: BTreeMap<Id, Node>, sys: Option<System>) -> Tree
 crate::tree: pub fn shows(name: &str) -> bool
 crate::tree: pub fn writes(rung: Rung) -> bool
