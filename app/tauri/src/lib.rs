@@ -129,6 +129,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::computer_open,
         commands::ai,
         commands::crash,
         commands::buckets,

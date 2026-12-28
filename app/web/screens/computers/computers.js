@@ -12,7 +12,7 @@ import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
 import { computerTerminal } from "./terminal.js";
 import { afterPurge, backupLine } from "./backups.js";
-import { computerSettings, computersSettings } from "./settings.js";
+import { computerSettings, computersSettings, terminals } from "./settings.js";
 
 // an answer is for the sitting it was asked in: none comes after a lock
 let sitting = 0;
@@ -584,7 +584,9 @@ export const computer = {
             el("h2", { text: "Connect" }),
             el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
             el("div", { className: "cp-connect-acts" },
-              Object.assign(terminalButton(c), { disabled: c.state !== "running" })),
+              Object.assign(terminalButton(c), { disabled: c.state !== "running" }),
+              terminals() ? el("c-button", { label: "Open website or program", variant: "secondary", disabled: c.state !== "running",
+                onclick: () => import("./reach.js").then((m) => m.reachPopup(c)).catch(fail) }) : null),
             el("p", { className: "cp-addr mono", text: c.address })),
           parts.now,
           parts.activity)));

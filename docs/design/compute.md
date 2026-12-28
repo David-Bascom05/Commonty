@@ -981,18 +981,30 @@ box's side `core/compute/box/src/saves.rs`):
 - Tried in `app/computers/examples/saves.rs`, which its test runs (both sides on real encrypted disks
   under QEMU, the box then lost) and in compute-boot (a real guest).
 
+Opening what runs on a computer (`app/computers/src/reach.rs`, the page's
+`reach.js`), on Linux and macOS:
+
+- The app runs one `commonty computer ssh <name>` for each computer, as Open
+  terminal does, kept as ssh's shared connection. The key, the question in
+  the window and the way over the private network are the terminal's; no port
+  of the computer or of a box is opened to anyone, and the box sees SSH.
+- What listens there is `ss -Hltnp` run over it: ports, and the names of the
+  owner's own programs. What a computer says is read as a stranger's.
+- A port is put on this device's 127.0.0.1 only when the person opens it, at
+  the same number where that is free. Any program of this device's user can
+  meet it there, as with `ssh -L`.
+- Disconnect, a lock or the app's end closes all of it.
+
 Not yet, in the order they are built (David, 2026-12-26):
 
 1. Boxes building Ubuntu, Debian and Fedora from the shared library
    ([images.md](images.md), Other systems for computers).
-2. Opening a website or program that runs on a computer from the app, over
-   the private network, no port opened (Remote computers, port forwarding).
-3. A desktop: a switch when a computer is made, and its screen, keyboard,
+2. A desktop: a switch when a computer is made, and its screen, keyboard,
    mouse and clipboard in the app over the same private network.
-4. One-click apps: a library of recipes that run in Docker on a computer,
+3. One-click apps: a library of recipes that run in Docker on a computer,
    each pinned by hash, its data in the computer's backup.
 
-How 3 carries the picture and the recipe format of 4 are
+How 2 carries the picture and the recipe format of 3 are
 designed here before they are built.
 
 Also not yet: always-on's restart on another box by itself (a save is in its owner's storage, which only their devices read: they make it again from there), a computer that stops on its own (a crash, the guest's own

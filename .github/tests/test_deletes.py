@@ -35,6 +35,7 @@ MAY = {
     "app/agent/src/ipc.rs": {OWN: "bind_in drop"},
     "app/agent/src/server.rs": {OWN: "drop start_as"},
     "app/computers/src/kept.rs": {ASKED: "told"},
+    "app/computers/src/reach.rs": {OWN: "start end"},
     "app/core/src/crash.rs": {
         ASKED: "drop_all remove",
         SPENT: "adopt_native",

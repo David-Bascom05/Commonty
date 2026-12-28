@@ -11,7 +11,7 @@ import { amount, ask, askDelete, askReset, bar, busy, copyButton, fmt, gone, ima
 import { afterPurge, allBackupsTab, backupsTab } from "./backups.js";
 
 // a terminal of the app's own is on Linux and Mac (docs/design/terminal.md)
-const terminals = () => !status?.canScan && !/Win/.test(navigator.platform);
+export const terminals = () => !status?.canScan && !/Win/.test(navigator.platform);
 
 const section = (title, ...kids) => el("section", { className: "sect" }, el("h2", { text: title }), ...kids);
 const rows = (...kids) => el("div", { className: "card rows" }, ...kids);

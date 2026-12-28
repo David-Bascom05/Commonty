@@ -1,4 +1,5 @@
 # commonty-app-computers: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod reach
 crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod terminal
 crate: impl Service for Computers
 crate: pub fn register()
@@ -78,6 +79,31 @@ crate::kept: pub fn tick(d: &Device, daily: bool)
 crate::kept: pub fn told(d: &Device, sitting: &Sitting, username: &str, a: &Value) -> Result<Value, String>
 crate::prelude: pub use crate::computers::ComputersExt
 crate::prelude: pub use crate::images::ImagesExt
+crate::reach: #[derive(Clone, Debug, PartialEq)] pub struct Port
+crate::reach: #[derive(Clone, Debug, PartialEq)] pub struct Port :: pub name: Option<String>
+crate::reach: #[derive(Clone, Debug, PartialEq)] pub struct Port :: pub port: u16
+crate::reach: #[derive(Debug, PartialEq)] pub enum Is
+crate::reach: #[derive(Debug, PartialEq)] pub enum Is :: Connecting
+crate::reach: #[derive(Debug, PartialEq)] pub enum Is :: Over(String)
+crate::reach: #[derive(Debug, PartialEq)] pub enum Is :: There
+crate::reach: #[derive(Default)] pub struct Ways(BTreeMap<String, Arc<Way>>)
+crate::reach: impl Drop for Way
+crate::reach: impl Drop for Ways
+crate::reach: impl Way
+crate::reach: impl Way :: pub fn end(&self)
+crate::reach: impl Way :: pub fn is(&self) -> Is
+crate::reach: impl Way :: pub fn look(&self, ssh: Command) -> Result<Vec<Port>, String>
+crate::reach: impl Way :: pub fn open(&self, ssh: impl Fn() -> Command, port: u16) -> Result<u16, String>
+crate::reach: impl Way :: pub fn shown(&self) -> Value
+crate::reach: impl Way :: pub fn start(mut ssh: Command) -> Result<Way, String>
+crate::reach: impl Ways
+crate::reach: impl Ways :: pub fn end(&mut self, id: &str)
+crate::reach: impl Ways :: pub fn of(&self, id: &str) -> Option<Arc<Way>>
+crate::reach: impl Ways :: pub fn to(&mut self, id: &str, start: impl FnOnce() -> Result<Way, String>) -> Result<Arc<Way>, String>
+crate::reach: impl commonty_app_device::sitting::OfSitting for Ways
+crate::reach: pub const MOST_PORTS: usize
+crate::reach: pub fn listening(said: &str) -> Vec<Port>
+crate::reach: pub struct Way
 crate::saves: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Left
 crate::saves: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Left :: Busy
 crate::saves: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Left :: Mended

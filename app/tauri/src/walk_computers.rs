@@ -61,6 +61,8 @@ fn view(m: &Made) -> Value {
     commonty_app_computers::computers::shown(&raw(m), "david")
 }
 
+/// the way to the one computer it reaches: since when, and what is open here
+static REACHED: Mutex<Option<(std::time::Instant, std::collections::BTreeMap<u64, u64>)>> = Mutex::new(None);
 /// this computer has no terminal program
 pub(crate) static NO_TERMINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -177,6 +179,30 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" =>
             commonty_app_computers::computers::terminal_told(action, |f| f(OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())),
+        // a way there that takes a second, two programs, and any port but 1
+        "reach" => {
+            let mut w = REACHED.lock().unwrap_or_else(|e| e.into_inner());
+            let (since, open) = w.get_or_insert_with(|| (std::time::Instant::now(), Default::default()));
+            if since.elapsed().as_secs() < 1 {
+                return Ok(json!({ "connecting": true }));
+            }
+            let mut ports = vec![(3000, Some("node")), (5432, None)];
+            ports.extend(open.keys().filter(|p| ![3000, 5432].contains(*p)).map(|p| (*p, None)));
+            Ok(json!({ "ports": ports.iter().map(|(p, n)| json!({ "port": p, "name": n, "here": open.get(p) })).collect::<Vec<_>>() }))
+        }
+        "reachOpen" => {
+            let port = action["port"].as_u64().unwrap_or(0);
+            if port == 1 {
+                return Err("nothing answers there".into());
+            }
+            let mut w = REACHED.lock().unwrap_or_else(|e| e.into_inner());
+            let open = &mut w.as_mut().ok_or("not connected to it")?.1;
+            Ok(json!({ "here": *open.entry(port).or_insert(if port == 5432 { 40_123 } else { port }) }))
+        }
+        "reachEnd" => {
+            *REACHED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            Ok(json!({ "ended": true }))
+        }
         // dev is saved each day; build's last did not work, old is long gone
         "saves" => {
             let day = |n: u64| json!({ "at": 1_797_050_000u64 - n * 86_400, "save": format!("{n:016x}") });

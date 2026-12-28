@@ -43,6 +43,7 @@
     "allow-guests",
     "allow-network",
     "allow-computers",
+    "allow-computer-open",
     "allow-ai",
     "allow-crash",
     "allow-buckets",

@@ -536,6 +536,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "network" => crate::walk_games::network(&args["action"]),
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        "computer_open" => crate::walk_computers::computers(&json!({ "do": "reachOpen", "id": args["id"], "port": args["port"] })),
         "ai" => crate::walk_ai::ai(&args["action"]),
         // the clipboard is the real one, Xvfb's; two seconds stand for the ninety
         #[cfg(desktop)]
@@ -3188,6 +3189,13 @@ fn desktop() -> Vec<Step> {
         s("ComputerNew", "__w.click('.cp-page .cp-add'); setTimeout(() => { __w.type('.cp-newname input', 'build'); const n = document.querySelectorAll('.cp-amount input[type=number]'); n[0].value = '3.5'; n[0].dispatchEvent(new Event('change', { bubbles: true })); n[2].value = '64'; n[2].dispatchEvent(new Event('change', { bubbles: true })); __w.click('.c-popup-foot button', 'Create'); }, 200)", "=document.querySelector('.cp-one h1')?.textContent === 'build' && document.querySelector('.cp-one .cp-spec')?.textContent === 'NixOS · 3.5 cores · 4 GB · on home2' && document.querySelector('.cp-cmd code')?.textContent === '$ commonty computer ssh build' && document.querySelector('.cp-addr')?.textContent === 'build.david.internal' && document.querySelector('.cp-one .cp-warn') && !document.querySelector('.c-veil')"),
         s("ComputerRunning", "setTimeout(() => { __w.click('.cp-one .cp-back button'); setTimeout(() => __w.click('.cp-card .cp-name', 'build'), 300); }, 1600)", "=document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running · ') && [...document.querySelectorAll('.cp-now .cp-bar-head .mono')].some((m) => m.textContent === '6 of 16 GB') && document.querySelectorAll('.cp-activity li').length === 5 && document.querySelector('.cp-activity li .what')?.textContent === 'Connected from this device'"),
         s("ComputerTerminal", "__w.click('.cp-connect button', 'Open terminal'); window.__busy = document.querySelector('.cp-connect button[aria-busy=true]')?.textContent", "=window.__busy === 'Open terminal' && !document.querySelector('.cp-connect button').disabled && !document.querySelector('.c-toast.error')"),
+        // what listens on it: connecting, then a row for each, opened, one by
+        // its number, one refused, and all of it let go of
+        s("ComputerReach", "__w.click('.cp-connect button', 'Open website or program'); setTimeout(() => { window.__cpReach = document.querySelector('.cp-reach')?.textContent; }, 400)", "=window.__cpReach?.includes('Connecting') && [...document.querySelectorAll('.cp-reach c-row')].map((r) => r.querySelector('.title').textContent).join() === 'node,Port 5432'"),
+        s("ComputerReachOpen", "__w.click('.cp-reach c-row:last-child button', 'Open')", "=document.querySelector('.cp-reach c-row:last-child .meta')?.textContent === 'http://localhost:40123' && !document.querySelector('.c-toast.error')"),
+        s("ComputerReachTyped", "__w.type('.cp-reach-by input', '8443'); __w.click('.cp-reach-by button', 'Open')", "=document.querySelector('.cp-reach c-row:last-child .meta')?.textContent === 'https://localhost:8443'"),
+        s("ComputerReachRefused", "__w.type('.cp-reach-by input', '1'); __w.click('.cp-reach-by button', 'Open')", "=document.querySelector('.c-toast.error:last-child')?.textContent.includes('nothing answers there')"),
+        s("ComputerReachOver", "__w.click('.cp-reach-pop button', 'Disconnect')", "=!document.querySelector('.c-veil')"),
         // no terminal opened: said, never nothing
         s("ComputerTerminalFails", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-connect button', 'Open terminal'))", "=document.querySelector('.c-toast.error:last-child') && document.querySelector('.c-toast:last-child').textContent.startsWith('Could not open a terminal: No terminal opened') && !document.querySelector('.cp-connect button').disabled"),
         // no terminal program here: in the app, whatever the setting says
