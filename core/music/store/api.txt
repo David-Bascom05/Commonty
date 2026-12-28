@@ -111,7 +111,7 @@ crate: impl Music :: pub fn release_saves(&self) -> Result<(), String>
 crate: impl Music :: pub fn remove(&mut self, b: &dyn Blobs, track: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn remove_server(&mut self, mine: &Mine, id: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn restore(&mut self, b: &dyn Blobs, track: &str) -> Result<(), String>
-crate: impl Music :: pub fn save_playlist(&mut self, mine: &Mine, p: Playlist) -> Result<(), String>
+crate: impl Music :: pub fn save_playlist(&mut self, mine: &Mine, mut p: Playlist) -> Result<(), String>
 crate: impl Music :: pub fn save_record(&mut self, mine: &Mine, mut r: Record) -> Result<(), String>
 crate: impl Music :: pub fn saved(&self) -> &Saved
 crate: impl Music :: pub fn servers(&self) -> &Servers
@@ -166,6 +166,8 @@ crate: pub struct Mine<'a>(pub &'a dyn Blobs)
 crate: pub struct Music
 crate: pub struct OfflineFile
 crate: pub use commonty_storage_media::Blobs
+crate::each: pub fn of<T: Joinable>(base: Option<&T>, a: &T, b: &T) -> T
+crate::each: pub fn over<T: Joinable>(here: Option<&T>, mine: &T, there: Option<T>) -> T
 crate::fingerprint: impl Hasher
 crate::fingerprint: impl Hasher :: pub fn finish(&self) -> [u8; 32]
 crate::fingerprint: impl Hasher :: pub fn new(key: &[u8; 32]) -> Self

@@ -62,6 +62,18 @@ pub fn locked_key(dir: &Path) -> Result<(u64, Key), Error> {
     Ok((g, public))
 }
 
+/// The highest generation this device has heard of: by its inbox key, or by
+/// the account it holds, which can be ahead of the keys. Nothing is sealed to
+/// a higher one here
+pub fn newest_gen(dir: &Path) -> Result<u64, Error> {
+    let (key, _) = decode_key(&fs::read(dir.join(INBOX_KEY))?)?;
+    match fs::read(dir.join(ACCOUNT)) {
+        Ok(b) => Ok(key.max(Account::decode(&b)?.gen())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(key),
+        Err(e) => Err(e.into()),
+    }
+}
+
 // A file saved while locked, sealed and kept until the next unlock. Names
 // sort in the order they were saved, so a later save of a path wins: by the
 // second, then by a number counted up within it. The clock set back changes

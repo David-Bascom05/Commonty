@@ -371,7 +371,7 @@ fn merges_are_the_same_whatever_order_devices_meet() {
     let t2 = add(&mut one, &lib, &bytes(200, 2), None, "T2");
     two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     one.mark(&Mine(&mine), &Item::Track(t1.clone()), true, Some(4), 100).unwrap();
-    // said before it had the other's word, and earlier
+    // before it has read the other's: the later of the two
     two.mark(&Mine(&mine), &Item::Track(t1.clone()), false, Some(2), 99).unwrap();
     two.mark(&Mine(&mine), &Item::Track(t2.clone()), true, None, 101).unwrap();
     one.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
@@ -381,6 +381,9 @@ fn merges_are_the_same_whatever_order_devices_meet() {
         assert_eq!((marks.items[&format!("t:{t1}")].star, marks.items[&format!("t:{t1}")].rating), (true, Some(4)));
         assert!(marks.items[&format!("t:{t2}")].star);
     }
+    // on top of what is known here a person's change stands, whatever the clocks say
+    two.mark(&Mine(&mine), &Item::Track(t2.clone()), true, Some(1), 50).unwrap();
+    assert_eq!(two.marks("me").unwrap().items[&format!("t:{t2}")].rating, Some(1));
     // history: each device its own month, merged; nothing lost, once each
     assert!(one.played(&Mine(&mine), "laptop", &t1, 1_000, 200).unwrap());
     assert!(two.played(&Mine(&mine), "phone", &t1, 2_000, 200).unwrap());

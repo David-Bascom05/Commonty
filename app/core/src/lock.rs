@@ -84,6 +84,11 @@ impl Lock {
         why
     }
 
+    /// Whether `tick` would lock it for idleness `secs` from now, and not yet
+    pub fn idle_within(&self, now: u64, secs: u64) -> bool {
+        matches!(self.state, State::Unlocked { last_activity } if (last_activity..last_activity + self.idle).contains(&now) && now + secs >= last_activity + self.idle)
+    }
+
     /// Lock if idle too long; the reason, when this locked it
     pub fn tick(&mut self, now: u64) -> Option<Why> {
         let State::Unlocked { last_activity } = self.state else {
@@ -338,6 +343,18 @@ mod tests {
         let mut l = Lock::new(30);
         l.unlocked(5000);
         assert_eq!(l.tick(4000), Some(Why::ClockBack));
+    }
+
+    #[test]
+    fn an_idle_lock_is_seen_coming() {
+        let mut l = Lock::new(1);
+        assert!(!l.idle_within(1000, 60), "locked");
+        let t = l.begin_unlock();
+        l.finish_unlock(t, 1000);
+        assert!(!l.idle_within(1044, 15));
+        assert!(l.idle_within(1045, 15) && l.idle_within(1059, 15));
+        assert!(!l.idle_within(1060, 15), "already due: a tick locks it");
+        assert!(!l.idle_within(999, 100), "the clock went back");
     }
 
     #[test]

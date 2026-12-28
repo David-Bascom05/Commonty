@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 fn known(d: &Device) -> BTreeMap<String, String> {
-    crate::records::record::<Words>(d, WORDS).unwrap().map(|w| w.words.clone()).unwrap_or_default()
+    crate::drafts::saves(d).record::<Words>(WORDS).unwrap().map(|w| w.words.clone()).unwrap_or_default()
 }
 
 fn until(d: &Device, is: impl Fn(&BTreeMap<String, String>) -> bool) -> BTreeMap<String, String> {
@@ -108,4 +108,24 @@ fn mail_has_its_words_as_it_comes_in_and_as_it_is_sent() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(known(&bob).into_values().collect::<Vec<_>>(), ["Tuesday at nine then"]);
+}
+
+// while a sync has the storage, what is learned of a message shows at once
+#[test]
+fn an_opened_message_shows_its_words_during_a_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (d, _) = w.member("ann");
+    let one = d.with_client_mut(|c| Ok(take(c, 1))).unwrap();
+    crate::words::here(&d);
+    let start = || d.list_mail(&MailFilter::default()).unwrap().0.into_iter().find(|e| e.id == one.id).unwrap().start;
+    d.with_client_away(|_| {
+        d.mail(&Mail::Open { id: one.id.clone(), quietly: true }).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while start() != "body 1" {
+            assert!(Instant::now() < end, "not shown while the sync goes on");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    })
+    .unwrap();
 }

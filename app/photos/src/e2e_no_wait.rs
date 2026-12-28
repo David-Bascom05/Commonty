@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn an_album_is_made_while_a_sync_waits_for_a_box() {
+    crate::register();
     let tmp = tempfile::tempdir().unwrap();
     let (d, slow) = with_slow_box(tmp.path());
     d.photos(&json!({ "do": "albums" })).unwrap();
@@ -34,6 +35,7 @@ fn an_album_is_made_while_a_sync_waits_for_a_box() {
 // makes, marks or adds is taken
 #[test]
 fn a_change_is_taken_however_old_the_view_is() {
+    crate::register();
     use commonty_app_device::testing::{that_knows, KNOWN};
     let img = image::RgbImage::from_fn(320, 240, |x, y| image::Rgb([x as u8, y as u8, 60]));
     let mut jpeg = Vec::new();
@@ -174,6 +176,54 @@ fn photos_never_waits_for_a_sync_or_a_refresh() {
     assert_eq!(albums.as_array().unwrap().iter().map(|a| a["count"].as_u64().unwrap()).sum::<u64>(), 2, "{albums}");
     assert_eq!(d.photos(&json!({ "do": "summary", "view": "favourites" })).unwrap().as_array().unwrap().len(), 1);
     assert_eq!(d.photos(&json!({ "do": "summary", "view": "trash" })).unwrap().as_array().unwrap().len(), 1);
+}
+
+// An album the phone changed since, known here and not on this device, the box
+// saying nothing: a photo put in and one taken out are kept at once, with the
+// storage free and while a sync has it, and the phone's are there too after
+#[test]
+fn an_album_changed_elsewhere_is_changed_here_with_no_box_asked() {
+    use commonty_app_device::testing::{hold_client, let_go, second, until_whole};
+    for held in [false, true] {
+        let (tmp, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (d, slow) = with_slow_box(tmp.path());
+        let ids = months(&d, 4);
+        let album = "0123456789abcdef0123456789abcdef";
+        let ask = |v: serde_json::Value| d.photos(&v).unwrap();
+        ask(json!({ "do": "albumNew", "album": album, "name": "Summer" }));
+        ask(json!({ "do": "albumAdd", "album": album, "ids": [ids[0], ids[1]] }));
+        until_whole(&d);
+        let mut phone = second(&d, &other.path().join("phone"), &slow);
+        ask(json!({ "do": "refresh" }));
+        // the phone puts the fourth in and names it anew
+        let name = format!("photos/a/{album}");
+        let mut there: serde_json::Value = serde_json::from_slice(&phone.get(&name).unwrap()).unwrap();
+        there["items"].as_array_mut().unwrap().push(json!(ids[3]));
+        there["name"] = json!("Summer at sea");
+        phone.put(&name, &serde_json::to_vec(&there).unwrap()).unwrap();
+        phone.sync().unwrap();
+        d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
+        let_go(&d.dir);
+        slow.hold();
+        let sync = held.then(|| hold_client(&d));
+        let began = Instant::now();
+        ask(json!({ "do": "albumAdd", "album": album, "ids": [ids[2]] }));
+        ask(json!({ "do": "albumRemove", "album": album, "ids": [ids[0]] }));
+        let took = began.elapsed();
+        drop(sync);
+        slow.release();
+        assert!(took < Duration::from_secs(5), "held {held}: it waited {took:?}");
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        ask(json!({ "do": "refresh" }));
+        let stored: serde_json::Value = serde_json::from_slice(&d.get_file(&name).unwrap()).unwrap();
+        let mut has: Vec<&str> = stored["items"].as_array().unwrap().iter().map(|i| i.as_str().unwrap()).collect();
+        let mut want = vec![ids[1].as_str(), ids[2].as_str(), ids[3].as_str()];
+        has.sort();
+        want.sort();
+        assert_eq!((stored["name"].as_str(), has), (Some("Summer at sea"), want), "held {held}");
+        let albums = ask(json!({ "do": "albums" }));
+        assert_eq!(albums[0]["count"], json!(3), "held {held}: {albums}");
+    }
 }
 
 // Tiles only the boxes have come while a sync is stopped half way through a

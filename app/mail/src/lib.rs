@@ -8,7 +8,6 @@ mod e2e_mail;
 mod fetchers;
 mod lists;
 pub mod mail;
-mod records;
 mod texts;
 mod words;
 

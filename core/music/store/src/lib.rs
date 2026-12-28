@@ -17,6 +17,7 @@
 //! In the person's own storage:
 //!   music/p/pl/<id>, music/p/marks/<space>, music/p/h/<device>/<month>,
 //!   music/p/queue, music/p/settings  (mine.rs)
+mod each;
 mod fingerprint;
 mod kept;
 pub mod mine;
@@ -99,12 +100,15 @@ own!(Marks, Marks::valid);
 own!(Queue, Queue::valid);
 own!(Settings, |_: &Settings| true);
 
-// two versions of a record, joined, as storage folds conflict copies (none if a side is not the record)
-fn join_of<T: Joinable>(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
-    let (a, b): (T, T) = (serde_json::from_slice(a).ok()?, serde_json::from_slice(b).ok()?);
-    if !a.fits() || !b.fits() { return None; }
-    serde_json::to_vec(&a.joined(&b)).ok()
+// two versions of a record, joined choice by choice, as storage folds conflict copies (none if a
+// side is not the record). One made of both that does not fit is the type's own word instead
+fn join_of<T: Joinable>(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    let read = |x: &[u8]| serde_json::from_slice::<T>(x).ok().filter(T::fits);
+    serde_json::to_vec(&each::of(base.and_then(read).as_ref(), &read(a)?, &read(b)?)).ok()
 }
+
+// where a player is: its songs, its place in them and its time are one
+fn join_queue(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> { join_of::<Queue>(None, a, b) }
 
 fn join_history(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     Some(history::encode(&history::merge(&history::decode(a)?, &history::decode(b)?)))
@@ -117,7 +121,7 @@ fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
     else if name == Personal::folders().as_str() { Some(join_of::<Folders>) }
     else if name == Personal::saved().as_str() { Some(join_of::<Saved>) }
     else if name == Personal::free().as_str() { Some(join_of::<Free>) }
-    else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
+    else if name == Personal::queue().as_str() { Some(join_queue) }
     else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
     else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
     else if name.starts_with("music/p/marks/") { Some(join_of::<Marks>) }
@@ -1014,7 +1018,7 @@ impl Music {
     // it is, never taken as empty.
     fn write_own<T: Joinable>(mine: &Mine, name: &str, make: &dyn Fn(Option<T>) -> T) -> Result<T, String> {
         let mut out = None;
-        mine.0.update(name, join_of::<T>, &mut |now| {
+        mine.0.update(name, join_for(name).unwrap_or(join_of::<T>), &mut |now| {
             let there = match now {
                 Some(b) => Some(serde_json::from_slice::<T>(b).ok().filter(T::fits).ok_or_else(|| format!("{name} in your storage cannot be read, so it is left as it is"))?),
                 None => None,
@@ -1606,7 +1610,7 @@ impl Music {
         if !change.valid() { return Err("not a podcast".into()); }
         let n = Personal::podcasts();
         let here = self.local.own.subscriptions.clone();
-        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Subscriptions>| here.merge(&there.unwrap_or_default()).merge(&change)).map_err(|e| if e.contains("not a record") { "too many podcasts".to_string() } else { e })?;
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Subscriptions>| each::over(Some(&here), &here.merge(&change), there)).map_err(|e| if e.contains("not a record") { "too many podcasts".to_string() } else { e })?;
         self.local.own.subscriptions = merged;
         self.save()
     }
@@ -1617,13 +1621,14 @@ impl Music {
         if !change.valid() { return Err("not a server".into()); }
         let n = Personal::servers();
         let here = self.local.own.servers.clone();
-        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Servers>| here.merge(&there.unwrap_or_default()).merge(&change)).map_err(|e| if e.contains("not a record") { "too many servers".to_string() } else { e })?;
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Servers>| each::over(Some(&here), &here.merge(&change), there)).map_err(|e| if e.contains("not a record") { "too many servers".to_string() } else { e })?;
         self.local.own.servers = merged;
         self.save()
     }
 
     /// A server added (or changed): the id is random, the later word stands.
     pub fn add_server(&mut self, mine: &Mine, id: &str, mut source: Source) -> Result<(), String> {
+        if let Some(was) = self.local.own.servers.items.get(id) { source.at = source.at.max(was.at + 1); }
         source.added = self.local.own.servers.items.get(id).map_or(source.at, |s| s.added);
         let mut c = Servers::default();
         c.items.insert(id.into(), source);
@@ -1678,11 +1683,13 @@ impl Music {
     }
 
     /// A playlist into the person's own storage, merged with what another
-    /// device stored there (the later wins).
-    pub fn save_playlist(&mut self, mine: &Mine, p: Playlist) -> Result<(), String> {
+    /// device stored there: its name, its picture and its songs each.
+    pub fn save_playlist(&mut self, mine: &Mine, mut p: Playlist) -> Result<(), String> {
         if !p.valid() { return Err("not a playlist".into()); }
+        let was = self.local.own.playlists.get(&p.id).cloned();
+        if let Some(was) = was.as_ref().filter(|was| **was != p) { p.changed = p.changed.max(was.changed + 1); }
         let n = Personal::playlist(&p.id).ok_or("not a playlist")?;
-        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Playlist>| match there { Some(there) => p.merge(&there), None => p.clone() })?;
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Playlist>| each::over(was.as_ref(), &p, there))?;
         let here = match self.local.own.playlists.get(&merged.id) { Some(h) => h.merge(&merged), None => merged };
         self.local.own.playlists.insert(here.id.clone(), here);
         self.save()
@@ -1698,7 +1705,7 @@ impl Music {
         c.items.insert(key, r);
         if !c.valid() { return Err("not a record".into()); }
         let here = self.local.own.saved.clone();
-        let merged = Self::write_own(mine, Personal::saved().as_str(), &|there: Option<Saved>| here.merge(&there.unwrap_or_default()).merge(&c)).map_err(|e| if e.contains("not a record") { "too many saved records".to_string() } else { e })?;
+        let merged = Self::write_own(mine, Personal::saved().as_str(), &|there: Option<Saved>| each::over(Some(&here), &here.merge(&c), there)).map_err(|e| if e.contains("not a record") { "too many saved records".to_string() } else { e })?;
         self.local.own.saved = merged;
         self.save()
     }
@@ -1717,7 +1724,7 @@ impl Music {
         if c.items.is_empty() { return Ok(()); }
         if !c.valid() { return Err("not a song".into()); }
         let here = self.local.own.free.clone();
-        let merged = Self::write_own(mine, Personal::free().as_str(), &|there: Option<Free>| here.merge(&there.unwrap_or_default()).merge(&c)).map_err(|e| if e.contains("not a record") { "too many songs in playlists".to_string() } else { e })?;
+        let merged = Self::write_own(mine, Personal::free().as_str(), &|there: Option<Free>| each::over(Some(&here), &here.merge(&c), there)).map_err(|e| if e.contains("not a record") { "too many songs in playlists".to_string() } else { e })?;
         self.local.own.free = merged;
         self.save()
     }
@@ -1727,7 +1734,7 @@ impl Music {
     fn say_folders(&mut self, mine: &Mine, change: Folders) -> Result<(), String> {
         if !change.valid() { return Err("not a folder".into()); }
         let here = self.local.own.folders.clone();
-        let merged = Self::write_own(mine, Personal::folders().as_str(), &|there: Option<Folders>| here.merge(&there.unwrap_or_default()).merge(&change)).map_err(|e| if e.contains("not a record") { "too many folders".to_string() } else { e })?;
+        let merged = Self::write_own(mine, Personal::folders().as_str(), &|there: Option<Folders>| each::over(Some(&here), &here.merge(&change), there)).map_err(|e| if e.contains("not a record") { "too many folders".to_string() } else { e })?;
         self.local.own.folders = merged;
         self.save()
     }
@@ -1757,12 +1764,12 @@ impl Music {
     /// A star or rating on a track, album or artist of this library.
     pub fn mark(&mut self, mine: &Mine, item: &Item, star: bool, rating: Option<u8>, now: i64) -> Result<(), String> {
         let mut m = Marks::default();
-        let was = self.local.own.marks.get(&self.space).and_then(|m| m.items.get(&item.key()));
-        m.items.insert(item.key(), Mark { star, rating, at: after(now, was.map(|w| w.at)) });
+        let here = self.local.own.marks.get(&self.space).cloned().unwrap_or_default();
+        let was = here.items.get(&item.key()).map(|was| was.at);
+        m.items.insert(item.key(), Mark { star, rating, at: after(now, was) });
         if !m.valid() { return Err("not a mark".into()); }
         let n = Personal::marks(&self.space).ok_or("not a space")?;
-        let here = self.local.own.marks.get(&self.space).cloned().unwrap_or_default();
-        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Marks>| here.merge(&there.unwrap_or_default()).merge(&m))?;
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Marks>| each::over(Some(&here), &here.merge(&m), there))?;
         self.local.own.marks.insert(self.space.clone(), merged);
         self.save()
     }
@@ -1811,8 +1818,9 @@ impl Music {
     }
 
     pub fn set_settings(&mut self, mine: &Mine, s: Settings) -> Result<(), String> {
+        let here = self.local.own.settings.clone();
         let n = Personal::settings();
-        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Settings>| match there { Some(there) => s.merge(&there), None => s.clone() })?;
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Settings>| each::over(Some(&here), &s, there))?;
         self.local.own.settings = self.local.own.settings.merge(&merged);
         self.save()
     }

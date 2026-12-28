@@ -138,10 +138,11 @@ fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
     if let Some(one) = arrived::one(d, &e.id) {
         return Ok(Arc::unwrap_or_clone(one.raw));
     }
-    let raw = d.get_file(&message_file(e)).map_err(|err| {
+    let read = crate::drafts::saves(d).read(&message_file(e));
+    let raw = read.and_then(|t| t.ok_or_else(|| "not found".into())).map_err(|err| {
         eprintln!("mail: a message cannot be read: {err}");
         BEHIND.to_string()
-    })?;
+    })?.bytes;
     if blake3::hash(&raw).to_hex().as_str() != e.hash {
         return Err("that message was changed since it was taken in".to_string());
     }
@@ -660,7 +661,7 @@ impl MailExt for Device {
     fn mail(&self, op: &Mail) -> Result<Value, String> {
         // saving works locked: nothing above this needs the key
         match op {
-            Mail::DraftSave { id, text, on, now } => return crate::drafts::save(self, id, text, on.as_deref(), *now),
+            Mail::DraftSave { id, text, on } => return crate::drafts::save(self, id, text, on.as_deref()),
             Mail::DraftKeepOpen { open } => return crate::drafts::keep_open(&self.dir, open.as_ref()).map(|()| json!({ "ok": true })),
             _ => {}
         }
@@ -1000,10 +1001,11 @@ impl MailExt for Device {
         // or it is there and the app stopped before it was listed: under this
         // message's own id, the same but for its date, so that one is listed
         let of = format!("mail/{}.", entry.id);
-        let there = self.with_client(|c| Ok(c.list().into_iter().find_map(|l| Some(l.name.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()))))?;
+        let saves = crate::drafts::saves(self);
+        let there = saves.names(&of)?.into_iter().find_map(|n| Some(n.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()));
         match there {
             Some(hash) => entry.hash = hash,
-            None => self.by("mail").with_client_mut(|c| c.put(&message_file(&entry), &opened.raw).map(drop).map_err(|e| e.to_string()))?,
+            None => drop(saves.save(&message_file(&entry), &opened.raw, None).map_err(|e| e.to_string())?),
         }
         words::seen(self, said);
         lists::change(self, |index| {

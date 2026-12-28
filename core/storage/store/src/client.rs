@@ -29,7 +29,7 @@ mod based;
 mod listed;
 #[path = "last_word.rs"]
 mod last_word;
-pub use based::safe_name;
+pub use based::{safe_name, Saved};
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
