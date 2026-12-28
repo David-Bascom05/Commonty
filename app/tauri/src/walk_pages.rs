@@ -241,6 +241,8 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         _ => {}
     }
     let mut out = p.handle(action)?;
+    // a folder of this name goes into a space that has room for two more
+    if action["do"] == "import_plan" && action["paths"][0].as_str().is_some_and(|p| p.starts_with("Full/")) { out["fits"] = json!(2); }
     if action["edits"][0]["do"] == "put_back_row" && LOST.swap(false, Ordering::SeqCst) { out["lost"] = json!([action["edits"][0]["row"]]); }
     if let Some((page, l)) = WITH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|w| action["do"] == "open" && !w.1.is_empty()) {
         for n in out["tree"].as_array_mut().into_iter().flatten().filter(|n| n["id"] == **page) { n["section"] = json!("shared"); n["with"] = json!(l.len()); }

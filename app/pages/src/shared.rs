@@ -358,7 +358,18 @@ pub(crate) fn action(d: &Device, s: &Sitting, a: &Value) -> Option<Result<Value,
         (None, Some(_)) if a["do"] == "deleted" => return Some(Ok(json!({ "pages": [] }))),
         _ => return None,
     };
-    Some(run(d, s, &at, a))
+    Some(run(d, s, &at, a).and_then(|mut out| {
+        if a["do"] == "import_plan" { out["fits"] = json!(fits(d, s, &at)?); }
+        Ok(out)
+    }))
+}
+
+// How many pages and files a space still takes, those that wait here taken off, and a tenth
+// left for what people write meanwhile
+fn fits(d: &Device, s: &Sitting, at: &str) -> Result<usize, String> {
+    let (ns, dir) = s.memory(|p: &mut Places| p.all.get(at).map(|x| (x.ns.clone(), x.open.dir.clone()))).flatten().ok_or("locked")?;
+    let room = d.with_shared(ns, false, |c| c.room())?;
+    Ok((room - room / 10).saturating_sub(waiting(&dir)?.len()))
 }
 
 fn begin(d: &Device, s: &Sitting, record: &str) -> Result<String, String> {

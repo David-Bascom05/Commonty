@@ -111,6 +111,8 @@ impl Pages {
             let l: Vec<String> = self.all_nodes().into_iter().filter(|(s, n, p)| *s == section && *p == over && n.kind == "page" && n.title == name && n.children.is_empty()).map(|(_, n, _)| n.page).collect();
             l.into_iter().find(|p| !self.filled(p))
         });
+        let new = was.is_none();
+        let had = was.as_ref().map_or(0, |t| plan(t, &files).iter().filter(|s| here.contains(place(s).as_str())).count());
         let top = match was {
             Some(t) => { self.restore_page(&t)?; t }
             None => {
@@ -119,7 +121,7 @@ impl Pages {
                 t
             }
         };
-        Ok(json!({ "steps": plan(&top, &files), "top": top, "out": out }))
+        Ok(json!({ "steps": plan(&top, &files), "top": top, "new": new, "had": had, "out": out }))
     }
 
     // whether a page has more than the one empty line it was made with

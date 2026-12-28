@@ -13,6 +13,8 @@ description: Bring in Markdown, Notion or Evernote, and save a page as a file.
 
 A folder becomes one page with the others in it. Pictures and files that a text shows or links to come in with it, and a CSV file becomes a table.
 
+A shared space has room for a few thousand pages and files. If the folder has more, you are asked first, and can import what fits.
+
 A bar at the side counts the files. At the end it lists what did not come in, and why. You can import the same folder again: only what is missing is added, and pages you have changed stay as they are.
 
 ## Save a page
