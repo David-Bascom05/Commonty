@@ -27,6 +27,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
 
+mod here;
+pub use here::Kept;
+
 /// How stale a device's view of storage may be when it writes.
 pub const LAG: i64 = 86_400;
 /// How often the freeing pass runs on a device by itself (`weekly`).
