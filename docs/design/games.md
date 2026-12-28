@@ -235,7 +235,11 @@ its config like any other setting.
   changed since (`core/games/runner/src/shipped.rs`): the runner notes each
   file's size and time of last change when the install ends. In doubt a
   file is in the backup, and a server installed before there was such a note
-  is backed up whole.
+  is backed up whole. What a failed install fetched counts as the install's
+  if a try after it ends well, and as the server's own once the game has run
+  in between. Folders only tools write to (Steam's, Wine's and the like) are
+  left out; when the server has files of its own there, its console names
+  them.
 - A backup also holds the server's mods and the settings files its recipe
   names. A roll back puts those back only where they are missing: it takes no
   mod away and changes none, on or off, whatever its version.
