@@ -1128,19 +1128,32 @@ impl MailExt for Device {
         self.with_message(id, |raw| message::link(raw, index))
     }
 
-    // the newest member mail keys seen, kept in the app's data folder
+    // the member mail keys last seen, kept in the app's data folder and
+    // nowhere else
     fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String> {
-        let row = |(k, s, g): (String, u64, u64)| Some((commonty_accounts::users::hex32(&k).ok()?, s, g));
-        users.remember_mail_keys(&trust::read(&self.dir, trust::MAIL_KEYS, row)?);
+        use commonty_accounts::users::hex32;
+        let row = |(k, s, g): (String, u64, u64)| Some((hex32(&k).ok()?, s, g));
+        let seen = trust::read(&self.dir, trust::MAIL_KEYS, row)?;
+        // the keys only let more through: without them a count that began
+        // again is refused, as before. An earlier version may have moved the
+        // counts on since, and a key of another count says nothing
+        let row = |(k, s, g, key): (String, u64, u64, String)| Some(((hex32(&k).ok()?, s, g), hex32(&key).ok()?));
+        let keys: std::collections::HashMap<_, _> = trust::read(&self.dir, trust::MAIL_KEYS_WHOLE, row).unwrap_or_default().into_iter().collect();
+        users.remember_mail_keys(&seen.into_iter().map(|at| (at.0, at.1, at.2, keys.get(&at).copied())).collect::<Vec<_>>());
         Ok(())
     }
 
     fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String> {
-        let v: Vec<(String, u64, u64)> = users
-            .mail_keys_seen()
-            .into_iter()
-            .map(|(k, s, g)| (hex::encode(k), s, g))
-            .collect();
-        trust::write(&self.dir, trust::MAIL_KEYS, &v)
+        let seen = users.mail_keys_seen();
+        let v: Vec<(String, u64, u64)> = seen.iter().map(|(k, s, g, _)| (hex::encode(k), *s, *g)).collect();
+        trust::write(&self.dir, trust::MAIL_KEYS, &v)?;
+        let keys: Vec<(String, u64, u64, String)> = seen.iter().filter_map(|(k, s, g, key)| Some((hex::encode(k), *s, *g, hex::encode((*key)?)))).collect();
+        // one that is damaged begins anew, and a mail goes without it
+        let kept = trust::write(&self.dir, trust::MAIL_KEYS_WHOLE, &keys)
+            .or_else(|_| commonty_storage::kept::write_twice(&self.dir.join(trust::MAIL_KEYS_WHOLE), &serde_json::to_vec(&keys).unwrap_or_default()).map_err(|e| e.to_string()));
+        if let Err(e) = kept {
+            eprintln!("mail: the keys seen are not kept: {e}");
+        }
+        Ok(())
     }
 }

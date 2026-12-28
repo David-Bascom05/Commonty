@@ -13,6 +13,10 @@ use std::path::Path;
 pub const ORGS: &str = "access-orgs.json";
 pub const ACCESS_SEEN: &str = "access-seen.json";
 pub const MAIL_KEYS: &str = "mail-keys-seen.json";
+/// The keys themselves, each beside the count and generation it stands with in
+/// MAIL_KEYS. A file of its own: an earlier version takes a row of MAIL_KEYS
+/// with more in it for damage, and does not look at this one
+pub const MAIL_KEYS_WHOLE: &str = "mail-keys-whole.json";
 
 /// The rows kept as `name`, each read by `row`; none only when nothing ever
 /// was kept. One row that does not read makes the whole a damaged one: it
@@ -46,7 +50,7 @@ pub(crate) fn begin_again(dir: &Path) -> io::Result<()> {
         let rows = serde_json::from_slice::<Vec<Vec<serde_json::Value>>>(b).ok()?;
         rows.iter().all(|r| r.first().and_then(|k| k.as_str()).is_some_and(|k| k.len() == 64 && hex::decode(k).is_ok())).then_some(())
     };
-    for name in [ORGS, ACCESS_SEEN, MAIL_KEYS] {
+    for name in [ORGS, ACCESS_SEEN, MAIL_KEYS, MAIL_KEYS_WHOLE] {
         kept::give_up_damaged(&dir.join(name), keyed)?;
     }
     Ok(())
