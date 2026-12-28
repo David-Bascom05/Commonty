@@ -685,7 +685,8 @@ there only where Dictation is on and its speech model is on this computer.
   at an unlock and after each dictation it heard. Only the member's own
   devices can read it; boxes hold it sealed.
 - Nothing a device hears goes to another before the person said it may.
-  The first time a dictation would, Record asks once, naming the device,
+  The first time a dictation would, Record asks once, naming the device
+  and saying that a yes is for all the member's devices, later ones too,
   and records nothing meanwhile; the shortcut says to open Dictation for
   it. Dictation settings, "Let my other devices hear me", changes the
   answer. From the moment sound goes out, the Record page says "Heard by"
