@@ -41,6 +41,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed<T> :: pub position: u64
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed<T> :: pub writer: String
 crate: impl Adder
+crate: impl Adder :: pub fn print(&self, bytes: &mut dyn Read) -> std::io::Result<String>
 crate: impl Adder :: pub fn store(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags, small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64, same: &dyn Fn(&str) -> Option<String>) -> Result<Added, String>
 crate: impl Default for LibrarySettings
 crate: impl LostFile
@@ -55,6 +56,7 @@ crate: impl Music :: pub fn apply(&mut self, f: Fetched, standing: &dyn Fn(&str,
 crate: impl Music :: pub fn art(&self, b: &dyn Blobs, n: &str) -> Result<Arc<Vec<u8>>, String>
 crate: impl Music :: pub fn art_local(&self, n: &str) -> Option<Arc<Vec<u8>>>
 crate: impl Music :: pub fn art_missing(&self) -> Vec<String>
+crate: impl Music :: pub fn before(&self) -> Before
 crate: impl Music :: pub fn cache_played(&mut self, track: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn cache_queue(&mut self, queue: &[TrackRef]) -> Result<(), String>
 crate: impl Music :: pub fn cache_room(&mut self, cap: u64) -> Result<(), String>
@@ -71,6 +73,7 @@ crate: impl Music :: pub fn downloaded_bytes(&self) -> u64
 crate: impl Music :: pub fn downloads(&self) -> &BTreeMap<String, Download>
 crate: impl Music :: pub fn drop_cache(&mut self) -> Result<(), String>
 crate: impl Music :: pub fn edit(&mut self, b: &dyn Blobs, track: &str, f: impl FnOnce(&mut Track)) -> Result<(), String>
+crate: impl Music :: pub fn emptied_due(&self, now: i64) -> bool
 crate: impl Music :: pub fn empty_trash(&mut self, b: &dyn Blobs, ids: &[String], now: i64) -> Result<usize, String>
 crate: impl Music :: pub fn entry(&self, id: &str) -> Option<&Entry>
 crate: impl Music :: pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String>
@@ -97,8 +100,10 @@ crate: impl Music :: pub fn place_playlist(&mut self, mine: &Mine, playlist: &st
 crate: impl Music :: pub fn played(&mut self, mine: &Mine, device: &str, track: &str, at: i64, secs: u32) -> Result<bool, String>
 crate: impl Music :: pub fn playlist(&self, id: &str) -> Option<&Playlist>
 crate: impl Music :: pub fn playlists(&self) -> impl Iterator<Item = &Playlist>
+crate: impl Music :: pub fn positions(&self, f: &Fetched) -> BTreeSet<u64>
 crate: impl Music :: pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String>
 crate: impl Music :: pub fn put_art(&self, b: &dyn Blobs, bytes: &[u8]) -> Result<String, String>
+crate: impl Music :: pub fn put_back(&mut self, b: Before) -> Result<(), String>
 crate: impl Music :: pub fn queue(&self) -> Option<&Queue>
 crate: impl Music :: pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine, standing: &dyn Fn(&str, u64) -> Standing, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn refused(&self) -> &[Refused]
@@ -106,7 +111,7 @@ crate: impl Music :: pub fn release_saves(&self) -> Result<(), String>
 crate: impl Music :: pub fn remove(&mut self, b: &dyn Blobs, track: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn remove_server(&mut self, mine: &Mine, id: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn restore(&mut self, b: &dyn Blobs, track: &str) -> Result<(), String>
-crate: impl Music :: pub fn save_playlist(&mut self, mine: &Mine, p: Playlist) -> Result<(), String>
+crate: impl Music :: pub fn save_playlist(&mut self, mine: &Mine, mut p: Playlist) -> Result<(), String>
 crate: impl Music :: pub fn save_record(&mut self, mine: &Mine, mut r: Record) -> Result<(), String>
 crate: impl Music :: pub fn saved(&self) -> &Saved
 crate: impl Music :: pub fn servers(&self) -> &Servers
@@ -138,6 +143,7 @@ crate: pub const CACHE_PHONE: u64
 crate: pub const CLOCK_DOUBT: i64
 crate: pub const EMPTIED_HOLD: i64
 crate: pub const GRACE: i64
+crate: pub const KIND: &str
 crate: pub const LAG: i64
 crate: pub const MOST_READ: u64
 crate: pub const PART: u64
@@ -153,12 +159,15 @@ crate: pub fn open_change() -> serde_json::Value
 crate: pub mod mine
 crate: pub struct Added
 crate: pub struct Adder
+crate: pub struct Before(Local)
 crate: pub struct Fetched
 crate: pub struct LostFile
 crate: pub struct Mine<'a>(pub &'a dyn Blobs)
 crate: pub struct Music
 crate: pub struct OfflineFile
 crate: pub use commonty_storage_media::Blobs
+crate::each: pub fn of<T: Joinable>(base: Option<&T>, a: &T, b: &T) -> T
+crate::each: pub fn over<T: Joinable>(here: Option<&T>, mine: &T, there: Option<T>) -> T
 crate::fingerprint: impl Hasher
 crate::fingerprint: impl Hasher :: pub fn finish(&self) -> [u8; 32]
 crate::fingerprint: impl Hasher :: pub fn new(key: &[u8; 32]) -> Self

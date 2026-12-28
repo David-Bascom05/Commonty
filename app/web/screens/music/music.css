@@ -115,6 +115,8 @@
 .mu-actions { display: flex; align-items: center; gap: 20px; padding: 16px 28px; background: rgba(0, 0, 0, .12); }
 .mu-play { width: 56px; height: 56px; border: 0; border-radius: 28px; background: var(--mu-amber); color: var(--mu-dark); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; gap: 8px; font: 700 var(--t) var(--sans); }
 .mu-play.wide { width: auto; padding: 0 22px; }
+.mu-play .i-pause, .mu-play.playing .i-play { display: none; }
+.mu-play.playing .i-pause { display: inline-block; }
 .mu-play:hover:not(:disabled) { filter: brightness(1.08); }
 .mu-play:disabled { opacity: .5; cursor: default; }
 .mu-table { width: calc(100% - 24px); margin: 0 12px; border-collapse: collapse; font-size: var(--t); }
@@ -154,12 +156,12 @@
 .mu-seek:hover::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border-radius: 6px; background: #fff; }
 .mu-seek:focus-visible { outline: 2px solid var(--mu-amber); outline-offset: 4px; }
 .mu-right { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 4px; color: var(--mu-muted); font-size: 13px; }
-.mu-bar c-iconbutton { position: relative; }
+.mu-bar c-iconbutton, .mu-actions c-iconbutton { position: relative; }
 .mu-bar c-iconbutton.small button { width: 36px; height: 36px; color: var(--mu-soft); }
 .mu-bar c-iconbutton button:hover:not(:disabled) { background: none; color: var(--mu-ink); }
 /* on: amber, with a dot under it */
-.mu-bar c-iconbutton button[aria-pressed="true"], .mu-bar c-iconbutton button[aria-pressed="true"]:hover:not(:disabled) { background: none; color: var(--mu-amber); }
-.mu-bar c-iconbutton:has([aria-pressed="true"])::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--mu-amber); pointer-events: none; }
+.mu-bar c-iconbutton button[aria-pressed="true"], .mu-bar c-iconbutton button[aria-pressed="true"]:hover:not(:disabled), .mu-actions c-iconbutton button[aria-pressed="true"], .mu-actions c-iconbutton button[aria-pressed="true"]:hover:not(:disabled) { background: none; color: var(--mu-amber); }
+.mu-bar c-iconbutton:has([aria-pressed="true"])::after, .mu-actions c-iconbutton:has([aria-pressed="true"])::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--mu-amber); pointer-events: none; }
 .mu-castto { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mu-amber); font-weight: 600; }
 .mu-loud { display: flex; align-items: center; gap: 4px; }
 .mu-loud c-slider { width: 96px; --accent: var(--mu-ink); --edge: var(--mu-line); }
@@ -344,3 +346,13 @@ button.mu-hubcover { cursor: pointer; }
 /* the kit's round buttons, on Music's dark */
 .mu-page c-iconbutton button { color: var(--mu-soft); border-radius: 50%; }
 .mu-page c-iconbutton button:hover, .mu-page c-iconbutton button[aria-expanded="true"] { background: var(--mu-lift); color: var(--mu-ink); }
+
+/* the watched folders on Music's settings page (shared/take/watched.js) */
+.mu-watched { display: grid; gap: var(--s3); }
+.mu-watched-line { display: flex; align-items: center; gap: var(--s3); padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.mu-watched-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mu-watched-status { margin: 0; color: var(--ink-4); }
+.mu-watched-tools { display: flex; gap: var(--s4); flex-wrap: wrap; }
+.mu-fade { padding: 12px 16px; }
+.mu-fade small { color: var(--ink-3); }
+.mu-bands { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 32px; padding: 16px; }

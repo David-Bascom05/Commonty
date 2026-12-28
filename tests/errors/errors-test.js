@@ -118,6 +118,8 @@ async function run() {
     await settle();
     late();
     await slow;
+    // and one asked by what goes on behind the page, a draft saved again
+    await invoke("mail", { action: { do: "list" } }).catch(() => 0);
     // what a screen that is gone still says: an error it had before, one in
     // more words, a word after something done, and a dialog
     await toast(before, "error");

@@ -19,6 +19,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_shared_take::picked::{read_whole, Picked};
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
@@ -42,7 +43,7 @@ use commonty_storage::keys::{DeviceKey, KeySigner};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 #[cfg(not(target_os = "android"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 pub const INDEX: &str = commonty_app_device::reads::MAIL_INDEX;
@@ -137,10 +138,11 @@ fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
     if let Some(one) = arrived::one(d, &e.id) {
         return Ok(Arc::unwrap_or_clone(one.raw));
     }
-    let raw = d.get_file(&message_file(e)).map_err(|err| {
+    let read = crate::drafts::saves(d).read(&message_file(e));
+    let raw = read.and_then(|t| t.ok_or_else(|| "not found".into())).map_err(|err| {
         eprintln!("mail: a message cannot be read: {err}");
         BEHIND.to_string()
-    })?;
+    })?.bytes;
     if blake3::hash(&raw).to_hex().as_str() != e.hash {
         return Err("that message was changed since it was taken in".to_string());
     }
@@ -321,8 +323,7 @@ pub trait MailExt {
     ) -> Result<Sent, String>;
     #[allow(clippy::too_many_arguments)]
     fn keep_sent(&self, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
-    #[cfg(not(target_os = "android"))]
-    fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>;
+    fn attach_picked(&self, files: &[DraftFile], picked: &[Picked]) -> Result<Value, String>;
     fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>;
     #[cfg(not(target_os = "android"))]
@@ -660,7 +661,7 @@ impl MailExt for Device {
     fn mail(&self, op: &Mail) -> Result<Value, String> {
         // saving works locked: nothing above this needs the key
         match op {
-            Mail::DraftSave { id, text, on, now } => return crate::drafts::save(self, id, text, on.as_deref(), *now),
+            Mail::DraftSave { id, text, on } => return crate::drafts::save(self, id, text, on.as_deref()),
             Mail::DraftKeepOpen { open } => return crate::drafts::keep_open(&self.dir, open.as_ref()).map(|()| json!({ "ok": true })),
             _ => {}
         }
@@ -1000,10 +1001,11 @@ impl MailExt for Device {
         // or it is there and the app stopped before it was listed: under this
         // message's own id, the same but for its date, so that one is listed
         let of = format!("mail/{}.", entry.id);
-        let there = self.with_client(|c| Ok(c.list().into_iter().find_map(|l| Some(l.name.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()))))?;
+        let saves = crate::drafts::saves(self);
+        let there = saves.names(&of)?.into_iter().find_map(|n| Some(n.strip_prefix(&of)?.strip_suffix(".eml")?.to_string()));
         match there {
             Some(hash) => entry.hash = hash,
-            None => self.by("mail").with_client_mut(|c| c.put(&message_file(&entry), &opened.raw).map(drop).map_err(|e| e.to_string()))?,
+            None => drop(saves.save(&message_file(&entry), &opened.raw, None).map_err(|e| e.to_string())?),
         }
         words::seen(self, said);
         lists::change(self, |index| {
@@ -1020,19 +1022,9 @@ impl MailExt for Device {
     }
 
     /// A draft's files and those the person picked, each kept on this device
-    #[cfg(not(target_os = "android"))]
-    fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String> {
+    fn attach_picked(&self, files: &[DraftFile], picked: &[Picked]) -> Result<Value, String> {
         self.account_key()?;
-        let mut picked = Vec::new();
-        for p in paths {
-            let size = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.len() as usize;
-            if size > message::MOST {
-                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
-            }
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            picked.push((name, std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?));
-        }
-        self.attach_files(files, picked)
+        self.attach_files(files, read_whole(picked, message::MOST as u64, message::TOO_LARGE)?)
     }
 
     /// Files to attach as (name, bytes), however they were picked
@@ -1042,12 +1034,12 @@ impl MailExt for Device {
         let mut kept = files.to_vec();
         for (name, bytes) in picked {
             if bytes.len() > message::MOST {
-                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+                return Err(message::TOO_LARGE.into());
             }
             let name = message::safe_file_name(&name);
             all.push(Attached { mime: message::mime_for(&name).into(), name: name.clone(), bytes });
             if !message::fits(&all, "") {
-                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+                return Err(message::TOO_LARGE.into());
             }
             kept.push(crate::drafts::keep_file(self, &name, &all[all.len() - 1].bytes)?);
         }

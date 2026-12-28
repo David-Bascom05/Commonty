@@ -7,8 +7,8 @@
 //!   saving refuses to write over what it could not read;
 //! - two devices' copies, and the conflict copies sync leaves, are merged,
 //!   never one dropped (`Memory::merge`, `Corrections::merge`);
-//! - saving reads what is there, merges, then writes, so a stale device
-//!   cannot erase a newer one.
+//! - saving merges with what is there, then writes, so a stale device cannot
+//!   erase a newer one; what is only on another device is joined later.
 
 use crate::corrections::Corrections;
 use crate::memory::Memory;
@@ -26,10 +26,40 @@ pub enum LoadError {
     Corrupt(String),
 }
 
+/// Two copies of a file as one, whichever way round; none if one of them is
+/// not that file. What both came from is not needed: each says by itself what
+/// was added, changed and taken away when
+pub type Join = fn(Option<&[u8]>, &[u8], &[u8]) -> Option<Vec<u8>>;
+
+/// How the file `name` is joined
+pub fn join_of(name: &str) -> Option<Join> {
+    match name {
+        MEMORY_FILE => Some(|_, a, b| joined(a, b, Memory::merge)),
+        CORRECTIONS_FILE => Some(|_, a, b| joined(a, b, Corrections::merge)),
+        _ => None,
+    }
+}
+
+fn joined<T: serde::de::DeserializeOwned + serde::Serialize>(a: &[u8], b: &[u8], merge: fn(&T, &T) -> T) -> Option<Vec<u8>> {
+    let (a, b) = (serde_json::from_slice(a).ok()?, serde_json::from_slice(b).ok()?);
+    serde_json::to_vec(&merge(&a, &b)).ok()
+}
+
 pub trait Store {
     /// Ok(None): there is no such file yet. Err: it could not be read.
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
+    /// `bytes` joined with what is stored, and written. What is only elsewhere
+    /// may be joined later; what does not read is an error, and nothing is
+    /// written. The file as it now is
+    fn join_in(&self, name: &str, join: Join, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        let mut all = bytes.to_vec();
+        for b in self.get(name)?.into_iter().chain(self.conflict_copies(name)?) {
+            all = join(None, &b, &all).ok_or_else(|| format!("{name} does not read"))?;
+        }
+        self.put(name, &all)?;
+        Ok(all)
+    }
     /// The copies sync kept beside `name` when two devices wrote it at once.
     fn conflict_copies(&self, _name: &str) -> Result<Vec<Vec<u8>>, String> {
         Ok(vec![])
@@ -80,14 +110,11 @@ pub fn load_memory(s: &dyn Store) -> Result<Memory, LoadError> {
     Ok(read_all::<Memory>(s, MEMORY_FILE)?.into_iter().reduce(|a, b| a.merge(&b)).unwrap_or_default())
 }
 
-/// Merges `m` with what is stored, then writes. Refuses (and writes nothing)
-/// if what is stored cannot be read. Returns what was written, so the
-/// caller carries on with the merged memory.
+/// Merges `m` with what is stored, then writes (`Store::join_in`). Refuses
+/// (and writes nothing) if what is stored is not a memory. Returns what was
+/// written, so the caller carries on with the merged memory.
 pub fn save_memory(s: &dyn Store, m: &Memory) -> Result<Memory, String> {
-    let stored = load_memory(s).map_err(|e| format!("not saved: {e:?}"))?;
-    let merged = stored.merge(m);
-    s.put(MEMORY_FILE, &serde_json::to_vec(&merged).map_err(|e| e.to_string())?)?;
-    Ok(merged)
+    save(s, MEMORY_FILE, m)
 }
 
 pub fn load_corrections(s: &dyn Store) -> Result<Corrections, LoadError> {
@@ -95,8 +122,12 @@ pub fn load_corrections(s: &dyn Store) -> Result<Corrections, LoadError> {
 }
 
 pub fn save_corrections(s: &dyn Store, c: &Corrections) -> Result<Corrections, String> {
-    let stored = load_corrections(s).map_err(|e| format!("not saved: {e:?}"))?;
-    let merged = stored.merge(c);
-    s.put(CORRECTIONS_FILE, &serde_json::to_vec(&merged).map_err(|e| e.to_string())?)?;
-    Ok(merged)
+    save(s, CORRECTIONS_FILE, c)
+}
+
+fn save<T: serde::de::DeserializeOwned + serde::Serialize>(s: &dyn Store, name: &str, mine: &T) -> Result<T, String> {
+    let join = join_of(name).ok_or("not one of Monty's files")?;
+    let bytes = serde_json::to_vec(mine).map_err(|e| e.to_string())?;
+    let now = s.join_in(name, join, &bytes).map_err(|e| format!("not saved: {e}"))?;
+    serde_json::from_slice(&now).map_err(|e| e.to_string())
 }

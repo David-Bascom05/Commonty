@@ -11,9 +11,9 @@ const byName = (a, b) => a.name.localeCompare(b.name);
 const MOST = 100; // letters of a name
 
 // `library()` as it is now; `change(op, here)` keeps an op, `here` being the
-// library with it done; `menu(button, items)`; `show(view)`; `trash(song)`; `radio(song)`
+// library with it done; `menu(button, items)`; `show(view)`; `trash(song)`, where `trashes(song)`; `radio(song)`
 // `queueing(what, name)`: a menu's ways to put songs in the queue
-export function playlists({ library, change, menu, show, trash, radio, queueing }) {
+export function playlists({ library, change, menu, show, trash, trashes, radio, queueing }) {
   // a name asked for; `keep(name)` once there is one
   function ask(title, yes, value, keep) {
     const f = el("c-field", { label: "Name", value });
@@ -72,8 +72,8 @@ export function playlists({ library, change, menu, show, trash, radio, queueing 
       { label: "Start radio", onpick: () => radio(song) },
       { label: "Add to a playlist…", onpick: () => addTo(button, [song]) },
       p ? { label: "Remove from this playlist", onpick: () => change({ op: "take", id: p.id, at, song }, edit(p.id, (x) => ({ tracks: x.tracks.filter((_, i) => i !== at) }))) } : null,
-      // a catalogue's song is nobody's to throw away
-      song.includes("/") ? null : { label: "Move to Trash", onpick: () => trash(song) }]),
+      // a catalogue's song is nobody's to throw away, nor one of a library the person only reads or does not see here
+      !trashes(song) ? null : { label: "Move to Trash", onpick: () => trash(song) }]),
     addTo,
   };
 }

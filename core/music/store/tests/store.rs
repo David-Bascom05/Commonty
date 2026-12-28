@@ -371,8 +371,9 @@ fn merges_are_the_same_whatever_order_devices_meet() {
     let t2 = add(&mut one, &lib, &bytes(200, 2), None, "T2");
     two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     one.mark(&Mine(&mine), &Item::Track(t1.clone()), true, Some(4), 100).unwrap();
-    two.mark(&Mine(&mine), &Item::Track(t2.clone()), true, None, 101).unwrap();
+    // before it has read the other's: the later of the two
     two.mark(&Mine(&mine), &Item::Track(t1.clone()), false, Some(2), 99).unwrap();
+    two.mark(&Mine(&mine), &Item::Track(t2.clone()), true, None, 101).unwrap();
     one.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     for m in [&one, &two] {
@@ -380,6 +381,9 @@ fn merges_are_the_same_whatever_order_devices_meet() {
         assert_eq!((marks.items[&format!("t:{t1}")].star, marks.items[&format!("t:{t1}")].rating), (true, Some(4)));
         assert!(marks.items[&format!("t:{t2}")].star);
     }
+    // on top of what is known here a person's change stands, whatever the clocks say
+    two.mark(&Mine(&mine), &Item::Track(t2.clone()), true, Some(1), 50).unwrap();
+    assert_eq!(two.marks("me").unwrap().items[&format!("t:{t2}")].rating, Some(1));
     // history: each device its own month, merged; nothing lost, once each
     assert!(one.played(&Mine(&mine), "laptop", &t1, 1_000, 200).unwrap());
     assert!(two.played(&Mine(&mine), "phone", &t1, 2_000, 200).unwrap());
@@ -666,7 +670,7 @@ fn the_family_library_is_one_thing_per_record() {
     assert_eq!(commonty_music_store::family_thing(&a).len(), 64);
     let want: String = blake3::derive_key("commonty music family library v1", &a).iter().map(|x| format!("{x:02x}")).collect();
     assert_eq!(commonty_music_store::family_thing(&a), want);
-    assert_eq!(commonty_music_store::open_change(), serde_json::json!({"do": "open", "service": "music"}));
+    assert_eq!(commonty_music_store::open_change(), serde_json::json!({"do": "open", "service": "kind-5"}));
 }
 
 // Lyrics, look-ups and the library's settings fold by the rights as entries
@@ -1656,4 +1660,44 @@ fn records_changed_in_the_middle_of_a_refresh_keep_both_devices_words() {
     t.look(&mut a, 500);
     t.look(&mut b, 500);
     assert_eq!((ids(&a), ids(&b)), (vec!["r2".to_string()], vec!["r2".to_string()]), "and the next read agrees");
+}
+
+// a word said while the clock was ahead is no longer than the next one: each
+// is dated after the one it replaces, on this device and on the others
+#[test]
+fn what_was_said_while_the_clock_was_ahead_can_be_said_anew() {
+    const AHEAD: i64 = 1_000_000;
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let (mut one, mut two) = (own(d1.path(), 1), own(d2.path(), 2));
+    let t = add(&mut one, &lib, &bytes(100, 1), None, "T");
+    let on = Item::Track(t);
+    let feed = "https://example.org/feed";
+    let mut wrong = Vec::new();
+    // the clock set right, and two words within one second
+    for (what, then) in [("ahead", AHEAD), ("the same second", 100)] {
+        one.mark(&Mine(&mine), &on, true, Some(5), then).unwrap();
+        one.mark(&Mine(&mine), &on, false, Some(2), 100).unwrap();
+        two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+        for m in [&one, &two] {
+            let k = &m.marks("me").unwrap().items[&on.key()];
+            if (k.star, k.rating) != (false, Some(2)) { wrong.push(format!("star, {what}")); }
+        }
+    }
+    let gone = |m: &Music| m.subscriptions().feeds[feed].removed;
+    let place = |m: &Music| m.subscriptions().feeds[feed].played["e"].ms;
+    one.subscribe(&Mine(&mine), feed, "Show", AHEAD).unwrap();
+    one.listened(&Mine(&mine), feed, "e", 9_000, true, AHEAD).unwrap();
+    one.listened(&Mine(&mine), feed, "e", 4_000, false, 100).unwrap();
+    if place(&one) != 4_000 { wrong.push("the place in an episode".into()); }
+    one.unsubscribe(&Mine(&mine), feed, 100).unwrap();
+    if !gone(&one) { wrong.push("unfollowing".into()); }
+    one.unsubscribe(&Mine(&mine), feed, AHEAD * 2).unwrap();
+    one.subscribe(&Mine(&mine), feed, "Show", 101).unwrap();
+    if gone(&one) { wrong.push("following again".into()); }
+    let server = commonty_music_store::mine::Source { name: "S".into(), base: "https://example.org".into(), user: "u".into(), password: "p".into(), added: 0, at: AHEAD, removed: false };
+    one.add_server(&Mine(&mine), "s1", server).unwrap();
+    one.remove_server(&Mine(&mine), "s1", 100).unwrap();
+    if !one.servers().items["s1"].removed { wrong.push("removing a server".into()); }
+    assert!(wrong.is_empty(), "the old word stood: {wrong:?}");
 }
