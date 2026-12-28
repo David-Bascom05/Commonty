@@ -670,7 +670,7 @@ fn a_link_nobody_here_had_read_is_said_again() {
         // a's next change of who may write meets what is left over
         let next = if holds { "b" } else { "a" };
         let gone = c.store().unwrap().log();
-        let mut change = |db: &Db| if holds { db.syncer().unwrap().sync_at(&boxes, days(1)) } else { db.store().unwrap().remove(&boxes, gone) };
+        let change = |db: &Db| if holds { db.syncer().unwrap().sync_at(&boxes, days(1)) } else { db.store().unwrap().remove(&boxes, gone) };
         if stops {
             *place.last.lock().unwrap() = Some(left.clone());
             assert!(change(&a).is_err());

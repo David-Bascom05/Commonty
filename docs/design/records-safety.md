@@ -238,7 +238,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58. **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does.
 
@@ -278,11 +278,13 @@ Exactly: every batch the remover had applied still counts. While a box holds som
 the removed writer that cannot be read here (a batch or page gone bad or lost, one under
 a key that has not come, one that waits for another), the removal waits: a device that has
 it puts it back, and a later sync removes the writer by itself. After 180 days it is
-removed as it stands, as a silent one is. Until then what that writer still gets onto a
-box counts. A last batch lost whole on every box leaves no sign, and is not waited for.
+removed as it stands, as a silent one is. What is waited for is fixed when the wait
+begins, by the name of the last batch there is a sign of: names tell bytes, and each
+batch names the one before. So nothing that writer puts on a box meanwhile is read here,
+and it is closed at that batch. A last batch lost whole on every box leaves no sign, and is not waited for.
 Rests on *Crypto*. Code: `remove`, `drop_departed`, `close`. Today: model
 (`accepted_stays`: what was applied stays); the waiting is tested (`hunt.rs`,
-`deletes.rs`). **Was false**: 55.
+`deletes.rs`; that one who left can use no wait to write on: `hunt.rs`). **Was false**: 55.
 
 **F3. Who may only read changes nothing and stands in nobody's way.**
 Exactly: no batch, agreement or link signed by a reader changes what another device
@@ -297,7 +299,7 @@ changes and all it had applied, can go on writing, and never deletes on that mem
 word alone.
 Rests on *Crypto*. Code: `ready`, `settled`, `publish`, `read_chain`. Today: tested
 by a member in the simulator that keeps to no rule, and by `rules.rs` check by check.
-**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49, 58. **Known and open**: a link by a member since removed, read by nobody
+**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49, 59. **Known and open**: a link by a member since removed, read by nobody
 before, that removes someone still listed, blocks further changes of who may write.
 
 ## G. A box can delay, and nothing more
@@ -488,7 +490,8 @@ Each was red before its mend.
 | 55 | F2 | A device that could not read all yet (a page or a batch gone bad on the box) removed a writer, pressed or by itself, at what it had read: the rest, which others had, went |
 | 56 | G2, H2 | The box lost one link of who may write, and a new device joined there: the devices that knew the list never synced again |
 | 57 | G2, H2 | A link left over on the box after a lost one, which nobody here had read, stood in the way of every later change of who may write |
-| 58 | C3, F4 | A member could vouch for a checkpoint that held values under another's name, a count too |
+| 58 | E1 | A device taken off the list by hand, its account still there, was not told which of its changes no longer count |
+| 59 | C3, F4 | A member could vouch for a checkpoint that held values under another's name, a count too |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
