@@ -564,7 +564,7 @@ impl Syncing<'_> {
                 Some(there) if there != sealed => {
                     self.read_chain(b)?;
                     if self.chain.length == link.number {
-                        self.build_on_departed(b)?;
+                        self.build_on_departed(b, true)?;
                     }
                     if self.chain.length == link.number {
                         self.clear_left_over(b)?;
@@ -583,8 +583,8 @@ impl Syncing<'_> {
     /// A writer since removed may have left a link nobody here had read: the
     /// box takes each number once, so the next change has to follow it or
     /// there is never another. Followed only if it can hurt no one, and taken
-    /// off the box if it can
-    fn build_on_departed(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+    /// off the box if it can (`clear`: the first box, which orders the list)
+    fn build_on_departed(&mut self, b: &dyn PieceStore, clear: bool) -> Result<(), Error> {
         loop {
             let name = self.keys.link_name(self.chain.length);
             let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { break };
@@ -593,7 +593,9 @@ impl Syncing<'_> {
             }
             let Some(link) = crate::chain::Link::decode(&plain) else { break };
             if !self.harmless(b, &link.change, &signer)? {
-                self.away(|| b.delete(&name))?;
+                if clear {
+                    self.away(|| b.delete(&name))?;
+                }
                 break;
             }
             self.take_link(plain)?;
@@ -976,8 +978,13 @@ impl Syncing<'_> {
                 parts = self.forked(&able)?;
             }
         }
-        if let Some((from, _)) = parts {
+        if let Some((from, there)) = parts {
             self.note_fork(from)?;
+            // its writer went on from another than the one before it here: they
+            // parted before that, under batches that are gone from the box
+            if there.get(&from).is_some_and(|bytes| !self.replica.goes_on(from, bytes)) {
+                self.parted()?;
+            }
             // what is under a checkpoint is no longer there to compare: it may
             // part earlier than the batches show
             for b in &able {
@@ -1009,6 +1016,11 @@ impl Syncing<'_> {
             // again where it can be told what changed meanwhile. The app goes
             // on writing into the old log until the switch, which takes it all
             if moving {
+                // first the last word of those who left, or a checkpoint settled
+                // under it would be refused, and older changes made again on top
+                for (i, b) in able.iter().enumerate() {
+                    self.build_on_departed(*b, i == 0 && first.is_some())?;
+                }
                 let there = self.fetch(&able)?;
                 let closing = self.closing;
                 self.move_on(true, closing, there)?;
@@ -1049,9 +1061,8 @@ impl Syncing<'_> {
                     again = true;
                     continue;
                 }
-                if self.tried() > self.sent() {
-                    self.keep_local("uncounted", &[1])?;
-                }
+                // and it may have sent what is here, too
+                self.keep_local("uncounted", &[1])?;
                 self.note_fork(self.sent().min(self.replica.own_whole_to()))?;
             }
             // a pull may find only now that a copy wrote on: dealt with at once
@@ -1119,7 +1130,7 @@ impl Syncing<'_> {
         // removed too: what was sent past the end would be nobody's
         if let Some(first) = first {
             self.read_chain(first)?;
-            self.build_on_departed(first)?;
+            self.build_on_departed(first, true)?;
         }
         // the other boxes hear of it now, not at the next sync: there may be
         // none, and the first box may be the one that is lost
@@ -1536,6 +1547,14 @@ impl Syncing<'_> {
                     x.0 < whole
                 });
             }
+            // nor any that goes on from another than the one here: what is under it
+            // is gone from the box, and was not what is here
+            if log == mine && (self.accepts)(&self.keys.device.public()) == Standing::Now {
+                if let Some(at) = fetched.iter().position(|(n, bytes)| !self.replica.goes_on(*n, bytes)) {
+                    fetched.truncate(at);
+                    self.parted()?;
+                }
+            }
             for (n, bytes) in fetched {
                 self.replica.receive(log, n, &bytes);
             }
@@ -1870,7 +1889,9 @@ impl Syncing<'_> {
     fn gather(&mut self, able: &[&dyn PieceStore]) {
         let log = self.replica.log;
         let from = self.sent().max(self.tried());
-        if self.one_by_one || self.replica.applied().get(&log).map_or(0, |h| h.count) <= from.saturating_add(1) {
+        // nor before it has joined, when none is sent: joined to more than an
+        // earlier self of this folder sent, they could not be told from those
+        if self.one_by_one || !self.chain.signers.contains_key(&log) || self.replica.applied().get(&log).map_or(0, |h| h.count) <= from.saturating_add(1) {
             return;
         }
         let dir = self.keys.log_dir(&log);

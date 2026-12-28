@@ -546,14 +546,19 @@ fn others_act_in_the_middle_of_a_sync() {
     }
     let (from, n) = (env("BETWEEN_FROM", 0), env("BETWEEN_SEEDS", 60));
     let next = AtomicU64::new(from);
+    // and one that once counted a play twice: a later self of the folder had sent
+    // it, and only a batch past a gap still told so
+    let known = [4014670];
     let wrong: Mutex<BTreeMap<String, (u64, u64, String)>> = Mutex::default();
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
             s.spawn(|| loop {
-                let seed = next.fetch_add(1, Ordering::Relaxed);
-                if seed >= from + n {
-                    break;
-                }
+                let at = next.fetch_add(1, Ordering::Relaxed);
+                let seed = match at.checked_sub(from + n) {
+                    None => at,
+                    Some(i) if i < known.len() as u64 => known[i as usize],
+                    Some(_) => break,
+                };
                 if let Some((kind, said)) = goes_wrong(seed, &Less::default()) {
                     wrong.lock().unwrap().entry(kind).or_insert((0, seed, said)).0 += 1;
                 }
