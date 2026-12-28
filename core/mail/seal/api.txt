@@ -83,6 +83,7 @@ crate::monty: pub struct MailApp :: pub place: String
 crate::monty: pub struct MailApp :: pub selected: Vec<String>
 crate::monty: pub struct MailApp :: pub visible: Vec<Entry>
 crate::open: #[derive(Clone, Debug)] pub struct Opened
+crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub claimed: Option<Key>
 crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub id: Id
 crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub origin: Origin
 crate::open: #[derive(Clone, Debug)] pub struct Opened :: pub raw: Vec<u8>
