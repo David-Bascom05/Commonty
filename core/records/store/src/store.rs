@@ -674,6 +674,11 @@ impl Syncing<'_> {
         }
         if let Some(from) = self.forked(&able)? {
             self.note_fork(from)?;
+            // what is under a checkpoint is no longer there to compare: it may
+            // part earlier than the batches show
+            for b in &able {
+                self.settled_apart(*b)?;
+            }
         }
         let listed = self.listed();
         let links;
@@ -961,6 +966,34 @@ impl Syncing<'_> {
         Ok(at.into_iter().find(|(_, objects)| objects.len() > 1).map(|x| x.0))
     }
 
+    /// Whether a box's settled checkpoint counted other batches of this
+    /// device's log than those here: noted, to be made again in a new one
+    fn apart(&mut self, head: &[u8]) -> Result<bool, Error> {
+        let sent = self.sent();
+        if !self.replica.own_differs(head, sent) {
+            return Ok(false);
+        }
+        let agreed = self.replica.settled().and_then(|c| c.frontier.get(&self.replica.log).map(|h| h.count)).unwrap_or(0);
+        // what of it was counted cannot be told: the person says for those
+        // that would add up twice
+        self.keep_local("uncounted", &[1])?;
+        self.note_fork(sent.min(agreed))?;
+        Ok(true)
+    }
+
+    /// The same, asked of the latest checkpoint on `b` a listed writer put there
+    fn settled_apart(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let mut settled = self.settled(b)?;
+        while let Some((_, log, name)) = settled.pop() {
+            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            if self.chain.signers.get(&log) == Some(&signer) {
+                self.apart(&plain)?;
+                break;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         // the settled checkpoint first: the batches under it may be gone. Only
         // only those [`Store::settled`] believes
@@ -978,13 +1011,7 @@ impl Syncing<'_> {
             // one that counted other batches of this log than those here: a
             // copy of this device wrote them. Not taken up, or what was written
             // here would go with it
-            let sent = self.sent();
-            if self.replica.own_differs(&plain, sent) {
-                let agreed = self.replica.settled().and_then(|c| c.frontier.get(&self.replica.log).map(|h| h.count)).unwrap_or(0);
-                // what of it was counted cannot be told: the person says for
-                // those that would add up twice
-                self.keep_local("uncounted", &[1])?;
-                self.note_fork(sent.min(agreed))?;
+            if self.apart(&plain)? {
                 break;
             }
             if !self.replica.would_take(&plain) {

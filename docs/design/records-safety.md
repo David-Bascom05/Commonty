@@ -238,7 +238,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32.
+false**: 2, 4, 26, 32, 37, 38, 44.
 
 **E2. A change made again is the same change.**
 Exactly: it has the value, the kind, the amount and the writer's time of the first,
@@ -458,6 +458,7 @@ Each was red before its mend.
 | 41 | C3, F4 | A member could write over what another had counted before it joined again |
 | 42 | A4 | Opened again after a failed sync, a store went on over what the disk never got |
 | 43 | I1 | A read copy that could not be replaced was added to, and then passed for the present one |
+| 44 | E1 | On a folder put back from an older copy, a change written before the next sync was lost where a checkpoint had settled over its number |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
