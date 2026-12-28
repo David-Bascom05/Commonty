@@ -626,6 +626,7 @@ crate::played: pub struct Played :: pub total: u64
 crate::privnet: #[cfg(target_os = "linux")] pub use system::helper
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn :: pub all: bool
+crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn :: pub orgs: BTreeSet<[u8; 32]>
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn :: pub owners: BTreeSet<[u8; 32]>
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct LetIn :: pub things: BTreeSet<String>
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct ServerList

@@ -392,7 +392,8 @@ says plainly what each protects.
     accept by key, datagrams).
   - Three kinds of network (decided 2026-12-09): a member's own (their
     devices and everything they run), an organisation's (everything it
-    runs, and the devices of everyone whose rung is Write or above), and a
+    runs, and the devices of everyone whose rung is Write or above who accepted
+    it, accounts.md, Organisations), and a
     game server's (the server, and the devices of everyone who may join it:
     owner, managers, invited members, invited guests). On a game server's
     network each player reaches the server and nobody else; guests have no

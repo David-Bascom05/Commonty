@@ -621,6 +621,84 @@ fn ones_own_servers_are_asked_about_never_and_an_organisations_as_anybodys() {
     assert_eq!(on(), of(&["acme", "ann", "club", "guild"]));
 }
 
+// An organisation somebody added a person to: their devices take part in its
+// network, and join its game servers, by their own yes and until they are out
+// of it; added again, they are asked again. Their founder is never asked
+#[test]
+fn an_organisation_is_joined_by_the_persons_own_yes() {
+    use commonty_accounts_core::access::Kind;
+    let (w, p) = World::new(&["ann", "cat"]);
+    let (ann, cat) = (&p[0], &p[1]);
+    let me = ann.with_client(|c| Ok(c.device_key().public())).unwrap();
+    let found = |d: &Device, name: &str| {
+        let key = d.with_client(|c| Ok(c.device_key())).unwrap();
+        let (who, by, users) = (d.account_key().unwrap(), commonty_app_device::signin::Speak(key.as_ref()), d.users().unwrap());
+        let org = users.found(&who, &by, name).unwrap();
+        let id = users.access_create(&who, &by, &org, Kind::Work).unwrap();
+        users.access_read(&id, &who, &by).unwrap();
+        (org, id)
+    };
+    let ((acme, record), _) = (found(cat, "acme"), found(ann, "guild"));
+    let change = |op: Value| {
+        let key = cat.with_client(|c| Ok(c.device_key())).unwrap();
+        let (who, by, users) = (cat.account_key().unwrap(), commonty_app_device::signin::Speak(key.as_ref()), cat.users().unwrap());
+        let at = || users.access_read(&record, &who, &by).unwrap().changes.len() as u64;
+        users.access_change(&record, at(), &who, &by, &op).unwrap();
+        at();
+    };
+    let t = now();
+    let work = commonty_accounts_guests::game_thing(&acme, "work");
+    let placed = commonty_network::book::Placement {
+        owner: hex::encode(acme), name: "work".into(), kind: "game-server".into(), carrier: hex::encode([31; 32]), thing: work, until: t + 3600, seq: 1, gone: false,
+    };
+    let placed = commonty_network::kept::Rec::Placement(commonty_network::book::sign(&SigningKey::from_bytes(&[88; 32]), &placed)).encode();
+    let keeper = ann.privnet.keeper(&ann.dir, Some(signers(&w))).unwrap();
+    let chain = |d: &Device| d.with_client(|c| Ok(commonty_network::kept::chain_record(c.account()))).unwrap();
+    let hear = || {
+        for d in [ann, cat] {
+            d.fresh_state().unwrap();
+            d.offer_records();
+        }
+        keeper.take(&[cat.feed.offered(), ann.feed.offered(), vec![chain(ann), chain(cat), placed.clone()]].concat(), now());
+    };
+    let on = |kind| {
+        let nets = keeper.networks(now());
+        nets.iter().filter(|n| n.kind == kind && n.nodes.iter().any(|x| x.carrier.0 == me)).map(|n| n.label.clone()).collect::<Vec<_>>()
+    };
+    let both = || (on(commonty_network::rules::Kind::Org), on(commonty_network::rules::Kind::Game));
+    let of = |orgs: &[&str], games: &[&str]| -> (Vec<String>, Vec<String>) { (orgs.iter().map(|s| s.to_string()).collect(), games.iter().map(|s| s.to_string()).collect()) };
+    let sorted = || { let (mut a, b) = both(); a.sort(); (a, b) };
+    change(json!({ "do": "add", "key": id(ann), "role": "member" }));
+    hear();
+    ann.privnet.mine(ann.account_key().unwrap());
+    assert_eq!(sorted(), of(&["guild"], &[]), "before her files were read");
+    assert!(ann.orgs_agreed().unwrap().is_empty());
+    assert_eq!(sorted(), of(&["guild"], &[]), "not asked yet");
+    let yes = || ann.people(&Ask::AcceptOrg { org: hex::encode(record) }).unwrap();
+    yes();
+    assert_eq!(sorted(), of(&["acme", "guild"], &["acme"]));
+    // on her other devices too, which read the same files; and a role changed asks nothing
+    ann.privnet.stop();
+    ann.privnet.mine(ann.account_key().unwrap());
+    assert_eq!(ann.orgs_agreed().unwrap(), [record].into());
+    change(json!({ "do": "setRole", "key": id(ann), "role": "admin" }));
+    hear();
+    assert_eq!((ann.orgs_agreed().unwrap(), sorted()), ([record].into(), of(&["acme", "guild"], &["acme"])));
+    // taken out, and added again
+    change(json!({ "do": "remove", "key": id(ann) }));
+    hear();
+    assert!(ann.orgs_agreed().unwrap().is_empty());
+    change(json!({ "do": "add", "key": id(ann), "role": "member" }));
+    hear();
+    assert!(ann.orgs_agreed().unwrap().is_empty());
+    assert_eq!(sorted(), of(&["guild"], &[]), "added again");
+    // a yes within the same second counts, and leaving ends it
+    yes();
+    assert_eq!(sorted(), of(&["acme", "guild"], &["acme"]));
+    ann.org_agreed(&hex::encode(record), false).unwrap();
+    assert_eq!(sorted(), of(&["guild"], &[]), "left");
+}
+
 // An app put back to an older version writes the file with what it knows, and
 // leaves the rest as the newer one had it
 #[test]

@@ -1210,6 +1210,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         crate::walk_music::set(&value);
         crate::walk_projects::set(&value);
         crate::walk_games::set(&value);
+        crate::walk_org::set(&value);
         crate::walk_people::set(&value);
         crate::walk_pages::set(&value);
         crate::walk_crash::world(&value);

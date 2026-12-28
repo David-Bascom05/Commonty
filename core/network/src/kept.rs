@@ -337,8 +337,17 @@ impl Of {
     }
 }
 
-/// Which hosted things a device's networks have, by all the facts
-pub type Joins = Box<dyn Fn(&crate::records::Facts, &crate::records::Hosted) -> bool + Send + Sync>;
+/// What a device's networks have, by all the facts
+pub type Joins = Box<dyn Fn(&crate::records::Facts, Joining) -> bool + Send + Sync>;
+
+/// What `Joins` is asked about
+#[derive(Clone, Copy)]
+pub enum Joining<'a> {
+    /// a hosted thing
+    Thing(&'a crate::records::Hosted),
+    /// an organisation's own network
+    Org(&'a Org),
+}
 
 /// What a node keeps: checked records only, on disk beside it.
 pub struct Keeper {
@@ -1164,13 +1173,16 @@ impl Keeper {
         let mut f = self.facts(now);
         if let Some(joins) = self.joins.get() {
             let hosted = std::mem::take(&mut f.hosted);
-            f.hosted = hosted.into_iter().filter(|h| joins(&f, h)).collect();
+            f.hosted = hosted.into_iter().filter(|h| joins(&f, Joining::Thing(h))).collect();
+            // (the organisation stays a fact: its game servers are networks of their own)
+            let out: BTreeSet<_> = f.orgs.iter().filter(|o| !joins(&f, Joining::Org(o))).map(|o| crate::addr::NetId::of("org", &o.key)).collect();
+            return crate::records::networks(&f).into_iter().filter(|n| !out.contains(&n.id)).collect();
         }
         crate::records::networks(&f)
     }
 
-    /// From now on `networks` has only the hosted things `joins` says yes to
-    /// (a member's device, privnet.rs); said once. A box has them all.
+    /// From now on `networks` has only the hosted things and organisations'
+    /// networks `joins` says yes to (a member's device, privnet.rs); said once. A box has them all.
     pub fn join_only(&self, joins: Joins) {
         let _ = self.joins.set(joins);
         self.rule_changed();
@@ -1308,17 +1320,17 @@ impl Records for Keeper {
     fn orgs(&self) -> Vec<Org> {
         let h = self.held();
         h.access
-            .values()
-            .filter_map(|c| c.chain().ok())
-            .filter(|ch| ch.create.kind != AccessKind::Personal)
-            .filter_map(|ch| {
+            .iter()
+            .filter_map(|(id, c)| Some((id, c.chain().ok()?)))
+            .filter(|(_, ch)| ch.create.kind != AccessKind::Personal)
+            .filter_map(|(id, ch)| {
                 let i = log::account_of(&h.log.st.names.accounts, &ch.create.whose)?;
                 let a = &h.log.st.names.accounts[i];
                 if log::is_removed(&h.log.st.names, &a.key) {
                     return None;
                 }
                 let log::Kind::Organisation(founder) = a.kind else { return None };
-                Some(Org { key: ch.create.whose, founder, name: String::from_utf8_lossy(a.name.bytes()).into_owned(), access: ch.access })
+                Some(Org { key: ch.create.whose, founder, record: *id, name: String::from_utf8_lossy(a.name.bytes()).into_owned(), access: ch.access })
             })
             .collect()
     }

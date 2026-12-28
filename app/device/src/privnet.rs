@@ -116,6 +116,8 @@ pub struct LetIn {
     pub owners: BTreeSet<[u8; 32]>,
     /// servers this person said yes to
     pub things: BTreeSet<String>,
+    /// organisations this person said yes to, by their access records' ids
+    pub orgs: BTreeSet<[u8; 32]>,
 }
 
 impl LetIn {
@@ -133,13 +135,27 @@ struct Gate {
 
 impl Gate {
     fn has(&self, orgs: &[Org], owner: &[u8; 32], thing: &str) -> Option<bool> {
-        // an organisation adds whom it likes, so being in one is no yes to its
-        // servers; founding it is, for as long as they are in it
-        let founded = |me: &[u8; 32]| orgs.iter().any(|o| o.key == *owner && o.founder == *me && access::role_of(&o.access, me).is_some());
-        if self.me.is_some_and(|me| me == *owner || founded(&me)) {
+        if self.me == Some(*owner) {
             return Some(true);
         }
-        self.known.as_ref().map(|l| l.has(owner, thing))
+        let org = orgs.iter().find(|o| o.key == *owner).map(|o| self.org(o));
+        match (org, &self.known) {
+            (Some(Some(true)), _) => Some(true),
+            (_, known) => known.as_ref().map(|l| l.has(owner, thing)),
+        }
+    }
+
+    // An organisation adds whom it likes, so being in one is no yes to it;
+    // founding it is, for as long as they are in it
+    fn org(&self, o: &Org) -> Option<bool> {
+        let me = self.me?;
+        if !access::belongs(&o.access, &me) {
+            return Some(false);
+        }
+        if o.founder == me {
+            return Some(true);
+        }
+        self.known.as_ref().map(|l| l.all || l.orgs.contains(&o.record))
     }
 }
 
@@ -191,9 +207,12 @@ impl Privnet {
             let s = signers?;
             let made = Arc::new(Keeper::new(s, Some(dir.join(RECORDS_FILE))));
             let let_in = self.let_in.clone();
-            made.join_only(Box::new(move |f, h| {
-                h.kind != commonty_network::records::HostedKind::GameServer
-                    || let_in.lock().unwrap_or_else(|e| e.into_inner()).has(&f.orgs, &h.owner, &h.thing) == Some(true)
+            made.join_only(Box::new(move |f, of| {
+                let gate = let_in.lock().unwrap_or_else(|e| e.into_inner());
+                match of {
+                    kept::Joining::Thing(h) => h.kind != commonty_network::records::HostedKind::GameServer || gate.has(&f.orgs, &h.owner, &h.thing) == Some(true),
+                    kept::Joining::Org(o) => gate.org(o) == Some(true),
+                }
             }));
             *k = Some(made);
             let s = Settings::read(dir);

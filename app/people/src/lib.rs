@@ -28,6 +28,7 @@ use commonty_people::Key;
 use kept::{Kept, Out, Read};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 pub const APP: &str = "people";
@@ -82,6 +83,9 @@ pub enum Ask {
     SetPicture { pictures: Vec<String> },
     /// a friend's link read with this phone's camera, as if pasted
     Scan,
+    /// a yes to being in an organisation somebody added this person to, by its
+    /// access record's id
+    AcceptOrg { org: String },
 }
 
 /// This sitting's: the line changes stand in, and what the boxes were given
@@ -106,6 +110,11 @@ pub trait PeopleExt {
     /// This person says yes to being invited to `thing`, somebody else's game
     /// server: it is among theirs from now on
     fn server_agreed(&self, thing: &str) -> Result<(), String>;
+    /// The organisations this person said yes to being in, by their access
+    /// records' ids. A yes to one they are in no longer ends here
+    fn orgs_agreed(&self) -> Result<BTreeSet<Key>, String>;
+    /// This person said yes to the organisation `id`, or left it
+    fn org_agreed(&self, id: &str, yes: bool) -> Result<(), String>;
     /// This person's game server `name` is deleted: a new one of that name is
     /// shown to nobody
     fn server_deleted(&self, name: &str) -> Result<(), String>;
@@ -302,6 +311,7 @@ impl PeopleExt for Device {
                 list()
             }
             Ask::Scan => scan(),
+            Ask::AcceptOrg { org } => self.org_agreed(org, true).map(|()| Value::Null),
             Ask::List => {
                 self.people_post();
                 list()
@@ -410,6 +420,30 @@ impl PeopleExt for Device {
         writing(&self.this_sitting().ok_or("locked")?, |r| {
             r.all.agree(&owner, thing, now());
             r.mine.agreed.insert(thing.into(), r.all.agreed[thing]);
+            Ok(())
+        })
+    }
+
+    fn orgs_agreed(&self) -> Result<BTreeSet<Key>, String> {
+        let sitting = self.this_sitting().ok_or("locked")?;
+        let mut yes = reading(&sitting)?.all.orgs();
+        let me = self.account_key()?;
+        // out of it by the records: added again, they are asked again
+        let facts = if yes.is_empty() { None } else { self.privnet.held().map(|k| k.facts(now())) };
+        for o in facts.iter().flat_map(|f| &f.orgs).filter(|o| !commonty_accounts_core::access::belongs(&o.access, &me)) {
+            if yes.remove(&o.record) {
+                self.org_agreed(&hex::encode(o.record), false)?;
+            }
+        }
+        Ok(yes)
+    }
+
+    fn org_agreed(&self, id: &str, yes: bool) -> Result<(), String> {
+        let id = commonty_accounts::users::hex32(id).map_err(|_| "Which organisation?")?;
+        writing(&self.this_sitting().ok_or("locked")?, |r| {
+            let (k, at) = r.all.org(&id, yes, now());
+            r.all.agreed.insert(k.clone(), at);
+            r.mine.agreed.insert(k, at);
             Ok(())
         })
     }

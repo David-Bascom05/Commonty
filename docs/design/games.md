@@ -74,8 +74,8 @@ opened on any router.
   devices, and for that server until its owner is blocked: unblocked, they are
   asked about anew. Lending a server memory is a yes. A guest said yes by
   opening the link. Nobody is asked about their own servers, nor about those of
-  an organisation they founded and are in; about another organisation's they
-  are asked as about anybody's. When a friendship ends,
+  an organisation they founded or accepted (accounts.md, Organisations); about
+  another organisation's they are asked as about anybody's. When a friendship ends,
   the friend's servers are asked about as anybody's. Tests:
   `an_invitation_is_asked_about_first`,
   `a_strangers_server_is_joined_after_a_yes_and_a_friends_at_once`.

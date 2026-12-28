@@ -120,6 +120,12 @@ export const home = {
       ? el("div", { className: "home-check" }, el("c-notice", { text: "Check you still have your recovery key." }),
         el("c-button", { label: "Check", variant: "secondary", size: "small", onclick: () => go("checkRecovery") }))
       : null;
+    // an organisation somebody added this person to waits for their own yes
+    const added = !warn && !askNote ? spaceList().find((s) => s.asked) : null;
+    const addedNote = added
+      ? el("div", { className: "home-check" }, el("c-notice", { text: `You were added to ${added.title}. Its private network waits for your answer.` }),
+        el("c-button", { label: "Answer", variant: "secondary", size: "small", onclick: () => go("settings", { tab: "orgs" }) }))
+      : null;
     // nothing of theirs is on a box yet (a first send refused, or no box
     // reached): said once it has lasted
     const unstored = el("div", { className: "home-check", hidden: !status.uploads?.unstored },
@@ -132,7 +138,7 @@ export const home = {
     }, 5000);
     if (status.uploads?.waiting) look();
     const drawn = el("div", { className: "home-page" },
-      unstored, damaged, warn, askNote, check,
+      unstored, damaged, warn, askNote, check, addedNote,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);

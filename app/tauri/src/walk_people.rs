@@ -111,6 +111,10 @@ pub fn people(action: &Value) -> Result<Value, String> {
         let id = action["person"].as_str().unwrap_or("");
         match action["do"].as_str().unwrap_or("") {
             "list" | "listAgain" => {}
+            "acceptOrg" => {
+                crate::walk_org::ACCEPTED.store(true, std::sync::atomic::Ordering::SeqCst);
+                return Ok(Value::Null);
+            }
             "setName" => w.face.name = face::name(action["name"].as_str().unwrap_or(""))?,
             "setPicture" => {
                 let tries: Vec<String> = serde_json::from_value(action["pictures"].clone()).map_err(|e| e.to_string())?;
