@@ -360,6 +360,9 @@ struct Found {
     what: String,
 }
 
+// a box's home, and what it stores
+type OnBox = (String, std::sync::Arc<dyn commonty_storage::boxes::PieceStore>);
+
 /// Which records of a device that left count from now on, and which only the
 /// person can say
 pub struct Judged {
@@ -409,7 +412,7 @@ pub fn judge(c: &dyn Storage, waiting: &[Waiting], had: &dyn Fn(&Id) -> bool) ->
         }
     }
     // public: named by their hashes, and each box's own bytes looked at
-    let mut at: BTreeMap<String, Vec<(String, std::sync::Arc<dyn commonty_storage::boxes::PieceStore>)>> = BTreeMap::new();
+    let mut at: BTreeMap<String, Vec<OnBox>> = BTreeMap::new();
     for b in c.boxes().iter().filter(|b| !c.removed(b.place)) {
         let Some((s, names)) = c.store(b.place).and_then(|s| Some((s, [s.list("git/pub/").ok()?, s.list("git/talk/").ok()?].concat()))) else {
             whole = false;
