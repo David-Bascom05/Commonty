@@ -581,12 +581,24 @@ impl Syncing<'_> {
     }
 
     /// Whether there is more of `log` than its first `count` batches: here, on
-    /// the box, or under a checkpoint settled there
+    /// the box, or under a checkpoint settled there. Not told of a list that a
+    /// checkpoint has settled under since: what that counts may be nowhere else,
+    /// and it is read only with the list it was made under
     fn leaves_out(&mut self, b: &dyn PieceStore, log: &LogId, count: u64) -> Result<bool, Error> {
         if self.chain.access.cut(log).is_some() {
             return Ok(false);
         }
-        if self.replica.applied().get(log).is_some_and(|h| h.count > count) {
+        let mut settled = Vec::new();
+        for (_, by, name) in self.settled(b)? {
+            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            if self.chain.signers.get(&by) == Some(&signer) {
+                settled.push(plain);
+            }
+        }
+        if settled.iter().any(|head| self.replica.made_under(head) > self.chain.access.version) {
+            return Ok(false);
+        }
+        if self.replica.applied().get(log).is_some_and(|h| h.count > count) || settled.iter().any(|head| self.replica.counts_under(head, log) > count) {
             return Ok(true);
         }
         let dir = self.keys.log_dir(log);
@@ -596,13 +608,13 @@ impl Syncing<'_> {
                 return Ok(true);
             }
         }
-        for (_, by, name) in self.settled(b)? {
-            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
-            if self.chain.signers.get(&by) == Some(&signer) && self.replica.counts_under(&plain, log) > count {
-                return Ok(true);
-            }
-        }
         Ok(false)
+    }
+
+    /// Of one who left, how much may be read still: what those listed had seen
+    /// of it when they wrote, or their own changes would wait for it
+    fn stood_on(&self, log: &LogId) -> u64 {
+        self.replica.seen_by(log, |by| self.chain.signers.get(by).is_some_and(|s| (self.accepts)(s) == Standing::Now))
     }
 
     /// Takes off the box the link that stands where the next one goes and that
@@ -1372,8 +1384,9 @@ impl Syncing<'_> {
                         *to = (*to).max(n + 1);
                         match log == mine {
                             true => fetched.push((n, bytes)),
-                            // of one who left, only what `read_up_to` takes
-                            false if leaving.contains_key(&log) => {}
+                            // of one who left, only that and what `read_up_to`
+                            // takes
+                            false if leaving.contains_key(&log) && n >= self.stood_on(&log) => {}
                             false => drop(self.replica.receive(log, n, &bytes)),
                         }
                     }
@@ -1442,13 +1455,16 @@ impl Syncing<'_> {
                 break;
             }
             let leaving = self.leaving();
-            let logs: Vec<LogId> = self.chain.signers.keys().filter(|log| !leaving.contains_key(*log)).copied().collect();
+            let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
             for log in logs {
                 for name in {
                     let dir = self.keys.log_dir(&log);
                     self.away(|| names(b, &dir))
                 }? {
                     let Some(n) = number(&name) else { continue };
+                    if leaving.contains_key(&log) && n >= self.stood_on(&log) {
+                        continue;
+                    }
                     if !held.contains(&name) {
                         if let Some(bytes) = self.away(|| get(b, &name))?.filter(|bytes| self.keys.signed(&log, n, &name, bytes)) {
                             there.batches.push((log, n, bytes));

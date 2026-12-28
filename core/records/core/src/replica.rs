@@ -271,6 +271,17 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         (!checkpoint.root.is_empty()).then(|| (checkpoint.root, self.seal.list_keys(), self.pages.clone()))
     }
 
+    /// The version of the list such a checkpoint settled under
+    pub fn made_under(&self, head: &[u8]) -> u64 {
+        read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)).map_or(0, |cp| cp.access)
+    }
+
+    /// How much of `log` the writers among `by` had seen when they wrote what is
+    /// held here
+    pub fn seen_by(&self, log: &LogId, by: impl Fn(&LogId) -> bool) -> u64 {
+        self.held.iter().filter(|((of, _), _)| of != log && by(of)).flat_map(|(_, v)| v).map(|h| h.batch.saw(log)).max().unwrap_or(0)
+    }
+
     /// How many batches of `log` such a checkpoint counts
     pub fn counts_under(&self, head: &[u8], log: &LogId) -> u64 {
         read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)).map_or(0, |cp| count(&cp.frontier, log))
