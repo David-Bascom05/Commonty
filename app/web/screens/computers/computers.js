@@ -11,7 +11,7 @@ import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
 import { computerTerminal } from "./terminal.js";
-import { backupLine } from "./backups.js";
+import { afterPurge, backupLine } from "./backups.js";
 import { computerSettings, computersSettings } from "./settings.js";
 
 // an answer is for the sitting it was asked in: none comes after a lock
@@ -269,9 +269,9 @@ function card(c) {
 
 function trashRow(c, again) {
   const row = el("c-row", { icon: "terminal", title: c.name, meta: c.state === "purging" ? "Purging" : `${plural(c.cores, "core")} · ${fmt(c.memory)} GB`,
-    action: c.state === "purging" ? "" : "Purge", danger: true, confirm: "Purge? Its disks are erased.",
+    action: c.state === "purging" ? "" : "Purge", danger: true, confirm: "Purge? Its disks are erased. Its backups stay.",
     action2: c.state === "purging" ? "" : "Restore" });
-  row.onaction = () => ask({ do: "purge", id: c.id }).then(() => toast(`${c.name} purged`)).then(again, fail);
+  row.onaction = () => ask({ do: "purge", id: c.id }).then(() => { toast(`${c.name} purged`); return again(); }).then(() => afterPurge(c)).catch(fail);
   row.onaction2 = () => ask({ do: "restore", id: c.id }).then(again, fail);
   return row;
 }

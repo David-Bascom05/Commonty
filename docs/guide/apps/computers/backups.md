@@ -13,7 +13,7 @@ Every computer is backed up once a day into your own storage: its system and eve
 ## Go back
 
 1. In **Backups**, find the day and click **Go back**.
-2. Confirm. The computer stops, is backed up as it is now, and starts again as it was then.
+2. Type your device PIN if it asks, and click **Go back**. The computer stops, is backed up as it is now, and starts again as it was then.
 
 ## When the computer or its box is gone
 
@@ -21,7 +21,16 @@ Every computer is backed up once a day into your own storage: its system and eve
 2. Open the computer, and click **New computer** beside a backup.
 3. Give it a name and click **Create**.
 
+## Delete backups
+
+Backups are kept until you delete them. **Backups** shows how much storage they take.
+
+1. Click **Delete** beside a backup, or **Delete all**.
+2. Confirm. What other backups need stays.
+
 ## If something goes wrong
+
+- Going back was cut short, by a lock for example: the computer starts again as it was, within half an hour of Commonty being open and unlocked.
 
 - Your storage has no room for it: free some space, or add a box.
 - Its box cannot do backups yet: it can after its next update.

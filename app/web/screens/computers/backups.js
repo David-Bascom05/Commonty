@@ -5,14 +5,16 @@
 
 import { el } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
+import "../../kit/pin.js";
 import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
-import { go, fail, moment, when } from "../../app.js";
+import { go, fail, moment, size, status, when } from "../../app.js";
 import { ask, fmt, known, load, osName, plural } from "./computers.js";
 
 const SHOWN = 30;
-const STEPS = { copying: "Copying its disks on its box", saving: "Saving", stopping: "Stopping it", putting: "Putting the backup back", checking: "Checking it", starting: "Starting it" };
-const DOING = { save: "Backing up", back: "Going back", create: "Making it from a backup" };
+const STEPS = { copying: "Copying its disks on its box", saving: "Saving", sending: "Sending it to your storage", stopping: "Stopping it", putting: "Putting the backup back", checking: "Checking it", starting: "Starting it" };
+const DOING = { save: "Backing up", back: "Going back", create: "Making it from a backup", delete: "Deleting" };
+const FAILED = { save: "The last backup failed", back: "Going back did not work", create: "It did not get its backup" };
 
 const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "small", onclick });
 const section = (title, ...kids) => el("section", { className: "sect cp-wide" }, el("h2", { text: title }), ...kids);
@@ -28,7 +30,7 @@ export function progress(v) {
 /** One line for a computer's own page */
 export function backupLine(v) {
   if (v.doing) return `${DOING[v.doing]}…`;
-  if (v.error) return "The last backup failed";
+  if (v.error) return FAILED[v.failed] ?? FAILED.save;
   return v.saves.length ? `Backed up ${when(v.saves[0].at)}` : "Not backed up yet";
 }
 
@@ -60,20 +62,61 @@ function newFrom(from, s) {
   name.focus();
 }
 
-const goBack = (c, s, then) => confirmPopup({ title: `Go back to ${moment(s.at)}?`, yes: "Go back", danger: false,
-  text: `${c.name} stops, is backed up as it is now, and then gets its disks as they were. /home goes back too.`,
-  onyes: () => ask({ do: "goBack", id: c.id, at: s.at, save: s.save }).then(then, (e) => { fail(e); throw e; }) });
+// it takes the place of what is on the computer, so the device's PIN is asked
+function goBack(c, s, then) {
+  const pin = status?.needsPin ? el("c-pin", { label: "Device PIN" }) : null;
+  const yes = el("c-button", { label: "Go back", variant: "primary" });
+  const run = async () => {
+    if (pin && !pin.complete) { pin.focus(); return; }
+    yes.disabled = true;
+    const typed = pin?.value ?? null;
+    if (pin) pin.value = "";
+    try { await ask({ do: "goBack", id: c.id, at: s.at, save: s.save, pin: typed }); p.close(); then(); } catch (e) { fail(e); yes.disabled = false; pin?.focus(); }
+  };
+  yes.addEventListener("click", run);
+  const p = popup({ title: `Go back to ${moment(s.at)}?`, className: "small",
+    body: el("form", { onsubmit: (e) => { e.preventDefault(); run(); } },
+      el("p", { className: "c-popup-text", text: `${c.name} stops, is backed up as it is now, and then gets its disks as they were. /home goes back too.` }), pin,
+      el("button", { type: "submit", hidden: true })), // Enter goes back; nobody sees this one
+    foot: [el("c-button", { label: "Cancel", variant: "quiet", onclick: () => p.close() }), yes] });
+  (pin ?? yes).focus?.();
+}
 
-// `from`: the computer they are of; `back`: what going back does, where it
-// can; `open`: { all }, whether every one is shown, kept over a drawing
-function list(from, saves, busy, back, open = {}) {
+const deleted = (action) => () => ask(action).catch((e) => { fail(e); throw e; });
+
+// one backup: what it alone takes is said, as the others share the rest
+const deleteOne = (from, s, then) => ask({ do: "saveSize", id: from.id, at: s.at, save: s.save }).then(({ bytes }) => confirmPopup({
+  title: `Delete the backup of ${moment(s.at)}?`, yes: "Delete", safe: true,
+  text: `It alone takes ${size(bytes)}. What other backups need stays.`,
+  onyes: () => deleted({ do: "deleteSaves", id: from.id, at: s.at, save: s.save })().then(then) }), fail);
+
+/** Every backup of a computer, asked first */
+export const deleteAll = (from, count, bytes, then = () => {}) => confirmPopup({ title: `Delete all backups of ${from.name}?`, yes: "Delete all", safe: true,
+  text: `${plural(count, "backup")}, ${size(bytes)}. It cannot be brought back without one.`,
+  onyes: () => deleted({ do: "deleteSaves", id: from.id })().then(then) });
+
+/** After a purge: its backups stay, and can go too */
+export async function afterPurge(c) {
+  const { saves, bytes } = await ask({ do: "saves", id: c.id });
+  if (saves.length) deleteAll(c, saves.length, bytes);
+}
+
+// `from`: the computer they are of; `then`: after one is deleted; `back`:
+// what going back does, where it can; `open`: { all }, whether every one is shown, kept over a drawing
+function list(from, saves, busy, then, back, open = {}) {
+  import("../../kit/iconbutton.js").catch(fail); // read when first needed
   const wrap = el("div", { className: "card rows" });
   const draw = (n) => wrap.replaceChildren(...[...saves.slice(0, n).map((s) => el("c-row", { icon: "clock", title: moment(s.at),
-    end: el("span", { className: "cp-acts" }, back ? Object.assign(button("Go back", () => back(s)), { disabled: busy }) : null, button("New computer", () => newFrom(from, s))) })),
+    end: el("span", { className: "cp-acts" }, back ? Object.assign(button("Go back", () => back(s)), { disabled: busy }) : null, button("New computer", () => newFrom(from, s)),
+      el("c-iconbutton", { icon: "trash", label: "Delete", disabled: busy, onclick: () => deleteOne(from, s, then) })) })),
   saves.length > n ? el("c-row", { title: `${saves.length - n} older`, end: button("Show all", () => { open.all = true; draw(saves.length); }) }) : null].filter(Boolean));
   draw(open.all ? saves.length : SHOWN);
   return wrap;
 }
+
+// what they take together, and all of them away
+const taken = (from, count, bytes, busy, then) => el("c-row", { icon: "box", title: size(bytes), meta: `${plural(count, "backup")}, kept until you delete them`,
+  end: Object.assign(button("Delete all", () => deleteAll(from, count, bytes, then), "quiet"), { disabled: busy }) });
 
 /** One computer's Backups, looked at again while something is under way */
 export function backupsTab(c) {
@@ -100,8 +143,9 @@ export function backupsTab(c) {
     box.replaceChildren(...[
       v.error ? el("div", { className: "cp-wide" }, el("c-notice", { tone: "warn", failure: v.error })) : null,
       section("Last backup", el("div", { className: "card rows" }, el("c-row", { icon: "clock", title: last ? moment(last.at) : "None yet",
-        meta: progress(v) || "Every day, while Commonty is open on a desktop or laptop", end: wait }))),
-      v.saves.length ? section("Backups", list(from, v.saves, Boolean(v.doing), (s) => goBack(c, s, run), open)) : null].filter(Boolean));
+        meta: progress(v) || "Every day, while Commonty is open on a desktop or laptop", end: wait }),
+        v.saves.length ? taken(from, v.saves.length, v.bytes, Boolean(v.doing), run) : null)),
+      v.saves.length ? section("Backups", list(from, v.saves, Boolean(v.doing), run, (s) => goBack(c, s, run), open)) : null].filter(Boolean));
   };
   run();
   return box;
@@ -116,11 +160,12 @@ export function allBackupsTab(of, open) {
       const v = (await ask({ do: "savesKept" })).computers;
       const one = v.find((x) => x.id === of);
       if (one) {
-        const { saves } = await ask({ do: "saves", id: one.id });
-        box.replaceChildren(section(one.name, list(one, saves, false, null)));
+        const { saves, bytes } = await ask({ do: "saves", id: one.id });
+        box.replaceChildren(section(one.name, el("div", { className: "card rows" }, taken(one, saves.length, bytes, false, () => go("computersSettings", { tab: "backups" })))),
+          section("Backups", list(one, saves, false, run, null)));
         return;
       }
-      const row = (x) => el("c-row", { icon: "terminal", title: x.name, meta: `${plural(x.count, "backup")} · last ${when(x.at)}`, action2: "Open",
+      const row = (x) => el("c-row", { icon: "terminal", title: x.name, meta: `${plural(x.count, "backup")} · ${size(x.bytes)} · last ${when(x.at)}`, action2: "Open",
         onaction2: () => (x.here ? go("computerSettings", { id: x.id, tab: "backups" }) : open(x.id)) });
       const part = (title, l) => (l.length ? section(title, el("div", { className: "card rows" }, ...l.map(row))) : null);
       box.replaceChildren(...[part("Your computers", v.filter((x) => x.here)), part("No longer here", v.filter((x) => !x.here)),

@@ -17,10 +17,10 @@ const APP = `(() => {
     computers: (a) => ({ known: null, list: { computers: window.__mode === "full" ? all : [], room: window.__mode === "full" ? room : { any: null, mine: null } },
       now: { running: true, since: now - 7200, cpu: 0.4, memory: { used: 3 * GB, total: 4 * GB }, system: { used: 5 * GB, total: 16 * GB }, home: { used: 30 * GB, total: 32 * GB },
         events: [{ what: "failed", why: "its box has no room for 4 GB more", at: now - 90 }, { what: "started", at: now - 7200 }] },
-      saves: window.__mode === "full" ? { saves: Array.from({ length: 40 }, (_, n) => ({ at: now - 3000 - n * 86400, save: String(n).padStart(16, "0") })), doing: "save", step: { what: "saving", done: 3, of: 8 }, error: null }
+      saves: window.__mode === "full" ? { saves: Array.from({ length: 40 }, (_, n) => ({ at: now - 3000 - n * 86400, save: String(n).padStart(16, "0") })), doing: "save", step: { what: "saving", done: 3, of: 8 }, bytes: 18 * GB, error: null }
         : { saves: [], doing: null, step: {}, error: "your storage has no room for its save: it takes 12.4 GB" },
-      savesKept: { computers: window.__mode === "full" ? [{ id: "a", name: "dev", here: true, at: now - 3000, count: 40, os: "nixos", cores: 2, memory: 4 },
-        { id: "z", name: "a-computer-with-a-name-of-forty-letters1", here: false, at: now - 9e6, count: 1, os: "debian", cores: 1, memory: 2 }] : [] } })[a.do],
+      savesKept: { computers: window.__mode === "full" ? [{ id: "a", name: "dev", here: true, at: now - 3000, count: 40, bytes: 18 * GB, os: "nixos", cores: 2, memory: 4 },
+        { id: "z", name: "a-computer-with-a-name-of-forty-letters1", here: false, at: now - 9e6, count: 1, bytes: 3 * GB, os: "debian", cores: 1, memory: 2 }] : [] } })[a.do],
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "computers" && window.__mode === "refused") return args.action.do === "known" ? Promise.resolve(null) : Promise.reject("the controller does not answer");
@@ -37,7 +37,7 @@ await look({
     ["one", "computer", { id: "a" }, "", { refused: [["the controller does not answer", true], ["Try again", true], ["Computers", true]], waiting: [["Computers", true]] }],
     ["failed", "computer", { id: "b" }],
     ["settings", "computersSettings"],
-    ["backups", "computerSettings", { id: "a", tab: "backups" }, "", { full: [["Saving · 37%", true], ["Go back", true], ["Show all", true]] }],
+    ["backups", "computerSettings", { id: "a", tab: "backups" }, "", { full: [["Saving · 37%", true], ["Go back", true], ["Show all", true], ["40 backups, kept until you delete them", true], ["Delete all", true]] }],
     ["all backups", "computersSettings", { tab: "backups" }, "", { full: [["No longer here", true]], empty: [["No backups yet", true]] }],
     ["one gone", "computersSettings", { tab: "backups", of: "z" }, "", { full: [["New computer", true], ["Go back", false]] }],
     ["new", "computers", {}, "document.querySelector('.cp-new-btn').click();", { full: [["on cellar", true]], empty: [[none, true]], refused: [[none, false], ["the controller does not answer", true]], waiting: [[none, false]] }],

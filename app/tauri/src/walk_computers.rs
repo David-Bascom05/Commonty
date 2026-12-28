@@ -76,6 +76,12 @@ pub(crate) static CPU: Mutex<Option<Value>> = Mutex::new(None);
 pub(crate) static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// the computer being saved, since when
 static SAVING: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// how many of a computer's backups were deleted
+static SAVES_GONE: Mutex<std::collections::BTreeMap<String, usize>> = Mutex::new(std::collections::BTreeMap::new());
+fn saves_of(id: &str) -> usize {
+    let had = if id == "0123456789abcdef" { 40 } else { 2 };
+    had - SAVES_GONE.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(0).min(had)
+}
 /// until when the app has no connection to the boxes: a look fails at once
 pub(crate) static CONNECTS: Mutex<Option<Instant>> = Mutex::new(None);
 /// dev's numbers as kept on the device from three minutes ago
@@ -177,13 +183,20 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             let dev = id == "0123456789abcdef";
             let step = commonty_app_computers::saves::Step { what: "saving", done: 12, of: 40 };
             let doing = SAVING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(i, at)| *i == id && at.elapsed().as_secs() < 3);
-            Ok(json!({ "saves": (0..if dev { 40 } else { 2 }).map(day).collect::<Vec<_>>(), "doing": if doing { json!("save") } else { Value::Null }, "step": step,
+            Ok(json!({ "saves": ((if dev { 40 } else { 2 }) - saves_of(&id) as u64..if dev { 40 } else { 2 }).map(day).collect::<Vec<_>>(), "doing": if doing { json!("save") } else { Value::Null }, "step": step, "bytes": saves_of(&id) as u64 * (300 << 20), "failed": "save",
                 "error": if dev || doing { Value::Null } else { json!("your storage has no room for its save: it takes 12.4 GB") } }))
         }
         "savesKept" => Ok(json!({ "computers": [
-            { "id": "0123456789abcdef", "name": "dev", "here": true, "at": 1_797_050_000u64, "count": 40, "os": "nixos", "cores": 4.0, "memory": 8.0, "disk": 64 },
-            { "id": "f123456789abcdef", "name": "attic", "here": false, "at": 1_795_000_000u64, "count": 2, "os": "debian", "cores": 1.0, "memory": 2.0, "disk": 32 },
+            { "id": "0123456789abcdef", "name": "dev", "here": true, "at": 1_797_050_000u64, "count": 40, "bytes": 12u64 << 30, "os": "nixos", "cores": 4.0, "memory": 8.0, "disk": 64 },
+            { "id": "f123456789abcdef", "name": "attic", "here": false, "at": 1_795_000_000u64, "count": 2, "bytes": 3u64 << 30, "os": "debian", "cores": 1.0, "memory": 2.0, "disk": 32 },
         ] })),
+        "saveSize" => Ok(json!({ "bytes": 180 << 20 })),
+        "deleteSaves" => {
+            let n = if action["save"].is_null() { saves_of(&id) } else { 1 };
+            *SAVES_GONE.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default() += n;
+            Ok(json!({ "deleted": n }))
+        }
+        "goBack" if action["pin"] != "123456" => Err("wrong PIN".into()),
         "saveNow" | "goBack" => {
             *SAVING.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, Instant::now()));
             Ok(json!({ "doing": true }))

@@ -8,7 +8,7 @@ import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, refresh, settingsWrite, status, toast, when } from "../../app.js";
 import { amount, ask, askDelete, askReset, bar, busy, copyButton, fmt, gone, imagePicker, images, known, load, look, newComputer, nows, osName, partOf, pill, plural, put, room, sshLine, startsWith } from "./computers.js";
-import { allBackupsTab, backupsTab } from "./backups.js";
+import { afterPurge, allBackupsTab, backupsTab } from "./backups.js";
 
 // a terminal of the app's own is on Linux and Mac (docs/design/terminal.md)
 const terminals = () => !status?.canScan && !/Win/.test(navigator.platform);
@@ -173,7 +173,8 @@ function endings(c) {
   if (gone(c)) {
     return section("Trash", rows(
       el("c-row", { icon: "undo", title: "Restore", meta: "It comes back stopped, with everything on it.", action2: "Restore", onaction2: did("restore", "restored") }),
-      el("c-row", { icon: "trash", title: "Purge", meta: "Its disks are erased, and it cannot come back.", action: "Purge", danger: true, confirm: "Purge? Its disks are erased.", onaction: did("purge", "purged") })));
+      el("c-row", { icon: "trash", title: "Purge", meta: "Its disks are erased. Its backups stay.", action: "Purge", danger: true, confirm: "Purge? Its disks are erased. Its backups stay.",
+        onaction: () => ask({ do: "purge", id: c.id }).then(() => { toast(`${c.name} purged`); go("computers"); return afterPurge(c); }).catch(fail) })));
   }
   return section("Reset and delete", rows(
     el("c-row", { icon: "redo", title: "Reset system", meta: "A new system disk from its image. Everything in /home stays.",

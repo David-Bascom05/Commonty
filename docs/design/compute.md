@@ -925,8 +925,8 @@ box's side `core/compute/box/src/saves.rs`):
   So a day passes without a save when none of the owner's desktops and
   laptops is on and unlocked; a phone saves only when asked, for a first save
   is gigabytes.
-- The asks go with `commonty/compute-now/1`, as `{"node", "save": {...}}`,
-  answered only for the owner's own devices (`compute_now::may_ask`).
+- The asks go with `commonty/compute-now/1`, as `{"node", "id", "save": {...}}`
+  (the id, as a namesake may lie in Trash), answered only for the owner's own devices (`compute_now::may_ask`).
 - One moment: the guest's filesystems are frozen through its agent, QEMU
   begins a copy of what changed since the last save beside the disks
   (`blockdev-backup` by a persistent dirty bitmap of 4 MiB), the guest is
@@ -938,19 +938,36 @@ box's side `core/compute/box/src/saves.rs`):
   of 4 MiB in one file, named by what is in it, written once and never
   changed; `saves/<time>-<save>.json`, which names each disk's pieces by hash
   and where each is (a piece not named is zeroes). The list is written last, so
-  a save cut short is not there, and the next one goes on from its packs.
-- A copy is not begun where the box has no room for it, and nothing is saved
+  a save cut short is not there, and the next one goes on from its packs. Its
+  time is the device's: a box's clock may be wrong. A pack is always more than
+  4 MiB, for every device fetches the apps' smaller files by itself.
+- Pieces of the save before are used again only where their pack is in
+  storage; one missing makes the next save whole.
+- A copy or a restore is not begun where it would leave the box less than a
+  tenth of its disk free (20 GB at least), and nothing is saved
   that would leave the member less than a tenth of their storage free.
 - Going back stops the computer, saves it as it is, writes new disks beside
   the old, reads every piece back, and only then changes them over; the old
-  disks stay until the next save is in storage. A new computer from a save is
+  disks stay until the next save is in storage. The device's PIN is asked
+  first. No new disk is made before the save of what is there has left the
+  device, nor when the computer was used since that save; a start gives a
+  restore up. A finished one is remembered, for an app that did not hear so. A new computer from a save is
   made the same way, also when the first one's box is lost.
+- The box keeps why the app stopped a computer until its next start. Should
+  the app lock or go away, the next look of any of the owner's devices, a
+  phone too, starts it again as it was and says so, or puts the save on a
+  computer that was made for one.
 - An order never waits long for a save: a save holds the computer for
   seconds at a time, and a stop, a start or a resize ends the copy, which is
   made again.
 - Which old saves would go is worked out by storage's own rule
   (`saves::to_let_go`: all of 30 days, one a day for a year, then one a month),
-  and nothing removes them yet, as storage's own thinning is not on.
+  and nothing removes them (David, 2026-12-26: all are kept for now). The page
+  says what they take, and its owner deletes one or all after being asked: the
+  list first, then the packs no other list names, none while a list that stays
+  does not read. They are deleted as any file is: storage's cleanup, which
+  nothing starts yet, gives the space back. A purge keeps the backups and
+  offers them for deletion.
 - Tried in `app/computers/examples/saves.rs`, which its test runs (both sides on real encrypted disks
   under QEMU, the box then lost) and in compute-boot (a real guest).
 
