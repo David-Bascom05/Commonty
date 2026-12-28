@@ -21,8 +21,8 @@ export async function canTalk() {
 }
 
 // Listens until `stop` or `cancel`, or until `here` says that its field is gone. `heard`: the words so far; `done`: all
-// of them; `failed`: what to say. After `cancel` none of them is called
-export async function talk({ heard, done, failed, here = () => true }) {
+// of them; `failed`: what to say. After `cancel` none of them is called. `gone`: ended, as `here` said so
+export async function talk({ heard, done, failed, gone = () => {}, here = () => true }) {
   const { run } = await ask({ do: "talk" });
   let on = true, dropped = false;
   const end = () => { on = false; clearInterval(timer); };
@@ -33,9 +33,9 @@ export async function talk({ heard, done, failed, here = () => true }) {
     ask({ do: "talked", run, drop: true }).catch(() => { /* locked meanwhile: the recording went with it */ });
   };
   const timer = setInterval(async () => {
-    if (!here()) return cancel();
+    if (!here()) { cancel(); gone(); return; }
     try {
-      const l = await ask({ do: "level" });
+      const l = await ask({ do: "level", run });
       if (!on) return;
       if (l.run !== run) { end(); failed("The recording ended"); } else if (l.heard) heard(l.heard);
     } catch (e) { if (on) { end(); failed(e); } }
@@ -53,23 +53,33 @@ export async function talk({ heard, done, failed, here = () => true }) {
   };
 }
 
+// Whether it can be seen: in the page, not in a closed panel, not outside the window, and the window not put away
+function seen(e) {
+  if (!e.isConnected || document.hidden || e.checkVisibility?.({ visibilityProperty: true }) === false) return false;
+  const r = e.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+}
+
 // The button beside a composer's field; not there where nobody can be heard
 export function talkButton(field, { size } = {}) {
-  let going = null, put = null;
+  let going = null, words = null;
   const b = el("c-iconbutton", { icon: "mic", label: "Speak", className: "talk", size, hidden: true });
   const paint = () => { b.update({ label: going ? "Stop speaking" : "Speak" }); b.classList.toggle("live", !!going); };
-  const over = () => { going = null; paint(); };
-  const here = () => field.isConnected;
-  const place = (words) => {
-    if (!here() || !put(words)) { going?.cancel(); over(); }
-  };
+  const over = () => { going = null; words?.end(); watch.disconnect(); paint(); };
+  // the microphone is open only while the button that says so can be seen, wherever it stands
+  const here = () => seen(field) && seen(b);
+  const drop = () => { going?.cancel(); over(); };
+  // told at once when a panel closes over it or the page goes; `talk` asks too
+  const watch = new ResizeObserver(() => { if (going && !here()) drop(); });
+  const place = (text) => { if (!here() || !words.put(text)) drop(); };
   b.onclick = async () => {
     b.disabled = true;
     try {
-      if (going) await going.stop();
-      else {
-        put = placer(field);
-        going = await talk({ here, heard: place, done: (t) => { if (t) place(t); over(); }, failed: (e) => { over(); if (here()) fail(e); } });
+      // from here on the microphone is closed: what was said is still put there if the panel goes meanwhile
+      if (going) { watch.disconnect(); await going.stop(); } else {
+        words = placer(field);
+        going = await talk({ here, gone: over, heard: place, done: (t) => { if (t) words.put(t); over(); }, failed: (e) => { over(); if (here()) fail(e); } });
+        watch.observe(field);
         paint();
       }
     } catch (e) { over(); fail(e); }

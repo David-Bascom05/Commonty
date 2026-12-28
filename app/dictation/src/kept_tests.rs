@@ -482,6 +482,15 @@ fn what_is_spoken_into_a_message_goes_there_and_nowhere_else() {
     assert_eq!((&level()["recording"], &level()["talk"]), (&Value::Null, &json!(false)));
     assert_eq!(ask(&d, json!({ "do": "history", "query": "" })).unwrap()["records"], json!([]));
     assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["said"], 0);
+    // the bar of a page loaded again asks each second and does not keep it; its own page, which names it, does
+    let nearly = |run| sitting(&d).unwrap().memory(|l: &mut Live| l.talk = Some((run, std::time::Instant::now() - LEFT_ALONE + std::time::Duration::from_millis(400)))).unwrap();
+    let run = begin();
+    nearly(run);
+    ask(&d, json!({ "do": "level", "run": run })).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert_eq!(level()["run"], run, "its page asked after it");
+    nearly(run);
+    until("only the bar asks: dropped", || level()["run"].is_null());
     // its page is gone, and never said so
     let run = begin();
     sitting(&d).unwrap().memory(|l: &mut Live| l.talk = Some((run, std::time::Instant::now() - LEFT_ALONE))).unwrap();

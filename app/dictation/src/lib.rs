@@ -883,8 +883,15 @@ impl DictationExt for Device {
             Some("level") => {
                 let r = recorder(self)?;
                 let run = r.run();
+                // only the page that began it, which names it, keeps it: the recorder's bar asks too, for any
+                let mine = run.is_some() && action["run"].as_u64() == run;
                 let talk = sitting(self)?.memory(|l: &mut Live| {
-                    l.talk.as_mut().filter(|t| Some(t.0) == run).map(|t| t.1 = std::time::Instant::now()).is_some()
+                    let t = l.talk.as_mut().filter(|t| Some(t.0) == run);
+                    let is = t.is_some();
+                    if let Some(t) = t.filter(|_| mine) {
+                        t.1 = std::time::Instant::now();
+                    }
+                    is
                 }).unwrap_or(false);
                 Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "run": run, "talk": talk, "heard": r.heard() }))
             }

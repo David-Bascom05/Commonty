@@ -538,7 +538,8 @@ there only where Dictation is on and its speech model is on this computer.
 - They are never sent by themselves. The button or Enter ends the speaking; the
   next Enter sends. A message sent or emptied while speaking ends the recording.
 - The recording is thrown away and the words go into no history. It also ends, and
-  its sound is dropped, when the page is left, at a lock, when no page has asked
+  its sound is dropped, when its button can no longer be seen (the page is left, Monty's
+  panel is closed, the window is put away), at a lock, when its own page has not asked
   after it for five seconds, and after ten minutes, the longest a dictation lasts.
 
 ## Meetings
