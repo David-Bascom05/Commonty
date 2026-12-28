@@ -16,6 +16,7 @@ pub mod home;
 #[cfg(target_os = "linux")]
 pub mod homelan;
 pub mod kept;
+pub mod locked;
 pub mod marks;
 pub mod net_records;
 pub mod netkey;

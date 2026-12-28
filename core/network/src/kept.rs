@@ -526,6 +526,26 @@ impl Keeper {
         k
     }
 
+    /// The same, but an error when anything kept is damaged, unread or half
+    /// written, though older records would do: for a service with nobody
+    /// there, to which an older chain could bring back a removed device.
+    /// Nothing is changed on the disk then
+    pub fn open_whole(signers: Signers, file: PathBuf, at: u64) -> std::io::Result<Keeper> {
+        let damaged = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+        let last = {
+            let mut n = file.clone().into_os_string();
+            n.push(".last");
+            PathBuf::from(n)
+        };
+        match kept::read(&file)? {
+            Some(b) => drop(OnDisk::read(&b).filter(|_| serde_json::from_slice::<OnDisk>(&b).is_ok_and(|d| d.sum.is_some())).ok_or_else(damaged)?),
+            None if last.exists() => return Err(damaged()),
+            None => {}
+        }
+        let k = Keeper::open(signers, Some(file), at);
+        if k.owed.load(SeqCst) { Err(damaged()) } else { Ok(k) }
+    }
+
     // What the disk keeps, now or later than others came. The marks first:
     // they are joined to those held and never taken out, so each record, from
     // the disk as from anybody, is judged by the highest number seen
@@ -538,6 +558,7 @@ impl Keeper {
         self.join_marks(marks.as_ref().ok().cloned().flatten().unwrap_or_default());
         let net_marks = kept::read_twice(&net_marks_file(path), |b| serde_json::from_slice::<KeptNetMarks>(b).ok());
         self.join_net_marks(net_marks.as_ref().ok().cloned().flatten().unwrap_or_default());
+        self.changes.fetch_add(1, SeqCst);
         let held = match records {
             Ok(Some((d, last))) => {
                 if last {
@@ -607,7 +628,10 @@ impl Keeper {
     pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool) {
         let (out, changed) = self.check_in(recs, now, from);
         if changed {
+            // on the disk before anybody is told to act on it, so that a
+            // restart brings back nothing it undid
             self.save();
+            self.changes.fetch_add(1, SeqCst);
         }
         out
     }
@@ -716,9 +740,6 @@ impl Keeper {
             evicted = h.invites.len() != before || !over.is_empty();
         }
         let changed = !kept.is_empty() || evicted;
-        if changed {
-            self.changes.fetch_add(1, SeqCst);
-        }
         ((kept, refused, again), changed)
     }
 
@@ -1236,6 +1257,24 @@ impl Keeper {
         let h = self.held();
         let of = (n.account, n.device);
         !h.net_marks.outdates(&of, n.number) && h.net_keys.get(&of).is_none_or(|(held, _)| held.number < n.number || held == n)
+    }
+
+    /// A device's network key record held, and what it says
+    pub fn net_key_of(&self, account: &Key, device: &Key) -> Option<(NetKey, Rec)> {
+        self.held().net_keys.get(&(*account, *device)).cloned()
+    }
+
+    /// Whether a device ever signed such a record, by its mark: one whose
+    /// record has ended knows them still
+    pub fn knows_net_keys(&self, account: &Key, device: &Key) -> bool {
+        self.held().net_marks.iter().any(|(k, _)| *k == (*account, *device))
+    }
+
+    /// An account's newest chain, as its bytes
+    pub fn chain_bytes(&self, account: &Key) -> Option<Vec<u8>> {
+        let h = self.held();
+        let w = &h.log.st.signin.accounts[signin::find(&h.log.st.signin, account)?];
+        h.chains.get(&w.storage).map(|a| a.encode())
     }
 
     /// An account's newest chain, as a record

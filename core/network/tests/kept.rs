@@ -7,13 +7,10 @@
 // is sent only what makes up its own networks; and the records travel device
 // to box, box to box and box to device over the feed itself.
 
-use commonty_accounts::transport::Local;
 use commonty_accounts::Users;
-use commonty_accounts_core::access::Kind as AccessKind;
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_guests::{Grant, Guests};
-use commonty_accounts_worker::service::Service as Worker;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_worker::wire::Act;
 use commonty_feed::follow::Space;
 use commonty_feed::{Event, Follower, FollowerConfig, Gate, Hub, ALPN as FEED};
 use commonty_network::book::{self, Placement};
@@ -21,7 +18,7 @@ use commonty_network::kept::{self, Keeper, Ledger, Rec, Refused, Signers};
 use commonty_network::netkey;
 use commonty_network::records::Key;
 use commonty_network::rules::Kind;
-use commonty_storage::account::{Account, Member};
+use commonty_storage::account::Account;
 use commonty_storage::keys::{GenKeys, Keys};
 use commonty_transport::mem::Hub as Switch;
 use commonty_transport::{Kind as PeerKind, NodeAddr, NodeKey, Peer, Roster, Transport};
@@ -30,155 +27,10 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-fn key(i: u8) -> SigningKey {
-    SigningKey::from_bytes(&[i; 32])
-}
-
-fn public(k: &SigningKey) -> Key {
-    k.verifying_key().to_bytes()
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
-}
-
-fn admin() -> ssh_key::PrivateKey {
-    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
-}
-
-const CONTROLLER: u8 = 90;
-const NAMES: u8 = 77;
-const BOX1: u8 = 50;
-const BOX2: u8 = 51;
-
-struct Person {
-    account: SigningKey,
-    keys: Keys,
-    devices: Vec<(&'static str, SigningKey)>,
-    chain: Account,
-}
-
-impl Person {
-    fn new(n: u8, devices: &[(&'static str, u8)]) -> Person {
-        let keys = Keys::from_master([n; 32]);
-        let devices: Vec<(&'static str, SigningKey)> = devices.iter().map(|(name, s)| (*name, key(*s))).collect();
-        let mut chain = Account::new(keys.owner());
-        chain
-            .append(keys.signer(), 1, keys.recovery_public(), members(&devices), &GenKeys::from_secret([n; 32], &[2; 32]), None, &[])
-            .unwrap();
-        Person { account: key(n), keys, devices, chain }
-    }
-
-    fn id(&self) -> Key {
-        public(&self.account)
-    }
-
-    fn device(&self) -> &SigningKey {
-        &self.devices[0].1
-    }
-
-    // the chain again with these devices only: a revoke
-    fn keep_only(&mut self, names: &[&str]) {
-        self.devices.retain(|(n, _)| names.contains(n));
-        let gen = self.chain.gen();
-        self.chain
-            .append(self.keys.signer(), gen + 1, self.keys.recovery_public(), members(&self.devices), &GenKeys::from_secret([3; 32], &[4; 32]), None, &[])
-            .unwrap();
-    }
-}
-
-fn members(d: &[(&'static str, SigningKey)]) -> Vec<Member> {
-    d.iter().enumerate().map(|(i, (n, k))| Member { id: i as u64 + 1, name: n.to_string(), sign: public(k), seal: [5; 32] }).collect()
-}
-
-struct World {
-    u: Users,
-    local: Local,
-    alice: Person,
-    bob: Person,
-    acme: Key,
-    record: Key,
-    signers: Signers,
-}
-
-impl World {
-    fn new() -> World {
-        let fleet = public(&key(200));
-        let admins = vec![admin().public_key().to_openssh().unwrap()];
-        let local = Local::new(Worker::new(fleet, admins.clone()));
-        *local.now.lock().unwrap() = now();
-        local.service.lock().unwrap().set_names_key(key(NAMES));
-        let u = Users::new(Box::new(local.clone()), fleet, admins.clone());
-        u.set_names_key(Some(public(&key(NAMES))));
-        let alice = Person::new(1, &[("laptop", 21), ("tablet", 25)]);
-        let bob = Person::new(2, &[("laptop", 22)]);
-        let st = u.state().unwrap();
-        let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&st, &fleet), action: Action::Invite(alice.id()), at: 0 });
-        let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
-        u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
-        let a = u.sign_up(&alice.account, "alice", alice.keys.signer(), alice.device(), None).unwrap();
-        u.invite(&a, alice.device(), &bob.id(), None, None).unwrap();
-        u.sign_up(&bob.account, "bob", bob.keys.signer(), bob.device(), None).unwrap();
-        let acme = u.found(&a, alice.device(), "acme").unwrap();
-        let record = u.access_create(&a, alice.device(), &acme, AccessKind::Work).unwrap();
-        let (_, next) = u.access_state(&record, &a, alice.device()).unwrap();
-        u.access_change(&record, next, &a, alice.device(), &json!({"do": "add", "key": hex::encode(bob.id()), "role": "member"})).unwrap();
-        let signers = Signers { owner: fleet, admins, names: public(&key(NAMES)), controller: public(&key(CONTROLLER)) };
-        World { u, local, alice, bob, acme, record, signers }
-    }
-
-    fn log(&self) -> Vec<Vec<u8>> {
-        kept::log_records(&self.u.records(), self.u.signed_head())
-    }
-
-    fn access(&self) -> Vec<Vec<u8>> {
-        let c = self.u.access_read(&self.record, &self.alice.id(), self.alice.device()).unwrap();
-        kept::access_pages(&self.record, &c.changes)
-    }
-
-    fn placement(&self, owner: &Key, name: &str, on: u8, until: u64) -> Vec<u8> {
-        place(&key(CONTROLLER), owner, name, on, until)
-    }
-
-    fn all(&self) -> Vec<Vec<u8>> {
-        let mut r = self.log();
-        r.push(kept::chain_record(&self.alice.chain));
-        r.push(kept::chain_record(&self.bob.chain));
-        r.extend(self.access());
-        r.push(kept::sign_guests(&key(NAMES), &Ledger::of(1, &Guests::default())).encode());
-        r.push(self.placement(&self.alice.id(), "db", BOX1, now() + 3600));
-        r.push(self.placement(&self.acme, "ci", BOX2, now() + 3600));
-        r
-    }
-
-    fn keeper(&self) -> Keeper {
-        Keeper::new(self.signers.clone(), None)
-    }
-}
-
-fn place(by: &SigningKey, owner: &Key, name: &str, on: u8, until: u64) -> Vec<u8> {
-    place_seq(by, owner, name, on, until, until, false)
-}
-
-fn place_seq(by: &SigningKey, owner: &Key, name: &str, on: u8, until: u64, seq: u64, gone: bool) -> Vec<u8> {
-    let p = Placement {
-        owner: hex::encode(owner),
-        name: name.into(),
-        kind: "computer".into(),
-        carrier: hex::encode(public(&key(on))),
-        thing: String::new(),
-        until,
-        seq,
-        gone,
-    };
-    Rec::Placement(book::sign(by, &p)).encode()
-}
-
-fn nk(k: &SigningKey) -> NodeKey {
-    NodeKey(public(k))
-}
+mod world;
+use world::*;
 
 fn on_any(k: &Keeper, n: &NodeKey) -> bool {
     k.networks(now()).iter().any(|x| x.carries(n))
@@ -1320,10 +1172,6 @@ fn a_full_hold_costs_a_junk_batch_nothing() {
 
 const NET: u8 = 121;
 const DAY: u64 = 86_400;
-
-fn net_key(account: Key, device: &SigningKey, own: Option<&SigningKey>, number: u64) -> Vec<u8> {
-    netkey::sign(account, public(device), |m| device.sign(m).to_bytes(), own, number).encode()
-}
 
 fn carrier_of(k: &Keeper, at: u64, label: &str, kind: Kind, name: &str) -> Vec<NodeKey> {
     k.networks(at).iter().filter(|n| n.label == label && n.kind == kind).flat_map(|n| n.nodes.iter().filter(|x| x.name == name).map(|x| x.carrier)).collect()
