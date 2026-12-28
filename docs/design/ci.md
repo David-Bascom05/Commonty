@@ -1207,6 +1207,8 @@ stable rustc). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
 longest first, so a test keeps to folders and ports of its own. The folders
 are in memory where 4 GB are free: the tests waited mostly for the disk.
+Windows and the Macs run two at a time: Windows' folders are on the build's
+drive, the Macs' where the system puts them.
 
 The walk's machines share one build (`walk-build` in `app.yml`), handed over as
 an archive of the five programs the walk runs. A walk of one machine builds for

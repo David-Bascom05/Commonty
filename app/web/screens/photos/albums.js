@@ -9,7 +9,7 @@ import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
-import { ready, side, tileUrl, decoded, month, sharedTile, noted, saidUnkept } from "./photos.js";
+import { ready, side, tileUrl, thumb, squarePicture, ownThumbs, sharedThumbs, month, sharedTile, noted, saidUnkept } from "./photos.js";
 import { UNTITLED, newId, edgeScroll, addShared } from "./pick.js";
 import { slideshow } from "./show.js";
 import { currentSpace } from "../../space.js";
@@ -28,24 +28,11 @@ function span(from, to) {
 }
 const counted = (n) => `${n.toLocaleString()} ${n === 1 ? "photo" : "photos"}`;
 
-function picture(box, url, done) {
-  decoded(url).then((img) => { if (img) { box.prepend(img.isConnected ? img.cloneNode() : img); done?.(); } });
-}
-// a grid's pictures are asked for only as they come near the screen: an
-// album holds thousands
-const near = new IntersectionObserver((seen) => {
-  for (const s of seen) {
-    if (!s.isIntersecting) continue;
-    near.unobserve(s.target);
-    const { url, done } = wanted.get(s.target);
-    picture(s.target, url, done);
-  }
-}, { rootMargin: "400px" });
-const wanted = new WeakMap();
-export function later(box, url, done) {
-  wanted.set(box, { url, done });
-  near.observe(box);
-}
+const put = (box, img) => box.prepend(img.isConnected ? img.cloneNode() : img);
+// a cover, with the few small pictures read at once (photos.js, thumb)
+const picture = (from, box, url) => { thumb(from, url).then((img) => { if (img) put(box, img); }); };
+// a square's, once it is near the screen
+export const later = (from, box, url, done) => squarePicture(from, box, url, (img) => { put(box, img); done?.(); });
 const button = (label, onclick, more = {}) => el("c-button", { label, size: "small", onclick, ...more });
 const act = (label, name, onclick, className = "") => iconButton(label, name, onclick, { className: `ph-plain ${className}`.trim() });
 // with `icon`, a list of things to do; without, a button naming what is picked
@@ -84,9 +71,9 @@ export const photoAlbums = {
     const card = (a) => {
       const cover = el("span", { className: "ph-cover" });
       if (a.shared) {
-        if (a.cover) picture(cover, sharedTile(a.album, a.cover, a.coverTile));
+        if (a.cover) picture(sharedThumbs, cover, sharedTile(a.album, a.cover, a.coverTile));
         cover.append(el("span", { className: "ph-shared-mark", ariaLabel: "Shared" }, icon("team", 16)));
-      } else if (a.cover) { noted([{ id: a.cover, edit: a.edit }]); picture(cover, tileUrl(a.cover)); }
+      } else if (a.cover) { noted([{ id: a.cover, edit: a.edit }]); picture(ownThumbs, cover, tileUrl(a.cover)); }
       if (window.__albums.first < 0 && a.cover) window.__albums.first = performance.now() - t0;
       return el("button", { type: "button", className: "ph-album", dataset: a.shared ? { album: a.album } : { own: a.id }, // a whole cover is the button: the kit has no tile
         onclick: () => (a.shared ? go("photoShared", { album: a.album }) : go("photoAlbum", { album: a.id })) },
@@ -200,7 +187,7 @@ function picking(grid, changed) {
 const pickTile = (e) => {
   const b = el("button", { type: "button", className: "ph-sq ph-pick", ariaLabel: `Photo, ${day(local(e))}`, ariaPressed: "false", dataset: { id: e.id } }, // a whole picture is the button: the kit has no tile
     el("span", { className: "ph-check" }, icon("check", 14)));
-  later(b, tileUrl(e.id));
+  later(ownThumbs, b, tileUrl(e.id));
   return b;
 };
 
@@ -323,7 +310,7 @@ export const photoAlbum = {
       const dates = entries.length ? span(Math.min(...entries.map((e) => e.taken)), Math.max(...entries.map((e) => e.taken))) : "";
       const cover = el("div", { className: "ph-album-cover" });
       const first = a.cover ?? entries[0]?.id;
-      if (first) picture(cover, tileUrl(first));
+      if (first) picture(ownThumbs, cover, tileUrl(first));
       const head = el("div", { className: "ph-album-head" }, first ? cover : null,
         el("div", { className: "ph-album-words" }, el("h1", {}, title),
           el("span", { className: "ph-count", text: [dates, entries.length ? counted(entries.length) : ""].filter(Boolean).join(" · ") }), about));
@@ -365,7 +352,7 @@ export const photoAlbum = {
           // the viewer stays among this album's photos, and comes back here
           onclick: () => go("photo", { view: "timeline", id: e.id, month: e.month, media: e.media, tapped: performance.now(),
             w: e.w, h: e.h, from: { album: id, at: document.getElementById("view").scrollTop || 0 } }) });
-        later(b, tileUrl(e.id));
+        later(ownThumbs, b, tileUrl(e.id));
         grid.append(b);
       }
       if (a.manual) byHand(grid);
