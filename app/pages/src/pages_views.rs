@@ -219,8 +219,9 @@ mod tests {
     // none of it: a row more (and a sort, in main's), and the view as it was
     // and all its columns can say of themselves, with two kinds an older app does not know
     fn price() -> Value { json!({ "name": "Cost", "type": "number", "format": "eur", "show": "bar", "whole": 12.5, "about": "With tax" }) }
+    fn status() -> Value { json!({ "name": "Step", "type": "select", "options": ["Idea", "Doing", "Done"], "colours": { "Done": "pink" }, "groups": { "Doing": "doing", "Done": "done" } }) }
     fn more() -> Value {
-        json!([{ "do": "set_column", "column": "n", "def": price() }, { "do": "add_column", "column": "ze", "def": { "name": "Mail", "type": "text", "as": "email" } }, { "do": "add_column", "column": "zp", "def": { "name": "Phone", "type": "text", "as": "phone" } },
+        json!([{ "do": "add_column", "column": "zs", "def": status() }, { "do": "set_cell", "row": "r1", "prop": "zs", "value": "Doing" }, { "do": "set_column", "column": "n", "def": price() }, { "do": "add_column", "column": "ze", "def": { "name": "Mail", "type": "text", "as": "email" } }, { "do": "add_column", "column": "zp", "def": { "name": "Phone", "type": "text", "as": "phone" } },
             { "do": "set_cell", "row": "r1", "prop": "ze", "value": "ann@example.org" }, { "do": "set_cell", "row": "r1", "prop": "zp", "value": "+45 12 34 56 78" }])
     }
 
@@ -246,6 +247,42 @@ mod tests {
     }
 
     #[test]
+    fn a_status_says_which_options_are_under_way_or_done() {
+        let mut p = Pages::new([7; 32]);
+        let db = costs(&mut p);
+        edit(&mut p, &db, more()).unwrap();
+        for (groups, ok) in [(json!({ "Done": "later" }), true), (json!({}), true), (json!({ "Done": 1 }), false), (json!(["Done"]), false), (json!({ "Done": "<b>" }), false), (json!({ "x".repeat(81): "done" }), false)] {
+            let mut def = status();
+            def["groups"] = groups.clone();
+            assert_eq!(edit(&mut p, &db, json!([{ "do": "set_column", "column": "zs", "def": def }])).is_ok(), ok, "{groups}");
+        }
+    }
+
+    // each device puts an option of its own into a group
+    #[test]
+    fn a_status_changed_on_two_devices_has_both_changes() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let db = costs(&mut a);
+        edit(&mut a, &db, more()).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        for (p, o, g) in [(&mut a, "Review", "doing"), (&mut b, "Dropped", "done")] {
+            let mut def = status();
+            def["options"].as_array_mut().unwrap().push(json!(o));
+            def["groups"][o] = json!(g);
+            edit(p, &db, json!([{ "do": "set_column", "column": "zs", "def": def }])).unwrap();
+        }
+        for _ in 0..2 { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); }
+        for p in [&mut a, &mut b] {
+            let r = view(p, &db, Value::Null);
+            let c = r["columns"].as_array().unwrap().iter().find(|c| c["id"] == "zs").unwrap().clone();
+            assert_eq!(c["groups"], json!({ "Doing": "doing", "Done": "done", "Review": "doing", "Dropped": "done" }));
+            assert_eq!(c["options"].as_array().unwrap().len(), 5);
+        }
+    }
+
+    #[test]
     fn an_older_app_keeps_how_a_view_is_drawn() {
         for (saved, sort) in [(&include_bytes!("../tests/drawn-0.14.json")[..], Value::Null), (include_bytes!("../tests/drawn-main.json"), json!([{ "prop": "n" }]))] {
             let (_, m, files) = two();
@@ -259,6 +296,10 @@ mod tests {
             assert_eq!((names(&r), &r["views"][0]["sort"]), (vec!["Tiles"], &sort));
             // (main's code gave the column another name, as its window does; 0.14 has no way to)
             let of = |id: &str| r["columns"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+            let mut s = status();
+            if sort != Value::Null { s["name"] = json!("Stage"); }
+            for (k, v) in s.as_object().unwrap() { assert_eq!(&of("zs")[k], v, "{k}"); }
+            assert_eq!(r["rows"][0]["cells"]["zs"], "Doing");
             let mut n = price();
             n["id"] = json!("n");
             if !sort.is_null() { n["name"] = json!("Price"); }

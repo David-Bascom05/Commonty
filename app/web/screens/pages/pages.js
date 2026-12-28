@@ -23,7 +23,7 @@ import { filterBody, given, inForce, many as manyOf, paintBody, sortBody, start 
 import { ticked } from "./ticked.js";
 import { columnId, fields } from "./fields.js";
 import { base64, files, isOwn, ownName } from "./files.js";
-import { addressIn, filling, goes, joined, kindOf, namesOf, toneOf } from "./grid.js";
+import { addressIn, filling, goes, isStatus, joined, kindOf, namesOf, STAGES, stageOf, toneOf } from "./grid.js";
 import { dressed, mailIn, part, phoneIn, words as inWords } from "./numbers.js";
 import { turned } from "./turned.js";
 import { besideOf, heldOf, hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, wideOf } from "./layout.js";
@@ -292,6 +292,8 @@ const saveCell = () => cells.open?.();
 
 // a select's value, in the colour of its place among the options
 const tag = (col, v) => el("span", { className: `dbtag bg-${toneOf(col, v)}`, text: v });
+// a column's options, those of a status by its groups
+const inStages = (col) => (isStatus(col) ? STAGES.flatMap(([k]) => (col.options ?? []).filter((o) => stageOf(col, o) === k)) : col.options ?? []);
 const plainTag = (text) => el("span", { className: "dbtag bg-grey", text });
 const linkedTo = (state, col, v) => (v ?? []).map((id) => (state.options?.[col.id] ?? []).find((o) => o.id === id)).filter(Boolean).map((o) => o.name || "Untitled");
 // a cell as it is seen where it is not written in; null where it has nothing
@@ -388,7 +390,7 @@ function cellInput(page, col, row, state) {
       b.dispatchEvent(new Event("change", { bubbles: true }));
     };
     const b = pickCell(col, row, (v) => (v ? [v].flat().map((o) => tag(col, o)) : []), { many, take,
-      items: () => [...(!many && row.cells[col.id] ? [{ value: "", label: "Nothing", icon: "x" }] : []), ...(col.options ?? []).map((o) => ({ value: o, label: o, mark: () => el("span", { className: `dbdot bg-${toneOf(col, o)}` }) }))],
+      items: () => [...(!many && row.cells[col.id] ? [{ value: "", label: "Nothing", icon: "x" }] : []), ...inStages(col).map((o) => ({ value: o, label: o, ...(isStatus(col) ? { group: STAGES.find(([k]) => k === stageOf(col, o))[1] } : {}), mark: () => el("span", { className: `dbdot bg-${toneOf(col, o)}` }) }))],
       onnew: async (text) => {
         const o = text.replace(/,/g, " ").trim().slice(0, 80).trim();
         if (!o) return;
@@ -464,7 +466,7 @@ const nameOf = (v) => v.name || FORMS.find(([k]) => k === v.type)?.[1] || "Table
 // the column a form stands on, and one made for a table that has none
 const NEEDS = {
   // (one by another column needs none)
-  board: ["select", () => ({ name: "Status", type: "select", options: ["To do", "Doing", "Done"] })],
+  board: ["select", () => ({ name: "Status", type: "select", options: ["To do", "Doing", "Done"], groups: { Doing: "doing", Done: "done" } })],
   calendar: ["date", () => ({ name: "Date", type: "date" })],
   timeline: ["date", () => ({ name: "Date", type: "date" })],
 };
@@ -551,6 +553,8 @@ function viewTabs({ page, state, keep, draw }) {
     const pick = (c) => keep({ group: c, lanes: null, shut: null }, v.id);
     openMenu(tab, [{ heading: "Grouped by" }, ...(form === "board" ? [] : [{ label: "Nothing", checked: !on, onpick: () => pick(null) }]), ...can.map((c) => ({ label: c.name, checked: c === on, onpick: () => pick(c.id) })),
       ...(on ? ["-", ...(on.type === "date" ? [{ label: "Dates by", hint: BY.find(([k]) => k === (v.by ?? "month"))?.[1], onpick: () => oneOf(v, "Dates by", "by", v.by ?? "month", BY) }] : []),
+        // (an order or a hidden group is of the one way only)
+        ...(isStatus(on) ? [{ label: "To do, in progress, complete", checked: v.by === "stage", onpick: () => keep({ by: v.by === "stage" ? null : "stage", lanes: null, shut: null }, v.id) }] : []),
         { label: "Hide empty groups", checked: v.noempty === true, onpick: () => keep({ noempty: v.noempty ? null : true }, v.id) }] : [])], { label: "Group" });
   };
   const colours = async (v, tab) => {

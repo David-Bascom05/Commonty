@@ -13,7 +13,7 @@ description: Rows with columns, shown as a table, board, list, gallery, calendar
 
 Enter and the arrow keys go from cell to cell. Cells copied from a spreadsheet can be pasted: click the first cell they go in and press Ctrl+V.
 
-A column can hold text, a number, one choice or several, a date, a checkbox, people, files, a web address, an email address, a phone number, a formula, or links to the rows of another table. Files put in a cell are kept with the table. The button in a cell opens the web address, starts an email or copies the phone number.
+A column can hold text, a number, one choice or several, a status, a date, a checkbox, people, files, a web address, an email address, a phone number, a formula, or links to the rows of another table. Files put in a cell are kept with the table. The button in a cell opens the web address, starts an email or copies the phone number.
 
 To move a row, draw it by the handle at its left end. Click the handle for more: **Duplicate**, **Change a column**, **Copy link** and **Delete**.
 
@@ -29,6 +29,8 @@ Esc unticks them.
 Click a column's name for what can be done with it. **Change** has its name, its kind's settings and a **Description**, which shows when you point at the name.
 
 **Turn into** makes it a column of another kind, with what is in it. What does not fit is left empty, and **Undo** brings it back.
+
+A **Status** is a choice whose options stand in three groups: to do, in progress and complete. **Change** has a list for each. In **Turn into**, a **Select** becomes one and keeps its options.
 
 The **Format** of a number can be money or a percentage: 0.5 is 50%. **Show as** draws it as a bar or a ring, full at the number under **Full at**.
 
@@ -55,7 +57,7 @@ Click the open tab again for what can be done with it:
 
 - **Rename**, **Duplicate**, **Move left**, **Move right** and **Delete**. A tab can also be drawn to its place.
 - **Layout** holds what this kind of view has to choose: the dates it goes by, a week in place of a month, the timeline's scale, the picture on the cards and their size, and whether a row opens beside the table or as a page.
-- **Group** puts the rows in groups by a column. A group is folded with the arrow at its left, and its **⋯** hides it or moves it. A date can be grouped by day, week, month or year.
+- **Group** puts the rows in groups by a column. A group is folded with the arrow at its left, and its **⋯** hides it or moves it. A date can be grouped by day, week, month or year, and a status by **To do, in progress, complete** in place of each option.
 - **Row colours** gives the rows that match a condition a colour.
 - **Columns shown** hides columns and brings them back.
 

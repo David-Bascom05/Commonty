@@ -67,3 +67,13 @@ test("a timeline has a line now and then at every scale", () => {
   for (const [scale, n] of [["week", 53], ["month", 24], ["quarter", 12], ["year", 4]]) assert.ok(Math.abs(marksOf(d("2026-01-01"), 365, scale).length - n) <= 1, scale);
   assert.equal(marksOf(d("2026-12-05"), 5, "year").length, 1);
 });
+
+test("a status by its three groups", () => {
+  const col = { id: "s", name: "Status", type: "select", options: ["Idea", "Review", "Doing", "Done"], groups: { Review: "doing", Doing: "doing", Done: "done", Idea: "later" } };
+  const rows = ["Doing", "Idea", null, "Review", "Old"].map((v, i) => ({ id: i, cells: { s: v } }));
+  const g = groupsOf(rows, col, { by: "stage" });
+  assert.deepEqual(g.all.map((x) => [x.key, x.name, x.rows.map((r) => r.id)]), [["todo", "To do", [1, 4]], ["doing", "In progress", [0, 3]], ["done", "Complete", []], ["", "No Status", [2]]]);
+  assert.deepEqual(g.all.map((x) => putInto(col, "Idea", null, x)), ["Idea", "Review", "Done", null]);
+  assert.deepEqual(groupsOf(rows, col, {}).all.map((x) => x.key), ["Idea", "Review", "Doing", "Done", "Old", ""], "without it, by option");
+  assert.deepEqual(groupsOf(rows, { ...col, groups: undefined }, { by: "stage" }).all.map((x) => x.key), ["Idea", "Review", "Doing", "Done", "Old", ""], "a select has none");
+});

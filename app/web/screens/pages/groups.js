@@ -2,7 +2,7 @@
 // is put into one. A row with several values stands in the group of each
 "use strict";
 
-import { kindOf } from "./grid.js";
+import { isStatus, kindOf, STAGES, stageOf } from "./grid.js";
 
 export const DAY = 86_400_000;
 export const BY = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]];
@@ -29,7 +29,10 @@ export function groupsOf(rows, col, view, options = {}) {
   const kind = kindOf(col), by = BY.some(([k]) => k === view.by) ? view.by : "month", all = new Map();
   const add = (key, name, value) => { if (!all.has(key)) all.set(key, { key, name, value, rows: [] }); return all.get(key); };
   if (kind === "checkbox") { add("1", `✓ ${col.name}`, true); add("", `Not ${col.name}`, null); }
-  if (["select", "choices"].includes(kind)) for (const o of col.options ?? []) add(o, o, o);
+  // a status by its three: a row put into one gets the first option of it
+  const stages = isStatus(col) && view.by === "stage";
+  if (stages) for (const [k, name] of STAGES) { const o = (col.options ?? []).find((x) => stageOf(col, x) === k); if (o !== undefined) Object.assign(add(k, name, o), { stage: true }); }
+  else if (["select", "choices"].includes(kind)) for (const o of col.options ?? []) add(o, o, o);
   if (kind === "relation") for (const o of options[col.id] ?? []) add(o.id, o.name || "Untitled", o.id);
   const none = () => add("", `No ${col.name}`, null);
   for (const r of rows) {
@@ -38,6 +41,7 @@ export function groupsOf(rows, col, view, options = {}) {
     if (kind === "checkbox") on.push(all.get(v === true ? "1" : ""));
     else if (kind === "people") for (const p of Array.isArray(v) ? v : []) on.push(add(p.id ?? String(p), p.name ?? String(p), p));
     else if (kind === "relation") for (const id of v ?? []) { if (all.has(id)) on.push(all.get(id)); }
+    else if (stages) { if (v) { const k = stageOf(col, v); on.push(Object.assign(add(k, STAGES.find(([x]) => x === k)[1], all.get(k)?.value ?? v), { stage: true })); } }
     else if (v?.date != null) { const at = startOf(v.date, by, view.week ?? 1); on.push(add(String(at), said(at, by), { date: at })); }
     else for (const x of [v].flat()) if (x != null && x !== "" && typeof x !== "object") on.push(add(String(x), typeof x === "boolean" ? (x ? "Yes" : "No") : String(x), x));
     for (const g of on.length ? new Set(on) : [none()]) g.rows.push(r);

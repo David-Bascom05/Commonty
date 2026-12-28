@@ -3,11 +3,11 @@
 // names of columns and kept with their ids, so a new name breaks none
 "use strict";
 
-import { kindOf, toneOf } from "./grid.js";
+import { isStatus, kindOf, madeAs, STAGES, stageOf, toneOf } from "./grid.js";
 import { FORMATS, SHOWN } from "./numbers.js";
 import { becomes } from "./turned.js";
 
-export const KINDS = [["text", "Text", "menu"], ["number", "Number", "all"], ["select", "Select", "label"], ["choices", "Several choices", "label"], ["date", "Date", "clock"], ["checkbox", "Checkbox", "ok"],
+export const KINDS = [["text", "Text", "menu"], ["number", "Number", "all"], ["select", "Select", "label"], ["status", "Status", "ok"], ["choices", "Several choices", "label"], ["date", "Date", "clock"], ["checkbox", "Checkbox", "ok"],
   ["people", "Person", "person"], ["files", "Files", "file"], ["url", "Web address", "globe"], ["email", "Email", "mail"], ["phone", "Phone", "phone"],
   ["formula", "Formula", "code"], ["relation", "Link to another table", "link"], ["rollup", "Sum of linked rows", "team"]];
 const WAYS = [["count", "How many"], ["sum", "Sum"], ["min", "Smallest"], ["max", "Largest"], ["list", "List them"]];
@@ -32,7 +32,7 @@ export const optionsOf = (text) => [...new Set(text.split(/[\n,]/).map((o) => o.
 
 const LATER = ["choices", "people", "files", "url", "email", "phone"];
 // a new column of a kind
-export const startOf = (kind) => (LATER.includes(kind) ? { type: "text", as: kind } : { type: kind });
+export const startOf = (kind) => (kind === "status" ? { type: "select", options: ["Not started", "In progress", "Done"], groups: { "In progress": "doing", Done: "done" } } : LATER.includes(kind) ? { type: "text", as: kind } : { type: kind });
 
 // turn(page, col, start, done): one that becomes another kind. ask: the `pages` command; tables(): [{ id, title }] there are; edit(page, edits)
 export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toast, turn }) {
@@ -44,7 +44,16 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
     const more = [], links = columns.filter((c) => c.type === "relation");
     // what each kind keeps besides its name, as it stands in the panel
     let read = () => ({});
-    if (["select", "choices"].includes(kindOf(col))) {
+    if (isStatus(col)) {
+      const lists = STAGES.map(([k, label]) => [k, el("c-field", { label, lines: 3, value: (col.options ?? []).filter((o) => stageOf(col, o) === k).join("\n") })]);
+      more.push(...lists.map(([, l]) => l));
+      read = () => {
+        // (one that is written in two of them is in the first)
+        const all = new Map();
+        for (const [k, l] of lists) for (const o of optionsOf(l.value)) if (!all.has(o)) all.set(o, k);
+        return { options: [...all.keys()], groups: Object.fromEntries([...all].filter(([, k]) => k !== "todo")), ...(col.colours ? { colours: Object.fromEntries(Object.entries(col.colours).filter(([o]) => all.has(o))) } : {}) };
+      };
+    } else if (["select", "choices"].includes(kindOf(col))) {
       const list = el("c-field", { label: "Options, one on each line", lines: 5, value: (col.options ?? []).join("\n") });
       more.push(list);
       // (a colour goes with its option)
@@ -103,7 +112,7 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
       let made;
       try {
         const { id, ...was } = col;
-        const def = { ...was, ...read(), about: about.value.trim() || undefined, name: name.value.trim() || KINDS.find(([k]) => k === kindOf(col))[1] };
+        const def = { ...was, ...read(), about: about.value.trim() || undefined, name: name.value.trim() || KINDS.find(([k]) => k === madeAs(col))[1] };
         made = id ?? columnId();
         await ask({ do: "db_edit", page, edits: [{ do: id ? "set_column" : "add_column", column: made, def }] });
       } catch (e) { wrong.failure = e; wrong.hidden = false; return; }

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { becomes, turned, worded } from "./turned.js";
+import { startOf } from "./fields.js";
 
 const rows = (...l) => l.map((v, i) => ({ id: `r${i}`, cells: { c: v } }));
 const cells = (edits) => edits.slice(1).map((e) => [e.row, e.value]);
@@ -36,4 +37,13 @@ test("what is worked out or linked stays what it is", () => {
   for (const type of ["formula", "relation", "rollup"]) assert.deepEqual(becomes({ type }), []);
   assert.deepEqual(becomes({ type: "text", unknown: true }), []);
   assert.ok(!becomes({ type: "number" }).includes("number") && becomes({ type: "text", as: "people" }).includes("text"));
+});
+
+test("a select becomes a status and back, its cells as they are", () => {
+  const start = startOf("status"), col = { id: "c", name: "Step", type: "select", options: ["Idea", "Doing", "Done"], colours: { Done: "pink" } };
+  assert.ok(becomes(col).includes("status") && !becomes({ ...start, id: "c" }).includes("status") && becomes({ ...start, id: "c" }).includes("select"));
+  const t = turned(col, start, rows("Doing", null));
+  assert.deepEqual(t.edits, [{ do: "set_column", column: "c", def: { name: "Step", type: "select", options: ["Idea", "Doing", "Done"], colours: { Done: "pink" }, groups: { Doing: "doing", Done: "done" } } }]);
+  assert.equal("groups" in turned({ ...t.edits[0].def, id: "c" }, startOf("select"), rows("Doing")).edits[0].def, false);
+  assert.deepEqual(turned({ id: "c", name: "Step", type: "text" }, start, rows(null)).edits[0].def, { name: "Step", ...start }, "without a word in it, the first three");
 });

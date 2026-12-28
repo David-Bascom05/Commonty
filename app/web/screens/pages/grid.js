@@ -5,6 +5,13 @@
 // what a column is. The later kinds are text to a version without them (`as`); one
 // that is not known here is only read
 export const kindOf = (col) => (col.unknown ? "unknown" : col.type === "text" && col.as ? col.as : col.type);
+// A status is a select whose options stand in three groups (`groups`: of an option, "doing" or
+// "done"). One that is in none, or in one of a later version, is still to do
+export const STAGES = [["todo", "To do"], ["doing", "In progress"], ["done", "Complete"]];
+export const isStatus = (col) => kindOf(col) === "select" && Boolean(col.groups);
+export const stageOf = (col, option) => { const g = Object.hasOwn(col.groups ?? {}, option) ? col.groups[option] : ""; return STAGES.some(([k]) => k === g) ? g : "todo"; };
+// the kind as a person chose it
+export const madeAs = (col) => (isStatus(col) ? "status" : kindOf(col));
 // where a cell with a web address leads, or null: a site's bare name does too
 export function addressIn(text) {
   const t = String(text ?? "").trim(), to = /^https?:\/\//i.test(t) ? t : /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}([/?#:]\S*)?$/i.test(t) ? `https://${t}` : "";

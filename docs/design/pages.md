@@ -563,6 +563,10 @@ keeps Owner.
   known stays as it is.
 - An option has the colour of its place in the list, or one that was chosen:
   `colours` in the column, by the option.
+- A status is a `select` with `groups` beside its options: of an option, "doing" or
+  "done"; one that is not in it is still to do. A version without it shows a select
+  and keeps `groups`. A view whose `by` is "stage" has the three as its groups, and a
+  row put into one gets the first option of it.
 - Several choices, people, files and a web address are columns of `text` with
   `as` beside it (`pages_kinds.rs`), so every version shows their cells as plain
   words. Who or which file the words stand for is in a second cell, `<column>*`,
@@ -1339,7 +1343,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 156 are the same, 37 differ, 104 are missing. A pull request that closes
+297 lines: 156 are the same, 38 differ, 103 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1707,7 +1711,7 @@ then the rest from the top.
 | Number as money, percent, a bar or a ring | same |  |
 | Select, several choices, with colours | same |  |
 | Options renamed, moved and coloured from the cell | missing | the column's panel does it |
-| Status with its three groups | missing |  |
+| Status with its three groups | differs | a new row has none until one is chosen, and no filter by a group |
 | Date | same |  |
 | Date with an end, a time, a reminder | missing |  |
 | Person | same |  |

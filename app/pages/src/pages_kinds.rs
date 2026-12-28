@@ -38,6 +38,11 @@ pub(super) fn options_ok(def: &Value) -> Result<(), String> {
     if !colours.is_null() && !colours.as_object().is_some_and(|m| m.len() <= 100 && m.iter().all(|(k, v)| k.len() <= 80 && v.as_str().is_some_and(|t| TONES.contains(&t)))) {
         return Err("not the colours of options".into());
     }
+    // which options of a status are under way or done (one of a later version is kept)
+    let groups = &def["groups"];
+    if !groups.is_null() && !groups.as_object().is_some_and(|m| m.len() <= 100 && m.iter().all(|(k, v)| k.len() <= 80 && v.as_str().is_some_and(|g| g.len() <= 16 && g.bytes().all(|b| b.is_ascii_lowercase())))) {
+        return Err("not the groups of a status".into());
+    }
     Ok(())
 }
 
