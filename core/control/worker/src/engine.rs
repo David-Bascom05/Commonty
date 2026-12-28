@@ -281,11 +281,16 @@ impl Engine {
             return if old.request == fingerprint {
                 Ok(old.reply.clone())
             } else {
-                Err("nonce reused with another request".into())
+                Err(crate::admin::refuse(409, "challenge-spent", "nonce reused with another request"))
             };
         }
         let fleet = authority::key(&config.fleet)?;
         let accounts_now = || accounts.ok_or_else(|| "the names log is not available; try again".to_string());
+        // a challenge answers one request, a refused one too: spent here,
+        // outside the transaction, so that no refusal gives it back
+        if req.operation != "challenge" {
+            self.challenges.consume(&req.subject, &req.nonce, now)?;
+        }
         self.transaction(|engine| {
             if engine.state.epoch != config.epoch {
                 return Err("explicit recovery epoch migration required".into());
@@ -296,7 +301,7 @@ impl Engine {
             engine.state.last_clock = engine.state.last_clock.max(now);
             let payload = if req.operation == "challenge" {
                 if !crate::protocol::reference(&req.nonce) {
-                    return Err("challenge request nonce required".into());
+                    return Err(crate::admin::refuse(400, "bad-request", "challenge request nonce required"));
                 }
                 let challenge = engine.challenges.issue(&req.subject, &config.fleet, home, now, signer)?;
                 // a challenge is not journaled: asking twice only gives two
@@ -304,7 +309,6 @@ impl Engine {
                     serde_json::to_string(&challenge).map_err(|e| e.to_string())?, now, signer)?;
                 return Ok(reply);
             } else {
-                engine.challenges.consume(&req.subject, &req.nonce, now)?;
                 if let Some((_, count)) = accounts {
                     // the names log never goes back under the controller
                     if count < engine.accounts_count {
@@ -1825,8 +1829,11 @@ impl Engine {
                 let lost=engine.state.assignments.values().filter(|a|a.box_id==req.sender&&a.desired).filter_map(|a|a.job.as_ref()).filter_map(|j|engine.quota.holds.get(&crate::quota::hold_id(&j.job,j.attempt)).and_then(|h|h.started_at)).map(|t|now.saturating_sub(t)).max().unwrap_or(0);
                 engine.state.pressure(req.sender,report.emergency,!background_pending,now,lost)?;
             }
+            // read before the alarm's work: that forgets a box taken out
+            // once its last stop is told, the very box reporting here
+            let release = engine.state.nodes.get(&req.sender).map(|n| n.release.clone()).unwrap_or_default();
             engine.reconcile(now)?;
-            let descriptor = engine.releases.history.values().find(|r|r.release == engine.state.nodes[&req.sender].release)
+            let descriptor = engine.releases.history.values().find(|r|r.release == release)
                 .map(|r|digest(r.signed.message.as_bytes())).unwrap_or_default();
             let plan = BoxPlan { release_descriptor: descriptor, report_sequence: req.sequence, epoch: engine.state.epoch,
                 assignments: engine.state.assignments.values().filter(|a| a.box_id == req.sender && a.desired).cloned().collect(),
