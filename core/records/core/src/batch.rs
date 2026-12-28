@@ -60,6 +60,14 @@ pub struct Op {
     pub replaces: Vec<OpRef>,
 }
 
+impl Op {
+    /// Whether this is a count that is not `log`'s to write: a log counts only
+    /// under names that begin with its own, so nobody writes over another's
+    pub fn anothers_count(&self, log: &LogId) -> bool {
+        self.kind == Kind::Counter && !self.member.starts_with(log)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Batch {
     pub log: LogId,

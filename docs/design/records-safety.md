@@ -1,0 +1,534 @@
+# Records: what must be true
+
+The properties the shared database ([records.md](records.md)) has to keep, so
+that nobody loses or is shown a wrong record. Each stands first in plain words,
+then exactly. **Rests on** names the assumptions below; **Code** is where it is
+decided; **Today** says how it is shown now, in one of four words:
+
+- **code**: proved in Lean about the Rust itself, translated by Aeneas.
+- **model**: proved in Lean about a description of the Rust. Nothing but tests
+  says that the Rust does what the description says.
+- **tested**: tests or the simulator look for a counterexample.
+- **not shown**: nothing would notice if it were false.
+
+**Was false** names the bugs, numbered below, whose tests broke it until they were
+mended; those tests stand in the gate now. No app stands on Records and no release
+holds it, so nobody was hurt by any of these.
+
+## What is assumed
+
+These are the only things taken on trust. All else is to be shown.
+
+| Name | Assumed |
+| --- | --- |
+| *Crypto* | Nobody signs for a key they do not hold; sealed bytes that were changed do not open; two different contents never have one hash. |
+| *Disk* | What a sync reported done stays. A rename shows the old file or the new, and stays once its folder is synced. Nothing is assumed of what was not synced, or after a sync that failed. |
+| *Random* | A new log's id, and a new record's, is never one that exists. |
+| *Members* | The account's or space's own list says truly which devices belong. Records does not decide that. |
+| *One program* | The system's file lock lets one program at a time have the folder. |
+| *Keys* | The device holds the key generations its data was sealed under. |
+
+Boxes are assumed to do nothing right, other members are assumed honest only
+where a line says so, and no clock is assumed right.
+
+*Confirmed* means that the call that wrote the change returned without an error.
+*What counts* is a log's batches below its cut-off in the list of who may write.
+
+## A. A change that was confirmed is not lost
+
+**A1. Once a change is confirmed it is there, whatever stops the program and
+whenever: by itself, with no box asked.**
+Exactly: for every history and every point at which it stops, what opens
+afterwards holds every change confirmed before, or opening fails and names what
+cannot be read. The same holds of what a recovery opens, less what it names.
+Rests on *Disk*, *Keys*, *One program*. Code: `replica.rs` `write`, `open`,
+`rewrite_journal`; `journal.rs`; `rejoin.rs` `switch`, `recover_locked`.
+Today: tested (`journal.rs`, `confirmed.rs`, `power.rs`). **Was false**: 5, 8, 9.
+
+**A2. A change is there whole or not at all.**
+Exactly: after any stop, of each edit either all writes are held or none.
+Rests on *Disk*. Code: `disk.rs` `frame`, `entries`; `journal.rs` `replace`.
+Today: tested, for every place an entry can be cut (`journal.rs`).
+
+**A3. Damage is said, never passed over.**
+Exactly: a journal, page or file with any byte changed, or missing, is never read
+as one that holds less; only the unfinished end of a last write is cut. Recovery
+does without a damaged `state` or `access` as it does without a missing one.
+Rests on *Crypto*. Code: `disk.rs` `next`; `files.rs` `check`; `checkpoint.rs`.
+Today: tested, for every bit of a journal and a bad bit in each byte of the other
+files (`hunt.rs`, `damage.rs`). **Was false**: 29, 51.
+
+**A4. After a sync to disk has failed, nothing is confirmed that rests on what
+that sync was to keep.**
+Exactly: from the first failed append, sync or rename, no write is confirmed until
+all that is held has been written again and synced. Opening again is not enough: a
+system may give back from memory what never reached the disk, and call the next
+sync done. So a failure takes the file `synced` out of the folder, and a store opened
+without it writes every file anew before it is written to. Where that cannot be done
+(a full disk), it can be read and not written.
+Rests on *Disk*, and that the program is not killed between the failed sync and the
+next call, which removes the file. Code: `replica.rs` `append`, `broken`; `files.rs`
+`doubt`, `write_anew`. Today: tested with failing disks in the simulator, and with each
+sync of a history failing in turn and the power going at any moment after
+(`power.rs`). **Was false**: 19, 42.
+
+**A5. Moving to a new log is one step: everything is under the old log or
+everything is under the new one, and neither is thrown away while anything needs it.**
+Exactly: at every point of `switch` the log that `log` names has its whole journal
+on disk, and a journal is removed only when no name leads to it and all it held
+counts elsewhere or was made again.
+Rests on *Disk*, *Random*. Code: `rejoin.rs` `switch`, `carry_over`, `close_left`.
+Today: code for where the old log ends (`rules::leave`: `what_stays_can_count`, each
+batch that stays is on a box or can still be sent; `made_again_never_left`, none that
+may have left is made again before the old log's known end, or the count is put to
+the person); tested by `power.rs` and `killed.rs` for the steps, and by `deletes.rs`: an old journal
+goes only once each batch in it is on this disk in the new one or was made again, and
+a log the list does not name is not taken for one never sent. **Was false**: 8, 9, 34.
+
+**A6. A step that cannot be finished changes nothing.**
+Exactly: every operation that returns an error leaves held what was held.
+Rests on nothing. Code: `replica.rs` `rewrite_own`, `gather`, `start_from_head`.
+Today: tested for `rewrite_own` (`contract.rs`), not shown for the others. **Was
+false**: 12.
+
+## B. Devices that hold the same show the same
+
+**B1. Devices with the same changes show the same records, in whatever order,
+however often and in whatever pieces they came.**
+Exactly: what is shown is a function of the set of batches held, the list of who
+may write and the settled checkpoint. Not of arrival order, repeats, or restarts.
+Two devices on different links of the list, or of which one has not yet taken the
+settled checkpoint, may differ until both have synced.
+Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
+`apply`. **Was false**: 17, 25, 53. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
+of a set has no order; the loop in `advance` is where an order could enter, and it
+is only tested, by the simulator).
+
+**B2. A change is never shown before those its writer had seen.**
+Exactly: a batch is applied only when, for each log, all its writer had seen and
+that counts is applied.
+Rests on *Crypto*. Code: `ready`, `rules::saw_all`. Today: code for the comparison
+(`saw_all_spec`); tested for the rest, each check by a test of its own (`rules.rs`).
+**Was false**: 18, 32.
+
+**B3. An honest device never puts two contents under one number.**
+Exactly: for a log, no two batches with the same number and different bytes are
+ever sent towards a box by one copy of a folder, also when an answer is lost, the
+unsent are joined, or the journal is recovered.
+Rests on *Disk*, *One program*. Code: `replica.rs` `gather`, `next`; `store.rs`
+`tried`, `sent`. Today: tested (`upload.rs`, `confirmed.rs`). **Was false**: 19.
+
+## C. Merging drops nothing
+
+**C1. Where two people change the same thing apart, a field that keeps both keeps
+both, until somebody who has seen them picks.**
+Exactly: for *both*, *newest* and *member* cells the values held are those written
+that count and that no counting write by someone who had seen them replaces.
+Rests on *Crypto*. Code: `state.rs` `apply`; `next`. Today: model (`live`,
+`checkpoint_eq_live`); tested by the simulator for *both* and *member*.
+
+**C2. Where the later one is to win, the same one wins everywhere, a change always
+beats what its writer had seen, and nobody can make a value that cannot be changed.**
+Exactly: the greatest stamp shows; a batch's number is above every number its
+writer had seen; and any device can write above any batch it holds.
+Rests on nothing. Code: `state.rs`, `rules::most_num`. Today: model
+(`latest_one`, `number_past_seen`), code for the bound (`most_num_spec`; `a_reader_goes_on`: who has read a
+batch can write above it, whatever it claimed, given the reader has seen what counts
+of all it had seen, which `ready` checks), tested (`inflated_order`, `rules.rs`).
+**Was false**: 14, 21.
+
+**C3. Everything counted is counted once.**
+Exactly: a counter shows the sum of all amounts whose edit was confirmed and
+counts, each once: through merging, checkpoints, a lost answer, a recovery, a new
+log. Where a device cannot tell whether an amount already counts, it asks.
+Only a log's own writer can write its count. **One exception**: a record put back
+while a clean-up forgets it loses what others had counted on it.
+Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
+`own_total`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
+**Was false**: 2 (too few), 6, 28 (twice), 22, 41 (another's overwritten).
+
+**C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
+clock costs nothing but that choice.**
+Exactly: the clock decides only which of the values left by C1 is shown first; none
+is dropped by it, and a later write by one who saw a value replaces it.
+Rests on nothing. Code: `state.rs` `shown`. Today: tested; ignoring the time
+altogether goes unnoticed. **Was false**: 7 (a change made again lost its time).
+
+**C5. A list always has room.**
+Exactly: for any two places in an ordered list that differ there is one strictly
+between, and finding it ends, in time and size bounded by theirs. Two devices may
+pick the same place; the records then stand in the order of their ids, and asking for
+a place between them ends too.
+Rests on nothing. Code: `app.rs` `position`. Today: tested. **Was false**: 1.
+
+**C6. Several changes made in one edit are seen as one.**
+Exactly: no reader on any device ever sees some of an edit's writes without the
+others. **One exception, which an app must know**: when a device comes back with a
+new log, each unsent field is judged by itself, so part of an old edit may be made
+again and the rest put to the person.
+Rests on *Disk*. Code: `advance`, `Db::edit`, `remake`. Today: tested on one device
+only; the exception follows from the code and has no test.
+
+## D. Clean-up throws away nothing that is needed
+
+**D1. A checkpoint with what came after it is the whole history.**
+Exactly: folding the batches above a frontier onto the checkpoint at it gives the
+cells that folding all batches gives, for every kind of field, less only the
+records that D3 lets go.
+Rests on *Crypto*. Code: `checkpoint_of`, `refold`, `checkpoint.rs` `tree`. Today:
+model for *both* and *latest* (`checkpoint_eq_live`, `checkpoint_eq_latest`), under
+the hypothesis `closed`, which B2 has to give; tested by the simulator.
+
+**D2. Batches go only once every writer who may still write has agreed to the
+checkpoint over them, having made the same one itself.**
+Exactly: a device drops a batch only under a settled checkpoint that each open
+writer named, by hash, in a batch it signed.
+An agreement by one who had not seen all of it is none. After each settled checkpoint
+a writer agrees to one, and goes over to a lower one only once the first can never be
+agreed by all, so no two are settled after the same one.
+Rests on *Crypto*. Code: `settle`, `verify_manifest`, `agreed`, `rules::may_switch`.
+Today: code for going over (`may_switch_spec`), and that two are then never agreed by
+all (`never_two`; that a writer keeps to it is its hypothesis, so a dishonest one can
+still stall clean-up, as it can by not agreeing at all); model
+(`deletes_only_covered`); tested (`lying_checkpoint`, `rules.rs`). **Was false**: 16, 31.
+
+**D3. What was deleted does not come back by itself, and nothing else is forgotten.**
+Exactly: a record is forgotten only if it was marked deleted under a settled
+frontier that every open writer agreed to and all that counts of every removed log
+is covered; and every batch still to count saw that frontier. A record returns
+only when someone restores it or writes it anew.
+Rests on *Crypto*. Code: `rules::may_forget`, `Cells::forget`, `unsent`. Today: code
+for the condition (`may_forget_spec`, `forgetting_is_safe`). That a writer who agreed keeps
+having seen the frontier is no longer assumed: it follows from what `saw_all` answers
+for each batch (`agreements_settle`). That the fold asks it of each batch is tested.
+Restored while a clean-up forgets the record, it comes back with the fields the
+restorer saw; a change made meanwhile by one who had not seen it restored is lost.
+**Was false**: 16, 23.
+
+**D4. A box is told to drop something only when what replaces it is whole on that
+same box, can be read by a new device, and is on another listed device too.**
+Exactly: before the first delete, the box has given back a settled checkpoint that
+opens, is signed, covers the batches, carries every agreement and whose every page
+opens and is the page its name says. That a name is there is not enough. A page that is
+not what it is called is taken away and the true one put there. This has one device
+read the whole list back from each box once for every settled checkpoint. A member who
+may delete can still delete afterwards; the box keeps what goes for 90 days.
+Rests on *Crypto*. Code: `store.rs` `publish`, `held_elsewhere`. Today: tested,
+with one member lying about the checkpoint and about its pages. Deleting what is not
+held elsewhere goes unnoticed. **Was false**: 11, 15.
+Once a day a device reads back the batches it holds above the checkpoint, and puts
+again those that went bad, and a share of the checkpoint's pages, so that all are read
+within a week. **Was false**: 24, 39.
+A box lets go of what it was told to drop 90 days later, by its own clock, which the
+asking device's own has to agree with (`net/src/records.rs`). **Was false**: 35, 36.
+
+**D5. What is kept grows with what is live, not with how long it has been used.**
+Exactly: with every open writer syncing, or silent for less than 180 days, a store's
+size on a box is bounded by a multiple of its live records and the changes of the
+last agreement and 90 days.
+Rests on nothing; one writer can hold it up for 180 days. Today: tested
+(`growth_levels_off`). Not a matter of loss, and last to be proved. **Was false**:
+20, 31, 33, 50.
+
+## E. A device that comes back
+
+**E1. Nothing a device wrote while away is dropped without a word.**
+Exactly: when a device takes a new log, each confirmed change of the old one either
+counts, is made again, or waits in `unsent()`, in every case: silence, removal, a copied or
+older folder, a recovery, and a log that turns out to have been closed lower.
+Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
+(`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58. **Known and open**: a
+device silent for 180 days is closed while it is sending. Its next sync makes that part
+again; if its folder is lost whole before then, nobody does.
+
+**E2. A change made again is the same change.**
+Exactly: it has the value, the kind, the amount and the writer's time of the first,
+and stands after what its writer had seen and nowhere above what was written later
+by someone who had seen it.
+Rests on nothing. Code: `remake`, `raise`. Today: tested for the time
+alone (`hunt.rs`). **Was false**: 7.
+
+**E3. A change made again does not overwrite what its writer had not seen.**
+Exactly: it is made again by itself only where every value now in the cell, and any
+deletion of the record, was seen when it was written; else the person chooses.
+Rests on nothing. Code: `unsent`. Today: tested.
+
+**E4. A folder that was copied, restored or run twice harms no one: both copies keep
+what they wrote, and every other device goes on.**
+Exactly: two batches under one number are both kept and noticed by their own device
+at its next sync that reaches both; until then every other writer reads and writes
+as before.
+Rests on *Crypto*, *Random*. Code: `chosen`, `ready`, `forked`, `own_differs`.
+Today: tested for the copies themselves (`copies.rs`) and for a third
+device that had read past the fork (`hunt.rs`). **Was false**: 3.
+
+## F. Who may write
+
+**F1. What a removed writer does afterwards has no effect, and cannot be made to
+look earlier.**
+Exactly: what counts of a log is the chain of batches ending in the one the removal
+names; batches past it, or others under the same numbers, change nothing shown.
+Rests on *Crypto*, *Members*. Code: `access.rs`, `chosen`, `chain.rs`. Today: model
+(`removed_no_effect`); tested (`removed_writer`).
+
+**F2. A removal takes away nothing the remover had seen, nor what it can tell it has
+not.**
+Exactly: every batch the remover had applied still counts. While a box holds something of
+the removed writer that cannot be read here (a batch or page gone bad or lost, one under
+a key that has not come, one that waits for another), the removal waits: a device that has
+it puts it back, and a later sync removes the writer by itself. After 180 days it is
+removed as it stands, as a silent one is. What is waited for is fixed when the wait
+begins, by the name of the last batch there is a sign of: names tell bytes, and each
+batch names the one before. So nothing that writer puts on a box meanwhile is read here,
+and it is closed at that batch. A last batch lost whole on every box leaves no sign, and is not waited for.
+Rests on *Crypto*. Code: `remove`, `drop_departed`, `close`. Today: model
+(`accepted_stays`: what was applied stays); the waiting is tested (`hunt.rs`,
+`deletes.rs`; that one who left can use no wait to write on: `hunt.rs`). **Was false**: 55.
+
+**F3. Who may only read changes nothing and stands in nobody's way.**
+Exactly: no batch, agreement or link signed by a reader changes what another device
+holds, and no agreement waits for one.
+Rests on *Crypto*, *Members*. Code: `store.rs` `read_only`, `drop_departed`;
+`rules` of the box. Today: tested (`readers.rs`).
+
+**F4. A dishonest member can write badly, but cannot make others lose, hide or
+stop.** A member may write any value, which others can see and undo.
+Exactly: whatever a listed member signs, every other device keeps its own confirmed
+changes and all it had applied, can go on writing, and never deletes on that member's
+word alone.
+Rests on *Crypto*. Code: `ready`, `settled`, `publish`, `read_chain`. Today: tested
+by a member in the simulator that keeps to no rule, and by `rules.rs` check by check.
+**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49, 59. **Known and open**: a link by a member since removed, read by nobody
+before, that removes someone still listed, blocks further changes of who may write.
+
+## G. A box can delay, and nothing more
+
+**G1. A box cannot change, invent or move a record.**
+Exactly: every batch, link, page and checkpoint taken was signed by an admitted
+writer for that store, log and number, or is the page its hash names.
+Rests on *Crypto*. Code: `envelope.rs`, `seal.rs`, `chain.rs`, `checkpoint::gather`.
+Today: tested (`codec`, simulator). Taking a wrong page goes unnoticed.
+
+**G2. A box that withholds shows an earlier state, never a wrong one, and what it
+withholds it cannot take out of the middle.**
+Exactly: whatever a box answers, what is applied is closed under B2, so it is a state
+some honest history could have had at some moment. In particular a box can:
+hide the newest batches of a log, or all of one; hide that a writer was removed, so
+that writer goes on counting on the device it lies to; hide a settled checkpoint;
+or show two devices two different ends of the list, if it is the first box.
+Rests on *Crypto*. Code: `ready`, `read_chain`. Today: tested in the simulator (lost
+batches, wiped boxes) and with a box that answers anything (`liars.rs`); a first box
+put back from an older copy (`hunt.rs`): its list stands, and each change of who may
+write that only a device or another box has is made again after it. Another box's list
+is written over only once it says nothing more (`deletes.rs`); one that only a removed
+device stays as it is. Where the box lost a link and a new device put its own there, those that
+follow nothing any more are said again after it, by whoever syncs next. A link that no
+device holds either is gone, and with it who wrote under it. **Was false**: 25, 28, 37, 38, 56, 57.
+Where a checkpoint had settled under the part of the list the box lost, a device that
+joined meanwhile takes it on the word of one that comes back: a link that names the
+checkpoint and all who could write then. It is taken only if each of them signed for it,
+one of them still writes, and whoever writes now and is not named has nothing under it:
+neither changes it holds nor changes it says are forgotten. Nor may it state an order
+number past the bound every batch keeps to, nor hold a value under a batch it does not
+count, or a count under another's name (tested). What it says a writer removed since had
+written, a device that has not got those batches cannot check: that too is the word of
+the listed device.
+Proved on the code (`vouched_spec`, `vouched_did_settle`, `a_lie_names_no_writer_away`):
+such a checkpoint did settle, **if the link names all who could write then**. That is the
+word of the listed device that made the link, by *Members* and nothing else. If it leaves
+someone out, that one is neither writing now with anything under the checkpoint nor
+taken for having agreed; what a removed one wrote and this device shows also stops it
+(tested, not proved). Tested in `deletes.rs` and the simulator's `rules.rs`.
+
+**G3. A person is told when a box withholds, as far as a device can know.**
+Exactly: a device can know when a batch, link or checkpoint it holds names one the
+box does not give, or when a box no longer gives what it gave before. It cannot know
+that a box hides the end of a log nobody else has told it of; another box, or another
+device, shows that.
+Rests on *Crypto*. Code: `Replica::waits`, `sync_at`, `withheld`. Today: tested
+(`deletes.rs`) for two: changes that others here build on and no box has given for a
+day, and a settled checkpoint without all its pages, said at once. It says that a box
+lost it or holds it back, for a device cannot tell which. **Not built**: that a box no
+longer gives what it gave before is put right and not said, for a box has no name here
+to remember it by. No app shows it yet.
+
+**G4. A box reads nothing and learns only sizes and times.**
+Exactly: it sees the scrambled name of the store and of each log, how many objects
+each has, their padded sizes, their signer's public key and when they came.
+Rests on *Crypto*. Code: `seal.rs`, `envelope.rs`, `codec::padded`. Today: tested
+that names and contents are sealed; the design of what it sees is records.md, Boxes.
+
+## H. Nobody waits
+
+**H1. Writing and reading never wait for a box or a sync, and no act of another
+device or box makes a write fail.**
+Exactly: on a device that belongs, `edit` ends in time that does not depend on any box,
+and fails only for its own disk, a change too large, a missing key or a table a newer
+app has taken over.
+Rests on *Members*. Code: `syncing.rs`, `next`, `keep_writing`. Today: tested
+(`nowait.rs`). **Was false**: 3, 5, 21, 26, 32.
+
+**H2. Every sync ends, and enough syncs bring everything over.**
+Exactly: with boxes that answer or fail, `sync` ends after a number of calls bounded by
+what there is. Once faults stop, and every device syncs with a common box that keeps
+what it is given, a bounded number of rounds leaves all showing the same, each
+confirmed change counting or named by E1.
+Rests on a common box that keeps what it is given. Code: `store.rs` `sync_at`. Today:
+tested (the simulator's `check`, `cost.rs`). **Was false**: 18, 24, 27, 33, 56, 57. A box that answers without end is not shown.
+
+**H3. A person can see what is on this device alone.**
+Exactly: `not_on_boxes()` is zero only if every confirmed change was accepted by a box.
+Rests on nothing; a box may lie about having kept it. Code: `not_on_boxes`, `sent`.
+Today: tested (`nowait.rs`, `upload.rs`).
+
+## I. What is shown is what is held
+
+**I1. The read copy, its indexes, search and totals answer exactly as the store
+would.**
+Exactly: after `edit`, `refresh` or opening, every read through `Db` equals the same read
+made over the store's cells.
+Rests on *Disk*, *Crypto*. Code: `view.rs`, `app.rs` `follow`, `copy`; `changed_since`.
+Today: tested (`view.rs` against the obvious way). **Was false**: 10, 43. Where a page of the copy
+turns out bad, what is read comes from the store. **Was false**: 30.
+
+**I2. A read copy that does not belong to the journal beside it is never shown.**
+Exactly: a kept copy is used only if it was made from exactly the journal and list there.
+Rests on nothing. Code: `app.rs` `copy::stamp`. The journal is
+synced before a copy says it belongs to it. Today: tested by `power.rs`. The stamp
+compares the length and the first and last 4 KiB, not all between: a journal of the
+same length that differs only in its middle would pass. **Was false**: 13.
+
+## J. Bad bytes
+
+**J1. No bytes from outside crash the store or take unbounded time or memory.**
+Exactly: every decoder ends for every input, without panic, in time and memory bounded
+by a fixed multiple of its length; so do all folds of what it lets through.
+Rests on nothing. Code: `codec.rs`, `batch.rs`, `chain.rs`, `envelope.rs`,
+`checkpoint.rs`, `view.rs`. Today: tested on made-up bytes (`hostile.rs`). **Was
+false**: 1, by two honest devices.
+
+## K. Versions
+
+**K1. An older app harms nothing it does not know.**
+Exactly: unknown tables and fields are kept, merged and passed on byte for byte; a
+batch, link or journal entry of an unknown form is never dropped as if it were
+nothing, and nothing is agreed to be cleaned up over it.
+Rests on nothing. Code: `decode`, `Replica::open`, `Chain::take`. Today: tested for
+fields; that a newer app's writer is not taken for silent (`hunt.rs`). Not shown: a
+batch of an unknown form is not taken, and nobody is told. **Was false**: 27.
+
+**K2. An app writes records only to boxes that keep them.**
+Exactly: a box that did not say so is given no batch and counted on for nothing.
+Rests on nothing; a box may lie. Code: `takes_records`. Today: tested for
+the app's own connection (`net.rs`). A store that does not say keeps none, so one that
+stands before another and forgets to pass the question on is written nothing. **Was
+false** in the app's connection: the answer unsaid was yes.
+
+## The bugs mended, by what they broke
+
+1 to 11 are the hunter's numbers; from 12 on they are this page's own. The tests are
+in `hunt.rs`, `power.rs`, `killed.rs`, `threats.rs` and the simulator's `rules.rs`.
+Each was red before its mend.
+
+| # | Broke | In a sentence |
+| --- | --- | --- |
+| 1 | C5, J1 | The place between two equal places was looked for without end |
+| 2 | C3, E1 | A log closed below what was sent: later counts overwrote instead of adding |
+| 3 | E4, F4, H1 | A fork of one device's log stopped another that had read it from writing |
+| 4 | E1 | A count that could not be made again was dropped without a word |
+| 5 | A1, H1 | Set aside and stopped mid-sync: opened without its changes and took none |
+| 6 | C3 | Sent, not answered, recovered: added again |
+| 7 | C4, E2 | A change made again was given the time zero |
+| 8 | A1, A5 | Killed after the new log was named, the next change of log deleted the journal in use |
+| 9 | A1, A5 | The new log was named before its journal was on the disk |
+| 10 | I1 | A change made again in a sync took a number the read copy had passed |
+| 11 | D4, F4 | A name was taken for a checkpoint, and the batches under it were deleted |
+| 12 | A6 | Changes that could not be written again yet were let go of in memory |
+| 13 | I2 | After a power cut the read copy showed another's change the journal had lost |
+| 14 | C2, F4 | A removed writer's very high number, seen by one device alone, took that device's later changes with it |
+| 15 | D4, F4 | False pages under a true checkpoint: the batches went, and a new device read nothing |
+| 16 | D2, D3, F4 | An agreement by one who had not seen the checkpoint counted, and its later changes stood on what was forgotten |
+| 17 | B1, F4 | A change could replace one its writer had never seen: devices showed different values by order of arrival |
+| 18 | B2, H2 | Batches another claimed to have seen were joined into fewer, and that one waited for good |
+| 19 | A4, B3 | What the disk may not have kept was sent: opened again, the device could write another under its number |
+| 20 | D5 | A checkpoint of nothing was offered, and stopped every later one and a newcomer |
+| 21 | C2, F4, H1 | A claim to have seen past a closed or forked log gave a number no reader could write above |
+| 22 | C3, F4 | A member could write another's count |
+| 23 | D3 | A record put back during a clean-up came back without some of its fields |
+| 24 | D4, H2 | A batch that went bad on a box was never sent again |
+| 25 | B1, G2 | A box put back from an older copy, and written on: two devices were parted for good |
+| 26 | E1, H1 | A sync that stopped as a device joined hid what it had written and refused its changes |
+| 27 | H2, K1 | A device with a newer app was closed as silent |
+| 28 | C3, G2 | A stray file on a box read as a fork, and a count was added twice |
+| 29 | A3 | One bad byte in `state` or `access` locked the store, and recovery too |
+| 30 | I1 | One bad byte in the read copy hid every note until it was made again |
+| 31 | D2, D5 | Two checkpoints settled after the same one: neither device cleaned up again |
+| 32 | B2, E1, H1 | A device that joined while the boxes had lost the store could not write any more |
+| 33 | D5, H2 | A new writer was to see first a batch that was then joined into another |
+| 34 | A5 | Its list of who may write lost, a device took its old log for one never sent, and deleted the journal |
+| 35 | D4 | The older checkpoint went before every page of the new one was read back |
+| 36 | D4 | Dropped twice under one name in one second, only the later copy was kept by the box |
+| 37 | E1, G2 | Where the first box was new, another box's list was written over, though only it said who had joined |
+| 38 | E1 | The other boxes heard of a change of who may write only at the device's next sync |
+| 39 | D4 | A page of a settled checkpoint that went bad on the box was never put right, and a new device showed nothing |
+| 40 | G2 | A first box that lost all twice beside a second one held links of two lists for good (mended with 37) |
+| 41 | C3, F4 | A member could write over what another had counted before it joined again |
+| 42 | A4 | Opened again after a failed sync, a store went on over what the disk never got |
+| 43 | I1 | A read copy that could not be replaced was added to, and then passed for the present one |
+| 44 | E1 | On a folder put back from an older copy, a change written before the next sync was lost where a checkpoint had settled over its number |
+| 45 | E1 | A sync that learned only midway that its own log was closed ended well, with changes past the end that nobody counted |
+| 46 | E1 | On a folder put back from an older copy, a change was lost where the others had meanwhile closed the log on batches the folder did not hold |
+| 47 | E1 | On a folder that came back older and damaged, what was written next stood below what the device had written before, and was not said |
+| 48 | E1 | A change that was sent, left out where the others closed the log, and lost here to a damaged journal was not made again, though the box still held it |
+| 49 | F4 | A member could vouch for a checkpoint of its own making that said the others' changes were forgotten, or stood above any number they could write |
+| 50 | D5 | One stray name beside the settled checkpoints, before the first, and none was ever offered |
+| 51 | E1, A3 | A large change of a store on no list yet, read back while its log was left, did not open and was taken for empty: gone without a word |
+| 52 | E1 | A log closed below what a folder since put back had sent: the box still held it, and nobody made it again |
+| 53 | B1, E1 | A log closed below what had settled on its own device: that device stood on its checkpoint alone, and showed what the others did not |
+| 54 | E1 | A sync ended well though its log had been closed by a device since removed: with the folder lost before the next sync, what it had sent was nobody's |
+| 55 | F2 | A device that could not read all yet (a page or a batch gone bad on the box) removed a writer, pressed or by itself, at what it had read: the rest, which others had, went |
+| 56 | G2, H2 | The box lost one link of who may write, and a new device joined there: the devices that knew the list never synced again |
+| 57 | G2, H2 | A link left over on the box after a lost one, which nobody here had read, stood in the way of every later change of who may write |
+| 58 | E1 | A device taken off the list by hand, its account still there, was not told which of its changes no longer count |
+| 59 | C3, F4 | A member could vouch for a checkpoint that held values under another's name, a count too |
+
+Two devices offering a checkpoint at once was told as an error; nothing was lost.
+
+Added because a bug or a published fault fitted none of the first list: A4, A5, A6,
+B3, C5, D4 as it reads now, E2, F4, G3, G4, H3, I2, K1, K2.
+
+## What was dropped or changed, and why
+
+- *"A box can never silently hide."* False for any system with one box: the end of a
+  log that nobody else speaks of cannot be missed. G2 and G3 say what can be known.
+- *"Same batches, same records."* Needs the same list and settled checkpoint too (B1).
+- *"Several changes made as one are seen as one."* True but for a device's return (C6).
+- *"A sync always ends."* Only against boxes that answer or fail within a time (H2).
+- *One order that all devices agree on, or reading the latest everywhere.* Not promised,
+  and cannot be with writes that wait for nobody.
+
+## What others got wrong
+
+Read for their faults; nothing copied.
+
+- Published merge algorithms, some with machine-checked proofs, were later shown
+  wrong because the proof assumed a kinder network than there is
+  ([Gomes and others, 2017](https://arxiv.org/abs/1707.01747)). So the network here
+  is part of what is quantified over, and each hypothesis of a theorem is listed.
+- PostgreSQL took a second sync to disk as proof after a first had failed; the
+  system had already let go of the data
+  ([PostgreSQL wiki](https://wiki.postgresql.org/wiki/Fsync_Errors)). A4.
+- Merging assumes honest writers; one that says different things to different devices
+  breaks that ([Kleppmann, 2022](https://martin.kleppmann.com/papers/bft-crdt-papoc22.pdf)). E4, F4.
+- A server that forks its readers can be found out only when they compare
+  ([SUNDR, in Li's thesis](https://cs.nyu.edu/web/Research/Theses/li_jinyuan.pdf)). G2, G3.
+- Two inserts at one place in an ordered list get one key, and nothing fits between
+  ([Wallace](https://madebyevan.com/algos/crdt-fractional-indexing/)). C5.
+
+## Order of proof
+
+Losing data first: A and E, then D, C, B; then F, G, I. For each, the deciding
+step moves into `core/records/rules` as plain functions, is translated and proved
+there, and the fold around it calls it. What stays on the model is said here, line
+by line. A sentence found false is changed here and in the report, never quietly.

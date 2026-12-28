@@ -82,3 +82,30 @@ fn a_log_not_admitted_writes_nothing() {
     let mut d = Replica::open([9; 16], Mem::default(), Plain, Access::default()).unwrap();
     assert_eq!(d.write(vec![set("t", R, "f", Kind::Latest, b"", Some(b"v"))], 0), Err(Refused::NotAWriter));
 }
+
+/// Written before joining, and the log is let in on a start this device has
+/// not read yet: its changes cannot be written again until it has. They stay
+#[test]
+fn a_rewrite_that_cannot_be_made_yet_changes_nothing() {
+    let (a_log, b_log) = ([1; 16], [2; 16]);
+    let mut access = Access::default();
+    access.admit(a_log, Vec::new());
+    let mut a = Replica::open(a_log, Mem::default(), Plain, access.clone()).unwrap();
+    a.write(vec![set("t", R, "f", Kind::Latest, b"", Some(b"a"))], 0).unwrap();
+    let mut early = access.clone();
+    early.expect(b_log);
+    let mut b = Replica::open(b_log, Mem::default(), Plain, early).unwrap();
+    let mine = [8; 16];
+    b.write(vec![set("t", mine, "f", Kind::Latest, b"", Some(b"mine"))], 0).unwrap();
+    // let in having to see a's batch, which has not arrived
+    access.admit(b_log, vec![(a_log, 1)]);
+    b.set_access(access.clone());
+    assert!(b.stuck());
+    assert_eq!(b.rewrite_own(), Err(Refused::Behind));
+    assert_eq!(b.batches().filter(|x| x.0 == b_log).count(), 1, "its own change is gone from what it holds");
+    give(&a, &mut b);
+    b.rewrite_own().unwrap();
+    assert_eq!(b.cells().record("t", &mine).len(), 1);
+    let again = Replica::open(b_log, b.disk.clone(), Plain, access).unwrap();
+    assert_eq!(again.cells().record("t", &mine).len(), 1);
+}

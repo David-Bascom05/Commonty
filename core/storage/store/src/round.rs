@@ -152,6 +152,7 @@ impl PieceStore for Watched {
     fn space(&self) -> io::Result<(u64, u64)> { self.ask(|s| s.space()) }
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.ask(|s| s.disks()) }
     fn takes_checkpoints(&self) -> io::Result<bool> { self.ask(|s| s.takes_checkpoints()) }
+    fn takes_records(&self) -> io::Result<bool> { self.ask(|s| s.takes_records()) }
     fn takes_later_kinds(&self) -> io::Result<bool> { self.ask(|s| s.takes_later_kinds()) }
     fn ask_again(&self) { self.inner.ask_again() }
     fn ask_again_hourly(&self) { self.inner.ask_again_hourly() }
