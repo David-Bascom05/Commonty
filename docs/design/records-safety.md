@@ -151,11 +151,12 @@ log. Where a device cannot tell whether an amount already counts, it asks.
 Only a log's own writer can write its count. **One exception**: a record put back
 while a clean-up forgets it loses what others had counted on it. **And one place that
 trusts the device's own clock**: a folder put back from a copy, whose later self's
-counts are under a checkpoint, takes what it counted until the last of those as in
-them. Had its clock been set back meanwhile, such a count is lost.
+counts are under a checkpoint, adds what it counted after the last of those. Had its
+clock been set back meanwhile, such a count may be there twice. What it counted until
+then may be in them or not, so it asks.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
 `own_total`, `along`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
-**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81, 87, 88, 92, 94, 95, 99 (twice), 22, 41 (another's overwritten).
+**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81, 87, 88, 92, 94, 95, 99 (twice), 22, 41 (another's overwritten), 100 (lost).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
@@ -549,6 +550,7 @@ Each was red before its mend.
 | 97 | H1 | The same, where something was written before the first sync: every later write was refused |
 | 98 | E1 | The last links of the list were by a device since removed. A folder put back moved to a new log without them, so it took no checkpoint settled under them, and wrote its older note over the newer one |
 | 99 | C3 | A box held a batch of a folder's later self past a gap: that the play held here had been sent with it was not seen, and it was counted twice |
+| 100 | C3 | The mend of 92 took a play for counted by its time alone. Of two copies of one folder, only the second knew of a play; a checkpoint settled over what the first had sent, the second was put back, and the play was gone without a word |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

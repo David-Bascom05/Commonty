@@ -1523,9 +1523,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         // what counts there already is not made again
         let first = if folded { from } else { along.from };
         // of a count whose batches are gone, what shows is the last of a later
-        // self's. That one went on from the copy this folder was put back from:
-        // by the device's clock, what was counted here until then is in it, and
-        // what was counted since is not
+        // self's. By the device's clock, what was counted here since is not in
+        // it. What was counted until then is, if that one went on from this very
+        // copy, and is not if it went on from an older one: the person says
         // By what is there: joined into fewer, it has other numbers than here
         let gone = !folded && count(&now.base.checkpoint.frontier, &self.log) > from;
         let until = |key: &Key| {
@@ -1585,6 +1585,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             });
         }
         let mut untils: BTreeMap<Key, Option<(u64, u64)>> = BTreeMap::new();
+        let mut doubtful: BTreeMap<Key, Op> = BTreeMap::new();
         for (n, h) in own() {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
@@ -1598,6 +1599,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     let total = op.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
                     let until = *untils.entry(key.clone()).or_insert_with(|| until(&key).map(|(shown, last)| (shown, last.unwrap_or_else(|| self.own_total(&op, first)))));
                     if until.is_some_and(|(shown, _)| op.time <= shown) {
+                        op.value = Some(total.saturating_sub(self.own_total(&op, first)).to_le_bytes().to_vec());
+                        doubtful.insert(key, op);
                         continue;
                     }
                     let counted = match until {
@@ -1618,6 +1621,16 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     // what is shown there already is no question
                     unsure.push(op);
                 }
+            }
+        }
+        // one question for each count: what was added since, where that is asked
+        // about too, is asked about with it
+        let amount = |o: &Op| o.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
+        for op in doubtful.into_values().filter(|o| amount(o) > 0) {
+            let same = |o: &&mut Op| o.kind == op.kind && o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member;
+            match unsure.iter_mut().rev().find(same) {
+                Some(last) => last.value = Some(amount(last).saturating_add(amount(&op)).to_le_bytes().to_vec()),
+                None => unsure.push(op),
             }
         }
         (!self.failed.load(Ordering::Relaxed)).then_some((safe, unsure))
