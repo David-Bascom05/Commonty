@@ -846,7 +846,10 @@ fn what_could_not_be_recognised_in_a_field_that_wants_nothing_kept_is_not_kept_f
     let rec = Recorder::new(Arc::new(Gives(2, Default::default())));
     sitting(&d).unwrap().memory(|l: &mut Live| l.recorder = Some(Arc::new(rec))).unwrap();
     for (field, kept) in [(PRIVATE, false), (PLAIN, true)] {
-        let run = keys(&d, "begin", field, None, "")["run"].as_u64().unwrap();
+        // (the engine throws one away that is not what its name says)
+        with_model(&d);
+        let began = keys(&d, "begin", field, None, "");
+        let run = began["run"].as_u64().unwrap_or_else(|| panic!("{began}"));
         let said = keys(&d, "end", field, Some(run), "");
         assert_eq!(said["say"].as_str().unwrap().contains("Try again"), kept, "{said}");
         assert_eq!(ask(&d, json!({ "do": "status" })).unwrap()["kept"], kept);

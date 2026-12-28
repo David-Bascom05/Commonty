@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 mod helper;
-#[cfg(any(test, target_os = "android"))]
+#[cfg(any(all(test, unix), target_os = "android"))]
 mod keyboard;
 #[cfg(not(target_os = "android"))]
 mod host;
@@ -567,7 +567,7 @@ enum Take {
     /// this one, spoken into a message of another app: its words go there and nowhere else
     Talk(u64),
     /// the same, and not even kept in memory for another try: a field that asks that nothing be kept
-    #[cfg(any(test, target_os = "android"))]
+    #[cfg(any(all(test, unix), target_os = "android"))]
     Secret(u64),
     /// the one the engine could not recognise, once more
     Kept,
@@ -618,16 +618,16 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
     if matches!(take, Take::Kept) && !rec.has_kept() {
         return Err("There is no recording to try again".into());
     }
-    #[cfg(any(test, target_os = "android"))]
+    #[cfg(any(all(test, unix), target_os = "android"))]
     let secret = matches!(take, Take::Secret(_));
-    #[cfg(not(any(test, target_os = "android")))]
+    #[cfg(not(any(all(test, unix), target_os = "android")))]
     let secret = false;
     let talk = secret || matches!(take, Take::Talk(_));
     let dir = models_dir(device);
     let done = match take {
         Take::Any => rec.stop(&dir, &ctx),
         Take::Run(run) | Take::Talk(run) => rec.stop_run(run, &dir, &ctx),
-        #[cfg(any(test, target_os = "android"))]
+        #[cfg(any(all(test, unix), target_os = "android"))]
         Take::Secret(run) => rec.stop_run(run, &dir, &ctx),
         Take::Kept => rec.retry(&dir, &ctx),
     };

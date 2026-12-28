@@ -5,18 +5,18 @@ use super::*;
 use commonty_voice::field;
 
 /// The field the keyboard types into, as Android describes it
-struct Into<'a> {
+struct Spot<'a> {
     rule: field::Field,
     app: Option<&'a str>,
     /// what stands before the cursor, a character is enough
     before: &'a str,
 }
 
-impl Into<'_> {
-    fn of(v: &Value) -> Into<'_> {
+impl Spot<'_> {
+    fn of(v: &Value) -> Spot<'_> {
         // Android's numbers are signed there and bits here
         let bits = |k: &str| v[k].as_i64().unwrap_or(0) as u32;
-        Into { rule: field::of(bits("type"), bits("options")), app: v["app"].as_str().filter(|a| !a.is_empty()), before: v["before"].as_str().unwrap_or("") }
+        Spot { rule: field::of(bits("type"), bits("options")), app: v["app"].as_str().filter(|a| !a.is_empty()), before: v["before"].as_str().unwrap_or("") }
     }
 
     /// The words as they go into the field: apart from the word before them
@@ -34,7 +34,7 @@ fn wide(c: char) -> bool {
 /// Why nothing can be said into it, and whether opening Commonty helps
 type No = (String, bool);
 
-fn may(device: &Device, into: &Into) -> Result<(), No> {
+fn may(device: &Device, into: &Spot) -> Result<(), No> {
     if !into.rule.microphone {
         return Err(("Not in a password field".into(), false));
     }
@@ -63,7 +63,7 @@ fn with_api<T>(device: &Device, f: impl FnOnce(&Api, &str) -> Result<T, String>)
 /// `{ "do": "look" | "begin" | "level" | "end" | "drop", "field": { type, options, app, before }, "run" }`. What cannot be done
 /// comes back as `say`, with `open` when Commonty is where it can be mended.
 pub fn keyboard(device: &Device, action: &Value) -> Value {
-    let into = Into::of(&action["field"]);
+    let into = Spot::of(&action["field"]);
     let run = || action["run"].as_u64().ok_or_else(|| ("which recording".to_string(), false));
     let answer = (|| match action["do"].as_str() {
         Some("look") => may(device, &into).map(|()| json!({ "ok": true })),
@@ -118,7 +118,7 @@ pub(crate) mod bridge {
     /// `Voice.ask(action: String): String` (Voice.kt), on the keyboard's own thread
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_org_commonty_app_Voice_ask<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, action: JString<'a>) -> jstring {
-        let asked: String = env.get_string(&action).map(Into::into).unwrap_or_default();
+        let asked: String = env.get_string(&action).map(String::from).unwrap_or_default();
         // a panic never crosses into Java
         let answer = std::panic::catch_unwind(|| {
             let Some(device) = DEVICE.get() else { return json!({ "say": "Commonty is locked", "open": true }) };
