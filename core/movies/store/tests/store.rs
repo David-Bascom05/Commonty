@@ -524,3 +524,86 @@ fn a_subtitle_read_once_from_storage_is_kept_for_the_next_read() {
     assert_eq!(second.subtitle(&lib, &v, 0).unwrap().1, VTT);
     assert_eq!(second.subtitle(&Silent(&lib), &v, 0).unwrap().1, VTT, "kept after the first read");
 }
+
+// Storage as it is while a large file goes up: the upload stands until it is let on
+struct Uploading<'a> { b: &'a Mem, began: std::sync::mpsc::SyncSender<()>, on: Mutex<std::sync::mpsc::Receiver<()>> }
+impl Blobs for Uploading<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.b.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.b.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.b.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.b.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+    fn put_reader(&self, n: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        let _ = self.began.send(());
+        let _ = self.on.lock().unwrap().recv_timeout(std::time::Duration::from_secs(20));
+        let mut all = Vec::new();
+        r.read_to_end(&mut all).map_err(|e| e.to_string())?;
+        self.b.put(n, &all)
+    }
+}
+
+// a film plays without a break, and the page is drawn, while a large one is added
+#[test]
+fn a_film_plays_while_another_is_added() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let m = std::sync::RwLock::new(Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap());
+    let opener = |b: Vec<u8>| move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(b.clone()))) };
+    let film = bytes(3 << 20, 7);
+    let (playing, _) = commonty_movies_store::add(&m, &lib, &opener(film.clone()), adding("Charade (1963).mp4", film.len() as u64), 100).unwrap();
+    let large = bytes(4 << 20, 9);
+    let (began, begins) = std::sync::mpsc::sync_channel(1);
+    let (go, on) = std::sync::mpsc::channel();
+    let slow = Uploading { b: &lib, began, on: Mutex::new(on) };
+    std::thread::scope(|s| {
+        let (m, slow, large) = (&m, &slow, &large);
+        let adds = s.spawn(move || commonty_movies_store::add(m, slow, &opener(large.clone()), adding("Heat (1995).mp4", large.len() as u64), 101));
+        begins.recv_timeout(Duration::from_secs(10)).unwrap();
+        // played by another thread, so that one that waits is seen, not waited for
+        let (said, says) = std::sync::mpsc::channel();
+        let (lib, playing, film) = (&lib, &playing, &film);
+        s.spawn(move || {
+            for i in 0..20u64 {
+                let at = i * 100_000;
+                let read = m.read().unwrap().video_range(lib, playing, at, 100_000).unwrap().0;
+                assert_eq!(read, film[at as usize..at as usize + 100_000]);
+                // where it is, kept as it plays, and the page's own list
+                m.write().unwrap().place_here(playing, Place::new(i as u32 * 60, Some(6000), 200 + i as i64, "laptop"), false).unwrap();
+                assert_eq!(m.read().unwrap().library().films().len(), 1, "the one going up is not in yet");
+                let _ = said.send(Instant::now());
+            }
+        });
+        let t0 = Instant::now();
+        let played = (0..20).filter(|_| says.recv_timeout(Duration::from_secs(5).saturating_sub(t0.elapsed())).is_ok()).count();
+        go.send(()).unwrap();
+        let (added, _) = adds.join().unwrap().unwrap();
+        assert_eq!(played, 20, "pieces played while the other film went up");
+        assert_eq!(m.read().unwrap().video_range(lib, &added, 0, large.len() as u64).unwrap().0, *large);
+        assert_eq!(m.read().unwrap().library().films().len(), 2);
+    });
+}
+
+// the stored copy a file was to share is gone when its entry is made: it goes up itself
+#[test]
+fn a_file_whose_stored_copy_went_meanwhile_goes_up_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let m = std::sync::RwLock::new(Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap());
+    let film = bytes(2 << 20, 3);
+    let whole = film.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(whole.clone()))) };
+    let (first, title) = commonty_movies_store::add(&m, &lib, &open, adding("Charade (1963).mp4", film.len() as u64), 100).unwrap();
+    let sent = m.read().unwrap().adder().send(&lib, &open, &adding("Charade (1963).mp4", film.len() as u64)).unwrap();
+    assert_eq!(lib.list("movies/o/").unwrap().len(), 1, "kept once");
+    {
+        let mut m = m.write().unwrap();
+        m.trash(&lib, &title, 101).unwrap();
+        m.purge(&lib, 101 + 400 * 86_400).unwrap();
+        assert!(!m.library().videos.contains_key(&first));
+        assert!(m.enter(&lib, sent, adding("Charade (1963).mp4", film.len() as u64), 102 + 400 * 86_400).unwrap().is_none(), "not entered over a copy that is to be freed");
+    }
+    let (again, _) = commonty_movies_store::add(&m, &lib, &open, adding("Charade (1963).mp4", film.len() as u64), 103 + 400 * 86_400).unwrap();
+    assert_eq!(lib.list("movies/o/").unwrap().len(), 2, "a copy of its own");
+    assert_eq!(m.read().unwrap().video_range(&lib, &again, 0, film.len() as u64).unwrap().0, film);
+}
