@@ -15,7 +15,7 @@ pub mod checks;
 pub mod collabapp;
 pub mod ci;
 pub mod device;
-mod early;
+pub mod early;
 pub mod dispatch;
 pub mod pulls;
 pub mod queue;
@@ -42,6 +42,7 @@ pub mod schedules;
 pub mod serve;
 pub mod talk;
 
+pub mod stars;
 pub mod storage;
 pub mod shared;
 
