@@ -80,6 +80,7 @@ members = [
     "core/pages/core",
     "core/pdf",
     "core/pdf/edit",
+    "app/shared/notify",
     "app/shared/pdf",
     "core/pages/engine",
     "core/games/core",

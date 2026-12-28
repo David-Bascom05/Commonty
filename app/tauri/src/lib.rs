@@ -16,6 +16,7 @@ mod explain;
 mod frametest;
 mod headless;
 mod leaving;
+mod notes;
 mod livecheck;
 mod oslock;
 mod pdf;
@@ -100,6 +101,7 @@ fn handler() -> Handler {
         commands::lock,
         commands::leave,
         commands::activity,
+        commands::notices,
         commands::sign_in,
         commands::manage,
         commands::mail,
@@ -536,7 +538,11 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
+            let watched = handle.clone();
+            oslock::watch(
+                Arc::new(move || leaving::lock(&handle, Why::SystemLocked)),
+                Box::new(move || watched.state::<Device>().locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst)),
+            );
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
@@ -596,6 +602,10 @@ pub fn run() {
             let handle = app.handle().clone();
             let page = handle.clone();
             let _ = handle.state::<Device>().page.set(Box::new(move |apps| tell::changed(&page, apps)));
+            // no made-up account says anything on the computer it is walked on
+            if !walk::on() && !doortest::on() {
+                notes::begin(&handle);
+            }
             std::thread::spawn(move || loop {
                 let device = handle.state::<Device>();
                 let p = device.feed.wait(Duration::from_secs(3600));

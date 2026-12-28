@@ -21,6 +21,7 @@ crate: pub mod guest_words
 crate: pub mod hooks
 crate: pub mod kept
 crate: pub mod net
+crate: pub mod notes
 crate: pub mod notify
 crate: pub mod online
 crate: pub mod openfiles
@@ -107,6 +108,9 @@ crate::android: pub fn leave()
 crate::android: pub fn lock_settings() -> Result<(), String>
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
+crate::android: pub fn note(note: &Value)
+crate::android: pub fn note_pressed() -> Option<String>
+crate::android: pub fn notes_taken(keys: &Value)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
 crate::android: pub fn notify_mail(count: usize)
 crate::android: pub fn notify_read() -> Value
@@ -346,7 +350,9 @@ crate::device: pub struct Parts :: pub feed: crate::feed::Feed
 crate::device: pub struct Parts :: pub in_front: std::sync::atomic::AtomicBool
 crate::device: pub struct Parts :: pub key_gone: std::sync::atomic::AtomicBool
 crate::device: pub struct Parts :: pub locking: std::sync::atomic::AtomicUsize
+crate::device: pub struct Parts :: pub locks_with_computer: std::sync::atomic::AtomicBool
 crate::device: pub struct Parts :: pub net: Net
+crate::device: pub struct Parts :: pub notes: std::sync::OnceLock<commonty_shared_notify::Board>
 crate::device: pub struct Parts :: pub offering: Mutex<Option<crate::account::Offering>>
 crate::device: pub struct Parts :: pub online: crate::online::Online
 crate::device: pub struct Parts :: pub page: std::sync::OnceLock<Page>
@@ -586,6 +592,12 @@ crate::net: pub fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T
 crate::net: pub fn promptly<T>(f: impl FnOnce() -> T) -> T
 crate::net: pub fn relay(c: &Client) -> Option<String>
 crate::net: pub struct Reach
+crate::notes: #[cfg(target_os = "android")] impl commonty_shared_notify::System for Phone
+crate::notes: #[cfg(target_os = "android")] pub struct Phone
+crate::notes: impl Device
+crate::notes: impl Device :: pub fn notices(&self, action: &Value) -> Result<Value, String>
+crate::notes: impl Device :: pub fn say(&self, notes: Vec<Note>)
+crate::notes: impl Device :: pub fn unsay(&self, app: &str, ids: &[String])
 crate::notify: #[cfg(target_os = "android")] pub use phone::
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub authors: BTreeMap<String, String>
