@@ -196,6 +196,7 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .found .list-head c-select { flex: 0 1 134px; min-width: 0; }
   .found .list-head { gap: 4px; }
   .list { width: 260px; }
+  .pick-bar { gap: 0; padding: 0 4px; }
   .reader-in { padding: 24px 24px 96px; }
 }
 

@@ -21,7 +21,7 @@ const APP = `(() => {
     status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
-    mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
+    mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" trash") === Boolean(a.filter?.trash) && (a.filter?.trash || e.labels.includes(" archived") === Boolean(a.filter?.archived))), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
       people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: !window.__waits, waits: window.__waits }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
@@ -40,6 +40,7 @@ const APP = `(() => {
   window.__mail = [];
   answers.mail = ((was) => (a) => {
     if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " archived"), ...(a.archived ? [" archived"] : [])];
+    if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [] } : was(a) ?? { ok: true };
@@ -221,6 +222,9 @@ await look({
         await cmd("Move to inbox");
         await see(`!${there("1")}`, "a message moved to the inbox stays in the Archive");
       } else await undo();
+      const offered = () => p.run(`[...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()).join("|")`);
+      const choose = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
+      const opens = async (button) => { await p.run(`document.querySelector("${button} c-iconbutton button")?.click()`); await see(`document.querySelector(".c-menu")`, `${button} opens no menu`); return offered(); };
       // several at once: picked by their boxes (a held finger on a phone), one
       // act for all of them, one Undo
       await mail();
@@ -236,7 +240,14 @@ await look({
       await see(`${said} === "1 selected"`, "a message is not picked");
       await p.run(`document.querySelector('.msg[data-id="2"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
       await see(`${said} === "2 selected" && !document.querySelector(".reader h2")`, "a second message is not picked");
-      if (await p.run(`Boolean(document.querySelector('.msg[data-id="3"] .pick'))`)) found.push("a sent message can be picked");
+      // one the person sent with them: only what goes for all is offered
+      const acts = () => p.run(`[...document.querySelectorAll(".pick-bar c-iconbutton button")].map((b) => b.ariaLabel).join()`);
+      const sentToo = () => p.run(`document.querySelector('.msg[data-id="3"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+      if (await acts() !== "Clear selection,Archive,Delete,Spam,Label,Mark read") found.push(`the selected are offered ${await acts()}`);
+      await sentToo();
+      await see(`${said} === "3 selected"`, "a sent message is not picked");
+      if (await acts() !== "Clear selection,Delete,Label,Mark read") found.push(`with a sent one the selected are offered ${await acts()}`);
+      await sentToo();
       if (await p.run(`(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`)) found.push("the bar over picked messages is wider than the list");
       // labelled at once, by a label there is and by a new one
       const pickMenu = async (l) => {
@@ -262,6 +273,36 @@ await look({
       await p.run("window.__held = null; window.__answer()");
       await pause();
       await see(`${there("1")} && ${there("2")}`, "Undo does not bring both back");
+      // deleted: into the Trash, with Undo, and put back from there
+      const pickTwo = async () => { for (const id of ["1", "2"]) await p.run(`document.querySelector('.msg[data-id="${id}"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`); await see(`${said} === "2 selected"`, "two messages are not picked"); };
+      const toast = (t) => `[...document.querySelectorAll(".c-toast")].some((x) => x.textContent.includes("${t}"))`;
+      await pickTwo();
+      await act("Delete");
+      await see(`!${there("1")} && !${there("2")} && ${toast("2 moved to Trash")}`, "the picked messages are not deleted");
+      await undo();
+      await see(`${there("1")} && ${there("2")}`, "Undo does not bring back what was deleted");
+      await pickTwo();
+      await act("Delete");
+      await see(`window.__mail.filter((a) => a.do === "markAll" && a.trashed && a.ids.join() === "41,40,1,2").length === 2`, "several are not deleted as one");
+      if (width >= 720) await press("Trash");
+      else { await opens(".phone-tabs"); await choose("Trash"); }
+      await see(`${there("1")} && ${there("2")} && !${there("30")} && document.querySelector(".list-head h1").textContent === "Trash"`, "the Trash does not hold what was deleted");
+      await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
+      await row("2");
+      await see(shows("A subject that", "2"), "a message in the Trash does not open");
+      const offers = await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts > c-button button")].filter((b) => b.checkVisibility() && !b.disabled).map((b) => b.textContent.trim()).join("|")`);
+      if (!offers.includes("Put back") || /Archive|Spam|Delete/.test(offers)) found.push(`a message in the Trash is offered ${offers}`);
+      if (await p.run(`document.querySelector(".tags").textContent.includes("trash")`)) found.push("the Trash is shown as a label");
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts > c-button button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Put back").click()`);
+      await see(`!${there("2")} && ${toast("Put back")}`, "a message is not put back");
+      await p.run(`document.querySelector('.msg[data-id="1"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+      await see(`${said} === "1 selected"`, "a message in the Trash is not picked");
+      if (await acts() !== "Clear selection,Put back,Label,Mark read") found.push(`the selected in the Trash are offered ${await acts()}`);
+      await act("Put back");
+      await see(`document.querySelector(".items").textContent.includes("Nothing here")`, "the Trash is not empty");
+      await press("Inbox");
+      await see(`${there("1")} && ${there("2")}`, "what was put back is not where it was");
+      await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove())`);
       // a mark and a label show at once, and one that is not saved is put back
       if (width >= 1000) {
         await row("2");
@@ -577,9 +618,6 @@ await look({
       await press("Inbox");
       await expect(list, "the inbox after Drafts");
       // a phone has no folder pane and no command bar: all they offer is there
-      const offered = () => p.run(`[...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()).join("|")`);
-      const choose = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
-      const opens = async (button) => { await p.run(`document.querySelector("${button} c-iconbutton button")?.click()`); await see(`document.querySelector(".c-menu")`, `${button} opens no menu`); return offered(); };
       if (width < 720) {
         const all = await opens(".phone-tabs");
         for (const w of ["Unread", "From members", "shopping.ab2c@example.com", "Manage addresses"]) if (!all.includes(w)) found.push(`a phone does not offer ${w}`);

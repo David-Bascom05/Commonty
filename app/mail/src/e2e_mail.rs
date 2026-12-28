@@ -533,7 +533,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
 
     // several at once: archived, out of the inbox, and back
     let ids = vec![id.clone(), "0".repeat(32)];
-    let all = |spam, archived| ann.mail(&Mail::MarkAll { ids: ids.clone(), read: None, spam, archived });
+    let all = |spam, archived| ann.mail(&Mail::MarkAll { ids: ids.clone(), read: None, spam, archived, trashed: None });
     let count = |f: MailFilter| list(ann, f)["entries"].as_array().unwrap().len();
     all(Some(false), Some(true)).unwrap();
     assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() }), count(MailFilter { spam: true, ..MailFilter::default() })), (0, 1, 1));
@@ -549,7 +549,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert!(found("noon thursday to:bob").as_array().unwrap().iter().all(|e| e["sent"] == true) && found("noon bob")[0]["sent"] == true, "sent mail by whom it went to");
     all(None, Some(false)).unwrap();
     assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
-    assert!(ann.mail(&Mail::MarkAll { ids: vec!["0".repeat(32)], read: Some(true), spam: None, archived: None }).is_err());
+    assert!(ann.mail(&Mail::MarkAll { ids: vec!["0".repeat(32)], read: Some(true), spam: None, archived: None, trashed: None }).is_err());
     // a person's own label of that name is a label as any other, typed with a space too
     let own = |on| ann.mail(&Mail::Label { ids: vec![id.clone()], label: " archived".into(), on }).unwrap();
     own(true);
@@ -560,6 +560,24 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(count(MailFilter { archived: true, ..MailFilter::default() }), 1, "taking the label off leaves it in the Archive");
     all(None, Some(false)).unwrap();
     all(Some(true), None).unwrap();
+
+    // thrown away out of Spam and out of Sent, and put back there; nothing of
+    // it is deleted
+    let trash = |id: &str, on| ann.mail(&Mail::MarkAll { ids: vec![id.into()], read: None, spam: None, archived: None, trashed: Some(on) }).unwrap()["ids"].clone();
+    let there = |f: MailFilter, id: &str| list(ann, f)["entries"].as_array().unwrap().iter().any(|e| e["id"] == json!(id));
+    let sent = found("noon bob")[0]["id"].as_str().unwrap().to_string();
+    for (id, from) in [(&id, MailFilter { spam: true, ..MailFilter::default() }), (&sent, MailFilter { sent: true, ..MailFilter::default() })] {
+        assert!(there(from.clone(), id));
+        assert_eq!(trash(id, true), json!([id]));
+        assert_eq!(trash(id, true), json!([]), "Undo has nothing to put back of one that was there");
+        assert!(!there(from.clone(), id) && there(MailFilter { trash: true, ..MailFilter::default() }, id));
+        assert!(!there(MailFilter { text: Some("noon".into()), ..MailFilter::default() }, id), "a search does not look in the Trash");
+        assert!(there(MailFilter { trash: true, text: Some(if *id == sent { "noon" } else { "casino" }.into()), ..MailFilter::default() }, id), "but one from there does");
+        ann.mail(&Mail::Open { id: id.to_string(), quietly: true }).unwrap();
+        assert!(!list(ann, MailFilter::default())["labels"].to_string().contains("trash"));
+        trash(id, false);
+        assert!(there(from, id) && !there(MailFilter { trash: true, ..MailFilter::default() }, id));
+    }
 
     // aliases: made, listed, switched off
     let made = ann.mail(&Mail::MakeAlias { name: "shop.x7f2".into() }).unwrap();
@@ -602,7 +620,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     // archived whole; her own message is under Sent as before, and no filter
     // learns from it when a spam mark is taken back
     let ids: Vec<String> = serde_json::from_value(whole).unwrap();
-    let mark = |spam, archived| ann.mail(&Mail::MarkAll { ids: ids.clone(), read: None, spam, archived }).unwrap()["ids"].clone();
+    let mark = |spam, archived| ann.mail(&Mail::MarkAll { ids: ids.clone(), read: None, spam, archived, trashed: None }).unwrap()["ids"].clone();
     assert_eq!(mark(None, Some(true)), json!([row["id"]]));
     assert_eq!(mark(None, Some(true)), json!([]), "nothing left to undo");
     assert_eq!(mark(None, Some(false)), json!([row["id"]]));

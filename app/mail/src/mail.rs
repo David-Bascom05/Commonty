@@ -33,7 +33,7 @@ use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
 use crate::words;
 use commonty_accounts_worker::service::State;
-use commonty_mail::index::{Entry, Filter, Index, ARCHIVED};
+use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, TRASHED};
 use commonty_mail::keys::{mail_public, secret_for};
 use commonty_mail::open::{open_mail, Me, Opened, Origin};
 use commonty_mail::sealed::Sealed;
@@ -163,11 +163,12 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             spam: f.spam,
             sent: f.sent,
             archived: f.archived,
-            everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived),
+            trash: f.trash,
+            everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived || f.trash),
             text: None,
         };
         // a search shows each message it finds
-        let threads = (!f.spam && f.text.as_deref().is_none_or(str::is_empty)).then(|| lists::Threads::new(&all));
+        let threads = (!f.spam && f.text.as_deref().is_none_or(str::is_empty)).then(|| lists::Threads::new(&all, f.trash));
         let page = lists::page(c, &all, threads.as_ref(), &filter, asked.as_ref(), &mut search, f.after.as_deref(), f.limit);
         read = page.texts;
         if let Some(words) = &words {
@@ -276,6 +277,15 @@ fn view(e: &Entry) -> MailEntry {
     }
 }
 
+/// What the person marks of messages; none: left as it is
+#[derive(Default)]
+pub struct Marks {
+    pub read: Option<bool>,
+    pub spam: Option<bool>,
+    pub archived: Option<bool>,
+    pub trashed: Option<bool>,
+}
+
 /// What mail.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait MailExt {
     fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>;
@@ -284,7 +294,7 @@ pub trait MailExt {
     fn addresses(&self, account: &Key) -> Vec<String>;
     fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>;
     fn take_in_mail(&self) -> Result<usize, String>;
-    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<Vec<String>, String>;
+    fn mark(&self, ids: &[String], marks: &Marks) -> Result<Vec<String>, String>;
     fn mail(&self, op: &Mail) -> Result<Value, String>;
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>;
     fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>;
@@ -552,7 +562,7 @@ impl MailExt for Device {
     /// What the person marks of messages, as one change of the list. One of
     /// several that is gone meanwhile, or is not for this mark, is passed over.
     /// Answers those it changed
-    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<Vec<String>, String> {
+    fn mark(&self, ids: &[String], &Marks { read, spam, archived, trashed }: &Marks) -> Result<Vec<String>, String> {
         arrived::settled(self, ids);
         let mut changed = Vec::new();
         // the messages' words for the filter, read before the mark
@@ -578,6 +588,12 @@ impl MailExt for Device {
                 e.labels.retain(|l| l != ARCHIVED);
                 if a {
                     e.labels.push(ARCHIVED.into());
+                }
+            }
+            if let Some(t) = trashed {
+                e.labels.retain(|l| l != TRASHED);
+                if t {
+                    e.labels.push(TRASHED.into());
                 }
             }
             // the filter's own guess is not the member's mark
@@ -680,7 +696,7 @@ impl MailExt for Device {
                     }
                 }
                 e.read |= !quietly;
-                let threads = lists::Threads::new(&all);
+                let threads = lists::Threads::new(&all, e.trashed());
                 let whole = threads.with(&e);
                 let entry = MailEntry { conversation: ids_of(whole), ..view(&e) };
                 let others: Vec<&Entry> = whole.iter().copied().filter(|m| m.id != e.id).collect();
@@ -715,12 +731,12 @@ impl MailExt for Device {
                 json!(m)
             }
             Mail::Mark { id, read, spam } => {
-                self.mark(std::slice::from_ref(id), *read, *spam, None)?;
+                self.mark(std::slice::from_ref(id), &Marks { read: *read, spam: *spam, ..Marks::default() })?;
                 opened::marked(self, *spam);
                 json!({ "ok": true })
             }
-            Mail::MarkAll { ids, read, spam, archived } => {
-                let changed = self.mark(ids, *read, *spam, *archived)?;
+            Mail::MarkAll { ids, read, spam, archived, trashed } => {
+                let changed = self.mark(ids, &Marks { read: *read, spam: *spam, archived: *archived, trashed: *trashed })?;
                 opened::marked(self, *spam);
                 json!({ "ok": true, "ids": changed })
             }

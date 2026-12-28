@@ -546,9 +546,10 @@ pub enum Mail {
     Open { id: String, #[serde(default)] quietly: bool },
     Mark { id: String, read: Option<bool>, spam: Option<bool> },
     /// the same for several at once, as one change; `archived` puts them away
-    /// or back into the inbox. Answers the `ids` it changed something of,
+    /// or back into the inbox, `trashed` into the Trash or back to where they
+    /// were. Answers the `ids` it changed something of,
     /// which are what an Undo puts back
-    MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool> },
+    MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool>, #[serde(default)] trashed: Option<bool> },
     Label { ids: Vec<String>, label: String, on: bool },
     /// the members this person has written with, the latest first: from their
     /// own mail alone, so it names nobody they do not know
@@ -689,8 +690,10 @@ pub struct MailFilter {
     pub sent: bool,
     /// what was archived instead of the inbox
     pub archived: bool,
+    /// the Trash instead
+    pub trash: bool,
     /// searched on the device, in the summaries and the messages themselves:
-    /// everywhere but spam, unless one of the folders above is named
+    /// everywhere but spam and the Trash, unless one of the folders above is named
     pub text: Option<String>,
     /// the most entries answered, and where to go on from (`MailList::next`);
     /// none: all of them

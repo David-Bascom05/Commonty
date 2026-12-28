@@ -9,7 +9,7 @@ use crate::mail::{message_file, spam_text, FILTER, INDEX};
 use crate::texts::Search;
 use commonty_app_core::message;
 use commonty_app_core::spam;
-use commonty_mail::index::{Entry, Filter, Index, ARCHIVED};
+use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, TRASHED};
 use commonty_mail::summary::Checks;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
@@ -368,8 +368,10 @@ pub(crate) struct Threads<'a> {
 }
 
 impl<'a> Threads<'a> {
-    pub(crate) fn new(list: &[&'a Entry]) -> Self {
-        let mut mail: Vec<&Entry> = list.iter().copied().filter(|e| e.member && (e.sent || e.spam != Some(true))).collect();
+    /// Of what is in the Trash, or of all that is not: what is thrown away
+    /// stands in no conversation that goes on
+    pub(crate) fn new(list: &[&'a Entry], trashed: bool) -> Self {
+        let mut mail: Vec<&Entry> = list.iter().copied().filter(|e| e.trashed() == trashed && e.member && (e.sent || e.spam != Some(true))).collect();
         mail.sort_by_cached_key(|e| (e.received, answered(&e.subject).0, &e.id));
         let (mut of, mut all, mut now) = (HashMap::new(), Vec::<Vec<&Entry>>::new(), HashMap::new());
         for e in mail {
@@ -536,9 +538,9 @@ fn texts_of(c: &Client, of: &[&Entry]) -> Vec<(String, String)> {
 /// Every label in use, on whatever page its message is
 pub(crate) fn labels(c: &Client, list: &[&Entry]) -> Vec<String> {
     let mut all: BTreeSet<&str> = BTreeSet::new();
-    for e in list {
+    for e in list.iter().filter(|e| !e.trashed()) {
         for l in &e.labels {
-            if l != "filtered" && l != ARCHIVED && !all.contains(l.as_str()) && !gone(c, e) {
+            if l != "filtered" && l != ARCHIVED && l != TRASHED && !all.contains(l.as_str()) && !gone(c, e) {
                 all.insert(l);
             }
         }
@@ -558,7 +560,7 @@ pub(crate) fn people(list: &[&Entry]) -> Vec<String> {
 
 /// Unread messages that are not spam
 pub(crate) fn unread(c: &Client, list: &[&Entry]) -> usize {
-    list.iter().filter(|e| !e.read && e.spam != Some(true) && !e.archived() && !gone(c, e)).count()
+    list.iter().filter(|e| !e.read && e.spam != Some(true) && !e.archived() && !e.trashed() && !gone(c, e)).count()
 }
 
 /// Both files' conflict copies folded in. One that cannot be read is left

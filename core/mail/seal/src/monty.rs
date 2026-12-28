@@ -205,7 +205,7 @@ pub fn index_items(index: &Index, lim: &Limits) -> Vec<IndexItem> {
     index
         .entries
         .iter()
-        .filter(|e| e.spam != Some(true))
+        .filter(|e| e.spam != Some(true) && !e.trashed())
         .map(|e| IndexItem {
             id: item_id(&e.id),
             kind: "mail".into(),

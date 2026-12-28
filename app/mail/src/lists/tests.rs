@@ -501,7 +501,7 @@ fn a_conversation_is_one_row_with_all_its_messages() {
     ] {
         index.add(e);
     }
-    let threads = Threads::new(&rows(&index));
+    let threads = Threads::new(&rows(&index), false);
     let short = |e: &&Entry| u64::from_str_radix(&e.id, 16).unwrap();
     let with = |n: usize| threads.with(index.entries.iter().find(|e| short(e) == n as u64).unwrap()).iter().map(short).collect::<Vec<_>>();
     assert_eq!((with(1), with(5)), (vec![1, 2, 4, 5], vec![1, 2, 4, 5]));
@@ -524,7 +524,7 @@ fn a_conversation_is_one_row_with_all_its_messages() {
     let mut skewed = Index::default();
     skewed.add(entry(700, true, "bob", "tea"));
     skewed.add(entry(650, false, "bob", "Re: tea"));
-    assert_eq!(Threads::new(&rows(&skewed)).with(&skewed.entries[0]).len(), 2);
+    assert_eq!(Threads::new(&rows(&skewed), false).with(&skewed.entries[0]).len(), 2);
     // a page of any size: a conversation is not shown again further down
     for limit in [1, 2, 3, 100] {
         assert_eq!(shown(&Filter::default(), limit), [11, 10, 8, 6, 5, 3], "{limit} a page");
