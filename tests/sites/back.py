@@ -25,7 +25,9 @@ def go(names, to):
             boxes[n].wait_for_unit("commonty-sites.service")
             boxes[n].wait_for_open_port(7495)
         else:
-            assert "commonty-sites" not in boxes[n].succeed("systemctl list-units --all --no-legend 'commonty-*'")
+            # its name may still be listed: this test's users-here is ordered before it
+            state = boxes[n].succeed("systemctl show -P ActiveState -P LoadState commonty-sites.service").split()
+            assert sorted(state) == ["inactive", "not-found"], state
 
 
 def rounds(n):
@@ -101,7 +103,10 @@ with subtest("on this release: a site with two deployments and a preview answers
 with subtest("back on the release before: its clean-up, repair and thinning take nothing of the site"):
     go(boxes, was)
     for n, m in boxes.items():
-        m.fail("curl -s -m 5 http://127.0.0.1:7495/")
+        # that release has a front door too, which knows no sites
+        for host in (HOST, PREVIEW):
+            said = m.execute(f"curl -s -m 5 -H 'Host: {host}' http://127.0.0.1:7495/")[1]
+            assert "the second page" not in said and "a preview" not in said, said
         cleaned(n)
     laptop.succeed(*(f"COMMONTY_STORAGE_DIR={OLD} /etc/older/bin/commonty-storage {what}" for what in ("sync", "clean", "repair")))
     laptop.succeed("commonty-storage sync && commonty-storage clean && commonty-storage repair")
