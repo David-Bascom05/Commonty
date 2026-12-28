@@ -8,7 +8,13 @@ import { browser, page, serve } from "../corner.mjs";
 const APP = (already, closed = false, away = []) => `(() => {
   window.__did = 0; let up = ${already}, open = ${!closed};
   const answers = {
-    unlock: () => { open = true; return { ...answers.status(), renewed: { unfinished: 2 } }; },
+    unlock: ({ pin, earlier, without }) => {
+      window.__asked = [...(window.__asked ?? []), { pin, earlier, without }];
+      if (earlier === "111111") throw new Error("that is not the PIN they were kept under");
+      if (!earlier && !without) return { ...answers.status(), asks: { unfinished: window.__uncounted ? null : 2, made: true, earlier: !window.__nothingOpens } };
+      open = true;
+      return { ...answers.status(), ...(without && { renewed: { unfinished: 2, made: true } }) };
+    },
     status: () => ({ on: true, open, supported: true, setUp: up, running: up, signedIn: [], waiting: [], address: up ? "https://127.0.0.1:1/made-up" : null, stores: [], minutes: 10, icons: true }),
     items: () => ({ items: [], away: ${JSON.stringify(away)}, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
     importPreview: () => ({ token: "t", format: "CSV", count: 2, duplicates: 0, logins: 2, names: ["Bank", "Shop"], folders: [], skipped: [], skippedCount: 0 }),
@@ -16,7 +22,7 @@ const APP = (already, closed = false, away = []) => `(() => {
     setUp: () => { window.__did++; up = true; return answers.status(); },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
-    if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
+    if (name === "status") return Promise.resolve({ needsPin: true, setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
     if (name !== "passwords") return Promise.resolve(null);
     try { return Promise.resolve(structuredClone(answers[args.action.do]?.(args.action) ?? null)); } catch (e) { return Promise.reject(e.message); }
   } } };
@@ -61,11 +67,38 @@ await test("set up already: shown, not made anew", true, async (p, press) => {
   await p.until(`document.querySelector(".pw-set")?.textContent.includes("Server address")`, "the address");
   assert.equal(await p.run("window.__did"), 0);
 });
-await test("opened anew: said, with what is gone", false, async (p, press) => {
+const over = `document.querySelector(".locked.over")`, go = `${over}?.querySelector("form c-button")`, second = (words) => `[...(${over}?.querySelectorAll("c-button") ?? [])].find((x) => x.textContent.trim() === "${words}")`;
+const type = (p, pin) => p.run(`(() => { const i = ${over}.querySelector("c-pin input"); i.value = "${pin}"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+const ask = async (p, press, before = "") => {
+  await p.run(before);
   await p.run(`import("./app.js").then((m) => { m.go("passwords"); })`);
-  await press(`document.querySelector(".locked.over .c-lock c-button, .locked.over c-button")`, "Unlock");
-  await p.until(`document.querySelector("c-toast, .c-toast, .toast")?.textContent.includes("2 unfinished entries on this device could not be opened and are gone")`, "what is gone, said");
-  assert.equal(await p.run(`!!document.querySelector(".locked.over")`), false);
+  await p.until(go, "the card"); await type(p, "123456"); await press(go, "Unlock");
+};
+await test("the PIN before keeps what is on this device", false, async (p, press) => {
+  await ask(p, press);
+  await p.until(`${over}?.textContent.includes("Enter the PIN you had before to keep 2 unfinished entries and the passwords you made lately on this device.")`, "asked, with what it is about");
+  assert.equal(await p.run(`${over}.querySelector("c-pin input").value`), "", "an empty field");
+  await type(p, "111111"); await press(go, "Keep them");
+  await p.until(`${over}?.querySelector("c-notice:not([hidden])")?.textContent.includes("not the PIN they were kept under")`, "a wrong one, said there");
+  await type(p, "000000"); await press(go, "Keep them");
+  await p.until(`!${over}`, "open");
+  assert.deepEqual(await p.run("window.__asked"), [{ pin: "123456" }, { pin: "123456", earlier: "111111" }, { pin: "123456", earlier: "000000" }]);
+  assert.ok(!await p.run(`document.body.textContent.includes("opened anew")`));
+}, true);
+await test("open without what is kept: only as chosen, and said", false, async (p, press) => {
+  await ask(p, press, "window.__uncounted = true");
+  await p.until(`${over}?.textContent.includes("to keep your unfinished entries and the passwords you made lately")`, "asked, where they cannot be counted");
+  await press(second("Open without them"), "Open without them");
+  await p.until(`document.querySelector("c-toast, .c-toast, .toast")?.textContent.includes("2 unfinished entries and the passwords you made lately on this device are gone.")`, "what is gone, said");
+  assert.equal(await p.run(`!!${over}`), false);
+}, true);
+await test("what nothing opens is said before it goes, and Cancel leaves it", false, async (p, press) => {
+  await ask(p, press, "window.__nothingOpens = true");
+  await p.until(`${over}?.textContent.includes("cannot be opened any more. Every saved entry is still there.")`, "said");
+  assert.equal(await p.run(`!!${over}.querySelector("c-pin")`), false);
+  await press(second("Cancel"), "Cancel");
+  await p.until(`!${over} && document.querySelector(".home-page .app")`, "Home");
+  assert.equal(await p.run("window.__asked.length"), 1, "and nothing was done");
 }, true);
 await test("what is not here yet is named, and is no empty vault", false, async (p) => {
   await p.run(`import("./app.js").then((m) => { m.go("passwords"); })`);
@@ -88,5 +121,5 @@ await test("an import that failed says so until it is run again", false, async (
 });
 await b.close();
 await site.close();
-console.log(failed ? `${failed} of 6 failed` : "6 of 6: set up only on a yes");
+console.log(failed ? `${failed} of 8 failed` : "8 of 8: set up only on a yes, and nothing goes unasked");
 process.exit(failed ? 1 : 0);

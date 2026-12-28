@@ -42,9 +42,9 @@ fn held(dir: &Path, user: &SymKey) -> Result<Vec<Value>, String> {
     Ok(serde_json::from_str(opened.trim()).unwrap_or_default())
 }
 
-/// Whether any are kept, readable or not
+/// Whether any are kept, readable or not. What cannot be looked at counts as there
 pub fn any(dir: &Path) -> bool {
-    file(dir).exists()
+    std::fs::symlink_metadata(file(dir)).map_or_else(|e| e.kind() != std::io::ErrorKind::NotFound, |_| true)
 }
 
 /// Keeps a password that was made and used, on top; one that is there already moves up

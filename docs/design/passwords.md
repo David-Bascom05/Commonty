@@ -412,11 +412,18 @@ The PIN step:
   Argon2id, as the Linux fallback does, since the Mac app has no Secure
   Enclave). With
   no PIN step, the server cannot make the token answer.
-- Where the device's PIN is right and does not open them, they are made anew
-  and kept under it, and the window says so: the entries are in the member's
-  storage and need none of them, the Bitwarden apps here sign in again, and
-  unfinished entries sealed under the old ones are gone. The key store is
-  never asked for the old ones again, as it would count each time as a wrong
+- Where the device's PIN is right and does not open them, and unfinished
+  entries or passwords made lately are sealed with them, the card asks for the
+  PIN before: with it the same keys are kept under the PIN of now, and nothing
+  is lost. Or the person opens Passwords without them. Until one is chosen
+  nothing opens and nothing goes; Cancel leaves it so. What nothing opens any
+  more is said the same way before it goes, and a folder that cannot be read
+  counts as one with something in it.
+- Then, or where nothing is sealed with them, they are made anew and kept
+  under the device's PIN, and the window says so: the entries are in the
+  member's storage and need none of them, and the Bitwarden apps here sign in
+  again. The key store is asked once for keys the PIN does not open
+  (`one-pin`, devkey.rs), as it counts each time as a wrong
   PIN. While Passwords is open, the keys it is open with are kept again
   instead, and nothing is lost.
 - The Passwords screen asks the same way when first opened: Commonty's own

@@ -100,19 +100,58 @@ fn keys_that_cannot_be_opened_are_made_anew_once_and_said() {
     // a wrong PIN stays one, and touches nothing
     assert!(act(&d, json!({ "do": "unlock", "pin": "999999" })).is_err());
     assert_eq!(store.get(commonty_passwords::KEY_NAME, Some("000000")).unwrap().unwrap().as_slice(), kept.as_slice());
+    // asked, before anything is dropped or opened: the earlier PIN, or to go on without what is kept
+    store.put(commonty_passwords::KEY_NAME, &kept, Some("123456")).unwrap();
+    act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap();
+    act(&d, json!({ "do": "madeKeep", "password": "made-up" })).unwrap();
+    act(&d, json!({ "do": "close" })).unwrap();
+    store.put(commonty_passwords::KEY_NAME, &kept, Some("000000")).unwrap();
+    let there = |d: &Device| (act(d, json!({ "do": "draftRead" })).unwrap()["drafts"].as_array().unwrap().len(), act(d, json!({ "do": "madeRead" })).unwrap()["made"].as_array().unwrap().len());
+    let asks = json!({ "unfinished": 1, "made": true, "earlier": true });
     let before = wrong.load(Ordering::SeqCst);
-    assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456" })).expect("opened with the device's PIN")["renewed"], json!({ "unfinished": 1 }));
+    for _ in 0..3 {
+        let s = act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap();
+        assert_eq!((&s["asks"], &s["open"], &s["renewed"]), (&asks, &json!(false), &Value::Null));
+    }
+    assert_eq!(wrong.load(Ordering::SeqCst), before + 1, "however often it is opened, the store hears a wrong PIN once");
+    // an earlier PIN that is none, or the one that is known not to open them, changes nothing
+    assert!(act(&d, json!({ "do": "unlock", "pin": "123456", "earlier": "111111" })).is_err());
+    assert_eq!(wrong.load(Ordering::SeqCst), before + 2, "one that the person typed");
+    assert!(act(&d, json!({ "do": "unlock", "pin": "123456", "earlier": "123456" })).is_err());
+    // the earlier one alone, or with a wrong one, opens nothing
+    assert!(act(&d, json!({ "do": "unlock", "pin": "000000", "earlier": "000000" })).is_err());
+    assert_eq!(wrong.load(Ordering::SeqCst), before + 3);
+    assert_eq!(store.get(commonty_passwords::KEY_NAME, Some("000000")).unwrap().unwrap().as_slice(), kept.as_slice());
+    // the right one: the same keys, under the PIN of now, and all that was kept
+    let s = act(&d, json!({ "do": "unlock", "pin": "123456", "earlier": "000000" })).unwrap();
+    assert_eq!((&s["asks"], &s["renewed"], &s["open"]), (&Value::Null, &Value::Null, &json!(true)));
+    assert_eq!(there(&d), (1, 1));
+    assert_eq!(store.get(commonty_passwords::KEY_NAME, Some("123456")).unwrap().unwrap().as_slice(), kept.as_slice());
+    act(&d, json!({ "do": "close" })).unwrap();
+    assert!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["asks"].is_null());
+    act(&d, json!({ "do": "close" })).unwrap();
+    assert_eq!(wrong.load(Ordering::SeqCst), before + 3, "and never again");
+    // a folder of unfinished entries that cannot be read is not an empty one
+    let folder = tmp.path().join("passwords-unfinished");
+    store.put(commonty_passwords::KEY_NAME, &kept, Some("000000")).unwrap();
+    std::fs::rename(&folder, tmp.path().join("aside")).unwrap();
+    std::fs::write(&folder, b"no folder").unwrap();
+    assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["asks"], json!({ "unfinished": null, "made": true, "earlier": true }));
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(tmp.path().join("aside"), &folder).unwrap();
+    // without them, as the person chose: opened anew, and said once
+    assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456", "without": true })).unwrap()["renewed"], json!({ "unfinished": 1, "made": true }));
     assert!(act(&d, json!({ "do": "items" })).unwrap().to_string().contains("Bank"), "every entry is there");
-    assert_eq!(wrong.load(Ordering::SeqCst), before + 1, "the store hears a wrong PIN once");
+    assert_eq!(there(&d), (0, 0));
     act(&d, json!({ "do": "close" })).unwrap();
     assert!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["renewed"].is_null(), "said once");
-    assert_eq!(wrong.load(Ordering::SeqCst), before + 1, "and never again");
-    // no keys kept any more, and an unfinished entry left from them: said as well, once
+    // no keys kept any more, and an unfinished entry left from them: no PIN opens it, and it is said before it goes
     act(&d, json!({ "do": "draftKeep", "name": "new-2", "item": { "name": "half" } })).unwrap();
     act(&d, json!({ "do": "close" })).unwrap();
     std::fs::remove_dir_all(tmp.path().join("keys")).unwrap();
     std::fs::rename(tmp.path().join("before"), tmp.path().join("keys")).unwrap();
-    assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["renewed"], json!({ "unfinished": 1 }));
+    assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["asks"], json!({ "unfinished": 1, "made": false, "earlier": false }));
+    assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456", "without": true })).unwrap()["renewed"], json!({ "unfinished": 1, "made": false }));
     act(&d, json!({ "do": "close" })).unwrap();
     assert!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["renewed"].is_null());
     // the device's PIN changed: its keys follow in the same step, and what is unfinished with them
