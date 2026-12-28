@@ -2484,7 +2484,9 @@ impl Client {
     // under fresh keys into the open bundle and uploaded, and only then
     // the old bundles marked for cleanup, which deletes them once every
     // device has seen the mark. Old pieces stay until the new ones are on the
-    // boxes, as for repacking. Returns how many bundles were rewritten.
+    // boxes, as for repacking. Of a bundle marked lost (backup_lost) all that
+    // still opens goes along; what nobody can read stays where it is and stops
+    // nothing. Returns how many bundles were rewritten.
     pub fn reencrypt(&mut self) -> Result<usize, Error> {
         let cur = self.ring.current().0;
         let ids: Vec<Hash> = self
@@ -2508,10 +2510,20 @@ impl Client {
             let (_, here) = self.fate_of(&b, &live);
             moving.push((b.id, here));
         }
-        if moving.is_empty() {
+        // marked, and yet something names a chunk there
+        let marked: Vec<(Hash, Vec<Hash>)> = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Stored && b.gen < cur && self.cat.condemned.contains_key(&b.id))
+            .map(|b| (b.id, self.fate_of(b, &live).1))
+            .filter(|(_, here)| !here.is_empty())
+            .collect();
+        if moving.is_empty() && marked.is_empty() {
             return Ok(0);
         }
-        let done = self.move_chunks(&moving, true)?;
+        let mut done = self.move_chunks(&moving, true)?;
+        done.extend(self.move_what_opens(&marked)?);
         let live = self.live_chunks()?;
         let me = self.cat.device;
         for id in &done {
