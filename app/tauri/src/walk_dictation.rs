@@ -82,6 +82,9 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             if !s.model && s.device["others"].is_null() {
                 return Ok(json!({ "recording": false, "askOthers": "Kitchen PC" }));
             }
+            if !s.model && s.device["others"] == false {
+                return Err("Dictation needs its speech model first: download it on the Record page".into());
+            }
             s.heard_by = Value::Null;
             s.recording = Some(asked("mode"));
             Ok(json!({ "recording": true }))

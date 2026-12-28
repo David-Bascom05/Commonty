@@ -212,8 +212,12 @@ fn nothing_is_sent_to_another_device_before_the_person_said_yes_once() {
     assert!(send().contains("may hear"), "not asked yet: not sent");
     ask(json!({ "do": "others", "on": false })).unwrap();
     assert!(send().contains("may hear") && helper::unasked(&d).is_none(), "a no is a no, and asked once");
+    // and nothing is recorded that nobody would recognise
+    assert!(ask(start.clone()).unwrap_err().contains("speech model first"));
     ask(json!({ "do": "others", "on": true })).unwrap();
     assert!(!send().contains("may hear") && helper::unasked(&d).is_none());
+    trust(vec![]);
+    assert!(ask(start.clone()).unwrap_err().contains("speech model first"), "the one that offered is no longer the person's");
     assert_eq!(ask(json!({ "do": "state" })).unwrap()["device"]["others"], true);
     d.lock(commonty_app_core::lock::Why::Asked);
 }

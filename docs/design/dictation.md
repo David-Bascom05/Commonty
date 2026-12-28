@@ -681,8 +681,8 @@ there only where Dictation is on and its speech model is on this computer.
 - A device can be a helper: Dictation settings, "Help my other devices"
   (off until the person turns it on; never on a phone). A helper
   says it is one with a small sealed record, `.commonty/dictation/helpers/<device>` in the member's saves,
-  naming its device key, its reach (`NodeAddr`), the models it holds and a
-  measured speed, refreshed on each network change. Only the member's own
+  naming its device key, the models it holds and a measured speed, refreshed
+  at an unlock and after each dictation it heard. Only the member's own
   devices can read it; boxes hold it sealed.
 - Nothing a device hears goes to another before the person said it may.
   The first time a dictation would, Record asks once, naming the device,
@@ -690,10 +690,8 @@ there only where Dictation is on and its speech model is on this computer.
   it. Dictation settings, "Let my other devices hear me", changes the
   answer. From the moment sound goes out, the Record page says "Heard by"
   and that device's name, and so does the message when the text is back.
-- A device asks a helper when the work would be too slow on itself (a
-  dictation whose model the device does not have or runs slower than real
-  time, a long file on a phone) or when the member chose "Use my computer
-  for dictation" on a phone.
+- A device asks a helper for a dictation when it has no speech model itself. Not
+  yet: when it has one and is too slow, and a phone's "Use my computer".
 - The connection is the app's own transport (transport.md), device to
   device, ALPN `commonty/ai/1`, directly in the house or through our own
   relays, which see only QUIC. Both ends check the other's key at every
@@ -701,16 +699,29 @@ there only where Dictation is on and its speech model is on this computer.
   and the sign-in log names it with no removal waiting. Anything else (a box, another member's
   device, a removed device) is closed before a byte of audio moves. There
   is no box in the path and nothing a box could be asked to do.
-- What moves: Opus-encoded audio frames (or PCM in the house), the
-  request's options (language, vocabulary, model), and back partial and
-  final text. Clean-up runs where the recognition ran if the asker wants
-  it. Nothing is written on the helper: no history, no audio, no log of
-  the text.
+- To the recorder a helper is an engine like the one it has for itself, so
+  a dictation is written down while it is spoken there too: at each pause, and
+  about once a second, what is not settled yet is sent and its words come back.
+  One connection serves a dictation. What moves: 16-bit sound at 16 kHz, the
+  languages, the vocabulary, and the text. A request that is no longer wanted is
+  let go of, and the helper stops that one and no other. A dictation thrown away
+  with Esc may have been heard there already, and is kept nowhere.
+- Nothing is written on the helper: no history, no audio, no log of the text.
+  The audio is zeroed after each answer, and the engine forgets it when the
+  dictation is over. Its model is in a process beside the one the helper's own
+  member dictates with, stays two minutes for the next dictation, and goes at
+  a lock or when Dictation is turned off.
+- Meetings, recordings in Files and speaking into a message (AI, Monty) are not
+  sent to a helper: they need the speech model on the device itself.
 - The helper runs it as interactive work, ahead of its own background
   transcriptions (Shared runtime, Scheduling), and refuses when it is on
   battery below 20% or its own member is dictating.
-- If the helper goes away mid-dictation, the asker finishes on itself
-  with the audio it kept, or says it cannot.
+- If the helper goes away mid-dictation, the next one is asked and both are named.
+  With none left the recording is kept in memory, and Record offers to try again.
+
+Measured with both devices on one computer (four cores of a 2.1 GHz Xeon, no network between them), from the last
+word to the text, median: 5 s of speech 0.85 s (on the device itself 0.65 s), 15 s 0.75 s (0.72 s), 30 s 0.88 s
+(0.93 s), with the same 15 word errors in 431 words.
 
 ## Shared runtime (`core/ai/runtime`)
 
@@ -1162,14 +1173,10 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   served; an unlock with it off begins none of them, and every call and request
   is refused. Turned on, it begins again at once. (`app/dictation/src/kept_tests.rs`)
 
-- Android: the rule for what a field allows (`core/voice/field`: a password
-  field of any kind has no microphone, and a field that asks for no personalised
-  learning is dictated into and kept in no history), from `EditorInfo`'s own numbers.
-
 - The helper record (`.commonty/dictation/helpers/<device>`: key, speech model hash, measured
   speed), written when helping is on and the model is here, removed otherwise; a
   device asks the fastest fresh helper holding the model first (`helper::order`), the
-  next when one refuses or is gone, and finishes alone with none left.
+  next when one refuses or is gone.
 
 - The helper path's tests bound every wait and, when one does not end, print the waits in
   flight, the threads and the rigs' state; they can be run with injected delays
@@ -1177,5 +1184,5 @@ Built (the speech and clean-up models are the built-in set until a signed list n
 
 Not yet: the little floating window (a second window: the app's audit allows
 one; David to decide), Android's input method and recognition service in the
-APK (Kotlin and the engine for the NDK: this machine has no Android SDK, so
+APK, with the rule for what a field allows (Kotlin and the engine for the NDK: this machine has no Android SDK, so
 nothing of it could be built or run here), GPU runs.
