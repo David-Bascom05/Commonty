@@ -1236,10 +1236,8 @@ async function sharePage(page, at) {
     const top = has.manage ? topOf(page) : page, over = tree.find((n) => n.id === top);
     // what stands inside a page that is shared goes with it
     if (over.id !== page && over.section === "shared") { sharePage(top, at); return; }
-    const files = view?.mirror.id === page && view.mirror.blocks.some((b) => b.photo || b.file || b.type === "file" || b.type === "photo");
     const p = popover(at, { label: `Share ${over.title || "Untitled"}`, align: "end", keep: has.manage, className: "pages-pop", find: () => document.querySelector(".pages-screen .pshare-open"),
       body: sharePanel(page, has, { ask, fail, known: () => people.load(spacesOf()), needsPin: () => Boolean(status?.needsPin),
-        note: files ? "Pictures and files in this page stay yours: others see their names only." : "",
         copy: () => copyAddress(page),
         done: (now, words) => {
           toast(words);
@@ -1575,11 +1573,12 @@ async function pickFile(b, mirror) {
   const draw = () => {
     const q = find.value.trim().toLowerCase();
     const hits = things.filter((t) => t.name.toLowerCase().includes(q)).slice(0, 100);
-    list.replaceChildren(...(hits.length ? hits.map((t) => el("button", { type: "button", className: "fcard", onclick: () => {
-      const first = !b.name;
-      b.name = t.name;
+    list.replaceChildren(...(hits.length ? hits.map((t) => el("button", { type: "button", className: "fcard", onclick: async () => {
+      const first = !b.name, copy = await ownCopy(mirror, { file: t.name });
+      if (copy === null) return;
+      b.name = copy?.name ?? t.name;
       b.namespace = t.namespace ?? null;
-      mirror.v.send({ do: "set_prop", block: b.id, key: "name", value: t.name });
+      mirror.v.send({ do: "set_prop", block: b.id, key: "name", value: b.name });
       mirror.v.send({ do: "set_prop", block: b.id, key: "namespace", value: b.namespace });
       p.close();
       mirror.v.ed.redraw(mirror, null, 0);
@@ -1591,15 +1590,25 @@ async function pickFile(b, mirror) {
   const p = await atLine(b, mirror, "Choose a file", el("div", { className: "dbform" }, find, list));
 }
 
+// other people who see the page reach no Photos or Files of this person: the page gets a
+// copy of its own. null: it could not (said); undefined: nobody else sees the page
+async function ownCopy(mirror, of) {
+  if ((tree.find((n) => n.id === mirror.id)?.section ?? PRIVATE_SECTION) === PRIVATE_SECTION) return undefined;
+  try { return await ask({ do: "take_own", page: mirror.id, ...of }); } catch (e) { fail(e); return null; }
+}
+
 // the person's photos, newest first, to choose one to embed
 async function pickPhoto(b, mirror) {
   let open;
   try { await photosReady(); open = await invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } }); } catch (e) { fail(e); return; }
   const entries = (open.first?.entries ?? []).filter((e) => e.id).slice(0, 120);
-  const grid = el("div", { className: "ppick" }, ...(entries.length ? entries.map((e) => el("button", { type: "button", className: "ppicktile", ariaLabel: "Use this photo", onclick: () => {
-    const first = !b.photo;
+  const grid = el("div", { className: "ppick" }, ...(entries.length ? entries.map((e) => el("button", { type: "button", className: "ppicktile", ariaLabel: "Use this photo", onclick: async () => {
+    const first = !b.photo, copy = await ownCopy(mirror, { photo: e.id });
+    if (copy === null) return;
     b.photo = e.id;
+    b.name = copy?.name ?? null;
     mirror.v.send({ do: "set_prop", block: b.id, key: "photo", value: e.id });
+    mirror.v.send({ do: "set_prop", block: b.id, key: "name", value: b.name });
     p.close();
     mirror.v.ed.redraw(mirror, null, 0);
     if (first) mirror.v.ed.below(b);
@@ -1751,7 +1760,8 @@ function rowEl(b, mirror, index) {
   if (b.type === "photo") {
     // the picture is made once the photos' address is known (a page's code never assigns `.src`)
     const holder = el("span", { className: "pphotoslot" });
-    if (b.photo) photosReady().then(() => { holder.replaceChildren(el("img", { className: "pphoto", alt: "", decoding: "async", loading: "lazy", src: screenUrl(b.photo) })); })
+    const src = async () => { if (isOwn(b.name)) return pictureOf(ask, b.name); await photosReady(); return screenUrl(b.photo); };
+    if (b.photo) src().then((src) => { holder.replaceChildren(el("img", { className: "pphoto", alt: "", decoding: "async", loading: "lazy", src })); })
       .catch(() => { holder.replaceChildren(el("span", { className: "empty", text: "This photo is not available" })); });
     return el("div", { className: `blk photocard${b.photo ? " seen" : ""}`, dataset: { id: b.id } },
       b.photo ? holder : el("span", { className: "empty", text: "No photo chosen" }),

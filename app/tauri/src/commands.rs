@@ -829,6 +829,7 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
     }
+    if action["do"] == "share" { crate::page_own::before_share(&device, action["page"].as_str().unwrap_or_default())?; }
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
     if commonty_app_pages::writes(&action) {
         sync_soon(&app);
@@ -887,6 +888,7 @@ fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Val
         Some("file_add") => Some(page_files_add(app, device, page, action["only"].as_str().unwrap_or_default())),
         #[cfg(not(target_os = "android"))]
         Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped())),
+        Some("take_own") => Some(crate::page_own::take(device, action)),
         Some("file_save") => Some(page_file_save(app, device, action["name"].as_str().unwrap_or_default())),
         _ => None,
     }

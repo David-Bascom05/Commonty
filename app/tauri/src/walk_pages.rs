@@ -196,6 +196,11 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
                 None => json!({ "mime": "image/png", "base64": DOT }),
             });
         }
+        // the page's copy of a photo or a file of the person's (page_own.rs)
+        "take_own" => {
+            let of = if action["photo"].is_string() { "photo.jpg" } else { action["file"].as_str().and_then(|f| f.rsplit('/').next()).ok_or("no file")? };
+            return Ok(json!({ "name": file_path(action["page"].as_str().unwrap_or_default(), of)?, "size": 68 }));
+        }
         // no website is asked in the walk
         "web_preview" => {
             let url = action["url"].as_str().unwrap_or_default();

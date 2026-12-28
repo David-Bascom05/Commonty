@@ -11,6 +11,7 @@ mod commands;
 #[cfg(desktop)]
 mod copying;
 mod page_export;
+mod page_own;
 mod doortest;
 mod explain;
 mod frametest;

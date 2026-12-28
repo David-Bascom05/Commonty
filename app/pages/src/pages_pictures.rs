@@ -15,9 +15,12 @@ const PHOTO: &str = "photo:";
 /// What the picture of this line is known by, where the page shows one
 pub fn of(b: &Value) -> Option<String> {
     let s = |k: &str| b[k].as_str().filter(|x| !x.is_empty());
+    let own = || s("name").filter(|n| crate::pages::file_parts(n).is_some() && crate::attach::is_picture(n)).map(String::from);
     match b["type"].as_str()? {
+        // (in a page others see the page has a copy)
+        "photo" if own().is_some() => own(),
         "photo" => s("photo").map(|p| format!("{PHOTO}{p}")),
-        "file" | "preview" => s("name").filter(|n| crate::pages::file_parts(n).is_some() && crate::attach::is_picture(n)).map(String::from),
+        "file" | "preview" => own(),
         _ => None,
     }
 }
