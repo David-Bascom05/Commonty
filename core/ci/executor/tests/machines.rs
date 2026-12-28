@@ -32,7 +32,7 @@ use std::{
 };
 
 const FLOW: &str = ".commonty/workflows/ci.yml";
-const UPLOAD: [u8; 5 << 20] = [3; 5 << 20];
+static UPLOAD: [u8; 5 << 20] = [3; 5 << 20];
 
 fn git(at: &Path, args: &[&str]) {
     let who = ["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "init.defaultBranch=main"];
