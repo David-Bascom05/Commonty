@@ -788,6 +788,19 @@ the document model in JavaScript).
 - A row, a column or a page is deleted without a question, for each has a way
   back: Undo in the words that say so, and Deleted.
 
+## Panels, not popups
+
+- What asks for more than a menu can stands beside what it is for, in a small
+  panel with the page still in sight and nothing dimmed (`kit/popover.js`): Move
+  to at the page's menu, or at the line; a template, a file, a photo and a
+  button at their line; Deleted at its button; the person's own emoji where the
+  picker was, with a way back to it. Esc or a press on the page closes one.
+- What is written in one is not lost: a button is kept as its panel closes, and a
+  panel that asks for words or a file stays when the window is left (`keep`).
+- A popup over the page is only for Export, whose choice goes on into the
+  system's dialog and may take a while, and for a question before something is
+  lost.
+
 ## Page history
 
 - The corner menu's History, or `/history`, opens a bar beside the page
