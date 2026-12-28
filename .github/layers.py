@@ -54,6 +54,8 @@ LAYERS = {
     "core/loopback": CORE,
     # reads and draws PDFs for Pages, Files and Mail alike (docs/design/pdf.md): it uses nothing of the apps
     "core/pdf": CORE,
+    # the words in a file, for every app's search (docs/design/search.md)
+    "core/words": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,
     # the model runtime and the engine: Dictation and AI stand on them, and boxes will

@@ -16,7 +16,9 @@ const picture = [() => import("./picture.js"), () => new Worker(new URL("./pictu
 const table = [() => import("./table.js"), () => new Worker(new URL("./table-worker.js", import.meta.url), { type: "module" })];
 const fg = [() => import("./fg.js"), () => new Worker(new URL("./fg-worker.js", import.meta.url), { type: "module" })];
 const plan = [() => import("./plan.js"), () => new Worker(new URL("./plan-worker.js", import.meta.url), { type: "module" })];
-const VIEWERS = { stl: solid, "3mf": solid, step: solid, urdf: solid, obj: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, gerber: plan, drill: plan, dxf: plan, dwg: plan, kicad_sch: plan, kicad_sym: plan };
+const sheets = [() => import("./sheets.js"), () => new Worker(new URL("./sheets-worker.js", import.meta.url), { type: "module" })];
+const paper = [() => import("./paper.js"), () => new Worker(new URL("./paper-worker.js", import.meta.url), { type: "module" })];
+const VIEWERS = { docx: paper, odt: paper, xlsx: sheets, ods: sheets, stl: solid, "3mf": solid, step: solid, urdf: solid, obj: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, gerber: plan, drill: plan, dxf: plan, dwg: plan, kicad_sch: plan, kicad_sym: plan };
 
 adopt("preview", `
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -32,6 +34,11 @@ adopt("preview", `
 .pv.change:not(:has(> .pv-plain, .pv-table)) { height: var(--pv-room); }
 .pv.change .pv-body { flex: 1; min-height: 0; } .pv.change .pv-body > .pv-wait { height: 100%; }
 .pv-body { position: relative; }
+.pv.fill { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 0; border-radius: 0; } .pv.fill .pv-head { flex: none; }
+.pv.fill .pv-body { flex: 1; min-height: 0; overflow: hidden; } .pv.fill .pv-body:has(> .pv-fg) { overflow: auto; } .pv.fill .pv-body > .pv-wait { height: 100%; }
+c-preview.fill > .pv-plain, .pv.fill > .pv-plain { flex: 1; min-height: 0; margin: 0; overflow: auto; } c-preview.fill .pv-plain > .fv-page { width: auto; }
+c-preview.fill > .pv:not(.fill) { flex: none; border-width: 0 0 1px; border-radius: 0; }
+c-preview.fill > .pv:only-child:not(.fill) { flex: 1; display: grid; place-items: center; border: 0; font-size: var(--t); }
 .pv-names { position: absolute; inset: 0; display: flex; pointer-events: none; }
 .pv-names span { flex: 1; padding: var(--s3) var(--s4); font: 600 var(--t-sm) var(--sans); color: var(--ink-3); }
 .pv-names span + span { border-left: 1px solid var(--line); }
@@ -69,7 +76,7 @@ export function open(root, of) {
   const text = el("div", { className: "pv-plain" });
   const head = el("div", { className: "pv-head" }, ways, size, el("span", { className: "grow" }), tools);
   const name = () => el("button", { type: "button", className: "pv-path", text: of.path, title: of.path, onclick: () => root.bring() }); // a heading to press: the kit's button looks like one
-  const box = el("div", { className: `pv${of.change ? " change" : ""}` }, of.change ? name() : null, head, body);
+  const box = el("div", { className: `pv${of.change ? " change" : of.fill ? " fill" : ""}` }, of.change ? name() : null, head, body);
   const stop = () => { clearTimeout(late); worker?.terminate(); worker = null; };
   const wait = (then) => { clearTimeout(late); late = setTimeout(then, LONGEST); };
 
@@ -80,7 +87,8 @@ export function open(root, of) {
     over = true;
     viewer?.leave();
     root.dataset.state = "plain";
-    const said = el("div", { className: "pv-said", role: "status" }, el("span", { text: why }), of.text || !of.file ? null : el("c-button", { label: "Download", size: "small", onclick: save }));
+    if (of.none) { root.replaceChildren(of.none(why)); return; }
+    const said = el("div", { className: "pv-said", role: "status" }, el("span", { text: why }), of.text || !of.file || of.fill ? null : el("c-button", { label: "Download", size: "small", onclick: save }));
     root.replaceChildren(...[el("div", { className: "pv" }, said), of.text ? el("div", { className: "pv-plain" }, of.plain?.() ?? null) : null].filter(Boolean));
   }
 

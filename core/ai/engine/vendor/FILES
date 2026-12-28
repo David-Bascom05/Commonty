@@ -2,6 +2,7 @@
 # llama.cpp: https://github.com/ggml-org/llama.cpp b9999 47c786924ad1ab7e91da2cdc72fcdb563780c2bd, licence MIT (llama.cpp/LICENSE)
 # whisper.cpp: https://github.com/ggml-org/whisper.cpp v1.9.6 96ec4d9823e9d0211944172da35f9f29134af990, licence MIT (whisper.cpp/LICENSE)
 # changed by patches/llama.cpp-no-plugins.patch
+# changed by patches/llama.cpp-shaders-as-text.patch
 # changed by patches/llama.cpp-waiting-threads-sleep.patch
 # changed by patches/whisper.cpp-language-in-the-window.patch
 272b66f1e71b0be5bb8a59b2b92dc5f97f1292aba2a72f86c9cb3673362374cc  llama.cpp/CMakeLists.txt
@@ -239,7 +240,7 @@ d6a159dee17942418133028d25e6f327c97478e539f4dc9e01587b89dd5f9a73  llama.cpp/ggml
 5c569c2fd7704e0fd47a683f34003c937982ff83b484a8719c79705dbd892c6e  llama.cpp/ggml/src/ggml-vulkan/vulkan-shaders/unary.comp
 1e35ad9b86690a3a3514819fdcf78b20554bb8aba11d7a24df287717b438d410  llama.cpp/ggml/src/ggml-vulkan/vulkan-shaders/upscale.comp
 c996ce2b22047ed6f0d5fcbbeebc12206651e3f0a83cc9830caf7daf2a0ffb45  llama.cpp/ggml/src/ggml-vulkan/vulkan-shaders/utils.glsl
-af51887f20f26d2924e2f91e5dccd53f635e1b8dfda84a1a02c968c3d722ff37  llama.cpp/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+b105de200df82cffee82049ea1c09d0f06721d62137dfbed2342eaea4111cce0  llama.cpp/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
 980576d781008cdcf6bcb5d3a3824e2ea0d73bc133b1d9a8baf93813d941cfe6  llama.cpp/ggml/src/ggml-vulkan/vulkan-shaders/wkv6.comp
 184ad4a22b750b45c45e5e42dc04f9ad37f83a6c23b62a5d5c2b447d4099b496  llama.cpp/ggml/src/ggml-vulkan/vulkan-shaders/wkv7.comp
 15d318c2a0158087dfc4a93cb13f6d8d103a0889eed5373f984ffb698d2a00dd  llama.cpp/ggml/src/ggml.c

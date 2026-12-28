@@ -30,7 +30,6 @@ fn main() {
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("engine");
-    let jobs = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).to_string();
     let mut configure = Command::new("cmake");
     configure
         .arg("-S").arg(manifest.join("native"))
@@ -43,9 +42,15 @@ fn main() {
         configure.arg(format!("-DCMAKE_OSX_ARCHITECTURES={}", if target("ARCH") == "aarch64" { "arm64" } else { "x86_64" }));
     }
     run(&mut configure);
-    run(Command::new("cmake")
-        .arg("--build").arg(&out)
-        .args(["--config", "Release", "--target", "commonty_engine", "-j", &jobs]));
+    let mut build = Command::new("cmake");
+    build.arg("--build").arg(&out).args(["--config", "Release", "--target", "commonty_engine"]);
+    // make takes its turns from cargo's own jobs, so the two together never run more compilers than cargo was given;
+    // without cargo's (or with another generator) as many as cargo was given
+    match std::env::var("CARGO_MAKEFLAGS") {
+        Ok(flags) if out.join("Makefile").exists() => { build.env("MAKEFLAGS", flags); }
+        _ => { build.args(["-j", &std::env::var("NUM_JOBS").unwrap_or_else(|_| "2".into())]); }
+    }
+    run(&mut build);
 
     let mut libs = Vec::new();
     find_libs(&out, &mut libs);
