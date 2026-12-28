@@ -31,9 +31,11 @@ with subtest("a repository is cloned through each front door, and a push arrives
         assert cloned(m) == pushed()
     set_up()
     push("a page more")
+    began = time.time()
     for m in boxes.values():
         m.wait_until_succeeds(f"git ls-remote {GIT}/ann/blog.git refs/heads/main | grep -q {pushed()}", timeout=120)
         assert cloned(m) == pushed()
+    print(f"a push is there to clone after {time.time() - began:.0f} s at most")
 
 with subtest("the owner's site is up beside it, and each name leads to its own"):
     build(1)
