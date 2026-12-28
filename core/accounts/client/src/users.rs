@@ -678,7 +678,9 @@ impl Users {
         let mut m = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
         for (k, s, g) in seen {
             let e = m.entry(*k).or_insert((*s, *g));
-            *e = (e.0.max(*s), e.1.max(*g));
+            if (*g, *s) > (e.1, e.0) {
+                *e = (*s, *g);
+            }
         }
     }
 
@@ -1314,10 +1316,12 @@ impl Users {
             return Err("that mail key's signature does not check out".into());
         }
         // never back: a replayed older key (an earlier generation, from a
-        // device listed then) is refused once a newer one was seen
+        // device listed then) is refused once a newer one was seen. The count
+        // is within a generation: it starts again when the key goes with the
+        // device that published it
         let mut seen = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((s, g)) = seen.get(account) {
-            if seq < *s || gen < *g {
+            if (gen, seq) < (*g, *s) {
                 return Err("that mail key is older than one seen before: not sent".into());
             }
         }
