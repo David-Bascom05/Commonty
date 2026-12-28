@@ -9,6 +9,7 @@ crate::icons: impl Resolver for PublicOnly
 crate::icons: pub struct Web
 crate::passwords: impl DeviceStore
 crate::passwords: impl Host for PwHost
+crate::passwords: impl OfSitting for Unnamed
 crate::passwords: impl PasswordsExt for Device
 crate::passwords: impl PwHost
 crate::passwords: impl Store for DeviceStore
