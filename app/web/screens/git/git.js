@@ -1805,6 +1805,8 @@ function images(p, host, root) {
   });
 }
 
+// what is also said outside the app, each with its switch (app/git/src/tell.rs)
+const POPS = [["mentions", "Mentions of you"], ["issues", "Issues"], ["pulls", "Pull requests"], ["releases", "Releases"], ["pushes", "Pushes"], ["runs", "Failed runs"], ["stars", "Stars"]];
 // the account's Git settings: its keys first
 const ACCOUNT = [["keys", "Keys"], ["notifications", "Notifications"]];
 
@@ -1813,7 +1815,7 @@ function keys(p, host, root) {
   root.append(main);
   main.append(sideNav(ACCOUNT, p.section, to.account));
   if (p.section === "keys") keysPage(host, main);
-  else main.append(el("div", { className: "settings-page" }, el("h1", { text: "Notifications" }), heard(host)));
+  else main.append(el("div", { className: "settings-page" }, el("h1", { text: "Notifications" }), host.popUps?.(POPS) ?? null, heard(host)));
 }
 
 const sideNav = (sections, on, at) => el("nav", { className: "settings-side", ariaLabel: "Settings" }, sections.map(([key, label]) =>

@@ -73,6 +73,15 @@ impl World {
     }
 }
 
+// what a computer would show
+struct Screen(std::sync::mpsc::Sender<String>);
+impl commonty_shared_notify::System for Screen {
+    fn show(&mut self, n: &commonty_shared_notify::Shown) {
+        let _ = self.0.send(format!("{} | {}", n.title, n.text));
+    }
+    fn take(&mut self, _: &[String]) {}
+}
+
 // ann founded acme; ravi may write in its Git and mira may read
 fn world() -> World {
     crate::register();
@@ -302,7 +311,19 @@ fn an_organisations_repository_has_issues_and_pull_requests() {
         (v["unread"].as_u64().unwrap(), of)
     };
     assert_eq!(heard(mira), (0, vec![]));
+    // and said outside the app, once each, from the first look on
+    let (tx, said) = std::sync::mpsc::channel();
+    assert!(mira.notes.set(commonty_shared_notify::Board::new(move || Some(Box::new(Screen(tx))))).is_ok());
+    mira.in_front.store(false, std::sync::atomic::Ordering::SeqCst);
+    mira.locks_with_computer.store(true, std::sync::atomic::Ordering::SeqCst);
+    let news = |wait: u64| {
+        crate::tell::news(mira, true);
+        said.recv_timeout(std::time::Duration::from_secs(wait)).ok()
+    };
+    assert_eq!(news(3), None, "the first look says something");
     ask(ravi, json!({ "do": "comment", "repo": "garden", "number": 1, "text": "What says @mira?" })).unwrap();
+    assert_eq!(news(30), Some("ravi commented on #1 | acme/garden #1 Slugs: What says @mira?".to_string()));
+    assert_eq!(news(3), None, "said twice");
     let (unread, of) = heard(mira);
     assert!(unread >= 1 && of.contains(&"acme/garden ravi commented mention".to_string()), "{of:?}");
     assert!(heard(ravi).1.contains(&"acme/garden ann merged yours".to_string()));
@@ -310,6 +331,7 @@ fn an_organisations_repository_has_issues_and_pull_requests() {
     assert_eq!(ask(mira, json!({ "do": "watch", "repo": "garden" })).unwrap()["level"], "participating");
     ask(mira, json!({ "do": "watch", "repo": "garden", "level": "all" })).unwrap();
     assert!(heard(mira).1.contains(&"acme/garden ann merged watching".to_string()));
+    assert_eq!(news(3), None, "a choice says what it brings");
     ask(mira, json!({ "do": "notificationsRead", "upto": commonty_git::repo::now() + 1 })).unwrap();
     assert_eq!(heard(mira).0, 0);
     // whoever pushed is told by name, to who asked for it; one's own never

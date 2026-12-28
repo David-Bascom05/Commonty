@@ -44,7 +44,13 @@ impl CiExt for Device {
         Ci(self).collect_private_jobs()
     }
     fn ci_tick(&self, scan: bool) -> Result<(), String> {
-        Ci(self).ci_tick(scan)
+        let failed = || self.bound().and_then(|b| commonty_git::dispatch::Queue::at(&crate::local::local(self, &self.dir.join("git"), &b.username).dir).runs().notices().iter().map(|n| n.at).max());
+        let before = failed();
+        let done = Ci(self).ci_tick(scan);
+        if failed() != before {
+            crate::tell::news(self, true);
+        }
+        done
     }
 }
 

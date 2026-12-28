@@ -201,7 +201,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "notes": NOTES.lock().unwrap_or_else(|e| e.into_inner()).notes, "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
             "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "newComputer": *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
@@ -438,7 +438,7 @@ pub(crate) fn signed_in() {
 fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
-        "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
+        "status" | "unlock" | "lock" | "leave" | "activity" | "notices" | "set_setting" => true,
         "list_things" | "open_thing" | "files" | "open_pdf" | "open_mail_pdf" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
@@ -481,7 +481,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             lock();
             Ok(Value::Null)
         }
-        "activity" | "leave" => Ok(Value::Null),
+        "activity" | "leave" | "notices" => Ok(Value::Null),
         "sign_in" => sign_in(args["way"].clone()),
         "manage" => manage(args["action"].clone()),
         "mail" => mail(args["action"].clone()),
@@ -1170,6 +1170,8 @@ fn rename_box(id: &str, name: &str) -> Result<Value, String> {
     Ok(found.clone())
 }
 
+static NOTES: std::sync::LazyLock<std::sync::Mutex<commonty_app_core::settings::Settings>> = std::sync::LazyLock::new(Default::default);
+
 fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if let Some(done) = crate::walk_crash::set(&name, &value) {
         return done;
@@ -1183,6 +1185,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         commonty_app_core::settings::Settings::default().set(&name, &value)?;
         *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()) = value;
         return Ok(json!({}));
+    }
+    // by the settings' own rule, one change on top of those before
+    if name == "notes" {
+        let mut kept = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+        kept.set(&name, &value)?;
+        return Ok(json!({ "notes": serde_json::to_value(&*kept).map_err(|e| e.to_string())?["notes"] }));
     }
     if name == "space" {
         world().space = value.as_str().map(String::from);
@@ -2653,6 +2661,8 @@ fn desktop() -> Vec<Step> {
         s("GitAccountKeys", "__w.click('.git-row .place', 'Settings')", "=document.querySelector('.settings-side a[aria-current=page]')?.textContent === 'Keys' && document.querySelector('.settings-page.keys .key-form') !== null"),
         s("GitAccountKeyMade", "(() => { const f = document.querySelector('.key-form'); f.querySelector('c-field').value = 'Laptop editor'; [...f.querySelectorAll('.key-switch')].find((l) => l.textContent.startsWith('garden')).querySelector('c-toggle input, c-toggle button, c-toggle [role=switch]').click(); f.querySelector('button[type=submit]').click(); })()", "=document.querySelector('.made h2')?.textContent === 'Your new key' && document.querySelector('.made').textContent.includes('made-up-secret') && [...document.querySelectorAll('.keys-body c-row')].some((r) => r.textContent.includes('Laptop editor') && r.textContent.includes('garden'))"),
         s("GitAccountHeard", "__w.click('.settings-side a', 'Notifications')", "=[...document.querySelectorAll('.settings-page .setting')].some((r) => r.textContent.startsWith('garden') && r.querySelector('select:enabled')?.value === 'all')"),
+        // what is said outside the app: a switch for all of Git, then each kind's
+        s("GitAccountPops", "(() => { const rows = () => [...document.querySelectorAll('.settings-page .c-note-switches c-row')]; rows().find((r) => r.textContent.includes('Pushes')).querySelector('input, button').click(); setTimeout(() => __w.click('.settings-side a', 'Keys'), 500); setTimeout(() => __w.click('.settings-side a', 'Notifications'), 800); })()", "=(() => { const rows = [...document.querySelectorAll('.settings-page .c-note-switches c-row')]; return rows.length === 8 && rows.find((r) => r.textContent.includes('Pushes'))?.querySelector('c-toggle')?.checked === false && rows[0].querySelector('c-toggle').checked === true; })()"),
         // custom's switches, kept: the page left and opened again shows them
         s("GitAccountCustom", "(() => { const row = [...document.querySelectorAll('.settings-page .setting')].find((r) => r.textContent.startsWith('garden')); const pick = row.querySelector('select'); pick.value = 'custom'; pick.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(() => [...row.querySelectorAll('c-check')].find((c) => c.textContent === 'Releases').querySelector('input').click(), 200); setTimeout(() => __w.click('.settings-side a', 'Keys'), 700); setTimeout(() => __w.click('.settings-side a', 'Notifications'), 1000); })()", "=[...document.querySelectorAll('.settings-page .setting')].some((r) => r.textContent.startsWith('garden') && r.querySelector('select:enabled')?.value === 'custom' && [...r.querySelectorAll('c-check input:checked')].length === 1)"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),

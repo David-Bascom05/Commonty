@@ -704,7 +704,17 @@ rulesets are no key's action.
   under its record and the repository's id. A choice an older version kept on
   one device (`notify.json`) counts there until another is made.
 - Read up to a time, and what the member wrote in elsewhere, are kept on the
-  device (`notify.json`). Not yet: phone and desktop pop-ups, and email.
+  device (`notify.json`).
+- What the bell newly has is also said outside the app, on computers and on an
+  unlocked phone, through the one part every app shares (notifications.md;
+  `app/git/src/tell.rs`): of the member's own space and every organisation's,
+  after a sync, a change another device made, or a run that failed here. Each
+  once on each device; several of one thread are one. A press opens its page.
+  Nothing is said of what was read, of what is over a day old, or of what a
+  newly made choice brings into the bell. The account's Git settings have a
+  switch for all of it and one for each kind, on this device: mentions, issues,
+  pull requests, releases, pushes, failed runs, stars. Not yet: a phone that is
+  locked, and email.
 
 ### How the records are built
 

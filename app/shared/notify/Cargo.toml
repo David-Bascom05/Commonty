@@ -1,0 +1,35 @@
+[package]
+name = "commonty-shared-notify"
+description = "The notifications every app shares: what one says, when it is said, and each computer's own way of showing it. It knows no app and no device: an app says a note through app/device's `Device::say`, the shell shows it, and a phone shows it through its own bridge (docs/design/notifications.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSError", "NSObject", "NSString"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationResponse",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# a stand-in desktop at the other end of a socket, in the tests
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io", "p2p"] }

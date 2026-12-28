@@ -2,11 +2,12 @@
 // member's repositories from the app's `git` command
 "use strict";
 
-import { invoke, status, go, toast, fail } from "../../app.js";
+import { invoke, status, go, toast, fail, refresh, settingsWrite } from "../../app.js";
 import { render, to, up, parse, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
 import { mayLeave } from "./rules.js";
 import { currentSpace, spaceList } from "../../space.js";
+import { noteSwitches } from "../../shared/notify/switches.js";
 import { preview, changed } from "../../shared/preview/preview.js";
 
 // The spaces with repositories, one's own first: a page works in the one its
@@ -88,6 +89,7 @@ const host = {
     const [own, ...others] = hearing().map((s) => dataOf(s).readNotifications(upto));
     return Promise.allSettled(others).then(() => own);
   },
+  popUps: (kinds) => noteSwitches({ app: "git", kinds, settings: status?.settings ?? {}, set: (name, value) => settingsWrite(() => invoke("set_setting", { name, value })).then(refresh) }),
   // where a new repository can be made
   owners: () => (mine().id ? [mine()] : [mine(), ...all().filter((s) => s.id && s.makes?.includes("git"))])
     .map((s) => ({ name: s.name, org: Boolean(s.id), create: (...a) => dataOf(s).create(...a) })),
