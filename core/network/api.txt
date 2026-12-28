@@ -111,6 +111,7 @@ crate::kept: impl Keeper :: pub fn facts(&self, now: u64) -> Facts
 crate::kept: impl Keeper :: pub fn for_device(&self, device: &Key, now: u64) -> Vec<Vec<u8>>
 crate::kept: impl Keeper :: pub fn forked(&self) -> Option<String>
 crate::kept: impl Keeper :: pub fn guest_devices(&self, now: u64) -> std::collections::HashSet<Key>
+crate::kept: impl Keeper :: pub fn guest_servers(&self, device: &Key, now: u64) -> Vec<GuestServer>
 crate::kept: impl Keeper :: pub fn invite_lists(&self) -> usize
 crate::kept: impl Keeper :: pub fn is_guests(&self, chain: &Account) -> bool
 crate::kept: impl Keeper :: pub fn log(&self) -> Vec<Record>
@@ -152,6 +153,11 @@ crate::kept: pub fn sign_guests(names: &SigningKey, ledger: &Ledger) -> Rec
 crate::kept: pub fn sign_invites(device: &SigningKey, list: &Invites) -> Rec
 crate::kept: pub fn sign_invites_with(public: Key, sign: impl Fn(&[u8]) -> [u8; 64], list: &Invites) -> Rec
 crate::kept: pub fn sign_server_guests(names: &SigningKey, s: &ServerGuests) -> Rec
+crate::kept: pub struct GuestServer
+crate::kept: pub struct GuestServer :: pub device: crate::rules::Node
+crate::kept: pub struct GuestServer :: pub placement: Signed
+crate::kept: pub struct GuestServer :: pub server: crate::rules::Node
+crate::kept: pub struct GuestServer :: pub thing: String
 crate::kept: pub struct Keeper
 crate::kept: pub struct Keeper :: pub changes: std::sync::atomic::AtomicU64
 crate::kept: pub type Sender = Key

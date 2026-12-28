@@ -248,6 +248,15 @@ pub fn guest_records(answer: &serde_json::Value) -> Vec<Vec<u8>> {
     }
 }
 
+/// A game server a guest's device is on: where it runs, as the controller
+/// signed it, and the two nodes of its network that device has to do with.
+pub struct GuestServer {
+    pub thing: String,
+    pub placement: Signed,
+    pub server: crate::rules::Node,
+    pub device: crate::rules::Node,
+}
+
 // a server's guests as held: the record and what it says
 struct At {
     version: u64,
@@ -1181,6 +1190,24 @@ impl Keeper {
         h.log.st.signin.accounts.iter().find(|w| w.storage == chain.owner && w.root == chain.root()).is_some_and(|w| {
             !log::is_removed(names, &w.account) && log::account_of(&names.accounts, &w.account).is_some_and(|i| log::is_guest_account(&names.accounts[i]))
         })
+    }
+
+    /// The game servers whose networks have this guest's device on them now.
+    pub fn guest_servers(&self, device: &Key, now: u64) -> Vec<GuestServer> {
+        let facts = self.facts(now);
+        let nets = crate::records::networks(&facts);
+        let held = self.held();
+        let mut out = vec![];
+        for h in facts.hosted.iter().filter(|h| h.kind == crate::records::HostedKind::GameServer) {
+            let id = crate::addr::NetId::of("game", h.thing.as_bytes());
+            let Some(n) = nets.iter().find(|n| n.kind == crate::rules::Kind::Game && n.id == id) else { continue };
+            let node = |role| move |x: &&crate::rules::Node| x.role == role;
+            let Some(server) = n.nodes.iter().find(node(crate::rules::Role::Hub)) else { continue };
+            let Some(me) = n.nodes.iter().filter(node(crate::rules::Role::Guest)).find(|x| x.carrier.0 == *device) else { continue };
+            let Some((_, placed)) = held.placements.values().find(|(p, _)| p.thing == h.thing && !p.gone) else { continue };
+            out.push(GuestServer { thing: h.thing.clone(), placement: placed.clone(), server: server.clone(), device: me.clone() });
+        }
+        out
     }
 
     /// Every guest's device that is on some game server's network now: whom

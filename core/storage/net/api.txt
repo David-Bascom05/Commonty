@@ -15,6 +15,7 @@ crate: pub mod game
 crate: pub mod link
 crate: pub mod listed
 crate: pub mod mine
+crate: pub mod my_servers
 crate: pub mod network
 crate: pub mod noise
 crate: pub mod observe
@@ -390,6 +391,7 @@ crate::copies: pub trait Payment: Send + Sync :: fn units(&self, cpu_millis: u64
 crate::disks: impl DiskServers
 crate::disks: impl DiskServers :: pub fn new(key: SigningKey, disks: Vec<(u64, Option<PieceServer>)>, states: Vec<(u64, PathBuf)>) -> DiskServers
 crate::disks: impl DiskServers :: pub fn servers(&self) -> Vec<Arc<PieceServer>>
+crate::disks: impl DiskServers :: pub fn set_my_servers(&self, m: Arc<crate::my_servers::MyServers>)
 crate::disks: impl Handle for DiskServers
 crate::disks: impl Handle for PieceServer
 crate::disks: impl PieceStore for Watched
@@ -429,6 +431,7 @@ crate::game: pub fn place_of(keeper: &Keeper, router: &Router, peer: &NodeKey, n
 crate::game: pub fn shown(place: Place, ask: &Value, mut answer: Value) -> Value
 crate::game: pub struct Game
 crate::game: pub struct Game :: pub keeper: Arc<Keeper>
+crate::game: pub struct Game :: pub mine: Option<Arc<crate::my_servers::MyServers>>
 crate::game: pub struct Game :: pub router: Arc<Router>
 crate::game: pub struct Game :: pub socket: PathBuf
 crate::link: impl Link
@@ -483,6 +486,13 @@ crate::mine: impl WorkerSlots
 crate::mine: impl WorkerSlots :: pub fn new(base: &str, asker: Arc<dyn KeySigner>) -> WorkerSlots
 crate::mine: pub struct WorkerSlots
 crate::mine: pub use commonty_storage::mine::
+crate::my_servers: impl MyServers
+crate::my_servers: impl MyServers :: pub fn answer(&self, req: &Request) -> Answer
+crate::my_servers: impl MyServers :: pub fn list(&self, from: &Key, ask: &Value) -> Value
+crate::my_servers: pub fn asking(chain: &Account, records: &[Vec<u8>]) -> Value
+crate::my_servers: pub struct MyServers
+crate::my_servers: pub struct MyServers :: pub book: Box<dyn Fn() -> Book + Send + Sync>
+crate::my_servers: pub struct MyServers :: pub guests: BoxGuests
 crate::network: pub fn chains(stores: &[Arc<dyn PieceStore>], owners: &[[u8; 32]]) -> Vec<Vec<u8>>
 crate::network: pub fn feed_own(hub: Arc<commonty_feed::Hub>, keeper: Arc<Keeper>, users: String, stores: Vec<Arc<dyn PieceStore>>, data: std::path::PathBuf, every: Duration)
 crate::network: pub fn log_from(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Vec<u8>>, String>
@@ -1079,6 +1089,7 @@ crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum O
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetentionAuthority = 16
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetentionCapability = 12
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetirementProof = 22
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Servers = 30
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: SharedAuthorization = 24
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: SharedChallenge = 23
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Spot = 8

@@ -196,17 +196,26 @@ What a guest's key may reach:
 
 "My servers":
 
-- The guest's device sends its account's chain and, just after it took an
-  invite, the signed ledger the accept was answered with. The box takes
-  both as records (`Keeper::take`, the checks every record gets) and passes
-  them to the other boxes, so the server's own box knows the device before
-  it connects.
+- `core/storage/net/src/my_servers.rs`. The guest's device sends its
+  account's chain and, just after it took an invite, the signed record of
+  that server's guests the accept was answered with. The box takes both as
+  records (`Keeper::take`, the checks every record gets) and passes them to
+  the other boxes, so the server's own box knows the device before it
+  connects. It takes a chain only from a device that chain lists, and only a
+  guest's; of the records, only those of a server's guests, four at most.
 - The answer names only servers the guest reaches now, by the rule the
   networks are made with (`records::networks`). For each: the controller's
   signed placement, the server's address and the device's own on that
-  network, and the signed relay records of the box it runs on. No home
-  address, no users log, no ledger, no other guest's chain. A guest who
+  network. Beside them the relays of the fleet that passed their check, as
+  their boxes signed them: a box sits on any of them and does not say which
+  (transport.md), so the server's own box's record would not be enough. No
+  home address, no users log, no ledger, no other guest's chain. A guest who
   reaches nothing is answered with an empty list, the same as a stranger.
+- A device already on a server's network asks that server's box on
+  `commonty/game/1` (`{"servers": {"chain", "records"}}`), directly or
+  through our relays. Any other (new, or its server moved) sends the same to
+  any box as a signed frame (`Op::Servers`), its answer sealed to a one-time
+  key in it, so whoever carries it reads neither a server nor a relay.
 - The device checks the placement's signature and that it names a server
   the guest accepted, and the box against the signed boxes list. It makes
   its network of those two nodes alone. It asks again when a connection
