@@ -85,9 +85,13 @@ fn everywhere(sealed: Vec<commonty_control_worker::jobs::ObjectRef>) -> impl Ite
     sealed.into_iter().map(|object| Spent { place: None, object })
 }
 
-/// A box names its results itself: they are taken off that box, and no other
+/// A box names its results itself: they are taken off that box, and no other;
+/// of two with one name the first, which is the one that was read
 fn results_on(place: u64, report: commonty_control_worker::jobs::JobReport) -> impl Iterator<Item = Spent> {
-    report.outputs.into_iter().filter(|o| RESULTS.contains(&o.name.as_str())).map(move |o| Spent { place: Some(place), object: o.object })
+    RESULTS.into_iter().filter_map(move |name| {
+        let o = report.outputs.iter().find(|o| o.name == name)?;
+        Some(Spent { place: Some(place), object: o.object.clone() })
+    })
 }
 
 // the controller has this job from another device
@@ -285,7 +289,14 @@ impl Ci<'_> {
         let notice = commonty_control_worker::jobs::JobNotice {
             job: prepared.kept.job.clone(), box_key: box_key.into(), space, delivery, source, assignment, sent: 0, once,
         };
-        self.owner_call(control, a, "job-send", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
+        let body = serde_json::to_string(&notice).map_err(|e| e.to_string())?;
+        if let Err(e) = self.owner_call_told(control, a, "job-send", body) {
+            // no box was told of them; after a lost answer one may have been
+            if e.refused {
+                self.clear_spent(&everywhere(sealed).collect::<Vec<_>>());
+            }
+            return Err(e.said);
+        }
         Ok((prepared.kept.clone(), at, sealed))
     }
 
@@ -1345,7 +1356,7 @@ mod sender_tests {
         let named = |name: &str, n: &str| commonty_control_worker::jobs::NamedObject { name: name.into(), object: object(n) };
         let report = commonty_control_worker::jobs::JobReport {
             job: "a".repeat(64), state: "candidate".into(), at: 0, ran_seconds: None,
-            outputs: vec![named("result", "01"), named("check", "02"), named("another", "03")],
+            outputs: vec![named("result", "01"), named("check", "02"), named("another", "03"), named("result", "05")],
         };
         let spent: Vec<_> = results_on(7, report).map(|s| (s.place, s.object)).collect();
         assert_eq!(spent, [(Some(7), object("01")), (Some(7), object("02"))]);

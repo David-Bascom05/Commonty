@@ -203,13 +203,19 @@ crate::control: impl Device :: pub fn device_signer(&self) -> Result<(std::sync:
 crate::control: impl Device :: pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String>
 crate::control: impl Device :: pub fn make_claim_ticket(&self) -> Result<String, String>
 crate::control: impl Device :: pub fn owner_call(&self, control: &Control, a: &Added, op: &str, body: String) -> Result<String, String>
+crate::control: impl Device :: pub fn owner_call_told(&self, control: &Control, a: &Added, op: &str, body: String) -> Result<String, Unsent>
 crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<String, String>
 crate::control: impl Device :: pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String>
+crate::control: impl From<&str> for Unsent
+crate::control: impl From<String> for Unsent
 crate::control: pub static PENDING_LOCK: std::sync::Mutex<()>
 crate::control: pub struct Control
 crate::control: pub struct Control :: pub epoch: u64
 crate::control: pub struct Control :: pub fleet: String
 crate::control: pub struct Control :: pub key: String
+crate::control: pub struct Unsent
+crate::control: pub struct Unsent :: pub refused: bool
+crate::control: pub struct Unsent :: pub said: String
 crate::crash: #[cfg(any(target_os = "android", test))] pub fn java_report(v: &Value) -> Option<Report>
 crate::crash: impl Out
 crate::crash: pub fn about() -> (String, String, String)
