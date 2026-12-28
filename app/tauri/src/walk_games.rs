@@ -219,6 +219,9 @@ impl Source for Stand {
                 s.settings = json!({});
                 s.console.clear();
                 w.boxes.insert(format!("{name}.david"), s);
+                // under way when it is answered, as the controller says it: the
+                // app asks for the list again within seconds, not a minute
+                e["pending"] = json!("create");
                 Ok(e)
             }
             "game-change" => {
@@ -385,6 +388,10 @@ impl Source for Stand {
         vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place }]
     }
 
+    fn blocked(&self) -> Vec<[u8; 32]> {
+        if crate::walk_people::blocked("sam") { vec![SAM] } else { vec![] }
+    }
+
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
         if thing.ends_with(":midgard") {
             let names = self.members();
@@ -402,6 +409,8 @@ impl Source for Stand {
     fn members(&self) -> BTreeMap<String, String> {
         let mut m = self.names();
         m.insert(hex::encode([9u8; 32]), "kim".into());
+        // walk_people.rs's cleo
+        m.insert("cc".repeat(32), "cleo".into());
         m
     }
 
@@ -619,7 +628,8 @@ mod tests {
         let name = s["name"].as_str().unwrap();
         assert!(name.starts_with("terraria-") && name.len() == "terraria-".len() + 6, "{name}");
         let full = games(&json!({ "do": "server", "id": s["id"] })).unwrap();
-        assert_eq!(full["state"]["state"], "running", "{full}");
+        // made just now, it is under way (pending "create"), so it is said to be starting
+        assert_eq!(full["state"]["state"], "starting", "{full}");
         assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), (format!("{name}.david.internal").as_str(), 7777));
         let c = games(&json!({ "do": "console", "id": "00000000000000a1", "after": 0 })).unwrap();
         assert_eq!(c["lines"].as_array().unwrap().len(), 2);
