@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 GITHUB = pathlib.Path(__file__).resolve().parent.parent
@@ -112,6 +113,46 @@ class Workflows(unittest.TestCase):
         self.assertEqual(writers, {("again.yml", "again"), ("app.yml", "caches"), ("queue-label.yml", "start"), ("queue.yml", "queue")})
         self.assertNotIn("checkout", (WORKFLOWS / "again.yml").read_text())
         self.assertNotIn("GH_TOKEN", (GITHUB / "actions/vm-test/action.yml").read_text())
+
+    def test_only_a_job_that_never_had_a_machine_starts_again(self):
+        text = (WORKFLOWS / "again.yml").read_text()
+        # three times at most; no fork's run, no pull request's, and not the queue's own
+        for held in ("run_attempt < 4", "head_repository.id == github.event.workflow_run.repository.id", "event == 'workflow_dispatch'"):
+            self.assertIn(held, text)
+        self.assertIn('branches-ignore: ["queue/**"]', triggers(text))
+        script = textwrap.dedent(re.search(r"run: \|\n((?: {10}.*\n?)+)", text)[1])
+        lost, by_hand = [{"message": "The job was not acquired by Runner of type hosted even after multiple attempts"}], [{"message": "The run was canceled by @someone."}]
+
+        def job(id, conclusion, steps, name="platforms (macos-latest)"):
+            return {"id": id, "name": name, "conclusion": conclusion, "steps": [{}] * steps}
+        mac, gate, passed = job(1, "cancelled", 0), job(9, "failure", 3, "app-required"), job(8, "success", 5, "linux")
+        for why, run, said, again in (
+                ("the Mac alone", [passed, mac, gate], {1: lost}, True),
+                ("two of them", [mac, job(2, "cancelled", 0), gate], {1: lost, 2: lost}, True),
+                ("a test failed beside it", [mac, job(2, "failure", 7, "walk (3)"), gate], {1: lost, 2: []}, False),
+                ("one stopped halfway beside it", [mac, job(2, "cancelled", 7), gate], {1: lost, 2: lost}, False),
+                ("cancelled by hand", [mac, gate], {1: by_hand}, False),
+                ("GitHub does not say why", [mac, gate], {1: []}, False),
+                ("the gate alone", [passed, gate], {}, False)):
+            with tempfile.TemporaryDirectory() as d:
+                files = {"jobs": {"jobs": run}, **{f"said-{i}": m for i, m in said.items()}}
+                for name, value in files.items():
+                    pathlib.Path(d, name).write_text(json.dumps(value))
+                gh = pathlib.Path(d, "gh")
+                gh.write_text(f"""#!/usr/bin/env bash
+cd {d}
+case "$2 $3 $4" in
+  "repos/o/r/actions/runs/7/jobs?per_page=100 --jq "*) jq -r "$4" jobs ;;
+  "repos/o/r/check-runs/"*) n=${{2%/annotations}}; jq -r "$4" "said-${{n##*/}}" ;;
+  "-X POST repos/o/r/actions/runs/7/rerun-failed-jobs") echo asked >> asked ;;
+  *) echo "unknown: $*" >&2; exit 1 ;;
+esac
+""")
+                gh.chmod(0o755)
+                ended = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                       env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "RUN": "7", "GITHUB_REPOSITORY": "o/r"})
+                self.assertEqual((ended.returncode, ended.stderr), (0, ""), why)
+                self.assertEqual(pathlib.Path(d, "asked").exists(), again, (why, ended.stdout))
 
     # nothing signs or stores what passed: no queue run reads anything a run
     # wrote (the releases' own workflow apart)
