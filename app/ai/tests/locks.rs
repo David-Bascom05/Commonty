@@ -423,7 +423,10 @@ fn a_chat_renamed_on_two_devices_is_deleted_with_the_older_name_still_waiting() 
     let id = sent["chat"].as_str().unwrap();
     let name = format!("ai/chats/{id}/meta");
     to_storage(&d);
+    // while a sync has the storage: it waits
+    let sync = commonty_app_device::testing::hold_client(&d);
     ok(&d, json!({ "do": "rename", "chat": id, "title": "Mine" }));
+    drop(sync);
     // the order of two texts is known by the second
     std::thread::sleep(Duration::from_millis(1100));
     commonty_app_device::testing::typed_elsewhere(&d, &name, json!({ "title": "Theirs", "at": 1 }).to_string().as_bytes());
