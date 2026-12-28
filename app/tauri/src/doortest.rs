@@ -447,6 +447,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     ]);
     git.extend([
         repo("runSummary", r#","run":"a1""#),
+        repo("runSteps", r#","run":"a1""#),
+        repo("runPage", &format!(r#","commit":"{commit}","workflow":"ci.yml""#)),
+        repo("runStop", &format!(r#","commit":"{commit}","workflow":"ci.yml""#)),
+        repo("runAgain", &format!(r#","commit":"{commit}","workflow":"ci.yml","all":false"#)),
         repo("secrets", ""),
         repo("secretSet", r#","name":"A","value":"v""#),
         repo("secretDelete", r#","name":"A""#),
