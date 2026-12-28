@@ -984,16 +984,94 @@ box's side `core/compute/box/src/saves.rs`):
 Opening what runs on a computer (`app/computers/src/reach.rs`, the page's
 `reach.js`), on Linux and macOS:
 
-- The app runs one `commonty computer ssh <name>` for each computer, as Open
-  terminal does, kept as ssh's shared connection. The key, the question in
-  the window and the way over the private network are the terminal's; no port
+- The app logs in itself, with the system's ssh, the account's key to the
+  computer and the way over the private network (`keys.rs`, `Login`); no port
   of the computer or of a box is opened to anyone, and the box sees SSH.
-- What listens there is `ss -Hltnp` run over it: ports, and the names of the
-  owner's own programs. What a computer says is read as a stranger's.
+- One login says every three seconds what listens there (`ss -Hltnp`): ports,
+  and the names of the owner's own programs. What a computer says is read as a
+  stranger's.
+- Each port the person opens has a login of its own that carries that port and
+  can run nothing (`ssh -N -L`). No connection is shared (`ControlMaster=no`,
+  none of the person's ssh settings), the key signs only for the ssh the app
+  started, by its process number, and its socket is gone once that is let in:
+  another program of the same user can run nothing on the computer this way.
 - A port is put on this device's 127.0.0.1 only when the person opens it, at
-  the same number where that is free. Any program of this device's user can
-  meet it there, as with `ssh -L`.
+  the same number where that is free, and the browser is sent to 127.0.0.1,
+  not to `localhost`, whose other address another program may hold. Any
+  program of this device's user can meet the open port there, as with `ssh -L`.
 - Disconnect, a lock or the app's end closes all of it.
+
+The key to a computer (`app/computers/src/keys.rs`):
+
+- Every device of the account opens every computer of it. A computer's SSH key
+  is in its owner's storage, `.commonty/computer-keys/<id>/<key>`: `{v, seed,
+  at, gone}`, sealed as every file of the account, written once and never
+  changed or removed. `<key>` is the start of the public half's SHA-256;
+  `gone` lists the devices that had left the account when it was made.
+- A new computer gets a key of its own, stored before the controller is asked
+  for the computer. One from before lets in the key of the device that made
+  it: that device, on Linux or macOS, tries its key at each running computer
+  that has none stored, once while it is unlocked, and stores it where it
+  opens. One made on Windows or a phone, which have no SSH in the app, waits
+  for "Let this device in".
+- `commonty computer ssh` and Open terminal offer the newest three, the first
+  (the one Reset puts back) and the device's own key, and the app signs a login
+  by any of them, after the person's Allow as before.
+- A key is stale once a device left the account after it was made: that device
+  could read it. It has also left the owner's private network, and reaches no
+  computer over it; the key is changed so that it is of no use by another way.
+  The apps of the devices that stay, on Linux or macOS, unlocked, do it over
+  SSH at their look every half hour:
+  1. a new key is made and stored, unless a newer one is there already;
+  2. with a key that opens the computer the new one is added to
+     `~/.ssh/authorized_keys`;
+  3. a login with the new key alone is tried, and once it is known to be in
+     storage's boxes,
+  4. in a session that key opened, the stale ones are taken out, in one
+     rename, and only if the new one is in what is written.
+  Cut anywhere, a key that works is in storage and on the computer, and the
+  next look goes on. Lines the owner wrote are left alone. Two devices at it
+  each add their own, and neither takes out the other's.
+- What the app alone does not close, until "Let this device in" is there:
+  - **Reset** puts the key the computer was made with back, from the box's
+    record, and so does a stopped computer's first start after it.
+  - **Going back to an old backup**, or a new computer from one, brings the
+    keys that were in `/home` then.
+  - A stopped computer keeps its keys until it runs.
+  In each the next look takes the stale key out again; until then only the
+  private network keeps a removed device out. Stored keys are therefore
+  never removed: the one Reset puts back must still open the computer.
+- A computer whose first device is gone before it stored its key opens for
+  nobody: see the next part.
+
+"Let this device in" (designed, not built; it needs a box release after 0.49):
+
+- For a computer no stored key opens, and to close the three gaps above. The
+  person types the device's PIN, checked in the app as for going back; the
+  box is told nothing of it. The app makes and stores a key as above.
+- The app asks the computer's box, on the connection backups use
+  (`computer_box_ask`): `{"keys": {"id", "set": ["ssh-ed25519 …"]}}`, one to
+  five Ed25519 keys, no options and no comments. The box answers as it does
+  for backups: only where the caller's device is the owner's in the signed
+  network record it holds, never a guest's, an organisation's or another
+  member's, and never on the controller's word. The controller is not asked
+  and cannot ask.
+- The box writes them to its record in place of `ssh_keys` first, so Reset
+  and the next start use them. In a running computer the guest agent then
+  sets them (`guest-ssh-add-authorized-keys`, `reset: true` never: it would
+  take the owner's own lines; the keys the record had are removed with
+  `guest-ssh-remove-authorized-keys`). Without a guest agent the answer says
+  that they count from the next start with a new system.
+- The app then proves a login with the new key before it says it is done.
+  Activity shows "A device was let in" with the time, from the box's record.
+- What it cannot promise: our box software does nothing here without one of
+  the owner's devices, but whoever controls a box can change any computer that
+  runs on it, its keys included, as its disk is opened there to run it. Who
+  must rule that out keeps the computer on hardware of their own.
+- Tests before the code: another member's device, a guest, an organisation's
+  member, a removed device and the controller are each refused; a cut between
+  record and guest; Reset after it lets in the new key and not the old; more
+  than five keys, options, another key type and a newline are refused.
 
 Not yet, in the order they are built (David, 2026-12-26):
 
@@ -1008,7 +1086,7 @@ How 2 carries the picture and the recipe format of 3 are
 designed here before they are built.
 
 Also not yet: always-on's restart on another box by itself (a save is in its owner's storage, which only their devices read: they make it again from there), a computer that stops on its own (a crash, the guest's own
-shutdown) told to the controller, other devices' SSH keys on a computer, SSH through the app on Windows,
+shutdown) told to the controller, SSH through the app on Windows,
 the console and forwarding, the private network in the app (see Internal
 notes), and everything after remote computers in the
 order above.

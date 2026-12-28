@@ -234,9 +234,9 @@ import, export, delete asking).
 ## Never through the CLI
 
 - No service hands out a key: no account key, device key, storage or
-  library key, no PIN, password or recovery key. `computers.key` is the
-  device's SSH public key and `computers.sign` signs only one SSH login for
-  it (agent.md); no other request signs anything a program supplies.
+  library key, no PIN, password or recovery key. `computers.key` names
+  the public halves of the keys to the person's computers and
+  `computers.sign` signs only one SSH login by one of them (agent.md); no other request signs anything a program supplies.
 - No Passwords for programs: what it would serve is secrets. The one
   exception is a known browser that itself started our command for our
   extension: one site and one login at a time, after a press

@@ -96,8 +96,8 @@ photos.trash  { ids }                        asks every time
 computers.list                               the member's computers
 computers.reach { name }                     its .internal name, and whether only through the app
 computers.connect { name }                   this connection carried on to its SSH port
-computers.key                                this device's SSH public key
-computers.sign  { data }                     one SSH public-key login by that key, signed
+computers.key   { name? }                    this device's SSH public key; with a computer's name, those to try there
+computers.sign  { data }                     one SSH public-key login by one of those, signed
 ```
 
 `commonty computer ssh <name>` (docs/design/compute.md, Remote computers)
