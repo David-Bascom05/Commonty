@@ -118,7 +118,6 @@ crate::pages::sync_: impl Pages :: pub fn with_unsent(&self, waiting: &BTreeSet<
 crate::pages::sync_: impl Record for Chain
 crate::pages::sync_: pub const ROOT: &str
 crate::pages::sync_: pub fn parse_object(path: &str) -> Option<DeviceKey>
-crate::pages::sync_: pub fn records_of<'a>(device: &DeviceKey, files: impl Iterator<Item = &'a str>) -> Vec<&'a str>
 crate::pages::sync_: pub struct Covered
 crate::pages::sync_: pub struct Covered :: pub gone: Vec<String>
 crate::pages::sync_: pub struct Covered :: pub proof: Vec<String>
