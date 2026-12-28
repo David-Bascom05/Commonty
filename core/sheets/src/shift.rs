@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// put in at once
 const AT_ONCE: u32 = 10_000;
 /// cells of workbooks held for undo
-const HELD: usize = 4_000_000;
+pub(crate) const HELD: usize = 4_000_000;
 const NOT_KNOWN: Refused = Refused("This sheet has something in it that can't move along here. Open it in Excel to insert or delete rows and columns.");
 const SEVERAL: Refused = Refused("A formula in this file goes over several sheets, which can't follow here. Open it in Excel to insert or delete rows and columns.");
 const LOST: Refused = Refused("This can't be done safely here: read again, a cell was not the same. Nothing was changed.");
@@ -105,7 +105,7 @@ impl Lines {
     }
 }
 
-fn said(a: Area) -> String {
+pub(crate) fn said(a: Area) -> String {
     let one = |r: u32, c: u32| format!("{}{}", letters(c), r + 1);
     if (a.top, a.left) == (a.bottom, a.right) { one(a.top, a.left) } else { format!("{}:{}", one(a.top, a.left), one(a.bottom, a.right)) }
 }
@@ -115,6 +115,28 @@ fn areas(s: &str) -> Result<Vec<Area>, Refused> {
 }
 fn corner(all: &[Area]) -> Option<(u32, u32)> {
     Some((all.iter().map(|a| a.top).min()?, all.iter().map(|a| a.left).min()?))
+}
+
+/// The box of a note, whose cell is in another row, or column, now
+pub(crate) fn note_at(whole: &str, columns: bool, was: u32, now: u32) -> Result<Option<String>, Refused> {
+    let (line, sides, most) = if columns { ("Column", [0, 4], COLUMNS) } else { ("Row", [2, 6], ROWS) };
+    changed(whole, "", &mut |k| {
+        let words = if k.tag.name == line {
+            Some(now.to_string())
+        } else if k.tag.name == "Anchor" {
+            let mut p: Vec<i64> = k.words(whole)?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if p.len() != 8 {
+                return Err(NOT_KNOWN);
+            }
+            for i in sides {
+                p[i] = (p[i] + i64::from(now) - i64::from(was)).clamp(0, i64::from(most) - 1);
+            }
+            Some(p.iter().map(i64::to_string).collect::<Vec<_>>().join(", "))
+        } else {
+            None
+        };
+        Ok(Do { words, ..Do::default() })
+    })
 }
 
 struct Mover<'a> {
@@ -489,19 +511,7 @@ impl Mover<'_> {
             if now == was {
                 return Ok(Do::default());
             }
-            let whole = n.whole(xml);
-            let new = changed(whole, "", &mut |k| {
-                Ok(Do { words: if k.tag.name == line { Some(now.to_string()) } else if k.tag.name == "Anchor" {
-                    let mut p: Vec<i64> = k.words(whole)?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-                    if p.len() != 8 {
-                        return Err(NOT_KNOWN);
-                    }
-                    for i in if self.by.columns { [0, 4] } else { [2, 6] } {
-                        p[i] = (p[i] + i64::from(now) - i64::from(was)).clamp(0, i64::from(self.by.most()) - 1);
-                    }
-                    Some(p.iter().map(i64::to_string).collect::<Vec<_>>().join(", "))
-                } else { None }, ..Do::default() })
-            })?;
+            let new = note_at(n.whole(xml), self.by.columns, was, now)?;
             Ok(Do { xml: new, ..Do::default() })
         })
     }
@@ -674,7 +684,16 @@ impl Book {
                 dirty.insert(key);
             }
         }
-        // trusted there, trusted here
+        let at = if by.columns { (by.sheet, 0, by.at) } else { (by.sheet, by.at, 0) };
+        self.carry(&mut new, dirty, &to, now)?;
+        self.became(new, at);
+        while self.held_cells() > HELD && self.forget() {}
+        Ok(self.whole(Some(at)))
+    }
+
+    /// What is known of the results here told to `new`, the file written anew
+    /// with its cells at `to`; `dirty` is worked out again there
+    pub(crate) fn carry(&mut self, new: &mut Book, dirty: BTreeSet<Key>, to: &dyn Fn(Key) -> Option<Key>, now: f64) -> Result<(), Refused> {
         new.undone = self.undone;
         let run = Run::new(now);
         let unsure: HashSet<Key> = dirty.iter().copied().filter(|k| !self.sure(*k, &run)).collect();
@@ -690,12 +709,7 @@ impl Book {
             new.set_stale(at, x.stale);
         }
         let pending = self.pending().into_iter().filter_map(to);
-        new.rework(dirty.into_iter().filter_map(to).chain(pending).collect(), now)?;
-
-        let at = if by.columns { (by.sheet, 0, by.at) } else { (by.sheet, by.at, 0) };
-        self.became(new, at);
-        while self.held_cells() > HELD && self.forget() {}
-        Ok(self.whole(Some(at)))
+        new.rework(dirty.into_iter().filter_map(to).chain(pending).collect(), now)
     }
 
     // whether `new` is this book with the lines put in or taken out, cell by cell

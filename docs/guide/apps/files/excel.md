@@ -1,6 +1,6 @@
 ---
 title: Change an Excel file
-description: Type values and formulas into an Excel file in Files, change how cells look, insert and delete rows and columns, and save it as a new version.
+description: Type values and formulas into an Excel file in Files, change how cells look, sort, insert and delete rows and columns, and save it as a new version.
 ---
 
 You can change the cells of your own Excel files (.xlsx, .xlsm) in Files. What you save is still an Excel file, with its charts, formats and macros as they were.
@@ -41,6 +41,15 @@ Choose the cells, then use the tools above the sheet: bold, italic, underline, t
 3. Pick where the new ones go, or delete those you chose.
 
 Formulas, charts, notes and pictures move along. A formula that used only deleted cells shows `#REF!`. If something in the sheet can't move along, Commonty says why and changes nothing.
+
+## Sort rows
+
+1. Choose a cell in the column to sort by. To sort only some rows, choose those.
+2. Choose **Sort** above the sheet, then **A to Z, smallest first** or **Z to A, largest first**.
+
+The rows around the cell are sorted, up to the next empty row and column. Each row stays whole, and headings stay on top. Hidden rows stay where they are. A total right under the rows is sorted with them, so choose only the rows above it.
+
+A formula moves with its row. A formula somewhere else that uses a sorted cell keeps the address, so it now uses whatever stands there. Rows with joined cells can't be sorted here.
 
 ## When a cell shows ?
 

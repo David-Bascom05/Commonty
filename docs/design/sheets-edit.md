@@ -40,6 +40,9 @@ a file is shown is previews.md's.
   or a column's letter chooses it whole. New rows look like the one above them,
   new columns like the one to their left, as in Excel. What stood in what is taken
   out is gone from the sheet; Undo brings it back.
+- Rows are sorted by the column of the cell chosen, from **Sort** over the sheet:
+  all rows around it up to an empty row and column, or the table it is in,
+  without their headings. Where several rows are chosen, those.
 - Undo and Redo, as far back as it was opened, over a save too.
 - Nothing is written before Save. Leaving with changes asks first.
 - A cell that can't be changed says why: the sheet is protected, it belongs to
@@ -94,6 +97,33 @@ more than four million cells).
 - As they were: what stands still on the screen, and names that say a cell from
   where they are used.
 
+## Sorting
+
+`core/sheets/src/sort.rs` puts rows in order as Excel does. It is one step, taken
+back by one Undo.
+
+- Rows stay whole: one column chosen sorts the rows as wide as what is around it.
+  The first row is taken for headings if it is words alone, with something else, or
+  another look, under them; a table says itself whether it has any.
+- The order: numbers, words, FALSE, TRUE, errors; the other way round for the
+  last first. Empty cells are last either way, and rows that are alike stay in
+  the order they were in. Of words capitals and accents count for nothing, and a
+  hyphen or an apostrophe only where all else is the same.
+- A formula goes with its row and means the cells as far from it as before; `$`
+  stays. One that names a sheet, its own too, goes on meaning the very cell it
+  named: Excel leaves these as they are, LibreOffice moves those of its own sheet.
+- A formula elsewhere that means cells among the rows goes on meaning that place,
+  and so what is there now. It is worked out again.
+- Looks, links and notes go with their cells. The height of a row, rules for
+  looks and for what may be typed, pictures and charts stay where they are.
+- Hidden rows stay where they are, as in Excel. A total right under the rows is
+  one of them, as there: the guide says to choose the rows above it.
+- Refused, with the reason: joined cells among the rows (Excel takes them if all
+  are of one size), a protected sheet, part of a pivot table or of a formula over
+  several cells, a link over several cells, rows that reach past a table, a column
+  with a result not worked out here, a formula that would mean cells past the
+  sheet's edge, more than a million cells.
+
 ## What is saved
 
 - The file is written anew from the one opened. In a sheet only the changed
@@ -139,6 +169,8 @@ as any other.
 | a number that is no longer true is believed | what depends on a change is found, and is worked out again or left out; what stays from before is gray and counted | `what_a_formula_reaches_is_found_in_every_way_it_can_name_a_cell`, `a_result_out_of_date_is_never_left_in_the_file`, `a_function_not_known_here_keeps_what_was_last_saved` |
 | cells moved leave formulas that mean other cells | every formula is looked through, and follows by one rule; what can't follow refuses the move | `formulas_follow_cells_that_were_cut`, `an_area_follows_the_end_that_was_cut_as_in_excel`, `real_workbooks_come_to_the_same_once_cells_were_moved` |
 | rows put in or taken out leave a formula, rule, note, picture or chart at other cells | all that names cells moves by one rule, on every sheet; what is not known refuses; every cell compared | `everything_moves_along_with_rows_put_in`, `what_meant_rows_taken_out_says_so_and_the_rest_goes_up`, `a_change_that_can_t_be_followed_is_refused_and_changes_nothing`, `real_workbooks_are_the_same_once_rows_came_and_went` |
+| sorting tears a row apart, or loses one | whole rows of the block go; every row of real workbooks is there again, and undo gives the file as it was | `the_rows_meant_are_whole_and_without_their_headings`, `real_workbooks_have_the_same_rows_once_sorted` |
+| sorted rows leave a formula, link or note at another row, or a result that is of another | formulas follow by one rule and are worked out; links and notes are written anew; what can't go along refuses | `rows_are_sorted_with_their_formulas_as_in_excel`, `links_and_notes_go_with_their_rows`, `a_function_not_known_here_goes_along_with_its_last_result`, `what_can_t_be_sorted_is_refused_and_nothing_moves` |
 | other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
 | rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
 | what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |

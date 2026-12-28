@@ -45,7 +45,7 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
         Sheet::Open { name, sum } => open(d, name, *sum),
         Sheet::Close { session } => memory(d, |o| o.books.remove(session)).map(|_| Value::Null),
         Sheet::Save { session } => with(d, *session, |one| save(d, one)),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Sort { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
     }
 }
 
@@ -68,6 +68,11 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
             book.dress(place(book, sheet)?, area_of(area), look, numbers).map_err(|e| e.0)?
         }
         Sheet::Lines { sheet, columns, at, count, gone, now, .. } => book.lines(Lines { sheet: place(book, sheet)?, columns: *columns, at: *at, count: *count, gone: *gone }, *now).map_err(|e| e.0)?,
+        Sheet::Sort { sheet, area, column, down, now, .. } => {
+            let sheet = place(book, sheet)?;
+            let meant = book.to_sort(sheet, area_of(area), *column).map_err(|e| e.0)?;
+            book.sort(sheet, meant, *column, *down, *now).map_err(|e| e.0)?
+        }
         Sheet::Undo { .. } => book.undo(),
         Sheet::Redo { .. } => book.redo(),
         Sheet::Open { .. } | Sheet::Save { .. } | Sheet::Close { .. } => return Err("not of a book".into()),

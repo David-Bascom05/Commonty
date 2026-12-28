@@ -103,6 +103,8 @@ pub enum Sheet {
     Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
     /// rows, or columns, put in before `at` or taken out from it on
     Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 },
+    /// the rows meant by the cells chosen, in the order of what a column holds; `down`: the last first
+    Sort { session: u64, sheet: String, area: [u32; 4], column: u32, down: bool, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },

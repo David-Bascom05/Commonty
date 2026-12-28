@@ -142,6 +142,7 @@ const APP = `() => {
       steps.length = done; steps.push({ at: ask.columns ? [ask.sheet, 0, ask.at] : [ask.sheet, ask.at, 0], file: "budget2.xlsx", was: "budget.xlsx" }); done++;
       return { ...said({}, steps[done - 1].at), file: window.made["budget2.xlsx"] };
     }
+    if (ask.do === "sort") return said({}, [ask.sheet, ask.area[0], 0]);
     if (ask.do === "undo" && steps[done - 1]?.file) { const s = steps[--done]; return { ...said(change([...cells]), s.at), file: window.made[s.was] }; }
     if (ask.do === "undo") { if (!done) return said({}, null); const s = steps[--done]; return said(change(s.from), s.at); }
     if (ask.do === "redo") { if (done === steps.length) return said({}, null); const s = steps[done++]; return said(change(s.to), s.at); }
@@ -455,6 +456,18 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.until("!p.holds() && p.view.still && p.querySelector('.pv-line .name').textContent === 'A4'", `the row is taken out again ${at}`);
   await p.rest();
   hold(await cell(3, "B") === "77" && !(await p.run("window.early")) && JSON.parse(await asked("set")).length === sets, `undo brings back the file before, with what was typed in it ${at}: ${await cell(3, "B")}`);
+  // sorted by the column of the cell chosen, which stays chosen
+  await press(3, "B"); await known();
+  await p.run("[...p.querySelectorAll('.pv-looks button')].find((b) => b.textContent === 'Sort').click()");
+  await p.until("document.querySelector('.c-menu')", "what sorting offers");
+  await p.rest();
+  await p.keep(`cell-sort-${width}`);
+  hold(await items() === "A to Z, smallest first,Z to A, largest first", `both ways are offered ${at}: ${await items()}`);
+  await pick("Z to A, largest first");
+  await p.until("p.view.still && window.asked.some((a) => a.do === 'sort')", "sorting is asked for");
+  await p.rest();
+  hold(await asked("sort") === '[{"sheet":"Budget","area":[2,1,2,1],"column":1,"down":true}]' && await name() === "B3", `sorting is asked for ${at}: ${await asked("sort")}`);
+  hold(await p.run("window.asked.filter((a) => a.do === 'sort').every((a) => Object.keys(a).sort().join() === 'area,column,do,down,now,session,sheet')"), `with nothing the app does not take ${at}`);
   if (!coarse) {
     // by its number a row is chosen whole, by its letter a column
     const head = (t, side) => p.run(`(() => { const b = [...p.querySelectorAll('.pane${side} > .h')].find((h) => h.textContent === '${t}').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);

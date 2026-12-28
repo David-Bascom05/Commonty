@@ -5,16 +5,16 @@ use crate::{Book, Changed, Refused, Value};
 fn lines(b: &mut Book, sheet: usize, what: &str, at: u32, count: u32) -> Result<Changed, Refused> {
     b.lines(Lines { sheet, columns: what.ends_with("columns"), at, count, gone: what.starts_with("no ") }, NOW)
 }
-fn formula(b: &Book, sheet: usize, at: &str) -> String {
+pub(crate) fn formula(b: &Book, sheet: usize, at: &str) -> String {
     let a = crate::Area::read(at).unwrap();
     b.formula(sheet, a.top, a.left).unwrap_or_default()
 }
-fn file(b: &[u8], name: &str) -> String {
+pub(crate) fn file(b: &[u8], name: &str) -> String {
     crate::package::Package::open(b.to_vec()).unwrap().text(name).unwrap()
 }
-const SHEET: &str = "xl/worksheets/sheet1.xml";
+pub(crate) const SHEET: &str = "xl/worksheets/sheet1.xml";
 
-const OF: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+pub(crate) const OF: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 /// a sheet with all that says where a cell is
 fn full() -> Vec<u8> {
     let sheet = r##"<dimension ref="A1:D10"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="2" width="20" customWidth="1"/><col min="4" max="4" width="9"/></cols><sheetData>
@@ -42,7 +42,7 @@ fn full() -> Vec<u8> {
         ("xl/charts/chart1.xml", r#"<c:chartSpace xmlns:c="c"><c:val><c:numRef><c:f>Plan!$B$2:$B$4</c:f><c:numCache><c:pt idx="0"><c:v>10</c:v></c:pt></c:numCache></c:numRef></c:val></c:chartSpace>"#),
     ], r#"<definedNames><definedName name="Costs">Plan!$B$2:$B$4</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">Plan!$1:$1</definedName><definedName name="beside">Plan!A1</definedName></definedNames>"#)
 }
-fn has(b: &[u8], name: &str, parts: &[&str]) {
+pub(crate) fn has(b: &[u8], name: &str, parts: &[&str]) {
     let xml = file(b, name);
     for p in parts {
         assert!(xml.contains(p), "{p}\nin {name}: {xml}");

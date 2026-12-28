@@ -102,7 +102,17 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   menuButton(numbers, () => NUMBERS.map((n) => (n ? { label: n[0], hint: n[2], onpick: () => dress({ numbers: n[1] }) } : "-")));
   const lines = el("c-button", { label: "Rows and columns", variant: "quiet", size: "small", disabled: true });
   menuButton(lines, () => LINES());
-  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), null, ink, ground, null, sides, null, numbers, null, lines] });
+  const sorts = el("c-button", { label: "Sort", variant: "quiet", size: "small", disabled: true });
+  menuButton(sorts, () => [["A to Z, smallest first", false], ["Z to A, largest first", true]].map(([label, down]) => ({ label, onpick: () => sort(down) })));
+  // the rows around the cell chosen, or those chosen, by its column. What is chosen stays so
+  function sort(down) {
+    if (!at) return;
+    end(true);
+    const [t, l, b, r] = area(), all = t === 0 && b >= view.sheet().shown - 1;
+    changes({ do: "sort", area: [t, l, all ? 1_048_575 : b, r], column: at.c, down }, null, [at.r, at.c, at.r2, at.c2]);
+    over.focus({ preventScroll: true });
+  }
+  const looks = el("c-toolbar", { className: "pv-looks", label: "How cells look", items: [...Object.values(marks), null, ink, ground, null, sides, null, numbers, null, sorts, lines] });
   // rows or columns put in beside those chosen, or those taken out. A row chosen whole offers no columns
   function LINES() {
     const [t, l, b, r] = joined(), s = view.sheet(), rows = b - t + 1, columns = r - l + 1, all = [l === 0 && r >= s.lefts.length - 2, t === 0 && b >= s.shown - 1];
@@ -130,7 +140,7 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   }
   function downs() {
     for (const [k, b] of Object.entries(marks)) { b.disabled = !at; b.pressed = Boolean(at && has.look[k]); }
-    for (const b of [ink, ground, sides, numbers, lines]) b.disabled = !at;
+    for (const b of [ink, ground, sides, numbers, sorts, lines]) b.disabled = !at;
     sides.icon = `align-${["center", "right"].includes(has.look.across) ? has.look.across : "left"}`;
   }
   function dress(what) {
@@ -272,12 +282,12 @@ export function editing({ of, ask, body, root, tools, over, view }) {
   }
   // `sum`: a formula typed, [row, column, text]: one that is refused goes back into its cell, to be put right
   function changes(what, sum = null, goes = null) {
-    const sheet = view.name(), shifting = what.do === "lines", so_far = refused;
+    const sheet = view.name(), shifting = what.do === "lines" || what.do === "sort", so_far = refused;
     if (moving()) return;
     if (shifting) shifts++;
     tell(null);
     // of a large file it takes seconds, in which nothing can be typed
-    const long = shifting ? setTimeout(() => { if (!ended) note("The rows and columns are being moved."); }, 700) : 0;
+    const long = shifting ? setTimeout(() => { if (!ended) note(what.do === "sort" ? "The rows are being sorted." : "The rows and columns are being moved."); }, 700) : 0;
     turn(async () => {
       // what was typed just before was refused and is to be put right first: nothing moves under it
       if (shifting && refused !== so_far) { clearTimeout(long); shifts--; return; }

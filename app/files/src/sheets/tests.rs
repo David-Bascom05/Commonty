@@ -125,6 +125,21 @@ fn rows_put_in_are_shown_from_the_file_anew_and_saved() {
 }
 
 #[test]
+fn rows_are_sorted_and_saved_and_a_refusal_says_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    set(&d, s, json!([[120, 0, "Name"], [120, 1, "Cost"], [121, 0, "pear"], [121, 1, "3"], [122, 0, "fig"], [122, 1, "2"]])).unwrap();
+    let sort = |row: u32, down: bool| ask(&d, json!({ "do": "sort", "session": s, "sheet": "Budget", "area": [row, 1, row, 1], "column": 1, "down": down, "now": 46382.5 }));
+    // the headings stay, the whole row goes
+    let out = sort(120, false).unwrap();
+    assert_eq!((&out["at"], &out["file"], out["sheets"]["Budget"].as_array().unwrap().len()), (&json!(["Budget", 121, 0]), &json!(null), 4), "{out}");
+    assert!(sort(130, false).unwrap_err().contains("no rows to sort"));
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!((holds(&d, 120, 0), holds(&d, 121, 0), holds(&d, 122, 1)), (Holds::Text("Name".into()), Holds::Text("fig".into()), Holds::Number(3.0)));
+}
+
+#[test]
 fn a_look_is_given_told_to_the_page_and_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = device(tmp.path());

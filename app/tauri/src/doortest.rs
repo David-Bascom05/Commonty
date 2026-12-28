@@ -209,6 +209,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "fill", "session": 1, "sheet": "Budget", "area": [0, 0, 1, 0], "across": false, "now": 46382.5 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "dress", "session": 1, "sheet": "Budget", "area": [0, 0, 0, 0], "look": { "bold": true } } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "lines", "session": 1, "sheet": "Budget", "columns": false, "at": 0, "count": 1, "gone": false, "now": 46000.5 } } })),
+        ("files", json!({ "action": { "do": "sheet", "ask": { "do": "sort", "session": 1, "sheet": "Budget", "area": [0, 0, 0, 0], "column": 0, "down": false, "now": 46000.5 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "undo", "session": 1 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "redo", "session": 1 } } })),
         ("files", json!({ "action": { "do": "sheet", "ask": { "do": "save", "session": 1 } } })),

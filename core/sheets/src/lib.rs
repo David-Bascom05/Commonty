@@ -14,6 +14,7 @@ mod load;
 mod package;
 mod save;
 mod shift;
+mod sort;
 mod styles;
 mod tree;
 mod typed;
@@ -71,3 +72,5 @@ pub enum Order {
 mod tests;
 #[cfg(test)]
 mod shift_tests;
+#[cfg(test)]
+mod sort_tests;
