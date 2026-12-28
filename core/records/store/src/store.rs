@@ -490,12 +490,22 @@ impl Syncing<'_> {
             if !ahead.take(&plain) {
                 return Err(Error::Chain);
             }
-            pending.push(plain);
-            if standing == Standing::Now || first {
-                for plain in pending.drain(..) {
+            pending.push((plain, signer));
+            if standing == Standing::Now {
+                for (plain, _) in pending.drain(..) {
                     self.take_link(plain)?;
                 }
             }
+        }
+        // while one of those listed is left, only what hurts no one is taken of
+        // the rest
+        let alone = !ahead.signers.values().any(|s| (self.accepts)(s) == Standing::Now);
+        for (plain, signer) in pending.into_iter().take_while(|_| first) {
+            let change = crate::chain::Link::decode(&plain).map(|l| l.change);
+            if !alone && !change.map_or(Ok(false), |change| self.harmless(b, &change, &signer))? {
+                break;
+            }
+            self.take_link(plain)?;
         }
         Ok(())
     }
@@ -530,15 +540,18 @@ impl Syncing<'_> {
 
     /// A writer since removed may have left a link nobody here had read: the
     /// box takes each number once, so the next change has to follow it or
-    /// there is never another. Followed only if it can hurt no one: its own
-    /// joining, the removal of one no longer listed, or a setting aside,
-    /// which is undone by joining again
+    /// there is never another. Followed only if it can hurt no one, and taken
+    /// off the box if it can
     fn build_on_departed(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         loop {
             let name = self.keys.link_name(self.chain.length);
             let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { break };
-            let harmless = crate::chain::Link::decode(&plain).is_some_and(|l| self.harmless(&l.change, &signer));
-            if !matches!((self.accepts)(&signer), Standing::Before | Standing::Reads) || !harmless || !self.chain.clone().take(&plain) {
+            if !matches!((self.accepts)(&signer), Standing::Before | Standing::Reads) || !self.chain.clone().take(&plain) {
+                break;
+            }
+            let Some(link) = crate::chain::Link::decode(&plain) else { break };
+            if !self.harmless(b, &link.change, &signer)? {
+                self.away(|| b.delete(&name))?;
                 break;
             }
             self.take_link(plain)?;
@@ -547,14 +560,41 @@ impl Syncing<'_> {
     }
 
     /// Whether what a writer since removed said of the list can hurt no one
-    fn harmless(&self, change: &Change, signer: &[u8; 32]) -> bool {
-        match change {
+    fn harmless(&mut self, b: &dyn PieceStore, change: &Change, signer: &[u8; 32]) -> Result<bool, Error> {
+        Ok(match change {
             Change::Admit { signer: admitted, .. } => admitted == signer,
-            Change::Remove { log, .. } => self.chain.signers.get(log).is_some_and(|s| (self.accepts)(s) != Standing::Now),
+            Change::Remove { log, count, .. } => self.chain.signers.get(log).is_some_and(|s| (self.accepts)(s) != Standing::Now) && !self.leaves_out(b, log, *count)?,
+            // undone by joining again, by one that is still there to do so
+            Change::SetAside { log, count, .. } => !self.leaves_out(b, log, *count)?,
             // a removed one's word moves nobody: one of those who agreed to a
             // checkpoint has to be a writer still
-            Change::SetAside { .. } | Change::Vouch { .. } | Change::Other { .. } => true,
+            Change::Vouch { .. } | Change::Other { .. } => true,
+        })
+    }
+
+    /// Whether there is more of `log` than its first `count` batches: here, on
+    /// the box, or under a checkpoint settled there
+    fn leaves_out(&mut self, b: &dyn PieceStore, log: &LogId, count: u64) -> Result<bool, Error> {
+        if self.chain.access.cut(log).is_some() {
+            return Ok(false);
         }
+        if self.replica.applied().get(log).is_some_and(|h| h.count > count) {
+            return Ok(true);
+        }
+        let dir = self.keys.log_dir(log);
+        for name in self.away(|| names(b, &dir))? {
+            let Some(n) = number(&name).filter(|n| *n >= count) else { continue };
+            if self.away(|| get(b, &name))?.is_some_and(|bytes| self.keys.signed(log, n, &name, &bytes)) {
+                return Ok(true);
+            }
+        }
+        for (_, by, name) in self.settled(b)? {
+            let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            if self.chain.signers.get(&by) == Some(&signer) && self.replica.counts_under(&plain, log) > count {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Takes off the box the link that stands where the next one goes and that
@@ -568,7 +608,7 @@ impl Syncing<'_> {
         if link.prev == self.chain.head || (self.accepts)(&signer) == Standing::Never {
             return Ok(());
         }
-        if !self.chain.says(&link.change) && self.may_say(&link.change, &signer) {
+        if !self.chain.says(&link.change) && self.may_say(b, &link.change, &signer)? {
             self.note_to_say_again(&plain)?;
         }
         self.away(|| b.delete(&name))?;
@@ -590,8 +630,8 @@ impl Syncing<'_> {
         std::iter::from_fn(|| r.bytes().map(<[u8]>::to_vec)).filter_map(|plain| crate::chain::Link::decode(&plain)).map(|l| l.change).collect()
     }
 
-    fn may_say(&self, change: &Change, signer: &[u8; 32]) -> bool {
-        (self.accepts)(signer) == Standing::Now || self.harmless(change, signer)
+    fn may_say(&mut self, b: &dyn PieceStore, change: &Change, signer: &[u8; 32]) -> Result<bool, Error> {
+        Ok((self.accepts)(signer) == Standing::Now || self.harmless(b, change, signer)?)
     }
 
     /// Its own batches again on top of what is here, none having left
@@ -638,25 +678,36 @@ impl Syncing<'_> {
         if self.short || self.replica.lacks(log) {
             return Ok(true);
         }
-        let held: BTreeSet<String> = self.replica.batches().filter(|x| x.0 == *log).map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
+        Ok(self.signs_of(able, log, from..=last, false)?.values().any(|held| !held))
+    }
+
+    /// The names of the batches of `log` in `range`, here and on the boxes, each
+    /// with whether it is held here. `whole`: not those gone bad since
+    fn signs_of(&mut self, able: &[&dyn PieceStore], log: &LogId, range: std::ops::RangeInclusive<u64>, whole: bool) -> Result<BTreeMap<String, bool>, Error> {
+        let mut all: BTreeMap<String, bool> = self.replica.batches().filter(|x| x.0 == *log && range.contains(&x.1)).map(|(l, n, bytes)| (self.object(&l, n, bytes), true)).collect();
+        let Some(signer) = self.chain.signers.get(log).copied() else { return Ok(all) };
         let dir = self.keys.log_dir(log);
         for b in able {
-            if self.away(|| names(*b, &dir))?.iter().any(|name| number(name).is_some_and(|n| (from..=last).contains(&n)) && !held.contains(name)) {
-                return Ok(true);
+            for name in self.away(|| names(*b, &dir))? {
+                let Some(n) = number(&name).filter(|n| range.contains(n)) else { continue };
+                if all.contains_key(&name) {
+                    continue;
+                }
+                let is = self.away(|| get(*b, &name))?.is_some_and(|bytes| if whole { self.keys.signed(log, n, &name, &bytes) } else { crate::envelope::may_be_of(&signer, &bytes) });
+                if is {
+                    all.insert(name, false);
+                }
             }
         }
-        Ok(false)
+        Ok(all)
     }
 
     /// The last batch of `log` there is a sign of, here or on a box. Its name
     /// tells its bytes, and those the ones before: it fixes the whole log
-    fn last_of(&mut self, able: &[&dyn PieceStore], log: &LogId) -> Result<String, Error> {
-        let mut all: Vec<String> = self.replica.batches().filter(|x| x.0 == *log).map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
-        let dir = self.keys.log_dir(log);
-        for b in able {
-            all.extend(self.away(|| names(*b, &dir))?);
-        }
-        Ok(all.into_iter().filter_map(|name| Some((number(&name)?, name))).max().map(|x| x.1).unwrap_or_default())
+    fn last_of(&mut self, able: &[&dyn PieceStore], log: &LogId, whole: bool) -> Result<String, Error> {
+        let from = self.replica.applied().get(log).map_or(0, |h| h.count);
+        let all = self.signs_of(able, log, from..=u64::MAX, whole)?;
+        Ok(all.into_keys().filter_map(|name| Some((number(&name)?, name))).max().map(|x| x.1).unwrap_or_default())
     }
 
     /// Takes in what is lacking of `log` up to its batch `end`, once all of it
@@ -702,11 +753,17 @@ impl Syncing<'_> {
         Ok(())
     }
 
-    /// The writers whose removal waits, each since when and up to which batch
-    fn leaving(&self) -> BTreeMap<LogId, (u64, String)> {
+    /// The writers whose removal waits, each since when, and the last batch there
+    /// was a sign of then: the last that was whole, and the last of all
+    fn leaving(&self) -> BTreeMap<LogId, (u64, [String; 2])> {
         let held = self.read_local("unread");
         let mut r = Reader(&held);
-        std::iter::from_fn(|| Some((r.array()?, (r.varint()?, String::from_utf8(r.bytes()?.to_vec()).ok()?)))).collect()
+        std::iter::from_fn(|| {
+            let (log, since) = (r.array()?, r.varint()?);
+            let mut name = || String::from_utf8(r.bytes()?.to_vec()).ok();
+            Some((log, (since, [name()?, name()?])))
+        })
+        .collect()
     }
 
     /// Cuts the logs of writers no longer listed (a member who left, a device
@@ -729,13 +786,16 @@ impl Syncing<'_> {
         let mut waits = BTreeMap::new();
         for log in gone {
             // what it writes from now on is not waited for, nor read
-            let (since, end) = match held.get(&log) {
-                Some((since, end)) => (*since, end.clone()),
-                None => (now, self.last_of(able, &log)?),
+            let (since, ends) = match held.get(&log) {
+                Some((since, ends)) => (*since, ends.clone()),
+                None => (now, [self.last_of(able, &log, true)?, self.last_of(able, &log, false)?]),
             };
-            self.read_up_to(able, &log, &end)?;
-            if now.saturating_sub(since) < crate::rejoin::AWAY_MS && self.unread(able, &log, &end)? {
-                waits.insert(log, (since, end));
+            // one that went bad and never comes right keeps none before it back
+            for end in &ends {
+                self.read_up_to(able, &log, end)?;
+            }
+            if now.saturating_sub(since) < crate::rejoin::AWAY_MS && self.unread(able, &log, &ends[1])? {
+                waits.insert(log, (since, ends));
                 continue;
             }
             let head = self.replica.applied().get(&log).copied().unwrap_or_default();
@@ -744,10 +804,10 @@ impl Syncing<'_> {
         }
         if waits != held {
             let mut w = Writer::default();
-            for (log, (since, end)) in &waits {
+            for (log, (since, ends)) in &waits {
                 w.raw(log);
                 w.varint(*since);
-                w.bytes(end.as_bytes());
+                ends.iter().for_each(|end| w.bytes(end.as_bytes()));
             }
             self.keep_local("unread", &w.0)?;
         }
@@ -778,7 +838,7 @@ impl Syncing<'_> {
                 return self.sync(boxes);
             }
             let able: Vec<&dyn PieceStore> = self.away(|| boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect());
-            let end = self.last_of(&able, &log)?;
+            let end = self.last_of(&able, &log, false)?;
             if self.unread(&able, &log, &end)? {
                 let mut asked = self.read_local("remove");
                 if !asked.chunks_exact(16).any(|l| l == log) {
@@ -1132,7 +1192,7 @@ impl Syncing<'_> {
                     // left over from the list as it was: the box lost one before
                     // it, and another was put there since. It follows nothing,
                     // and none could ever follow it: said again in its turn
-                    if !lost.contains(&link.change) && self.may_say(&link.change, &signer) {
+                    if !lost.contains(&link.change) && self.may_say(b, &link.change, &signer)? {
                         self.note_to_say_again(&plain)?;
                         lost.push_back(link.change);
                     }

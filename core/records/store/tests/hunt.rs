@@ -2220,3 +2220,11 @@ fn a_stray_file_holds_no_removal_up() {
 fn a_stray_file_beside_a_batch_put_right_loses_nothing() {
     assert_eq!(removed_unread("a batch, and a stray file", "off the account"), Ok(()));
 }
+
+/// Nor does a removal by one who left, which follows the list and nobody had
+/// read, stand in the way of the next change: a new device joins
+#[test]
+fn a_removal_by_one_who_left_blocks_nobody() {
+    use commonty_records_store::chain::Change;
+    assert_eq!(said_by_one_who_left(|log| Change::Remove { log, count: 0, last: [0; 32] }, false), None);
+}

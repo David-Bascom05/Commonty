@@ -64,6 +64,13 @@ pub fn signed_name<'a>(name: &'a str, bytes: &[u8]) -> Option<&'a str> {
     (tagged(plain, bytes) == name).then_some(plain)
 }
 
+/// Whether these are the bytes of an object `signer` made, though some of them
+/// may have gone bad since: it begins as one does. A stray file does not
+pub(crate) fn may_be_of(signer: &[u8; 32], bytes: &[u8]) -> bool {
+    let mut r = Reader(bytes);
+    r.raw(4).is_some_and(|m| m == MAGIC) && r.varint().is_some() && r.array().is_some_and(|by: [u8; 32]| by == *signer)
+}
+
 /// The envelope, if it is whole and its signer signed it for this name
 pub fn read<'a>(name: &str, bytes: &'a [u8]) -> Option<Envelope<'a>> {
     if bytes.len() > MOST {

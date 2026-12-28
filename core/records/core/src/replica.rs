@@ -269,6 +269,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         (!checkpoint.root.is_empty()).then(|| (checkpoint.root, self.seal.list_keys(), self.pages.clone()))
     }
 
+    /// How many batches of `log` such a checkpoint counts
+    pub fn counts_under(&self, head: &[u8], log: &LogId) -> u64 {
+        read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)).map_or(0, |cp| count(&cp.frontier, log))
+    }
+
     /// Whether what a box holds as a settled checkpoint reads as one, that of an
     /// empty store too
     pub fn is_checkpoint(&self, head: &[u8]) -> bool {
@@ -1008,10 +1013,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         let mut seen: Vec<(LogId, u64)> = self.fold.applied.iter().filter(|(l, _)| **l != self.log).map(|(l, h)| (*l, h.count)).collect();
         // never less than a floor under a cut log, which is complete at its cut,
-        // nor than this log's last batch says of what may still count, though a
-        // log it saw has forked
+        // nor than this log's last batch says, though a log it saw has forked, or
+        // the list lacks that one's writer for now. Past a cut nothing ever counts
         let floor = self.base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
-        let last = self.fold.seen.get(&self.log).into_iter().flatten().map(|(log, c)| (*log, (*c).min(self.access.upto(log))));
+        let last = self.fold.seen.get(&self.log).into_iter().flatten().map(|(log, c)| (*log, (*c).min(self.access.cut(log).map_or(u64::MAX, |cut| cut.0))));
         for (log, c) in floor.chain(last).filter(|(log, c)| *log != self.log && *c > 0) {
             match seen.binary_search_by_key(&log, |s| s.0) {
                 Ok(i) => seen[i].1 = seen[i].1.max(c),
