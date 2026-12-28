@@ -174,6 +174,13 @@ class Web(unittest.TestCase):
             self.assertEqual(had(root)[0]["made"], {pages: 4})
             self.assertEqual(len(had(root)[1]), 1)
 
+    def test_no_popover_of_the_browsers_own(self):
+        # the web view of an Android phone that has not updated it (before
+        # Chrome 114) knows none: a hidden one is an ordinary box there
+        own = re.compile(r"\bpopover=|\.(toggle|show|hide)Popover\b|:popover-open")
+        files = subprocess.run(["git", "ls-files", "app/web/*.html", "app/web/*.js", "app/web/*.css"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual([f for f in files if "/vendor/" not in f and own.search((ROOT / f).read_text())], [])
+
     def test_questions_are_the_kits(self):
         for bad in ('if (!confirm("Go?")) return;', 'window.confirm("Go?")', "alert(1)", 'const n = window.prompt("Name")', "globalThis.alert (x)"):
             self.assertRegex(bad, ASKS)
