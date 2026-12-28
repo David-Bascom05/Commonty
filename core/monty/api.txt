@@ -447,6 +447,10 @@ crate::persona: pub const ON_A_BOX: &str
 crate::persona: pub const ON_A_DEVICE: &str
 crate::persona: pub const PERSONA: &str
 crate::persona: pub const PERSONA_VERSION: u32
+crate::prompt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Page
+crate::prompt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Page :: Aside
+crate::prompt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Page :: Told
+crate::prompt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Page :: Untold
 crate::prompt: #[derive(Clone, Debug)] pub struct RoutineLine
 crate::prompt: #[derive(Clone, Debug)] pub struct RoutineLine :: pub id: String
 crate::prompt: #[derive(Clone, Debug)] pub struct RoutineLine :: pub paused: bool
@@ -468,7 +472,7 @@ crate::prompt: pub struct PromptInput<'a> :: pub history: &'a[Turn]
 crate::prompt: pub struct PromptInput<'a> :: pub memory: &'a[String]
 crate::prompt: pub struct PromptInput<'a> :: pub message: &'a str
 crate::prompt: pub struct PromptInput<'a> :: pub most: (usize, usize)
-crate::prompt: pub struct PromptInput<'a> :: pub page: bool
+crate::prompt: pub struct PromptInput<'a> :: pub page: Page
 crate::prompt: pub struct PromptInput<'a> :: pub registry: &'a Registry
 crate::prompt: pub struct PromptInput<'a> :: pub routine: Option<&'a RoutineLine>
 crate::prompt: pub struct PromptInput<'a> :: pub short: Option<String>

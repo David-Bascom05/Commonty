@@ -53,9 +53,20 @@ pub const MORE: &[Example] = &[
 ];
 
 /// How something is done, with the guide it is in, for a provider's model
-const HOW: &[(&str, &str, &str)] = &[
-    ("how do I add a folder of files?", "You can upload files and whole folders into Files.", "apps/files/upload"),
-    ("wie mache ich ein neues Album?", "In Fotos kannst du eigene Alben anlegen und Bilder hineinlegen.", "apps/photos/albums"),
+const HOW: &[(&str, &str, &str, &str)] = &[
+    ("how do I add a folder of files?", "You can upload files and whole folders into Files.", "files.home", "apps/files/upload"),
+    ("wie mache ich ein neues Album?", "In Fotos kannst du eigene Alben anlegen und Bilder hineinlegen.", "photos.albums", "apps/photos/albums"),
+];
+
+/// And messages of few words, or that sound like a question, whose answer is the page
+const PAGES: &[Example] = &[
+    ("write to Ben", Ok("mail.compose")),
+    ("documents", Ok("files.home")),
+    ("letters I wrote last week", Ok("mail.sent")),
+    ("Alben", Ok("photos.albums")),
+    ("is my phone's camera saved?", Ok("photos.backup")),
+    ("get my logins out of Chrome", Ok("passwords.import-export")),
+    ("start a new project's code", Ok("git.new-repo")),
 ];
 
 /// What was less likely than this is not offered as a button
@@ -102,6 +113,7 @@ impl Form {
         EXAMPLES.iter().chain(if self == Form::Codes { &[] } else { MORE })
             // to a provider, how a thing is done is its guide's
             .filter(move |x| self != Form::Free || !x.0.starts_with("how do I"))
+            .chain(if self == Form::Free { PAGES } else { &[] })
     }
 
     /// The start of the prompt: nothing in it is of the member
@@ -132,8 +144,8 @@ impl Form {
                 Err(words) => writeln!(p, "{m} => {words}"),
             };
         }
-        for (m, words, id) in HOW.iter().filter(|(.., id)| self == Form::Free && guides.iter().any(|g| g.id == *id)) {
-            let _ = writeln!(p, "{m} => {words}\n[{GUIDE}{id}]");
+        for (m, words, place, id) in HOW.iter().filter(|(.., id)| self == Form::Free && guides.iter().any(|g| g.id == *id)) {
+            let _ = writeln!(p, "{m} => {words}\n[{place} {GUIDE}{id}]");
         }
         p
     }
@@ -235,6 +247,11 @@ pub fn free(text: &str, codes: &CodeTable, guides: &[Guide], whole: bool) -> Fre
     f.words.push_str(rest);
     if whole {
         f.words = f.words.trim().into();
+        // a page's name and nothing else, its brackets forgotten
+        if let Some(p) = codes.places.get(&f.words).filter(|_| f.places.is_empty()) {
+            f.places.push(p.clone());
+            f.words.clear();
+        }
         f.places.truncate(3);
         f.guides.truncate(2);
     }

@@ -206,6 +206,8 @@ fn a_free_answer_has_its_places_and_guides_taken_out_of_the_words() {
     let (o, told) = run("[files.trash]");
     assert!(told.is_empty() && matches!(&o, Outcome::Decided { decision: Decision::Go { target, .. }, .. } if target.place == "files.trash"), "{o:?}");
     assert!(matches!(run("[files.trash files.home]").0, Outcome::Buttons { options, .. } if options.len() == 2));
+    assert!(matches!(run("files.trash").0, Outcome::Decided { decision: Decision::Go { target, .. }, .. } if target.place == "files.trash"));
+    assert!(matches!(run("It is kept there.\n[files.trash guide:apps/photos/share]").0, Outcome::Answered { places, guides, .. } if places.len() == 1 && guides.len() == 1));
     // words with a place among them: a button, and nothing opens by itself
     assert!(matches!(run("It is kept there [files.trash].").0, Outcome::Answered { text, places, .. } if text == "It is kept there." && places.len() == 1));
     // made up: it leads nowhere, and is not shown
