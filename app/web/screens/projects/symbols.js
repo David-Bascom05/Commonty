@@ -36,6 +36,14 @@ export const priorityMark = (p) => { const i = icon(`priority-${PRIORITY_ICON[p]
 export const face = (name) => el("span", { className: "pj-avatar", text: initials(name) });
 export const dot = (color) => el("span", { className: "pj-swatch", style: `--c:${color}` });
 
+// something of note, said by a symbol: its words are its name and its tooltip
+export const sign = (name, words, n = null) => el("span", { className: "pj-sign", role: "img", ariaLabel: words, title: words }, icon(name, 14), n === null ? null : el("span", { className: "w", text: String(n) }));
+// a day near today as people say it
+export function nearDay(d) {
+  const at = [-1, 0, 1].find((n) => dayFrom(n) === d);
+  return at === undefined ? shortDate(d) : ["Yesterday", "Today", "Tomorrow"][at + 1];
+}
+
 const statusOf = (m, id) => m?.statuses.find((s) => s.id === id);
 export const markOfStatus = (m, s) => statusMark(s?.kind, s?.kind === "started" && m.statuses.find((x) => x.kind === "started") !== s);
 const nameIn = (list, id) => list?.find((x) => x.id === id)?.name ?? "";
