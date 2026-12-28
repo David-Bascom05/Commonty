@@ -43,6 +43,8 @@ WALKED = {
     # how files come in: watched folders (Photos) and picked files
     "commonty-shared-take": ["files", "mail", "pages", "photos"],
     "commonty-app-updater": ["shell"],
+    # nothing in the window uses it yet: its page brings a section of its own
+    "commonty-app-backup": ["shell"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of

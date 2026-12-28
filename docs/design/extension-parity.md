@@ -40,7 +40,7 @@ Today. Each is in the tables below.
 | --- | --- | --- | --- | --- |
 | Offers matching logins under the field; arrows, Enter, typing narrows the list | **Built** | – | L | 1 |
 | Always needs a press; nothing is filled as a page loads | **Built** | – | S | 1 |
-| Two-step logins, shadow roots, pages that change | **Built**: tried on thirty pages of our own, shaped like real ones (`tests/extension/real.mjs`) | Trying on real sites | M | 1 |
+| Two-step logins, shadow roots, pages that change | **Built**: tried on thirty-two pages of our own, shaped like real ones (`tests/extension/real.mjs`) | Trying on real sites | M | 1 |
 | Fill from the popup, a shortcut and the right-click menu | **Built** | – | S | 1 |
 | One-time codes with the login, also in split boxes and on the page after | **Built**, all kinds; on the page after, the menu comes up by itself and takes a press | Nothing but the press | M | 1 |
 | Cards and addresses, with lists for dates, states and countries; cards ask first | **Built**; both ask in Commonty's window every time. A state is found only as it is saved | – | M | 1 |
