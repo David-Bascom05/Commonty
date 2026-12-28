@@ -11,6 +11,9 @@ pub mod book_asks;
 pub mod closed;
 pub mod compute_now;
 pub mod game;
+#[cfg(target_os = "linux")]
+pub mod home;
+pub mod home_list;
 pub mod config;
 pub mod copies;
 #[cfg(unix)]

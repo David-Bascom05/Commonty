@@ -1,0 +1,213 @@
+# A NAS
+
+Status: agreed 2026-12-26, being built: the app on the NAS first, and of that
+opening its folders before storing for the network. Nothing merges before a
+second reader has read The NAS's key. Two ways, one flow in the app: an app on the NAS
+itself (first), or through a box in the same house with nothing installed.
+A NAS stores for the network by one of the two, never both: the app refuses
+the second for a NAS it knows by its hardware address.
+
+## In the app
+
+**Add a NAS**: found by the scan ([compute.md](compute.md), Devices at home) or
+added by hand; then **Install the app** or **Through my box**. After that, both
+look the same: the NAS, its folders (each to read, or to change too), the room
+it gives, and its state. Its folders open with Files' own list and viewer.
+
+## What both share
+
+- **Placement.** A NAS is a place marked `nas` in the signed boxes list, in the
+  home it stands in. Of one stripe, NASes together hold at most as many pieces
+  as may be lost: one at 2+1. So every NAS gone at once loses no file. The
+  home rule counts it with the boxes of its house. A record kept in whole
+  copies (catalogs, chains) counts none that lies on a NAS.
+- **Counted only when proved.** A piece on a NAS counts towards a file's
+  protection only after the usual proof that it is there.
+- **Never a retained copy.** It says no to `retention_capability`, so a save
+  that needs protection never counts on it: its owner can delete anything.
+- **The same checks**: each piece read in full weekly, against the signed
+  fingerprint; a bad one is thrown away and rebuilt elsewhere.
+- **Off, slow, full.** Off or past its deadline is a place that is down, as an
+  unplugged disk. Full, or past the room given, takes no new piece; it stops
+  at 90% of the volume whatever the room says. A half-written piece is a
+  temporary file, renamed only after its flush, and removed at the next start.
+- **A flush** promises only what the NAS says. One that lies about it loses at
+  most the pieces since: found by the read after every start, and rebuilt.
+- **Room.** What it gives is the limit its owner sets, not the disk's size
+  (`contributed` takes the whole disk today: a box is one, a NAS is not).
+  Nothing measures a NAS's software, so its word is not enough: it counts for
+  at most twice what it was last shown to hold by spot checks from boxes of
+  other homes, and at least 100 GB.
+- **Taken out**: its pieces move first, as for a box (storage.md, Removing a
+  box); the app says when it may be switched off.
+- **Files by the network.** A small protocol (`commonty/nas/1`: list and read a
+  range first; write, rename and delete after) for the owner's own devices. No
+  link is followed at all, in a folder or out of it. A write will name the size
+  and time it replaces; one that changed since is kept beside, not overwritten.
+
+## A. The app on the NAS
+
+- **What runs**: `commonty-storage-box` in one container, for x86_64 and 64-bit
+  ARM, with only storage, the network and the folders turned on. No computers,
+  sites, games, builds, front door or relay. It holds no key that opens
+  anything of a member.
+- **How it is confined**: not privileged, no host network, no port opened, no
+  Docker socket, a read-only image, no capabilities, a user of its own. It is
+  given one folder for its pieces and the chosen folders, read-only unless
+  changing was allowed: the NAS holds that, not only our program. It dials out.
+- **Joining**, the key and what no TPM means: The NAS's key, below.
+- **Updates.** The image is a small launcher. It fetches a version from our
+  release address, checks the release key's signature and that it is not older
+  than the newest it ran, and starts it. One that does not answer within five
+  minutes is left for the version before. The launcher itself changes only
+  with a new image, by its owner's hand.
+
+| Software | The app | |
+|---|---|---|
+| Synology | Container Manager, DSM 7.2 or later, models that offer it | compose, in Project |
+| QNAP | Container Station 3, x86_64 and 64-bit ARM | not 32-bit ARM models |
+| TrueNAS | Custom App, Install via YAML | not CORE (no Docker) |
+| Unraid, OpenMediaVault | Docker; the compose plugin | to be checked when built |
+| Others with Docker compose | expected to work, not promised | |
+| Without containers | no: through a box | |
+
+The image is a file the person downloads and loads into the NAS by hand, with
+a short text for each NAS on how. It is in no registry; that comes later.
+
+## The NAS's key
+
+A NAS has one key of its own (Ed25519), made inside the container at its first
+start and kept in a file in its folder. There is no TPM to keep it in. It is
+none of the account's keys, is not made from one, and is never in the
+account's chain of devices.
+
+**How it is let in.** The app makes the text to paste. In it is a joining key
+that works once and for one hour, signed by the owner's device. With it the
+NAS can only wait at our boxes' relays for the owner's app. The app calls it
+there, is given the NAS's name and real key, and shows both; the person
+allows it. The device then signs a **pass** for that key: the account, the
+key, and an end 90 days on. No Worker takes part or learns that there is a
+NAS. Which folders are open is an order any of the owner's devices gives the
+NAS on a connection both keys have proved, with a number, the highest kept.
+
+**What the key can do**
+
+| Where | What it gets |
+|---|---|
+| a relay on our boxes | carried, while it shows a pass signed by a device in the account's newest chain |
+| the owner's devices | they call it, by the key they allowed. It cannot call them |
+| storage, the feed, records of the networks, Git, mail, computers, homes | refused: it is no device and no box |
+| the private network | no place on it: it reaches nothing there |
+| the Workers | refused: they do not know it |
+
+Once a NAS also stores for the network it gets one right more: to be asked for
+pieces, and to store those that signed records give it. That is written here
+before it is built.
+
+**What its loss gives away.** Whoever runs the NAS, or takes its disk or a
+backup of that folder, can copy the key. With the copy they can
+
+- be that NAS to the owner's devices: show false files in its folders, see
+  which are opened, and receive what is written to them;
+- keep the owner from reaching the real one.
+
+They cannot read a file, photo, mail or password of the owner, see that the
+owner has other devices, get into the account or the network, or reach another
+NAS. The files *on* the NAS are open to whoever holds the NAS in any case:
+Commonty does not encrypt what is in its folders. The app says this where
+changing files is switched on: "Whoever can get into this NAS can see and
+replace what you save there."
+
+**How it is taken away.** Settings, the NAS, Remove. The owner's devices share
+their list of NASes in the account's own sealed storage, and it goes from
+there:
+
+- no device of the owner calls it again, from its next sync. From then on a
+  copy of the key reaches nobody;
+- the container, if it is on, is told at once: it closes its folders and
+  deletes its key;
+- what is left of a copy is that our relays carry it, to nobody, until its
+  pass ends: 90 days at most.
+
+A key taken away never comes back: joining again makes a new one.
+
+Every device of the owner gives the NAS a pass of its own at each sync, so
+that one device's removal does not cut the NAS off. A NAS that no device has
+called for 90 days is let in again with a new text.
+
+**Who may open its folders** is decided on the NAS, at every ask: only a
+device in the newest chain of the account it has seen, which it keeps on disk.
+Each device brings the chain when it calls. So a device the owner removed is
+refused as soon as any other has called, and until then it can still open
+them. That is also so after the NAS is set back by a snapshot or a restored
+backup: it knows only the older chain until one of the owner's devices calls.
+
+## B. Through a box
+
+- **Files.** The NAS is found by step 3's scan and held by its hardware address,
+  as there. A program of its own on the box (`commonty-nas`) mounts the shares
+  and answers `commonty/nas/1`.
+- **SMB 3.1.1 only**, signed and encrypted, by Linux's own client; no new
+  library. Not NFS: most NASes let anyone in by address alone.
+- **The login** is one made for Commonty on the NAS, with rights to the chosen
+  folders and nothing else; the app says how, per software. The device seals it
+  to that box; the box keeps it under its TPM and gives it to `commonty-nas`
+  alone. The person's own login is refused where it can be told (an
+  administrator, or one that sees other shares), and never asked for.
+- **One folder as a disk.** The storage service reaches it only by asking
+  `commonty-nas`, each ask with a deadline, never by the mount itself. A mount
+  that hangs hangs that program, which is stopped and started; the box and its
+  own disks go on. It counts as a place of that box: no second piece of a
+  stripe that the box holds.
+- **What a hostile NAS can do**: attack the box's SMB client, which is in the
+  kernel. That is the one new danger of B, so it is off until a NAS is added,
+  and only that NAS's hardware address is ever mounted.
+
+| Software | SMB 3.1.1 with encryption |
+|---|---|
+| Synology, QNAP, TrueNAS, Unraid, OpenMediaVault | expected; each to be tried when built |
+| Older ones with SMB 1 or 2 only | not supported, said plainly |
+
+## Threats and their tests
+
+| Threat | Test |
+|---|---|
+| all NASes gone at once | placement in the simulator: every stripe still whole |
+| a NAS counts as the only copy, or a retained one | placement and protection tests |
+| it hangs, fills, or dies in a write | A: the container stopped and its volume filled; B: a Samba server frozen mid-write, while the box's own disks answer in time |
+| set back by a snapshot; a taken-away folder opened | the volume restored to an earlier state |
+| a link out of a folder; another member asks | the protocol's own tests |
+| an unsigned, older or broken version | the launcher against a stand-in release address |
+| the login opens more than its folder | B, against Samba |
+| a claim of room it does not have | spot checks against a NAS that lies |
+
+Tests run on Docker with a plain Linux, TrueNAS and OpenMediaVault in a VM
+where their licence allows. Synology, QNAP and Unraid are not tried on the real
+thing, and the page that offers them says so until someone has.
+
+## Releases
+
+A box from before must never meet what it cannot read, so in this order:
+
+1. Box release: the relay takes a NAS's pass.
+2. App release: Add a NAS, its folders.
+3. The container image, as a file beside the app's downloads, and its versions
+   in the release index.
+
+That is opening folders. Storing for the network after it:
+
+4. Storage Worker: the `nas` entry in the boxes list, listed only to those who
+   ask for it.
+5. Box release: placement's rule for a NAS, its spot checks and room.
+6. App release: the room it gives.
+
+B then a box release (`commonty-nas`) and an app release.
+
+## Decided (David, 2026-12-26)
+
+- No registry, no account, nothing published: a file loaded by hand.
+- A NAS counts for at most twice what it was shown to hold.
+- Its folders open for reading. Changing files is off until switched on, with
+  the warning above at the switch.
+- No protection of anybody's files counts a piece on a NAS before the usual
+  proof that the piece is there.

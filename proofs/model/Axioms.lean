@@ -20,6 +20,7 @@ import Passwords
 #print axioms Network.Admission.admitted
 #print axioms Network.Admission.stranger_never
 #print axioms Network.Admission.spoke_hub
+#print axioms Network.Admission.home_devices_only
 #print axioms Network.Admission.removed_refused
 #print axioms Network.Admission.revoked_refused
 

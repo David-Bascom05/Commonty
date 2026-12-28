@@ -1198,6 +1198,15 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
             p.set_system(action["on"].as_bool().unwrap_or(false))?;
             Ok(serde_json::json!({ "ok": true }))
         }
+        // the homes the account's boxes stand in: what is switched on there, a
+        // look at one, and a device there switched on or off
+        Some("home") => device.homes_shown(),
+        Some("homeScan") => device.home_scan(action["box"].as_str().ok_or("which box")?),
+        Some("homeSwitch") => {
+            let on = action["on"].as_bool().ok_or("on or off")?;
+            device.home_switch(action["box"].as_str().ok_or("which box")?, &action["device"], on)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
         // a game server's invite list: the members it lets join, signed here
         Some("invites") => {
             let keys = |v: &serde_json::Value| -> Result<Vec<[u8; 32]>, String> {

@@ -1,4 +1,5 @@
 # commonty-storage-net: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "linux")] pub mod home
 crate: #[cfg(unix)] pub mod convert
 crate: pub mod allowance
 crate: pub mod arbiter
@@ -12,6 +13,7 @@ crate: pub mod disks
 crate: pub mod feed
 crate: pub mod front
 crate: pub mod game
+crate: pub mod home_list
 crate: pub mod link
 crate: pub mod listed
 crate: pub mod mine
@@ -175,6 +177,8 @@ crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxCon
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub disk_states: Vec<PathBuf>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub disks: Vec<PathBuf>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub home: String
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub home_devices: Option<PathBuf>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub home_owner: Option<PathBuf>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub key_file: PathBuf
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub listen: String
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub name: String
@@ -433,6 +437,22 @@ crate::game: pub struct Game
 crate::game: pub struct Game :: pub keeper: Arc<Keeper>
 crate::game: pub struct Game :: pub router: Arc<Router>
 crate::game: pub struct Game :: pub socket: PathBuf
+crate::home: impl AsyncRead for Held
+crate::home: impl AsyncWrite for Held
+crate::home: impl Home
+crate::home: impl Home :: pub async fn answer(self: Arc<Self>, conn: Conn)
+crate::home: impl Home :: pub async fn follow(self: Arc<Self>)
+crate::home: impl Home :: pub async fn one(&self, ask: &[u8], peer: &NodeKey) -> Result<Value, String>
+crate::home: impl Home :: pub fn new(socket: PathBuf, owner: PathBuf, router: Arc<Router>, keeper: Arc<Keeper>) -> Arc<Home>
+crate::home: pub async fn serve(socket: &Path) -> Result<(), String>
+crate::home: pub const MOST_OPEN: usize
+crate::home: pub struct Home
+crate::home: pub struct Home :: pub keeper: Arc<Keeper>
+crate::home: pub struct Home :: pub owner: PathBuf
+crate::home: pub struct Home :: pub router: Arc<Router>
+crate::home: pub struct Home :: pub socket: PathBuf
+crate::home: pub use commonty_network::home::
+crate::home_list: pub async fn settle<F>(keeper: &Keeper, account: &Key, on: &Key, device: &dyn KeySigner, waiting: impl Fn() -> Vec<Switch>, done: impl Fn(&[Switch]), ask: impl Fn(Ask) -> F) -> Result<(), String> where F: Future<Output = Result<Value, String>>,
 crate::link: impl Link
 crate::link: impl Link :: pub fn clear(&self)
 crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>>

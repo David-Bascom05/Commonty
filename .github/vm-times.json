@@ -29,6 +29,7 @@
  "mail-vm": [27, 478],
  "memory-vm": [365, 371],
  "movies-convert-vm": [49, 42],
+ "network-home": [40, 450],
  "network-mixed-feed": [186, 455],
  "network-vm": [165, 474],
  "private-ci-vm": [30, 432],

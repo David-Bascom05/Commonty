@@ -48,6 +48,10 @@ enum Command {
     /// when the Worker or its key is not known, or no answer that reads came
     /// within 15 s
     Peers,
+    /// Looks at the home this box stands in, and connects there, for the
+    /// storage service on this socket (home.rs); reads no settings
+    #[cfg(target_os = "linux")]
+    Home { socket: PathBuf },
 }
 
 fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), Error> {
@@ -84,12 +88,19 @@ fn keys(list: &[String]) -> Result<Vec<[u8; 32]>, Error> {
 }
 
 fn run(cli: Cli) -> Result<(), Error> {
+    #[cfg(target_os = "linux")]
+    if let Command::Home { socket } = &cli.command {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        return rt.block_on(commonty_storage_net::home::serve(socket)).map_err(Error::Refused);
+    }
     let cfg = BoxConfig::load(&cli.config)?;
     match cli.command {
         Command::Key => {
             let key = load_or_make_key(&cfg.key_file)?;
             println!("{}", hex(&key.verifying_key().to_bytes()));
         }
+        #[cfg(target_os = "linux")]
+        Command::Home { .. } => unreachable!("answered before the settings are read"),
         Command::Peers => {
             let base = cfg
                 .worker
@@ -681,6 +692,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                 if keeper.is_some() && cfg.compute_game.is_some() {
                     c.alpns.push(commonty_storage_net::game::ALPN.to_vec());
                 }
+                #[cfg(target_os = "linux")]
+                if keeper.is_some() && cfg.home_devices.is_some() {
+                    c.alpns.push(commonty_storage_net::home::ALPN.to_vec());
+                }
                 if copies.is_some() {
                     c.alpns.push(commonty_storage_net::replica::ALPN.to_vec());
                     c.alpns.push(commonty_storage_net::front::ALPN.to_vec());
@@ -834,6 +849,13 @@ fn run(cli: Cli) -> Result<(), Error> {
                     _ => None,
                 };
                 let mut extra: Vec<(&'static [u8], commonty_storage_net::link::Other)> = Vec::new();
+                #[cfg(target_os = "linux")]
+                if let (Some(sock), Some(owner), Some(r), Some(k)) = (&cfg.home_devices, &cfg.home_owner, &router, &keeper) {
+                    let h = commonty_storage_net::home::Home::new(sock.clone(), owner.clone(), r.clone(), k.clone());
+                    rt.spawn(h.clone().follow());
+                    eprintln!("home: devices the owner switched on, through {}", sock.display());
+                    extra.push((commonty_storage_net::home::ALPN, Arc::new(move |conn| Box::pin(h.clone().answer(conn)))));
+                }
                 if let Some(c) = &copies {
                     // a newer placement passed on by another copy counts as
                     // the owner's device signed it, by the owner's account here

@@ -137,6 +137,7 @@ MAY = {
     },
     "core/compute/program/src/main.rs": {OWN: "serve"},
     "core/control/agent/src/enrollment.rs": {SPENT: "refresh"},
+    "core/control/agent/src/feed.rs": {"the box has no owner now, said by its own signed state; written again once it has": "share_owner_space"},
     "core/control/agent/src/private.rs": {OWN: "start_public"},
     "core/control/worker/src/enrollment.rs": {"a tunnel or name no box of the record has": "sweep"},
     "core/control/worker/src/glue.rs": {
@@ -268,6 +269,7 @@ MAY = {
         "an upload never finished, a day after it came": "expire_staged_after file_staged",
     },
     "core/storage/net/src/service.rs": {SPENT: "search"},
+    "core/storage/net/src/home.rs": {OWN: "serve"},
     "core/storage/net/src/shared.rs": {CARRIES: "delete perform"},
     "core/storage/store/src/adding.rs": {SPENT: "ask clear withdraw"},
     "core/storage/store/src/boxes.rs": {CARRIES: "delete remove_flushed", OWN: "bootstrap_retention open_local write_whole"},
@@ -292,7 +294,7 @@ MAY = {
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
-    "core/storage/store/src/kept.rs": {"a copy of it was set aside": "give_up_damaged"},
+    "core/storage/store/src/kept.rs": {"a copy of it was set aside": "give_up_damaged give_up_damaged_last"},
     "core/storage/store/src/last_word.rs": {CARRIES: "delete_catalog"},
     "core/storage/store/src/nofollow.rs": {CARRIES: "remove_dir remove_file remove_strict"},
     "core/storage/store/src/outbox.rs": {

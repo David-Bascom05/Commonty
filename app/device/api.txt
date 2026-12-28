@@ -18,6 +18,7 @@ crate: pub mod emoji
 crate: pub mod feed
 crate: pub mod files
 crate: pub mod guest_words
+crate: pub mod homes
 crate: pub mod hooks
 crate: pub mod kept
 crate: pub mod net
@@ -441,6 +442,12 @@ crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Valu
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
+crate::homes: #[derive(Default)] pub struct Homes
+crate::homes: impl Device
+crate::homes: impl Device :: pub fn home_scan(&self, key: &str) -> Result<Value, String>
+crate::homes: impl Device :: pub fn home_switch(&self, key: &str, device: &Value, on: bool) -> Result<(), String>
+crate::homes: impl Device :: pub fn homes_shown(&self) -> Result<Value, String>
+crate::homes: impl Drop for Busy
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub at: u64
 crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub key: [u8; 32]
@@ -641,7 +648,10 @@ crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub local: u16
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub name: String
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub port: u16
+crate::privnet: #[derive(Clone, Default)] pub struct Switches
 crate::privnet: #[derive(Default)] pub struct Privnet
+crate::privnet: #[derive(Default)] pub struct Privnet :: pub home: Switches
+crate::privnet: impl Bound
 crate::privnet: impl Drop for Running
 crate::privnet: impl Ports
 crate::privnet: impl Privnet
@@ -666,6 +676,11 @@ crate::privnet: impl Privnet :: pub fn stop(&self)
 crate::privnet: impl Privnet :: pub fn unforward(&self, local: u16) -> Result<(), String>
 crate::privnet: impl Settings
 crate::privnet: impl Settings :: pub fn read(dir: &Path) -> Settings
+crate::privnet: impl Switches
+crate::privnet: impl Switches :: pub fn add(&self, on: &[u8; 32], s: Switch) -> Result<(), String>
+crate::privnet: impl Switches :: pub fn done(&self, on: &[u8; 32], took: &[Switch])
+crate::privnet: impl Switches :: pub fn of(&self, on: &[u8; 32]) -> Vec<Switch>
+crate::privnet: pub const HOME_FILE: &str
 crate::privnet: pub const MOST_FORWARDS: usize
 crate::privnet: pub const RECORDS_FILE: &str
 crate::privnet: pub const SETTINGS_FILE: &str

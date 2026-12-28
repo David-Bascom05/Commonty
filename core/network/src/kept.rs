@@ -349,6 +349,10 @@ pub struct Keeper {
     controller: Option<VerifyingKey>,
     names: Option<VerifyingKey>,
     held: RwLock<Held>,
+    // devices in the homes of the boxes this node goes by (home.rs): apart
+    // from the records, which are passed on
+    homes: Mutex<(crate::home::For, crate::home::Kept)>,
+    homes_unread: std::sync::atomic::AtomicBool,
     file: Option<PathBuf>,
     saving: Mutex<()>,
     // what the disk keeps did not all read, and is not written over until it
@@ -473,6 +477,8 @@ impl Keeper {
                 marks: Marks::default(),
                 early: Vec::new(),
             }),
+            homes: Default::default(),
+            homes_unread: Default::default(),
             signers,
             file: None,
             saving: Mutex::new(()),
@@ -481,6 +487,7 @@ impl Keeper {
         };
         let Some(path) = file else { return k };
         let k = Keeper { file: Some(path), ..k };
+        k.read_homes();
         if let Err(e) = k.take_kept(at) {
             // every record comes again, signed, from the boxes; what cannot
             // is left as it is until it reads (`save`)
@@ -1087,6 +1094,12 @@ impl Keeper {
         accounts_in(&self.held(), device)
     }
 
+    /// The live account whose storage space this is, as the log says
+    pub fn account_at(&self, space: &Key) -> Option<Key> {
+        let h = self.held();
+        h.log.st.signin.accounts.iter().find(|w| w.storage == *space).map(|w| w.account).filter(|k| live(&h.log.st.names, k))
+    }
+
     /// Whether the guests ledger held grants `thing` to a guest whose newest
     /// chain (at the log's root) lists `device`, the grant made by a member
     /// the log still holds: what a relay asks of a guest's key. None while
@@ -1161,10 +1174,113 @@ impl Keeper {
     /// The facts the networks come from, as held now.
     pub fn facts(&self, now: u64) -> Facts {
         let placements: Vec<Signed> = self.held().placements.values().map(|(_, s)| s.clone()).collect();
-        match &self.controller {
+        let mut f = match &self.controller {
             Some(c) => book::facts(self, c, &placements, now),
             None => book::facts(self, &strong(&ed25519_dalek::SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes()).expect("a strong key"), &[], now),
+        };
+        f.homes = self.home_lists().into_iter().map(|(by, l, _)| (by, l)).collect();
+        f
+    }
+
+    fn homes(&self) -> std::sync::MutexGuard<'_, (crate::home::For, crate::home::Kept)> {
+        self.homes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // beside the records, in a file of their own. One damaged in both its
+    // copies is begun anew: the owner's devices hold the list and give it
+    // again. One that cannot be read now is left as it is and nothing is
+    // taken until it reads: it holds the marks an older list is known by
+    fn homes_file(&self) -> Option<PathBuf> {
+        self.file.as_ref().map(|f| f.with_extension("homes"))
+    }
+
+    fn read_homes(&self) {
+        let Some(f) = self.homes_file() else { return };
+        let unread = match kept::read_or_last(&f, |b| serde_json::from_slice(b).ok()) {
+            Ok(k) => {
+                self.homes().1 = k.map(|(k, _)| k).unwrap_or_default();
+                false
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                let aside = kept::give_up_damaged_last(&f);
+                eprintln!("network: the devices at home are damaged, begun anew: {aside:?}");
+                aside.is_err()
+            }
+            Err(e) => {
+                eprintln!("network: the devices at home are not read: {e}");
+                true
+            }
+        };
+        self.homes_unread.store(unread, SeqCst);
+    }
+
+    /// Whose lists of devices at home this node goes by from now on; one of
+    /// anybody else's (a box that changed hands) is let go
+    pub fn homes_for(&self, whose: crate::home::For) {
+        let mut h = self.homes();
+        if h.0 == whose {
+            return;
         }
+        h.0 = whose;
+        self.changes.fetch_add(1, SeqCst);
+    }
+
+    /// The lists held that this node goes by: each with the device key that
+    /// signed it and as it was signed
+    pub fn home_lists(&self) -> Vec<(Key, crate::home::List, crate::home::Signed)> {
+        let h = self.homes();
+        h.1.lists.values().filter_map(|s| s.open().map(|(by, l)| (by, l, s.clone()))).filter(|(_, l, _)| h.0.takes(l)).collect()
+    }
+
+    /// Whether `device` speaks for `account` now: in its newest chain held
+    pub fn lists(&self, account: &Key, device: &Key) -> bool {
+        self.accounts_of(device).contains(account)
+    }
+
+    /// The highest version taken of a box's list
+    pub fn home_mark(&self, on: &NodeKey) -> u64 {
+        self.homes().1.marks.get(&on.hex()).copied().unwrap_or(0)
+    }
+
+    /// Takes a list of devices at home: signed by a device its account lists
+    /// now, about a box this node goes by, newer than any taken before and
+    /// not from past `now`
+    pub fn take_home(&self, s: &crate::home::Signed, now: u64) -> Result<(), Refused> {
+        if self.homes_unread.load(SeqCst) {
+            self.read_homes();
+            if self.homes_unread.load(SeqCst) {
+                return Err(Refused::Early);
+            }
+        }
+        let (by, list) = s.open().ok_or(Refused::Forged)?;
+        let (account, on) = (list.account().ok_or(Refused::Malformed)?, list.on().ok_or(Refused::Malformed)?);
+        if !live(&self.held().log.st.names, &account) || !self.devices(&account).iter().any(|(_, k)| k.0 == by) {
+            return Err(Refused::Forged);
+        }
+        if list.version > now.saturating_add(crate::home::AHEAD) {
+            return Err(Refused::Early);
+        }
+        let mut h = self.homes();
+        if !h.0.takes(&list) {
+            return Err(Refused::Forged);
+        }
+        if h.1.marks.get(&on.hex()).is_some_and(|m| *m >= list.version) {
+            return Err(Refused::Stale);
+        }
+        let mut next = h.1.clone();
+        next.marks.insert(on.hex(), list.version);
+        next.lists.insert(on.hex(), s.clone());
+        // on the disk before it counts: a switch turned off stays off
+        if let Some(f) = self.homes_file() {
+            let bytes = serde_json::to_vec(&next).map_err(|_| Refused::Malformed)?;
+            if let Err(e) = kept::write_keeping_last(&f, &bytes) {
+                eprintln!("network: the devices at home not kept: {e}");
+                return Err(Refused::Early);
+            }
+        }
+        h.1 = next;
+        self.changes.fetch_add(1, SeqCst);
+        Ok(())
     }
 
     pub fn networks(&self, now: u64) -> Vec<crate::rules::Network> {

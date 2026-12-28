@@ -161,6 +161,17 @@ fn read_timeout(socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTl
         _ => Err("unsupported transport".into()),
     }
 }
+// whose box this is, for the storage service: before the controller is
+// reached too, so that what the owner's devices reach here does not wait for it
+fn share_owner(journal: &Journal, path: &Path) {
+    use commonty_control_agent::feed;
+    let owner = journal.owner.as_ref().filter(|_| !journal.left).map(|(k, _)| k.as_str());
+    let space = feed::owner_space(&path.with_file_name("owner-space.json"), owner);
+    if let Err(e) = feed::share_owner_space(Path::new(feed::OWNER_FILE), Path::new(feed::SOCKET), space.as_deref()) {
+        eprintln!("the owner not told to storage: {e}");
+    }
+}
+
 fn connect(
     config: &Config,
     journal: &mut Journal,
@@ -170,6 +181,7 @@ fn connect(
     // Reconnect gets a fresh sequence. Every consequential report member is
     // idempotent by assignment/event identity, including lost acknowledgements.
     journal.pending = None;
+    share_owner(journal, path);
     let req = v2::report(config, journal, super::now()?, key)?;
     v2::save(path, journal)?;
     let endpoint = config.endpoint.replacen("https://", "wss://", 1) + "/v2/connect";
@@ -271,6 +283,7 @@ fn connect(
                 }
                 Err(e) => eprintln!("owner refresh: {e}"),
             }
+            share_owner(journal, path);
         }
         // where this box's things run on the private networks, signed by
         // the controller, handed to the storage box's feed (its keeper

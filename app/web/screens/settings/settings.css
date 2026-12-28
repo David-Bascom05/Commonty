@@ -101,3 +101,5 @@
 .adding .two > * { flex: 1; }
 
 .settings .meta .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--link); cursor: pointer; }
+/* takes no room while it is empty, and its sections stand apart as the tab's do */
+.home-devices { display: contents; }

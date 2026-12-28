@@ -103,6 +103,40 @@ pub fn keep_owner_space(file: &Path, owner: &str, space: &str) -> Result<(), Str
     crate::save_value(file, &next)
 }
 
+/// Where the storage service reads whose box this is
+pub const OWNER_FILE: &str = "/run/commonty-control/owner.json";
+
+/// The owner's space told to the storage service (commonty-storage-net's
+/// home.rs), or taken back once the box has no owner: a file of the group
+/// `socket` has, read by nobody else
+#[cfg(unix)]
+pub fn share_owner_space(out: &Path, socket: &Path, space: Option<&str>) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let Some(space) = space else {
+        return match std::fs::remove_file(out) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    };
+    let bytes = serde_json::to_vec(&serde_json::json!({ "space": space }))?;
+    if commonty_storage::kept::read(out)?.as_deref() == Some(&bytes[..]) {
+        return Ok(());
+    }
+    let group = std::fs::metadata(socket)?.gid();
+    let tmp = out.with_extension("new");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(&bytes)?;
+    std::os::unix::fs::fchown(&f, None, Some(group))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o640))?;
+    std::fs::rename(&tmp, out)
+}
+
+#[cfg(not(unix))]
+pub fn share_owner_space(_: &Path, _: &Path, _: Option<&str>) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// The owner's space from the copy its device sealed to this box at joining
 /// (commonty_control_worker::boxowner), handed back by the controller with
 /// the digest of the record the box joined under: taken only when it opens
@@ -190,6 +224,23 @@ mod tests {
         assert_eq!(node_key(&node), Some("ab".repeat(32)));
         std::fs::write(&node, "AB").unwrap();
         assert_eq!(node_key(&node), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_storage_service_is_told_the_owner_and_told_when_there_is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (out, sock) = (dir.path().join("owner.json"), dir.path().join("sock"));
+        std::fs::write(&sock, "").unwrap();
+        let s = "ab".repeat(32);
+        share_owner_space(&out, &sock, Some(&s)).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        assert_eq!(v["space"], s);
+        assert_eq!(std::fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o640);
+        share_owner_space(&out, &sock, None).unwrap();
+        assert!(!out.exists());
+        share_owner_space(&out, &sock, None).unwrap();
     }
 
     #[test]

@@ -328,6 +328,8 @@ pub struct Parts {
     content_ok: std::sync::atomic::AtomicBool,
     /// the private networks: their records, router and interfaces (privnet.rs)
     pub privnet: crate::privnet::Privnet,
+    /// the devices at home of the account's boxes (homes.rs)
+    pub(crate) homes: crate::homes::Homes,
     /// signing in another way to set this device up again (a forgotten PIN,
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
@@ -709,6 +711,7 @@ impl Device {
             page: Default::default(),
             telling: Default::default(),
             privnet: Default::default(),
+            homes: Default::default(),
             again: Default::default(),
             sign_in_wait: std::sync::atomic::AtomicU64::new(crate::account::SIGN_IN_WAIT.as_millis() as u64),
             key_gone: Default::default(),
@@ -1623,6 +1626,7 @@ impl Device {
         }
         self.offer_records();
         self.privnet.run(self.net.router());
+        self.homes_turn();
     }
 
     /// What this device holds for the private networks, offered to the box it

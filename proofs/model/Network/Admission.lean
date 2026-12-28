@@ -15,7 +15,8 @@ The game server's network is made from the people the users log lists now:
 a member joins when invited, a guest only while the ledger grants it this
 server. Proved here: nothing is taken from a key that carries no node (a
 stranger); the source is always the sender's own node; a player reaches only
-the server and only the server reaches a player; and a person the users log
+the server and only the server reaches a player; a device in the owner's home
+is reached by the owner's own devices only; and a person the users log
 dropped, or a guest whose grant was revoked, carries no node, so nothing of
 theirs is taken.
 -/
@@ -28,12 +29,14 @@ inductive Role where
   | full
   | hub
   | spoke
+  | home
   deriving DecidableEq
 
 structure Node where
   carrier : Key
   addr : Addr
   role : Role
+  hosted : Bool
   deriving DecidableEq
 
 def lookup (n : List Node) (ip : Addr) : Option Node := n.find? (fun x => x.addr == ip)
@@ -44,6 +47,10 @@ def may (a b : Node) : Bool :=
   | .hub, .spoke => true
   | .spoke, _ => false
   | _, .spoke => false
+  | .home, .full => !b.hosted
+  | .full, .home => !a.hosted
+  | .home, _ => false
+  | _, .home => false
   | _, _ => true
 
 def admit (n : List Node) (k : Key) (s d : Addr) : Option (Node × Node) :=
@@ -94,6 +101,17 @@ theorem spoke_hub {n : List Node} {k : Key} {s d : Addr} {a b : Node}
   unfold may at m
   constructor <;> intro r <;> cases ha : a.role <;> cases hb : b.role <;> simp_all
 
+/-- A device in the owner's home is reached from the owner's own devices only,
+and reaches only those: nothing they run (a computer, a site), no player and
+no other device at home. -/
+theorem home_devices_only {n : List Node} {k : Key} {s d : Addr} {a b : Node}
+    (h : admit n k s d = some (a, b)) :
+    (b.role = .home → a.role = .full ∧ a.hosted = false) ∧
+    (a.role = .home → b.role = .full ∧ b.hosted = false) := by
+  have m := (admitted h).2.2.2.2.2
+  unfold may at m
+  constructor <;> intro r <;> cases ha : a.role <;> cases hb : b.role <;> simp_all
+
 structure Person where
   account : Nat
   guest : Bool
@@ -106,7 +124,7 @@ def joins (invited granted : Nat → Bool) (p : Person) : Bool :=
 def gameNet (server : Node) (addrOf : Key → Addr) (people : List Person) (invited granted : Nat → Bool) :
     List Node :=
   server :: ((people.filter (joins invited granted)).flatMap
-    (fun p => p.devices.map (fun d => ⟨d, addrOf d, .spoke⟩)))
+    (fun p => p.devices.map (fun d => ⟨d, addrOf d, .spoke, false⟩)))
 
 theorem carried_by {server : Node} {addrOf : Key → Addr} {people : List Person}
     {invited granted : Nat → Bool} {x : Node}

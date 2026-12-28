@@ -12,6 +12,7 @@
 //!   unprivileged; Android's VpnService, one interface for all of them.
 
 use commonty_network::addr::NetId;
+use commonty_network::home::Switch;
 use commonty_network::kept::{self, Keeper, Signers};
 use commonty_network::userspace::Stack;
 use commonty_network::Router;
@@ -25,6 +26,7 @@ use std::time::Duration;
 
 pub const RECORDS_FILE: &str = "network-records.json";
 pub const SETTINGS_FILE: &str = "network.json";
+pub const HOME_FILE: &str = "network-home.json";
 /// forwarded ports, at most
 pub const MOST_FORWARDS: usize = 32;
 
@@ -32,7 +34,8 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// A port on this computer carried to a name on a network
+/// A port on this computer, its connections and its datagrams, carried to a
+/// name on a network
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Forward {
     /// `name.internal` or `name.owner.internal`, as the networks answer it
@@ -58,9 +61,7 @@ impl Settings {
     }
 
     fn write(&self, dir: &Path) -> Result<(), String> {
-        let tmp = dir.join(format!("{SETTINGS_FILE}.tmp"));
-        std::fs::write(&tmp, serde_json::to_vec(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, dir.join(SETTINGS_FILE)).map_err(|e| e.to_string())
+        write(dir, SETTINGS_FILE, self)
     }
 }
 
@@ -70,6 +71,46 @@ pub fn forward_name_ok(n: &str) -> bool {
         && n.strip_suffix(".internal").is_some_and(|h| {
             !h.is_empty() && h.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
         })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Proto {
+    Tcp,
+    Udp,
+}
+
+const BOTH: [Proto; 2] = [Proto::Tcp, Proto::Udp];
+
+// one half of a forward: its port on 127.0.0.1
+type Half = (u16, Proto);
+
+enum Bound {
+    Tcp(std::net::TcpListener),
+    Udp(std::net::UdpSocket),
+}
+
+impl Bound {
+    fn to((port, proto): Half) -> std::io::Result<Bound> {
+        Ok(match proto {
+            Proto::Tcp => Bound::Tcp(std::net::TcpListener::bind(("127.0.0.1", port))?),
+            Proto::Udp => Bound::Udp(std::net::UdpSocket::bind(("127.0.0.1", port))?),
+        })
+    }
+}
+
+// a port free for both, picked by the system: one free for connections can
+// be another program's for datagrams
+fn free_port() -> Result<(u16, [Bound; 2]), String> {
+    let mut why = String::new();
+    for _ in 0..32 {
+        let tcp = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+        let port = tcp.local_addr().map_err(|e| e.to_string())?.port();
+        match Bound::to((port, Proto::Udp)) {
+            Ok(udp) => return Ok((port, [Bound::Tcp(tcp), udp])),
+            Err(e) => why = e.to_string(),
+        }
+    }
+    Err(why)
 }
 
 // what runs on one transport: a new one (an unlock) starts it again
@@ -115,16 +156,83 @@ pub struct Privnet {
     invites: Mutex<BTreeMap<String, Vec<u8>>>,
     // each (network, node) joined, and how
     joined: JoinedMap,
-    // the forwards listening now, by local port
-    listening: Arc<Mutex<BTreeMap<u16, tokio::task::JoinHandle<()>>>>,
+    // the forwards listening now
+    listening: Arc<Mutex<BTreeMap<Half, tokio::task::JoinHandle<()>>>>,
     // each forward's port, bound when it was made (or at start) and held
     // until its task takes it: never let go and bound again by number
-    held: Arc<Mutex<BTreeMap<u16, std::net::TcpListener>>>,
+    held: Arc<Mutex<BTreeMap<Half, Bound>>>,
     // forwards that could not take their port, and why
-    down: Arc<Mutex<BTreeMap<u16, String>>>,
+    down: Arc<Mutex<BTreeMap<Half, String>>>,
     // the person's choices (the same as on disk)
     settings: Arc<Mutex<Settings>>,
     dir: Mutex<Option<PathBuf>>,
+    /// devices at home switched and not yet with their box
+    pub home: Switches,
+}
+
+/// The devices at home switched since their box last took a list, by the
+/// box's key, kept on disk (homes.rs)
+#[derive(Clone, Default)]
+pub struct Switches {
+    waiting: Arc<Mutex<BTreeMap<String, Vec<Switch>>>>,
+    dir: Arc<Mutex<Option<PathBuf>>>,
+}
+
+impl Switches {
+    pub fn of(&self, on: &[u8; 32]) -> Vec<Switch> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner()).get(&hex::encode(on)).cloned().unwrap_or_default()
+    }
+
+    /// The last word on a device is the one that counts
+    pub fn add(&self, on: &[u8; 32], s: Switch) -> Result<(), String> {
+        self.change(on, |of| {
+            of.retain(|x| x.device.mac != s.device.mac);
+            of.push(s);
+        })
+    }
+
+    /// These are in a list the box took; one switched again since stays
+    pub fn done(&self, on: &[u8; 32], took: &[Switch]) {
+        if let Err(e) = self.change(on, |of| of.retain(|x| !took.contains(x))) {
+            eprintln!("home: what the box took, not kept: {e}");
+        }
+    }
+
+    fn change(&self, on: &[u8; 32], f: impl FnOnce(&mut Vec<Switch>)) -> Result<(), String> {
+        let mut now = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = now.clone();
+        f(next.entry(hex::encode(on)).or_default());
+        next.retain(|_, of| !of.is_empty());
+        if next != *now {
+            if let Some(dir) = self.dir.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                write(dir, HOME_FILE, &next)?;
+            }
+            *now = next;
+        }
+        Ok(())
+    }
+
+    fn read(&self, dir: &Path) {
+        use commonty_storage::kept;
+        let f = dir.join(HOME_FILE);
+        let kept = match kept::read(&f) {
+            Ok(None) => Default::default(),
+            Ok(Some(b)) => serde_json::from_slice(&b).unwrap_or_else(|_| {
+                eprintln!("home: the switches waiting are damaged, kept beside: {:?}", kept::set_aside(&f, &b));
+                Default::default()
+            }),
+            // left as it is: this run's switches are held in memory alone
+            Err(e) => return eprintln!("home: the switches waiting are not read: {e}"),
+        };
+        *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = kept;
+        *self.dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+    }
+}
+
+fn write(dir: &Path, name: &str, what: &impl Serialize) -> Result<(), String> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec(what).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join(name)).map_err(|e| e.to_string())
 }
 
 /// The controller's key as fleet.json names it
@@ -156,6 +264,7 @@ impl Privnet {
             }
             *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = s;
             *self.dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+            self.home.read(dir);
         }
         k.clone()
     }
@@ -313,13 +422,15 @@ impl Privnet {
 
     // binds a saved forward's port and holds it; one that cannot is down
     fn take_port(&self, local: u16) {
-        match std::net::TcpListener::bind(("127.0.0.1", local)) {
-            Ok(l) => {
-                self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(local, l);
-                self.down.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
-            }
-            Err(e) => {
-                self.down.lock().unwrap_or_else(|e| e.into_inner()).insert(local, e.to_string());
+        for half in BOTH.map(|p| (local, p)) {
+            match Bound::to(half) {
+                Ok(b) => {
+                    self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(half, b);
+                    self.down.lock().unwrap_or_else(|e| e.into_inner()).remove(&half);
+                }
+                Err(e) => {
+                    self.down.lock().unwrap_or_else(|e| e.into_inner()).insert(half, e.to_string());
+                }
             }
         }
     }
@@ -348,12 +459,11 @@ impl Privnet {
         if s.forwards.len() >= MOST_FORWARDS {
             return Err("too many forwards".into());
         }
-        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
-        let local = l.local_addr().map_err(|e| e.to_string())?.port();
+        let (local, bound) = free_port()?;
         let f = Forward { name: name.into(), port, local };
         s.forwards.push(f.clone());
         self.save(s)?;
-        self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(local, l);
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).extend(BOTH.map(|p| (local, p)).into_iter().zip(bound));
         Ok(f)
     }
 
@@ -366,11 +476,13 @@ impl Privnet {
     pub fn unforward(&self, local: u16) -> Result<(), String> {
         let mut s = self.settings();
         s.forwards.retain(|f| f.local != local);
-        if let Some(h) = self.listening.lock().unwrap_or_else(|e| e.into_inner()).remove(&local) {
-            h.abort();
+        for half in BOTH.map(|p| (local, p)) {
+            if let Some(h) = self.listening.lock().unwrap_or_else(|e| e.into_inner()).remove(&half) {
+                h.abort();
+            }
+            self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&half);
+            self.down.lock().unwrap_or_else(|e| e.into_inner()).remove(&half);
         }
-        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
-        self.down.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
         self.save(s)
     }
 
@@ -415,17 +527,17 @@ impl Privnet {
             })
             .unwrap_or_default();
         let down = self.down.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let up: Vec<u16> = self.listening.lock().unwrap_or_else(|e| e.into_inner()).keys().copied().collect();
+        let up: Vec<Half> = self.listening.lock().unwrap_or_else(|e| e.into_inner()).keys().copied().collect();
         let forwards: Vec<Value> = s
             .forwards
             .iter()
             .map(|f| {
-                let state = match down.get(&f.local) {
+                let state = |half: Half| match down.get(&half) {
                     Some(e) => json!({ "down": e }),
-                    None if up.contains(&f.local) => json!("up"),
+                    None if up.contains(&half) => json!("up"),
                     None => json!("waiting"),
                 };
-                json!({ "name": f.name, "port": f.port, "local": f.local, "state": state })
+                json!({ "name": f.name, "port": f.port, "local": f.local, "state": state((f.local, Proto::Tcp)), "udp": state((f.local, Proto::Udp)) })
             })
             .collect();
         json!({ "networks": nets, "forwards": forwards, "system": s.system, "systemOffered": system_offered() })
@@ -463,27 +575,29 @@ pub fn system_offered() -> bool {
 
 // the forwards' held ports, and those down
 struct Ports {
-    held: Arc<Mutex<BTreeMap<u16, std::net::TcpListener>>>,
-    down: Arc<Mutex<BTreeMap<u16, String>>>,
+    held: Arc<Mutex<BTreeMap<Half, Bound>>>,
+    down: Arc<Mutex<BTreeMap<Half, String>>>,
 }
 
 impl Ports {
     // the port held for a forward; one whose task ended is bound again, and
     // a port it cannot have is down with why
-    fn take(&self, local: u16) -> Option<tokio::net::TcpListener> {
-        let held = self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
-        let l = match held {
-            Some(l) => Ok(l),
-            None => std::net::TcpListener::bind(("127.0.0.1", local)),
-        };
-        let l = l.and_then(|l| l.set_nonblocking(true).map(|_| l)).and_then(tokio::net::TcpListener::from_std);
-        match l {
-            Ok(l) => {
-                self.down.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
-                Some(l)
+    fn take(&self, half: Half) -> Option<Bound> {
+        let held = self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&half);
+        let b = held.map_or_else(|| Bound::to(half), Ok).and_then(|b| {
+            match &b {
+                Bound::Tcp(l) => l.set_nonblocking(true)?,
+                Bound::Udp(s) => s.set_nonblocking(true)?,
+            }
+            Ok(b)
+        });
+        match b {
+            Ok(b) => {
+                self.down.lock().unwrap_or_else(|e| e.into_inner()).remove(&half);
+                Some(b)
             }
             Err(e) => {
-                self.down.lock().unwrap_or_else(|e| e.into_inner()).insert(local, e.to_string());
+                self.down.lock().unwrap_or_else(|e| e.into_inner()).insert(half, e.to_string());
                 None
             }
         }
@@ -495,7 +609,7 @@ impl Ports {
 async fn keep_joined(
     router: &Arc<Router>,
     joined: &JoinedMap,
-    listening: &Arc<Mutex<BTreeMap<u16, tokio::task::JoinHandle<()>>>>,
+    listening: &Arc<Mutex<BTreeMap<Half, tokio::task::JoinHandle<()>>>>,
     settings: &Arc<Mutex<Settings>>,
     ports: &Ports,
 ) {
@@ -521,7 +635,7 @@ async fn keep_joined(
     // otherwise: the network whose names answer the name
     let stacks: Vec<Arc<Stack>> = joined.lock().unwrap_or_else(|e| e.into_inner()).values().filter_map(|(_, st)| st.clone()).collect();
     let wanted: Vec<u16> = s.forwards.iter().map(|f| f.local).collect();
-    listening.lock().unwrap_or_else(|e| e.into_inner()).retain(|p, h| {
+    listening.lock().unwrap_or_else(|e| e.into_inner()).retain(|(p, _), h| {
         let keep = wanted.contains(p) && !h.is_finished();
         if !keep {
             h.abort();
@@ -529,14 +643,22 @@ async fn keep_joined(
         keep
     });
     for f in s.forwards {
-        if listening.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&f.local) {
-            continue;
-        }
         // the network's names are whole, `.internal` and all (dns.rs)
         let Some((stack, ip)) = stacks.iter().find_map(|st| st.resolve(&f.name).map(|ip| (st.clone(), ip))) else { continue };
-        let Some(l) = ports.take(f.local) else { continue };
-        let h = tokio::spawn(stack.forward(l, (ip, f.port).into()));
-        listening.lock().unwrap_or_else(|e| e.into_inner()).insert(f.local, h);
+        let to = (ip, f.port).into();
+        for half in BOTH.map(|p| (f.local, p)) {
+            if listening.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&half) {
+                continue;
+            }
+            let h = match ports.take(half) {
+                Some(Bound::Tcp(l)) => tokio::net::TcpListener::from_std(l).map(|l| tokio::spawn(stack.clone().forward(l, to))),
+                Some(Bound::Udp(s)) => tokio::net::UdpSocket::from_std(s).map(|s| tokio::spawn(stack.clone().forward_udp(s, to))),
+                None => continue,
+            };
+            // the runtime took none: tried again at the next turn
+            let Ok(h) = h else { continue };
+            listening.lock().unwrap_or_else(|e| e.into_inner()).insert(half, h);
+        }
     }
 }
 
@@ -694,6 +816,27 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_at_home_waits_for_its_box_over_a_restart_and_the_last_word_counts() {
+        use commonty_network::home::Device;
+        let dir = tempfile::tempdir().unwrap();
+        let sw = |on, port| Switch { device: Device { name: String::new(), title: "HP".into(), kind: "printer".into(), mac: "3c:2a:f4:00:00:01".into(), ports: vec![port] }, on };
+        let s = Switches::default();
+        s.read(dir.path());
+        s.add(&[1; 32], sw(true, 631)).unwrap();
+        let sent = s.of(&[1; 32]);
+        // switched off while the box is being told it is on
+        s.add(&[1; 32], sw(false, 631)).unwrap();
+        s.done(&[1; 32], &sent);
+        let again = Switches::default();
+        again.read(dir.path());
+        assert_eq!(again.of(&[1; 32]), vec![sw(false, 631)]);
+        assert!(again.of(&[2; 32]).is_empty());
+        again.done(&[1; 32], &[sw(false, 631)]);
+        again.read(dir.path());
+        assert!(again.of(&[1; 32]).is_empty());
+    }
+
+    #[test]
     fn a_forwards_port_is_held_from_the_start_and_one_taken_is_shown_down() {
         let dir = tempfile::tempdir().unwrap();
         let p = Privnet::default();
@@ -702,10 +845,11 @@ mod tests {
         // held: nobody else binds it between the forward and its task
         assert!(std::net::TcpListener::bind(("127.0.0.1", f.local)).is_err());
         let ports = Ports { held: p.held.clone(), down: p.down.clone() };
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let l = rt.block_on(async { ports.take(f.local) }).expect("the very listener held");
-        assert_eq!(l.local_addr().unwrap().port(), f.local);
-        drop(l);
+        assert!(std::net::UdpSocket::bind(("127.0.0.1", f.local)).is_err());
+        let Some(Bound::Tcp(l)) = ports.take((f.local, Proto::Tcp)) else { panic!("the very listener held") };
+        let Some(Bound::Udp(u)) = ports.take((f.local, Proto::Udp)) else { panic!("the very socket held") };
+        assert_eq!((l.local_addr().unwrap().port(), u.local_addr().unwrap().port()), (f.local, f.local));
+        drop((l, u));
         // saved, and its port taken by another program before the app starts
         let squatter = std::net::TcpListener::bind(("127.0.0.1", f.local)).unwrap();
         let again = Privnet::default();
@@ -715,7 +859,29 @@ mod tests {
         let shown = &st["forwards"][0];
         assert_eq!(shown["local"].as_u64(), Some(f.local as u64));
         assert!(shown["state"]["down"].as_str().is_some_and(|e| !e.is_empty()), "{st}");
+        assert_eq!(shown["udp"].as_str(), Some("waiting"), "the other half is its own: {st}");
         drop(squatter);
+    }
+
+    #[test]
+    fn a_port_another_program_has_for_datagrams_still_takes_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Privnet::default();
+        *p.dir.lock().unwrap() = Some(dir.path().to_path_buf());
+        let f = p.forward("craft.alice.internal", 19132).unwrap();
+        drop(p);
+        let squatter = std::net::UdpSocket::bind(("127.0.0.1", f.local)).unwrap();
+        let again = Privnet::default();
+        let signers = Signers { owner: [1; 32], admins: vec!["k".into()], names: [2; 32], controller: [3; 32] };
+        again.keeper(dir.path(), Some(signers)).unwrap();
+        let st = again.status(None);
+        assert_eq!(st["forwards"][0]["state"].as_str(), Some("waiting"), "{st}");
+        assert!(st["forwards"][0]["udp"]["down"].as_str().is_some_and(|e| !e.is_empty()), "{st}");
+        drop(squatter);
+        // free again: taken at the next turn, and no longer down
+        let ports = Ports { held: again.held.clone(), down: again.down.clone() };
+        assert!(ports.take((f.local, Proto::Udp)).is_some());
+        assert!(again.down.lock().unwrap().is_empty());
     }
 
     #[cfg(target_os = "linux")]
