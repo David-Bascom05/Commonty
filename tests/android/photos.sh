@@ -15,9 +15,9 @@ armed() { local d; d=$(jobs_of) || true; grep -q "/42: " <<<"$d"; }
 away() { ! $adb shell pidof $pkg; }
 stuck() {
   say "photos: $1"; dump >&2; find box -type f >&2; cat box.log >&2; jobs_of >&2 || true
-  $adb logcat -d -v time -s RustStdoutStderr:I Commonty:I JobScheduler:W | tail -150 >&2
+  $adb logcat -d -v time -s RustStdoutStderr:I Commonty:I JobScheduler:W | grep -v s_glBind | tail -250 >&2
   # what each thread of the app waits for, and what it keeps on the phone
-  local p; for p in $($adb shell pidof $pkg | tr -d '\r'); do $adb shell su 0 debuggerd -b "$p" | grep -vE "^ *$|BuildId: [0-9a-f]+\)$.*(libart|libhwui)" | head -900 >&2 || true; done
+  local p; for p in $($adb shell pidof $pkg | tr -d '\r'); do $adb shell su 0 debuggerd -b "$p" | grep -E '^"|commonty|libc\.so' | cut -c1-130 >&2 || true; done
   $adb shell "run-as $pkg find photos files/photos -type f" >&2 || true
   exit 1
 }
