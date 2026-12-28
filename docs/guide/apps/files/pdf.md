@@ -1,31 +1,50 @@
 ---
 title: Mark and change a PDF
-description: Highlight, write notes and text, draw, put PDFs together, split one, and move, turn or delete pages.
+description: Highlight, underline, write notes and text, draw, add arrows and shapes, put PDFs together, split one, and move, turn or delete pages.
 ---
 
 You can mark a PDF in Files and change its pages. What you save is in the PDF itself, so other programs show it too, and anyone you send it to can read it.
 
+## Open a PDF with a password
+
+Open it as any other file. Commonty asks for the password in its place: type it and choose **Open**. The one that opens the PDF works, and so does its owner's.
+
+Commonty does not keep the password. It asks again each time you open the PDF. A copy you save wants the password too, and a PDF with a password can be read, searched and printed, but not changed yet.
+
 ## Mark a PDF
 
-1. Open the PDF in Files and choose **Mark**.
-2. Choose what to put on the page:
+1. Open the PDF in Files.
+2. Choose what to put on the page, in the bar over it. Rest the mouse on a symbol to see its name. In a narrow window the symbols are in the menus **Mark up**, **Fill and sign** and **Arrange**.
    - **Highlight**: drag over the words, or click one. On a scanned page, drag a box.
+   - **Underline** or **Strike out**: drag over the words, or click one.
    - **Note**: click where it goes and write.
    - **Draw**: draw with the mouse, a pen or a finger. Two fingers scroll.
+   - **Shapes**: pick **Arrow**, **Line**, **Rectangle** or **Ellipse** and drag from one end to the other. With Shift a line stays straight, and a shape is as high as it is wide.
    - **Text**: click where it goes and write. Choose its size and colour.
    - **Stamp**: click where it goes. Pick **Approved**, **Paid**, **Draft**, **Confidential** or **Void**, or write your own words. The day can stand under them.
-3. Choose **Save**. You stay in the marks.
-4. Choose **Done** to go back to reading.
+   - **Signature**: click where it goes and draw it.
+3. Choose **Save**. You stay in the marks, and can choose another symbol.
+4. Choose **Done**, or the pressed symbol again, to go back to reading.
 
-To change a mark, click it. A highlight or a line then has **Comment**, **Delete** and the colours. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
+To change a mark, click it. A highlight, an underline, a drawn line or a shape then has **Comment**, **Delete** and the colours. Drag a shape to move it, or one of its round handles to change its size. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
 
 **Undo** takes back one step at a time. **Cancel** leaves without saving.
 
 While reading, click a note, or a highlight with a comment, to see what it says and what others answered.
 
+To answer it, choose **Answer** there, write, and choose **Change** and then **Save**. You can delete an answer in the same place. A mark can be answered once it is saved. Your name is not written into the PDF, so say who you are if others need to know.
+
+**Comments** in the bar lists every comment in the PDF with its answers. Click one to go to its place. In a narrow window it is under **More**.
+
+## Fill in a form
+
+1. Open the PDF in Files and choose **Fill in**. Only a PDF with a form has it.
+2. Type in the fields. **Next** goes to the next one that is empty.
+3. Choose **Save**, then **Done**.
+
 ## Change the text of a PDF
 
-1. Open the PDF in Files, choose **More** (the three dots), then **Edit text**.
+1. Open the PDF in Files and choose **Edit text**.
 2. Click a line, change its words and choose **Change**. The page shows the line as it will be.
 3. Choose **Save**. Until then, **Undo** takes the last change back.
 
@@ -61,7 +80,7 @@ The original keeps all its pages. The new PDF has nothing of the others in it, b
 
 Redacting takes words and pictures out of a PDF for good, so that you can hand it on.
 
-1. Open the PDF in Files, choose **More** (the three dots), then **Redact**.
+1. Open the PDF in Files and choose **Redact**.
 2. Drag over what is to go, or click a word. To take a cover off again, click it and choose **Uncover**.
 3. Choose **Save**. If a word you covered can still be read elsewhere in the PDF, Commonty names it and its pages. Choose **Back** to cover those too.
 4. Choose **Save** again. You get a new PDF beside the original, such as “lease (redacted).pdf”.
@@ -74,17 +93,16 @@ Check the new PDF before you send it. A black box shows how wide the words under
 
 ## Print or save a copy
 
-1. Open the PDF and choose **More** (the three dots).
-2. Choose **Print** or **Save a copy**.
+Open the PDF and choose **Print**, or **Save** at the top. In Mail it is **Save a copy**. In a narrow window they are under **More** (the three dots).
 
-Both use the PDF as you last saved it. You can print up to 50 pages at a time. A copy is not encrypted: anyone who can open that folder can read it. Printing is not on Android yet.
+Both use the PDF as you last saved it. You can print up to 50 pages at a time. A copy is not encrypted, unless the PDF has a password: anyone who can open that folder can read it. Printing is not on Android yet.
 
 ## What is gone after you save
 
 - A page you deleted. Its text, pictures, notes, form fields and bookmarks are no longer in the PDF. What other pages also use stays, such as a logo. So do attached files and the title.
 - The words you changed with Edit text. They are no longer in the PDF, but for a title, a bookmark or a hidden description that says them too. To be sure that something is gone, use Redact.
 - A note, a text or a stamp you deleted or changed. Its words are no longer in the PDF. In a signed PDF they are, out of sight, as taking them out would break the signature. The same goes for the few PDFs that cannot be written anew.
-- A highlight or a line you deleted. It no longer shows, but its place stays in the file.
+- A highlight, an underline or a line you deleted. It no longer shows, but its place stays in the file.
 
 Commonty keeps the PDF as it was before the save as an earlier version, with everything in it. Files does not show earlier versions yet.
 

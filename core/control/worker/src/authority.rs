@@ -1,4 +1,5 @@
 //! Fresh, purpose-bound admission. No host report is an ownership proof.
+use crate::admin::refuse;
 use crate::{
     protocol::AttemptResult,
     scheduler::{JobScope, State},
@@ -101,7 +102,7 @@ impl Challenges {
             || self.pending.values().filter(|c| c.source == source || c.source.is_empty()).count() >= CHALLENGES_PER_SOURCE
             || self.pending.len() >= CHALLENGES_MAX
         {
-            return Err("challenge capacity; retry later".into());
+            return Err(refuse(429, "slow-down", "too many requests from this network at once; try again in 30 s"));
         }
         self.counter = self
             .counter
@@ -125,9 +126,9 @@ impl Challenges {
         let challenge = self
             .pending
             .get(nonce)
-            .ok_or("unknown or consumed challenge")?;
+            .ok_or_else(|| refuse(409, "challenge-spent", "unknown or consumed challenge; ask again"))?;
         if challenge.subject != subject || challenge.expires <= now {
-            return Err("challenge scope or expiry".into());
+            return Err(refuse(409, "challenge-spent", "the challenge is another's or has run out; ask again"));
         }
         self.pending.remove(nonce);
         Ok(())
@@ -187,14 +188,122 @@ pub fn member(
     purpose: commonty_accounts_core::policy::Purpose,
     now: u64,
 ) -> Result<(), String> {
+    member_asks(accounts, account, device, purpose, false, now)
+}
+
+/// The same for a request (`open`: `asks`)
+pub fn member_asks(
+    accounts: &Accounts,
+    account: &str,
+    device: &str,
+    purpose: commonty_accounts_core::policy::Purpose,
+    open: bool,
+    now: u64,
+) -> Result<(), String> {
     let (account, device) = (key(account)?, key(device)?);
     if !accounts.access(&account, purpose, now) {
         return Err("this account may not do that".into());
     }
-    if !commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &account, &device) {
+    asks(accounts, &account, &device, open)
+}
+
+/// The same for what a device began earlier and a box now carries out (a
+/// running job's grant, oidc.rs): it goes on while the device still speaks
+/// for the account, its removal asked meanwhile or not
+pub fn began(
+    accounts: &Accounts,
+    account: &str,
+    device: &str,
+    purpose: commonty_accounts_core::policy::Purpose,
+    now: u64,
+) -> Result<(), String> {
+    let (account, device) = (key(account)?, key(device)?);
+    if !accounts.access(&account, purpose, now) {
+        return Err("this account may not do that".into());
+    }
+    speaks(accounts, &account, &device)
+}
+
+fn speaks(accounts: &Accounts, account: &[u8; 32], device: &[u8; 32]) -> Result<(), String> {
+    if !commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, account, device) {
         return Err("signing device does not speak for this account".into());
     }
     Ok(())
+}
+
+/// What a device whose removal waits is told
+pub const REMOVING: &str = "This device is being removed. Until that is decided it can list and stop what runs, nothing else. To keep it, decide the removal with your recovery key (Settings, Removals waiting).";
+
+/// What a device may still ask while its removal waits: to see what the
+/// account has and to stop it (accounts.md, Who may do what). Every operation
+/// has its place here by name, some by what they are to do; one that is not
+/// named is not open. A member winding down (`Purpose::ReadExisting`) may
+/// more: delete, restore, take back.
+pub fn stays_open(operation: &str, payload: &str) -> bool {
+    let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
+    match operation {
+        // lists and states
+        "computers" | "games" | "image-builds" | "box-status" | "job-status" | "job-placed" | "inspect" | "inspect-effect"
+        | "target" | "runner-owner" | "git-placement" | "ticket-pending" | "pin-unowned" => true,
+        // an end to what runs
+        "job-stop" | "cancel" | "oidc-end" => true,
+        "computer-change" | "game-change" => read(payload)["do"] == "stop",
+        "box-owner" => read(payload)["body"].as_str().is_some_and(|body| read(body)["change"] == "pause"),
+        _ => false,
+    }
+}
+
+/// What a device that was removed is told
+pub const REMOVED: &str = "This device was removed from its account. Set it up again to use it.";
+
+/// `device` speaks for `account` in the replayed log, and no removal of it
+/// waits. Every place that takes a person's device asks here, and nowhere
+/// else reads the sign-in list (tests/devices.rs).
+pub fn current(accounts: &Accounts, account: &[u8; 32], device: &[u8; 32]) -> Result<(), String> {
+    asks(accounts, account, device, false)
+}
+
+/// The same for a request: `open`, one that stays open while its removal waits
+pub fn asks(accounts: &Accounts, account: &[u8; 32], device: &[u8; 32], open: bool) -> Result<(), String> {
+    use commonty_accounts_core::signin;
+    speaks(accounts, account, device)?;
+    if open {
+        return Ok(());
+    }
+    signin::may_in(&accounts.signin, account, &[], device, signin::Power::Grant).map_err(|_| REMOVING.into())
+}
+
+/// The account `device` speaks for now, allowed `purpose` (`open`: `asks`)
+pub fn account_of(accounts: &Accounts, device: &[u8; 32], purpose: commonty_accounts_core::policy::Purpose, open: bool, now: u64) -> Option<[u8; 32]> {
+    let w = accounts.signin.accounts.iter().find(|w| commonty_accounts_core::signin::speaks(w, device))?;
+    (accounts.access(&w.account, purpose, now) && asks(accounts, &w.account, device, open).is_ok()).then_some(w.account)
+}
+
+/// Before any request by `device` is read: refused in words once it is
+/// removed, and while its removal waits unless the request stays `open`. A
+/// key of no account (a box, an owner's per-box key) passes.
+pub fn not_removed(accounts: &Accounts, device: &[u8; 32], open: bool) -> Result<(), String> {
+    use commonty_accounts_core::signin;
+    for w in &accounts.signin.accounts {
+        if w.removed.contains(device) {
+            return Err(crate::admin::refuse(403, "device-removed", REMOVED));
+        }
+        if !open && signin::pending_since(&w.pending, device).is_some() {
+            return Err(crate::admin::refuse(403, "being-removed", REMOVING));
+        }
+    }
+    Ok(())
+}
+
+/// The device that sent a job asks about it, or cancels it: only while it
+/// speaks for the job's own account, its removal asked or not (`stays_open`),
+/// and never with the names log away. What its account may still submit is not asked: a member winding
+/// down reads and cancels what they have.
+pub fn own_job(accounts: Option<(&Accounts, u64)>, state: &State, job: &str, device: &str) -> Result<(), String> {
+    use crate::admin::refuse;
+    let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+    let job = state.jobs.get(job).filter(|j| j.scope.result_key == device).ok_or("not this job's subject")?;
+    asks(accounts, &key(&job.scope.account)?, &key(device)?, true).map_err(|e| refuse(403, "not-speaker", &e))
 }
 
 pub fn approval_scope(result: &AttemptResult) -> Result<String, String> {

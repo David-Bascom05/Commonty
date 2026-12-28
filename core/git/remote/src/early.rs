@@ -104,14 +104,29 @@ impl BufRead for Start<'_> {
 
 impl<'a> Start<'a> {
     pub fn new(from: Box<dyn Read + 'a>) -> Result<Start<'a>, String> {
-        let mut s = Start { from, got: vec![], at: 0, limit: 12, end: 12, objects: 0, total: 0 };
+        Start { from, got: vec![], at: 0, limit: 12, end: 12, objects: 0, total: 0 }.begun()
+    }
+
+    /// One whose bytes are given as they come (`feed`), `first` the first
+    pub fn of(first: Vec<u8>) -> Result<Start<'static>, String> {
+        let limit = first.len();
+        Start { from: Box::new(std::io::empty()), got: first, at: 0, limit, end: 12, objects: 0, total: 0 }.begun()
+    }
+
+    pub fn feed(&mut self, more: &[u8]) {
+        self.got.extend_from_slice(more);
+        self.limit = self.got.len();
+    }
+
+    fn begun(mut self) -> Result<Start<'a>, String> {
+        let s = &mut self;
         let mut head = [0; 12];
         s.read_exact(&mut head).map_err(|e| e.to_string())?;
         if head[..8] != *b"PACK\0\0\0\x02" {
             return Err("not a pack".into());
         }
         s.total = u32::from_be_bytes([head[8], head[9], head[10], head[11]]);
-        Ok(s)
+        Ok(self)
     }
 
     /// Reads on to `to` bytes or its last object; one that goes past `to` is
@@ -127,6 +142,16 @@ impl<'a> Start<'a> {
             self.objects += 1;
         }
         Ok(())
+    }
+
+    /// All that came
+    pub fn bytes(self) -> Vec<u8> {
+        self.got
+    }
+
+    /// How many bytes came
+    pub fn came(&self) -> usize {
+        self.got.len()
     }
 
     pub fn whole(&self) -> bool {
@@ -161,16 +186,23 @@ impl<'a> Start<'a> {
         Ok(b[0])
     }
 
-    /// The pack up to here, as one of its own
-    pub fn cut(&self) -> Option<Vec<u8>> {
+    /// The pack up to here, as one of its own, lent to `use_it`: written over
+    /// what came and put back, so a large one is never held twice
+    pub fn cut<T>(&mut self, use_it: impl FnOnce(&[u8]) -> T) -> Option<T> {
         use sha1::{Digest, Sha1};
         if self.objects == 0 {
             return None;
         }
-        let mut out = self.got[..self.end].to_vec();
-        out[8..12].copy_from_slice(&self.objects.to_be_bytes());
-        let sum = Sha1::digest(&out);
-        out.extend_from_slice(&sum);
+        let (end, came) = (self.end, self.got.len());
+        self.got.resize(came.max(end + 20), 0);
+        let (count, past) = (self.total.to_be_bytes(), self.got[end..end + 20].to_vec());
+        self.got[8..12].copy_from_slice(&self.objects.to_be_bytes());
+        let sum = Sha1::digest(&self.got[..end]);
+        self.got[end..end + 20].copy_from_slice(&sum);
+        let out = use_it(&self.got[..end + 20]);
+        self.got[8..12].copy_from_slice(&count);
+        self.got[end..end + 20].copy_from_slice(&past);
+        self.got.truncate(came);
         Some(out)
     }
 }
@@ -184,6 +216,43 @@ mod tests {
         let o = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=ann", "-c", "user.email=ann@example.org", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8(o.stdout).unwrap().trim().to_string()
+    }
+
+    // a push whose folders stand behind large files: its first part has every
+    // folder's list, the README and the small files; nothing is left out
+    #[test]
+    fn what_is_looked_at_first_is_pushed_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        std::fs::create_dir_all(work.join("assets")).unwrap();
+        std::fs::create_dir_all(work.join("src/deep er")).unwrap();
+        git(&work, &["init", "-q", "-b", "main"]);
+        let noise = |n: u64| (0..1u64 << 14).flat_map(|i| *blake3::hash(&(n << 32 | i).to_le_bytes()).as_bytes()).collect::<Vec<u8>>();
+        for n in 0..3 {
+            std::fs::write(work.join(format!("assets/{n}.bin")), noise(n)).unwrap();
+            std::fs::write(work.join("src/deep er/größe.rs"), format!("fn n{n}() {{}}\n")).unwrap();
+            std::fs::write(work.join("zoom.md"), format!("Zoom {n}\n")).unwrap();
+            std::fs::write(work.join("readme.md"), format!("# Shed {n}\n").repeat(500)).unwrap();
+            git(&work, &["add", "-A"]);
+            git(&work, &["commit", "-qm", &format!("Change {n}")]);
+        }
+        git(&work, &["tag", "-am", "First", "v1", "main~1"]);
+        let id = |r: &str| git(&work, &["rev-parse", r]);
+        let (tip, tag) = (id("main"), id("v1"));
+        let (pack, objects) = Git::at(&work.join(".git")).pack(&[tip.clone(), tag.clone()], &[]).unwrap();
+        assert_eq!(objects as usize, git(&work, &["rev-list", "--objects", "--all"]).lines().count());
+        let mut s = Start::new(Box::new(&pack[..])).unwrap();
+        s.read_to(64 << 10).unwrap();
+        let bare = tmp.path().join("first.git");
+        crate::gixops::init_bare(&bare).unwrap();
+        s.cut(|cut| Git::at(&bare).index_pack(cut)).unwrap().unwrap();
+        for here in ["main", "main~2", "v1", "main^{tree}", "main:src/deep er", "main:readme.md", "main:src/deep er/größe.rs", "main:zoom.md", "main~2:src"] {
+            assert!(crate::gixops::has(&bare, &id(here)), "{here} is not in the first part");
+        }
+        assert!(!crate::gixops::has(&bare, &id("main:assets/0.bin")));
+        // the next push has only what is new
+        let (_, more) = Git::at(&work.join(".git")).pack(std::slice::from_ref(&tip), &[id("main~1")]).unwrap();
+        assert_eq!(more as usize, git(&work, &["rev-list", "--objects", "main", "^main~1"]).lines().count());
     }
 
     // every cut of a pack full of changes opens with git, and with what a
@@ -207,13 +276,13 @@ mod tests {
         let (pack, objects) = Git::at(&work.join(".git")).pack(std::slice::from_ref(&tip), &[]).unwrap();
         let mut s = Start::new(Box::new(&pack[..])).unwrap();
         assert_eq!(s.total, objects);
-        assert!(s.cut().is_none());
+        assert!(s.cut(|_| ()).is_none());
         let mut cuts = 0;
         for to in (0..pack.len()).step_by(pack.len() / 60).chain([pack.len()]) {
             let before = s.objects;
             s.read_to(to).unwrap();
             assert!(s.got.len() <= to.max(12), "read {} of {to}", s.got.len());
-            let Some(cut) = s.cut().filter(|_| s.objects > before) else { continue };
+            let Some(cut) = s.cut(<[u8]>::to_vec).filter(|_| s.objects > before) else { continue };
             cuts += 1;
             for phone in [false, true] {
                 let bare = tmp.path().join(format!("{to}-{phone}.git"));
@@ -223,7 +292,17 @@ mod tests {
             }
         }
         assert!(cuts >= 5 && s.whole(), "{cuts} cuts, {} of {objects}", s.objects);
-        assert_eq!(s.cut().unwrap(), pack);
+        assert_eq!(s.cut(<[u8]>::to_vec).unwrap(), pack);
+        // one given as it comes is cut the same, and is whole again after
+        let (first, rest) = pack.split_at(pack.len() / 3);
+        let mut fed = Start::of(first.to_vec()).unwrap();
+        fed.read_to(first.len()).unwrap();
+        let cut = fed.cut(<[u8]>::to_vec).unwrap();
+        assert!(cut.len() <= first.len() + 20 && !fed.whole());
+        fed.feed(rest);
+        fed.read_to(pack.len()).unwrap();
+        assert!(fed.whole());
+        assert_eq!(fed.bytes(), pack);
         // one that ends early says so, and is no pack past its last object
         let mut short = Start::new(Box::new(&pack[..pack.len() / 2])).unwrap();
         assert!(short.read_to(pack.len()).is_err());

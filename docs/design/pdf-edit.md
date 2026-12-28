@@ -62,17 +62,30 @@ with who made it, its comment and the answers to it.
   be changed and undone without the page drawn again
   (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, notes, drawings, plain text
   boxes, for reading too. Other kinds are in the picture as they look, and cannot be changed yet.
-- `Mark` in the viewer's bar, where the app says the file can be saved. A drag takes whole words, in the order
+- Mark up in the viewer's bar, and Text and Signature under Fill and sign, where the app says the file can be saved. A drag takes whole words, in the order
   the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
   colour. On a page without words, such as a scan, a drag makes a box. A finger moving down scrolls. The arrow
   keys go from word to word, with Shift over several, and Enter highlights.
+- A line under or through words is the PDF's own `Underline` or `StrikeOut`, taken as a highlight is, in the pens'
+  colours. Its places are written as the words are read, however the page is turned. One whose words now run up or down
+  the page is left to the picture, as are wavy lines.
 - A note is the PDF's own `Text` annotation: a sign on the page, and its words in a popup, plain text only. Our
   sign is upright however the page is turned. A highlight can hold words too, its comment. While reading, a
   click on either shows them, with who wrote them and what others answered. Answers go with what they answer.
   Who made a note is not written into the file.
-- A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 2 points
+- An answer is the PDF's own `Text` annotation with `/IRT`, the mark it answers, and hidden, as other programs write
+  theirs, so that none draws a sign for it. Any mark can be answered but a text or a stamp, whose words are the page's,
+  and not before it is saved. One answer can be taken off: what answered it then answers the mark. Who wrote an answer
+  is not written into the file either.
+- Comments in the viewer's bar lists the marks that hold words, or answers, page after page (`comments`, in portions as
+  the search is). One leads to its place. A mark that says nothing is not in it.
+- A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 1, 2 or 4 points
   wide, round ends; a click is a dot. One finger draws and two scroll. There is no drawing from the keyboard;
   a line drawn can be picked, coloured and deleted from it. At most 50,000 points a drawing.
+- A shape is the PDF's own `Line`, with `/LE` for an arrow's head, `Square` or `Circle`: a line 1, 2 or 4 points
+  wide, and nothing in it. A picked one is held by its ends or corners. Enter puts one in the middle of what is seen,
+  and the arrow keys move it, with Shift its end. Another program's that is filled, dashed, clouded, measured or has
+  another head stays in the picture as it looks, and cannot be changed yet.
 - Text on the page is the PDF's own `FreeText` annotation, in Helvetica, which every program has: no font goes
   into the file. It has the letters of Western Europe only, and another letter is refused with which one, before
   it is on the page. `lines.rs` breaks lines, for the window too (`lay`), and is where another font would go.
@@ -95,7 +108,7 @@ with who made it, its comment and the answers to it.
 ## The page's own text (`retype.rs`)
 
 `typed` says which lines of a page can be changed, and `retype` changes them; the window's half is
-`app/web/shared/pdf/retype.js`, opened with Edit text under More. Tests: `tests/retype.rs`.
+`app/web/shared/pdf/retype.js`, opened with Edit text in the bar. Tests: `tests/retype.rs`.
 
 - A line is what the page writes one after another at one height. Spaces that are only left out between words are
   shown as spaces. Text in a form (`Do`), aslant, unseen, of a Type 3 font, or that does not say what it reads as is
@@ -116,7 +129,7 @@ with who made it, its comment and the answers to it.
 ## Forms
 
 `fields` says where a form is filled in and `fill` puts values there (`core/pdf/edit/src/forms.rs`); the window's
-half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has only for a PDF with a form.
+half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign has only for a PDF with a form.
 
 - Text, tick boxes, one of several, and lists. Not offered: what the form locks, passwords (they would be kept in
   the file), buttons, and signatures.
