@@ -97,7 +97,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 /* the picked issues' properties, where an opened issue has its own */
 @media (min-width: 721px) { .pj-page.picking { grid-template-columns: 248px minmax(0, 1fr) 300px; } }
 .pj-picked { display: flex; flex-direction: column; gap: 2px; box-sizing: border-box; min-width: 0; padding: var(--s3) var(--s4) 88px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); }
-.pj-picked .head { display: flex; align-items: center; justify-content: space-between; min-height: 36px; padding-left: 9px; margin-bottom: var(--s1); }
+.pj-picked .head { display: flex; align-items: center; justify-content: space-between; min-height: 36px; padding-left: 9px; margin-bottom: var(--s1); } .pj-picked .head .out { flex: 1; margin-left: var(--s2); color: var(--ink-3); font-size: var(--t-sm); }
 .pj-picked .foot { margin-top: var(--s3); padding: var(--s3) 0 0 5px; border-top: 1px solid var(--line); }
 .pj-marks { display: inline-flex; align-items: center; gap: 3px; } .pj-marks .pj-avatar { box-shadow: 0 0 0 2px var(--panel); } .pj-marks .pj-avatar + .pj-avatar { margin-left: -9px; }
 c-button.pj-delete > button { color: var(--danger); }

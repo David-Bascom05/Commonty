@@ -399,7 +399,8 @@ links         Git links, page links, attachments (Integrations)
 - Picked issues have the panel an opened issue has: each property once, with
   the value they agree on, or the different ones' marks and "Mixed"; a label
   only some have is dashed. A change there goes to all of them, and one Undo
-  takes it back. Of issues of several teams, only what teams have in common is
+  takes it back. Picked ones that a filter or a folded group hides stay picked,
+  and it says how many are out of view. Of issues of several teams, only what teams have in common is
   there. It covers no issue: at 860 px of width and less it stands under the
   list, and on a phone over the page's end, with the issue the keyboard is at
   scrolled clear of it. There the list's end goes up by the sheet's height, so

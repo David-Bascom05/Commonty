@@ -448,7 +448,9 @@ function showPicked(panel, down) {
 function pickedPanel() {
   const ids = [...selected].filter(shownRow);
   if (!ids.length) return null;
-  const head = el("div", { className: "head" }, el("strong", { text: ids.length === 1 ? "1 issue" : `${ids.length} issues` }),
+  // a filter or a folded group hides some: a change here reaches those too
+  const out = ids.length - new Set(shownRows.filter((id) => selected.has(id))).size;
+  const head = el("div", { className: "head" }, el("strong", { text: ids.length === 1 ? "1 issue" : `${ids.length} issues` }), out ? el("span", { className: "out", text: `${out} out of view` }) : "",
     el("c-iconbutton", { icon: "x", label: "Pick none (Esc)", size: "small", onclick: () => { selected = new Set(); draw(); } }));
   const panel = (...inside) => el("aside", { className: "pj-picked", ariaLabel: "Picked issues" }, head, ...inside);
   if (place.scope === "deleted") return panel(act("Restore", () => restoreIssues(ids)));

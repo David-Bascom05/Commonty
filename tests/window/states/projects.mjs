@@ -247,6 +247,11 @@ async function picked(p, width) {
     row("i3").querySelector(".pj-pick-box").click(); await wait(30);
     no("they agree: " + say("Status"), say("Status") === "Status: Todo");
     no("they agree: " + say("Project"), say("Project") === "Project: Move");
+    { const strong = () => panel().querySelector("strong").textContent, fold = () => { const f = all(".pj-list:not(.away) .pj-group").find((h) => h.dataset.key === row0).querySelector(".pj-fold"); f.click(); };
+      const row0 = [...all(".pj-list:not(.away) .pj-group")].filter((h) => h.compareDocumentPosition(row("i1")) & 4).at(-1).dataset.key, out = () => panel().querySelector(".head .out")?.textContent;
+      no("issues in view are said to be out of it", strong() === "2 issues" && !out());
+      fold(); await wait(40); no("picked issues out of view are not told: " + strong() + ", " + out(), !row("i1") && strong() === "2 issues" && out() === "2 out of view");
+      fold(); await wait(40); no("they are told still, back in view", row("i1") && !out()); document.activeElement.blur(); }
     no("mixed: " + say("Priority"), say("Priority") === "Priority: mixed: High, none" && document.querySelector('.pj-picked [data-prop="Priority"] .w').textContent === "Mixed" && all('.pj-picked [data-prop="Priority"] .pj-prio').length === 2);
     no("some labels: " + say("Labels"), say("Labels") === "Labels: home (some)" && document.querySelector(".pj-picked .pj-label.some"));
     const r = panel().getBoundingClientRect(), list = document.querySelector(".pj-list:not(.away)").getBoundingClientRect();
