@@ -234,6 +234,7 @@ WRITES = {
     # storage or a box has it, and it is asked for again
     "app/music/src/music.rs": (1, 2, "no: a song is still at its source until storage has it; the file: made from the keys; playlists, settings and marks are in core's saves"),
     "app/music/src/catalogue/keep.rs": (1, 0, "yes: recent searches and what was played from a catalogue, kept on this device alone; the rest: no, the catalogues' answers, asked again"),
+    "app/music/src/music_family.rs": (0, 4, "yes: a change of an organisation's library, when its storage refuses: the person is told and nothing of it is half there; a song is still at its source. Two of the four only read"),
     "app/music/src/music_lookup.rs": (1, 0, "no: which songs were looked up already"),
     "app/ai/src/lib.rs": (0, 2, "no: a chat deleted for good, and a message too large for a save, put into storage at once"),
     "app/mail/src/texts.rs": (5, 0, "no: the words mail is found by, made again from it"),
@@ -253,6 +254,8 @@ WRITES = {
     "core/git/remote/src/app.rs": (8, 0, "no: lists, copies and archives made from the repositories, and which delete they are from"),
     "core/git/remote/src/stars.rs": (1, 0, "no: which stars still are to say whether the list shows"),
     "core/git/remote/src/mirrors.rs": (1, 0, "no: when a copy was last used"),
+    "core/git/remote/src/front.rs": (1, 0, "no: with which large packs a repository's first page was made; if lost, it is made again"),
+    "core/git/remote/src/whole.rs": (1, 0, "no: which packs a repository has here and was made from, read again from them"),
     "core/git/remote/src/area.rs": (1, 0, "no: a file fetched and checked"),
     "core/git/remote/src/lfs.rs": (1, 0, "no: a file fetched"),
     "core/git/remote/src/packages.rs": (1, 0, "no: a file fetched"),
