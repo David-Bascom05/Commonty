@@ -72,6 +72,9 @@ pub enum Op {
     // Never taken through the Cloudflare relay: which boxes hold copies of
     // one thing is not Cloudflare's to see
     Place = 29,
+    // a guest's device asks which game servers it reaches (my_servers.rs):
+    // the one request a box takes from a key no owner it serves lists
+    Servers = 30,
 }
 
 impl Op {
@@ -106,6 +109,7 @@ impl Op {
             27 => Op::RecoveryCommitListed,
             28 => Op::Home,
             29 => Op::Place,
+            30 => Op::Servers,
             _ => return None,
         })
     }

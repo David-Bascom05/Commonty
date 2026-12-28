@@ -9,7 +9,7 @@
 use crate::addr::{NetId, Tag};
 use crate::dns::{self, Names};
 use crate::packet;
-use crate::rules::{self, Network};
+use crate::rules::{self, Network, Open, Role};
 use bytes::{Bytes, BytesMut};
 use commonty_transport::{Conn, Kind, NodeAddr, NodeKey, Peer, SendHalf, Transport};
 use std::collections::HashMap;
@@ -95,6 +95,8 @@ pub struct Router {
     connections: Arc<Semaphore>,
     dials: Arc<Semaphore>,
     readers: Arc<Semaphore>,
+    // what guests may reach of the game servers this key carries
+    open: RwLock<HashMap<(Tag, String), Open>>,
     wake: RwLock<Option<Wake>>,
     woken: Mutex<HashMap<String, std::time::Instant>>,
     /// packets refused (by rule, by address or as unknown), for tests and logs
@@ -130,6 +132,7 @@ impl Router {
             connections: Arc::new(Semaphore::new(CONNECTIONS)),
             dials: Arc::new(Semaphore::new(CONNECTIONS)),
             readers: Arc::new(Semaphore::new(READERS)),
+            open: Default::default(),
             wake: RwLock::new(None),
             woken: Mutex::new(HashMap::new()),
             refused: Default::default(),
@@ -182,6 +185,9 @@ impl Router {
         self.locals.lock().unwrap_or_else(|e| e.into_inner()).retain(|(tag, node), _| {
             v.by_tag.get(tag).is_some_and(|&i| v.nets[i].nodes.iter().any(|n| n.key() == *node && n.carrier == self.me))
         });
+        self.open.write().unwrap_or_else(|e| e.into_inner()).retain(|(tag, node), _| {
+            v.by_tag.get(tag).is_some_and(|&i| v.nets[i].nodes.iter().any(|n| n.key() == *node && n.carrier == self.me))
+        });
     }
 
     /// Where carriers may be reached (from the signed boxes list); a key with
@@ -208,6 +214,34 @@ impl Router {
         let (tx, rx) = mpsc::channel(QUEUE);
         locals.insert(key, tx);
         Some(Port { net: *net, node: node.to_string(), rx })
+    }
+
+    /// The ports of a game server this key carries that its guests reach;
+    /// until they are said, none. False for a node not carried here.
+    pub fn open(&self, net: &NetId, node: &str, ports: Open) -> bool {
+        let v = self.view();
+        let here = v.by_tag.get(&net.tag()).is_some_and(|&i| v.nets[i].nodes.iter().any(|x| x.key() == node && x.carrier == self.me && x.role == Role::Hub));
+        if here {
+            self.open.write().unwrap_or_else(|e| e.into_inner()).insert((net.tag(), node.to_string()), ports);
+        }
+        here
+    }
+
+    // whether `p` may go from node `a` to node `b`, where one is a guest and
+    // the other a server carried here; the guest's own device leaves it to
+    // the server's box
+    fn ports_allow(&self, tag: &Tag, n: &Network, a: usize, b: usize, p: &[u8]) -> bool {
+        let (x, y) = (&n.nodes[a], &n.nodes[b]);
+        let (server, answer) = match (x.role, y.role) {
+            (Role::Guest, _) => (y, false),
+            (_, Role::Guest) => (x, true),
+            _ => return true,
+        };
+        if server.carrier != self.me {
+            return true;
+        }
+        let open = self.open.read().unwrap_or_else(|e| e.into_inner());
+        rules::guest_may(open.get(&(*tag, server.key())), p, answer)
     }
 
     /// The nodes this key carries now, as (network, `name.owner`).
@@ -286,6 +320,9 @@ impl Router {
             return;
         }
         let Some(b) = rules::route(n, a, src, dst) else { return self.refuse() };
+        if !self.ports_allow(&tag, n, a, b, &p) {
+            return self.refuse();
+        }
         let to = &n.nodes[b];
         if to.carrier == self.me {
             return self.deliver(&tag, &to.key(), p);
@@ -459,8 +496,8 @@ impl Router {
         let Some(&ni) = v.by_tag.get(&tag) else { return self.refuse() };
         let n = &v.nets[ni];
         let Some((src, dst)) = packet::addrs(&p) else { return self.refuse() };
-        let Some((_, b)) = rules::admit(n, from, src, dst) else { return self.refuse() };
-        if n.nodes[b].carrier != self.me {
+        let Some((a, b)) = rules::admit(n, from, src, dst) else { return self.refuse() };
+        if n.nodes[b].carrier != self.me || !self.ports_allow(&tag, n, a, b, &p) {
             return self.refuse();
         }
         self.deliver(&tag, &n.nodes[b].key(), p);
