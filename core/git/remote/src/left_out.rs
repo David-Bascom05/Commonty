@@ -47,8 +47,9 @@ impl Held {
     /// `gone` picks by directory and name
     pub fn named(&self, c: &mut dyn Storage, repo: &str, public: bool, gone: &dyn Fn(&str, &str) -> bool) -> Result<BTreeSet<String>, String> {
         let (owner, signers) = (c.owner(), c.signers());
+        let tmp = c.dir().join("git-lfs-tmp");
         let mut out = BTreeSet::new();
-        let (l, packs) = {
+        {
             let mut a = self.over(area(c, repo, public));
             for (run, r) in crate::ci::newest(&mut a, &owner, repo, &signers) {
                 if !r.deleted && !gone("ci", &run) {
@@ -66,11 +67,9 @@ impl Held {
             of::<crate::packages::Package>(&mut a, &owner, repo, &signers, gone, &mut out);
             of::<crate::caches::Cache>(&mut a, &owner, repo, &signers, gone, &mut out);
             let l = crate::repo::Loaded::load(&mut a, &owner, repo, &signers);
-            let packs = a.all_packs()?;
             a.whole()?;
-            (l, packs)
-        };
-        out.extend(crate::repo::objects_in(c, &l, &packs)?);
+            out.extend(crate::repo::objects_in(&mut a, &l, &tmp)?);
+        }
         Ok(out)
     }
 }
