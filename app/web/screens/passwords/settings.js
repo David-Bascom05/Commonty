@@ -89,7 +89,8 @@ export async function openWith(veil, cancel, action, done) {
     below: earlier ? [leave, cancel] : [cancel],
     unlock: earlier ? (pin) => openWith(veil, cancel, { ...action, earlier: pin }, done) : without,
   }));
-  veil.querySelector("c-pin, c-button")?.focus?.();
+  // an Enter still held from the PIN lets nothing go
+  (earlier ? veil.querySelector("c-pin") : cancel)?.focus?.();
 }
 export const lockCancel = (onclick) => el("c-button", { label: "Cancel", variant: "secondary", full: true, onclick });
 export function escCancels(veil, cancel) {

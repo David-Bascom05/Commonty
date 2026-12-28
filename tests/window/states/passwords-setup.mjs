@@ -96,6 +96,8 @@ await test("what nothing opens is said before it goes, and Cancel leaves it", fa
   await ask(p, press, "window.__nothingOpens = true");
   await p.until(`${over}?.textContent.includes("cannot be opened any more. Every saved entry is still there.")`, "said");
   assert.equal(await p.run(`!!${over}.querySelector("c-pin")`), false);
+  await wait(p);
+  assert.equal(await p.run("document.activeElement.textContent.trim()"), "Cancel", "Enter held down is no yes");
   await press(second("Cancel"), "Cancel");
   await p.until(`!${over} && document.querySelector(".home-page .app")`, "Home");
   assert.equal(await p.run("window.__asked.length"), 1, "and nothing was done");
