@@ -31,7 +31,7 @@ impl Generate for Made {
     fn generate(&self, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
         let away = self.who().away();
         // a company gets the app's name and the guides, and nothing of the page
-        if away && r.prompt.ends_with("how do I share an album?") && r.prompt.contains("(The page open now: AI)") && r.prompt.contains("\nguide:apps/photos/albums") {
+        if away && r.prompt.ends_with("how do I share an album?") && r.prompt.contains("it means AI. Else") && r.prompt.contains("\nguide:apps/photos/albums") {
             let text = "You choose who sees it.\n[guide:apps/photos/albums]";
             for w in text.split_inclusive(' ') {
                 said(w);
