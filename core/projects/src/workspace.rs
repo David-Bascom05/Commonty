@@ -491,6 +491,7 @@ impl Workspace {
                     "created" => i.creator == self.me && !kind.is_some_and(|k| k.closed()),
                     "subscribed" => self.personal.subscribed(&i.id) && !kind.is_some_and(|k| k.closed()),
                     "backlog" => kind == Some(StatusKind::Backlog),
+                    "planned" => matches!(kind, Some(StatusKind::Unstarted | StatusKind::Started)),
                     "active" => kind.is_some_and(|k| k != StatusKind::Triage && !k.closed()),
                     "cycle" => current.is_some() && cycle_fn(i) == current,
                     s if s.starts_with("project:") => i.project.as_deref() == Some(&s[8..]),
@@ -1289,7 +1290,16 @@ impl Workspace {
                 let mine: Vec<Issue> = issues.iter().filter(|i| rules::shown_cycle(tm, &cycles, i, day).0.as_deref() == Some(&c.id)).cloned().collect();
                 let carried = issues.iter().filter(|i| rules::shown_cycle(tm, &cycles, i, day) == (Some(c.id.clone()), true)).count();
                 let (n, done, est, est_done) = Self::progress(tm, &mine);
-                json!({ "id": c.id, "number": c.number, "start": c.start, "end": c.end, "current": c.start <= day && day <= c.end,
+                let started = mine.iter().filter(|i| tm.status_kind(&i.status) == Some(StatusKind::Started)).count();
+                // who has how much of it, the most first, what nobody has last
+                let mut by: std::collections::BTreeMap<Option<String>, Vec<Issue>> = Default::default();
+                for i in &mine {
+                    by.entry(i.assignee.clone()).or_default().push(i.clone());
+                }
+                let mut people: Vec<_> = by.into_iter().map(|(who, has)| (who, Self::progress(tm, &has))).filter(|(_, p)| p.0 > 0).collect();
+                people.sort_by_key(|(who, p)| (who.is_none(), std::cmp::Reverse(p.0)));
+                let people: Vec<Value> = people.into_iter().map(|(who, p)| json!([who, p.1, p.0])).collect();
+                json!({ "started": started, "people": people, "id": c.id, "number": c.number, "start": c.start, "end": c.end, "current": c.start <= day && day <= c.end,
                         "past": c.end < day, "issues": n, "done": done, "estimate": est, "estimateDone": est_done, "carried": carried })
             })
             .collect();
