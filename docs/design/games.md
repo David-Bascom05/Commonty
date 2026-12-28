@@ -216,11 +216,22 @@ What a guest's key may reach:
   through our relays. Any other (new, or its server moved) sends the same to
   any box as a signed frame (`Op::Servers`), its answer sealed to a one-time
   key in it, so whoever carries it reads neither a server nor a relay.
-- The device checks the placement's signature and that it names a server
-  the guest accepted, and the box against the signed boxes list. It makes
-  its network of those two nodes alone. It asks again when a connection
-  ends and twice a day (a placement lasts 36 hours), so a server that moved
-  is found.
+- The device (`app/device/src/my_servers.rs`) checks the placement's
+  signature and time, its box against the signed boxes list, and that both
+  addresses are those the names make: the box's word is only whether an IPv4
+  address is this node's or a namesake's. It makes its network of those two
+  nodes alone (`Keeper::set_given`), and takes the fleet's relays from the
+  answer, for no box gives a guest the reach book. A server its own records
+  lack is listed too: the answer to an accept can be lost, and boxes hold
+  grants only as the names key signed them.
+- It asks after an accept and a leave, when a connection to a server's box
+  ends or its page is not answered (at most every 15 minutes), and twice a
+  day (a placement lasts 36 hours), so a server that moved is found. The
+  server's own box first, then up to three others by frame; while none
+  answers, from every two minutes to every two hours.
+- A server is off the list once its own box, or two boxes, answer without
+  it: one that is behind empties no list. The last answer is kept on the
+  device, so the list and the networks are there at the next start.
 - First contact, while no box knows the device: through the storage
   Worker's relay, which passes this one ask and nothing else for a key that
   is no member's. The chain in it must be at a root in force in the users
@@ -248,8 +259,8 @@ The ledger:
   left stays, empty.
 - Members' devices read and offer both, for boxes of an earlier release know
   only the whole one. It goes once no box or app needs it.
-- Until "my servers" is built, a guest taken off a server is off its network
-  at once, but their own app still lists it.
+- A guest taken off a server is off its network at once; their own app
+  stops listing it with its next ask, which the ended connection brings on.
 
 The relays:
 

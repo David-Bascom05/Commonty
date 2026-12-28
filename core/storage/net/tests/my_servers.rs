@@ -18,7 +18,7 @@ use commonty_storage::boxes::DirStore;
 use commonty_storage::keys::{GenKeys, Keys};
 use commonty_storage_net::disks::{DiskServers, Handle};
 use commonty_storage_net::feed::BoxGate;
-use commonty_storage_net::my_servers::{asking, MyServers};
+use commonty_storage_net::my_servers::{self, asking, MyServers};
 use commonty_storage_net::arbiter::{addrs_message, relay_message};
 use commonty_storage_net::reach::{vouch_message, Book, Record};
 use commonty_storage_net::relay_gate::BoxGuests;
@@ -234,4 +234,101 @@ fn whoever_reaches_nothing_hears_the_same_as_a_stranger() {
     let mut none = w;
     none.server = DiskServers::new(key(HERE), vec![], vec![]);
     assert_eq!(sent(&none, &none.gus.device, bare, now()).status, Status::Refused);
+}
+
+// The device's side: it takes only what checks out, whatever box answered,
+// and is then on a network of two nodes that reach each other
+#[test]
+fn a_guests_device_takes_only_what_checks_out() {
+    let w = world();
+    let (me, t) = (public(&w.gus.device), now());
+    let (control, boxes) = (key(CONTROLLER).verifying_key(), [public(&key(HERE)), public(&key(THERE))]);
+    let got = ask(&w, &w.gus.device, &w.gus.chain, &w.his);
+    let s = &got["servers"][0];
+    let take = |v: &Value| my_servers::mine(v, &me, &control, &boxes, t);
+    let m = take(s).unwrap();
+    assert_eq!((m.thing.as_str(), m.carrier), (game_thing(&w.alice.id(), "craft").as_str(), boxes[1]));
+    // the same two nodes, and the same rule, as on the server's box
+    let nets = w.keeper.networks(t);
+    let there = nets.iter().find(|n| n.id == m.network.id).unwrap();
+    assert!(m.network.nodes.iter().all(|n| there.nodes.contains(n)), "{:?}", m.network);
+    assert!(commonty_network::rules::may(&m.network, 0, 1) && commonty_network::rules::may(&m.network, 1, 0));
+    // an address a namesake has: gone here too, and nothing else of it
+    let mut clash = s.clone();
+    clash["me"]["v4"] = Value::Null;
+    assert_eq!(take(&clash).unwrap().network.nodes[1].v4, None);
+
+    let changed = |f: &dyn Fn(&mut Value)| {
+        let mut v = s.clone();
+        f(&mut v);
+        v
+    };
+    let forged = {
+        let mut p: Placement = serde_json::from_str(s["placement"]["placement"].as_str().unwrap()).unwrap();
+        p.carrier = hex::encode(boxes[0]);
+        json!(book::sign(&key(CONTROLLER + 1), &p))
+    };
+    for (why, v) in [
+        ("another server's name", changed(&|v| v["thing"] = json!(game_thing(&w.alice.id(), "cave")))),
+        ("a placement the controller did not sign", changed(&|v| v["placement"] = forged.clone())),
+        ("an address not the name's", changed(&|v| v["server"]["v6"] = v["me"]["v6"].clone())),
+        ("an IPv4 address not the name's", changed(&|v| v["me"]["v4"] = json!("100.64.1.1"))),
+        ("a server under another name", changed(&|v| v["server"]["name"] = json!("bank"))),
+        ("a name that is no label", changed(&|v| v["me"]["owner"] = json!("gus.internal"))),
+        ("nothing", Value::Null),
+    ] {
+        assert_eq!(take(&v), None, "{why}");
+    }
+    assert_eq!(my_servers::mine(s, &me, &control, &boxes[..1], t), None, "a box not on the signed list");
+    assert_eq!(my_servers::mine(s, &me, &control, &boxes, t + 7200), None, "a placement that ran out");
+
+    let worker = public(&key(WORKER));
+    assert_eq!(my_servers::relays(&got, &worker, &boxes, t).len(), 1);
+    assert!(my_servers::relays(&got, &worker, &boxes[..1], t).is_empty(), "a relay of a box not on the list");
+    assert!(my_servers::relays(&got, &public(&key(WORKER + 1)), &boxes, t).is_empty(), "one the Worker did not vouch for");
+
+    // given to the device's keeper: its networks are that, until it runs out
+    let k = Keeper::new(Signers { owner: public(&key(200)), admins: vec![], names: public(&key(NAMES)), controller: public(&key(CONTROLLER)) }, None);
+    let before = k.changes.load(std::sync::atomic::Ordering::SeqCst);
+    k.set_given(Some(vec![(m.until, m.network.clone())]));
+    assert_eq!(k.networks(t), vec![m.network.clone()]);
+    assert!(k.networks(m.until).is_empty());
+    k.set_given(Some(vec![(m.until, m.network)]));
+    assert_eq!(k.changes.load(std::sync::atomic::Ordering::SeqCst), before + 1, "the same again changes nothing");
+}
+
+// asked as the device asks: over HTTP, as the storage Worker's relay takes it
+#[test]
+fn the_ask_goes_as_a_frame_through_a_relay() {
+    use commonty_storage_net::remote::{fleet_routes, RemoteStore};
+    use std::io::{Read, Write};
+    let w = world();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let here = public(&key(HERE));
+    let (chain, his, path) = (w.gus.chain.clone(), w.his.clone(), format!("/relay/send/{}", hex::encode(here)));
+    let asked = std::thread::spawn(move || {
+        let store = RemoteStore::new(here, Arc::new(key(22)), fleet_routes(&here, &[], &url, &[]));
+        my_servers::ask(&store, &asking(&chain, &his))
+    });
+    let (mut c, _) = listener.accept().unwrap();
+    let mut got = Vec::new();
+    let mut b = [0u8; 65536];
+    let (head, body) = loop {
+        let n = c.read(&mut b).unwrap();
+        assert!(n > 0);
+        got.extend_from_slice(&b[..n]);
+        let Some(end) = got.windows(4).position(|x| x == b"\r\n\r\n") else { continue };
+        let head = String::from_utf8_lossy(&got[..end]).to_lowercase();
+        let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).unwrap().trim().parse().unwrap();
+        if got.len() == end + 4 + len {
+            break (head, got[end + 4..].to_vec());
+        }
+    };
+    assert!(head.starts_with(&format!("post {path}")), "{head}");
+    let a = w.server.handle(&body);
+    c.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", a.len()).as_bytes()).unwrap();
+    c.write_all(&a).unwrap();
+    let v = asked.join().unwrap().unwrap();
+    assert_eq!(v["servers"][0]["thing"], json!(game_thing(&w.alice.id(), "craft")));
 }

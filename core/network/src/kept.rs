@@ -427,6 +427,9 @@ pub struct Keeper {
     // what the disk keeps did not all read, and is not written over until it
     // does or is known to be damaged
     owed: std::sync::atomic::AtomicBool,
+    // a guest's device: its networks as a box told it (`set_given`), each
+    // with when it runs out
+    given: RwLock<Option<Vec<(u64, crate::rules::Network)>>>,
     /// how many times what is held changed
     pub changes: std::sync::atomic::AtomicU64,
 }
@@ -551,6 +554,7 @@ impl Keeper {
             signers,
             file: None,
             saving: Mutex::new(()),
+            given: RwLock::new(None),
             owed: Default::default(),
             changes: Default::default(),
         };
@@ -1292,7 +1296,30 @@ impl Keeper {
     }
 
     pub fn networks(&self, now: u64) -> Vec<crate::rules::Network> {
+        if let Some(given) = self.given.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            return given.iter().filter(|(until, _)| *until > now).map(|(_, n)| n.clone()).collect();
+        }
         crate::records::networks(&self.facts(now))
+    }
+
+    /// A guest's device holds too few records to make its networks of: they
+    /// are these from now on, each until its time, as a box told it and it
+    /// checked (games.md, My servers). None: made of the records again.
+    pub fn set_given(&self, nets: Option<Vec<(u64, crate::rules::Network)>>) {
+        let mut g = self.given.write().unwrap_or_else(|e| e.into_inner());
+        if *g != nets {
+            *g = nets;
+            self.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The records of one server's guests held, newest first: each server's
+    /// thing, the record's number, whether `guest` is among them, and the record.
+    pub fn server_records(&self, guest: &Key) -> Vec<(String, u64, bool, Vec<u8>)> {
+        let h = self.held();
+        let mut all: Vec<_> = h.guests_at.iter().map(|(t, a)| (a.version, t.clone(), a.guests.grants.iter().any(|g| &g.guest == guest), a.rec.encode())).collect();
+        all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        all.into_iter().map(|(n, t, on, r)| (t, n, on, r)).collect()
     }
 
     /// How long the log held is, and how many records of each other kind.

@@ -20,7 +20,10 @@ use crate::server::SKEW;
 use crate::wire::{now, Answer, Key, Request, Status};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use commonty_network::addr::{node4, node6, NetId};
+use commonty_network::book::{self, Signed};
 use commonty_network::kept::Rec;
+use commonty_network::rules::{Kind, Network, Node, Role};
 use commonty_storage::account::{Account, MOST_ACCOUNT_BYTES};
 use serde_json::{json, Value};
 
@@ -98,4 +101,65 @@ impl MyServers {
             Err(_) => Answer::status(Status::Bad, "not a key to seal to"),
         }
     }
+}
+
+/// One server of a guest's device, checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mine {
+    pub thing: String,
+    /// its network with the two nodes this device has to do with
+    pub network: Network,
+    /// the box it runs on, by the controller's placement, and until when
+    pub carrier: Key,
+    pub until: u64,
+    /// the controller's count for it: the higher is the newer word
+    pub seq: u64,
+}
+
+/// One server of an answer (`list`), as the device `me` takes it: the
+/// placement is the controller's and still good, its box is one of `boxes`
+/// (the signed list), and both addresses are those the names make. The box's
+/// word is only whether an IPv4 address is this node's or a namesake's.
+pub fn mine(v: &Value, me: &Key, controller: &ed25519_dalek::VerifyingKey, boxes: &[Key], now: u64) -> Option<Mine> {
+    let placed: Signed = serde_json::from_value(v["placement"].clone()).ok()?;
+    let h = book::check(controller, &placed, now)?;
+    let p: book::Placement = serde_json::from_str(&placed.placement).ok()?;
+    if h.kind != commonty_network::records::HostedKind::GameServer || v["thing"].as_str() != Some(&h.thing) || !boxes.contains(&h.carrier.0) {
+        return None;
+    }
+    let id = NetId::of("game", h.thing.as_bytes());
+    let node = |v: &Value, carrier: Key, role: Role| {
+        let part = |k: &str| v[k].as_str().filter(|s| !s.is_empty() && commonty_network::addr::label(s) == *s).map(String::from);
+        let mut n = Node { name: part("name")?, owner: part("owner")?, carrier: commonty_transport::NodeKey(carrier), role, hosted: role == Role::Hub, v6: std::net::Ipv6Addr::UNSPECIFIED, v4: None };
+        (n.v6, n.v4) = (node6(&id, &n.key()), (!v["v4"].is_null()).then(|| node4(&id, &n.key())));
+        (v["v6"] == json!(n.v6) && v["v4"] == json!(n.v4)).then_some(n)
+    };
+    let (server, device) = (node(&v["server"], h.carrier.0, Role::Hub)?, node(&v["me"], *me, Role::Guest)?);
+    if server.name != h.name || server.key() == device.key() {
+        return None;
+    }
+    let network = Network { id, kind: Kind::Game, label: server.owner.clone(), nodes: vec![server, device] };
+    Some(Mine { thing: h.thing, network, carrier: h.carrier.0, until: p.until, seq: p.seq })
+}
+
+/// The relays of an answer: those of the signed list's boxes, each signed by
+/// its box and vouched for by the storage Worker.
+pub fn relays(v: &Value, worker: &Key, boxes: &[Key], now: u64) -> Vec<commonty_transport::RelaySpec> {
+    let mut book = Book::from_json(&json!({ "records": v["relays"] }), worker, now);
+    book.keep_only(boxes);
+    book.records.values().filter_map(|r| r.relay_record()).filter(|r| r.ok).map(|r| r.spec).collect()
+}
+
+/// Asks the box `store` reaches, by a frame: a device no box knows yet.
+pub fn ask(store: &crate::remote::RemoteStore, asking: &Value) -> std::io::Result<Value> {
+    let bad = |e: &str| std::io::Error::other(format!("my servers: {e}"));
+    let once = crypto_box::SecretKey::generate(&mut crypto_box::aead::OsRng);
+    let mut body = asking.clone();
+    body["key"] = json!(hex::encode(once.public_key().to_bytes()));
+    let a = store.call(crate::wire::Op::Servers, "", 0, 0, body.to_string().into_bytes())?;
+    if a.status != Status::Ok {
+        return Err(bad(&format!("{:?}", a.status)));
+    }
+    let plain = once.unseal(&a.body).map_err(|_| bad("the answer does not open"))?;
+    serde_json::from_slice(&plain).map_err(|_| bad("not an answer"))
 }

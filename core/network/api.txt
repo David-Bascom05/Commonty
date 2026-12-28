@@ -119,6 +119,8 @@ crate::kept: impl Keeper :: pub fn log_after(&self, from: u64) -> Option<(Vec<Re
 crate::kept: impl Keeper :: pub fn networks(&self, now: u64) -> Vec<crate::rules::Network>
 crate::kept: impl Keeper :: pub fn new(signers: Signers, file: Option<PathBuf>) -> Keeper
 crate::kept: impl Keeper :: pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper
+crate::kept: impl Keeper :: pub fn server_records(&self, guest: &Key) -> Vec<(String, u64, bool, Vec<u8>)>
+crate::kept: impl Keeper :: pub fn set_given(&self, nets: Option<Vec<(u64, crate::rules::Network)>>)
 crate::kept: impl Keeper :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::kept: impl Keeper :: pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>)
 crate::kept: impl Keeper :: pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool)
