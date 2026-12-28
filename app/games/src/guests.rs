@@ -4,8 +4,8 @@
 //! the secret is shown once in the link and kept nowhere. The link's holder
 //! signs up as a guest with it (account.rs, `guest_hold`, `guest_create`), or
 //! a guest already here opens it to add the server. Revoking and leaving are
-//! guestbook steps; each step's answer is the newly signed ledger, kept and
-//! offered to the box at once, as members' devices offer it after a read.
+//! guestbook steps; each step's answer is what was newly signed (the server's
+//! guests, and for a member the whole ledger), kept and offered to the box at once, as members' devices offer it after a read.
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::signin::Speak;
 use commonty_accounts::codes::{guest_key, guest_link, guest_seed, new_secret, parse_guest_link};
