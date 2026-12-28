@@ -67,17 +67,17 @@ pub(crate) fn talk(rt: &tokio::runtime::Handle, t: Arc<dyn Transport>, to: NodeA
     let asked = rt.block_on(tokio::time::timeout(DIAL, async {
         let conn = t.dial(&to, ALPN).await.map_err(|e| e.to_string())?;
         let mut s = conn.open().await.map_err(|e| e.to_string())?;
-        s.send.write_all(ask.to_string().as_bytes()).await.map_err(|e| e.to_string())?;
-        s.send.shutdown().await.map_err(|e| e.to_string())?;
-        Ok::<_, String>((conn, s))
+        // a box that refuses who asks reads none of it: what it says is read all the same
+        let told = s.send.write_all(ask.to_string().as_bytes()).await.is_ok() && s.send.shutdown().await.is_ok();
+        Ok::<_, String>((conn, s, told))
     }));
-    let (_conn, mut s) = asked.map_err(|e| e.to_string()).and_then(|r| r).map_err(|_| "Your box is away")?;
+    let (_conn, mut s, told) = asked.map_err(|e| e.to_string()).and_then(|r| r).map_err(|_| "Your box is away")?;
     let mut r = tokio::io::BufReader::new(&mut s.recv);
     loop {
         let mut l = Vec::new();
         let got = rt.block_on(tokio::time::timeout(SILENT, (&mut r).take(MOST_LINE as u64).read_until(b'\n', &mut l)));
         if !matches!(got, Ok(Ok(n)) if n > 0) {
-            return Err("Your box stopped answering".into());
+            return Err(if told { "Your box stopped answering" } else { "Your box is away" }.into());
         }
         let v: Value = serde_json::from_slice(&l).map_err(|_| "Your box said something else")?;
         match v["type"].as_str() {
@@ -325,7 +325,11 @@ mod tests {
         assert_eq!(asks.recv_timeout(Duration::from_secs(20)).unwrap(), "gone");
         // the box is someone else's now
         std::fs::remove_file(dir.path().join("owner")).unwrap();
-        assert!(talk(rt.handle(), t, to, &json!({ "do": "answer" }), &mut |_| Flow::Go).unwrap_err().contains("owner"));
+        // however much is still being told to it
+        for much in [0, 200_000] {
+            let said = talk(rt.handle(), t.clone(), to.clone(), &json!({ "do": "answer", "messages": "x".repeat(much) }), &mut |_| Flow::Go).unwrap_err();
+            assert!(said.contains("owner"), "{said}");
+        }
     }
 
     #[test]

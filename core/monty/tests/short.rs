@@ -164,7 +164,7 @@ fn far(state: &commonty_monty::types::AppState, text: &str, told: &mut String) -
     let b = Scripted::text(text);
     let (memory, history) = (["likes tea".to_string()], [commonty_monty::prompt::Turn { from_member: true, text: "earlier words".into() }]);
     let g = guides();
-    let i = Input { registry: &registry(), guides: &g, state, shortlist: &[], memory: &memory, history: &history, routine: None, message: "how do I share it?", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let i = Input { registry: &registry(), guides: &g, state, shortlist: &[], memory: &memory, history: &history, routine: None, message: "how do I share this?", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
     let o = decide(&b, Route::Provider, &Settings::at_a_provider(), &mut Extras::new(), &NoReference, &i, &mut |w| {
         told.push_str(w);
         true
@@ -180,9 +180,14 @@ fn a_provider_is_told_the_question_this_conversation_and_the_pages_name_only() {
     s.title = "Files".into();
     s.fields.push(commonty_monty::types::Field { name: "address".into(), value: "ann@example.org".into(), origin: commonty_monty::types::Origin::Member, share: commonty_monty::types::Share::Decide });
     let (_, prompt) = far(&s, "x", &mut String::new());
-    for has in ["how do I share it?", "earlier words", "it means Files.", "guide:apps/photos/share Share an album: Who sees an album.", "files.trash"] {
+    for has in ["how do I share this?", "earlier words", "it means Files.", "guide:apps/photos/share Share an album: Who sees an album.", "files.trash"] {
         assert!(prompt.contains(has), "{has}");
     }
+    // and that name only with a message about it
+    let i = Input { registry: &registry(), guides: &[], state: &s, shortlist: &[], memory: &[], history: &[], routine: None, message: "Who wrote Faust?", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let b = Scripted::text("Goethe.");
+    decide(&b, Route::Provider, &Settings::at_a_provider(), &mut Extras::new(), &NoReference, &i, &mut |_| true);
+    assert!(!b.seen.borrow()[0].prompt.contains("it means"));
     // in the form for his own box, a provider is not asked at all
     assert_eq!(ask_with(Route::Provider, "hi", "x", &[], &mut |_| true).0, Outcome::NoRoute);
     // what is on the page and what he remembers are given to him here, and go no further

@@ -587,13 +587,16 @@ followed then.
   take no grammar. Pages are written by name in brackets, guides as
   `[guide:apps/photos/albums]`; both are taken out of the words, only ones
   that exist lead anywhere, and guides become the panel's buttons. The page
-  that is open is told only as what "this page" means: told by itself, it was
-  taken for the answer to plain questions.
+  that is open is told only with a message that has a word such as "this" or
+  "here" in it (`prompt.rs`, `HERE`): told always, it was taken for the answer
+  to plain questions.
 - **Measured** with Qwen3.5 4B standing in for a provider, on the half of the
-  cases never looked at while the instructions were written: 113 of 128 pages
-  right; 7 of 80 plain questions wrong, six of them by opening the page that
-  was open. No provider's own model has been measured: that waits for a
-  member's own key.
+  cases not used while the instructions were written. The model draws by
+  chance, so the pages were run three times: 110, 113 and 120 of 128 right.
+  4 of 80 plain questions were answered wrong. With the open page told always
+  it was 113, 111 and 110, and 7 of 80, six of them by opening that page; that
+  fault was seen on this half, so it is no longer an unseen one. No
+  provider's own model has been measured: that waits for a member's own key.
 
 ### The guides in the panel
 
