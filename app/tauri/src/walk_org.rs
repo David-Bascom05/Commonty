@@ -256,6 +256,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
      "=(() => { const s = document.querySelector('.org-list .sect'); return s?.textContent.includes('Accepted') && s.textContent.includes('You are in once lingyun is online') && [...s.querySelectorAll('.act')].map((b) => b.textContent).join() === 'Decline'; })()"),
     ("OrgInvitationDeclined", "__w.click('.org-list .sect .act', 'Decline'); setTimeout(() => document.querySelector('.org-list .sect .act.danger').click(), 300)",
      "=document.querySelectorAll('.org-list .sect').length > 0 && ![...document.querySelectorAll('.org-list h2')].some((h) => h.textContent === 'Invitations')"),
+    ("OrgInvitationHome", "__w.click('c-header .home')", "=document.querySelector('.home-page') && !document.querySelector('.home-page').textContent.includes('invites you to')"),
     ("OrgList", "__w.menu('Settings'); setTimeout(() => __w.click('c-sidenav button', 'Organisations'), 400)",
      "=[...document.querySelectorAll('.org-list c-row .title .text')].map((t) => t.textContent).join() === 'ourfamily,acme,studio' && document.querySelectorAll('.org-list h2').length === 2"),
     ("OrgAcme", "[...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click()",
