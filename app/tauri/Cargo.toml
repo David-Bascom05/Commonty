@@ -18,6 +18,7 @@ path = "src/main.rs"
 [features]
 # models on this device on the graphics card, through Vulkan (docs/design/ai.md): the Linux packages
 vulkan = ["commonty-app-ai/vulkan"]
+stand-in = ["commonty-app-translate/stand-in", "commonty-translate/stand-in"]
 
 [build-dependencies]
 tauri-build = { version = "2.8", features = ["isolation"] }
@@ -47,6 +48,8 @@ commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
+commonty-app-translate = { path = "../translate" }
+commonty-translate = { path = "../../core/translate" }
 commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
 commonty-accounts = { path = "../../core/accounts/client" }
@@ -182,3 +185,9 @@ rsa = "0.10"
 # a box on the loopback network, for the app's connections
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 ed25519-dalek = "2"
+
+# a computer shows no translator; its walk runs the engine with scripted
+# words (walk_translate.rs), as the emulator's build does (`stand-in`)
+[target.'cfg(not(target_os = "android"))'.dependencies.commonty-translate]
+path = "../../core/translate"
+features = ["stand-in"]

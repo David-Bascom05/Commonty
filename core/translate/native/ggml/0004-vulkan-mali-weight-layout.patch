@@ -1,0 +1,641 @@
+Commonty: weights in a layout of their own for Mali (GGML_VK_COMMONTY=3).
+Rows are interleaved so that a subgroup reads one run of memory; Q4_K, Q6_K
+and Q8_0. A type of buffer beside the usual one converts them at loading.
+Compiled programs can be kept in a file between runs (GGML_VK_PIPELINE_CACHE).
+
+diff --git a/ggml/src/ggml-vulkan/CMakeLists.txt b/ggml/src/ggml-vulkan/CMakeLists.txt
+index d8fa6ef..32599f4 100644
+--- a/ggml/src/ggml-vulkan/CMakeLists.txt
++++ b/ggml/src/ggml-vulkan/CMakeLists.txt
+@@ -71,6 +71,7 @@ if (Vulkan_FOUND)
+                              ggml-vulkan-push-constants.h
+                              ggml-vulkan-common.h
+                              ggml-vulkan-buffers.cpp
++                             ggml-vulkan-commonty.cpp
+                              ggml-vulkan-comm.cpp
+                              ggml-vulkan-debug.cpp
+                             )
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-common.h b/ggml/src/ggml-vulkan/ggml-vulkan-common.h
+index ea3b3b4..b027a32 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-common.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-common.h
+@@ -224,6 +224,13 @@ void ggml_vk_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * graph,
+ 
+ // backend
+ bool ggml_backend_buffer_is_vk(ggml_backend_buffer_t buffer);
++// Commonty's weight layout (ggml-vulkan-commonty.cpp)
++extern ggml_backend_buffer_type_i ggml_backend_vk_commonty_buffer_type_interface;
++bool ggml_vk_commonty_wide(const ggml_tensor * weights);
++bool ggml_vk_commonty_wide_op(const ggml_tensor * op);
++void ggml_vk_commonty_cache_open(vk_device& device);
++void ggml_vk_commonty_cache_save(vk_device& device); // once nothing has been compiled for a second
++void ggml_vk_commonty_mul_mat(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst);
+ void ggml_backend_vk_buffer_free_buffer(ggml_backend_buffer_t buffer);
+ void * ggml_backend_vk_buffer_get_base(ggml_backend_buffer_t buffer);
+ enum ggml_status ggml_backend_vk_buffer_init_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor);
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-commonty.cpp b/ggml/src/ggml-vulkan/ggml-vulkan-commonty.cpp
+new file mode 100644
+index 0000000..83955ab
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-commonty.cpp
+@@ -0,0 +1,226 @@
++// Commonty: weights in a layout of our own for Mali (vulkan-shaders/
++// commonty_wide.glsl says which), as a type of buffer beside the usual one.
++// The numbers are the file's: only where they lie changes, and each scale is
++// already multiplied out, to half precision.
++#include "ggml-vulkan-common.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <thread>
++#include <vector>
++
++static constexpr int64_t ROWS = 64; // rows that lie beside each other
++
++static size_t ggml_backend_vk_commonty_get_alloc_size(ggml_backend_buffer_type_t buft, const ggml_tensor * t);
++
++bool ggml_vk_commonty_wide(const ggml_tensor * t) {
++    const ggml_backend_buffer_t buffer = t->view_src ? t->view_src->buffer : t->buffer;
++    return buffer && buffer->buft->iface.get_alloc_size == ggml_backend_vk_commonty_get_alloc_size;
++}
++
++static bool wide_weights(const ggml_tensor * t) {
++    const bool k = t->type == GGML_TYPE_Q4_K || t->type == GGML_TYPE_Q6_K;
++    return (k || t->type == GGML_TYPE_Q8_0) && t->ne[0] % (k ? 256 : 32) == 0 && t->ne[2] == 1 && t->ne[3] == 1 && ggml_is_contiguous(t) && !t->view_src;
++}
++
++bool ggml_vk_commonty_wide_op(const ggml_tensor * op) {
++    return op->op == GGML_OP_MUL_MAT && ggml_vk_commonty_wide(op->src[0]) && wide_weights(op->src[0]) && !ggml_vk_commonty_wide(op->src[1]) &&
++           op->src[1]->type == GGML_TYPE_F32 && ggml_is_contiguous(op->src[1]) && op->type == GGML_TYPE_F32;
++}
++
++// 16-byte loads for each 32 values of 4 rows
++static int64_t wide_step(ggml_type type) { return type == GGML_TYPE_Q4_K ? 5 : 9; }
++
++static size_t ggml_backend_vk_commonty_get_alloc_size(ggml_backend_buffer_type_t buft, const ggml_tensor * t) {
++    GGML_UNUSED(buft);
++    if (!wide_weights(t)) return ggml_nbytes(t);
++    return (size_t) ((t->ne[1] + ROWS - 1) / ROWS * ROWS / 4 * (t->ne[0] / 32) * wide_step(t->type) * 16);
++}
++
++static uint32_t halves(float a, float b) { return (uint32_t) ggml_fp32_to_fp16(a) | (uint32_t) ggml_fp32_to_fp16(b) << 16; }
++
++// up to 64 rows from the file's form into `out`; rows that do not exist are zero
++static void convert(ggml_type type, int64_t k, const uint8_t * rows, size_t row_size, int64_t count, uint32_t * out) {
++    const int64_t step = wide_step(type), blocks = k / 32;
++    memset(out, 0, (size_t) (ROWS / 4 * blocks * step * 16));
++    for (int64_t r = 0; r < count; r++) {
++        const uint8_t * row = rows + r * row_size;
++        // where word `w` of this row's block `b` goes
++        const auto at = [&](int64_t b, int64_t w) -> uint32_t & { return out[((b * step + w) * 16 + r / 4) * 4 + r % 4]; };
++        for (int64_t b = 0; b < blocks; b++) {
++            uint8_t v[32];
++            const int64_t j = b % 8;
++            if (type == GGML_TYPE_Q4_K) {
++                const uint8_t * x = row + b / 8 * 144; // d, dmin, 12 bytes of scales, 128 of nibbles
++                uint16_t d, m;
++                memcpy(&d, x, 2);
++                memcpy(&m, x + 2, 2);
++                const uint8_t * s = x + 4;
++                const int ls = j < 4 ? s[j] & 63 : (s[j + 4] & 15) | (s[j - 4] >> 6) << 4;
++                const int lm = j < 4 ? s[j + 4] & 63 : (s[j + 4] >> 4) | (s[j] >> 6) << 4;
++                for (int i = 0; i < 32; i++) v[i] = x[16 + j / 2 * 32 + i] >> (j % 2 * 4) & 15;
++                for (int w = 0; w < 4; w++) {
++                    uint32_t u = 0;
++                    for (int i = 0; i < 4; i++) u |= (uint32_t) (v[w * 8 + i] | v[w * 8 + 4 + i] << 4) << (8 * i);
++                    at(b, w) = u;
++                }
++                at(b, 4) = halves(ggml_fp16_to_fp32(d) * ls, ggml_fp16_to_fp32(m) * lm);
++                continue;
++            }
++            if (type == GGML_TYPE_Q6_K) {
++                const uint8_t * x = row + b / 8 * 210; // 128 of low nibbles, 64 of high bits, 16 scales, d
++                uint16_t d;
++                memcpy(&d, x + 208, 2);
++                const int64_t half = j / 4, quarter = j % 4;
++                for (int i = 0; i < 32; i++) {
++                    const int lo = x[half * 64 + quarter % 2 * 32 + i] >> (quarter / 2 * 4) & 15, hi = x[128 + half * 32 + i] >> (quarter * 2) & 3;
++                    v[i] = (uint8_t) (int8_t) ((lo | hi << 4) - 32);
++                }
++                const int8_t * s = (const int8_t *) x + 192 + j * 2;
++                at(b, 0) = halves(ggml_fp16_to_fp32(d) * s[0], ggml_fp16_to_fp32(d) * s[1]);
++            } else {
++                const uint8_t * x = row + b * 34; // d, 32 bytes
++                uint16_t d;
++                memcpy(&d, x, 2);
++                memcpy(v, x + 2, 32);
++                at(b, 0) = (uint32_t) d | (uint32_t) d << 16;
++            }
++            for (int w = 0; w < 8; w++) memcpy(&at(b, 1 + w), v + w * 4, 4);
++        }
++    }
++}
++
++static void ggml_backend_vk_commonty_set_tensor(ggml_backend_buffer_t buffer, ggml_tensor * t, const void * data, size_t offset, size_t size) {
++    if (!wide_weights(t)) {
++        ggml_backend_vk_buffer_set_tensor(buffer, t, data, offset, size);
++        return;
++    }
++    GGML_ASSERT(offset == 0 && size == ggml_nbytes(t)); // whole tensors: the layout mixes the rows
++    vk_buffer to = ((ggml_backend_vk_buffer_context *) buffer->context)->dev_buffer;
++    const size_t base = vk_tensor_offset(t), group = (size_t) (ROWS / 4 * (t->ne[0] / 32) * wide_step(t->type) * 16);
++    const int64_t groups = (t->ne[1] + ROWS - 1) / ROWS;
++    // straight into the GPU's memory where it is ours to write, a thread a core
++    const bool mapped = to->ptr != nullptr;
++    std::atomic<int64_t> next{0};
++    const auto work = [&] {
++        std::vector<uint32_t> part(group / 4);
++        for (int64_t g; (g = next++) < groups;) {
++            convert(t->type, t->ne[0], (const uint8_t *) data + g * ROWS * t->nb[1], t->nb[1], std::min(ROWS, t->ne[1] - g * ROWS), part.data());
++            if (mapped) memcpy((uint8_t *) to->ptr + base + g * group, part.data(), group);
++            else ggml_vk_buffer_write(to, base + g * group, part.data(), group);
++        }
++    };
++    std::vector<std::thread> others;
++    if (mapped && groups > 4) for (unsigned i = 1; i < std::min(4u, std::thread::hardware_concurrency()); i++) others.emplace_back(work);
++    work();
++    for (auto & o : others) o.join();
++}
++
++static void ggml_backend_vk_commonty_get_tensor(ggml_backend_buffer_t buffer, const ggml_tensor * t, void * data, size_t offset, size_t size) {
++    GGML_ASSERT(!wide_weights(t)); // nothing reads weights back
++    ggml_backend_vk_buffer_get_tensor(buffer, t, data, offset, size);
++}
++
++static ggml_backend_buffer_t ggml_backend_vk_commonty_alloc_buffer(ggml_backend_buffer_type_t buft, size_t size) {
++    ggml_backend_buffer_t buffer = ggml_backend_vk_buffer_type_alloc_buffer(buft, size);
++    if (buffer) {
++        buffer->iface.set_tensor = ggml_backend_vk_commonty_set_tensor;
++        buffer->iface.get_tensor = ggml_backend_vk_commonty_get_tensor;
++        buffer->iface.set_tensor_2d = nullptr;
++        buffer->iface.get_tensor_2d = nullptr;
++        buffer->iface.set_tensor_n = nullptr;
++        buffer->iface.get_tensor_n = nullptr;
++        buffer->iface.cpy_tensor = nullptr;
++        buffer->iface.cpy_tensor_n = nullptr;
++    }
++    return buffer;
++}
++
++ggml_backend_buffer_type_i ggml_backend_vk_commonty_buffer_type_interface = {
++    /* .get_name            = */ ggml_backend_vk_buffer_type_name,
++    /* .alloc_buffer        = */ ggml_backend_vk_commonty_alloc_buffer,
++    /* .alloc_buffer_n      = */ NULL,
++    /* .get_alignment       = */ ggml_backend_vk_buffer_type_get_alignment,
++    /* .get_max_size        = */ ggml_backend_vk_buffer_type_get_max_size,
++    /* .get_alloc_size      = */ ggml_backend_vk_commonty_get_alloc_size,
++    /* .get_alloc_size_n    = */ NULL,
++    /* .is_host             = */ NULL,
++};
++
++void ggml_vk_commonty_mul_mat(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
++    const uint32_t m = (uint32_t) src0->ne[1], k = (uint32_t) src0->ne[0], n = (uint32_t) (src1->ne[1] * src1->ne[2] * src1->ne[3]);
++    // few rows and columns make too few threads to hide the memory's delay: K is split until there are enough
++    uint32_t parts = 0;
++    const uint32_t threads = (m + 63) / 64 * 16 * (n > 1 ? (n + 3) / 4 : 1);
++    while (parts < 3 && (threads << parts) < ctx->device->commonty_threads && (k / 32) >> (parts + 2)) parts++;
++    vk_pipeline product = ctx->device->pipeline_commonty_wide[src0->type == GGML_TYPE_Q4_K ? 0 : 1][n > 1 ? 0 : 1][parts];
++    vk_pipeline to_int8 = ctx->device->pipeline_commonty_wide_y;
++
++    const size_t y_size = (size_t) ((n + 3) / 4 * 4 / 2) * (k / 32) * 5 * 16;
++    if (ctx->prealloc_size_y < y_size) {
++        ctx->prealloc_size_y = y_size;
++        ggml_vk_preallocate_buffers(ctx, subctx);
++    }
++    ggml_pipeline_request_descriptor_sets(ctx, product, 1);
++    if (ctx->prealloc_y_last_pipeline_used != to_int8.get() || ctx->prealloc_y_last_tensor_used != src1 || ctx->prealloc_y_last_k_padded) {
++        ggml_pipeline_request_descriptor_sets(ctx, to_int8, 1);
++        if (ctx->prealloc_y_need_sync) ggml_vk_sync_buffers(ctx, subctx);
++        const std::array<uint32_t, 4> pc = { k, n, k, (uint32_t) (get_misalign_bytes(ctx, src1) / sizeof(float)) };
++        ggml_vk_dispatch_pipeline(ctx, subctx, to_int8, { ggml_vk_tensor_subbuffer(ctx, src1, true), vk_subbuffer{ ctx->prealloc_y, 0, y_size } }, pc, { k, (n + 3) / 4 * 4, 1 });
++        ggml_vk_sync_buffers(ctx, subctx);
++        ctx->prealloc_y_last_pipeline_used = to_int8.get();
++        ctx->prealloc_y_last_tensor_used = src1;
++        ctx->prealloc_y_last_k_padded = false;
++    }
++    vk_buffer from = ((ggml_backend_vk_buffer_context *) src0->buffer->context)->dev_buffer;
++    const std::array<uint32_t, 5> pc = { m, k, n, (uint32_t) (dst->nb[1] / sizeof(float)), (uint32_t) (get_misalign_bytes(ctx, dst) / sizeof(float)) };
++    ggml_vk_dispatch_pipeline(ctx, subctx, product,
++        { vk_subbuffer{ from, vk_tensor_offset(src0), ggml_backend_vk_commonty_get_alloc_size(nullptr, src0) }, vk_subbuffer{ ctx->prealloc_y, 0, y_size }, ggml_vk_tensor_subbuffer(ctx, dst, true) },
++        pc, { (m + 63) / 64 * 64, n, 1 });
++    ctx->prealloc_y_need_sync = true;
++}
++
++void ggml_vk_commonty_cache_open(vk_device& device) {
++    const char * path = getenv("GGML_VK_PIPELINE_CACHE");
++    if (!path) return;
++    std::vector<char> data;
++    if (FILE * f = fopen(path, "rb")) {
++        char part[65536];
++        for (size_t n; (n = fread(part, 1, sizeof part, f)) > 0;) data.insert(data.end(), part, part + n);
++        fclose(f);
++    }
++    // the driver takes only what it wrote itself, by the header's ids; here
++    // the length is checked too, as it may trust that
++    vk::PhysicalDeviceProperties p = device->physical_device.getProperties();
++    vk::PipelineCacheHeaderVersionOne h{};
++    const bool ours = data.size() > sizeof h && (memcpy(&h, data.data(), sizeof h), h.vendorID == p.vendorID && h.deviceID == p.deviceID) &&
++                      memcmp(h.pipelineCacheUUID.data(), p.pipelineCacheUUID.data(), VK_UUID_SIZE) == 0;
++    vk::PipelineCacheCreateInfo info;
++    if (ours) info.setInitialDataSize(data.size()).setPInitialData(data.data());
++    try {
++        device->commonty_cache = device->device.createPipelineCache(info);
++    } catch (const vk::SystemError &) {
++        device->commonty_cache = nullptr; // then every program is compiled, as ever
++    }
++}
++
++void ggml_vk_commonty_cache_save(vk_device& device) {
++    const char * path = getenv("GGML_VK_PIPELINE_CACHE");
++    const int64_t last = device->commonty_compiled_us;
++    if (!path || !device->commonty_cache || !last || ggml_time_us() - last < 1000000) return;
++    device->commonty_compiled_us = 0;
++    try {
++        const std::vector<uint8_t> data = device->device.getPipelineCacheData(device->commonty_cache);
++        // whole or not at all
++        const std::string part = std::string(path) + ".part";
++        FILE * f = fopen(part.c_str(), "wb");
++        if (!f) return;
++        const bool written = fwrite(data.data(), 1, data.size(), f) == data.size();
++        if (fclose(f) == 0 && written) rename(part.c_str(), path);
++        else remove(part.c_str());
++    } catch (const vk::SystemError &) {
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index eb253bf..e6c5a4d 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -776,6 +776,15 @@ struct vk_device_struct {
+     // matrices (the default on Arm), 2 and our Q4_K and Q6_K kernels
+     uint32_t commonty {};
+     bool commonty_kernels {};
++    // 3: weights kept in our own layout, in this type of buffer
++    // (ggml-vulkan-commonty.cpp). [bits 4, 8], [a batch, one column] and K in [1, 2, 4, 8] parts
++    vk_pipeline pipeline_commonty_wide[2][2][4];
++    vk_pipeline pipeline_commonty_wide_y;
++    uint32_t commonty_threads {}; // to have in flight, at least
++    ggml_backend_buffer_type commonty_buffer_type;
++    // compiled programs kept in a file between runs (GGML_VK_PIPELINE_CACHE)
++    vk::PipelineCache commonty_cache {};
++    std::atomic<int64_t> commonty_compiled_us {}; // the last not yet in the file
+     bool integer_dot_unsigned {};
+     // 0: default, 1: force mmvq, -1: disable mmvq
+     int32_t mmvq_mode;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index c765f97..2f397dd 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -771,7 +771,8 @@ static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipelin
+ #endif
+ 
+     try {
+-        pipeline->pipeline = device->device.createComputePipeline(VK_NULL_HANDLE, compute_pipeline_create_info).value;
++        pipeline->pipeline = device->device.createComputePipeline(device->commonty_cache, compute_pipeline_create_info).value;
++        device->commonty_compiled_us = ggml_time_us();
+     } catch (const vk::SystemError& e) {
+         std::cerr << "ggml_vulkan: compute pipeline creation failed for " << pipeline->name << ": " << e.what() << std::endl;
+         throw;
+@@ -2477,7 +2478,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+ 
+     // Commonty (core/translate/native/ggml): our Q4_K and Q6_K x Q8_1 shaders
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
+-    const bool commonty_kernels = device->commonty >= 2 && !device->coopmat2 &&
++    const bool commonty_kernels = device->commonty == 2 && !device->coopmat2 &&
+                                   device->integer_dot_product && device->integer_dot_signed;
+ #else
+     const bool commonty_kernels = false;
+@@ -3198,6 +3199,23 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+ #undef FOR_EACH_LUT_TYPE_NONFP4
+ #undef FOR_EACH_LUT_FP4_TYPE
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
++    if (device->commonty >= 3 && device->integer_dot_product) {
++        const char * threads = getenv("GGML_VK_COMMONTY_THREADS");
++        device->commonty_threads = threads ? (uint32_t) atoi(threads) : 2048;
++        for (uint32_t bits = 0; bits < 2; bits++) {
++            const size_t len = bits ? commonty_wide_8_len : commonty_wide_4_len;
++            const void * data = bits ? (const void *) commonty_wide_8_data : (const void *) commonty_wide_4_data;
++            for (uint32_t one = 0; one < 2; one++) {
++                for (uint32_t i = 0; i < 4; i++) {
++                    // { _, threads of a group beyond its 16 of rows, pairs of columns a thread, one column, parts of K }
++                    const uint32_t ks = 1u << i, pairs = one ? 1 : 2, across = i == 0 && !one ? 4 : 1;
++                    ggml_vk_create_pipeline(device, device->pipeline_commonty_wide[bits][one][i], "commonty_wide", len, data, "main", 3, 5 * sizeof(uint32_t),
++                                            { 64, one ? 1 : across * pairs * 2, 1 }, { 0, ks * across, pairs, one, ks }, 1);
++                }
++            }
++        }
++        ggml_vk_create_pipeline(device, device->pipeline_commonty_wide_y, "commonty_wide_y", commonty_wide_y_len, commonty_wide_y_data, "main", 2, 4 * sizeof(uint32_t), { 1024, 2, 1 }, {}, 1);
++    }
+     // Commonty: Q4_K and Q6_K batches without shared memory
+     if (commonty_kernels) {
+         // each invocation multiplies tm rows by tn columns;
+@@ -4917,7 +4935,7 @@ vk_device ggml_vk_get_device(size_t idx) {
+         {
+             const char * set = getenv("GGML_VK_COMMONTY");
+             const uint32_t arm = 0x13b5;
+-            device->commonty = set ? (uint32_t) std::min(2l, std::max(0l, strtol(set, nullptr, 10)))
++            device->commonty = set ? (uint32_t) std::min(3l, std::max(0l, strtol(set, nullptr, 10)))
+                                    : (device->vendor_id == arm ? 1u : 0u);
+             // asked for by name: use the dot product even where the driver
+             // does not call it accelerated (a software driver, to test)
+@@ -5613,6 +5631,7 @@ vk_device ggml_vk_get_device(size_t idx) {
+                                  (device->subgroup_size == 32 && device->coopmat_support_16x16x16_f32acc && (getenv("GGML_VK_FORCE_XE_FA") != nullptr)));
+ #endif
+ 
++        ggml_vk_commonty_cache_open(device);
+         ggml_vk_load_shaders(device);
+ 
+         // Prefer a dedicated transfer queue on AMD dGPUs (non-GCN) when graphics queue use is disabled.
+@@ -5641,6 +5660,12 @@ vk_device ggml_vk_get_device(size_t idx) {
+             /* .context  = */ new ggml_backend_vk_buffer_type_context{ device->name, device },
+         };
+ 
++        device->commonty_buffer_type = {
++            /* .iface    = */ ggml_backend_vk_commonty_buffer_type_interface,
++            /* .device   = */ ggml_backend_reg_dev_get(ggml_backend_vk_reg(), idx),
++            /* .context  = */ new ggml_backend_vk_buffer_type_context{ device->name + "_Commonty", device },
++        };
++
+         device->idx = idx;
+ 
+         device->serialize_submissions = getenv("GGML_VK_SERIALIZE_SUBMISSIONS") != nullptr;
+@@ -8267,6 +8292,10 @@ void ggml_vk_mul_mat(ggml_backend_vk_context * ctx, vk_context& subctx, const st
+     ggml_tensor * src0 = dst->src[0];
+     ggml_tensor * src1 = dst->src[1];
+     VK_LOG_DEBUG("ggml_vk_mul_mat(" << src0 << ", " << src1 << ", " << dst << ")");
++    if (ggml_vk_commonty_wide(src0)) {
++        ggml_vk_commonty_mul_mat(ctx, subctx, src0, src1, dst);
++        return;
++    }
+ 
+     // Handle huge A matrix by splitting the M dimensions. This works well for convolution use cases
+     // where the M dimension is very large.
+@@ -14822,6 +14851,10 @@ bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgr
+         return false;
+     }
+ 
++    if (ops.begin()[0] == GGML_OP_MUL_MAT && ggml_vk_commonty_wide(cgraph->nodes[node_idx]->src[0])) {
++        return false; // our kernels add nothing after the product
++    }
++
+     if ((ops.size() == 2 || ops.size() == 3 || ops.size() == 4) &&
+         ops.begin()[0] == GGML_OP_RMS_NORM && ops.begin()[1] == GGML_OP_MUL) {
+         // additional constraints specific to this fusion
+@@ -15979,6 +16012,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+     }
+ 
+     ctx->last_total_flops = total_flops;
++    ggml_vk_commonty_cache_save(ctx->device);
+ 
+     if (vk_perf_logger_enabled) {
+         // End the command buffer and submit/wait
+@@ -16698,6 +16732,11 @@ static ggml_backend_t ggml_backend_vk_device_init(ggml_backend_dev_t dev, const
+ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
+     ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
+     const vk_device& device = ggml_vk_get_device(ctx->device);
++    for (int i = 0; i < GGML_MAX_SRC; i++) {
++        if (op->src[i] && ggml_vk_commonty_wide(op->src[i])) {
++            return ggml_vk_commonty_wide_op(op); // only a product knows the layout
++        }
++    }
+ 
+     const bool uses_bda = (op->op == GGML_OP_IM2COL || op->op == GGML_OP_IM2COL_3D) &&
+                           device->shader_int64 && device->buffer_device_address;
+@@ -17548,6 +17587,14 @@ static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg,
+     return devices[device];
+ }
+ 
++static ggml_backend_buffer_type_t * ggml_backend_vk_dev_get_extra_bufts(ggml_backend_dev_t dev) {
++    static ggml_backend_buffer_type_t bufts[GGML_VK_MAX_DEVICES][2];
++    const size_t idx = ((ggml_backend_vk_device_context *) dev->context)->device;
++    const vk_device & device = ggml_vk_get_device(idx);
++    bufts[idx][0] = device->commonty >= 3 && device->integer_dot_product ? &device->commonty_buffer_type : nullptr;
++    return bufts[idx];
++}
++
+ static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+     UNUSED(reg);
+ #if !defined(_WIN32)
+@@ -17561,6 +17608,9 @@ static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const
+         return (void *) ggml_backend_vk_comm_allreduce_tensor;
+     }
+ #endif
++    if (strcmp(name, "ggml_backend_dev_get_extra_bufts") == 0) {
++        return (void *) ggml_backend_vk_dev_get_extra_bufts;
++    }
+     if (strcmp(name, "ggml_backend_fusion_get") == 0) {
+         return (void *) ggml_backend_vk_fusion_get;
+     }
+@@ -17803,6 +17853,7 @@ vk_device_struct::~vk_device_struct() {
+     VK_LOG_DEBUG("destroy device " << name);
+ 
+     device.destroyFence(fence);
++    if (commonty_cache) device.destroyPipelineCache(commonty_cache);
+ 
+     ggml_vk_destroy_buffer(sync_staging);
+ 
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.comp b/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.comp
+new file mode 100644
+index 0000000..bc61c0c
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.comp
+@@ -0,0 +1,33 @@
++#version 450
++// Commonty: a matrix kept in our own layout (ggml-vulkan-commonty.cpp) times
++// int8 activations.
++#extension GL_GOOGLE_include_directive : require
++#include "commonty_wide.glsl"
++layout(constant_id = 4) const uint KS = 1; // K in this many parts: threads enough to hide the memory's delay where rows and columns are few
++layout(push_constant) uniform parameter { uint M, K, N, stride, offset; } p;
++shared vec4 parts[KS > 1 ? 16 * KS * TP * 2 : 1];
++void main() {
++    const uint g = gl_GlobalInvocationID.x;
++    const uint h = (KS > 1 ? gl_WorkGroupID.y : gl_GlobalInvocationID.y) * TP;
++    const uint B = p.K / 32;
++    const bool mine = g * 4 < p.M && h * 2 < p.N;
++    if (KS > 1) {
++        const uint part = gl_LocalInvocationID.y, each = (B + KS - 1) / KS;
++        if (mine) product(g, h, B, min(B, part * each), min(B, (part + 1) * each));
++        [[unroll]] for (uint c = 0; c < TP * 2; c++) if ((c & 1) < CP) parts[gl_LocalInvocationIndex * TP * 2 + c] = s[c];
++        barrier();
++        // the parts' threads share the columns between them
++        if (!mine || part >= TP * 2) return;
++        for (uint c = part; c < TP * 2; c += KS) {
++            if ((c & 1) >= CP || h * 2 + c >= p.N) continue;
++            vec4 sum = vec4(0);
++            [[unroll]] for (uint i = 0; i < KS; i++) sum += parts[(gl_LocalInvocationID.x + 16 * i) * TP * 2 + c];
++            [[unroll]] for (uint e = 0; e < 4; e++) if (g * 4 + e < p.M) o[p.offset + g * 4 + e + p.stride * (h * 2 + c)] = sum[e];
++        }
++        return;
++    }
++    if (!mine) return;
++    product(g, h, B, 0, B);
++    [[unroll]] for (uint c = 0; c < TP * 2; c++) if ((c & 1) < CP && h * 2 + c < p.N)
++        [[unroll]] for (uint e = 0; e < 4; e++) if (g * 4 + e < p.M) o[p.offset + g * 4 + e + p.stride * (h * 2 + c)] = s[c][e];
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.glsl
+new file mode 100644
+index 0000000..f2ad48d
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide.glsl
+@@ -0,0 +1,74 @@
++// A matrix times int8 activations, for Mali (measured on a Mali-G715).
++// Weights: 4 rows a load, 16 such groups beside each other, so a subgroup of 16 reads one run of memory.
++//   4 bits: for each 32 of K 4 loads of nibbles, then scale and min (halves) of the 4 rows
++//   8 bits: for each 32 of K the scales of its two halves, then 8 loads of bytes
++// Activations: pairs of columns; for each 32 of K 4 loads of (k..k+3, k+4..k+7) of both, then scales and scale * sum.
++#extension GL_EXT_control_flow_attributes : require
++#extension GL_EXT_integer_dot_product : require
++layout(local_size_x = 16, local_size_y_id = 1) in;
++layout(constant_id = 2) const uint TP = 2; // pairs of columns a thread
++layout(constant_id = 3) const uint ONE = 0; // 1: only the first column of the pair
++layout(binding = 0) readonly buffer A { uvec4 a[]; };
++layout(binding = 1) readonly buffer Y { uvec4 y[]; };
++layout(binding = 2) writeonly buffer D { float o[]; };
++#ifdef BITS8
++const uint STEP = 9;
++#else
++const uint STEP = 5;
++#endif
++#define W(i) a[at + (i) * 16]
++ivec4 dots(uvec4 w, uint v) { return ivec4(dotPacked4x8EXT(int(w.x), int(v)), dotPacked4x8EXT(int(w.y), int(v)), dotPacked4x8EXT(int(w.z), int(v)), dotPacked4x8EXT(int(w.w), int(v))); }
++const uint CP = 2 - ONE; // columns of a pair
++vec4 s[TP * 2];
++// blocks first to end of K, for the 4 rows of group g and the pairs of columns from h
++void product(const uint g, const uint h, const uint B, const uint first, const uint end) {
++    const uint at = (g & ~15u) * B * STEP + (g & 15u);
++    ivec4 q[TP * 2];
++    [[unroll]] for (uint c = 0; c < TP * 2; c++) { s[c] = vec4(0); q[c] = ivec4(0); }
++#ifdef BITS8
++    uvec4 d = uvec4(0); vec2 t[TP];
++    [[unroll]] for (uint c = 0; c < TP; c++) t[c] = vec2(0);
++    for (uint i = first * 9, iy = first * 5, j = 0; i < end * 9;) {
++        if (j == 0) {
++            d = W(i);
++            [[unroll]] for (uint c = 0; c < TP; c++) t[c] = uintBitsToFloat(y[(h + c) * B * 5 + iy + 4].xy);
++            i++; j = 1;
++        } else {
++            const uvec4 w0 = W(i), w1 = W(i + 1);
++            [[unroll]] for (uint c = 0; c < TP; c++) {
++                const uvec4 v = y[(h + c) * B * 5 + iy];
++                q[c * 2] += dots(w0, v.x) + dots(w1, v.y);
++                if (ONE == 0) q[c * 2 + 1] += dots(w0, v.z) + dots(w1, v.w);
++            }
++            i += 2; iy++; j++;
++            if ((j & 1) == 1) { // 16 values done
++                const vec4 e = vec4(unpackHalf2x16(d.x).x, unpackHalf2x16(d.y).x, unpackHalf2x16(d.z).x, unpackHalf2x16(d.w).x);
++                d >>= 16;
++                [[unroll]] for (uint c = 0; c < TP; c++) [[unroll]] for (uint e2 = 0; e2 < CP; e2++) { s[c * 2 + e2] += e * (t[c][e2] * vec4(q[c * 2 + e2])); q[c * 2 + e2] = ivec4(0); }
++                if (j == 5) { j = 0; iy++; }
++            }
++        }
++    }
++#else
++    for (uint i = first * 5, j = 0; i < end * 5; i++) {
++        const uvec4 w = W(i);
++        if (j < 4) {
++            const uvec4 lo = w & 0x0F0F0F0Fu, hi = (w >> 4) & 0x0F0F0F0Fu;
++            [[unroll]] for (uint c = 0; c < TP; c++) {
++                const uvec4 v = y[(h + c) * B * 5 + i];
++                q[c * 2] += dots(lo, v.x) + dots(hi, v.y);
++                if (ONE == 0) q[c * 2 + 1] += dots(lo, v.z) + dots(hi, v.w);
++            }
++            j++;
++        } else {
++            const vec2 e0 = unpackHalf2x16(w.x), e1 = unpackHalf2x16(w.y), e2 = unpackHalf2x16(w.z), e3 = unpackHalf2x16(w.w);
++            const vec4 d = vec4(e0.x, e1.x, e2.x, e3.x), m = vec4(e0.y, e1.y, e2.y, e3.y);
++            [[unroll]] for (uint c = 0; c < TP; c++) {
++                const vec4 t = uintBitsToFloat(y[(h + c) * B * 5 + i]);
++                [[unroll]] for (uint e = 0; e < CP; e++) { s[c * 2 + e] += d * (t[e] * vec4(q[c * 2 + e])) - m * t[2 + e]; q[c * 2 + e] = ivec4(0); }
++            }
++            j = 0;
++        }
++    }
++#endif
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide_y.comp b/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide_y.comp
+new file mode 100644
+index 0000000..a2d0ded
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/commonty_wide_y.comp
+@@ -0,0 +1,36 @@
++#version 450
++// Commonty: activations to int8, a pair of columns together (commonty_wide.glsl)
++#extension GL_EXT_control_flow_attributes : require
++layout(local_size_x = 32) in;
++layout(binding = 0) readonly buffer X { float x[]; };
++layout(binding = 1) writeonly buffer Y { uvec4 y[]; };
++layout(push_constant) uniform parameter { uint K, N, stride, offset; } p;
++void main() {
++    const uint B = p.K / 32, pair = gl_WorkGroupID.y, b = gl_GlobalInvocationID.x;
++    if (b >= B) return;
++    const uint at = pair * B * 5 + b * 5;
++    vec4 ends = vec4(0);
++    uvec2 w[2][4];
++    [[unroll]] for (uint c = 0; c < 2; c++) {
++        // a column past the end repeats the last: nothing outside is read
++        const uint from = p.offset + min(pair * 2 + c, p.N - 1) * p.stride + b * 32;
++        vec4 v[8];
++        float most = 0.0;
++        [[unroll]] for (uint i = 0; i < 8; i++) {
++            v[i] = vec4(x[from + i * 4], x[from + i * 4 + 1], x[from + i * 4 + 2], x[from + i * 4 + 3]);
++            const vec4 a = abs(v[i]);
++            most = max(most, max(max(a.x, a.y), max(a.z, a.w)));
++        }
++        const float d = most / 127.0, id = most > 0.0 ? 127.0 / most : 0.0;
++        ivec4 sum = ivec4(0);
++        [[unroll]] for (uint i = 0; i < 8; i++) {
++            const ivec4 q = ivec4(round(v[i] * id));
++            sum += q;
++            w[c][i / 2][i % 2] = (uint(q.x) & 255u) | (uint(q.y) & 255u) << 8 | (uint(q.z) & 255u) << 16 | uint(q.w) << 24;
++        }
++        ends[c] = d;
++        ends[2 + c] = d * float(sum.x + sum.y + sum.z + sum.w);
++    }
++    [[unroll]] for (uint i = 0; i < 4; i++) y[at + i] = uvec4(w[0][i], w[1][i]);
++    y[at + 4] = floatBitsToUint(ends);
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index d003d74..dc5b2dc 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -687,6 +687,10 @@ void process_shaders() {
+     // Commonty's Mali kernels (commonty_mul_mmq.comp)
+     string_to_spv("commonty_mul_mmq_q4_k", "commonty_mul_mmq.comp", {{"DATA_A_Q4_K", "1"}}, true);
+     string_to_spv("commonty_mul_mmq_q6_k", "commonty_mul_mmq.comp", {{"DATA_A_Q6_K", "1"}}, true);
++    // and its own weight layout (commonty_wide.glsl)
++    string_to_spv("commonty_wide_4", "commonty_wide.comp", {}, true);
++    string_to_spv("commonty_wide_8", "commonty_wide.comp", {{"BITS8", "1"}}, true);
++    string_to_spv("commonty_wide_y", "commonty_wide_y.comp", {}, true);
+ #endif
+     // matmul
+     for (const MatMulIdType& matmul_id_type : {MatMulIdType::NONE, MatMulIdType::DEFAULT, MatMulIdType::SUBGROUP}) {
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 06eb7c9..c1607ac 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1345,10 +1345,7 @@ static buft_list_t make_gpu_buft_list(ggml_backend_dev_t dev, llama_split_mode s
+         }
+     }
+ 
+-    // add the device default buffer type
+-    buft_list.emplace_back(dev, ggml_backend_dev_buffer_type(dev));
+-
+-    // add the device extra buffer type (if any)
++    // add the device extra buffer type (if any), before the default: it is there to be preferred
+     ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+     if (reg) {
+         auto ggml_backend_dev_get_extra_bufts_fn = (ggml_backend_dev_get_extra_bufts_t)
+@@ -1363,6 +1360,9 @@ static buft_list_t make_gpu_buft_list(ggml_backend_dev_t dev, llama_split_mode s
+         }
+     }
+ 
++    // add the device default buffer type
++    buft_list.emplace_back(dev, ggml_backend_dev_buffer_type(dev));
++
+     return buft_list;
+ }
+ 

@@ -1,0 +1,199 @@
+diff -ruN a/ggml/src/ggml-cpu/arch/arm/quants.c b/ggml/src/ggml-cpu/arch/arm/quants.c
+--- a/ggml/src/ggml-cpu/arch/arm/quants.c	2026-12-22 08:04:55.740431881 +0000
++++ b/ggml/src/ggml-cpu/arch/arm/quants.c	2026-12-22 08:23:26.556582322 +0000
+@@ -4320,3 +4320,158 @@
+ #endif
+ }
+ 
++
++#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
++//
++// Commonty: a Q6_K matrix times a batch of Q8_K columns. vec_dot unpacks the same two rows of the
++// matrix again for every two columns; here they are unpacked once for up to 16.
++//
++
++#define COMMONTY_TILE 16
++
++// Two rows of one Q6_K block as int8 (the offset of 32 removed), laid out for smmla: for each group
++// of 16 weights, 8 of row 0 and 8 of row 1, then the other 8 of each. s gets the groups' scales.
++static void commonty_unpack_q6_K(const block_q6_K * x0, const block_q6_K * x1, int8_t * restrict a, int32_t * restrict s) {
++    const uint8x16_t m2h = vdupq_n_u8(0x30);
++    const uint8x16_t m4b = vdupq_n_u8(0x0f);
++    const int8x16_t  off = vdupq_n_s8(32);
++
++    for (int half = 0; half < 2; ++half) {
++        int8x16_t r[2][8];
++        const block_q6_K * xs[2] = { x0, x1 };
++
++        for (int row = 0; row < 2; ++row) {
++            const uint8x16x2_t qh = vld1q_u8_x2(xs[row]->qh + 32 * half);
++            const uint8x16x4_t ql = vld1q_u8_x4(xs[row]->ql + 64 * half);
++
++            r[row][0] = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(ql.val[0], m4b), vandq_u8(m2h, vshlq_n_u8(qh.val[0], 4))));
++            r[row][1] = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(ql.val[1], m4b), vandq_u8(m2h, vshlq_n_u8(qh.val[1], 4))));
++            r[row][2] = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(ql.val[2], m4b), vandq_u8(m2h, vshlq_n_u8(qh.val[0], 2))));
++            r[row][3] = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(ql.val[3], m4b), vandq_u8(m2h, vshlq_n_u8(qh.val[1], 2))));
++            r[row][4] = vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8(ql.val[0], 4), vandq_u8(m2h, qh.val[0])));
++            r[row][5] = vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8(ql.val[1], 4), vandq_u8(m2h, qh.val[1])));
++            r[row][6] = vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8(ql.val[2], 4), vandq_u8(m2h, vshrq_n_u8(qh.val[0], 2))));
++            r[row][7] = vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8(ql.val[3], 4), vandq_u8(m2h, vshrq_n_u8(qh.val[1], 2))));
++        }
++
++        for (int k = 0; k < 8; ++k, a += 32, s += 4) {
++            const int64x2_t v0 = vreinterpretq_s64_s8(vsubq_s8(r[0][k], off));
++            const int64x2_t v1 = vreinterpretq_s64_s8(vsubq_s8(r[1][k], off));
++            vst1q_s8(a,      vreinterpretq_s8_s64(vzip1q_s64(v0, v1)));
++            vst1q_s8(a + 16, vreinterpretq_s8_s64(vzip2q_s64(v0, v1)));
++            vst1q_s32(s, vcombine_s32(vdup_n_s32(x0->scales[8*half + k]), vdup_n_s32(x1->scales[8*half + k])));
++        }
++    }
++}
++
++// One block: the two unpacked rows against np pairs of columns (np is a constant at each call).
++// The loop over the 16 groups stays a loop: unrolled whole, it spills and runs more instructions.
++static inline __attribute__((always_inline)) void commonty_smmla_q6_K(const int8_t * restrict a, const int32_t * restrict s,
++        const int8_t * restrict b, int32x4_t * restrict sum, const int np) {
++    int32x4_t acc[4] = { vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0) };
++#if defined(__clang__)
++#pragma clang loop unroll(disable)
++#elif defined(__GNUC__)
++#pragma GCC unroll 1
++#endif
++    for (int g = 0; g < 16; ++g, a += 32, s += 4, b += 32) {
++        const int8x16x2_t va = vld1q_s8_x2(a);
++        const int32x4_t   vs = vld1q_s32(s);
++        for (int j = 0; j < np; ++j) {
++            const int8x16x2_t vb = vld1q_s8_x2(b + 2 * QK_K * j);
++            acc[j] = vmlaq_s32(acc[j], vmmlaq_s32(vmmlaq_s32(vdupq_n_s32(0), va.val[0], vb.val[0]), va.val[1], vb.val[1]), vs);
++        }
++    }
++    for (int j = 0; j < np; ++j) {
++        sum[j] = acc[j];
++    }
++}
++
++// dst[c*ds + r] = row r of x (rows xs bytes apart) . column c of y (columns ys bytes apart)
++void ggml_commonty_q6_K_q8_K(int n, int nr, int nc, float * restrict dst, size_t ds,
++        const void * restrict vx, size_t xs, const void * restrict vy, size_t ys) {
++    assert(n % QK_K == 0);
++    const int nb = n / QK_K;
++
++    for (int c0 = 0; c0 < nc; c0 += COMMONTY_TILE) {
++        const int tc = nc - c0 < COMMONTY_TILE ? nc - c0 : COMMONTY_TILE;
++        const int np = (tc + 1) / 2;
++        for (int r0 = 0; r0 < nr; r0 += COMMONTY_TILE) {
++            const int tr = nr - r0 < COMMONTY_TILE ? nr - r0 : COMMONTY_TILE;
++            const int mp = (tr + 1) / 2;
++
++            // [row pair][column pair], lanes as smmla gives them: r0c0 r0c1 r1c0 r1c1
++            float32x4_t total[COMMONTY_TILE / 2][COMMONTY_TILE / 2];
++            for (int i = 0; i < mp; ++i) {
++                for (int j = 0; j < np; ++j) {
++                    total[i][j] = vdupq_n_f32(0.0f);
++                }
++            }
++
++            for (int k = 0; k < nb; ++k) {
++                int8_t  b[COMMONTY_TILE * QK_K]; // for each column pair, laid out like a
++                float   bd[COMMONTY_TILE];
++                for (int j = 0; j < np; ++j) {
++                    const block_q8_K * y0 = (const block_q8_K *) ((const uint8_t *) vy + (c0 + 2*j) * ys) + k;
++                    // an odd last column is paired with itself
++                    const block_q8_K * y1 = 2*j + 1 < tc ? (const block_q8_K *) ((const uint8_t *) y0 + ys) : y0;
++                    bd[2*j]     = y0->d;
++                    bd[2*j + 1] = y1->d;
++                    int8_t * p = b + 2 * QK_K * j;
++                    for (int g = 0; g < 16; ++g) {
++                        const int64x2_t v0 = vreinterpretq_s64_s8(vld1q_s8(y0->qs + 16 * g));
++                        const int64x2_t v1 = vreinterpretq_s64_s8(vld1q_s8(y1->qs + 16 * g));
++                        vst1q_s8(p + 32 * g,      vreinterpretq_s8_s64(vzip1q_s64(v0, v1)));
++                        vst1q_s8(p + 32 * g + 16, vreinterpretq_s8_s64(vzip2q_s64(v0, v1)));
++                    }
++                }
++
++                for (int i = 0; i < mp; ++i) {
++                    const block_q6_K * x0 = (const block_q6_K *) ((const uint8_t *) vx + (r0 + 2*i) * xs) + k;
++                    // and so is an odd last row
++                    const block_q6_K * x1 = 2*i + 1 < tr ? (const block_q6_K *) ((const uint8_t *) x0 + xs) : x0;
++
++                    int8_t  a[2 * QK_K];
++                    int32_t s[16 * 4];
++                    commonty_unpack_q6_K(x0, x1, a, s);
++
++                    const float d0 = GGML_CPU_FP16_TO_FP32(x0->d);
++                    const float d1 = GGML_CPU_FP16_TO_FP32(x1->d);
++
++                    int32x4_t sum[COMMONTY_TILE / 2];
++                    int j = 0;
++                    for (; j + 4 <= np; j += 4) {
++                        commonty_smmla_q6_K(a, s, b + 2 * QK_K * j, sum + j, 4);
++                    }
++                    if (j + 2 <= np) {
++                        commonty_smmla_q6_K(a, s, b + 2 * QK_K * j, sum + j, 2);
++                        j += 2;
++                    }
++                    if (j < np) {
++                        commonty_smmla_q6_K(a, s, b + 2 * QK_K * j, sum + j, 1);
++                    }
++
++                    for (j = 0; j < np; ++j) {
++                        const float32x4_t d = {
++                            d0 * bd[2*j], d0 * bd[2*j + 1], d1 * bd[2*j], d1 * bd[2*j + 1],
++                        };
++                        total[i][j] = vfmaq_f32(total[i][j], vcvtq_f32_s32(sum[j]), d); // fused under every compiler
++                    }
++                }
++            }
++
++            for (int i = 0; i < mp; ++i) {
++                for (int j = 0; j < np; ++j) {
++                    float out[4];
++                    vst1q_f32(out, total[i][j]);
++                    for (int u = 0; u < 2 && 2*i + u < tr; ++u) {
++                        for (int v = 0; v < 2 && 2*j + v < tc; ++v) {
++                            dst[(c0 + 2*j + v) * ds + r0 + 2*i + u] = out[2*u + v];
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
++#endif
+diff -ruN a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+--- a/ggml/src/ggml-cpu/ggml-cpu.c	2026-12-22 08:04:55.741883681 +0000
++++ b/ggml/src/ggml-cpu/ggml-cpu.c	2026-12-22 08:17:14.597119473 +0000
+@@ -1227,6 +1227,21 @@
+     const void * wdata = (src1->type == vec_dot_type) ? src1->data : params->wdata;
+     const size_t row_size = ggml_row_size(vec_dot_type, ne10);
+ 
++#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
++    // Commonty: a batch against an unpacked Q6_K matrix (the output layer, when its rows are not a
++    // multiple of 8). GGML_CPU_COMMONTY=0 keeps ggml's own path.
++    const char * commonty = getenv("GGML_CPU_COMMONTY");
++    if (type == GGML_TYPE_Q6_K && src1->type == GGML_TYPE_F32 && ne11 >= 8 &&
++            ne02 == 1 && ne03 == 1 && ne12 == 1 && ne13 == 1 &&
++            (commonty == NULL || strcmp(commonty, "0") != 0)) {
++        ggml_commonty_q6_K_q8_K(ne00, ir0_end - ir0_start, ir1_end - ir1_start,
++            (float *) ((char *) dst->data + ir1_start * nb1) + ir0_start, nb1 / nb0,
++            (const char *) src0->data + ir0_start * nb01, nb01,
++            (const char *) wdata + ir1_start * row_size, row_size);
++        return;
++    }
++#endif
++
+     assert(ne12 % ne02 == 0);
+     assert(ne13 % ne03 == 0);
+ 
+diff -ruN a/ggml/src/ggml-cpu/quants.h b/ggml/src/ggml-cpu/quants.h
+--- a/ggml/src/ggml-cpu/quants.h	2026-12-22 08:04:55.742669277 +0000
++++ b/ggml/src/ggml-cpu/quants.h	2026-12-22 08:17:14.599191030 +0000
+@@ -56,6 +56,8 @@
+ void ggml_vec_dot_q4_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_q5_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_q6_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
++// Commonty (arch/arm/quants.c, needs i8mm): dst[c*ds + r] = row r of the Q6_K x . column c of the Q8_K y
++void ggml_commonty_q6_K_q8_K(int n, int nr, int nc, float * dst, size_t ds, const void * vx, size_t xs, const void * vy, size_t ys);
+ 
+ void ggml_vec_dot_tq1_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_tq2_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
