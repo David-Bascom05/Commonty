@@ -27,6 +27,7 @@ pub mod kept;
 pub mod net;
 pub mod notify;
 pub mod online;
+pub mod own;
 pub mod ownership;
 pub mod plans;
 pub mod played;

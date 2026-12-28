@@ -56,6 +56,7 @@ HARMLESS = {
     "app/agent/src/bin/commonty-cli.rs": 1,
     "app/agent/src/install.rs": 3,
     # what the kernel says of threads (/proc) and of the battery (/sys)
+    "core/voice/net/src/lib.rs": 1,
     "core/voice/src/power.rs": 2,
     "app/agent/src/peer.rs": 5,
     "app/agent/src/server.rs": 1,

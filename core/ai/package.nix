@@ -63,6 +63,7 @@ pkgs.linkFarm "commonty-ai-tests" [
   { name = "device"; path = tested members.commonty-ai-device; }
   { name = "voice"; path = tested members.commonty-voice; }
   { name = "voice-mic"; path = tested members.commonty-voice-mic; }
+  { name = "voice-net"; path = tested members.commonty-voice-net; }
   { name = "voice-run"; path = tested members.commonty-voice-run; }
   # typing into a real X11 window: a private Xvfb, xev, and the X libraries found at run time
   {

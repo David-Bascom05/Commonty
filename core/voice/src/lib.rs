@@ -11,6 +11,7 @@ pub mod commands;
 pub mod dictate;
 pub mod dictator;
 pub mod field;
+pub mod helper;
 pub mod history;
 pub mod keys;
 pub mod library;
