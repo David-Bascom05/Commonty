@@ -8,6 +8,10 @@ mod music_cast;
 mod music_cast_serve;
 mod music_lookup;
 mod music_podcast;
+mod music_queue;
+// they stand on the test device, which is unix-only
+#[cfg(all(test, unix))]
+mod e2e_queue;
 mod music_servers;
 mod music_remote;
 mod music_server;
@@ -27,6 +31,10 @@ impl Service for Music {
     // locked: the library is let go, a queue kept whole plays on, any other stops
     fn forget(&self, device: &Device, _ended: u64) {
         music::forget(device);
+    }
+    // the queue and the place in its song go up with the last send
+    fn closing(&self, device: &Device) {
+        music::closing(device);
     }
     // no longer a member of the account: not even a queue kept whole plays on
     fn revoked(&self) {
