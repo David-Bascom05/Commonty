@@ -804,7 +804,14 @@ async function moveOut(b, mirror) {
   } }) });
 }
 async function movePage(id, parent, page) {
-  try { await ask({ do: "move_page", page: id, parent: parent ?? undefined }); if (parent) open.add(parent); go("pages", { page }); } catch (err) { fail(err); }
+  const at = document.querySelector(".pages-screen");
+  try {
+    await ask({ do: "move_page", page: id, parent: parent ?? undefined });
+    if (parent) open.add(parent);
+    // gone elsewhere before the answer: they stay there
+    if (at?.isConnected) go("pages", { page });
+    else if (here() === "pages") await pages.changed(["pages"]);
+  } catch (err) { fail(err); }
 }
 async function choosePlace(page, space) {
   const p = popup({ title: "Move to", className: "pages-pop small", body: await picker(tree, page, { top: `Top of ${space ?? "Private"}`,

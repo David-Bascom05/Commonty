@@ -179,8 +179,10 @@ for. A restore onto such a system keeps this too.
   comparison is not Windows' own table (it uses lower case, NTFS upper case,
   which differ for a few letters such as ς and σ), and Unicode's two forms are
   not compared for macOS.
-- **Restores do not keep this**: on Windows, two files of a backup whose names
-  differ only in case would be written over each other. On its branch.
+- Restores: tested, on an NTFS image that ignores case and in the rule itself
+  (`two_names_a_real_disk_takes_for_one_come_back_as_two_files`,
+  `two_names_the_disk_takes_for_one_stay_two_files`). The disk is asked, so no
+  table of ours has to match its own.
 - Conflict names: what one looks like is proved, code
   (`index.conflict_name_spec`); that no two are alike is by construction
   (`Client::named`), not proved.
@@ -212,19 +214,22 @@ time, measured from when cleanup's own side first knew of the deletion. An
 upload that nothing touched for 14 days no longer counts as live, and must
 then be refused rather than committed with chunks missing.
 
-- Rests on A3; A7 for the times.
+- Rests on A3. For backups A7 is only this: the clock of the device that lets
+  go is put right at most once while a deletion waits.
 - Files: proved, model (`GC.sweep_safe`). With backups: proved, model
-  (`BackupGC.sweep_safe`, `recently_deleted_restorable`), on its branch.
-- In the code, one step of it is proved and used: a bundle goes only if none of
-  the chunks *it is told are live* is in it (`gc.bundle_fate_delete_iff`).
-  Collecting those live chunks, waiting for the other devices, and checking
-  that moved chunks have arrived are not proved. `gc::deletable` and
-  `gc::live_set` are proved, unused.
+  (`BackupGC.sweep_safe`, `recently_deleted_restorable`).
+- In the code, three steps of it are proved and used: what is live is what is
+  named or pinned (`gc.live_set_union`), a bundle goes only if no live chunk is
+  in it (`gc.bundle_fate_delete_iff`), and a deleted backup is let go only after
+  30 true days (`waiting.over_thirty_days`) and 30 days past its own date
+  (`waiting.goes_spec`). Collecting what is named, waiting
+  for the other devices, and checking that moved chunks have arrived are not
+  proved. The models have one cleanup and one list, not two devices that mark
+  and answer. `gc::deletable` is proved, unused.
 - What thinning keeps by its rule: proved, code (`history.thin_keeps`). What
   that means for a deleted file has not been stated as a theorem.
-- Tested: `cleanup_keeps_chunks_of_every_backup` (random histories), on its
-  branch, with one clock for all devices.
-- **The backups branch breaks this in two ways the model leaves out** (below).
+- Tested: `cleanup_keeps_chunks_of_every_backup` (random histories on two
+  devices, with a clock that is wrong and put right).
 - Cleanup of files runs only from the storage command today, never from the app,
   so what a member deletes does not come free by itself.
 
@@ -244,12 +249,20 @@ called complete.
 - All on its branch, and tested: `backup_not_listed_until_stored`,
   `readback_detects_missing_piece`, `restore_refuses_altered_chunk`, each
   filesystem restored and checked with its own tools (`filesystems.rs`).
-- Names that climb out are refused (`restore_never_escapes_target`). Links are
-  not: an empty file is written through a link that stands in its place (below).
+- A disk goes only if the backup holds what is on it now
+  (`a_disk_written_to_since_its_backup_gets_no_permit`). Between that check and
+  the erase only the disk's edges and each partition's start are looked at again.
+- What a backup of folders never had is in its own record, with the reason
+  (`a_chosen_folder_that_is_gone_is_named_in_the_backup`). A file changed within
+  one tick of the clock as it was backed up is read again the next time
+  (`a_file_written_while_the_backup_ran_is_read_again`).
+- Names that climb out are refused (`restore_never_escapes_target`), and nothing
+  is written through a link (`a_link_that_stands_there_is_never_written_through`).
 - `restore_refuses_unconfirmed_disk` is named in the design and does not exist
   on that branch.
-- Putting a file back "where it was" replaces what is there now, which may be
-  in no backup. b asks for the present file to be kept beside it.
+- A file put back "where it was" never replaces the one that stands there: that
+  one is kept beside it (`beside_touches_nothing_and_back_keeps_what_stood_there`,
+  `a_folder_put_back_keeps_every_file_that_changed`).
 - Proved: nothing. Whole computers on Windows: the reader of a live disk (VSS)
   is not written, on any branch.
 
@@ -353,18 +366,58 @@ goes on after an error.
 Each was shown by a small test on `device-backups-b7`, or is marked as read
 only. The tests come with the fixes.
 
-1. *(i)* The note of which chunks an upload holds is added to a file. After a
-   crash in the middle of one entry, reading stops at the torn entry for good:
-   the resumed upload's later entries are written behind it and never seen, so
-   cleanup frees the chunks and the backup can never be committed. The model
-   says "pins on disk survive a crash", which is where it differs.
-2. *(i)* "Recently deleted" counts its 30 days from the clock of the device that
-   deleted. A backup deleted on a device whose clock is 40 days behind is freed
-   at the next cleanup. The model has one clock.
-3. *(j)* Restoring an empty file onto a name where a link stands empties the file
-   that the link points to, outside the target. A file with content is refused
-   there, as it should be.
-4. *(g)* Read only: a restore on Windows writes `A.txt` and `a.txt` to one file.
+1. *(i)* Mended. The note of which chunks an upload holds is added to a file.
+   After a crash in the middle of one entry, reading stopped at the torn entry
+   for good: the resumed upload's later entries were written behind it and never
+   seen, so cleanup freed the chunks and the backup could never be committed.
+   The model says "pins on disk survive a crash", which is where it differed.
+2. *(i)* Mended. "Recently deleted" counted its 30 days from the clock of the
+   device that deleted. A backup deleted on a device whose clock was 40 days
+   behind was freed at the next cleanup. The model has one clock. Now both that
+   date and the days the cleaning device itself watched must be over, and every
+   box and device heard just before.
+3. *(j)* Mended. Restoring an empty file onto a name where a link stands emptied
+   the file that the link points to, outside the target.
+4. *(g)* Mended. A restore on Windows wrote `A.txt` and `a.txt` to one file, and
+   counted two.
+5. *(j)* Mended. A file was written under a name made from its own before it got
+   its place, so a backed up file of that very name was lost; links never came
+   back; nor did a Linux file with a backslash in its name, or a Windows name of
+   more than 85 Japanese letters.
+6. *(i)* Mended. Re-encrypting after a revoke asked its own question of what is
+   used, without the backups, and left their chunks behind. There is one such
+   question now, and everything that marks or frees asks it.
+7. *(k)* Mended. A backup's commit, deletion or return that was told as failed
+   could still be there, and one whose chunks were gone waited for ever.
+
+Of images and whole computers, from the second reading; all mended, each with a
+test that failed:
+
+- *(j)* Blocks were left out with nothing said: striped, thin and RAID volumes,
+  a volume with an older filesystem's mark, one not shut down cleanly.
+- *(j)* A volume copied as its non-zero blocks kept a used disk's old bytes
+  where it had zeros, and the read-back did not see it.
+- *(j)* A disk could be erased that was only listed in a backup, or written to
+  after it; a restore wrote over a disk without any permit.
+- *(j)* Onto a smaller disk the new partition table was written before the
+  filesystem had shrunk.
+- *(j)* A box that was away marked a backup damaged for good; saving a check
+  could undo what another device had written of the backup.
+
+Of backups of folders, all mended. Tests that failed: for all but the first; that a folder cannot be listed to its end no test provokes:
+
+- *(j)* What could not be listed, and links that could not be read, were left
+  out with nothing said, and no backup's record named what it lacks.
+- *(j)* A file changed in the moment it was backed up, with the same size and
+  times, was taken as unchanged by every later backup.
+- *(j)* A link that took a file's name after the scan was followed, and a pipe
+  held the backup up for ever.
+- *(j)* A chunk that no box had whole any more was found and told, but the next
+  backup did not send it again, though its bytes were on the disk: storage still
+  listed it, and took it as there. Storage now stops counting on the bundle it
+  sat in (`backup_lost`), once it has read it back itself with every box
+  answering. What the device still has a copy of goes up again at once, the rest
+  with the next backup that has the bytes. Nothing is deleted by it.
 
 ## The order of proving
 
