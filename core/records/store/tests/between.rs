@@ -2,7 +2,8 @@
 //! box, others join, write, count, offer checkpoints and sync; the connection
 //! goes at any call; apps are closed, and folders put back from a copy. A
 //! device always shows its own and takes what is written, notes, a page it
-//! rewrites and what it deletes, and in the end all show the same. `BETWEEN_FROM` and `BETWEEN_SEEDS` choose the histories.
+//! rewrites and what it deletes, and in the end all show the same. A third have two copies
+//! of each folder. `BETWEEN_FROM` and `BETWEEN_SEEDS` choose the histories.
 use commonty_records_store::app::{Counter, Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+const COPY: [&str; 2] = ["copy", "other"];
 const T: Table = Table::new("notes", 1);
 const PAGES: Table = Table::new("pages", 1);
 const TEXT: Text = Text::new("text");
@@ -174,8 +176,21 @@ struct Device {
     deleted: BTreeSet<String>,
     ever: BTreeSet<String>,
     ids: BTreeMap<String, [u8; 16]>,
-    /// what it showed as its folder was copied
-    copied: Option<(BTreeSet<String>, u64, BTreeSet<String>)>,
+    /// how often this self of the folder counted, and the pages it wrote
+    line: u64,
+    known: BTreeSet<u64>,
+    /// one copy of the folder, or two
+    copied: [Option<Copied>; 2],
+}
+
+/// What a device showed as its folder was copied
+#[derive(Clone)]
+struct Copied {
+    shows: BTreeSet<String>,
+    page: u64,
+    deleted: BTreeSet<String>,
+    line: u64,
+    known: BTreeSet<u64>,
 }
 
 impl Device {
@@ -225,7 +240,8 @@ struct World<'a> {
     less: &'a Less,
     steps: RefCell<Vec<u64>>,
     did: RefCell<Vec<String>>,
-    put_back: Cell<bool>,
+    /// each device has two copies of its folder
+    two: bool,
     step: Cell<u64>,
     wrong: RefCell<Option<Box<dyn std::any::Any + Send>>>,
     /// folders are put back in this one
@@ -265,12 +281,13 @@ impl World<'_> {
                 // what it shows now is replaced by this one, for good
                 let was = page(d.db(), who);
                 if d.apart.contains(&was) {
-                    d.apart.retain(|p| *p > was);
+                    d.apart.remove(&was);
                 }
                 let done = d.db().edit(&PAGES, |e| e.put([who; 16], TEXT, next.to_string()));
                 assert!(done.is_ok() || d.gone, "device {i} may not rewrite: {done:?}");
                 (d.page, d.later) = (next, false);
                 d.pages.insert(next);
+                d.known.insert(next);
                 d.look("rewriting");
             }
             12..=15 if !d.shows.is_empty() => {
@@ -305,6 +322,7 @@ impl World<'_> {
                 let done = d.db().edit(&T, |e| e.count(SONG, PLAYS, 1));
                 assert!(done.is_ok() || d.gone, "device {i} may not count: {done:?}");
                 d.counted += 1;
+                d.line += 1;
             }
             38..=40 if self.leaves && !d.gone => {
                 // the others hear of it one by one, the one who left never
@@ -333,24 +351,26 @@ impl World<'_> {
                 d.look("opening again");
             }
             44..=47 if self.copies => {
-                self.tell(deep, format!("{i} is copied"));
+                let to = if self.two { rng.below(2) as usize } else { 0 };
+                self.tell(deep, format!("{i} is copied{}", ["", " to a second place"][to]));
                 drop(d.db.take());
-                copy_dir(&d.home, &d.home.with_extension("copy"));
-                d.copied = Some((d.shows.clone(), d.page, d.deleted.clone()));
+                copy_dir(&d.home, &d.home.with_extension(COPY[to]));
+                d.copied[to] = Some(Copied { shows: d.shows.clone(), page: d.page, deleted: d.deleted.clone(), line: d.line, known: d.known.clone() });
                 d.db = Some(open(&d.home, d.who, d.keys, &self.left));
             }
-            48..=50 if d.copied.is_some() => {
-                self.tell(deep, format!("{i} is put back from the copy"));
+            48..=50 if d.copied.iter().any(Option::is_some) => {
+                let from = if d.copied.iter().all(Option::is_some) { rng.below(2) as usize } else { usize::from(d.copied[0].is_none()) };
+                self.tell(deep, format!("{i} is put back from the {}copy", ["", "second "][from]));
                 drop(d.db.take());
-                copy_dir(&d.home.with_extension("copy"), &d.home);
-                (d.shows, d.page, d.deleted) = d.copied.clone().unwrap();
+                copy_dir(&d.home.with_extension(COPY[from]), &d.home);
+                let was = d.copied[from].clone().unwrap();
+                (d.shows, d.page, d.deleted, d.line, d.known) = (was.shows, was.page, was.deleted, was.line, was.known);
                 let ever = d.ever.clone();
                 d.shows.retain(|n| !ever.contains(n));
                 d.later = true;
-                d.apart = d.pages.iter().copied().filter(|p| *p > d.page).collect();
+                d.apart = d.pages.difference(&d.known).copied().collect();
                 d.db = Some(open(&d.home, d.who, d.keys, &self.left));
                 d.look("being put back");
-                self.put_back.set(true);
             }
             what => {
                 let (then, cut) = (rng.below(40), if rng.below(3) == 0 { rng.below(50) } else { u64::MAX });
@@ -409,12 +429,13 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     let devices = (0..n)
         .map(|i| {
             let (home, who) = (d.path().join(i.to_string()), 11 + i as u8);
-            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, apart: BTreeSet::new(), pages: BTreeSet::new(), deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), copied: None })
+            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, apart: BTreeSet::new(), pages: BTreeSet::new(), deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), line: 0, known: BTreeSet::new(), copied: [None, None] })
         })
         .collect();
-    let copies = rng.below(3) == 0;
+    let two = env("BETWEEN_COPIES", 1 + u64::from(seed % 3 == 0)) == 2;
+    let copies = rng.below(3) == 0 || two;
     let leaves = env("BETWEEN_LEAVE", u64::from(rng.below(3) == 0)) == 1;
-    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), put_back: Cell::new(false), step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, changes, keys: Cell::new(0) };
+    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), two, step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, changes, keys: Cell::new(0) };
     let run = std::panic::AssertUnwindSafe(|| {
         for _ in 0..env("BETWEEN_STEPS", 25) {
             world.act(0, rng.below(u64::MAX));
@@ -470,11 +491,10 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
             let mine = d.db().unsent();
             let needless: Vec<&_> = mine.iter().filter(|u| u.field == "text" && u.table == "notes" && u.value.as_ref().is_some_and(|v| there.iter().any(|t| t.as_bytes() == v.as_slice()))).collect();
             assert!(needless.is_empty(), "in the end device {i} is asked about what it shows: {needless:?}; {said:?}");
-            let put_back = world.put_back.get();
-            let least: u64 = here().map(|(at, o)| if at == i { d.counted } else { o.borrow().counted }).sum();
+            let least: u64 = here().map(|(at, o)| if at == i { d.line } else { o.borrow().line }).sum();
             let asked: u64 = plays(&mine) + here().filter(|(at, _)| *at != i).map(|(_, o)| plays(&o.borrow_mut().db().unsent())).sum::<u64>();
             assert!(total <= counted || env("BETWEEN_KNOWN", 0) == 1, "in the end device {i} counts {total} of {counted}; {said:?}");
-            assert!(total + asked >= least || put_back, "in the end device {i} counts {total}, asked {asked}, of {least}; {said:?}");
+            assert!(total + asked >= least, "in the end device {i} counts {total}, asked {asked}, of {least}; {said:?}");
         }
     });
     if let Err(e) = std::panic::catch_unwind(run) {
