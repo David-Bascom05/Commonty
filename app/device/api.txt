@@ -20,6 +20,7 @@ crate: pub mod files
 crate: pub mod guest_words
 crate: pub mod hooks
 crate: pub mod kept
+crate: pub mod links
 crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
@@ -437,6 +438,7 @@ crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
 crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
+crate::files: impl Linkable
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
@@ -538,6 +540,26 @@ crate::kept: pub type Id = fn(&str) -> Option<&str>
 crate::kept: pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>)
 crate::kept::meanwhile: pub fn done() -> bool
 crate::kept::meanwhile: pub fn set(when: &'static str, step: Step)
+crate::links: #[derive(Debug, Deserialize)] pub enum Action
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: End { id: String }
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: List {}
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: Make { app: String, from: Vec<String> }
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: On {}
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: Set { id: String, until: u64, password: Option<String>, adds: bool}
+crate::links: impl Device
+crate::links: impl Device :: pub fn links(&self, action: &Action) -> Result<Value, String>
+crate::links: impl Device :: pub fn links_look(&self)
+crate::links: impl Device :: pub fn links_now(&self)
+crate::links: impl OfSitting for Looking
+crate::links: impl Seen
+crate::links: pub struct Want
+crate::links: pub struct Want :: pub name: String
+crate::links: pub struct Want :: pub size: u64
+crate::links: pub struct Want :: pub stored: String
+crate::links: pub struct Want :: pub version: String
+crate::links::added: impl Device
+crate::links::added: impl Read for FromBox<'_>
+crate::links::added: impl<R: Read> Read for Checked<R>
 crate::net: #[derive(Default)] pub struct Giving
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64

@@ -66,6 +66,10 @@ export const USE = {
   ciChanges: 5,
   // public site visits a day, all members' sites together, per member
   siteVisitsPerMember: 50,
+  // links opened a day, all members' links together, per member, and the boxes
+  // that answer them (docs/design/links.md)
+  linkOpens: 2,
+  linkDoors: 4,
   // share of unlocked device time spent away from the boxes' network, and
   // relay frames a device sync costs there
   away: 0.25,
@@ -132,6 +136,7 @@ export function rates() {
     rowsNet: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_NET_ASK: u64 = (\d+);/, 'the controller\'s rows a network placements ask'),
     rowsJob: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_JOB_CALL: u64 = (\d+);/, 'the controller\'s rows a CI job call'),
     accountsWindow: constant('core/control/worker/src/glue.rs', /const ACCOUNTS_RENEW: u64 = (\d+) \* 60;/, 'the names log renewal') * 60,
+    linkFresh: constant('core/links/src/door.rs', /pub const FRESH: u64 = (\d+);/, 'a links door\'s questions'),
     // the alerts Worker's usage checks a day (its cron, fleet/workers.json)
     usageChecks: usageChecks(),
   };
@@ -199,6 +204,7 @@ export function sources(m, b, unit, r, use = USE) {
   const devices = m * use.devicesPerMember;
   const appSeconds = devices * use.appHours * 3600;
   const busy = b * use.boxBusyHours * 3600;
+  const linkAsks = Math.min(m * use.linkOpens * 1.1, use.linkDoors * DAY / r.linkFresh);
   const list = [
     // the boxes
     ['alerts: box reports (on change, heartbeat)', `${r.heartbeat} s`, times(unit.alertsBoxDay, b)],
@@ -255,6 +261,9 @@ export function sources(m, b, unit, r, use = USE) {
     ['app: relay, away from the boxes', `${use.away * 100}% of app time`, times(unit.relayFrame, use.away * appSeconds / r.appSync * use.relayFramesPerSync)],
     ['git: pushes and fetches through git.<domain>', `${use.gitOps} a member`, { ...zero, workers: m * use.gitOps * use.gitRequests }],
     ['CI: public jobs', `${use.ciJobs} a member`, { ...zero, workers: m * use.ciJobs * use.ciCalls, objects: m * use.ciJobs * use.ciCalls, writes: m * use.ciJobs * (use.ciChanges * r.rowsJob + use.ciCalls + 4) }],
+    // a door asks at most every FRESH seconds, for all members at once: opens
+    // far apart cost one question each (docs/design/links.md)
+    ['links: opened by people without Commonty', `${use.linkOpens} a member`, { ...zero, workers: linkAsks, objects: linkAsks }],
     ['sites: public visits (routes kept a minute)', `${use.siteVisitsPerMember} a member`, { ...zero, workers: m * use.siteVisitsPerMember, objects: Math.min(m * use.siteVisitsPerMember, 2 * 1440) }],
   ];
   return list.map(([name, every, c]) => ({ name, every, ...zero, ...c }));
@@ -286,6 +295,7 @@ export const CAPS = {
   "app: the fleet's boxes, from the storage Worker": 'LEARN_EVERY (net.rs); budget test',
   'app: relay, away from the boxes': 'the relay budget: a device DEVICE, a box BOX (relay_budget.rs), each box mailbox RELAY_BOX, each sender RELAY_FROM, urgent only at the quiet caps past 60%; relay_budget.rs tests, storage worker.test, net.rs mixed-version rollout, budget test',
   'CI: public jobs': 'the calls of a job, each a client request; control tests',
+  'links: opened by people without Commonty': 'a door asks once in FRESH seconds for all it serves (core/links door.rs); core/links tests/door.rs, budget test',
   'sites: public visits (routes kept a minute)': 'routes kept a minute per isolate: at most 2 a minute; budget test',
 };
 

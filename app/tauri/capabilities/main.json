@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "allow-status",
+    "allow-links",
     "allow-list-things",
     "allow-open-thing",
     "allow-open-pdf",

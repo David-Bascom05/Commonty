@@ -20,6 +20,7 @@ Files shows what you keep in Commonty: folders first, then files. You add, open,
 - [Add files and folders](upload.md)
 - [Find and open a file](find-and-open.md)
 - [Delete files and put them back](arrange.md)
+- [Share with a link](links.md)
 - [Mark and change a PDF](pdf.md)
 - [Open your files as a folder on Linux](file-manager.md)
 - [Add, fetch and delete files from a terminal](command-line.md)

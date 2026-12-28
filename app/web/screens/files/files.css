@@ -104,6 +104,8 @@
 .fv-other b { color: var(--ink); font-size: var(--t-md); }
 .fv-other c-button { margin-top: 8px; }
 
+/* what is done to the picked goes before the settings, or the path has no room */
+@media (max-width: 860px) { .fs-top:has(.many) .fs-act:has([aria-label="Files settings"]) { display: none; } }
 @media (max-width: 1000px) {
   .fs-head, .fs-row { grid-template-columns: 28px minmax(0, 1fr) 150px 74px 34px; }
 }
@@ -160,6 +162,14 @@
 .fs-dir { flex-shrink: 0; display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; font: 500 var(--t) var(--sans); color: var(--ink); text-align: left; cursor: pointer; }
 .fs-dir:hover { background: var(--panel); }
 .fv-box { flex: 1; min-width: 0; min-height: 0; align-self: stretch; display: flex; justify-content: center; }
+
+/* a link's options (shared/links.js) */
+.lk-body { display: flex; flex-direction: column; gap: 14px; }
+.lk-body .val { overflow-wrap: anywhere; }
+.lk-said { margin: 0; font-size: var(--t-sm); color: var(--ink-2); }
+.lk-adds { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; overflow-wrap: anywhere; }
+.lk-option { display: flex; flex-direction: column; gap: 10px; }
+.lk-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-weight: 600; }
 
 /* Buckets (buckets.js): its forms and a new key's lines */
 .files-page { flex: 1; padding: 32px 48px; display: flex; flex-direction: column; gap: 20px; }
