@@ -3,6 +3,7 @@ that a red one is said and ends red."""
 import contextlib
 import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -43,6 +44,24 @@ class Ready(unittest.TestCase):
         for name in ("WRY_ANDROID_PACKAGE", "TAURI_ANDROID_PACKAGE_UNESCAPED", "WRY_ANDROID_LIBRARY"):
             self.assertIn(f"{name}={env[name]}", job)
 
+    def test_it_builds_in_its_own_folder_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d).resolve()
+            main, mine = d / "main", d / "main/wt/mine"  # one may be inside another
+            (mine / "target/debug").mkdir(parents=True)
+            (d / "main/target/debug").mkdir(parents=True)
+            trees = [str(main), str(mine), str(d / "mine-too")]
+            own = mine / "target"
+            for asked in (own, main / "target", d / "else", d / "main/wt/mine-too/target"):
+                self.assertEqual(ready.own_target(mine, asked, trees), (own, None), asked)
+            self.assertEqual(ready.own_target(mine, own / "deeper", trees)[0], own / "deeper")
+            made = own / "debug/app.d"
+            made.write_text(f"{own}/debug/app: {mine}/app/a.rs {main}/.git/HEAD {mine}/app/b.rs")
+            self.assertIsNone(ready.own_target(mine, own, trees)[1])
+            for other in trees[::2]:
+                made.write_text(f"{own}/debug/app: {mine}/app/a.rs {other}/app/a.rs")
+                self.assertIn(f"holds a build of {other}:", ready.own_target(mine, own, trees)[1])
+
     def test_a_red_check_is_told(self):
         red = []
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -56,18 +75,21 @@ class Ready(unittest.TestCase):
 
     def test_it_ends_as_its_checks_do(self):
         for code, word in ((0, "\nready: "), (1, "\nnot ready: ")):
-            one = [("one", [sys.executable, "-c", f"exit({code})"], {})]
+            one = [("one", [sys.executable, "-c", f"import os; exit({code} if os.environ['CARGO_TARGET_DIR'] == '{GITHUB.parent}/target' else 2)"], {})]
             with mock.patch.object(ready, "checks", return_value=(one, [])), mock.patch.object(ready.windows, "changed", return_value=[]), \
                  mock.patch.object(ready.subprocess, "run", side_effect=self.no_git(ready.subprocess.run)), \
+                 mock.patch.dict(ready.os.environ), \
                  contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(ready.main(), code)
             self.assertIn(word, out.getvalue())
 
     def no_git(self, run):
-        """git says a clean branch that has main's commits; rustup is not asked"""
+        """git says a clean branch that has main's commits; rustup is not asked, cargo names a folder elsewhere"""
         def stand_in(command, **kw):
             if command[0] == "git":
                 return mock.Mock(stdout={"rev-list": "0", "rev-parse": "abc"}.get(command[1], ""))
+            if command[0] == "cargo":
+                return mock.Mock(stdout='{"target_directory": "/elsewhere/target"}')
             return None if command[0] == "rustup" else run(command, **kw)
         return stand_in
 

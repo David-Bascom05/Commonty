@@ -6,6 +6,7 @@ and CI's.
   python3 .github/ready.py
 Red: exits 1 and shows what each red check said. Tests: .github/tests/test_ready.py"""
 import importlib.util
+import json
 import os
 import platform
 import re
@@ -64,6 +65,20 @@ def checks(files, tmp="/tmp"):
     return beside, cargo
 
 
+def own_target(root, asked, worktrees):
+    """The folder to build in, and what is wrong with it. Cargo tells two
+    worktrees' crates apart by time alone: in a shared folder it takes the
+    other's build for this one's, and a red or a green is then of another
+    branch. So only this worktree's own counts, whatever is set"""
+    root, asked = Path(root).resolve(), Path(asked).resolve()
+    if not asked.is_relative_to(root):
+        asked = root / "target"
+    # what it was built from, as far as cargo wrote it down
+    said = " ".join(f.read_text(errors="replace") for f in asked.glob("*/*.d")).replace(f"{root}/", "")
+    others = [w for w in worktrees if Path(w).resolve() != root and re.search(rf"(?<!\S){re.escape(w)}/(?!\.git/)", said)]
+    return asked, f"{asked} holds a build of {others[0]}: delete it and run this again" if others else None
+
+
 def run(name, command, env, red):
     began = time.monotonic()
     try:
@@ -84,6 +99,15 @@ def main():
         return 1
     if behind := int(git("rev-list", "--count", "HEAD..origin/main")):
         print(f"main has {behind} commits this branch does not: merge it first, or they are not tried together")
+    asked = json.loads(subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=units.ROOT, check=True, capture_output=True, text=True).stdout)["target_directory"]
+    worktrees = [line.removeprefix("worktree ") for line in git("worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
+    target, wrong = own_target(units.ROOT, asked, worktrees)
+    if wrong:
+        print(wrong)
+        return 1
+    if str(target) != asked:
+        print(f"building in {target}, not in {asked}, which other worktrees may share (the first time takes long)", flush=True)
+    os.environ["CARGO_TARGET_DIR"] = str(target)
     red = []
     with tempfile.TemporaryDirectory() as tmp:
         for d in ("kotlin", "project/app"):
