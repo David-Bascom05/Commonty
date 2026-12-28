@@ -340,7 +340,9 @@ fn turn(s: &Sitting) -> Result<(), String> {
     for t in &list.things {
         let mut now = t.clone();
         let mut files = crate::hooks::kept_files(d, &t.app, &t.id);
-        if files.as_ref().is_ok_and(Option::is_none) {
+        // only Files keeps things by their name: of another app's thing that is
+        // gone (in Trash, or its app off) the same files may well still be there
+        if t.app == "files" && files.as_ref().is_ok_and(Option::is_none) {
             if let Some(to) = gone_to(&c, t) {
                 renamed(&mut now, to);
                 files = crate::hooks::kept_files(d, &now.app, &now.id);
