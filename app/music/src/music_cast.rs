@@ -82,9 +82,10 @@ pub struct Cast {
 
 const CALL: Duration = Duration::from_secs(4);
 
-fn mime_of(c: commonty_music_core::tags::Container) -> &'static str {
+fn mime_of(t: &commonty_music_core::entry::Track) -> &'static str {
     use commonty_music_core::tags::Container as C;
-    match c { C::Mp3 => "audio/mpeg", C::Mp4 => "audio/mp4", C::Flac => "audio/flac", C::Ogg => "audio/ogg", C::Wav | C::Aiff => "audio/wav", C::Unknown => "audio/mpeg" }
+    if t.codec == commonty_music_core::tags::Codec::Aac && t.container == C::Unknown { return "audio/aac"; }
+    match t.container { C::Mp3 => "audio/mpeg", C::Mp4 => "audio/mp4", C::Flac => "audio/flac", C::Ogg => "audio/ogg", C::Wav | C::Aiff => "audio/wav", C::Unknown => "audio/mpeg" }
 }
 
 /// This computer's address as the speaker sees it: the one a route to it leaves by.
@@ -109,7 +110,7 @@ impl Cast {
         let source = item.original.open().map_err(|e| e.to_string())?;
         let mine = my_address_towards(ip).map_err(|e| e.to_string())?;
         let token = commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?;
-        let mime = mime_of(item.track.container);
+        let mime = mime_of(&item.track);
         let serve = crate::music_cast_serve::Serve::start(source, mime, ip, mine, token).map_err(|e| e.to_string())?;
         let t = &item.track;
         let tags = t.tags();

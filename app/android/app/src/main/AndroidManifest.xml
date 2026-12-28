@@ -9,6 +9,9 @@
     <!-- unlocked off the screen: the app keeps running until the idle lock (UnlockedService.kt) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- music plays on with the screen off, with the phone's own controls (Media.kt) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- "new mail" -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- the add-a-device QR code; the phone works without a camera -->
@@ -57,6 +60,11 @@
             android:name=".UnlockedService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- what plays, on the lock screen, headphones and in the notification (Media.kt) -->
+        <service
+            android:name=".MediaService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <!-- "you have mail" from the push distributor (Push.kt) -->
         <service android:name=".PushServiceImpl" android:exported="false">
             <intent-filter>

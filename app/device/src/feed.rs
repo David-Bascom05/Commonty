@@ -79,7 +79,7 @@ impl Pending {
                 Some("files") => out.extend(["files", "home"]),
                 Some("photos") => out.extend(["photos", "home"]),
                 Some("movies") => out.extend(["movies", "home"]),
-                Some("music") => out.extend(["music", "home"]),
+                Some("kind-5") => out.extend(["music", "home"]),
                 Some("git") => out.push("git"),
                 _ => {}
             }

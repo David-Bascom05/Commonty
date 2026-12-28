@@ -210,7 +210,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgShared", "__w.click('.org-tab c-choice .opt', 'Shared')", "=document.querySelector('.org-tab c-choice .opt.on')?.textContent.startsWith('Shared')"),
     ("OrgFamily", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'ourfamily').querySelector('.act').click(), 400)",
      "=document.querySelector('.org-mark.family') && [...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'Shared')"),
-    ("OrgFamilyChange", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Shared').querySelector('.act').click()", ".org-pair c-choice"),
+    ("OrgFamilyChange", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Shared').querySelector('.act').click()", ".org-tab c-choice"),
     // a person new to the family starts as a member of everything
     ("OrgFamilyAdd", "__w.click('c-button button', 'Add a person')",
      "=[...document.querySelectorAll('.org-flow .org-set .opt.on')].filter((o) => !o.closest('c-choice').hidden).map((o) => o.querySelector('input').value).join() === 'everything,member'"),
@@ -223,7 +223,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     // header's switcher is held: Home, Files and Git scoped to one; Search
     // in every space, a filter narrowing it
     ("SpaceAcme", "import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home'))",
-     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git,Movies' && document.querySelector('.big-search input').placeholder === 'Search'"),
+     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git,Movies,Music' && document.querySelector('.big-search input').placeholder === 'Search'"),
     ("SpaceFiles", "__w.click('.home-page .app', 'Files')", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'Design' && ![...document.querySelectorAll('.fs c-sidebar button')].some((b) => b.textContent === 'New')"),
     ("SpaceFolder", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'Design').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === 'overview.txt'"),
     ("SpaceFile", "[...document.querySelectorAll('.fs-row')].find((r) => r.querySelector('.t').textContent === 'overview.txt').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.fv-page, .viewer .page')?.textContent.trim() === \"Acme's private design\""),
@@ -235,6 +235,11 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceFilter", "__w.click('.results c-tabs button', 'acme')",
      "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Git' && [...document.querySelectorAll('.results .empty')].every((e) => e.textContent === 'Nothing found')"),
     ("SpaceGitOnly", "import('./space.js').then((m) => m.pickSpace('b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3')).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Git'"),
+    // a family's music: started once, then its songs; back in the person's own space, their own
+    ("SpaceMusicStart", "import('./space.js').then((m) => m.pickSpace('b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2')).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))",
+     "=document.querySelector('.mu-start h2')?.textContent === 'A library for everyone here' && Boolean(document.querySelector('.mu-start c-button'))"),
+    ("SpaceMusicStarted", "__w.click('.mu-start c-button button')", "=!document.querySelector('.mu-start') && [...document.querySelectorAll('.mu-home .mu-card b')].some((b) => b.textContent === 'Kitchen Waltz')"),
+    ("SpaceMusicOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=document.querySelector('.mu-home') && ![...document.querySelectorAll('.mu-home b')].some((b) => b.textContent === 'Kitchen Waltz') && document.querySelector('.mu-start h2')?.textContent !== 'A library for everyone here'"),
     // Home keeps the order HomeKeys left it in: Git moved to after Photos
     ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeGitAt(3)"),
     // the header's switcher (header A): a pill beside the initial, its menu
@@ -251,7 +256,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
 pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
     "PhoneOrg",
     "__w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400)",
-    "=document.querySelectorAll('.org-tab c-row').length >= 4 && document.querySelector('.org-pair').getBoundingClientRect().width <= 390",
+    "=document.querySelectorAll('.org-tab c-row').length >= 4 && [...document.querySelectorAll('.org-tab > section')].every((x) => x.getBoundingClientRect().width <= 390)",
 )];
 
 #[cfg(test)]

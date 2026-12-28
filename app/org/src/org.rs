@@ -9,10 +9,11 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::{now, Device};
+use commonty_app_device::shared::{sections, MUSIC};
 use commonty_app_device::signin::{Speak, Users};
 use commonty_app_device::trust;
 use commonty_accounts_core::access::{
-    act, allows, belongs, level, role_of, rung_level, sections, Access, Grant, Kind, Op, Refused, Rung, Service,
+    act, allows, belongs, level, role_of, rung_level, Access, Grant, Kind, Op, Refused, Rung, Service,
     Where, Who as AWho,
 };
 use commonty_accounts_core::log::{self as names_log, Key};
@@ -133,6 +134,7 @@ fn service_label(s: Service) -> &'static str {
         Service::Git => "Git",
         Service::Photos => "Photos",
         Service::Movies => "Movies",
+        MUSIC => "Music",
         Service::Later(_) => "An app this version does not know",
     }
 }
@@ -143,7 +145,7 @@ fn thing_word(s: Service) -> &'static str {
         Service::Files => "Folder",
         Service::Git => "Repository",
         Service::Photos => "Album",
-        Service::Movies => "Library",
+        Service::Movies | MUSIC => "Library",
         Service::Later(_) => "Item",
     }
 }
@@ -162,7 +164,7 @@ fn place(at: &Where, title: &str) -> (Option<Service>, String, String) {
 fn shown(at: &Where) -> bool {
     match at {
         Where::Everything => true,
-        Where::Service(s) | Where::Thing(s, _) => !matches!(s, Service::Later(_)),
+        Where::Service(s) | Where::Thing(s, _) => *s == MUSIC || !matches!(s, Service::Later(_)),
     }
 }
 
@@ -208,7 +210,12 @@ fn removers_name(r: Removers) -> &'static str {
     }
 }
 
-const SERVICES: [Service; 4] = [Service::Files, Service::Git, Service::Photos, Service::Movies];
+const SERVICES: [Service; 5] = [Service::Files, Service::Git, Service::Photos, Service::Movies, MUSIC];
+
+// the app's name in the window: the record has a later kind by its number
+fn app_name(s: Service) -> &'static str {
+    if s == MUSIC { "music" } else { service_name(s) }
+}
 
 // someone not in the organisation, for asking the rules what a newcomer may be given
 const NEWCOMER: Key = [0xee; 32];
@@ -222,7 +229,7 @@ pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
         "title": name,
         "role": role_of(a, me).map(role_name),
         "grantsOnly": role_of(a, me).is_none(),
-        "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
+        "sections": sections(a, me).into_iter().map(app_name).collect::<Vec<_>>(),
         "manage": allows(a, me, &Where::Everything, Rung::Manage),
         // the apps hidden in its space, and whether this person may change them
         "hidden": hidden_names(a.org.settings.hidden),
@@ -237,7 +244,7 @@ pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
 pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value {
     let own = json!({
         "id": null, "name": username, "kind": "person", "title": username,
-        "sections": SERVICES.iter().map(|s| service_name(*s)).collect::<Vec<_>>(),
+        "sections": SERVICES.iter().map(|s| app_name(*s)).collect::<Vec<_>>(),
     });
     let list: Vec<Value> = std::iter::once(own)
         .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "hidden": o["hidden"], "canHide": o["canHide"] })))
@@ -253,7 +260,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
     let username = |k: &Key| (names.name_of)(k).unwrap_or_else(|| hex::encode(&k[..4]));
     let mine_role = role_of(a, me);
     let rungs: Vec<(String, u8)> = std::iter::once(("everything".to_string(), rung_level(a, me, &Where::Everything)))
-        .chain(SERVICES.iter().map(|s| (service_name(*s).to_string(), rung_level(a, me, &Where::Service(*s)))))
+        .chain(SERVICES.iter().map(|s| (app_name(*s).to_string(), rung_level(a, me, &Where::Service(*s)))))
         .collect();
     let manage_any = rungs.iter().any(|(_, l)| *l >= level(Rung::Manage));
     let reaches_me = |g: &Grant| match g.who {
@@ -341,7 +348,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
             let j = where_json(&at);
             if !things.iter().any(|t| t["at"] == j) {
                 let (_, label, _) = place(&at, &title);
-                things.push(json!({ "at": j, "service": service_name(s), "label": label }));
+                things.push(json!({ "at": j, "service": app_name(s), "label": label }));
             }
         }
     }
@@ -352,7 +359,7 @@ pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value 
         "title": title,
         "role": mine_role.map(role_name),
         "grantsOnly": mine_role.is_none(),
-        "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
+        "sections": sections(a, me).into_iter().map(app_name).collect::<Vec<_>>(),
         "rungs": rungs.into_iter().map(|(k, l)| (k, json!(l))).collect::<serde_json::Map<String, Value>>(),
         "mine": mine,
         "people": people,
@@ -1070,7 +1077,7 @@ mod tests {
         let s = spaces("david", &[acme], Some(&id));
         assert_eq!(s["current"], id);
         assert_eq!(s["spaces"][0]["kind"], "person");
-        assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos", "movies"]));
+        assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos", "movies", "music"]));
         assert_eq!(s["spaces"][1]["title"], "acme");
         // a remembered space one no longer belongs to: one's own
         assert_eq!(spaces("david", &[], Some(&id))["current"], Value::Null);

@@ -20,7 +20,7 @@ pub(crate) fn search(web: &dyn Feeds, words: &str) -> Result<Value, String> {
 
 /// An item's files as the Archive last said them, kept a while in the sitting's memory: the page
 /// of an item has them, and what is pressed on it asks nothing more of the Archive for them.
-const KEEP_FOR: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const KEEP_FOR: std::time::Duration = music_podcast::KEEP_FOR;
 
 pub(crate) fn files(web: &dyn Feeds, hold: &dyn music_podcast::Ready, id: &str) -> Result<(Item, Vec<File>), String> {
     let url = archive::metadata_url(id).ok_or("not an item")?;
@@ -46,23 +46,51 @@ pub(crate) fn prepare(web: &dyn Feeds, id: &str, name: &str, open: &dyn Fn(&str)
     let f = list.iter().find(|f| f.name == name).ok_or("no such file in that item")?;
     let url = archive::file_url(id, &f.name).ok_or("not a file of that item")?;
     let remote = Arc::new(open(&url).map_err(|e| e.to_string())?);
-    let mime = match f.format.as_str() { "Ogg Vorbis" => "audio/ogg", "Flac" | "FLAC" | "24bit Flac" => "audio/flac", "WAVE" | "AIFF" => "audio/wav", _ => "audio/mpeg" };
-    let rid = music_podcast::register_stream(music_podcast::Playing {
-        key, art: Some(cover_name(id)), title: f.title.clone(), show: if item.creator.is_empty() { &item.title } else { &item.creator }.clone(), seconds: f.seconds, mime: Some(mime.into()), ..Default::default()
-    }, remote.clone(), ready);
+    let rid = music_podcast::register_stream(look(&item, f), remote.clone(), ready);
     Ok((TrackRef::new(music_podcast::SPACE, &rid), remote))
+}
+
+fn look(item: &Item, f: &File) -> music_podcast::Playing {
+    let mime = match f.format.as_str() { "Ogg Vorbis" => "audio/ogg", "Flac" | "FLAC" | "24bit Flac" => "audio/flac", "WAVE" | "AIFF" => "audio/wav", _ => "audio/mpeg" };
+    music_podcast::Playing {
+        key: format!("archive\n{}\n{}", item.id, f.name), art: Some(cover_name(&item.id)), title: f.title.clone(), show: if item.creator.is_empty() { &item.title } else { &item.creator }.clone(), seconds: f.seconds, mime: Some(mime.into()), ..Default::default()
+    }
+}
+
+/// All the files of an item made ready to play one after the other, and where `name` is among
+/// them. Nothing is asked: the Archive has said their sizes. None where it has not said them all.
+pub(crate) fn whole(web: &dyn Feeds, id: &str, name: &str, ready: &dyn music_podcast::Ready) -> Result<Option<(Vec<TrackRef>, usize)>, String> {
+    let (item, list) = files(web, ready, id)?;
+    let start = list.iter().position(|f| f.name == name).ok_or("no such file in that item")?;
+    let agent = crate::music_remote::new_agent(true);
+    let mut refs = Vec::new();
+    for f in &list {
+        let p = look(&item, f);
+        let rid = music_podcast::stream_id(&p.key);
+        if ready.get(&rid).is_none() {
+            let url = archive::file_url(id, &f.name).ok_or("not a file of that item")?;
+            let Some(Ok(r)) = f.bytes.map(|n| Remote::listed(&url, None, n, &agent)) else { return Ok(None) };
+            music_podcast::register_stream(p, Arc::new(r), ready);
+        }
+        refs.push(TrackRef::new(music_podcast::SPACE, &rid));
+    }
+    Ok(Some((refs, start)))
 }
 
 /// A file made ready before it is pressed (the pointer is over it, or it is the next
 /// one): opened, and the first seconds fetched.
 pub(crate) fn warm(web: &dyn Feeds, id: &str, name: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>, ready: &dyn music_podcast::Ready) -> Result<(), String> {
+    if let Some((refs, at)) = whole(web, id, name, ready)? {
+        let (_, remote) = ready.get(&refs[at].id).ok_or("not ready")?;
+        ready.ahead(&remote);
+        return remote.warm().map_err(|e| e.to_string());
+    }
     let (_, remote) = prepare(web, id, name, open, ready)?;
     remote.prefetch(WARM_BYTES);
     Ok(())
 }
 
-/// What is fetched ahead: the start of the file, enough for the player's first seconds.
-const WARM_BYTES: u64 = 2 * crate::music_remote::BLOCK;
+use crate::music_podcast::WARM_BYTES;
 
 // ---- the item's own picture
 
@@ -124,6 +152,20 @@ mod tests {
         assert!(prepare(&t, "gd77", "other.mp3", &open, &kept).err().unwrap().contains("no such file"));
         assert!(prepare(&t, "gd77", "../t1.mp3", &open, &kept).err().unwrap().contains("no such file"));
         assert_eq!(prepare(&t, "gd77", "t1.mp3", &open, &kept).err().unwrap(), "not opened");
+    }
+
+    // the files of an item one after the other, from the one pressed, when the Archive has said how long
+    // each is; else the page goes from one to the next
+    #[test]
+    fn an_item_is_queued_whole_where_its_sizes_are_known() {
+        let item = |second: &str| format!(r#"{{"metadata":{{"identifier":"gd77","title":"Barton Hall","creator":"GD"}},"files":[{{"name":"t1.mp3","format":"VBR MP3","title":"Opener","track":"1","size":"500000"}},{{"name":"t2.mp3","format":"VBR MP3","title":"Second","track":"2"{second}}}]}}"#);
+        let (all, some) = (Table([("metadata/gd77", item(r#","size":"400000""#))].into(), Default::default()), Table([("metadata/gd77", item(""))].into(), Default::default()));
+        let kept = crate::music_podcast::tests::Kept::default();
+        let (refs, at) = whole(&all, "gd77", "t2.mp3", &kept).unwrap().unwrap();
+        assert_eq!((refs.len(), at), (2, 1));
+        assert_eq!(crate::music_podcast::who(&refs[0].id, &kept).unwrap().key, "archive\ngd77\nt1.mp3");
+        assert!(whole(&all, "gd77", "other.mp3", &kept).is_err(), "a file the Archive did not list");
+        assert!(whole(&some, "gd77", "t1.mp3", &crate::music_podcast::tests::Kept::default()).unwrap().is_none());
     }
 
     // what is asked of the Archive, and when: an item's files once, whatever is pressed on them;

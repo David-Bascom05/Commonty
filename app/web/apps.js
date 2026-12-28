@@ -65,8 +65,9 @@ export function mineOn(key) { return Boolean(byKey(key)?.always) || choices()[ke
 const hiding = new Map();
 export function hiddenIn(space) { return space?.id ? hiding.get(space.id) ?? space.hidden ?? [] : []; }
 
-// The apps an organisation's space shows, which it may hide
-export const SPACE_APPS = ["files", "git", "movies"];
+// The apps an organisation's space shows, and those of them it may hide (the users service's list)
+export const SPACE_APPS = ["files", "git", "movies", "music"];
+export const HIDES = ["files", "git", "movies"];
 
 // on here: for the person and, in an organisation's space, there too
 export function appOn(key, space = currentSpace()) {
