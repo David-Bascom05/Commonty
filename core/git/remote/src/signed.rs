@@ -64,6 +64,11 @@ pub enum Not {
     Signed,
 }
 
+/// Whether these bytes have a signed record's shape, whatever is in it
+pub fn is_signed(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Envelope>(bytes).is_ok()
+}
+
 /// The repository's record with the key that signed it, whoever's that is
 pub fn by_its_signer<R: Record>(bytes: &[u8], owner: &Key, repo: &str) -> Result<(R, Key), Not> {
     let read = || {

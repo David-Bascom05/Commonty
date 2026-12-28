@@ -35,6 +35,15 @@ impl Out {
         out
     }
 
+    // bytes that are what their name says and no record this version reads:
+    // where they look like one, a later version's; else nothing, as anyone who
+    // runs a box can put there
+    fn odd(&mut self, dir: &str, id: &Id, like_one: bool) {
+        if like_one {
+            self.unread.push(format!("{dir}/{}", &hex(id)[..12]));
+        }
+    }
+
     // releases and the like: one a newer record that counts took the place of
     // names nothing that is kept
     fn signed<R: Record>(&mut self, a: &mut dyn Area, at: &At, what: &dyn Fn(&R) -> String) {
@@ -42,7 +51,7 @@ impl Out {
         let mut others = Vec::new();
         for (id, b) in self.read(a, R::DIR) {
             match signed::by_its_signer::<R>(&b, &at.owner, at.repo) {
-                Err(signed::Not::Read) => self.unread.push(format!("{}/{}", R::DIR, hex(&id))),
+                Err(signed::Not::Read) => self.odd(R::DIR, &id, signed::is_signed(&b)),
                 Err(signed::Not::Signed) => {}
                 Ok((r, k)) if at.signers.accepts(&k) => {
                     let seq = counts.entry(r.name()).or_default();
@@ -90,7 +99,7 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
         let mut metas = Vec::new();
         for (id, b) in out.read(a, "meta") {
             match Meta::decode(&b) {
-                None => out.unread.push(format!("meta/{}", hex(&id))),
+                None => out.odd("meta", &id, later(&b, b"CGM", &[b"CGM1", b"CGM2", b"CGM3"])),
                 Some(m) if at.left(&m.signer, &|s| m.valid(&at.owner, repo, s)) => metas.push((id, m)),
                 Some(_) => {}
             }
@@ -100,7 +109,7 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
         }
         for (id, b) in out.read(a, "tips") {
             match TipRecord::decode(&b) {
-                None => out.unread.push(format!("tips/{}", hex(&id))),
+                None => out.odd("tips", &id, later(&b, b"CGT", &[b"CGT1", b"CGT2"])),
                 Some(t) if at.left(&t.signer, &|s| t.valid(&at.owner, repo, s)) => older.push(t),
                 Some(t) if t.valid(&at.owner, repo, &at.signers) => {
                     let seq = counts.entry(t.refname.clone()).or_default();
@@ -113,7 +122,7 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
         let mut others = Vec::new();
         for (id, b) in out.read(a, "ci") {
             match RunRecord::decode(&b) {
-                None => out.unread.push(format!("ci/{}", hex(&id))),
+                None => out.odd("ci", &id, later(&b, b"CGR", &[b"CGR1"])),
                 Some(r) if at.left(&r.signer, &|s| r.valid(&at.owner, repo, s)) => others.push(r),
                 Some(r) if r.valid(&at.owner, repo, &at.signers) => {
                     let seq = runs.entry(r.run.clone()).or_default();
@@ -152,6 +161,11 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
         ));
     }
     Ok(())
+}
+
+// of the kind `kind`, in a form that is none of those this version writes
+fn later(b: &[u8], kind: &[u8; 3], known: &[&[u8; 4]]) -> bool {
+    b.starts_with(kind) && !known.iter().any(|k| b.starts_with(*k))
 }
 
 // the first few by name, and how many more

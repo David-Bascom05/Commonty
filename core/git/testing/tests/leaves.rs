@@ -205,11 +205,19 @@ fn a_record_that_cannot_be_read_stops_it_and_a_strangers_does_not() {
         }
     };
     put(&name, &bytes);
+    let junk = b"nothing of anyone's";
+    put(&record::hex(&record::id_of(junk)), junk);
+    let mut newer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    newer["body"] = "{\"of\":\"a later version\"}".into();
+    let newer = newer.to_string();
+    let later = record::hex(&record::id_of(newer.as_bytes()));
+    put(&later, newer.as_bytes());
     let damaged = "a".repeat(64);
     put(&damaged, b"not what its name says");
     let f = repo::Fresh::sync(&mut c, 0);
     let e = repo::move_to(&mut c, "garden", false, &f).unwrap_err();
-    assert!(e.contains("cannot be read") && e.contains("or go on without what is missing") && e.contains(&damaged[..12]) && !e.contains("strange"), "{e}");
+    assert!(e.contains("cannot be read") && e.contains("or go on without what is missing") && e.contains(&damaged[..12]) && e.contains(&later[..12]) && !e.contains("strange"), "{e}");
+    assert!(!e.contains(&record::hex(&record::id_of(junk))[..12]), "{e}");
     let f = repo::Fresh::sync(&mut c, 0);
     assert!(releases::delete(&mut c, "garden", "a", &f).unwrap_err().contains("nothing was changed"));
     let f = repo::Fresh::sync(&mut c, 0);
