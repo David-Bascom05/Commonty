@@ -135,7 +135,7 @@ mod tests {
         let (mut ma, _, files) = two();
         let mut p = Pages::new(ma.device());
         let (home, b) = first(&mut p);
-        edit(&mut p, &home, json!([{ "do": "set_title", "title": "Home" }, { "do": "set_type", "block": b, "type": "file" }, { "do": "set_prop", "block": b, "key": "name", "value": file_path(&home, "sea.jpg") },
+        edit(&mut p, &home, json!([{ "do": "set_title", "title": "Home" }, { "do": "set_type", "block": b, "type": "file" }, { "do": "set_prop", "block": b, "key": "name", "value": file_path(&home, "sea.jpg").unwrap() },
             { "do": "set_prop", "block": b, "key": "width", "value": 40 }, { "do": "set_prop", "block": b, "key": "align", "value": "center" }, { "do": "set_prop", "block": b, "key": "caption", "value": "The sea" }, { "do": "set_prop", "block": b, "key": "alt", "value": "Waves" },
             { "do": "add_block", "after": b, "new": "code", "type": "code" }, { "do": "set_text", "block": "code", "text": "let x = 1;" }, { "do": "set_prop", "block": "code", "key": "language", "value": "rust" }]));
         for (k, v) in [("font", "serif"), ("small", "1"), ("wide", "1"), ("lock", "1")] { set(&mut p, &home, k, v); }
