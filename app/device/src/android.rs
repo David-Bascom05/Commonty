@@ -5,7 +5,7 @@
 //! own work (updates, new mail)
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
-use crate::picked::Picked;
+use commonty_shared_take::picked::Picked;
 use serde_json::Value;
 
 const PHONE: &str = "org.commonty.app.Phone";
