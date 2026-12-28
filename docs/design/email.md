@@ -444,7 +444,9 @@ unchanged; the table carries the time it was signed.
   account, or a banned one before its export deadline.
 - On a table older than fifteen minutes the mail Worker allows reading only,
   so keeping the users Worker away does not keep a ban or a removed device
-  out.
+  out. Mail from outside is then told to come again later, as is mail to a
+  member whose mail key is not published: the sender's server tries again. It
+  bounces only where the table states a ban, or at an alias nobody holds.
 - External mail to a banned account is refused, so it cannot keep filling
   the account's storage; a banned member's device cannot send to others.
 - A purge in the table makes the account's hold drop what it keeps, record

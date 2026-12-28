@@ -103,6 +103,7 @@ crate::host: impl Host :: pub fn begin(&mut self, order: Order) -> Result<Job, S
 crate::host: impl Host :: pub fn came_back(&mut self, boot: &str, system: &str) -> &'static str
 crate::host: impl Host :: pub fn finish(&mut self, id: &str, what: Option<&str>, done: Result<(Change, Value), String>) -> Result<Value, String>
 crate::host: impl Host :: pub fn is_busy(&self, id: &str) -> bool
+crate::host: impl Host :: pub fn keep(&mut self, r: Record) -> Result<(), String>
 crate::host: impl Host :: pub fn open(config: Config) -> Result<Host, String>
 crate::host: impl Host :: pub fn stale(&self, envelope: &Envelope) -> bool
 crate::host: impl Host :: pub fn status(&self) -> Value
@@ -112,7 +113,7 @@ crate::host: impl Host :: pub fn uid(&self, id: &str) -> Option<u32>
 crate::host: impl Host :: pub fn wanted(&self) -> Vec<String>
 crate::host: impl Host :: pub fn with_time(mut self, time: TimeFn) -> Host
 crate::host: impl Job
-crate::host: impl Job :: pub fn run(&self) -> Result<(Change, Value), String>
+crate::host: impl Job :: pub fn run(&self, keep: &dyn Fn(Record) -> Result<(), String>) -> Result<(Change, Value), String>
 crate::host: pub const BEHIND: &str
 crate::host: pub const NOTICE: &str
 crate::host: pub enum Change

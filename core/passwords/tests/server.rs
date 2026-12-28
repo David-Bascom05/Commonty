@@ -669,6 +669,149 @@ fn a_pin_login_is_given_once_after_the_pin() {
     assert_eq!(fill("https://bank.example").unwrap(), asked, "asked again the next time");
 }
 
+// a card (extension.md): for any site, so the person is asked every time, and
+// only the parts the form shows are given
+#[test]
+fn a_card_is_given_after_a_yes_each_time() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let item = json!({ "type": 3, "name": "Visa", "reprompt": 1, "card": { "cardholderName": "Ana", "number": "4111111111111111", "expMonth": "8", "expYear": "2030", "code": "123" } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let list = |o: &str, kind: &str| api.screen(&json!({ "do": "details", "origin": o, "kind": kind }));
+    let give = |o: &str| api.screen(&json!({ "do": "detail", "origin": o, "id": id, "parts": ["cardNumber", "expiry"] }));
+    let answer = |what: &str, o: &str, yes: bool| api.screen(&json!({ "do": "answered", "what": what, "yes": yes, "origin": o, "id": id, "parts": ["cardNumber", "expiry"] })).unwrap();
+    let shop = "https://shop.example";
+    assert_eq!(list(shop, "card").unwrap()["details"][0], json!({ "id": id, "name": "Visa", "about": "\u{2022}\u{2022}\u{2022}\u{2022} 1111", "asks": true }));
+    assert_eq!(list(shop, "address").unwrap(), json!({ "details": [] }));
+    assert!(list(shop, "login").is_err());
+    assert_eq!(list("http://shop.example", "card").unwrap(), json!({ "details": [] }));
+    assert!(give("http://shop.example").is_err());
+    let asked = json!({ "ask": { "what": "details", "gives": ["number", "expiry date"], "name": "Visa", "site": "shop.example", "inside": null, "card": true, "pin": true } });
+    assert_eq!(give(shop).unwrap(), asked);
+    answer("details", "https://other.example", true);
+    assert_eq!(give(shop).unwrap(), asked, "a yes for another site is none");
+    answer("details", shop, true);
+    assert_eq!(give(shop).unwrap(), json!({ "cardNumber": "4111111111111111", "month": "08", "year": "2030" }));
+    assert_eq!(give(shop).unwrap(), asked, "asked again the next time");
+    // a yes to two parts is none to three, nor for another port of the site
+    answer("details", shop, true);
+    assert_eq!(api.screen(&json!({ "do": "detail", "origin": shop, "id": id, "parts": ["cardNumber", "expiry", "cardCode"] })).unwrap()["ask"]["gives"], json!(["number", "expiry date", "security code"]));
+    answer("details", "https://shop.example:8443", true);
+    assert_eq!(give(shop).unwrap(), asked);
+    // a no: nothing given, and not asked again for a while; another site is
+    answer("details", shop, false);
+    assert!(give(shop).unwrap_err().contains("wait a minute"));
+    assert!(give("https://other.example").unwrap()["ask"].is_object());
+    // and never as a login
+    assert!(api.screen(&json!({ "do": "fill", "origin": shop, "id": id, "near": true })).is_err());
+}
+
+// a passkey made for a site (extension.md): in the vault before the site gets
+// its answer, in that person's login or a new one, and after the PIN where the
+// site wants the person proven
+#[test]
+fn a_passkey_made_is_kept_first() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let item = json!({ "type": 1, "name": "Library", "login": { "username": "ana", "password": "made-up", "uris": [{ "uri": "https://library.example" }] } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let ask = |over: Value| {
+        let mut a = json!({ "do": "makePasskey", "origin": "https://library.example", "rp": "library.example", "user": "ana", "display": "Ana", "handle": "dXNlcg", "challenge": "bWFkZS11cC1jaGFsbGVuZ2UtMTIz", "id": id });
+        a.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+        api.screen(&a)
+    };
+    let logins = || api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().clone();
+    let place = ask(json!({ "do": "newPasskey" })).unwrap();
+    assert_eq!(place, json!({ "into": { "id": id, "name": "Library", "asks": false } }));
+    let v = ask(json!({})).unwrap();
+    let kept = &logins()[0]["login"];
+    assert_eq!((kept["password"].as_str(), kept["fido2Credentials"].as_array().unwrap().len()), (Some("made-up"), 1), "what was there stays");
+    assert!(!v.to_string().contains(kept["fido2Credentials"][0]["keyValue"].as_str().unwrap()));
+    // it is the one the site may ask for from now on
+    let asked = api.screen(&json!({ "do": "passkeys", "origin": "https://library.example", "rp": "library.example", "allow": [v["id"]] })).unwrap();
+    assert_eq!(asked["logins"][0]["id"], id.as_str());
+    assert!(ask(json!({ "have": [v["id"]] })).is_err(), "it has it already");
+    // not the login that was shown; not for a name above it: nothing is kept
+    assert!(ask(json!({ "id": "new" })).is_err() && ask(json!({ "origin": "https://www.library.example" })).is_err());
+    assert_eq!((logins().len(), logins()[0]["login"]["fido2Credentials"].as_array().unwrap().len()), (1, 1));
+    // the person proven: by the PIN for this very request
+    let ben = |challenge: &str| ask(json!({ "user": "ben", "id": "new", "verify": true, "challenge": challenge }));
+    let (one, two) = ("b25lLW1hZGUtdXAtY2hhbGxlbmdl", "dHdvLW1hZGUtdXAtY2hhbGxlbmdl");
+    assert_eq!(ben(one).unwrap(), json!({ "ask": { "what": "newPasskey", "name": "library.example", "site": "library.example" } }));
+    api.screen(&json!({ "do": "answered", "what": "newPasskey", "yes": true, "origin": "https://library.example", "id": "new", "challenge": one })).unwrap();
+    assert!(ben(two).unwrap()["ask"].is_object(), "another request asks again");
+    assert_eq!(logins().len(), 1);
+    api.screen(&json!({ "do": "answered", "what": "newPasskey", "yes": true, "origin": "https://library.example", "id": "new", "challenge": two })).unwrap();
+    assert!(ben(two).unwrap()["public"].is_string());
+    assert_eq!(logins().len(), 2);
+    // the PIN to make one is not the PIN to sign in with it, nor the other way
+    // round: the site may use the same challenge again at once
+    let same = "c2FtZS1tYWRlLXVwLWNoYWxsZW5nZQ";
+    let yes = |what: &str| api.screen(&json!({ "do": "answered", "what": what, "yes": true, "origin": "https://library.example", "id": id, "challenge": same })).unwrap();
+    let make = || ask(json!({ "verify": true, "challenge": same })).unwrap();
+    let key = logins().iter().find(|r| r["id"] == id.as_str()).unwrap()["login"]["fido2Credentials"][0]["credentialId"].clone();
+    let sign = || api.screen(&json!({ "do": "passkey", "origin": "https://library.example", "rp": "library.example", "allow": [], "challenge": same, "verify": true, "id": id, "passkey": key })).unwrap();
+    yes("newPasskey");
+    assert!(make()["public"].is_string());
+    assert!(sign()["ask"].is_object(), "made with the PIN, and signed in without one");
+    yes("newPasskey");
+    assert!(sign()["ask"].is_object(), "the PIN to make one, used to sign in");
+    yes("passkey");
+    assert!(make()["ask"].is_object(), "the PIN to sign in, used to make one");
+    yes("passkey");
+    assert!(sign()["signature"].is_string());
+}
+
+// a passkey (extension.md): only the site itself or one under its name is
+// answered; "the person is proven" is said only after the PIN for that one
+// request; and one that counts is kept with its new count
+#[test]
+fn a_passkey_signs_for_its_site_and_says_proven_only_after_the_pin() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as URL;
+    use p256::pkcs8::EncodePrivateKey;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let key = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
+    let kept = json!({ "credentialId": "0f0e0d0c-0b0a-4908-8706-050403020100", "keyType": "public-key", "keyAlgorithm": "ECDSA", "keyCurve": "P-256",
+        "keyValue": URL.encode(key.to_pkcs8_der().unwrap().as_bytes()), "rpId": "bank.example", "userHandle": "dXNlcg", "userName": "ana", "counter": "5", "discoverable": "true",
+        "creationDate": "2026-12-01T00:00:00.000Z" });
+    let item = json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "password": "p", "uris": [{ "uri": "https://bank.example" }], "fido2Credentials": [kept] } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let (one, two) = ("bWFkZS11cC1jaGFsbGVuZ2UtMTIz", "b3RoZXItY2hhbGxlbmdlLTEyMw");
+    let ask = |what: &str, origin: &str, challenge: &str, verify: bool| {
+        api.screen(&json!({ "do": what, "origin": origin, "rp": "bank.example", "challenge": challenge, "verify": verify, "id": id, "passkey": "0f0e0d0c-0b0a-4908-8706-050403020100" }))
+    };
+    for lie in ["https://evil.example", "https://bank.example.evil.example", "http://bank.example"] {
+        assert_eq!(ask("passkeys", lie, one, false).unwrap(), json!({ "logins": [] }), "{lie}");
+        assert!(ask("passkey", lie, one, false).is_err(), "{lie}");
+    }
+    assert_eq!(ask("passkeys", "https://www.bank.example", one, false).unwrap()["logins"].as_array().unwrap().len(), 1);
+    // what the site reads: whether the person was there, or proven, and the count
+    let flags = |v: Value| {
+        let data = URL.decode(v["data"].as_str().unwrap()).unwrap();
+        (data[32] & 5, u32::from_be_bytes(data[33..37].try_into().unwrap()))
+    };
+    assert_eq!(flags(ask("passkey", "https://bank.example", one, false).unwrap()), (1, 6));
+    let pin = json!({ "ask": { "what": "passkey", "name": "Bank", "site": "bank.example" } });
+    let given = |challenge: &str, yes: bool| api.screen(&json!({ "do": "answered", "what": "passkey", "yes": yes, "origin": "https://bank.example", "id": id, "challenge": challenge })).unwrap();
+    assert_eq!(ask("passkey", "https://bank.example", one, true).unwrap(), pin);
+    given(one, false);
+    assert_eq!(ask("passkey", "https://bank.example", one, true).unwrap(), pin, "a no signs nothing");
+    given(one, true);
+    assert_eq!(ask("passkey", "https://bank.example", two, true).unwrap(), pin, "not for another request");
+    given(one, true);
+    assert_eq!(flags(ask("passkey", "https://bank.example", one, true).unwrap()), (5, 7));
+    assert_eq!(ask("passkey", "https://bank.example", one, true).unwrap(), pin, "once");
+    // and a PIN given to fill a form is none for a passkey
+    api.screen(&json!({ "do": "answered", "what": "pin", "yes": true, "origin": "https://bank.example", "id": id })).unwrap();
+    assert_eq!(ask("passkey", "https://bank.example", one, true).unwrap(), pin);
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(items["items"][0]["login"]["fido2Credentials"][0]["counter"], "7");
+}
+
 // a login sent in a browser (extension.md): kept once, its old password kept
 // with it, none for another site, and a rush of them stopped
 #[test]
@@ -772,8 +915,9 @@ fn opened_again(api: &std::sync::Arc<commonty_passwords::api::Api>) {
 }
 
 // Threat: an update erases what was long in Trash. An entry 100 days in it is
-// there after the first opening, says its day, and goes 30 days later, its
-// files with it; what is not in Trash never goes
+// there after the first opening, says its day, and goes 30 days later; its
+// files wait for what other devices say of them (app/passwords,
+// `let_files_go`); what is not in Trash never goes
 #[test]
 fn an_update_erases_nothing_and_the_thirty_days_begin_then() {
     let d = device();
@@ -795,7 +939,7 @@ fn an_update_erases_nothing_and_the_thirty_days_begin_then() {
     days_pass(store.as_ref(), 2);
     opened_again(&api);
     assert_eq!(there(&api), ["3"], "31 days later");
-    assert_eq!(store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count(), 1);
+    assert_eq!(store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count(), 3);
     // no note is left of what is gone
     opened_again(&api);
     assert!(!store.0.lock().unwrap().keys().any(|k| k.starts_with("trash/")));
@@ -1057,11 +1201,13 @@ fn attachments() {
     assert_eq!(announce(&id, 1, user.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 400);
     assert_eq!(announce("22222222-2222-4222-8222-222222222222", 1, item.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 404);
 
-    // taken off: the file goes, the list empties; and with the item
+    // taken off: the list empties, and the file waits for what other devices
+    // say of it (app/passwords, `let_files_go`); and with the item
     let (s, after) = call(&d, "DELETE", &path, Some(&token), None);
     assert_eq!(s, 200, "{after}");
     assert!(after["cipher"]["attachments"].is_null());
-    assert!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_none());
+    assert_ne!(get(&d, &path, Some(&token)).0, 200);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
     // purged with the item
     let (_, a) = announce(&id, 3, item.encrypt_text("again"), item.encrypt_key(&app_key));
     let att2 = a["attachmentId"].as_str().unwrap().to_string();
@@ -1069,7 +1215,8 @@ fn attachments() {
     assert_eq!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att2}"), Some(&token), Some((&ct, form))).0, 200);
     assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att2}")));
     assert_eq!(call(&d, "DELETE", &format!("/api/ciphers/{id}"), Some(&token), None).0, 200);
-    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")), "no file left behind");
+    assert_ne!(get(&d, &format!("/api/ciphers/{id}/attachment/{att2}"), Some(&token)).0, 200);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att2}")));
 }
 
 // a file over the loopback servers' usual body limit still goes up, and one
@@ -1732,10 +1879,11 @@ fn attachments_from_the_screen() {
     let big = b64.encode(vec![0u8; commonty_passwords::vault::MOST_HELD as usize + 1]);
     assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "big", "data": big })).is_err());
     assert!(api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": "ffffffffffffffffffffffffffffffff" })).is_err());
-    // taken off: the file goes
+    // taken off: it cannot be opened any more, and its file waits, as above
     let gone = api.screen(&json!({ "do": "attachmentDelete", "id": id, "attachment": att })).unwrap();
     assert!(gone["commontyAttachments"].is_null());
-    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")));
+    assert!(api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": att })).is_err());
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
 }
 
 // unfinished entries (draft.rs): kept as they are typed, over a lock, a draft for each entry and for each new

@@ -166,7 +166,8 @@ pub fn entry_of(p: &Path, m: &std::fs::Metadata) -> (Entry, u64) {
     {
         use std::os::windows::fs::MetadataExt;
         e.win_attributes = m.file_attributes();
-        e.ctime_ns = e.mtime_ns;
+        // only a file is gone by it, and it takes opening
+        e.ctime_ns = if kind == Kind::File { told_of(p).map_or(0, |f| changed_at(&f)) } else { e.mtime_ns };
     }
     if kind == Kind::Symlink {
         if let Ok(t) = std::fs::read_link(p) {
@@ -174,6 +175,30 @@ pub fn entry_of(p: &Path, m: &std::fs::Metadata) -> (Entry, u64) {
         }
     }
     (e, ino)
+}
+
+// A file opened only to ask of it: nothing of it is read or fetched, and a
+// program that has it to itself is no hindrance
+#[cfg(windows)]
+fn told_of(p: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES};
+    std::fs::File::options().access_mode(FILE_READ_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(p)
+}
+
+// When Windows last saw anything of the file change. Programs that set the time
+// of a file's last writing back leave this one as it is. 0: not known, as on a
+// FAT disk
+#[cfg(windows)]
+fn changed_at(f: &std::fs::File) -> i64 {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO};
+    // 1601 to 1970, in the system's steps of 100 ns
+    const EPOCH: i64 = 116_444_736_000_000_000;
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: an open file's handle, and a structure of the size told
+    let told = unsafe { GetFileInformationByHandleEx(f.as_raw_handle(), FileBasicInfo, (&raw mut info).cast(), size_of::<FILE_BASIC_INFO>() as u32) };
+    if told == 0 { 0 } else { info.ChangeTime.saturating_sub(EPOCH).max(0).saturating_mul(100) }
 }
 
 #[cfg(unix)]
@@ -332,7 +357,8 @@ impl ParentIndex {
     fn same(&self, key: &[u8], now: &Entry) -> Option<&Entry> {
         let old = self.files.get(key)?;
         let same = old.size == now.size && old.mtime_ns == now.mtime_ns && old.ctime_ns == now.ctime_ns;
-        let sure = old.mtime_ns > 0 && old.mtime_ns.max(old.ctime_ns) < self.sure_before;
+        // where the system tells no time of change, it is read every time
+        let sure = old.mtime_ns > 0 && old.ctime_ns > 0 && old.mtime_ns.max(old.ctime_ns) < self.sure_before;
         (same && sure && matches!(old.content, Content::Chunks(_))).then_some(old)
     }
 }
@@ -373,6 +399,18 @@ fn unchanged(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
         {
             true
         }
+    }
+}
+
+// the same, by what the file's own times do not tell on this system
+fn still(_f: &std::fs::File, _ctime: i64) -> bool {
+    #[cfg(windows)]
+    {
+        changed_at(_f) == _ctime
+    }
+    #[cfg(not(windows))]
+    {
+        true
     }
 }
 
@@ -427,7 +465,13 @@ impl<S: Sink> Backup<'_, S> {
                     break;
                 }
             };
-            let (entry, _) = entry_of(&n.path, &before);
+            #[allow(unused_mut)]
+            let (mut entry, _) = entry_of(&n.path, &before);
+            #[cfg(windows)]
+            {
+                entry.ctime_ns = changed_at(&f);
+            }
+            let ctime = entry.ctime_ns;
             let read_before = self.progress.read.load(Relaxed);
             let up_before = self.progress.uploaded.load(Relaxed);
             let got = TreeWriter::new(self.store, &self.session).file(entry, &mut Counting { inner: &f, progress: self.progress });
@@ -436,7 +480,7 @@ impl<S: Sink> Backup<'_, S> {
             }
             let after = f.metadata().ok();
             match got {
-                Ok(e) if after.as_ref().is_some_and(|a| unchanged(&before, a)) => {
+                Ok(e) if after.as_ref().is_some_and(|a| unchanged(&before, a)) && still(&f, ctime) => {
                     self.new_bytes += e.size;
                     self.progress.files.fetch_add(1, Relaxed);
                     return Ok(Some(e));
@@ -487,6 +531,10 @@ impl<S: Sink> Backup<'_, S> {
 // Backs the scanned folders up and commits the backup. Returns the
 // committed snapshot and what was left out.
 pub fn back_up<S: Sink>(store: &mut S, device: &str, time: u64, scanned: &Scan, parent: Option<&Snapshot>, on_demand: bool, progress: &Progress) -> Result<Outcome> {
+    // a scan that was stopped lacks what it did not come to, and does not say so
+    if progress.stop.load(Relaxed) {
+        return Err(Error::Refused("stopped".into()));
+    }
     // before anything is read: the next backup goes by it
     let started = scanned.began;
     let index = match parent {
@@ -767,7 +815,7 @@ mod tests {
         // gone since the scan: named, and the backup still commits
         let left = &load(&store, "a1", "300").unwrap().left_out;
         assert_eq!(left.len(), 1, "{left:?}");
-        assert_eq!(left[0].0, path_bytes(&d.path().join("pics/x.jpg")));
+        assert_eq!(left[0].0, path_bytes(&d.path().join("pics").join("x.jpg")));
         let root = &out.snapshot.roots[0];
         let a = find(&store, root, &[b"docs".to_vec(), b"a.txt".to_vec()]).unwrap().unwrap();
         let mut back = Vec::new();
@@ -941,6 +989,49 @@ mod tests {
         let mut store = MemSink::new();
         assert!(back_up(&mut store, "a1", 100, &s, None, true, &p).is_err());
         assert!(store.mem.records.is_empty());
+    }
+
+    // Stopped during the scan, which then lacks folders, with every file so far
+    // as it was: nothing is read, and so nothing else asked for the stop
+    #[test]
+    fn a_backup_stopped_during_the_scan_commits_nothing_though_all_is_unchanged() {
+        let d = tree();
+        let plan = Plan { folders: vec![d.path().to_path_buf()], ..Plan::default() };
+        let p = Progress::default();
+        let mut store = MemSink::new();
+        let mut s = scan(&plan, &p);
+        // made long enough ago that times are gone by
+        s.began += 60;
+        let first = back_up(&mut store, "a1", 100, &s, None, true, &p).unwrap().snapshot;
+        let mut part = scan(&plan, &p);
+        part.roots[0].children.truncate(1);
+        p.stop.store(true, Relaxed);
+        assert!(back_up(&mut store, "a1", 200, &part, Some(&first), true, &p).is_err());
+        assert_eq!(store.mem.records.len(), 1);
+    }
+
+    // Other bytes of the same size, and the time of the last change set back, as
+    // some programs do: the system's own change time tells
+    #[test]
+    fn a_file_changed_and_its_time_set_back_is_read_again() {
+        let d = tree();
+        let f = d.path().join("docs/a.txt");
+        let plan = Plan { folders: vec![d.path().to_path_buf()], ..Plan::default() };
+        let p = Progress::default();
+        let mut store = MemSink::new();
+        write(&f, b"first");
+        let time = std::fs::metadata(&f).unwrap().modified().unwrap();
+        let mut s = scan(&plan, &p);
+        s.began += 60;
+        let first = back_up(&mut store, "a1", 100, &s, None, true, &p).unwrap().snapshot;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        write(&f, b"other");
+        std::fs::File::options().write(true).open(&f).unwrap().set_modified(time).unwrap();
+        assert_eq!(std::fs::metadata(&f).unwrap().modified().unwrap(), time);
+        let next = back_up(&mut store, "a1", 200, &scan(&plan, &p), Some(&first), true, &p).unwrap();
+        restored_equals(d.path(), &store, &next.snapshot);
+        // one that nothing happened to is still not read again
+        assert_eq!(next.new_bytes, 5);
     }
 
     #[test]

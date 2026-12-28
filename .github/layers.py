@@ -32,12 +32,15 @@ LAYERS = {
     "core/ci/core": RULES,
     "core/compute/core": RULES,
     "core/updates/core": RULES,
+    "core/records/rules": RULES,
     # whether this machine is on its battery: one rule, read from /sys
     "core/power": RULES,
     "core/storage": CORE,
     "core/accounts": CORE,
     "core/transport": CORE,
     "core/feed": CORE,
+    # friends: who said yes to whom, and what travels between them
+    "core/people": CORE,
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
     "core/network": CORE,
@@ -47,6 +50,7 @@ LAYERS = {
     "core/held": CORE,
     # what a STEP file looks like, for the viewers of every app that holds files
     "core/shapes": CORE,
+    "core/records": CORE,
     "core/loopback": CORE,
     # reads and draws PDFs for Pages, Files and Mail alike (docs/design/pdf.md): it uses nothing of the apps
     "core/pdf": CORE,
@@ -75,6 +79,8 @@ LAYERS = {
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
+    # the model runtime and the engine: Dictation and AI stand on them, and boxes will
+    "core/ai": CORE,
     "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
     "core/games": "games",

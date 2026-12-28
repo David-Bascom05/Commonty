@@ -446,6 +446,9 @@ impl PieceStore for SharedStore {
     fn takes_checkpoints(&self) -> io::Result<bool> {
         self.reads.takes_checkpoints()
     }
+    fn takes_later_kinds(&self) -> io::Result<bool> {
+        self.reads.takes_later_kinds()
+    }
 }
 
 #[cfg(test)]

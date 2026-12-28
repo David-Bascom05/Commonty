@@ -354,8 +354,7 @@ fn the_check_is_asked_everywhere() {
     }
     let with_log = GLUE.split("let accounts = if matches!(").nth(1).unwrap().split(") {").next().unwrap();
     // asked by boxes for themselves, or not answered without the log
-    let others = ["pair-code", "net-placements", "compute-orders", "pair-status", "ci-transport", "job-take", "job-report", "resource-release",
-        "entitlement", "entitlement-revoke"];
+    let others = ["pair-code", "net-placements", "compute-orders", "pair-status", "ci-transport", "job-take", "job-report", "resource-release"];
     for op in operations() {
         assert_ne!(with_log.contains(&format!("\"{op}\"")), others.contains(&op.as_str()), "{op}");
     }

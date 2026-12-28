@@ -12,6 +12,7 @@ crate: pub mod device
 crate: pub mod dispatch
 crate: pub mod early
 crate: pub mod environments
+crate: pub mod front
 crate: pub mod gitcli
 crate: pub mod gixops
 crate: pub mod helper
@@ -130,7 +131,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseNew { repo: String, tag: String, name: String, notes: String, prerelease: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseSave { repo: String, tag: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Releases { repo: String }
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Rename { repo: String, to: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Rename { repo: String, to: String, lose_missing: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Repo { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Repos
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Review { owner: Option<String>, repo: String, number: u64, verdict: String, text: String}
@@ -153,7 +154,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: S
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Stars { show: Option<bool>, tell: Option<bool>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tags { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tree { repo: String, reference: Option<String>, path: Option<String>}
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool, lose_missing: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Watch { owner: Option<String>, repo: String, level: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Workflows { repo: String, reference: Option<String>}
 crate::app: impl Handed
@@ -271,6 +272,7 @@ crate::area: pub trait Area :: fn lfs_get(&mut self, oid: &str, size: u64, dest:
 crate::area: pub trait Area :: fn lfs_objects(&mut self) -> Vec<String>
 crate::area: pub trait Area :: fn lfs_put(&mut self, oid: &str, file: &Path) -> Result<(), String>
 crate::area: pub trait Area :: fn names(&mut self, dir: &str) -> Vec<String>
+crate::area: pub trait Area :: fn names_and_silent(&mut self, dir: &str) -> (Vec<String>, usize)
 crate::area: pub trait Area :: fn pack_in_order(&mut self, id: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String>
 crate::area: pub trait Area :: fn pack_sizes(&mut self) -> BTreeMap<String, (u64, u64)>
 crate::area: pub trait Area :: fn pack_start<'b>(&'b self, id: &str) -> Result<Box<dyn Read + 'b>, String>
@@ -326,6 +328,7 @@ crate::ci: pub const SHORTEST_SECRET: usize
 crate::ci: pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Result<(), String>
 crate::ci: pub fn for_move(a: &mut dyn Area, owner: &crate::record::Key, repo: &str, signers: &commonty_storage::keys::Signers) -> ForMove
 crate::ci: pub fn mask(mut input: impl Read, mut output: impl Write, secrets: &[String]) -> Result<u64, String>
+crate::ci: pub fn newest(a: &mut dyn Area, owner: &crate::record::Key, repo: &str, signers: &commonty_storage::keys::Signers) -> BTreeMap<String, RunRecord>
 crate::ci: pub fn read(c: &mut dyn Storage, repo: &str, run: &str, name: &str, dest: &Path) -> Result<u64, String>
 crate::ci: pub fn runs(c: &mut dyn Storage, repo: &str) -> Result<BTreeMap<String, RunRecord>, String>
 crate::ci: pub fn store(c: &mut dyn Storage, repo: &str, run: Run, files: &[File], secrets: &[String], fresh: &Fresh) -> Result<RunRecord, String>
@@ -493,6 +496,12 @@ crate::environments: pub fn set(c: &mut dyn Storage, repo: &str, environment: En
 crate::environments: pub fn sift(c: &mut dyn Storage, queue: &crate::dispatch::Queue, jobs: Vec<crate::dispatch::JobSpec>) -> Result<Sifted, String>
 crate::environments: pub fn waiting(c: &mut dyn Storage, queue: &crate::dispatch::Queue, repo: &str) -> Result<Vec<Waiting>, String>
 crate::environments: pub type Sifted = (Vec<crate::dispatch::JobSpec>, Vec<(crate::dispatch::JobSpec, String)>)
+crate::front: impl Front
+crate::front: impl Front :: pub fn id(&self) -> &str
+crate::front: impl Local
+crate::front: impl Local :: pub fn front(&self, c: &mut dyn Storage, repo: &str) -> Result<Option<Front>, String>
+crate::front: impl Local :: pub fn keep_front(&self, c: &mut dyn Storage, repo: &str, front: &Front) -> Result<bool, String>
+crate::front: pub struct Front
 crate::gitcli: #[derive(Clone, Default)] pub struct Git
 crate::gitcli: #[derive(Clone, Default)] pub struct Git :: pub dir: Option<PathBuf>
 crate::gitcli: impl Drop for KeptPack
@@ -547,6 +556,18 @@ crate::images: pub fn save(c: &mut dyn Storage, owner: &str, yaml: &str, visibil
 crate::images: pub fn shown(e: &Entry) -> Value
 crate::images: pub fn update_git(c: &mut dyn Storage, owner: &str, name: &str, bare: &Path, public_repo: bool, commit: &str, now: u64) -> Result<Entry, String>
 crate::images: pub fn usable(c: &dyn Storage, owner: &str) -> Vec<Entry>
+crate::left_out: #[derive(Default)] pub struct Held
+crate::left_out: impl Area for Over<'_>
+crate::left_out: impl At<'_>
+crate::left_out: impl Held
+crate::left_out: impl Held :: pub fn named(&self, c: &mut dyn Storage, repo: &str, public: bool, gone: &dyn Fn(&str, &str) -> bool) -> Result<BTreeSet<String>, String>
+crate::left_out: impl Held :: pub fn over<'a>(&'a self, a: Box<dyn Area + 'a>) -> Over<'a>
+crate::left_out: impl Out
+crate::left_out: impl Over<'_>
+crate::left_out: impl Over<'_> :: pub fn all_packs(&mut self) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::left_out: impl Over<'_> :: pub fn whole(&self) -> Result<(), String>
+crate::left_out: pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without: Option<bool>) -> Result<Held, String>
+crate::left_out: pub struct Over<'a>
 crate::lfs: impl Transfer
 crate::lfs: pub const AGENT: &str
 crate::lfs: pub fn fetch(c: &mut dyn Storage, repo: &str, oid: &str, size: u64, dest: &Path) -> Result<(), String>
@@ -640,7 +661,6 @@ crate::packages: pub fn file(c: &mut dyn Storage, repo: &str, kind: &str, name: 
 crate::packages: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Package>, String>
 crate::packages: pub fn manifest_type_ok(t: &str) -> bool
 crate::packages: pub fn name_ok(kind: &str, n: &str) -> bool
-crate::packages: pub fn named(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, String>
 crate::packages: pub fn npm_packument(all: &[Package], name: &str, url: &dyn Fn(&File) -> Option<String>) -> Option<Value>
 crate::packages: pub fn oci_blob<'a>(all: &'a[Package], name: &str, digest: &str) -> Option<&'a File>
 crate::packages: pub fn oci_manifest<'a>(all: &'a[Package], name: &str, reference: &str) -> Option<(&'a str, &'a str, &'a str)>
@@ -887,7 +907,6 @@ crate::repo: pub fn locate_seen(c: &mut dyn Storage, repo: &str, seen: Option<&P
 crate::repo: pub fn migrate(c: &mut dyn Storage, fresh: &Fresh) -> Result<(), String>
 crate::repo: pub fn move_to(c: &mut dyn Storage, repo: &str, public: bool, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn move_to_with(c: &mut dyn Storage, repo: &str, public: bool, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String>
-crate::repo: pub fn named_objects(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, String>
 crate::repo: pub fn now() -> u64
 crate::repo: pub fn parse_url(url: &str) -> Result<(String, String), String>
 crate::repo: pub fn purge_history(c: &mut dyn Storage, repo: &str, drops: Vec<(String, String)>, seen: u64)
@@ -896,6 +915,7 @@ crate::repo: pub fn push_with(c: &mut dyn Storage, git: &Git, repo: &str, userna
 crate::repo: pub fn reached_all(c: &dyn Storage) -> bool
 crate::repo: pub fn read_marks(file: &Path) -> Result<BTreeMap<String, Mark>, String>
 crate::repo: pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String>
+crate::repo: pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String>
 crate::repo: pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String>
 crate::repo: pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>)
 crate::repo: pub fn wants_newer(e: &str) -> bool
@@ -1038,9 +1058,14 @@ crate::shared: impl<'a, 'b> SharedStorage<'a, 'b>
 crate::shared: impl<'a, 'b> SharedStorage<'a, 'b> :: pub fn new(content: &'a mut Content<'b>, device: Arc<dyn DeviceKey>, dir: std::path::PathBuf) -> Result<Self, String>
 crate::shared: pub fn search(roots: &[(std::path::PathBuf, String, String)], action: crate::app::Action) -> Result<serde_json::Value, String>
 crate::shared: pub struct SharedStorage<'a, 'b>
+crate::signed: pub enum Not
+crate::signed: pub enum Not :: Read
+crate::signed: pub enum Not :: Signed
+crate::signed: pub fn by_its_signer<R: Record>(bytes: &[u8], owner: &Key, repo: &str) -> Result<(R, Key), Not>
 crate::signed: pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R>
 crate::signed: pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String>
 crate::signed: pub fn for_move<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, to: &str, key: &dyn KeySigner) -> Result<Moved, String>
+crate::signed: pub fn is_signed(bytes: &[u8]) -> bool
 crate::signed: pub fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, R>
 crate::signed: pub fn newest_of<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, most: usize) -> BTreeMap<String, R>
 crate::signed: pub fn put<R: Record>(a: &mut dyn Area, r: &R, key: &dyn KeySigner) -> Result<(), String>
@@ -1086,6 +1111,7 @@ crate::storage: pub trait Storage :: fn removed(&self, _place: u64) -> bool
 crate::storage: pub trait Storage :: fn renew(&mut self)
 crate::storage: pub trait Storage :: fn renews(&self) -> bool
 crate::storage: pub trait Storage :: fn signers(&self) -> Signers
+crate::storage: pub trait Storage :: fn signers_ever(&self) -> Option<Signers>
 crate::storage: pub trait Storage :: fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>>
 crate::storage: pub trait Storage :: fn sync(&mut self) -> Result<(), String>
 crate::talk: #[derive(Clone, Debug)] pub struct Opened
@@ -1095,6 +1121,7 @@ crate::talk: #[derive(Clone, Debug)] pub struct Opened :: pub id: [u8; 32]
 crate::talk: #[derive(Clone, Debug)] pub struct Opened :: pub records: Vec<Body>
 crate::talk: pub const DICT: &[u8]
 crate::talk: pub const DIR: &str
+crate::talk: pub const WITHOUT: &str
 crate::talk: pub enum Place
 crate::talk: pub enum Place :: Own { public: bool }
 crate::talk: pub enum Place :: Theirs { owner: Key }
@@ -1104,6 +1131,7 @@ crate::talk: pub fn decompress(packed: &[u8]) -> Option<Vec<u8>>
 crate::talk: pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate::repo::Fresh) -> Result<[u8; 16], String>
 crate::talk: pub fn fetch(site: &str, username: &str, repo: &str) -> Result<Vec<(Vec<u8>, Signers)>, String>
 crate::talk: pub fn fetch_with_owner(site: &str, username: &str, repo: &str, owner: &Key) -> Result<Vec<(Vec<u8>, Signers)>, String>
+crate::talk: pub fn for_move(area: &mut dyn Area, rid: Option<[u8; 16]>, lose_missing: bool, had: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::talk: pub fn load(area: &mut dyn Area, owner: &Key, rid: &[u8; 16], owner_signers: &Signers, served: &[(Vec<u8>, Signers)], names_key: Option<&Key>) -> Vec<Rec>
 crate::talk: pub fn new_rid() -> Result<[u8; 16], String>
 crate::talk: pub fn numbered(counter: &dyn Counter, rid: &[u8; 16], author: &Key, kind: collab::Kind, title: &str, body: &str, head: Option<collab::Head>) -> Result<Open, String>
@@ -1116,6 +1144,7 @@ crate::talk: pub fn stamp_hash(rid: &[u8; 16], author: &Key, h: &Header, stored:
 crate::talk: pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, bytes: &[u8]) -> Result<[u8; 32], String>
 crate::talk: pub fn theirs(owner: &Key, repo: &str) -> String
 crate::talk: pub fn ticket_ok(names_key: &Key, rid: &[u8; 16], author: &Key, o: &Open) -> bool
+crate::talk: pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool
 crate::talk: pub trait Counter
 crate::talk: pub trait Counter :: fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String>
 crate::talk: pub use commonty_git_core::collab::number_message

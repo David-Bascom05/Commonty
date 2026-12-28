@@ -1474,6 +1474,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-ai-runtime",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "p256 0.14.0",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "commonty-ai-device"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
+name = "commonty-ai-engine"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-runtime",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
+name = "commonty-ai-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-app"
 version = "0.14.0"
 dependencies = [
@@ -1486,6 +1539,8 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ai",
+ "commonty-app-ai",
  "commonty-app-authn",
  "commonty-app-backup",
  "commonty-app-computers",
@@ -1501,6 +1556,7 @@ dependencies = [
  "commonty-app-org",
  "commonty-app-pages",
  "commonty-app-passwords",
+ "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
  "commonty-app-updater",
@@ -1568,6 +1624,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-ai"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "blake3",
+ "commonty-ai",
+ "commonty-ai-device",
+ "commonty-ai-runtime",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "futures-util",
+ "hex",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-app-authn"
 version = "0.1.0"
 dependencies = [
@@ -1593,6 +1671,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1890,7 +1969,9 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
+ "commonty-network",
  "commonty-storage",
+ "commonty-transport",
  "ed25519-dalek 2.2.0",
  "hex",
  "image",
@@ -1933,6 +2014,33 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-app-people"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-guests",
+ "commonty-accounts-worker",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-feed",
+ "commonty-network",
+ "commonty-people",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -2329,6 +2437,7 @@ dependencies = [
 name = "commonty-games-mods"
 version = "0.1.0"
 dependencies = [
+ "commonty-games-core",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2345,6 +2454,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "zip",
 ]
@@ -2799,6 +2909,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf 0.13.0",
  "hmac 0.13.0",
+ "p256 0.14.0",
  "quick-xml",
  "rsa",
  "rustls",
@@ -2832,6 +2943,21 @@ dependencies = [
  "flate2",
  "image",
  "tempfile",
+]
+
+[[package]]
+name = "commonty-people"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "crypto_box",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2960,6 +3086,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-records"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-records-rules",
+ "commonty-storage",
+]
+
+[[package]]
+name = "commonty-records-rules"
+version = "0.1.0"
+
+[[package]]
+name = "commonty-records-sim"
+version = "0.1.0"
+dependencies = [
+ "commonty-records",
+]
+
+[[package]]
+name = "commonty-records-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-records",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-shapes"
 version = "0.1.0"
 dependencies = [
@@ -3046,6 +3204,9 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-feed",
  "commonty-network",
+ "commonty-people",
+ "commonty-records",
+ "commonty-records-store",
  "commonty-storage",
  "commonty-storage-convert",
  "commonty-storage-core",

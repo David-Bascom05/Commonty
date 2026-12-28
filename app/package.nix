@@ -18,6 +18,15 @@
   # Music's player: the sound output (cpal) and the Opus decoder
   alsa-lib,
   libopus,
+  # models on this device: the ggml engine's CMake build, and Vulkan for the
+  # graphics card (headers and shader compiler; the loader is opened at run time)
+  cmake,
+  shaderc,
+  spirv-headers,
+  vulkan-headers,
+  vulkan-loader,
+  # the small model the AI tests answer with, by hash (core/ai/models.nix)
+  fetchurl,
   webkitgtk_4_1,
   libsoup_3,
   gtk3,
@@ -65,6 +74,13 @@ let
       ./device/tests/data
       # the Ente fixtures the Photos import's end-to-end test reads
       ../core/photos/import/tests
+      # the ggml engine's C layer and vendored whisper.cpp and llama.cpp, and
+      # the tests that run it
+      ../core/ai/engine/native
+      ../core/ai/engine/vendor
+      ../core/ai/engine/tests
+      ../core/ai/device/tests
+      ./ai/tests
     ]
   );
   app = rustPlatform.buildRustPackage {
@@ -75,6 +91,7 @@ let
     # optimised, stripped, without the public release's whole-program
     # optimisation (Cargo.toml, profile.quick)
     buildType = "quick";
+    buildFeatures = [ "vulkan" ];
     # with the commands Developer settings puts on PATH (docs/design/agent.md),
     # kept in lib/commonty: not on the system's PATH, and not wrapped (the
     # wrapper would wrap bin and libexec), so they are the bytes the app copies
@@ -107,6 +124,10 @@ let
       "-p"
       "commonty-app-projects"
       "-p"
+      "commonty-app-people"
+      "-p"
+      "commonty-app-ai"
+      "-p"
       "commonty-app-mail"
       "-p"
       "commonty-app-git"
@@ -123,6 +144,7 @@ let
     # the updater's HTTP client wants the system's certificates even for the
     # tests' local server
     preCheck = ''
+      export COMMONTY_TEST_CHAT_MODEL=${(import ../core/ai/models.nix { inherit fetchurl; }).chat}
       export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
     ''
     + lib.optionalString (commonty != null) ''
@@ -146,13 +168,20 @@ let
       pkg-config
       wrapGAppsHook3
       copyDesktopItems
+      cmake
+      shaderc
     ];
+    # CMake is the engine's build tool alone
+    dontUseCmakeConfigure = true;
     buildInputs = [
       openssl
       tpm2-tss
       udev
       alsa-lib
       libopus
+      spirv-headers
+      vulkan-headers
+      vulkan-loader
       webkitgtk_4_1
       libsoup_3
       gtk3
@@ -185,10 +214,10 @@ let
       done
       cp ${shapes}/bin/commonty-shapes $out/lib/commonty/
     '';
-    # the tray icon's library is opened at run time
+    # the tray icon's library and Vulkan's loader are opened at run time
     # and git after the system's own, for Git
     preFixup = ''
-      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator ]})
+      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator vulkan-loader ]})
       gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";
@@ -289,6 +318,8 @@ if runTests then
         ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
         # Photos' buttons, keys and scroll bar by the X server's own pointer
         export FRAME_TEST_XDOTOOL=${xdotool}/bin/xdotool GDK_CORE_DEVICE_EVENTS=1
+        # as few open files as a system may give an app (check-native-ui.sh)
+        ulimit -n 1024
         timeout 2500 xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
           ${app}/bin/commonty-app --walk > $out 2> stderr || { cat stderr >&2; exit 1; }

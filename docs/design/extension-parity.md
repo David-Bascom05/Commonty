@@ -5,6 +5,28 @@ to ours, for passwords. This is what theirs did in December 2026, read from
 its public help pages and release notes and told in our words; nothing was
 tried in it. How ours works: [extension.md](extension.md).
 
+## What a person still misses, the most used first
+
+Today. Each is in the tables below.
+
+1. **A passkey made for a name above the site's own**: the browser's still.
+2. **Signing in by itself where the button is not plain.** Built, off until it
+   is turned on; ours needs a form with one button that can be meant.
+3. **A code put in without a press.** Theirs fills it after the login; ours
+   brings the menu to it, and a press fills it.
+4. **"Sign in with …" remembered.** A new field in a login.
+5. **An item seen and changed in the popup**: its notes, own fields, older
+   passwords; a new one. Ours copies the three parts used daily and opens the
+   app for the rest.
+6. **Easy-to-say passwords** from words.
+7. **The folder chosen when a login is saved.**
+8. **A code's QR picture** read from the page.
+9. **Warnings**: a saved password pasted on another site; weak and used twice.
+10. **The browser's own password saving turned off.** Another permission.
+11. **Cards and addresses typed in a form, saved.**
+12. **Without the app**, on Firefox, Safari and Windows: ours is Chromium's
+    browsers on Linux and Mac, with the app open.
+
 - **Ours today**: what the Passwords app and its server can already do.
   *Yes*: done. *Kept*: the items hold it, and nothing uses it yet. *No*.
 - **Size**: S, one small part; M, several; L, a piece of work of its own.
@@ -18,18 +40,18 @@ tried in it. How ours works: [extension.md](extension.md).
 | --- | --- | --- | --- | --- |
 | Offers matching logins under the field; arrows, Enter, typing narrows the list | **Built** | – | L | 1 |
 | Always needs a press; nothing is filled as a page loads | **Built** | – | S | 1 |
-| Two-step logins, shadow roots, pages that change | The finder (its form set passes); filling tried on a form put in later | Filling tried on the rest | M | 1 |
+| Two-step logins, shadow roots, pages that change | **Built**: tried on thirty-two pages of our own, shaped like real ones (`tests/extension/real.mjs`) | Trying on real sites | M | 1 |
 | Fill from the popup, a shortcut and the right-click menu | **Built** | – | S | 1 |
-| One-time codes with the login, also in split boxes | **Built**, all kinds | – | M | 1 |
-| Cards and addresses, with lists for dates, states and countries; cards ask first | Items yes | The finder, a confirm window | M | 1 |
-| Not on foreign frames for logins; cards allowed there | – | The same, and a question first | M | 1 |
-| Signs in by itself after a fill; can be off, for all or one item | No | A setting; the send button | S | 1 (question 2) |
+| One-time codes with the login, also in split boxes and on the page after | **Built**, all kinds; on the page after, the menu comes up by itself and takes a press | Nothing but the press | M | 1 |
+| Cards and addresses, with lists for dates, states and countries; cards ask first | **Built**; both ask in Commonty's window every time. A state is found only as it is saved | – | M | 1 |
+| Not on foreign frames for logins; cards allowed there | **Built**: logins as theirs; a card in a payment company's frame after a question that names both sites | – | M | 1 |
+| Signs in by itself after a fill; can be off | **Built**, off until turned on; not for one item | – | S | 1 |
 | Per site of an item: anywhere on the site, only this host, never | Kept (`match`) | The app's screen for it, the shared matching | M | 2 |
 | Sites that belong together share logins | No (an empty list) | Our own list, kept by hand | M | 2 |
 | Ask before filling, chosen per kind of item | Kept (`reprompt`) | The confirm window | S | 2 |
-| Open a site and fill it, in one press | Opens the site | A fill that waits for the page | S | 2 |
-| Hide on this page, and take that back | No | A list in the extension | S | 2 |
-| Which kinds are offered; the prompt's place; other user names offered in sign-ups | No | Options | S | 2 |
+| Open a site and fill it, in one press | **Built**, at the page it was saved for; https only | – | S | 2 |
+| Hide on this page, and take that back | **Built**, for a whole site | – | S | 2 |
+| Which kinds are offered; the prompt's place; other user names offered in sign-ups | **Built**: which kinds; the rest not | Options | S | 2 |
 | Favourites first in the list | Yes | Their order | S | 1 |
 | Drag a field from the popup onto a page | – | Drag, with the same site check | S | 3 |
 | Respects a site's mark not to offer; hidden when printing; "this page fills badly" | – | A mark, a print rule, a report without the page's text | S | 3 |
@@ -54,8 +76,8 @@ tried in it. How ours works: [extension.md](extension.md).
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Signs in with a passkey; pick between several; or use the browser's own or a key | Kept (`fido2Credentials`) | Signing in the app; the page's request passed on | L | 1 |
-| Makes a passkey, new or in a login already there | Kept | The same | M | 1 |
+| Signs in with a passkey; pick between several; or use the browser's own or a key | **Built**, in a question and in the menu under the field | – | S | 1 |
+| Makes a passkey, new or in a login already there | **Built**, for the exact site | The list of domain endings, for a name above it | M | 1 |
 | Passkey first when a login has both; options for each | – | Options | S | 2 |
 | One passkey across a company's sites; newer kinds of key | No | Checking the site's published list | M | 3 |
 | Remembers "Sign in with …", offers it and starts it | No | A field in the login; the finder for those buttons | M | 2 |
@@ -64,8 +86,8 @@ tried in it. How ours works: [extension.md](extension.md).
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Search over all items; what fits this site first | **Built** for logins; one of another site opens it | The other kinds | M | 1 |
-| Shows an item; copies a field; reveals one | Yes in the app | The page; the app copies | S | 1 |
+| Search over all items; what fits this site first | **Built** for logins; one of another site opens it and is filled there | The other kinds | M | 1 |
+| Shows an item; copies a field; reveals one | **Built**: copies user name, password and code; the rest in the app | The page | S | 1 |
 | Locked, and unlocked with the app and its fingerprint | **Built** | – | S | 1 |
 | Shortcuts for opening, copying, locking, filling | – | Browser commands | S | 1 |
 | New item, edit, archive, delete, move, tags, own fields, old passwords | New, edit, delete, folders, own fields; no archive or tags | "Open in Commonty" in round 1; then here | M | 2 |
@@ -109,4 +131,7 @@ provider; keyboard shortcuts; the generator; connecting the app; autofill
 behaviour, confirmation and security; Watchtower and its privacy; sharing;
 Fastmail; Privacy cards; system requirements; additional browsers) and
 releases.1password.com/b5x/stable, 2024 to 15 December 2026. Its page on the
-extension's settings could not be read, so a small option may be missing.
+extension's settings could not be read, so a small option may be missing. The
+list at the top was checked once more through a search of the same pages, not
+by reading them whole; opening and filling, signing in by itself, copying a
+field, and the code after a login were confirmed so.

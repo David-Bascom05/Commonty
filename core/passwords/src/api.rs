@@ -467,6 +467,30 @@ impl Api {
                     _ => crate::fit::values(r, &page, sure, proved),
                 };
             }
+            // cards and identities: no site's own, so the person is asked every
+            // time, and gives the PIN there for one that asks for it
+            Some("details") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let kind = crate::details::Kind::read(action["kind"].as_str().unwrap_or_default()).ok_or("neither a card nor an address")?;
+                if let Err(h) = o.rush.site(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "details": crate::details::list(o.vault.items.values(), &page, kind) }));
+            }
+            Some(what @ "detail") => {
+                let form = crate::details::Form::read(action)?;
+                let (id, now) = (id()?, Instant::now());
+                let r = o.vault.items.get(&id).ok_or("no such entry")?;
+                let question = crate::details::question(r, &form)?;
+                if let Err(h) = o.rush.login(now, &id) {
+                    return crate::rush::say(h);
+                }
+                if !o.rush.take(now, &id, &form.once(), what) {
+                    form.hosts().try_for_each(|h| o.rush.may_ask(now, h))?;
+                    return Ok(question);
+                }
+                return crate::details::values(r, &form.parts.iter().map(String::as_str).collect::<Vec<_>>());
+            }
             Some("answered") => {
                 use crate::rush::Many;
                 let (now, yes) = (Instant::now(), action["yes"] == true);
@@ -474,14 +498,91 @@ impl Api {
                     Some("sites") => o.rush.answered(now, Many::Sites, yes),
                     Some("logins") => o.rush.answered(now, Many::Logins, yes),
                     Some("found") => o.rush.answered(now, Many::Found, yes),
-                    Some("pin") if yes => {
+                    Some("pin" | "details" | "passkey" | "newPasskey") if yes => {
                         let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
-                        o.rush.given(now, &id()?, &page.host);
+                        let at = match action["what"].as_str() {
+                            Some("details") => crate::details::Form::read(action)?.once(),
+                            Some(what @ ("passkey" | "newPasskey")) => crate::passkey::once(what, &page.host, action["challenge"].as_str().ok_or("no challenge")?),
+                            _ => page.host.clone(),
+                        };
+                        o.rush.given(now, &id()?, &at);
                     }
-                    Some("pin") => {}
+                    Some("details") => {
+                        let form = crate::details::Form::read(action)?;
+                        form.hosts().for_each(|h| o.rush.refuse(now, h));
+                    }
+                    Some("pin" | "passkey" | "newPasskey") => {}
                     _ => return Err("not a question".into()),
                 }
                 return Ok(Value::Null);
+            }
+            // a site wants a passkey made: where it would go, then, after a
+            // press on the question, made and saved before the site hears of it
+            Some(what @ ("newPasskey" | "makePasskey")) => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let word = |k: &str| action[k].as_str().unwrap_or_default();
+                let have = crate::passkey::ids(&action["have"]);
+                let wanted = crate::passkey::Wanted { site: &page, rp: word("rp"), challenge: word("challenge"), handle: word("handle"), user: word("user"), display: word("display"), have: &have };
+                let now = Instant::now();
+                if let Err(h) = o.rush.site(now, &page.host) {
+                    return crate::rush::say(h);
+                }
+                let into = crate::passkey::place(o.vault.items.values(), &wanted)?.cloned();
+                if what == "newPasskey" {
+                    return Ok(json!({ "into": into.map(|r| json!({ "id": r["id"], "name": r["name"], "asks": crate::fit::asks(&r) })) }));
+                }
+                // the login that was shown, or a new one; not one that came to fit since
+                let id = id()?;
+                if into.as_ref().map_or("new", |r| r["id"].as_str().unwrap_or_default()) != id {
+                    return Err("the logins for this site have changed: try again".into());
+                }
+                o.kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
+                if o.kept.len() >= crate::rush::AT_ONCE {
+                    return Err("many logins were saved just now: wait a minute".into());
+                }
+                let into = into.unwrap_or_else(|| crate::fit::fresh(&page, "", wanted.user, ""));
+                let proved = o.rush.take(now, &id, &crate::passkey::once("newPasskey", &page.host, wanted.challenge), what);
+                if (action["verify"] == true || crate::fit::asks(&into)) && !proved {
+                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": page.host } }));
+                }
+                let (r, answer) = crate::passkey::make(into, &wanted, proved, &crate::vault::iso(crate::vault::now_ms()))?;
+                changed(if id == "new" { o.vault.create(store.as_ref(), r) } else { o.vault.update(store.as_ref(), &id, r, None) })?;
+                o.kept.push(now);
+                answer
+            }
+            // the passkeys a site may ask for, then one of them signs after a
+            // press: `origin` is the browser's word for the site, `rp` the page's
+            Some(what @ ("passkeys" | "passkey")) => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let allow = crate::passkey::ids(&action["allow"]);
+                let challenge = action["challenge"].as_str().unwrap_or_default();
+                let asked = crate::passkey::Asked { site: &page, rp: action["rp"].as_str().unwrap_or_default(), challenge, allow: &allow };
+                let now = Instant::now();
+                if what == "passkeys" {
+                    if let Err(h) = o.rush.site(now, &page.host) {
+                        return crate::rush::say(h);
+                    }
+                    return Ok(json!({ "logins": crate::passkey::list(o.vault.items.values(), &asked) }));
+                }
+                let (id, key) = (id()?, action["passkey"].as_str().unwrap_or_default());
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                if !crate::passkey::list([r].into_iter(), &asked).iter().any(|k| k["passkey"] == key) {
+                    return Err("this passkey is not for this site".into());
+                }
+                if let Err(h) = o.rush.login(now, &id) {
+                    return crate::rush::say(h);
+                }
+                // the PIN given for this one request, and said to the site only then
+                let proved = o.rush.take(now, &id, &crate::passkey::once("passkey", &page.host, challenge), what);
+                if (action["verify"] == true || crate::fit::asks(r)) && !proved {
+                    return Ok(json!({ "ask": { "what": "passkey", "name": r["name"], "site": page.host } }));
+                }
+                let (answer, counter) = crate::passkey::sign(r, key, &asked, proved)?;
+                if let Some(n) = counter {
+                    let r = crate::passkey::counted(r, key, n);
+                    changed(o.vault.update(store.as_ref(), &id, r, None))?;
+                }
+                answer
             }
             // a new password for a form that asks for one: nothing of the vault
             Some("make") => {
@@ -759,18 +860,18 @@ impl Api {
                     None => (crate::sends::open(&req, &o.keys.user_key, None)?, false),
                 };
                 if keep {
-                    return Err("Enter the Send's password again to change what it holds".into());
+                    return Err("Enter the shared link's password again to change what it holds".into());
                 }
                 r["hasPassword"] = false.into();
                 let password = action["password"].as_str().filter(|p| !p.is_empty());
                 match self.send_publish(o, links.as_ref(), r, None, password, None) {
                     Ok(v) => v,
-                    Err(_) => return Err("the link page did not take the Send".into()),
+                    Err(_) => return Err("the link page did not take it".into()),
                 }
             }
             Some("sendDelete") => {
                 let id = id()?;
-                let r = o.vault.sends.get(&id).cloned().ok_or("no such Send")?;
+                let r = o.vault.sends.get(&id).cloned().ok_or("no such shared link")?;
                 if let Some(links) = self.host.links() {
                     links.withdraw(r["accessId"].as_str().unwrap_or_default())?;
                 }
