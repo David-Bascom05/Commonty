@@ -65,6 +65,12 @@
    },
    "memory_mib": 2048
   },
+  "custom-hlds-engine-game": {
+   "admin_password": true
+  },
+  "custom-rehlds-engine-game": {
+   "admin_password": true
+  },
   "ddnet": {
    "memory_mib": 512,
    "ports": {
@@ -591,7 +597,8 @@
    }
   },
   "sven-co-op": {
-   "memory_mib": 1024
+   "memory_mib": 1024,
+   "admin_password": true
   },
   "team-fortress-2-classic": {
    "memory_mib": 2048
