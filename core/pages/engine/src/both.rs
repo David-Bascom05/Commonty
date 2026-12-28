@@ -28,6 +28,9 @@ struct Op {
     seen: VersionVector,
 }
 
+// for each row or page and what is written there, the writes
+type Written<T> = BTreeMap<(String, String), Vec<T>>;
+
 impl Op {
     fn before(&self, other: &Op) -> bool { (self.write.peer, self.write.counter) != (other.write.peer, other.write.counter) && other.seen.get(&self.write.peer).copied().unwrap_or(0) > self.write.counter }
     fn beside(&self, other: &Op) -> bool { !self.before(other) && !other.before(self) }
@@ -42,14 +45,14 @@ impl Doc {
     }
 
     // what was written into cells and titles from `from` on, oldest first for each place
-    fn written(&self, from: &VersionVector, only: Option<&str>, many: bool) -> Result<BTreeMap<(String, String), Vec<Op>>, Error> {
+    fn written(&self, from: &VersionVector, only: Option<&str>, many: bool) -> Result<Written<Op>, Error> {
         self.commit();
         let rows = self.doc.get_map("rows");
         let mut maps = HashMap::new();
         rows.for_each(|k, v| if let ValueOrContainer::Container(Container::Map(m)) = v { maps.insert(m.id().to_string(), k.to_string()); });
         let all = self.doc.export_json_updates_without_peer_compression(from, &self.doc.oplog_vv()).map_err(corrupt)?;
         let all = serde_json::to_value(&all).map_err(corrupt)?;
-        let mut found: BTreeMap<(String, String), Vec<(ID, i64, u64, Json)>> = BTreeMap::new();
+        let mut found: Written<(ID, i64, u64, Json)> = BTreeMap::new();
         for c in all["changes"].as_array().into_iter().flatten() {
             let Some((first, peer)) = c["id"].as_str().and_then(|i| i.split_once('@')) else { continue };
             let (Ok(first), Ok(peer)) = (first.parse::<i32>(), peer.parse::<u64>()) else { continue };
