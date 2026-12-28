@@ -11,7 +11,7 @@ test("a box on battery says so, with what is left where it is known", () => {
 
 test("a box the control service does not have, or did not answer for, is not said to be new", () => {
   assert.match(boxMeta({ seen: 0, lifecycle: "gone" }, 1060), /^Never finished joining/);
-  assert.match(boxMeta({ seen: 0, lifecycle: "unknown" }, 1060), /did not answer$/);
+  assert.match(boxMeta({ seen: 0, lifecycle: "unknown" }, 1060), /could not be read$/);
 });
 
 test("a box not heard for twenty minutes has not been reached since", () => {

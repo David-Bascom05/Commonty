@@ -37,7 +37,7 @@ await look({
     empty: [[OLDER, false], ["Publish", true], ["No boxes have joined yet", true]],
     refused: [["did not answer", true], [OLDER, false]],
   }], ["hardware", "settings", { tab: "hardware" }, "", {
-    full: [["Not in the fleet", true], ["Take off", true], ["The control service did not answer", true]],
+    full: [["Not in the fleet", true], ["Take off", true], ["Its state could not be read", true]],
     empty: [["Take off", false]],
   }]],
   also: async (p, mode) => {

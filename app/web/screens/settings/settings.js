@@ -380,7 +380,7 @@ function hardware() {
         row.onaction2 = change("resume", "Box resumed");
         row.onaction = change("retire", "Box retired");
       } else if (b.lifecycle === "gone") {
-        row.update({ action: "Take off", confirm: "Take this box off the list on all your devices? Adding it again lists it." });
+        row.update({ action: "Take off", danger: true, confirm: "Take this box off the list on all your devices? Adding it again lists it." });
         row.onaction = change("takeOff", "Box taken off the list");
       }
       return row;
