@@ -369,7 +369,7 @@ impl Fresh {
                 false
             }
         };
-        Fresh::with(synced, seen_meta, crate::order::get(&c.owner()))
+        Fresh::with(synced, seen_meta, c.order())
     }
 
     pub fn with(synced: bool, seen_meta: u64, order: Option<std::sync::Arc<dyn crate::order::Order>>) -> Fresh {

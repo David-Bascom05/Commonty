@@ -33,6 +33,10 @@ pub trait Storage {
     // copy taken: asked as a mirror begins
     fn renews(&self) -> bool { false }
     fn renew(&mut self) {}
+    // who orders the repository records of this place; none in a shared
+    // space, whose every change is ordered already as its signed content and
+    // where nothing is written in the clear
+    fn order(&self) -> Option<Arc<dyn crate::order::Order>> { crate::order::get(&self.owner()) }
     // whether every file under `prefix` is on the boxes, not only here
     fn on_boxes(&self, _prefix: &str) -> bool { false }
 }

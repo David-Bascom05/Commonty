@@ -1087,6 +1087,7 @@ crate::storage: pub trait Storage :: fn get_in_order(&self, name: &str, each: &m
 crate::storage: pub trait Storage :: fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>>
 crate::storage: pub trait Storage :: fn list(&self) -> Vec<Listed>
 crate::storage: pub trait Storage :: fn on_boxes(&self, _prefix: &str) -> bool
+crate::storage: pub trait Storage :: fn order(&self) -> Option<Arc<dyn crate::order::Order>>
 crate::storage: pub trait Storage :: fn owner(&self) -> Key
 crate::storage: pub trait Storage :: fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>
 crate::storage: pub trait Storage :: fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>
