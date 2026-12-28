@@ -119,6 +119,9 @@ impl PieceStore for Line<'_> {
 /// Who left the account, and which devices have heard of it
 type Left = Arc<Mutex<BTreeSet<(u8, u8)>>>;
 
+/// By this in the place of who left, one is a guest, who may only read
+const READS: u8 = 100;
+
 /// With the keys up to `most`: a change of keys keeps the naming key
 fn open(dir: &Path, who: u8, most: u64, left: &Left) -> Db {
     let mut ring = Ring::default();
@@ -130,6 +133,7 @@ fn open(dir: &Path, who: u8, most: u64, left: &Left) -> Db {
     let signers: Vec<[u8; 32]> = (11..15).map(|n| SigningKey::from_bytes(&[n; 32]).verifying_key().to_bytes()).collect();
     let accepts = move |signer: &[u8; 32]| match signers.iter().position(|s| s == signer) {
         Some(n) if left.lock().unwrap().contains(&(who, 11 + n as u8)) => Standing::Before,
+        Some(n) if left.lock().unwrap().contains(&(who, READS + n as u8)) => Standing::Reads,
         _ => Standing::Now,
     };
     let db = Db::open(dir, keys, Box::new(accepts), Indexes::default()).unwrap_or_else(|e| panic!("device {who} does not open: {e}"));
@@ -156,6 +160,9 @@ struct Device {
     who: u8,
     /// it left: what it shows and writes from then on is not looked at
     gone: bool,
+    /// it is a guest now and then, whose own writes come and go with that: they
+    /// are not looked at
+    guest: bool,
     /// the newest keys it holds
     keys: u64,
     db: Option<Db>,
@@ -198,7 +205,7 @@ impl Device {
         self.db.as_mut().unwrap()
     }
     fn look(&mut self, did: &str) {
-        if self.gone {
+        if self.gone || self.guest {
             return;
         }
         let shows = self.shows.clone();
@@ -249,6 +256,9 @@ struct World<'a> {
     /// one leaves the account in this one, and is it so already
     leaves: bool,
     left: Left,
+    /// one is made a guest and a writer again, and whether it is one now
+    guest: Option<u8>,
+    reads: Cell<bool>,
     /// the keys change in this one, and which are the newest
     changes: bool,
     keys: Cell<u64>,
@@ -284,7 +294,7 @@ impl World<'_> {
                     d.apart.remove(&was);
                 }
                 let done = d.db().edit(&PAGES, |e| e.put([who; 16], TEXT, next.to_string()));
-                assert!(done.is_ok() || d.gone, "device {i} may not rewrite: {done:?}");
+                assert!(done.is_ok() || d.gone || d.guest, "device {i} may not rewrite: {done:?}");
                 (d.page, d.later) = (next, false);
                 d.pages.insert(next);
                 d.known.insert(next);
@@ -296,7 +306,7 @@ impl World<'_> {
                 self.tell(deep, format!("{i} deletes {note}"));
                 let id = d.ids[&note];
                 let done = d.db().edit(&T, |e| e.delete(id));
-                assert!(done.is_ok() || d.gone, "device {i} may not delete: {done:?}");
+                assert!(done.is_ok() || d.gone || d.guest, "device {i} may not delete: {done:?}");
                 d.shows.remove(&note);
                 d.ever.insert(note.clone());
                 d.deleted.insert(note);
@@ -310,7 +320,7 @@ impl World<'_> {
                     e.put(id, TEXT, &text);
                     id
                 });
-                assert!(done.is_ok() || d.gone, "device {i} may not write: {done:?}");
+                assert!(done.is_ok() || d.gone || d.guest, "device {i} may not write: {done:?}");
                 let Ok(id) = done else { return };
                 d.ids.insert(text.clone(), id);
                 d.shows.insert(text.clone());
@@ -320,9 +330,22 @@ impl World<'_> {
             30..=37 => {
                 self.tell(deep, format!("{i} counts"));
                 let done = d.db().edit(&T, |e| e.count(SONG, PLAYS, 1));
-                assert!(done.is_ok() || d.gone, "device {i} may not count: {done:?}");
+                assert!(done.is_ok() || d.gone || d.guest, "device {i} may not count: {done:?}");
                 d.counted += 1;
                 d.line += 1;
+            }
+            38..=40 if self.guest.is_some() => {
+                // each hears of it by itself, the guest too
+                if rng.below(3) == 0 {
+                    self.reads.set(!self.reads.get());
+                }
+                let (who, reads) = (self.guest.unwrap() - 11, self.reads.get());
+                self.tell(deep, format!("{i} hears that {who} {}", if reads { "is a guest" } else { "writes" }));
+                let mut left = self.left.lock().unwrap();
+                match reads {
+                    true => left.insert((d.who, READS + who)),
+                    false => left.remove(&(d.who, READS + who)),
+                };
             }
             38..=40 if self.leaves && !d.gone => {
                 // the others hear of it one by one, the one who left never
@@ -424,23 +447,31 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
     let second = (env("BETWEEN_BOXES", 1 + seed % 2) == 2).then(|| DirStore::create_local(&d.path().join("second")).unwrap());
     let mut rng = Rng(seed);
     let n = 3 + rng.below(2);
+    let guest = (env("BETWEEN_GUEST", u64::from(seed % 4 == 1)) == 1).then_some(11 + (seed % 3) as u8);
     let left = Left::default();
     let changes = env("BETWEEN_KEYS", u64::from(seed % 5 == 0)) == 1;
     let devices = (0..n)
         .map(|i| {
             let (home, who) = (d.path().join(i.to_string()), 11 + i as u8);
-            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, apart: BTreeSet::new(), pages: BTreeSet::new(), deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), line: 0, known: BTreeSet::new(), copied: [None, None] })
+            RefCell::new(Device { db: Some(open(&home, who, 0, &left)), home, who, gone: false, guest: guest == Some(who), keys: 0, shows: BTreeSet::new(), wrote: BTreeSet::new(), counted: 0, page: 0, later: false, apart: BTreeSet::new(), pages: BTreeSet::new(), deleted: BTreeSet::new(), ever: BTreeSet::new(), ids: BTreeMap::new(), line: 0, known: BTreeSet::new(), copied: [None, None] })
         })
         .collect();
     let two = env("BETWEEN_COPIES", 1 + u64::from(seed % 3 == 0)) == 2;
     let copies = rng.below(3) == 0 || two;
     let leaves = env("BETWEEN_LEAVE", u64::from(rng.below(3) == 0)) == 1;
-    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), two, step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, changes, keys: Cell::new(0) };
+    let world = World { place: &place, second: second.as_ref(), devices, less, steps: RefCell::default(), did: RefCell::default(), two, step: Cell::new(0), wrong: RefCell::default(), copies, leaves, left, guest, reads: Cell::new(false), changes, keys: Cell::new(0) };
     let run = std::panic::AssertUnwindSafe(|| {
         for _ in 0..env("BETWEEN_STEPS", 25) {
             world.act(0, rng.below(u64::MAX));
         }
         let mut said = Vec::new();
+        // in the end all know that the guest may write
+        if let Some(guest) = guest {
+            world.left.lock().unwrap().clear();
+            let d = &world.devices[usize::from(guest - 11)];
+            let mut d = d.borrow_mut();
+            (d.shows, d.deleted, d.line) = Default::default();
+        }
         let gone = world.devices.iter().map(|d| (d.borrow().who, d.borrow().gone)).find(|d| d.1).map(|d| d.0);
         if let Some(gone) = gone {
             world.left.lock().unwrap().extend((11..15).filter(|who| *who != gone).map(|who| (who, gone)));
