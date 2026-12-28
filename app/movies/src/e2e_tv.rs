@@ -10,8 +10,10 @@ use commonty_app_authn::Fake;
 use commonty_app_core::commands::{Adding, Manage, SignIn};
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Mailbox;
+use commonty_app_device::on_tv::OnTv;
 use commonty_app_device::testing::*;
 use commonty_app_device::tvs::Letter;
+use commonty_app_keystore::KeyStore;
 use commonty_movies_store::tv::{stored_at, List};
 use commonty_storage::adding::{self, tv, Ask};
 use commonty_storage::boxes::PieceStore;
@@ -19,7 +21,9 @@ use commonty_storage::keys::{FileDeviceKey, KeySigner};
 use commonty_storage::shelf::{ShelfKey, LIST};
 use commonty_storage_net::tv_watch::{News, Watching};
 use serde_json::json;
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 struct Living {
@@ -187,4 +191,189 @@ fn a_code_nobody_waits_under_says_what_to_do() {
     let err = l.laptop.manage(&Manage::Read { code: tv::new_code().unwrap() }).unwrap_err();
     assert!(err.contains("signed-in device's code") && err.contains("If a TV shows it"), "{err}");
     assert!(adding::read_offer(&shown, &l.mailbox).unwrap().is_some(), "the code shown here still works");
+}
+
+/// The TV itself (commonty_app_device::on_tv), its key in memory in place of
+/// the phone system's store
+#[derive(Clone, Default)]
+struct Kept(Arc<Mutex<BTreeMap<String, Vec<u8>>>>);
+impl KeyStore for Kept {
+    fn id(&self) -> &'static str { "memory" }
+    fn kind(&self) -> &'static str { "memory" }
+    fn needs_pin(&self) -> bool { false }
+    fn put(&self, name: &str, secret: &[u8], _: Option<&str>) -> commonty_app_keystore::Result<()> {
+        self.0.lock().unwrap().insert(name.into(), secret.to_vec());
+        Ok(())
+    }
+    fn get(&self, name: &str, _: Option<&str>) -> commonty_app_keystore::Result<Option<commonty_app_keystore::Secret>> {
+        Ok(self.0.lock().unwrap().get(name).cloned().map(Into::into))
+    }
+}
+
+struct Room {
+    l: Living,
+    store: Kept,
+    offline: Arc<AtomicBool>,
+}
+
+impl Room {
+    fn new() -> Room {
+        Room { l: living(), store: Kept::default(), offline: Arc::default() }
+    }
+    fn dir(&self) -> std::path::PathBuf {
+        self.l.w.tmp.path().join("room")
+    }
+    // the app started on the TV
+    fn tv(&self) -> OnTv {
+        let (users, offline) = (self.l.laptop.users().unwrap(), self.offline.clone());
+        OnTv::new(self.dir(), Box::new(self.store.clone()), Box::new(move || if offline.load(SeqCst) { Err("no network".into()) } else { Ok(users.clone()) }))
+    }
+    fn key(&self) -> Vec<u8> {
+        self.store.0.lock().unwrap()["tv-key"].clone()
+    }
+    // its code read on the laptop, and the digits compared
+    fn compare(&self, tv: &OnTv) {
+        tv.step().unwrap();
+        let shown = tv.shows();
+        assert_eq!((shown.state, shown.code.len(), shown.qr.is_empty()), ("code", 19, false), "{shown:?}");
+        self.l.does(Manage::Read { code: shown.code });
+        tv.step().unwrap();
+        let a = self.l.does(Manage::Watch);
+        let shown = tv.shows();
+        assert_eq!((shown.state, shown.name.as_str(), Some(shown.check)), ("check", "david", a.check));
+    }
+    fn lets_in(&self, tv: &OnTv) {
+        self.compare(tv);
+        self.l.does(Manage::Allow);
+        tv.step().unwrap();
+        assert_eq!((tv.shows().state, tv.shows().name.as_str()), ("in", "david"));
+        self.l.until("its list", || {
+            tv.step().unwrap();
+            tv.shelf().is_some_and(|s| !List::decode(&s.list).unwrap().titles.is_empty())
+        });
+    }
+    fn kept(&self) -> Vec<Vec<u8>> {
+        fn all(d: &std::path::Path, out: &mut Vec<Vec<u8>>) {
+            for f in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                if f.path().is_dir() { all(&f.path(), out) } else { out.push(std::fs::read(f.path()).unwrap()) }
+            }
+        }
+        let mut out = Vec::new();
+        all(&self.dir(), &mut out);
+        out
+    }
+}
+
+#[test]
+fn a_tv_shows_a_code_is_let_in_and_keeps_its_list_over_a_restart() {
+    let r = Room::new();
+    let tv = r.tv();
+    r.lets_in(&tv);
+    let list = List::decode(&tv.shelf().unwrap().list).unwrap();
+    let file = &list.titles[0].files[0];
+    let keys = tv.item(&file.keys, false).unwrap();
+    let film = tv.watching().unwrap().film(&keys).unwrap();
+    assert!(film.range(stored_at(0), file.size).unwrap() == std::fs::read(r.l.w.tmp.path().join("Quiet Test (2024).mp4")).unwrap());
+    assert!(!r.dir().join("items").exists(), "what plays a film is not kept");
+    tv.item(&file.keys, true).unwrap();
+    tv.keep_only(&[file.keys.clone()].into());
+    assert!(r.dir().join("items").join(&file.keys).exists());
+    tv.keep_only(&Default::default());
+    assert!(!r.dir().join("items").join(&file.keys).exists());
+
+    // on the disk nothing says what it holds
+    let kept = r.kept();
+    assert!(!kept.is_empty());
+    for words in ["Quiet Test", "david", &file.keys] {
+        assert!(kept.iter().all(|b| !b.windows(words.len()).any(|w| w == words.as_bytes())), "{words}");
+    }
+
+    // started again with no network at all, the titles are there
+    r.offline.store(true, SeqCst);
+    let again = r.tv();
+    let _ = again.step();
+    assert_eq!(again.shows().state, "in");
+    assert!(List::decode(&again.shelf().unwrap().list).unwrap().titles == list.titles);
+}
+
+#[test]
+fn a_removed_tv_clears_itself_and_comes_back_with_another_key() {
+    let r = Room::new();
+    let tv = r.tv();
+    r.lets_in(&tv);
+    let key = r.key();
+    let public = r.l.laptop.manage(&Manage::Tvs).unwrap().tvs.unwrap()[0].key.clone();
+    r.l.laptop.manage(&Manage::RemoveTv { key: public.clone() }).unwrap();
+    // the box here answers as a folder does: the word a box says is
+    // core/storage/net/tests/tv_give.rs's
+    tv.clear().unwrap();
+    assert!(tv.shelf().is_none() && tv.watching().is_none());
+    assert_eq!(r.kept(), Vec::<Vec<u8>>::new());
+    assert_ne!(r.key(), key);
+    tv.step().unwrap();
+    assert_eq!((tv.shows().state, tv.shows().said.contains("removed")), ("code", true));
+    // let in again it is another TV, and plays
+    r.lets_in(&tv);
+    let tvs = r.l.laptop.manage(&Manage::Tvs).unwrap().tvs.unwrap();
+    assert_eq!((tvs.len(), tvs[0].key != public), (1, true));
+}
+
+#[test]
+fn a_tv_told_no_shows_a_new_code_and_one_with_no_network_keeps_its_code() {
+    let r = Room::new();
+    let tv = r.tv();
+    r.compare(&tv);
+    r.offline.store(true, SeqCst);
+    assert!(tv.step().is_err());
+    assert_eq!(tv.shows().state, "check", "a lost network changes nothing");
+    r.offline.store(false, SeqCst);
+    r.l.laptop.manage(&Manage::Deny).unwrap();
+    tv.step().unwrap();
+    let shown = tv.shows();
+    assert_eq!((shown.state, shown.said.contains("not let in")), ("code", true), "{shown:?}");
+    r.lets_in(&tv);
+}
+
+// a letter that does not open is no lock-out: the TV asks to be let in
+#[test]
+fn a_tv_whose_letter_is_damaged_or_whose_key_is_gone_shows_a_code() {
+    let r = Room::new();
+    r.lets_in(&r.tv());
+    let key = r.store.0.lock().unwrap().remove("tv-key").unwrap();
+    let tv = r.tv();
+    tv.step().unwrap();
+    assert_eq!((tv.shows().state, tv.shelf().is_none()), ("code", true));
+    r.store.0.lock().unwrap().insert("tv-key".into(), key);
+    let tv = r.tv();
+    tv.step().unwrap();
+    assert_eq!(tv.shows().state, "in", "nothing was thrown away for it");
+    for f in commonty_storage::kept::twins(&r.dir().join("letter")) {
+        std::fs::write(f, b"damaged").unwrap();
+    }
+    let tv = r.tv();
+    tv.step().unwrap();
+    assert_eq!(tv.shows().state, "code");
+    r.lets_in(&tv);
+}
+
+// the digits were compared for one account: a letter naming another's space
+// is not taken, whoever sealed it
+#[test]
+fn a_tv_takes_no_letter_for_another_account_than_the_one_compared() {
+    let r = Room::new();
+    let tv = r.tv();
+    let offer = adding::Offer { name: "someone".into(), owner: [7; 32] };
+    for (owner, state) in [([8; 32], "code"), ([7; 32], "in")] {
+        tv.step().unwrap();
+        let code = tv.shows().code;
+        let asking = tv::look(&code, &r.l.mailbox).unwrap().unwrap();
+        tv::post_offer(&code, &offer, &r.l.mailbox).unwrap();
+        tv::challenge(&code, &asking, &r.l.mailbox).unwrap();
+        tv.step().unwrap();
+        assert_eq!(tv.shows().state, "check");
+        let letter = Letter { name: "someone".into(), owner, shelf: [1; 32], boxes: Vec::new() };
+        tv::let_in(&code, &asking, &offer, &serde_json::to_vec(&letter).unwrap(), &r.l.mailbox).unwrap();
+        tv.step().unwrap();
+        assert_eq!(tv.shows().state, state);
+    }
 }

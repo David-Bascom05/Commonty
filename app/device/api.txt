@@ -22,6 +22,7 @@ crate: pub mod hooks
 crate: pub mod kept
 crate: pub mod net
 crate: pub mod notify
+crate: pub mod on_tv
 crate: pub mod online
 crate: pub mod ownership
 crate: pub mod plans
@@ -589,6 +590,27 @@ crate::notify::phone: pub fn forget()
 crate::notify::phone: pub fn public_for(service: &str, on: &dyn Fn(&str) -> bool) -> Option<String>
 crate::notify::phone: pub fn refresh(device: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) -> Option<String>
 crate::notify::phone: pub fn set_names(prefix: String, names: Names)
+crate::on_tv: #[derive(Clone)] pub struct Shelf
+crate::on_tv: #[derive(Clone)] pub struct Shelf :: pub list: Arc<Vec<u8>>
+crate::on_tv: #[derive(Clone)] pub struct Shelf :: pub number: u64
+crate::on_tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shows
+crate::on_tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shows :: pub check: String
+crate::on_tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shows :: pub code: String
+crate::on_tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shows :: pub name: String
+crate::on_tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shows :: pub qr: Vec<String>
+crate::on_tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shows :: pub said: String
+crate::on_tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Shows :: pub state: &'static str
+crate::on_tv: impl OnTv
+crate::on_tv: impl OnTv :: pub fn clear(&self) -> Result<(), String>
+crate::on_tv: impl OnTv :: pub fn item(&self, name: &str, keep: bool) -> Result<Vec<u8>, String>
+crate::on_tv: impl OnTv :: pub fn keep_only(&self, names: &BTreeSet<String>)
+crate::on_tv: impl OnTv :: pub fn new(dir: PathBuf, store: Box<dyn KeyStore>, users: FindUsers) -> OnTv
+crate::on_tv: impl OnTv :: pub fn pause(&self) -> Duration
+crate::on_tv: impl OnTv :: pub fn shelf(&self) -> Option<Shelf>
+crate::on_tv: impl OnTv :: pub fn shows(&self) -> Shows
+crate::on_tv: impl OnTv :: pub fn step(&self) -> Result<(), String>
+crate::on_tv: impl OnTv :: pub fn watching(&self) -> Option<Arc<Watching>>
+crate::on_tv: pub struct OnTv
 crate::online: #[derive(Default)] pub struct Online
 crate::online: impl Online
 crate::online: impl Online :: pub fn check(&self, services: &[(&'static str, String)], now: u64, ask: impl Fn(&str) -> bool + Sync) -> bool

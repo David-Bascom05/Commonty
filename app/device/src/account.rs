@@ -160,14 +160,19 @@ fn hex_key(s: &str) -> Result<Key, String> {
 /// a box the device was told of: over the network when its name is a
 /// network address, else a folder (tests, boxes in a folder)
 fn reach(b: &BoxRec, access: &Access) -> Option<Arc<dyn PieceStore>> {
-    if let Some((key, routes)) = parse_spec(&b.path) {
-        let remote: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, access.signer.clone(), routes));
-        return Some(match access.owner {
+    reach_at(&b.path, access.signer.clone(), access.owner)
+}
+
+/// The same, for `signer` in the space of `owner` (none: the box's own)
+pub(crate) fn reach_at(path: &str, signer: Arc<dyn KeySigner>, owner: Option<Key>) -> Option<Arc<dyn PieceStore>> {
+    if let Some((key, routes)) = parse_spec(path) {
+        let remote: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, signer, routes));
+        return Some(match owner {
             Some(owner) => Arc::new(Scoped::new(remote, &owner)),
             None => remote,
         });
     }
-    DirStore::open(Path::new(&b.path))
+    DirStore::open(Path::new(path))
         .ok()
         .map(|d| Arc::new(d) as Arc<dyn PieceStore>)
 }

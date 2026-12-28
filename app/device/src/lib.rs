@@ -26,6 +26,7 @@ pub mod instance;
 pub mod kept;
 pub mod net;
 pub mod notify;
+pub mod on_tv;
 pub mod online;
 pub mod ownership;
 pub mod plans;

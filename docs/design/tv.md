@@ -147,6 +147,19 @@ item is taken from whichever box has it whole. A film is read by range from
 its chunks, each opened with its own key, a few held in memory and read ahead
 (`film.rs`, which a box converting a film uses too).
 
+The TV's key pair is made on it and kept by its keystore, under a key of its
+own that works with no person there: a TV has no screen lock, and a phone's
+key store refuses to go without one (`AndroidStore::for_tv`). Beside it on the
+disk are the letter, sealed to that key, and the list and its pictures, sealed
+under the shelf's. What plays a film is asked for each time and not kept. With
+no network a TV that was let in shows its titles as they were.
+
+What the TV shows while it is let in, and what it does then, is
+`app/device/src/on_tv.rs`. A code is changed before the users service's
+mailbox forgets it. Whatever of this does not read, or is refused by the
+exchange, ends in a new code: a TV keeps nothing that letting it in again does
+not bring back.
+
 A box says that a TV was removed only when the pass the users Worker names is
 one that lets nothing in, and in no other case: not when the Worker is silent,
 nor when the box lacks the newest pass. On that word, and while no other box
@@ -185,9 +198,10 @@ an Android TV emulator in `android-tv-vm` (`tests/android/tv.sh`), a run started
 - Letting a TV in, listing and removing it, in the app on phone and computer.
 - The shelf of a person's own Movies, made, and brought to the boxes after a
   sync, with the pass.
-- What a TV reads by, from its letter to a film's bytes.
+- What a TV reads by, from its letter to a film's bytes; its code, its letter
+  and what it keeps.
 
-Not yet: the TV's own screens, so no TV shows a code, nor clears itself; choosing single
+Not yet: the TV's own screens, so no TV shows a code yet; choosing single
 titles for a TV (it gets all); telling a TV of a box added later; a film stored
 before files had chunk keys of their own, which waits; taking in the note; the
 PIN; reaching a box through a relay.

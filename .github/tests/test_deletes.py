@@ -54,6 +54,10 @@ MAY = {
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
+    "app/device/src/on_tv.rs": {
+        "copies made for this TV alone, by a TV that was removed or is let in anew": "forget_files",
+        "a copy of a picture the TV's list no longer names": "keep_only",
+    },
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
         "a copy of it was set aside": "set_aside_damaged",
