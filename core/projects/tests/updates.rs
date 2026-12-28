@@ -194,6 +194,63 @@ fn a_guest_reads_the_answers_and_not_what_was_taken_back() {
     assert_eq!(updates(&mut gus, &project).len(), 1);
 }
 
+// one's reactions, as who asks sees them
+fn liked(w: &mut Workspace, project: &str, update: &str) -> Value {
+    updates(w, project).into_iter().find(|u| u["id"] == update).unwrap()["reactions"].clone()
+}
+
+#[test]
+fn an_update_and_its_answers_are_reacted_to() {
+    let Two { mut ann, mut bob, project, update, team } = two();
+    let answer = id(ask(&mut bob, json!({ "do": "answerUpdate", "id": update, "text": "All of them?" })));
+    ask(&mut bob, json!({ "do": "react", "update": update, "id": update, "emoji": "🎉" }));
+    pass(&bob, &mut ann);
+    ask(&mut ann, json!({ "do": "react", "update": update, "id": update, "emoji": "🎉" }));
+    ask(&mut ann, json!({ "do": "react", "update": update, "id": answer, "emoji": "👍" }));
+    assert_eq!(liked(&mut ann, &project, &update), json!([{ "emoji": "🎉", "names": ["ann", "bob"], "mine": true }]));
+    assert_eq!(updates(&mut ann, &project)[0]["answers"][0]["reactions"], json!([{ "emoji": "👍", "names": ["ann"], "mine": true }]));
+    // a guest on the project reads them, and gives their own
+    let mut gus = ws(access(), "gus");
+    gus.join(&team, "", ann.teams[0].team.copy_of(&project, &Default::default()), NOW);
+    assert_eq!(liked(&mut gus, &project, &update)[0]["names"], json!(["ann", "bob"]));
+    ask(&mut gus, json!({ "do": "react", "update": update, "id": update, "emoji": "👀" }));
+    pass(&gus, &mut ann);
+    assert_eq!(liked(&mut ann, &project, &update)[1], json!({ "emoji": "👀", "names": ["gus"], "mine": false }));
+    // one written for somebody else counts for nobody
+    let all = ann.teams[0].team.changes();
+    let mut forged = all.iter().rfind(|c| c.key == Key::new(Entity::Update, &update, "react:ann")).unwrap().clone();
+    forged.stamp.lamport = all.iter().map(|c| c.stamp.lamport).max().unwrap() + 1;
+    forged.key.field = "react:bob".into();
+    forged.value = json!(["👎"]);
+    let before = liked(&mut ann, &project, &update);
+    ann.receive(&team, vec![forged], NOW).unwrap();
+    assert_eq!(liked(&mut ann, &project, &update), before);
+    // taken back, and that undone
+    ask(&mut ann, json!({ "do": "react", "update": update, "id": update, "emoji": "🎉", "on": false }));
+    assert_eq!(liked(&mut ann, &project, &update)[0]["names"], json!(["bob"]));
+    ask(&mut ann, json!({ "do": "undo" }));
+    assert_eq!(liked(&mut ann, &project, &update), before);
+    for bad in [json!({ "id": update, "emoji": "ok" }), json!({ "id": "none", "emoji": "👍" }), json!({ "id": update, "update": "none", "emoji": "👍" })] {
+        let mut a = json!({ "do": "react", "update": update });
+        a.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert!(ann.handle(&a, NOW).is_err(), "{a}");
+    }
+}
+
+// reacted.json: an update answered and reacted to by this version; then the one
+// before (main at c10d516c8) renamed the project. It showed the update and nothing of
+// the reactions
+#[test]
+fn the_version_before_keeps_reactions_to_an_update() {
+    let v: Value = serde_json::from_str(include_str!("reacted.json")).unwrap();
+    let t = |k: &str| v[k].as_str().unwrap().to_string();
+    let mut ann = ws(access(), "ann");
+    ann.join(&t("team"), "", serde_json::from_value(v["changes"].clone()).unwrap(), NOW);
+    assert_eq!(v["shown"], json!(["Tiles are here"]), "what the version before showed");
+    assert_eq!(ask(&mut ann, json!({ "do": "project", "id": t("project") }))["project"]["name"], "New roof");
+    assert_eq!(liked(&mut ann, &t("project"), &t("update")), json!([{ "emoji": "🎉", "names": ["ann"], "mine": true }]));
+}
+
 // updates.json: two updates by the version before this (bdef11682); one
 // changed and answered, the other deleted by this one; then that version
 // renamed the project and posted a third. It showed the first two as they were

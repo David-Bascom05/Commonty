@@ -178,7 +178,7 @@ impl Names {
                     key.field = format!("member:{}", self.person(p));
                 }
             }
-            (Entity::Comment, f) => {
+            (Entity::Comment | Entity::Update, f) => {
                 if let Some(p) = f.strip_prefix(crate::rules::REACT) {
                     key.field = format!("{}{}", crate::rules::REACT, self.person(p));
                 }

@@ -2230,28 +2230,30 @@ function editComment(where, m, c, item) {
 const drafts = new Map(); // issue id -> a comment not sent yet; "issue comment" -> an answer
 const answering = new Set(); // comments and updates an answer is being written to
 
-// one more emoji on a comment, or taken back; shown at once
-function react(v, c, emoji) {
+// one more emoji on a comment, or taken back; shown at once. `of`: what it is
+// said on, `{ issue }` or `{ update }`
+function react(v, c, emoji, of = { issue: v.issue.id }) {
+  c.reactions ??= [];
   const has = c.reactions.find((r) => r.emoji === emoji), on = !has?.mine, me = personName(v.team, meIn(v.team.id));
   const was = c.reactions;
   c.reactions = has ? was.map((r) => (r === has ? { emoji, mine: on, names: on ? [...r.names, me] : r.names.filter((n) => n !== me) } : r)).filter((r) => r.names.length)
     : [...was, { emoji, mine: true, names: [me] }];
   draw();
-  ask({ do: "react", issue: v.issue.id, id: c.id, emoji, on }).then(refresh, (e) => { c.reactions = was; draw(); fail(e); });
+  ask({ do: "react", ...of, id: c.id, emoji, on }).then(refresh, (e) => { c.reactions = was; draw(); fail(e); });
 }
 
 // used last, for the picker: this window's only
 const EMOJI = ["👍", "❤️", "🎉", "😄", "👀", "🚀", "✅", "🙏"];
 let gave = EMOJI;
-async function chooseReaction(v, c) {
+async function chooseReaction(v, c, of) {
   const { pickEmoji } = await import("../../shared/emoji/picker.js");
   // (drawn anew since, or gone)
-  const anchor = root?.querySelector(`.pj-comment[data-id="${c.id}"] > .who .pj-react`);
-  if (anchor) pickEmoji({ anchor, used: () => gave, what: "Reaction", choose: (e) => { if (!e) return; gave = [e, ...gave.filter((x) => x !== e)].slice(0, 18); react(v, c, e); } });
+  const anchor = root?.querySelector(`:is(.pj-comment, .pj-update)[data-id="${c.id}"] > .who .pj-react`);
+  if (anchor) pickEmoji({ anchor, used: () => gave, what: "Reaction", choose: (e) => { if (!e) return; gave = [e, ...gave.filter((x) => x !== e)].slice(0, 18); react(v, c, e, of); } });
 }
-const reactions = (v, c) => (c.reactions?.length ? el("div", { className: "pj-reacts", role: "group", ariaLabel: "Reactions" }, ...c.reactions.map((r) =>
+const reactions = (v, c, of) => (c.reactions?.length ? el("div", { className: "pj-reacts", role: "group", ariaLabel: "Reactions" }, ...c.reactions.map((r) =>
   // (an emoji and a count, pressed or not: no control of the kit is one)
-  el("button", { type: "button", ariaPressed: String(r.mine), title: r.names.join(", "), ariaLabel: `${r.emoji} ${r.names.join(", ")}`, onclick: () => react(v, c, r.emoji) }, el("span", { text: r.emoji }), el("span", { text: String(r.names.length) })))) : null);
+  el("button", { type: "button", ariaPressed: String(r.mine), title: r.names.join(", "), ariaLabel: `${r.emoji} ${r.names.join(", ")}`, onclick: () => react(v, c, r.emoji, of) }, el("span", { text: r.emoji }), el("span", { text: String(r.names.length) })))) : null);
 const halfUpdates = new Map(); // project id -> an update not posted yet; update id -> a change of it not saved
 
 function drawThread(v) {
@@ -2464,14 +2466,16 @@ function oneUpdate(v, u) {
   const drop = (from, x, a) => { from.splice(from.indexOf(x), 1); draw(); behindPage(ask({ ...a, id: x.id })); };
   const who = (x, ...acts) => el("div", { className: "who" }, x.health ? healthBadge(x.health) : null, face(x.name), el("strong", { text: x.name }), el("time", { text: when(x.at) }), x.edited ? el("span", { className: "edited", text: "edited" }) : null,
     el("span", { className: "gap" }), ...acts);
+  const of = { update: u.id }, says = !["read"].includes(m.rung), smile = (x) => (says && x.id !== "new" ? small("pj-react", "smile", "Add a reaction", () => chooseReaction(v, x, of)) : null);
   const answer = (c) => el("li", { className: "pj-comment", dataset: { id: c.id } },
-    who(c, ...(c.mine && c.id !== "new" ? [small("pj-edit", "pen", "Edit", (e) => editComment({ update: u.id }, m, c, e.target.closest(".pj-comment"))), small("pj-drop-it", "trash", "Delete comment", () => drop(u.answers, c, { do: "deleteComment", update: u.id }))] : [])),
-    written(c.text, { open: openSite, people: m.people }));
+    who(c, smile(c), ...(c.mine && c.id !== "new" ? [small("pj-edit", "pen", "Edit", (e) => editComment({ update: u.id }, m, c, e.target.closest(".pj-comment"))), small("pj-drop-it", "trash", "Delete comment", () => drop(u.answers, c, { do: "deleteComment", update: u.id }))] : [])),
+    written(c.text, { open: openSite, people: m.people }), reactions(v, c, of));
   return el("article", { className: "pj-update", dataset: { id: u.id } },
-    who(u, ...(saved ? [small("pj-answer", "reply", "Reply", () => { answering.add(u.id); draw(); root.querySelector(`.pj-update[data-id="${u.id}"] > .pj-comment-box .etext`)?.text.me.focus(); }),
+    who(u, smile(u), ...(saved ? [small("pj-answer", "reply", "Reply", () => { answering.add(u.id); draw(); root.querySelector(`.pj-update[data-id="${u.id}"] > .pj-comment-box .etext`)?.text.me.focus(); }),
       u.mine ? small("pj-edit", "pen", "Edit", () => { halfUpdates.set(u.id, { health: u.health, text: u.text }); draw(); root.querySelector(`.pj-update[data-id="${u.id}"] .pj-update-new .etext`)?.text.me.focus(); }) : null,
       u.mine || ["manage", "owner"].includes(m.rung) ? small("pj-drop-it", "trash", "Delete update", () => drop(v.updates, u, { do: "deleteUpdate" })) : null] : [])),
     u.mine && halfUpdates.has(u.id) ? writeUpdate(v, u) : written(u.text, { open: openSite, people: m.people }),
+    reactions(v, u, of),
     u.answers?.length ? el("ol", { className: "pj-answers" }, ...u.answers.map(answer)) : null,
     answering.has(u.id) ? writeSaid(m, u.id, u.id, (t) => {
       (u.answers ??= []).push({ id: "new", text: t, name: personName(m, meIn(m.id)), at: Math.floor(Date.now() / 1000), mine: true });

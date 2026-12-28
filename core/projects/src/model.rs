@@ -363,6 +363,7 @@ pub struct Update {
     pub by: String,
     pub at: i64,
     pub edited: bool,
+    pub reactions: Vec<(String, Vec<String>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -497,6 +497,7 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub health: Health
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub project: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub reactions: Vec<(String, Vec<String>)>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub text: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Initiative
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Initiative :: pub description: String

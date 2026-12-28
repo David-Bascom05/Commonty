@@ -832,7 +832,7 @@ impl Workspace {
             })
             .collect();
         let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.teams[t].me, "to": c.to,
-            "reactions": if c.deleted { vec![] } else { c.reactions.iter().map(|(e, who)| json!({ "emoji": e, "names": who.iter().map(|w| self.name_of(w)).collect::<Vec<_>>(), "mine": who.contains(&self.teams[t].me) })).collect() } })).collect();
+            "reactions": if c.deleted { vec![] } else { self.reacted(t, &c.reactions) } })).collect();
         let prefix = team.settings().prefix;
         let activity: Vec<Value> = team
             .activity(id)
@@ -1046,23 +1046,36 @@ impl Workspace {
         Ok(json!({ "id": id, "cannotRead": cannot }))
     }
 
-    // the person's own emoji on a comment, one given or taken back
+    fn reacted(&self, t: usize, all: &[(String, Vec<String>)]) -> Vec<Value> {
+        all.iter().map(|(e, who)| json!({ "emoji": e, "names": who.iter().map(|w| self.name_of(w)).collect::<Vec<_>>(), "mine": who.contains(&self.teams[t].me) })).collect()
+    }
+
+    // the person's own emoji on a comment, one given or taken back: with
+    // `update`, on that update or, `id` being another, on an answer to it
     fn react(&mut self, a: &Value, now: i64) -> Result<Value, String> {
-        let t = self.find(&s(a, "issue"))?;
-        let (id, emoji) = (s(a, "id"), s(a, "emoji"));
-        if !self.teams[t].team.comments(&s(a, "issue")).iter().any(|c| c.id == id && !c.deleted) {
+        let (id, emoji, update) = (s(a, "id"), s(a, "emoji"), a.get("update").and_then(|u| u.as_str()));
+        let t = match update {
+            Some(u) => self.update_team(u)?,
+            None => self.find(&s(a, "issue"))?,
+        };
+        let on = if update == Some(&id) { Entity::Update } else { Entity::Comment };
+        let said = match update {
+            Some(u) => self.teams[t].team.answers(u),
+            None => self.teams[t].team.comments(&s(a, "issue")),
+        };
+        if on == Entity::Comment && !said.iter().any(|c| c.id == id && !c.deleted) {
             return Err("That comment is not here".into());
         }
         if !rules::emoji(&emoji) {
             return Err("That is not an emoji".into());
         }
-        let key = Key::new(Entity::Comment, &id, &format!("{}{}", rules::REACT, self.teams[t].me));
+        let key = Key::new(on, &id, &format!("{}{}", rules::REACT, self.teams[t].me));
         let mut all = self.teams[t].team.reg(&key).map(|r| rules::emojis(&r.value)).unwrap_or_default();
         let had = all.len();
         all.retain(|e| *e != emoji);
         if a.get("on").and_then(|o| o.as_bool()) != Some(false) {
             if had >= rules::MOST_REACTIONS {
-                return Err(format!("{} reactions to one comment are the most", rules::MOST_REACTIONS));
+                return Err(format!("{} reactions of yours are the most here", rules::MOST_REACTIONS));
             }
             all.push(emoji);
         }
@@ -1511,8 +1524,8 @@ impl Workspace {
                 json!({ "id": m.id, "name": m.name, "date": m.date, "issues": n, "done": done })
             })
             .collect();
-        let updates: Vec<Value> = team.updates(id).into_iter().map(|u| json!({ "id": u.id, "health": u.health, "text": u.text, "by": u.by, "name": self.name_of(&u.by), "at": u.at, "edited": u.edited, "mine": u.by == self.teams[t].me,
-            "answers": team.answers(&u.id).into_iter().filter(|c| !c.deleted).map(|c| json!({ "id": c.id, "text": c.text, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "mine": c.by == self.teams[t].me })).collect::<Vec<_>>() })).collect();
+        let updates: Vec<Value> = team.updates(id).into_iter().map(|u| json!({ "id": u.id, "health": u.health, "text": u.text, "by": u.by, "name": self.name_of(&u.by), "at": u.at, "edited": u.edited, "mine": u.by == self.teams[t].me, "reactions": self.reacted(t, &u.reactions),
+            "answers": team.answers(&u.id).into_iter().filter(|c| !c.deleted).map(|c| json!({ "id": c.id, "text": c.text, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "mine": c.by == self.teams[t].me, "reactions": self.reacted(t, &c.reactions) })).collect::<Vec<_>>() })).collect();
         let mut info = self.project_json(t, &p);
         info["description"] = json!(p.description);
         Ok(json!({ "project": info, "milestones": milestones, "updates": updates, "team": self.team_meta(t), "today": day, "extras": team.extras(id) }))

@@ -47,9 +47,9 @@ pub fn update_id(author: &str, nonce: &str) -> String {
     made_id("commonty projects update v1", &[author, nonce])
 }
 
-/// An account's emoji on a comment, in the field `react:<account>`
+/// An account's emoji on a comment or a project update, in the field `react:<account>`
 pub const REACT: &str = "react:";
-/// How many one account gives one comment
+/// How many one account gives one of them
 pub const MOST_REACTIONS: usize = 20;
 
 /// One emoji, whatever it is made of: short, and no words

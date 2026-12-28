@@ -773,6 +773,10 @@ impl Team {
             Entity::View => !guest && may(Rung::Write, Some(Limit::ManageViews)),
             Entity::Cycle => !guest && may(Rung::Write, Some(Limit::EditCycles)),
             Entity::Project | Entity::Milestone => !guest && may(Rung::Write, Some(Limit::EditProjects)),
+            // a reaction, as on a comment
+            Entity::Update if c.key.field.starts_with(crate::rules::REACT) => {
+                rung >= Rung::Comment && c.key.field[crate::rules::REACT.len()..] == c.author
+            }
             Entity::Update => {
                 let theirs = || self.poster(&c.key.id).as_deref() == Some(&c.author);
                 !guest && may(Rung::Write, None) && match c.key.field.as_str() {
@@ -1301,6 +1305,7 @@ impl Team {
                     by: r.author.clone(),
                     at: r.at,
                     edited: again.is_some(),
+                    reactions: self.reactions(Entity::Update, &id),
                     id,
                 })
             })
@@ -1324,9 +1329,9 @@ impl Team {
         out
     }
 
-    fn reactions(&self, comment: &str) -> Vec<(String, Vec<String>)> {
+    fn reactions(&self, on: Entity, id: &str) -> Vec<(String, Vec<String>)> {
         let mut out: Vec<(String, Vec<String>)> = vec![];
-        for (field, r) in self.fields(Entity::Comment, comment) {
+        for (field, r) in self.fields(on, id) {
             let Some(who) = field.strip_prefix(crate::rules::REACT) else { continue };
             for e in crate::rules::emojis(&r.value) {
                 match out.iter_mut().find(|(o, _)| *o == e) {
@@ -1429,7 +1434,7 @@ impl Team {
                     edited: text.is_some(),
                     deleted: self.gone(Entity::Comment, &id),
                     to: created.value.get("to").and_then(|t| t.as_str()).map(String::from),
-                    reactions: self.reactions(&id),
+                    reactions: self.reactions(Entity::Comment, &id),
                     id,
                 })
             })

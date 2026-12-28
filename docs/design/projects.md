@@ -182,8 +182,8 @@ Templates           issues, recurring issues, projects    -
 Projects            page as a document, symbols, "/",     -
                     links, milestones, members, health,
                     listed by how far they are
-Project updates     health and text, notified, changed,   reactions to one
-                    deleted, answered
+Project updates     health and text, notified, changed,   -
+                    deleted, answered, reactions
 Keyboard            every action, Find                    -
 ```
 
@@ -1354,8 +1354,8 @@ sections above:
   manages the team the second. An answer is a comment whose `created` names
   `update` where others name `issue`. A version that knows none of these shows
   the update as it was posted, and keeps the rest.
-- A reaction is the field `react:<account>` of the comment: a list of emoji, up
-  to 20. It counts only where that account wrote it, by a device of its own. A
+- A reaction is the field `react:<account>` of the comment, an answer to a
+  project update too, or of the update itself: a list of emoji, up to 20. It counts only where that account wrote it, by a device of its own. A
   version that does not know it keeps the change and shows nothing.
 - A picture pasted into a text, or chosen after "/", is an ordinary Markdown
   picture whose address is its name in storage,
