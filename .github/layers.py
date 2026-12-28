@@ -91,6 +91,7 @@ LAYERS = {
     "core/music": "music",
     "core/pages": "pages",
     "core/passwords": "passwords",
+    "core/backup": "backup",
     "core/photos": "photos",
     "core/projects": "projects",
 }
