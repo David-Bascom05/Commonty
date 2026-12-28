@@ -83,7 +83,7 @@ impl Pending {
     }
     fn upload(&self, bytes: Vec<u8>) -> Upload {
         Upload { name: self.name.clone(), bytes, from: Some(self.from.clone()), modified: self.modified,
-            given: Given { taken: self.taken, place: self.place, caption: self.caption.clone(), favourite: self.favourite } }
+            given: Given { taken: self.taken, place: self.place, caption: self.caption.clone(), favourite: self.favourite, id: None } }
     }
     // the source as it was when listed, or why not
     fn unchanged(&self) -> Result<(), String> {
@@ -226,7 +226,7 @@ impl PhotosImportExt for Device {
 
     /// One file sent on its own (backup): streamed when too large to hold.
     fn photos_send_one(&self, f: Found) -> Result<(), String> {
-        let given = Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite };
+        let given = Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite, id: None };
         let up = Upload { name: f.name.clone(), bytes: Vec::new(), from: Some(f.from.clone()), modified: f.modified, given };
         let size = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.name))?.len();
         let one = if size >= BIG {

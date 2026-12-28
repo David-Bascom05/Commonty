@@ -521,6 +521,7 @@ pub fn run() {
                     commonty_app_photos::photos_phone::send(&device);
                     device.photos_resume();
                     device.photos_add_resume();
+                    device.photos_file_in();
                 });
             }
 

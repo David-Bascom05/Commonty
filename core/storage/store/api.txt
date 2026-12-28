@@ -862,6 +862,7 @@ crate::client::filing: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struc
 crate::client::filing: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Filed :: pub items: BTreeMap<[u8; 16], Done>
 crate::client::filing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting
 crate::client::filing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub adder: Key
+crate::client::filing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub ends: u64
 crate::client::filing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub from: By
 crate::client::filing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub item: [u8; 16]
 crate::client::filing: impl Client
@@ -871,19 +872,27 @@ crate::client::filing: impl Client :: pub fn may_clear(&self, adder: &Key, item:
 crate::client::filing: impl Client :: pub fn note_given_up(&mut self, adder: &Key, ends: u64, item: [u8; 16]) -> Result<Filed, Error>
 crate::client::filing: impl Client :: pub fn note_in(&mut self, adder: &Key, ends: u64, item: [u8; 16], _file: &Whole) -> Result<Filed, Error>
 crate::client::filing: impl Client :: pub fn open_upload(&self, w: &Waiting, headers: &[Vec<u8>]) -> Result<Header, Error>
+crate::client::filing: impl Client :: pub fn read_back(&self, names: &[String]) -> Result<Option<Whole>, Error>
 crate::client::filing: impl Client :: pub fn stored(&self, name: &str) -> Result<Option<Stored>, Error>
 crate::client::filing: impl Drops
 crate::client::filing: impl Drops :: pub fn clear(&self, c: &MayClear) -> bool
+crate::client::filing: impl Drops :: pub fn fetch(&self, h: &Header, dir: &Path) -> Result<Fetched, Error>
 crate::client::filing: impl Drops :: pub fn headers(&self, w: &Waiting) -> Vec<Vec<u8>>
 crate::client::filing: impl Drops :: pub fn read(&self, h: &Header, each: &mut dyn FnMut(&[u8]) -> Result<(), Error>) -> Result<(), Error>
 crate::client::filing: impl Drops :: pub fn waiting(&self) -> Vec<Waiting>
+crate::client::filing: impl Fetched
+crate::client::filing: impl Fetched :: pub fn open(&self) -> Reading
 crate::client::filing: impl Filed
 crate::client::filing: impl Mergeable for Filed
 crate::client::filing: impl Stored
-crate::client::filing: impl Stored :: pub fn whole(&self) -> Option<Whole>
+crate::client::filing: impl Stored :: pub fn whole(&self) -> bool
+crate::client::filing: impl std::io::Read for Reading
+crate::client::filing: impl std::io::Seek for Reading
 crate::client::filing: pub const FILED: &str
 crate::client::filing: pub struct Drops
+crate::client::filing: pub struct Fetched
 crate::client::filing: pub struct MayClear
+crate::client::filing: pub struct Reading
 crate::client::filing: pub struct Stored(Vec<Cached>)
 crate::client::filing: pub struct Whole(())
 crate::client::last_word: impl Client

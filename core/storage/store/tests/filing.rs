@@ -68,7 +68,7 @@ impl World {
         for b in on {
             for (name, part) in &all { self.boxes[*b].put(name, part).unwrap(); }
         }
-        Waiting { adder: me, item: item.id, from: By::Device(self.devices[0].device_key().public()) }
+        Waiting { adder: me, item: item.id, from: By::Device(self.devices[0].device_key().public()), ends: ENDS }
     }
     fn read(&self, d: usize, w: &Waiting) -> Result<Vec<u8>, Error> {
         let drops = self.devices[d].drops();
@@ -82,7 +82,7 @@ impl World {
     fn saved(&mut self, d: usize) -> Whole {
         self.devices[d].put("photos/a", b"a photo").unwrap();
         self.up(d);
-        self.devices[d].stored("photos/a").unwrap().unwrap().whole().unwrap()
+        self.devices[d].read_back(&["photos/a".into()]).unwrap().unwrap()
     }
     fn up(&mut self, d: usize) {
         let count = self.devices[d].writes().now().count;
@@ -229,7 +229,43 @@ fn a_file_counts_as_stored_only_once_it_is_whole_at_the_boxes() {
     assert!(w.devices[0].stored("photos/a").unwrap().is_none(), "on this device alone");
     w.up(0);
     let stored = w.devices[0].stored("photos/a").unwrap().unwrap();
-    assert!(stored.whole().is_some());
+    assert!(stored.whole() && w.devices[0].read_back(&["photos/a".into()]).unwrap().is_some());
     for b in &w.boxes { for n in b.list("pieces/").unwrap() { b.delete(&n).unwrap(); } }
-    assert!(stored.whole().is_none(), "a box's word from before does not count");
+    assert!(!stored.whole(), "a box's word from before does not count");
+    assert!(w.devices[0].read_back(&["photos/a".into()]).unwrap().is_none());
+}
+
+#[test]
+fn an_upload_brought_here_is_sealed_on_the_disk_and_read_from_any_place() {
+    use std::io::{Read, Seek, SeekFrom};
+    let w = world();
+    w.granted(&phone(1));
+    let file = bytes(PART + 1000);
+    let up = w.send(&phone(1), &file, &[0, 1]);
+    let (drops, dir) = (w.devices[1].drops(), TempDir::new().unwrap());
+    let h = w.devices[1].open_upload(&up, &drops.headers(&up)).unwrap();
+    // stopped after its first part: the rest is asked for alone
+    drops.fetch(&h, dir.path()).unwrap();
+    std::fs::remove_file(dir.path().join("1")).unwrap();
+    for b in &w.boxes[..2] { b.delete(&drop_name(&up.adder, &up.item, Some(0))).unwrap(); }
+    let here = drops.fetch(&h, dir.path()).unwrap();
+    for f in std::fs::read_dir(dir.path()).unwrap() {
+        let f = f.unwrap().path();
+        if f.is_dir() { continue; }
+        let b = std::fs::read(f).unwrap();
+        assert!(!b.windows(64).any(|x| x == &file[..64] || x == &file[PART..PART + 64]), "the file's own bytes on the disk");
+    }
+    let mut all = vec![];
+    here.open().read_to_end(&mut all).unwrap();
+    assert!(all == file);
+    let mut r = here.open();
+    let mut some = [0; 40];
+    r.seek(SeekFrom::Start(PART as u64 - 20)).unwrap();
+    r.read_exact(&mut some).unwrap();
+    assert_eq!(some, file[PART - 20..PART + 20]);
+    r.seek(SeekFrom::End(-5)).unwrap();
+    assert_eq!(r.read(&mut some).unwrap(), 5);
+    // a part here that is not what the phone sent is asked for again
+    std::fs::write(dir.path().join("0"), b"other").unwrap();
+    assert!(drops.fetch(&h, dir.path()).is_err(), "no box has it any more");
 }

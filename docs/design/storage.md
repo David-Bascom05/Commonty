@@ -1008,13 +1008,18 @@ the rule in `core/storage/store/src/adder.rs`.
 - The account's devices list, read and delete parts as they do all else in
   their space. They put none there.
 
-How an unlocked device files them in is in `core/storage/store/src/filing.rs`.
-Nothing calls it yet. It finds the finished uploads of add keys that a device
+How an unlocked device files them in is in `core/storage/store/src/filing.rs`,
+and for Photos in `app/photos/src/photos_filing.rs`: at an unlock and every few
+minutes, each upload a step on. It finds the finished uploads of add keys that a device
 of the account granted, and reads each part from any box that has it whole.
 The names of those filed in, or given up by their phone, are kept for each add
 key in `.commonty/phone-uploads/<add key>`, a file every device writes; a name
 on it stays on it. The parts go only while that list is whole at the boxes and
 the other devices were told of it.
+A photo gets its id from the add key and the item's name, so two devices that
+file it in make one. It goes on the list once its record and original were read
+back whole from the boxes. Until it is added its parts are on the device's disk
+as the phone sealed them, in `photos/filing/`.
 
 ## Removing a box
 

@@ -354,7 +354,11 @@ pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool);
 pub enum Bring {
     Whole(Upload),
     Big(Picked, Upload),
+    /// the same, from a source that is no file here
+    Parts(Parts, Upload),
 }
+/// Opened from its start each time, any part of it to be gone to
+pub type Parts = Box<dyn Fn() -> std::io::Result<Box<dyn store::ReadSeek>> + Send + Sync>;
 
 /// A picked file, held whole or, too large for that, to be read in parts.
 pub fn to_bring(file: Picked, from: &str) -> std::io::Result<Bring> {
@@ -645,6 +649,8 @@ impl PhotosExt for Device {
             if let Err(e) = self.photos_unlocked() { finish(&mut ready, &mut out)?; return Err(e); }
             let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
                 let hash = made.hash();
+                // brought in before: that entry it is, in Trash too
+                if let Some(id) = made.id().filter(|id| p.read().library().get(id).is_some()) { finish(ready, out)?; out.push((Added::Entry { id, shared: true }, Some(hash), false)); return Ok(()); }
                 if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
                 let (placed, there) = { let lib = p.read(); let placed = lib.place(&b, &mut made)?; let there = lib.already(&placed).filter(|_| once); (placed, there) };
                 self.photos_unlocked()?;
@@ -656,11 +662,15 @@ impl PhotosExt for Device {
                 }
                 Ok(())
             };
+            let f = match f {
+                Bring::Big(file, up) => Bring::Parts(Box::new(move || Ok(Box::new(file.open_parts()?))), up),
+                f => f,
+            };
             match f {
                 Bring::Whole(up) => step(store::import_pool().install(|| store::make(&fp_key, up)), &mut ready, &mut out)?,
-                Bring::Big(file, up) => {
+                Bring::Big(..) => {}
+                Bring::Parts(open, up) => {
                     let name = up.name.clone();
-                    let open = move || -> std::io::Result<Box<dyn store::ReadSeek>> { Ok(Box::new(file.open_parts()?)) };
                     let opener: Opener = &open;
                     match store::make_big(&fp_key, opener, up) {
                         Ok(made) => step(made, &mut ready, &mut out)?,
