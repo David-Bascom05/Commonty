@@ -174,4 +174,6 @@ fn keys_that_cannot_be_opened_are_made_anew_once_and_said() {
     assert_eq!(act(&d, json!({ "do": "draftRead" })).unwrap()["drafts"].as_array().unwrap().len(), 1);
     assert_eq!(act(&d, json!({ "do": "madeRead" })).unwrap()["made"].as_array().unwrap().len(), 1);
     assert_eq!(wrong.load(Ordering::SeqCst), before, "no wrong PIN on the way");
+    // Passwords is open, and looking for leaked passwords is off until a person turns it on: no outside service is asked
+    assert_eq!(act(&d, json!({ "do": "leaks" })).unwrap_err(), "looking for leaked passwords is off");
 }

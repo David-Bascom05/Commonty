@@ -762,7 +762,8 @@ among them. Neither a password nor a whole hash leaves the device, nor a name, a
 website or who asks beyond the address the question comes from. The answer is
 padded, so that its length says nothing on the line. What was found is kept in
 memory until Passwords closes. A lookup that fails says so: it is never taken
-for a password that did not leak.
+for a password that did not leak. The logins in folders that others share with
+the person are looked up the same way.
 
 ### An unfinished entry
 
