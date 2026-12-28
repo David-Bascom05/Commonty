@@ -6,5 +6,5 @@ import { browser } from "./corner.mjs";
 const b = await browser(process.argv[2]);
 await b.send("Target.getTargets");
 const from = Date.now(), said = await b.send("Browser.crash").then(() => "nothing", (e) => e.message);
-const missing = ["Chromium ended (SIGTRAP)", "DomainDispatcherImpl5crash", "BrowserMainLoop18RunMainMessageLoop", "g_main_context_iteration"].filter((w) => !said.includes(w));
+const missing = ["Chromium ended (SIGTRAP)", "DomainDispatcherImpl5crash", "BrowserMainLoop18RunMainMessageLoop", "__libc_start_call_main"].filter((w) => !said.includes(w));
 if (missing.length) { console.error(`not said: ${missing.join(", ")}\n${said}`); process.exitCode = 1; } else console.log(`crash: its stack is said, ${Date.now() - from} ms after it`);

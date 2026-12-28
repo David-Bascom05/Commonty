@@ -68,7 +68,7 @@ function length(place, base) {
   return 2 + more + (mode === 1 ? 1 : mode === 2 || (mode === 0 && (low === 5 || (more && (base & 7) === 5))) ? 4 : 0);
 }
 
-export function stack(path, most = 40) {
+export function stack(path, most = 80) {
   const dump = readFileSync(path), u32 = (at) => dump.readUInt32LE(at), u64 = (at) => Number(dump.readBigUInt64LE(at));
   const text = (at) => dump.toString("utf16le", at + 4, at + 4 + u32(at));
   if (dump.toString("latin1", 0, 4) !== "MDMP") throw new Error("not a dump");
