@@ -20,7 +20,7 @@ import { sender, unsaved } from "./edits.js";
 import { exportPage } from "./export.js";
 import { filterBody, given, inForce } from "./filter.js";
 import { columnId, fields } from "./fields.js";
-import { files, isOwn } from "./files.js";
+import { base64, files, isOwn } from "./files.js";
 import { filling, goes, toneOf } from "./grid.js";
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
@@ -1182,20 +1182,18 @@ function importMenu(section, anchor) {
       if (!f) return;
       try {
         if (f.size > 5_000_000) throw new Error("That file is too large for a page");
-        const r = await ask({ do: "import", section, markdown: await f.text() });
+        const { withPictures } = await import("./import.js"), out = [];
+        const r = await withPictures(ask, base64, { do: "import", section, markdown: await f.text() }, new Map(), f.name, out);
         go("pages", { page: r.id });
+        if (out.length) fail(`${out.length} ${out.length === 1 ? "picture" : "pictures"} did not come in: a file beside the text comes in with its folder`);
       } catch (e) { fail(e); }
     } });
-  // a folder of Markdown files (Obsidian, Logseq, an unzipped Notion export)
-  const folder = el("input", { type: "file", hidden: true, webkitdirectory: true, ariaLabel: "Folder of Markdown files",
+  // a folder of pages, pictures and tables (Obsidian, Logseq, an unzipped Notion export)
+  const folder = el("input", { type: "file", hidden: true, webkitdirectory: true, ariaLabel: "Folder of pages",
     onchange: async () => {
-      try {
-        const md = [...folder.files].filter((f) => /\.(md|markdown|html?)$/i.test(f.name)).slice(0, 2000);
-        if (!md.length) throw new Error("No Markdown or HTML files in that folder");
-        const files = await Promise.all(md.map(async (f) => ({ path: f.webkitRelativePath || f.name, text: await f.text() })));
-        const r = await ask({ do: "import_folder", section, files });
-        go("pages", { page: r.id });
-      } catch (e) { fail(e); }
+      const list = [...folder.files];
+      if (!list.length) return;
+      try { await flush(); await (await import("./import.js")).bringFolder(list, section, { ask, base64, fail, open: (page) => go("pages", { page }) }); } catch (e) { fail(e); }
       folder.value = "";
     } });
   // an Evernote export (.enex)
