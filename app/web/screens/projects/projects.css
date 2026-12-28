@@ -389,6 +389,9 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   .pj-bar { position: relative; gap: var(--s2); padding: var(--s2) var(--s3); } .pj-group { top: 0; }
   .pj-bar .back-link, .pj-issue-head .back-link { display: none; } /* the header's arrow */
   .pj-bar.first > .pj-title { flex: 1 1 60px; min-width: 60px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* what a page is of goes under its name, which is read whole */
+  .pj-bar.first:has(> .pj-chooser) > .pj-title { flex-basis: calc(100% - 120px); } .pj-bar.first > .pj-chooser, .pj-bar.first > .pj-chooser ~ .pj-make { order: 2; }
+  .pj-bar.first > .pj-gap { display: none; }
   /* the page's name and its symbols on one line, its parts and layouts on the next */
   .pj-bar > .pj-which, .pj-bar > .pj-layout { order: 2; } .pj-bar.first > .pj-which { flex: 1 0 calc(100% - 120px); } .pj-bar > .pj-layout { margin-left: auto; }
   .pj-bar > .pj-create-one { order: 1; } .pj-bar > .pj-which::before { content: none; }
@@ -575,7 +578,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .pj-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--ink-5); padding: 6px var(--s2); border-bottom: 1px solid var(--line); }
 .pj-table td { padding: 6px var(--s2); border-bottom: 1px solid var(--line-soft); }
-.pj-table .num { text-align: right; font: 13px var(--mono); }
+.pj-table .num { text-align: right; } .pj-table td.num { font: 13px var(--mono); }
 .pj-table .note { color: var(--ink-3); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the note has the room the others leave, and a long name ends in dots */
 @media (min-width: 721px) {
@@ -624,7 +627,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 /* import */
 .pj-drop { border: 2px dashed var(--edge); border-radius: var(--r-md); padding: var(--s5); text-align: center; color: var(--ink-4); background: var(--bar); font-size: 14px; }
 .pj-drop.on { border-color: var(--green); background: var(--ok-bg); }
-.pj-drop .pj-act { display: inline-block; position: relative; overflow: hidden; }
+.pj-drop .pj-act { display: inline-block; position: relative; overflow: hidden; vertical-align: bottom; font-weight: 600; color: var(--green); cursor: pointer; }
 .pj-file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .pj-api input { flex: 1; min-width: 140px; }
 .pj-found { font: 600 12px var(--sans); text-transform: none; letter-spacing: 0; color: var(--ink-3); }

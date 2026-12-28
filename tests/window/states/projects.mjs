@@ -915,6 +915,9 @@ async function onPhone(p, width) {
     const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push("on a phone, " + what); };
     const $ = (q) => document.querySelector(q), seen = (q) => Boolean($(q)?.offsetHeight), header = () => $("c-header").sub;
     m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); window.__shapes = {};
+    // a page's name is read whole beside its symbols, what it is of under it, and no symbol on a line of its own
+    for (const kind of ["reports", "time", "gantt"]) { m.go("projects", { place: { kind, team: "T" } }); await wait(400); const t = $(".pj-bar .pj-title"), one = $(".pj-create-one").getBoundingClientRect(), at = t.getBoundingClientRect(), of = $(".pj-bar > .pj-chooser");
+      no("the name of " + kind + " is cut", t.scrollWidth <= t.clientWidth + 1); no("New issue is not beside the name of " + kind, one.top < at.bottom && one.bottom > at.top); no("what " + kind + " is of is not under its name", !of || of.getBoundingClientRect().top >= at.bottom - 1); }
     m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(400);
     document.querySelectorAll('.pj-layout button')[0]?.click(); await wait(300);
     no("the menu stands over a list", !seen(".pj-nav") && seen(".pj-list"));
