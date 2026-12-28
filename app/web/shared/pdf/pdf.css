@@ -160,6 +160,7 @@
 .pdfv .pdfv-small.dragging .pdfv-paper img { box-shadow: var(--shadow-pop); }
 .pdfv .pdfv-paper { display: grid; grid-template: 100% / 100%; place-items: center; width: 100%; max-width: 150px; min-height: 0; aspect-ratio: 1; transition: transform .16s ease-out; }
 .pdfv .pdfv-paper img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; background: var(--paper); box-shadow: var(--shadow-card); pointer-events: none; }
+.pdfv .pdfv-blank { background: var(--paper); box-shadow: var(--shadow-card); }
 .pdfv .pdfv-small .pdfv-paper { transform: rotate(var(--deg)); }
 /* two PDFs side by side (compare.js) */
 .pdfv .pdfv-both { display: flex; flex-direction: column; flex: 1; min-height: 0; }

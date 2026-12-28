@@ -17,6 +17,7 @@ crate: impl fmt::Display for Refused
 crate: impl std::error::Error for Refused
 crate: pub mod lines
 crate: pub use arrange::
+crate: pub use blank::
 crate: pub use contents::
 crate: pub use crop::
 crate: pub use details::
@@ -83,6 +84,9 @@ crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), R
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::blank: pub const MOST_BLANK: usize
+crate::blank: pub fn blanks(sizes: &[(f64, f64)], cancel: &Cancel) -> Result<Document, Refused>
+crate::blank: pub fn is_blank(doc: &Document, page: &Page, cancel: &Cancel) -> Result<bool, Refused>
 crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To
 crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To :: Page(usize, f64)
 crate::contents: #[derive(Clone, Copy, Debug, PartialEq)] pub enum To :: There(usize)

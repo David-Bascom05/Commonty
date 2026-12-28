@@ -18,7 +18,7 @@ mod compare;
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
-use commonty_pdf_edit::{flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -205,6 +205,8 @@ pub struct Hit {
     pub bounds: [f64; 4],
 }
 
+// how often one save may put the same page in, and other PDFs beside
+const MOST_COPIES: usize = 100;
 /// The most hits a search gives, and the longest query it takes
 pub const MAX_HITS: usize = 500;
 pub const MAX_QUERY: usize = 200;
@@ -405,33 +407,51 @@ impl Viewer {
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
 
-    /// Its pages and those of other open PDFs, as the window placed them: a page
-    /// with `"from"` is the PDF's open under that id
+    /// Its pages and others, as the window placed them: a page with `"from"` is the PDF's open under that id, one with
+    /// `"copy"` is one of its own once more, and one with `"blank"` (`[width, height]`) is empty
     fn mixed(&self, pages: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure> {
-        let asked = pages.as_array().ok_or(Refused::OtherFile)?;
-        let mut to = placed(pages).ok_or(Refused::OtherFile)?;
-        // each guest's pages stand together after the own ones, in the order they are first named
-        let mut order: Vec<(u64, Vec<usize>)> = vec![];
-        for (p, v) in to.iter().zip(asked) {
-            let Some(from) = v["from"].as_u64() else { continue };
-            match order.iter_mut().find(|(id, _)| *id == from) {
-                Some((_, which)) => which.push(p.page),
-                None => order.push((from, vec![p.page])),
-            }
+        #[derive(PartialEq)]
+        enum Whose {
+            Guest(u64),
+            Own,
+            Blank,
         }
-        let others: Vec<(&Document, Vec<usize>)> = order.iter().map(|(id, which)| Some((&guests.get(id)?.doc, which.clone()))).collect::<Option<_>>().ok_or(Refused::OtherFile)?;
-        for (p, v) in to.iter_mut().zip(asked) {
-            let Some(from) = v["from"].as_u64() else {
-                if p.page >= self.pages.len() { return Err(Refused::OtherFile.into()); }
-                continue;
+        // what comes after the own pages, PDF by PDF. One gives each of its pages once: a second time is one more
+        let mut order: Vec<(Whose, Vec<usize>)> = vec![];
+        let mut sizes = vec![];
+        let mut places = vec![];
+        for v in pages.as_array().ok_or(Refused::OtherFile)? {
+            let quarters = v["turn"].as_u64().and_then(|n| u8::try_from(n).ok()).ok_or(Refused::OtherFile)?;
+            let page = if v["blank"].is_null() { v["page"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or(Refused::OtherFile)? } else {
+                let size: (f64, f64) = serde_json::from_value(v["blank"].clone()).map_err(|_| Refused::OtherFile)?;
+                sizes.push(size);
+                sizes.len() - 1
             };
-            let mut at = self.pages.len();
-            for (id, which) in &order {
-                if *id == from { at += which.iter().position(|n| *n == p.page).unwrap_or(0); break; }
-                at += which.len();
-            }
-            p.page = at;
+            let whose = match v["from"].as_u64() {
+                _ if !v["blank"].is_null() => Whose::Blank,
+                Some(id) => Whose::Guest(id),
+                None if v["copy"] == true => Whose::Own,
+                None if page < self.pages.len() => { places.push((None, page, quarters)); continue; }
+                None => return Err(Refused::OtherFile.into()),
+            };
+            let nth = order.iter().position(|(w, which)| *w == whose && !which.contains(&page)).unwrap_or_else(|| {
+                order.push((whose, vec![]));
+                order.len() - 1
+            });
+            order[nth].1.push(page);
+            places.push((Some(nth), order[nth].1.len() - 1, quarters));
         }
+        if order.len() > MOST_COPIES {
+            return Err(Refused::TooMuch.into());
+        }
+        let empty = if sizes.is_empty() { None } else { Some(blanks(&sizes, cancel)?) };
+        let others: Vec<(&Document, Vec<usize>)> = order.iter().map(|(whose, which)| Some((match whose {
+            Whose::Guest(id) => &guests.get(id)?.doc,
+            Whose::Own => &self.doc,
+            Whose::Blank => empty.as_ref()?,
+        }, which.clone()))).collect::<Option<_>>().ok_or(Refused::OtherFile)?;
+        let begins: Vec<usize> = others.iter().scan(self.pages.len(), |at, (_, w)| { let here = *at; *at += w.len(); Some(here) }).collect();
+        let to = places.into_iter().map(|(nth, n, quarters)| Placed { page: nth.map_or(n, |i| begins[i] + n), quarters }).collect();
         let count = self.pages.len() + others.iter().map(|(_, w)| w.len()).sum::<usize>();
         let to = Arrangement::placed(count, to).ok_or(Refused::OtherFile)?;
         let make = std::panic::AssertUnwindSafe(|| {
@@ -448,7 +468,7 @@ impl Viewer {
     /// Some of this PDF's pages (`"pages"`, see `placed`) as a PDF of their own,
     /// and which they are, for its name: "page 3", "pages 2 to 4", "3 pages"
     pub fn extracted(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<(Viewer, String), Failure> {
-        if !guests.is_empty() {
+        if more(&action["pages"]) {
             let new = self.mixed(&action["pages"], guests, cancel)?;
             let what = match new.pages.len() { 1 => "1 page".into(), n => format!("{n} pages") };
             return Ok((new, what));
@@ -523,7 +543,7 @@ impl Viewer {
             return Viewer::of(new, cancel);
         }
         if action["marks"].is_null() {
-            if !guests.is_empty() {
+            if more(&action["pages"]) {
                 return self.mixed(&action["pages"], guests, cancel);
             }
             return self.arranged(placed(&action["pages"]).ok_or(Refused::OtherFile)?, cancel);
@@ -586,6 +606,23 @@ impl Viewer {
         let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??;
         let left = new.left.iter().map(|(text, pages)| json!({ "text": text, "pages": pages })).collect();
         Ok((new.doc.data().to_vec(), left))
+    }
+
+    /// The pages nothing is seen on, from the page `from` on, and the page to go on at
+    pub fn blank_pages(&self, from: usize, cancel: &Cancel) -> Result<(Vec<usize>, Option<usize>), Failure> {
+        let begun = std::time::Instant::now();
+        let mut out = vec![];
+        for (n, page) in self.pages.iter().enumerate().skip(from) {
+            if n > from && begun.elapsed().as_millis() >= SEARCH_MS {
+                return Ok((out, Some(n)));
+            }
+            let look = std::panic::AssertUnwindSafe(|| is_blank(&self.doc, page, cancel));
+            // one that cannot be drawn is not said to be blank
+            if std::panic::catch_unwind(look).is_ok_and(|b| b == Ok(true)) {
+                out.push(n);
+            }
+        }
+        Ok((out, None))
     }
 
     /// Every place `text` stands at from page `from` on, in any case, as boxes of whole words by page, and the page to
@@ -944,7 +981,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "details" | "places" | "compare" | "compareLook" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "details" | "blanks" | "places" | "compare" | "compareLook" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -1022,6 +1059,13 @@ impl Sessions {
                 let read = std::panic::AssertUnwindSafe(|| details(&v.doc, &Cancel::new()).map_err(Failure::from));
                 let d = std::panic::catch_unwind(read).unwrap_or(Err(Failure::Crashed)).map_err(|e| e.to_string())?;
                 Ok(json!({ "said": d.said, "by": d.by, "files": d.files, "scripts": d.scripts }))
+            }
+            // its blank pages, part by part
+            Some("blanks") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let from = action["from"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+                let (pages, next) = v.blank_pages(from, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "pages": pages, "next": next }))
             }
             // every place of a word or a name, to be covered
             Some("places") => {
@@ -1123,6 +1167,11 @@ fn making(m: &Value) -> Option<Made> {
     };
     let bounds = serde_json::from_value(m["box"].clone()).ok()?;
     Some(Made { page: usize::try_from(m["page"].as_u64()?).ok()?, bounds, name: m["name"].as_str()?.into(), required: m["required"] == true, kind })
+}
+
+// whether there are pages among them that are not the PDF's own, each once
+fn more(pages: &Value) -> bool {
+    pages.as_array().is_some_and(|a| a.iter().any(|p| ["from", "copy", "blank"].iter().any(|k| !p[*k].is_null())))
 }
 
 /// The pages the window asks to save: `[{ "page": n, "turn": quarters }]`; a

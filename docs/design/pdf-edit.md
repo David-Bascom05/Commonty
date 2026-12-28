@@ -97,6 +97,11 @@ read back, and nothing is saved if any of it is still there.
 
 ## Pages of another PDF (`join.rs`)
 
+A page of the PDF itself put in once more (`copy`) and an empty one (`blank`, with its size) go the same way: the file is its own guest, or one of
+empty pages made for it is. A copy is a page of its own; the contents list goes on leading to the first one. A page is called blank (`blank.rs`) if nothing
+at all is drawn on it. If it has a scan and no words, dust and paper that is not white do not count: the page is looked at in squares of 16 points, and none
+may be darker than the paper by more than a speck makes it. Blank pages are only picked, never deleted unasked.
+
 Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window
 closes again. Its pages are placed like the others, and `save` and `extract` say of each which session it is `from`.
 
@@ -335,12 +340,13 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Several pages on a sheet, booklet | in Print | yes | missing |
 | Attachments seen, put in, taken out | yes | yes | missing |
 | Pages as pictures, pictures as a PDF | yes | yes | missing |
-| Blank pages found and taken out | ? | yes | missing |
+| Blank pages found and taken out | ? | yes | same: they are picked, the person deletes them (`blank.rs`) |
+| A page put in twice, a blank page put in | yes | yes | same |
 | Words of a scan recognised | yes | yes | waits for the owner |
 | To and from Word, Excel | yes | yes | not here: belongs to the documents app |
 | Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
 
-What is missing and needs no library, most used first: blank pages found and pages put in twice,
+What is missing and needs no library, most used first:
 pages as pictures and pictures as a PDF, attachments, several pages on a sheet, pictures of a page moved.
 
 ## What it does not do
