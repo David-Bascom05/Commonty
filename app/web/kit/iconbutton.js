@@ -4,8 +4,9 @@ import "./tip.js";
 
 // A button that is only an icon: `icon`, `label` (its name, and its tooltip),
 // `size` small (32), usual (40) or large (44); `variant` plain, edge or
-// primary; `pressed` true or false makes it one that stays down; `count` a
-// number on its corner; `keys` its shortcut, said in the tooltip; `disabled`, `busy`
+// primary; `keys` that do the same, shown in the tooltip; `pressed` true or
+// false makes it one that stays down; `count` a
+// number on its corner; `disabled`, `busy`
 adopt("iconbutton", `
 c-iconbutton { display: inline-flex; flex: none; }
 c-iconbutton button { position: relative; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid transparent; border-radius: var(--r-sm);
@@ -31,7 +32,7 @@ class IconButton extends Kit {
   build() {
     for (const c of ["edge", "primary", "small", "large"]) this.classList.toggle(c, c === this.opt("variant") || c === this.opt("size"));
     const label = this.opt("label", "");
-    this.button = el("button", { type: "button", ariaLabel: label, ariaKeyShortcuts: this.opt("keys") ?? null, dataset: { tip: this.opt("keys") ? `${label} (${this.opt("keys")})` : label } });
+    this.button = el("button", { type: "button", ariaLabel: label, ariaKeyShortcuts: this.opt("keys") ?? null, dataset: { tip: label, ...(this.opt("keys") ? { keys: this.opt("keys") } : {}) } });
     this.append(this.button);
     this.shows();
   }
