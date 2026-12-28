@@ -16,12 +16,14 @@ const T: Table = Table::new("notes", 1);
 const A: Text = Text::new("a");
 
 /// A box that notes what it is asked to drop. While it lies, a page comes to
-/// it as if another had just been put there, and what is there is no page
+/// it as if another had just been put there, and what is there is no page.
+/// Once the file `last` is dropped it takes nothing more
 #[derive(Default)]
 struct Place {
     held: MemStore,
     lies: AtomicBool,
     dropped: Mutex<Vec<String>>,
+    last: Mutex<Option<String>>,
 }
 
 impl PieceStore for Place {
@@ -29,6 +31,10 @@ impl PieceStore for Place {
         if self.lies.load(SeqCst) && name.contains("/p/") {
             self.held.put(name, b"no page")?;
             return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let last = self.last.lock().unwrap();
+        if last.as_ref().is_some_and(|last| self.dropped.lock().unwrap().contains(last)) {
+            return Err(io::ErrorKind::TimedOut.into());
         }
         match self.held.get(name) {
             Ok(held) if held == bytes => Ok(()),
@@ -585,4 +591,104 @@ fn what_a_sync_calls_done_outlives_the_folder() {
     }
     let all: Vec<_> = b.list(&T, 10).into_iter().filter_map(|id| b.text(&T, id, A)).collect();
     assert!(all.contains(&"late".to_string()), "{all:?}");
+}
+
+/// A device removes a lost phone while a batch of the phone's is gone from the
+/// box. It waits for that one, and by itself removes the phone with all it had
+/// sent once another device has put it back; after half a year, without it
+#[test]
+fn a_removal_waits_for_what_cannot_be_read_yet() {
+    for comes_back in [true, false] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Place::default();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let open = |name: &str, who: u8| Db::open(&d.path().join(name), keys(who), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+        let (mut a, mut phone) = (open("a", 11), open("phone", 12));
+        for text in ["one", "two", "three"] {
+            add(&mut phone, text);
+            sync(&mut phone, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        assert_eq!(a.list(&T, 10).len(), 3);
+        let log = phone.store().unwrap().log();
+        let mut sent = place.list(&keys(11).log_dir(&log)).unwrap();
+        sent.sort();
+        assert_eq!(sent.len(), 3);
+        place.delete(&sent[0]).unwrap();
+        let mut b = open("b", 13);
+        sync(&mut b, &boxes, days(1));
+        let said = b.store().unwrap().remove(&boxes, log);
+        assert!(matches!(said, Err(commonty_records_store::store::Error::Unread)), "{said:?}");
+        let cut = |db: &Db| db.store().unwrap().chain().access.cut(&log).map(|c| c.0);
+        sync(&mut b, &boxes, days(2));
+        assert_eq!(cut(&b), None, "closed before all was read");
+        if comes_back {
+            sync(&mut a, &boxes, days(3));
+            sync(&mut b, &boxes, days(3));
+            assert_eq!((cut(&b), b.list(&T, 10).len()), (Some(3), 3));
+            sync(&mut a, &boxes, days(4));
+            assert_eq!(a.list(&T, 10).len(), 3);
+        } else {
+            sync(&mut b, &boxes, days(400_000));
+            assert_eq!(cut(&b), Some(0), "waited for without end");
+        }
+    }
+}
+
+/// The box lost links, a new device put its own there, and one after them no
+/// device here has read: the writer it let in stays one, though the device that
+/// takes it off the box stops before it has said it again. `holds`: whether one
+/// that held a lost link is still here
+#[test]
+fn a_link_nobody_here_had_read_is_said_again() {
+    for (holds, stops) in [(true, false), (true, true), (false, false), (false, true)] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Place::default();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let open = |name: &str, who: u8| Db::open(&d.path().join(name), keys(who), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+        let joins = |name: &str, who: u8| {
+            let mut db = open(name, who);
+            add(&mut db, name);
+            sync(&mut db, &boxes, days(1));
+            db
+        };
+        let mut a = joins("a", 11);
+        if holds {
+            drop(a);
+            a = joins("b", 12);
+        }
+        let known = u64::from(holds) + 1;
+        // these two are not here any more
+        drop(joins("e", 14));
+        drop(joins("f", 15));
+        for lost in 1..=known {
+            place.delete(&keys(11).link_name(lost)).unwrap();
+        }
+        let left = keys(11).link_name(known + 1);
+        assert!(place.exists(&left).unwrap());
+        let mut c = joins("c", 13);
+        // a's next change of who may write meets what is left over
+        let next = if holds { "b" } else { "a" };
+        let gone = c.store().unwrap().log();
+        let mut change = |db: &Db| if holds { db.syncer().unwrap().sync_at(&boxes, days(1)) } else { db.store().unwrap().remove(&boxes, gone) };
+        if stops {
+            *place.last.lock().unwrap() = Some(left.clone());
+            assert!(change(&a).is_err());
+            assert!(!place.exists(&left).unwrap(), "the link was not taken off");
+            *place.last.lock().unwrap() = None;
+            drop(a);
+            a = open(next, if holds { 12 } else { 11 });
+        }
+        change(&a).unwrap();
+        for _ in 0..3 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut c, &boxes, days(1));
+        }
+        for db in [&a, &c] {
+            let mut shown: Vec<_> = db.list(&T, 10).into_iter().filter_map(|id| db.text(&T, id, A)).collect();
+            shown.sort();
+            let want: &[&str] = if holds { &["a", "b", "c", "f"] } else { &["a", "c", "f"] };
+            assert_eq!(shown, want, "holds {holds}, stops {stops}");
+        }
+    }
 }

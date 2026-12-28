@@ -272,10 +272,17 @@ names; batches past it, or others under the same numbers, change nothing shown.
 Rests on *Crypto*, *Members*. Code: `access.rs`, `chosen`, `chain.rs`. Today: model
 (`removed_no_effect`); tested (`removed_writer`).
 
-**F2. A removal takes away nothing the remover had seen.**
-Exactly: every batch the remover had applied still counts.
+**F2. A removal takes away nothing the remover had seen, nor what it can tell it has
+not.**
+Exactly: every batch the remover had applied still counts. While a box holds something of
+the removed writer that cannot be read here (a batch or page gone bad or lost, one under
+a key that has not come, one that waits for another), the removal waits: a device that has
+it puts it back, and a later sync removes the writer by itself. After 180 days it is
+removed as it stands, as a silent one is. Until then what that writer still gets onto a
+box counts. A last batch lost whole on every box leaves no sign, and is not waited for.
 Rests on *Crypto*. Code: `remove`, `drop_departed`, `close`. Today: model
-(`accepted_stays`); tested.
+(`accepted_stays`: what was applied stays); the waiting is tested (`hunt.rs`,
+`deletes.rs`). **Was false**: 55.
 
 **F3. Who may only read changes nothing and stands in nobody's way.**
 Exactly: no batch, agreement or link signed by a reader changes what another device
@@ -290,7 +297,7 @@ changes and all it had applied, can go on writing, and never deletes on that mem
 word alone.
 Rests on *Crypto*. Code: `ready`, `settled`, `publish`, `read_chain`. Today: tested
 by a member in the simulator that keeps to no rule, and by `rules.rs` check by check.
-**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49. **Known and open**: a link by a member since removed, read by nobody
+**Was false**: 3, 11, 14, 15, 16, 17, 21, 22, 49, 58. **Known and open**: a link by a member since removed, read by nobody
 before, that removes someone still listed, blocks further changes of who may write.
 
 ## G. A box can delay, and nothing more
@@ -313,13 +320,18 @@ batches, wiped boxes) and with a box that answers anything (`liars.rs`); a first
 put back from an older copy (`hunt.rs`): its list stands, and each change of who may
 write that only a device or another box has is made again after it. Another box's list
 is written over only once it says nothing more (`deletes.rs`); one that only a removed
-device speaks for stays as it is. **Was false**: 25, 28, 37, 38.
+device stays as it is. Where the box lost a link and a new device put its own there, those that
+follow nothing any more are said again after it, by whoever syncs next. A link that no
+device holds either is gone, and with it who wrote under it. **Was false**: 25, 28, 37, 38, 56, 57.
 Where a checkpoint had settled under the part of the list the box lost, a device that
 joined meanwhile takes it on the word of one that comes back: a link that names the
 checkpoint and all who could write then. It is taken only if each of them signed for it,
 one of them still writes, and whoever writes now and is not named has nothing under it:
 neither changes it holds nor changes it says are forgotten. Nor may it state an order
-number past the bound every batch keeps to (tested).
+number past the bound every batch keeps to, nor hold a value under a batch it does not
+count, or a count under another's name (tested). What it says a writer removed since had
+written, a device that has not got those batches cannot check: that too is the word of
+the listed device.
 Proved on the code (`vouched_spec`, `vouched_did_settle`, `a_lie_names_no_writer_away`):
 such a checkpoint did settle, **if the link names all who could write then**. That is the
 word of the listed device that made the link, by *Members* and nothing else. If it leaves
@@ -361,7 +373,7 @@ what there is. Once faults stop, and every device syncs with a common box that k
 what it is given, a bounded number of rounds leaves all showing the same, each
 confirmed change counting or named by E1.
 Rests on a common box that keeps what it is given. Code: `store.rs` `sync_at`. Today:
-tested (the simulator's `check`, `cost.rs`). **Was false**: 18, 24, 27, 33. A box that answers without end is not shown.
+tested (the simulator's `check`, `cost.rs`). **Was false**: 18, 24, 27, 33, 56, 57. A box that answers without end is not shown.
 
 **H3. A person can see what is on this device alone.**
 Exactly: `not_on_boxes()` is zero only if every confirmed change was accepted by a box.
@@ -473,6 +485,10 @@ Each was red before its mend.
 | 52 | E1 | A log closed below what a folder since put back had sent: the box still held it, and nobody made it again |
 | 53 | B1, E1 | A log closed below what had settled on its own device: that device stood on its checkpoint alone, and showed what the others did not |
 | 54 | E1 | A sync ended well though its log had been closed by a device since removed: with the folder lost before the next sync, what it had sent was nobody's |
+| 55 | F2 | A device that could not read all yet (a page or a batch gone bad on the box) removed a writer, pressed or by itself, at what it had read: the rest, which others had, went |
+| 56 | G2, H2 | The box lost one link of who may write, and a new device joined there: the devices that knew the list never synced again |
+| 57 | G2, H2 | A link left over on the box after a lost one, which nobody here had read, stood in the way of every later change of who may write |
+| 58 | C3, F4 | A member could vouch for a checkpoint that held values under another's name, a count too |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
