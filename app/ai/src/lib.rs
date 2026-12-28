@@ -17,6 +17,7 @@ use commonty_app_device::saves::{NotSaved, Stamp};
 use commonty_app_device::sitting::Sitting;
 use commonty_storage::client::Client;
 use commonty_ai::chat::{self, Chat, Meta, Record};
+use commonty_ai::files::{File, HERE, MOST_FILES};
 use commonty_ai::keep::{self, Loaded};
 use commonty_ai::engine::{self, Ask, Ran, Runner};
 use commonty_ai::openai::{self, AppKey};
@@ -36,6 +37,7 @@ pub mod by;
 pub mod chatgpt;
 pub mod endpoint;
 pub mod boxes;
+pub mod files;
 mod keys;
 mod local;
 pub use local::{engine_process, ENGINE_FLAG};
@@ -855,6 +857,12 @@ impl AiDevice for Device {
                 self.ai_keep_apps(&all)?;
                 Ok(json!({ "ok": true }))
             }
+            // its words, for the page to give with a message; nothing is kept
+            Some("readFile") => {
+                use base64::Engine;
+                let data = action["data"].as_str().filter(|d| d.len() <= files::MOST_FILE / 3 * 4 + 8).ok_or("the file is too large")?;
+                files::view(action["name"].as_str().unwrap_or("File"), &base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "the file")?)
+            }
             Some("endpoint") => endpoint::set(self, action["on"].as_bool().unwrap_or(false)),
             // hearing and speaking on the device come with Dictation's runtime
             Some("voice") => Err("Voice comes with Dictation on this device".into()),
@@ -871,10 +879,10 @@ impl AiDevice for Device {
         }
         let chat_id = action["chat"].as_str().filter(|c| chat::id_ok(c)).ok_or("which chat")?.to_string();
         let mut ch = self.ai_chat(&chat_id)?;
-        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: false };
+        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], files: given(action)?, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: false };
         let id = q.id.clone();
         ch.add(q);
-        local::read(self, ch.messages(&id), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
+        local::read(self, ch.messages(&id, Some(HERE)), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
     }
 
     /// A message sent: kept at once, answered behind, streamed to the window
@@ -885,6 +893,7 @@ impl AiDevice for Device {
         if text.len() > MOST_TEXT {
             return Err("the message is too long".into());
         }
+        let files = given(action)?;
         let mut parts = vec![];
         if !text.trim().is_empty() {
             parts.push(Part::Text { text: text.to_string() });
@@ -940,10 +949,10 @@ impl AiDevice for Device {
         let question_id = if regenerate {
             parent.clone().ok_or("which question")?
         } else {
-            if parts.is_empty() {
+            if parts.is_empty() && files.is_empty() {
                 return Err("an empty message".into());
             }
-            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: false };
+            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, files, tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: false };
             self.ai_write(&chat::record_path(&chat_id, &q.id).ok_or("not a chat")?, &q.bytes())?;
             ch.add(q.clone());
             q.id
@@ -958,7 +967,7 @@ impl AiDevice for Device {
             let _ = let_go(self, &draft);
         }
         let answer_id = chat::new_id();
-        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: true };
+        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at: now(), unfinished: true };
         write(self, &chat_id, &ch, &meta, r, pressed)?;
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
     }
@@ -967,6 +976,23 @@ impl AiDevice for Device {
 /// The same for a message read before it is sent and for its answer: the room left for one decides what is read
 fn limits() -> Limits {
     Limits { max_output: 16_000, ..Default::default() }
+}
+
+/// The tokens a chat's files may take: a provider reads all of them
+fn room(pin: &Limit) -> Option<usize> {
+    pin.provider.is_none().then_some(HERE)
+}
+
+/// The files the page gives with a message, as `readFile` gave them to it
+fn given(action: &Value) -> Result<Vec<File>, String> {
+    let all: Vec<File> = action.get("files").filter(|f| !f.is_null()).map_or(Ok(vec![]), |f| serde_json::from_value(f.clone())).map_err(|_| "the files")?;
+    if all.len() > MOST_FILES {
+        return Err(format!("at most {MOST_FILES} files"));
+    }
+    if all.iter().any(|f| f.text.chars().count() > files::MOST_WORDS || f.name.chars().count() > 255) {
+        return Err("a file too long".into());
+    }
+    Ok(all)
 }
 
 /// How often an answer is saved while it is written, against a crash; a lock saves it as it is
@@ -979,7 +1005,7 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, meta: &Meta, r: Record, pressed: 
     let level = if meta.thorough { Level::Thorough } else { Level::Quick };
     let search = meta.search;
     let question = r.parent.clone().ok_or("which question")?;
-    let mut messages: Vec<Message> = ch.messages(&question);
+    let mut messages: Vec<Message> = ch.messages(&question, room(&pin));
     let so_far = r.message().joined();
     if !so_far.is_empty() {
         if pin.provider.is_some() {

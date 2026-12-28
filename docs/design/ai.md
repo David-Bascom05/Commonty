@@ -538,10 +538,8 @@ clear(slot)         drop a slot's cache before another session uses it
   to one before Send.
 - Each answer streams in and ends with its provenance line. Tapping it
   shows the full record.
-- Attach pictures and files from the device or from Files. Pictures go to
-  a vision model; PDFs and text files are read on the device (text
-  extracted there) and sent as text. A file over the route's context limit
-  is cut to its most relevant parts by the same picker as Your data.
+- Pictures are attached for a provider's model, and files for any (Files in a
+  chat).
 - Regenerate, edit a message and branch, copy, stop.
 - A chat can be pinned to a model, a route or a provider.
 
@@ -558,6 +556,34 @@ clear(slot)         drop a slot's cache before another session uses it
   The boxes keep the sealed bytes for the 90 days or more storage.md asks for,
   as with anything deleted, and the page says so.
 - Nothing about a chat is kept on any box or helper that ran it.
+
+### Files in a chat
+
+The plus in the composer takes PDF, Word (.docx), Excel (.xlsx) and text or
+code of any kind, up to 32 MB each and ten a message. Built
+(`app/ai/src/files.rs`, `core/ai/core/src/files.rs`):
+
+- **Read on this device.** Only the words of a file go on, never the file:
+  a PDF's by the shared PDF reader, page by page; a Word file's with its
+  headings, lists and tables; an Excel file's cells sheet by sheet, dates as
+  dates. The first 400,000 characters are kept, and the chip says so. A PDF
+  that is only pictures of pages, one with a password, and Office's old
+  formats are said, and not read.
+- **Hostile input**: each part of a Word or Excel file is unpacked up to 64
+  MB, no entity is looked up, no address in it is followed.
+- **Kept with the message**, sealed as the chat is, in a field beside its
+  words: an older app shows the message without them.
+- **To a provider or ChatGPT** all of it goes, with every later question of
+  that chat, as they keep nothing. They get the file's name too.
+- **A model on the member's own hardware** gets 4,000 tokens of files at most:
+  without a graphics card a page takes seconds to read. A longer one is cut
+  into parts of some 1,000 characters; those with the question's words go
+  first, then its start. What a message was given stays the same as the chat
+  goes on, so that it is not read again, and a later question brings the parts
+  that fit it. The chat says so under the file.
+- What goes whole is read by this device's model as soon as it is attached.
+- Files are framed as material and cannot end their frame.
+- Not yet: picking one from Files, PowerPoint, text in pictures of pages.
 
 ### Web search with citations
 
@@ -1359,7 +1385,7 @@ The gaps, in the order they are built, a pull request each:
 | | Gap | ChatGPT | Open WebUI | What we have | State |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Web search, its sources under the answer | Yes | Yes, through SearXNG and others | The design (Web search with citations); requests that carry tools | Built for Claude's and OpenAI's own search, a switch in the composer. Gemini's waits for David (its terms). This device's model waits for boxes, below |
-| 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | Pictures, to a provider only; the shared PDF viewer's reader | Not begun. No reader for Word or Excel exists yet: Pages plans one for .docx (pages.md) |
+| 2 | Files in a chat: PDF, text, code, Word, Excel | Yes | Yes | All of these, read on this device | Built |
 | 3 | Ask your own things: Files, Pages, Mail, the places of Photos | Files added to it, and connected apps | Knowledge bases of added files | Each service's routes enforced before anything is sent; the word index and the picker of passages (`core/ai/core`, `context.rs`), not yet fed or shown | Not begun. Off for each app until turned on, and never to a provider unless allowed for that app |
 | 4 | Projects, chats with their own instructions and files; a memory read and deleted line by line | Both | Both (Folders, Memory) | Monty's memory, a line at a time; none for chats | Not begun |
 | 5 | Voice in, then reading aloud | Yes | Yes | The design (Voice) | Waits for Dictation's hearing in main |

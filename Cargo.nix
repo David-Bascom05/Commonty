@@ -6542,6 +6542,10 @@ rec {
             features = [ "http1" "tokio" ];
           }
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -6561,6 +6565,10 @@ rec {
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
           }
           {
             name = "commonty-storage";
@@ -6585,6 +6593,10 @@ rec {
             packageId = "hex";
           }
           {
+            name = "quick-xml";
+            packageId = "quick-xml";
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -6607,6 +6619,12 @@ rec {
           {
             name = "zeroize";
             packageId = "zeroize";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
           }
         ];
         devDependencies = [

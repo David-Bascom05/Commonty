@@ -4,6 +4,7 @@
 //! pin). Synced by storage like any file: two devices answering in one
 //! chat make two branches, never a lost answer. Editing a message or
 //! regenerating an answer is a new record under the same parent.
+use crate::files::{self, File};
 use crate::provenance::Provenance;
 use crate::route::Limit;
 use crate::search::Source;
@@ -48,6 +49,9 @@ pub struct Record {
     pub parent: Option<String>,
     pub role: Role,
     pub parts: Vec<Part>,
+    /// given with a question. Beside its parts: an app that knows none still shows the words
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<File>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,14 +166,15 @@ impl Chat {
         self.children(r.parent.as_deref())
     }
 
-    /// The messages a model is sent for a branch
-    pub fn messages(&self, leaf: &str) -> Vec<Message> {
-        self.path(leaf).into_iter().filter(|r| r.error.is_none() || !r.parts.is_empty()).map(Record::message).collect()
+    /// The messages a model is sent for a branch. `budget`: files::messages
+    pub fn messages(&self, leaf: &str, budget: Option<usize>) -> Vec<Message> {
+        let branch: Vec<&Record> = self.path(leaf).into_iter().filter(|r| r.error.is_none() || !r.parts.is_empty()).collect();
+        files::messages(&branch, budget)
     }
 
     /// A short title from the first question
     pub fn title(&self) -> String {
-        let first = self.children(None).into_iter().find(|r| r.role == Role::User).map(|r| r.message().joined()).unwrap_or_default();
+        let first = self.children(None).into_iter().find(|r| r.role == Role::User).map(|r| Some(r.message().joined()).filter(|t| !t.trim().is_empty()).or(r.files.first().map(|f| f.name.clone())).unwrap_or_default()).unwrap_or_default();
         let t: String = first.split_whitespace().collect::<Vec<_>>().join(" ");
         if t.chars().count() > 60 { format!("{}…", t.chars().take(59).collect::<String>()) } else if t.is_empty() { "New chat".into() } else { t }
     }
@@ -184,7 +189,7 @@ mod tests {
     }
 
     fn rec(id: u8, parent: Option<u8>, role: Role, text: &str, at: u64) -> Record {
-        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at, unfinished: false }
+        Record { id: h(id), parent: parent.map(h), role, parts: vec![Part::Text { text: text.into() }], files: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, sources: vec![], error: None, at, unfinished: false }
     }
 
     #[test]
@@ -195,7 +200,7 @@ mod tests {
         c.add(rec(3, Some(1), Role::Assistant, "A programming language.", 3));
         assert_eq!(c.siblings(&h(2)).len(), 2);
         assert_eq!(c.latest_leaf().unwrap().id, h(3));
-        assert_eq!(c.messages(&h(2)).iter().map(|m| m.joined()).collect::<Vec<_>>(), vec!["What is Rust?", "A language."]);
+        assert_eq!(c.messages(&h(2), None).iter().map(|m| m.joined()).collect::<Vec<_>>(), vec!["What is Rust?", "A language."]);
         assert_eq!(c.title(), "What is Rust?");
     }
 

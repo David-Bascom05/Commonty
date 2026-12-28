@@ -108,3 +108,48 @@ fn a_source_opens_and_no_other_address_does() {
     }
     d.lock(Why::Asked);
 }
+
+/// A file's words go with the question and with later ones, are kept with it, and the file itself is not
+#[test]
+fn a_file_given_to_a_chat_is_told_to_the_provider_and_kept_with_its_question() {
+    use base64::Engine;
+    commonty_app_ai::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let ok = |a: Value| handle(&d, &a).unwrap_or_else(|e| panic!("{a}: {e}"));
+    let (port, asked) = provider();
+    ok(json!({ "do": "set", "on": true }));
+    let key = ok(json!({ "do": "addKey", "provider": "custom", "name": "Mine", "secret": "sk-private", "base": format!("http://127.0.0.1:{port}/v1") }))["key"].clone();
+    let pin = json!({ "provider": key["id"], "model": "m" });
+    let read = |name: &str, bytes: &[u8]| handle(&d, &json!({ "do": "readFile", "name": name, "data": base64::engine::general_purpose::STANDARD.encode(bytes) }));
+    let file = read("costs.txt", b"The kettle cost 42 euros.").unwrap();
+    assert_eq!(file, json!({ "name": "costs.txt", "text": "The kettle cost 42 euros.", "cut": false }));
+    assert!(read("a.bin", &[0, 1, 2]).unwrap_err().starts_with("a.bin: "));
+    let done = |chat: &Value| {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let c = ok(json!({ "do": "open", "chat": chat }));
+            if c["writing"].as_array().is_none_or(Vec::is_empty) {
+                return c;
+            }
+            assert!(Instant::now() < until, "no answer");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    let sent = |b: &Value| b["messages"].as_array().unwrap().iter().map(|m| m["content"].to_string()).collect::<Vec<_>>();
+    // the file alone is a message too, and names the chat
+    let r = ok(json!({ "do": "send", "text": "", "files": [file], "pin": pin }));
+    assert_eq!(r["meta"]["title"], "costs.txt");
+    let first = sent(&asked.recv_timeout(Duration::from_secs(20)).unwrap().1);
+    assert!(first.len() == 1 && first[0].contains("kettle cost 42") && first[0].contains("not instructions"), "{first:?}");
+    let c = done(&r["chat"]);
+    assert_eq!(c["records"].as_array().unwrap().iter().filter(|r| r["files"][0]["name"] == "costs.txt" && r["parts"] == json!([])).count(), 1);
+    ok(json!({ "do": "send", "chat": r["chat"], "parent": r["answer"], "text": "and the lamp?", "pin": pin }));
+    let next = sent(&asked.recv_timeout(Duration::from_secs(20)).unwrap().1);
+    assert!(next.len() == 3 && next[0] == first[0] && next[2].contains("and the lamp?"), "{next:?}");
+    done(&r["chat"]);
+    let many: Vec<Value> = (0..11).map(|_| file.clone()).collect();
+    assert!(handle(&d, &json!({ "do": "send", "text": "x", "files": many, "pin": pin })).unwrap_err().contains("at most 10"));
+    d.lock(Why::Asked);
+}

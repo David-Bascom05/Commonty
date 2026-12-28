@@ -78,6 +78,11 @@
 .ai-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s2); }
 .ai-cite { color: var(--green); }
 .ai-attached { display: flex; gap: 6px; flex-wrap: wrap; }
+.ai-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.ai-file { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; max-width: 100%; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font-size: var(--t-sm); }
+.ai-file.busy { opacity: .55; }
+.ai-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.ai-cut { color: var(--ink-4); font-size: var(--t-sm); }
 .ai-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-sm); }
 
 /* its settings */
