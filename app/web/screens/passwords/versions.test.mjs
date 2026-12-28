@@ -22,6 +22,6 @@ test("what is empty here starts as the other's, and an entry is not in Trash unl
 });
 
 test("passkeys and attachments of both say which version has them", () => {
-  assert.deepEqual(kept(c), { passkeys: [{ id: "k1", label: "Passkey · a.example", line: "In both" }, { id: "k2", label: "Passkey · a.example", line: "ana · Only in the other one" }],
-    attachments: [{ id: "a", label: "key.txt", line: "Only in this one" }] });
+  assert.deepEqual(kept(c, "from the phone"), { passkeys: [{ id: "k1", label: "Passkey · a.example", line: "In both" }, { id: "k2", label: "Passkey · a.example", line: "ana · Only from the phone" }],
+    attachments: [{ id: "a", label: "key.txt", line: "Only in the entry as it is now" }] });
 });
