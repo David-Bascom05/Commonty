@@ -31,14 +31,23 @@ const APP = `(() => {
     report: (a) => (full() ? report({ team: "House", cycle: "Cycle 2", project: "Move" }[a.kind], ["Day", "Left"], [[day(0), "2"]], [["Done", "4"], ["Left", "2"]]) : nothing("House")),
     importRead: () => ({ pending: "p", format: "csv", issues: 2, people: ["Bo"], statuses: ["To do"], labels: ["paint"], projects: [], cycles: [], fields: [], columns: ["Name", "A column with a name longer than the others"], targets: ["", "title"], skipped: ["x"], sample: [{ key: "", title: "Paint the door" }], mapping: { columns: { Name: "title" }, statuses: {}, people: {}, labels: { paint: "new" }, projects: {}, cycles: {}, fields: {} } }),
   };
+  // (kept, as what was said is when the page asks again)
+  const said = [{ id: "c", text: "Bought the paint", by: "ann", name: "Ann", at: now - 60, mine: true, to: null, reactions: [{ emoji: "🎉", names: ["Ann"], mine: true }, { emoji: "👍", names: ["Bo"], mine: false }] },
+    { id: "c2", text: "Which colour was it in the end?", by: "bo", name: "Bo", at: now - 40, mine: false, to: "c", reactions: [] }];
+  const pictures = {};
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     projects: (a) => ({ home, team,
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
+      picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
+      pictureShow: () => ({ mime: "image/png", base64: pictures[a.name] }),
+      react: () => { const c = said.find((x) => x.id === a.id), r = c.reactions.find((x) => x.emoji === a.emoji) ?? { emoji: a.emoji, names: [] };
+        r.names = r.names.filter((n) => n !== "Ann").concat(a.on ? "Ann" : []); r.mine = a.on; c.reactions = [...c.reactions.filter((x) => x !== r), r].filter((x) => x.names.length); return {}; },
+      comment: () => { said.push({ id: "c" + (said.length + 1), text: a.text, by: "ann", name: "Ann", at: now, mine: true, to: a.to ?? null, reactions: [] }); return { id: "x", cannotRead: [] }; },
       search: () => ({ rows: issues }),
       shape: () => ({ at: 7 }),
-      issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: [{ id: "c", text: "Bought the paint", by: "ann", name: "Ann", at: now - 60, mine: true }], activity: [], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
+      issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
       issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: [], rung: "owner", subscribed: true }),
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
@@ -111,13 +120,24 @@ async function board(p, mode) {
     const moved = o.takeRecords().flatMap((m) => [...m.addedNodes, ...m.removedNodes]).filter((n) => n.nodeType === 1 && (n.matches(".pj-row, .pj-card") || n.querySelector(".pj-row, .pj-card"))).length;
     if (moved) said.push(moved + " parts with issues made or moved to go from the list to the board");
     return said; })()`);
+  // a card dropped in another column is there in the list too, at once: not
+  // only when the app has answered
+  const dropped = await p.run(`(() => { const go = (t) => [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click();
+    const d = new DataTransfer(), at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true, clientY: 0 }));
+    const card = document.querySelector('.pj-cell-col[data-key="s3"] .pj-card'), id = card.dataset.id;
+    at(card, "dragstart"); at(document.querySelector('.pj-cell-col[data-key="s2"]'), "drop");
+    go("List");
+    const names = [...document.querySelectorAll(".pj-list:not(.away) .pj-group")].map((g) => [g.dataset.g, g.querySelector(".name").textContent]);
+    const inList = [...document.querySelectorAll('.pj-list:not(.away) .pj-row[data-id="' + id + '"]')].map((r) => names.find((n) => n[0] === r.dataset.g)[1]).join();
+    go("Board");
+    return inList === "Todo" ? [] : ["a card dropped in Todo stands in the list under " + inList]; })()`);
   const whole = await p.run(`(async () => { const $ = (q) => document.querySelector(q), said = [];
     if ([...document.querySelectorAll(".pj-colhead .name")].some((n) => n.textContent === "Triage")) said.push("the board has an empty Triage");
     if (innerWidth > 1000 && $(".pj-cell-col").getBoundingClientRect().bottom < innerHeight - 60) said.push("the board's columns end before the window does");
     $(".pj-colhead .pj-add").click(); await new Promise((r) => setTimeout(r, 300));
     if (!$(".pj-create [data-prop=Status]")?.ariaLabel.includes("Backlog")) said.push("a column's + makes no issue in it");
     $(".c-popup-x").click(); await new Promise((r) => setTimeout(r, 200)); return said; })()`);
-  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...whole];
+  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept, ...dropped, ...whole];
 }
 // a team with nothing in it yet: each part of it says so
 async function bare(p) {
@@ -211,7 +231,7 @@ async function picked(p, width) {
     no("mixed: " + say("Priority"), say("Priority") === "Priority: mixed: High, none" && document.querySelector('.pj-picked [data-prop="Priority"] .w').textContent === "Mixed" && all('.pj-picked [data-prop="Priority"] .pj-prio').length === 2);
     no("some labels: " + say("Labels"), say("Labels") === "Labels: home (some)" && document.querySelector(".pj-picked .pj-label.some"));
     const r = panel().getBoundingClientRect(), list = document.querySelector(".pj-list:not(.away)").getBoundingClientRect();
-    if (${width} > 1000) no("the panel lies over the list or not at the right", r.left >= list.right - 1 && r.right === innerWidth && r.top < 80);
+    if (${width} > 860) no("the panel lies over the list or not at the right", r.left >= list.right - 1 && r.right === innerWidth && r.top < 80);
     else no("the sheet is not at the bottom, or covers the list", r.bottom === innerHeight && r.width === innerWidth && r.top > innerHeight / 2);
     window.__sent.length = 0;
     document.querySelector('.pj-picked [data-prop="Priority"]').click(); await wait(60);
@@ -445,6 +465,185 @@ async function choosers(p) {
     }
     return found; })()`);
 }
+// "@" in a comment offers the team's people; the one picked stands there by
+// their account, and is read by their name
+async function named(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(500);
+    const box = $(".pj-comment-box .etext")?.text.me; if (!box) return ["no comment to write"];
+    box.focus(); document.execCommand("insertText", false, "Ask @an"); await wait(80);
+    const list = $(".pj-comment-box .slash"); no("@ offers nobody", list?.textContent.includes("@ann"));
+    if (list) { const r = list.getBoundingClientRect(); no("the list of people is not in the window", r.left >= 0 && r.right <= innerWidth); }
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await wait(80);
+    no("the one picked is not named: " + box.value, box.value.trim() === "Ask @ann" && !$(".pj-comment-box .slash"));
+    box.value = ""; return found; })()`);
+}
+// An answer stands inside the comment it answers, and is written there; a
+// press on an emoji under a comment gives one's own or takes it back
+async function answered(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(500);
+    const c = () => $('.pj-comment[data-id="c"]'), chip = (e) => [...c().querySelectorAll(":scope > .pj-reacts button")].find((b) => b.textContent.startsWith(e));
+    no("the answer is not under its comment", c().querySelector('.pj-answers .pj-comment[data-id="c2"]'));
+    chip("👍").click(); await wait(20);
+    no("a reaction is not shown at once: " + chip("👍")?.textContent, chip("👍")?.textContent === "👍2" && chip("👍").ariaPressed === "true");
+    chip("🎉").click(); await wait(20);
+    no("the last one taken back is still there", !chip("🎉"));
+    c().querySelector(".pj-answer").click(); await wait(200);
+    const box = c().querySelector(".pj-comment-box .etext"); no("no answer to write, or not in it", box?.contains(document.activeElement));
+    if (box) {
+      const r = c().querySelector(".pj-comment-box").getBoundingClientRect(); no("the answer's field leaves the page", r.left >= 0 && r.right <= innerWidth);
+      document.execCommand("insertText", false, "Blue"); await wait(80);
+      [...c().querySelectorAll(".pj-comment-box c-button")].at(-1).querySelector("button").click(); await wait(20);
+      no("an answer is not shown at once", c().querySelector(".pj-answers").textContent.includes("Blue") && !c().querySelector(".pj-comment-box"));
+    }
+    c().querySelector(":scope > .who .pj-react").click(); await wait(900);
+    const pick = $(".icopick"), at = pick?.getBoundingClientRect(); no("the emoji to pick are not in the window", at && at.left >= 0 && at.right <= innerWidth && at.top >= 0 && at.bottom <= innerHeight);
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    return found; })()`);
+}
+// A picture pasted into a comment stands in it, and in the comment once sent;
+// "/" offers pictures and no other file
+async function pictured(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)];
+    m.go("projects", { place: { kind: "issue", id: "i1" } }); await wait(500);
+    const c = Object.assign(document.createElement("canvas"), { width: 1600, height: 900 }); c.getContext("2d").fillRect(0, 0, 1600, 900);
+    const png = await new Promise((r) => c.toBlob(r));
+    const box = ".pj-thread > .pj-comment-box", t = $(box + " .etext").text.me; t.focus();
+    const paste = (file) => { const d = new DataTransfer(); d.items.add(file); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); };
+    paste(new File([png], "floor plan.png", { type: "image/png" })); await wait(400);
+    const img = $(box + " .epic img"), r = img?.getBoundingClientRect();
+    no("the picture is not in the text: " + t.value, img?.naturalWidth === 1600 && t.value.includes("![floor plan](.commonty/projects/T/f/"));
+    no("the picture leaves the page", r && r.left >= 0 && r.right <= innerWidth);
+    all(box + " c-button").at(-1).querySelector("button").click(); await wait(400);
+    no("the picture is not in the comment", $(".pj-comment .pj-written .epic img")?.naturalWidth === 1600);
+    t.empty?.(); $(box + " .etext").text.me.focus(); document.execCommand("insertText", false, "/"); await wait(100);
+    const offered = $(box + " .slash")?.textContent ?? ""; no("what / offers: " + offered, offered.includes("Photo from this device") && !/Video|PDF|File from/.test(offered));
+    return found; })()`);
+}
+// A team's settings reach from one side of the page to the other, in two
+// columns that hold as much on a wide window and in one on a narrow one
+async function wideSettings(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"); m.go("projects", { place: { kind: "settings", team: "T" } }); await new Promise((r) => setTimeout(r, 400));
+    const page = document.querySelector(".pj-main"), left = page.getBoundingClientRect().left, all = [...document.querySelectorAll(".pj-settings .pj-set")].map((e) => e.getBoundingClientRect()), found = [];
+    const gap = Math.round(left + page.clientWidth - Math.max(...all.map((r) => r.right)));
+    if (gap > 40) found.push("Settings leaves " + gap + " px of the page unused");
+    const columns = new Set(all.map((r) => Math.round(r.left))).size;
+    if (columns !== (${width} > 1100 ? 2 : 1)) found.push("Settings has " + columns + " columns");
+    return found; })()`);
+}
+// What has a symbol is shown by it, and a page uses the room it has
+async function polished(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)], no = (what, ok) => { if (!ok) found.push(what); };
+    const go = async (place) => { m.go("projects", { place }); await wait(400); };
+    await go({ kind: "issue", id: "i2" });
+    no("activity has no symbols", all(".pj-act-line").length === 2 && all(".pj-act-line .mark > :first-child").length === 2);
+    no("a comment is changed or deleted by a word", all(".pj-edit button, .pj-drop-it button").length === 2 && all(".pj-edit button, .pj-drop-it button").every((b) => b.ariaLabel && !b.textContent));
+    const box = $(".pj-thread > .pj-comment-box").getBoundingClientRect(), send = $(".pj-thread > .pj-comment-box .foot c-button").getBoundingClientRect(); no("Comment is outside its box", send.right < box.right && send.bottom < box.bottom);
+    await go({ kind: "list", team: "T", scope: "" }); const layout = async (word) => { all(".pj-bar .pj-seg button").find((b) => b.textContent === word).click(); await wait(300); };
+    await layout("List"); const row = $(".pj-list:not(.away) .pj-row"), key = row.querySelector(".key"), words = document.createRange(); words.selectNodeContents(key);
+    if (${width} > 720) no("a hole after an issue's key", row.querySelector(".status").getBoundingClientRect().left - words.getBoundingClientRect().right < 40); no("a key is cut off", key.scrollWidth <= key.clientWidth);
+    await layout("Calendar"); no("the calendar's arrows are words", all(".pj-cal-bar c-iconbutton button").map((b) => b.ariaLabel).join() === "Earlier,Later");
+    const month = $(".pj-cal-bar h2").textContent; $(".pj-cal-bar .after button").click(); await wait(100); no("Later stays in the month", $(".pj-cal-bar h2").textContent !== month); $(".pj-cal-bar .before button").click(); await wait(100); no("Earlier does not come back", $(".pj-cal-bar h2").textContent === month);
+    if (${width} > 720) no("the month leaves the window half empty", $(".pj-cal-grid").getBoundingClientRect().bottom > innerHeight - 100);
+    await layout("List");
+    await go({ kind: "cycles", team: "T" }); no("a cycle does not show whether it is under way", all(".pj-cycle .mark").map((x) => x.ariaLabel).includes("Current"));
+    await go({ kind: "roadmap" }); no("the roadmap ends before its page does", $(".pj-tl-body").offsetWidth >= $(".pj-tl-scroll").clientWidth); no("the roadmap's projects have no symbols", all(".pj-tl-name").every((b) => b.querySelector(".icon")));
+    await go({ kind: "gantt", team: "T" }); no("the Gantt chart's notes are banners", all(".pj-gt-notes .pj-slim").length > 1 && all(".pj-gt-notes > *").every((x) => x.offsetHeight < (${width} > 720 ? 40 : 90)));
+    await go({ kind: "time", team: "T" }); no("hours are grouped by a browser's list", !$(".pj-tm select") && $(".pj-tm .pj-chooser")?.textContent === "Person");
+    await go({ kind: "time", team: "T", tab: "money" }); no("money has forms standing open", !$(".pj-tm :is(input, select)")); no("a cost is cut off", all(".pj-tm .pj-tile").every((t) => t.scrollWidth <= t.clientWidth));
+    $('.pj-tm [aria-label="New cost"]').click(); await wait(200); no("a cost has nothing to write in", all(".c-popup input").length >= 2); all(".c-popup-foot button").at(-1).click(); await wait(60); no("a cost of nothing is sent", $(".c-popup"));
+    all(".c-popup input")[0].value = "12"; window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(200); no("a cost is not sent: " + JSON.stringify(window.__sent), window.__sent.find((a) => a.do === "addCost")?.amount === 12);
+    await go({ kind: "inbox" }); no("the inbox has a raw date", all(".pj-due-row time").length && all(".pj-due-row time").every((t) => !/\\d{4}-/.test(t.textContent)));
+    await go({ kind: "projects", team: "T" }); $(".pj-make button").click(); await wait(200);
+    no("New project is a form: " + all(".c-popup .pj-sym").map((b) => b.dataset.prop), !$('.c-popup input[type="date"]') && all(".c-popup .pj-sym").map((b) => b.dataset.prop).join() === "Lead,Start,Target");
+    $(".c-popup input").value = "Shed"; $('.c-popup [data-prop="Target"]').click(); await wait(200); all(".pj-opt, [role=option]").find((o) => o.textContent.includes("Tomorrow"))?.click(); await wait(200);
+    window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(200); const made = window.__sent.find((a) => a.do === "newProject");
+    no("a new project is sent as " + JSON.stringify(made), made?.name === "Shed" && made.lead === "ann" && made.start === "" && /^\\d{4}-/.test(made.target));
+    return found; })()`);
+}
+// Every long text says that "/" has commands, and has them: an update, a
+// comment, one changed, an initiative's description, which reads as written
+async function commands(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const go = async (place) => { m.go("projects", { place }); await wait(400); }, press = async (q, words = "") => { [...document.querySelectorAll(q)].find((b) => (b.textContent + " " + (b.ariaLabel ?? "")).includes(words))?.click(); await wait(250); };
+    const look = async (what, q) => {
+      const e = $(q), hint = e?.querySelector("[data-placeholder]")?.dataset.placeholder ?? ""; if (!e?.text) { found.push(what + " is not written in the editor"); return; }
+      const was = e.text.me.value; e.text.me.value = ""; await wait(30);
+      const said = e.querySelector("[data-placeholder]")?.dataset.placeholder ?? hint; if (!said.includes("press / for commands") && !said.includes("Press / for commands")) found.push(what + " does not say what / does: " + said);
+      e.text.me.focus(); document.execCommand("insertText", false, "/"); await wait(120);
+      const l = e.querySelector(".slash"), r = l?.getBoundingClientRect(); if (!l?.textContent.includes("Heading 1")) found.push(what + ": / opens nothing");
+      else if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight || !l.contains(document.elementFromPoint((r.left + r.right) / 2, r.bottom - 12))) found.push(what + ": the commands are cut off");
+      document.execCommand("delete"); await wait(30); e.text.me.value = was; await wait(30);
+    };
+    await go({ kind: "project", team: "T", project: "Q" }); await look("an update", ".pj-update-new .etext");
+    await go({ kind: "issue", id: "i2" }); await look("a comment", ".pj-thread > .pj-comment-box .etext");
+    await press(".pj-comment button", "Edit"); await look("a comment changed", ".pj-comment .etext");
+    await go({ kind: "initiatives" }); await press(".pj-bar button", "New initiative"); await look("an initiative", ".pj-what");
+    $(".c-popup input").value = "Garden"; $(".pj-what").text.me.value = "## Beds\\n- first"; window.__sent.length = 0; await press(".c-popup-foot button", "Create");
+    if (window.__sent.find((a) => a.do === "initiative")?.description !== "## Beds\\n- first") found.push("an initiative's text is sent as " + JSON.stringify(window.__sent));
+    return found; })()`);
+}
+// The picked issues' panel covers no row at any width: at the right of the
+// list, under it, or on a phone over its end with the last row clear of it
+async function uncovered(p, width) {
+  if (width !== 1280) return [];
+  const found = [];
+  await p.run(`(async () => { window.__many = 60; const m = await import("./app.js"); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await new Promise((r) => setTimeout(r, 400)); [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List").click(); await new Promise((r) => setTimeout(r, 200)); })()`);
+  for (const w of [1000, 861, 860, 721, 720, 360]) {
+    await p.resize(w, 800);
+    const said = await p.run(`(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)), key = (k) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+      document.activeElement?.blur(); await wait(150); key("ArrowDown"); key("x"); await wait(60); for (let i = 0; i < 60; i++) key("ArrowDown"); await wait(100);
+      const s = document.querySelector(".pj-picked")?.getBoundingClientRect(), r = document.querySelector(".pj-list:not(.away) .pj-row.cursor")?.getBoundingClientRect(); key("Escape"); await wait(60);
+      if (!s || !r) return "no panel or no row"; const side = innerWidth > 860;
+      if (side ? s.left < r.right - 1 || s.right !== innerWidth : s.top < r.bottom - 1 || s.bottom !== innerHeight) return "the row at " + [r.left, r.top, r.right, r.bottom].map(Math.round) + " and the panel at " + [s.left, s.top, s.right, s.bottom].map(Math.round);
+      if (innerWidth > 720) return "";
+      // on a phone: the last row, pressed where the sheet comes, stays; and the page's end scrolls to just above the sheet
+      const rows = [...document.querySelectorAll(".pj-list:not(.away) .pj-row")], last = rows.at(-1), end = () => { for (let e = last; e; e = e.parentElement) if (/auto|scroll/.test(getComputedStyle(e).overflowY) || e === document.documentElement) e.scrollTop = 1e6; };
+      end(); await wait(100); const top = last.getBoundingClientRect().top; last.querySelector(".pj-pick-box").click(); await wait(100);
+      const moved = document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + last.dataset.id + '"]').getBoundingClientRect().top - top; end(); await wait(100);
+      const low = document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + last.dataset.id + '"]').getBoundingClientRect().bottom, sheet = document.querySelector(".pj-picked").getBoundingClientRect().top; key("Escape"); await wait(60);
+      if (Math.abs(moved) > 1) return "the pressed row moves " + moved; if (low > sheet + 1 || sheet - low > 120) return "the last row ends at " + low + ", the sheet begins at " + sheet;
+      return ""; })()`);
+    if (said) found.push(`picked, ${w} wide: ${said}`);
+  }
+  await p.resize(1280, 720); await p.run("window.__many = 0; new Promise((r) => setTimeout(r, 200))");
+  return found;
+}
+// By the keyboard alone: Shift and an arrow pick on and back, Ctrl A picks all,
+// left and right go between a board's columns, up and down between projects
+async function keyed(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("keys: " + what); };
+    const key = async (k, more = {}) => { const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }); (document.activeElement ?? document).dispatchEvent(e); await wait(60); return e; };
+    const go = async (place) => { m.go("projects", { place }); await wait(350); document.activeElement?.blur(); }, seg = async (t) => { [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === t).click(); await wait(250); document.activeElement?.blur(); };
+    const picked = () => [...document.querySelectorAll(".pj-list:not(.away) .pj-row.picked")].map((r) => r.dataset.id).join();
+    await go({ kind: "list", team: "T", scope: "" }); await seg("List");
+    const ids = [...document.querySelectorAll(".pj-list:not(.away) .pj-row")].map((r) => r.dataset.id);
+    for (let i = 0; i < 4; i++) await key("ArrowUp");
+    await key("ArrowDown", { shiftKey: true }); await key("ArrowDown", { shiftKey: true }); no("Shift Down picks " + picked(), picked() === ids.slice(0, 3).join());
+    await key("ArrowUp", { shiftKey: true }); no("Shift Up leaves " + picked(), picked() === ids.slice(0, 2).join() && $(".pj-row.cursor").dataset.id === ids[1]);
+    await key("Escape"); const all = await key("a", { ctrlKey: true }); no("Ctrl A picks " + picked(), picked() === ids.join() && all.defaultPrevented); await key("Escape"); no("Esc keeps them", !picked());
+    await seg("Board"); await key("ArrowUp"); await key("ArrowUp"); await key("ArrowUp");
+    const col = () => $(".pj-card.cursor")?.closest(".pj-cell-col").dataset.key, from = col();
+    await key("ArrowRight"); no("Right stays in " + col(), col() && col() !== from); await key("ArrowRight"); const last = col(); await key("ArrowLeft"); no("Left does not go back from " + last, col() === from);
+    await seg("List");
+    for (const place of [{ kind: "projects", team: "T" }, { kind: "initiatives" }]) {
+      await go(place); await key("ArrowDown"); const one = document.activeElement.closest(".pj-project-row")?.dataset.id; await key("ArrowDown"); const row = document.activeElement.closest(".pj-project-row");
+      no(place.kind + ": down goes nowhere", one && row && row.dataset.id !== one); if (!row) continue;
+      document.activeElement.click(); await wait(300); no(place.kind + ": Enter opens no project", $(".pj-project")); document.activeElement?.blur(); await key("Escape"); await wait(250);
+      no(place.kind + ": Esc does not come back to it", document.activeElement.closest(".pj-project-row")?.dataset.id === row.dataset.id);
+    }
+    await go({ kind: "cycles", team: "T" }); await key("ArrowDown"); await key("ArrowDown"); no("cycles: down goes nowhere", document.activeElement.dataset.id === "c2");
+    await go({ kind: "roadmap" }); await key("ArrowDown"); no("the roadmap: down goes nowhere", document.activeElement.matches(".pj-tl-name"));
+    return found; })()`);
+}
 // a line's handle in a long text stays inside the page
 async function handles(p) {
   return p.run(`(async () => {
@@ -478,7 +677,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await remembered(p)];
+    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
