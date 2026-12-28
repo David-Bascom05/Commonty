@@ -53,6 +53,9 @@ fn ordered(owner: &[u8; 32]) {
 impl World {
     /// Made once in `root`, then opened again as it is
     pub fn at(root: &Path, username: &str) -> Result<World, String> {
+        // one at a time: a second one asking meanwhile waits, and finds it whole
+        static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
         let w = World { root: root.to_path_buf(), username: username.into() };
         let storage = w.storage();
         if !storage.join("account").exists() && !storage.join("key").exists() {
@@ -649,5 +652,31 @@ impl commonty_git::talk::Counter for Counter {
         *n += 1;
         let m = commonty_git::talk::number_message(rid, *n, subject);
         Ok((*n, ed25519_dalek::Signer::sign(&self.key, &m).to_bytes()))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    // The pages ask for an organisation's list and its bell at the same time
+    #[test]
+    fn a_world_asked_for_by_many_at_once_is_made_once() {
+        for _ in 0..10 {
+            let tmp = tempfile::tempdir().unwrap();
+            let (root, at) = (tmp.path().join("acmeworld"), std::sync::Barrier::new(6));
+            std::thread::scope(|s| {
+                let all: Vec<_> = (0..6)
+                    .map(|_| {
+                        s.spawn(|| {
+                            at.wait();
+                            World::at(&root, "acme")?.run(Action::Repos).map(|_| ())
+                        })
+                    })
+                    .collect();
+                let all: Vec<_> = all.into_iter().map(|a| a.join().unwrap()).collect();
+                assert!(all.iter().all(|a| a.is_ok()), "{all:?}");
+            });
+        }
     }
 }
