@@ -109,6 +109,8 @@ pub struct Replica<D: Disk, S: Seal> {
     keeps_own: bool,
     /// something was appended and not yet synced
     loose: bool,
+    /// see [`Replica::still_here`]
+    still: BTreeSet<LogId>,
 }
 
 impl<D: Disk, S: Seal> Replica<D, S> {
@@ -116,7 +118,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new() };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -391,7 +393,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 // what it says is forgotten of a writer it decides over as much
                 // as what it says it holds
                 let forgotten = base.checkpoint.floor.get(log).copied().unwrap_or(0);
-                Word { then: named, now: self.access.upto(log) == u64::MAX, agreed: named && self.said(base, log), covered: count(&base.checkpoint.frontier, log).max(forgotten) }
+                Word { then: named, now: self.access.upto(log) == u64::MAX || named && self.still.contains(log), agreed: named && self.said(base, log), covered: count(&base.checkpoint.frontier, log).max(forgotten) }
             })
             .collect();
         // nor may it hide what a writer since removed wrote and this device
@@ -421,6 +423,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     pub fn access(&self) -> &Access {
         &self.access
+    }
+
+    /// The closed logs whose device may write still, under another log: its
+    /// word in the old one is as good as ever
+    pub fn still_here(&mut self, logs: BTreeSet<LogId>) {
+        self.still = logs;
     }
 
     pub fn set_access(&mut self, access: Access) {
@@ -1266,6 +1274,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// only if they were made having seen all that has been forgotten since
     /// (another device may have made the same id, and deleted it).
     pub fn unsent(&self, from: u64, now: &Self) -> Option<(Vec<Op>, Vec<Op>)> {
+        // closed below what had settled, and the others stand on that same
+        // checkpoint: all it counts stands there still
+        let stands = now.base.checkpoint.frontier.get(&self.log).filter(|h| {
+            let here = self.base.checkpoint.frontier.get(&self.log);
+            here.is_some_and(|mine| mine == *h) || h.count.checked_sub(1).and_then(|last| self.held.get(&(self.log, last))).is_some_and(|v| v.iter().any(|x| x.own && x.hash == h.last))
+        });
+        let from = from.max(stands.map_or(0, |h| h.count));
         let floor = &now.base.checkpoint.floor;
         let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
         let now = now.cells();

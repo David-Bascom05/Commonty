@@ -644,6 +644,7 @@ impl Store {
         // others stand on, if a box has another: that comes first, and what of
         // this device's own it leaves out is made again on it
         let past = old.settled().is_some_and(|c| c.frontier.iter().any(|(log, h)| self.chain.access.cut(log).is_some_and(|(end, _)| h.count > end)));
+        self.tell_still_here();
         if !past {
             self.replica.take_over(old);
         }
