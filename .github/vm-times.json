@@ -1,6 +1,7 @@
 {
  "access": [28, 51],
  "alerts": [331, 371],
+ "backup-whole-disk": [600, 500],
  "ci-egress": [56, 434],
  "ci-egress-qemu": [82, 434],
  "ci-ubuntu-root": [23, 860],
