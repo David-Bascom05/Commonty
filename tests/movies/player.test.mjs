@@ -186,10 +186,12 @@ test("a jump that landed is not made again while the video goes to another place
   video.seeking = true;
   t.mock.timers.tick(200);
   assert.equal(video.currentTime, 174);
-  // one that does not land is still made again
+  // one that does not land is still made again, also when the window says of
+  // the move before it that it landed
   video.seeking = false;
   await seekTo(20);
   video.seeking = true;
+  video.dispatchEvent(new Event("seeked"));
   video.currentTime = 19;
   t.mock.timers.tick(3000);
   assert.equal(video.currentTime, 20);
