@@ -77,7 +77,8 @@ function shown(got) {
   // photos are shown by their pictures, in the order they were taken
   list.photos = got.kind === "photos";
   for (const i of list.items) for (const small of ["tile", "screen", "songs", "lines", "rows"]) if (!sound(i.parts[small])) delete i.parts[small];
-  list.film = got.kind === "movies" ? list.items.find((i) => kindOf(i.name) === "video") ?? null : null;
+  // a film, or the episodes of a season; their subtitles are offered with them
+  list.films = got.kind === "movies" ? list.items.filter((i) => kindOf(i.name) === "video") : [];
   list.coming = Number.isSafeInteger(got.coming) && got.coming > 0 ? got.coming : 0;
   const adds = got.adds;
   list.adds = adds && /^04[0-9a-f]{128}$/.test(adds.to) && Number.isSafeInteger(adds.most) ? { to: adds.to, most: adds.most } : null;
@@ -88,7 +89,7 @@ function shown(got) {
   if (list.opens && list.items.length && !list.coming) { once(); return; }
   if (got.kind === "music" && list.items[0]?.parts.songs) first = () => songs(list.items[0]);
   else if (got.kind === "pages" && list.items[0]?.parts.lines) first = () => written(list.items[0]);
-  else if (list.film && !list.coming && !list.adds) first = () => one([list.film], 0);
+  else if (list.films.length === 1 && !list.coming && !list.adds) first = () => one(list.films, 0);
   else if (list.items.length === 1 && !list.coming && !list.adds) first = () => one(list.items, 0); else first = all;
   place();
   if (list.coming) more(opened);
@@ -113,15 +114,20 @@ function more(mine) {
 // ---- the list
 
 const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+const called = (i) => (list.films.includes(i) ? base(i.name).replace(/\.[^.]+$/, "") : base(i.name));
+// how long a film or an episode is, else how large
+const long = (i) => (list.films.includes(i) && Number.isFinite(i.about?.length) && i.about.length > 0 ? clock(i.about.length) : size(i.parts.whole.size));
 // what a folder holds, in the order it is shown
 function inside(folder) {
   const under = list.items.filter((i) => i.name.startsWith(folder));
-  const folders = new Map(), here = [];
+  const folders = new Map();
+  let here = [];
   for (const i of under) {
     const rest = i.name.slice(folder.length), cut = rest.indexOf("/");
     if (cut < 0) here.push(i);
     else { const f = rest.slice(0, cut); folders.set(f, (folders.get(f) ?? 0) + i.parts.whole.size); }
   }
+  if (list.films.length > 1) here = here.filter((i) => list.films.includes(i));
   if (!list.photos) here.sort((a, b) => order(a.name, b.name));
   return { under, folders, here };
 }
@@ -135,7 +141,7 @@ function all() {
   const photos = list.photos ? grid(here) : null;
   draw(el("div", { className: "lk" },
     el("div", { className: "lk-top" },
-      el("div", {}, el("h1", { text: list.title }), el("div", { className: "said", text: `${list.photos ? `${under.length} ${under.length === 1 ? "photo" : "photos"}` : files(under.length)}, ${size(total)}${list.coming ? `. ${list.coming} more ${list.coming === 1 ? "is" : "are"} still being sent` : ""}` })),
+      el("div", {}, el("h1", { text: list.title }), el("div", { className: "said", text: `${list.photos ? `${under.length} ${under.length === 1 ? "photo" : "photos"}` : list.films.length > 1 ? `${here.length} episodes` : files(under.length)}, ${size(total)}${list.coming ? `. ${list.coming} more ${list.coming === 1 ? "is" : "are"} still being sent` : ""}` })),
       list.adds ? el("c-button", { label: "Add files", icon: "upload", variant: "secondary", onclick: () => picker().click() }) : null,
       under.length ? el("c-button", { label: "Download all", icon: "download", onclick: () => save(`${parts.at(-1) ?? list.title}.zip`, total, (s, t) => saveAll(opened, parts.at(-1) ?? list.title, under, s, t)) }) : null),
     list.adds ? el("p", { className: "lk-adds", text: "Only whoever made this link sees what you add." }) : null,
@@ -143,13 +149,13 @@ function all() {
       parts.flatMap((p, n) => [el("span", { text: "/" }), el("button", { type: "button", text: p, onclick: () => go(`${parts.slice(0, n + 1).join("/")}/`) })])) : null, // as the first
     photos ? photos.shown : el("div", { className: "lk-list" },
       [...folders].sort(([a], [b]) => order(a, b)).map(([f, n]) => row("folder", f, size(n), () => go(`${folder}${f}/`))),
-      here.map((i) => row(iconOf(i.name), base(i.name), size(i.parts.whole.size), () => to({ folder, name: i.name }),
-        el("c-iconbutton", { icon: "download", label: `Download ${base(i.name)}`, onclick: () => saveThis(i) }))))));
+      here.map((i) => row(iconOf(i.name), called(i), long(i), () => to({ folder, name: i.name }),
+        el("c-iconbutton", { icon: "download", label: `Download ${called(i)}`, onclick: () => saveThis(i) }))))));
   close = photos?.end ?? null;
 }
 
 // a playlist: what its songs are called, and no sound
-const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+const clock = (ms) => { const s = Math.floor(ms / 1000), m = Math.floor(s / 60), two = (n) => String(n).padStart(2, "0"); return m < 60 ? `${m}:${two(s % 60)}` : `${Math.floor(m / 60)}:${two(m % 60)}:${two(s % 60)}`; };
 async function songs(item) {
   const left = new AbortController();
   draw(el("div", { className: "lk-mid" }, el("span", { className: "c-spin" })));
@@ -335,7 +341,7 @@ function one(among, n) {
   draw(el("div", { className: "lk-one c-dark" },
     el("div", { className: "lk-bar" },
       list.items.length > 1 ? act("Back", "back", back) : null,
-      el("span", { className: "name", text: item === list.film ? list.title : base(item.name), title: item.name }),
+      el("span", { className: "name", text: called(item), title: item.name }),
       among.length > 1 ? el("span", { className: "count", text: `${n + 1} of ${among.length}` }) : null,
       n > 0 ? act("Previous", "back", () => step(-1)) : null, n < among.length - 1 ? act("Next", "back", () => step(1), "fwd") : null,
       el("c-button", { className: "lk-wide", label: "Download", icon: "download", size: "small", variant: "secondary", onclick: () => saveThis(item) }),
@@ -356,7 +362,9 @@ function one(among, n) {
   const film = async (e) => {
     const { about, parts: { tile } } = item, codec = typeof about?.sound === "string" && /^[\w.-]{1,40}$/.test(about.sound) ? about.sound : "";
     const silent = typeof about?.sound === "string" && !["mp4", "webm"].some((c) => codec && e.canPlayType(`audio/${c}; codecs="${codec}"`));
-    const words = list.items.filter((i) => endOf(i.name) === "vtt" && typeof i.about?.language === "string" && i.parts.whole.size <= MOST_TEXT);
+    // "S02E03 Low Tide.de.vtt", or "… (2).vtt" for a second one
+    const mine = ({ name, about: { language } }) => name.endsWith(".vtt") && [".", " ("].some((x) => name.startsWith(`${called(item)}.${language}${x}`));
+    const words = list.items.filter((i) => typeof i.about?.language === "string" && mine(i) && i.parts.whole.size <= MOST_TEXT);
     e.addEventListener("loadedmetadata", () => { if (!e.videoWidth) none("This browser can't play it. Download it to watch it."); }, { once: true });
     const says = el("p", { className: "lk-silent", role: "status" });
     const say = (what) => { says.textContent = [says.textContent, what].filter(Boolean).join(" "); if (!says.isConnected) stage.append(says); };
@@ -402,12 +410,12 @@ function one(among, n) {
         token = crypto.randomUUID();
         playing.set(token, { part, type, signal });
         put(e);
-        if (item === list.film) await film(e);
+        if (list.films.includes(item)) await film(e);
         if (!signal.aborted) e.src = `/_/play/${token}`;
       } else if (part.size <= MOST_SHOWN) {
         url = await blob(part, type, signal, told);
         put(e, url);
-        if (item === list.film) film(e);
+        if (list.films.includes(item)) film(e);
       } else none();
     } else if (kind === "picture" && item.parts.screen) {
       // made to be looked at, and shown where the browser has no HEIC

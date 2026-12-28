@@ -18,7 +18,7 @@ Movies plays the video files you add to it. It picks up where you stopped, on an
 - [Add films and shows](add.md)
 - [Watch](watch.md)
 - [Download to watch offline](download.md)
-- [Send a film with a link](send-a-link.md)
+- [Send a film or a season with a link](send-a-link.md)
 - [Play on a TV](tv.md)
 - [Settings](settings.md)
 - [Player keys](shortcuts.md)

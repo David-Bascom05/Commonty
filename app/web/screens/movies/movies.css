@@ -239,6 +239,9 @@
 .mv-t-left .mv-progress { width: 240px; background: rgba(255, 255, 255, .2); }
 .mv-t-text { margin: 4px 0 0; max-width: 680px; font-size: 15px; line-height: 1.55; color: #DCE4EE; }
 .mv-t-eps { padding: 0 40px 32px; }
+.mv-eps-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+.mv-eps-top .mv-seasons { margin: 0; }
+.mv-eps-top > button { margin-left: auto; }
 .mv-title .mv-seasons button { color: #fff; border-color: rgba(255, 255, 255, .3); }
 .mv-title .mv-seasons button[aria-pressed="true"] { background: #fff; border-color: #fff; color: var(--navy-deep); }
 .mv-title .mv-eps { padding: 0; overflow: visible; }
