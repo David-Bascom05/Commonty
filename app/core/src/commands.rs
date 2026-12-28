@@ -595,6 +595,17 @@ pub enum Mail {
     /// mail to people outside Commonty: whether it can be sent, and how each
     /// that was sent in the last 30 days stands (`Outside`)
     Outside,
+    /// received messages put elsewhere, as one change; sent ones, spam and what
+    /// is in the Trash are passed over. Answers where each came from (`was`),
+    /// which given here again takes it back
+    Move { moves: Vec<MailMove> },
+    /// a folder of the person's own, in another or in none: answers its whole name
+    FolderMake { name: String, within: Option<String> },
+    /// renamed, with the folders in it
+    FolderRename { folder: String, name: String },
+    /// deleted, with the folders in it: their mail goes back to the inbox.
+    /// Answers the folders' names and where the mail was
+    FolderRemove { folder: String },
     /// the draft the window has open (and where in it), or none
     DraftKeepOpen { open: Option<serde_json::Value> },
     DraftLastOpen,
@@ -697,6 +708,8 @@ pub struct MailFilter {
     pub sent: bool,
     /// what was archived instead of the inbox
     pub archived: bool,
+    /// one of the person's folders instead, by its whole name
+    pub folder: Option<String>,
     /// the Trash instead
     pub trash: bool,
     /// searched on the device, in the summaries and the messages themselves:
@@ -792,8 +805,26 @@ pub struct MailList {
     pub addresses: Vec<String>,
     /// every label in use
     pub labels: Vec<String>,
+    /// the person's own folders, by name
+    pub folders: Vec<MailFolder>,
     /// set when there is more to look at: ask again with it as `after`
     pub next: Option<String>,
+}
+
+/// One of the person's folders: its whole name, "Work/Clients" for Clients in
+/// Work, and how many messages in it are not read
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MailFolder {
+    pub name: String,
+    pub unread: usize,
+}
+
+/// Messages to put in one place: "" the inbox, " archived" the Archive, or a
+/// folder's whole name
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct MailMove {
+    pub ids: Vec<String>,
+    pub to: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

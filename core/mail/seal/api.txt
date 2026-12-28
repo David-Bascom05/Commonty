@@ -9,6 +9,8 @@ crate: pub mod summary
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub archived: bool
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub everywhere: bool
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub folder: Option<String>
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub folders: BTreeSet<String>
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub label: Option<String>
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub members_only: bool
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub sent: bool
@@ -39,6 +41,7 @@ crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub
 crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub unverified: bool
 crate::index: impl Entry
 crate::index: impl Entry :: pub fn archived(&self) -> bool
+crate::index: impl Entry :: pub fn folder<'a>(&self, folders: &'a BTreeSet<String>) -> Option<&'a str>
 crate::index: impl Entry :: pub fn matches(&self, f: &Filter) -> bool
 crate::index: impl Entry :: pub fn new(o: &Opened, username: Option<&str>) -> Entry
 crate::index: impl Entry :: pub fn trashed(&self) -> bool

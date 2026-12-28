@@ -11,6 +11,10 @@ crate::asked: impl Asked :: pub fn left(&self, e: &Entry) -> Option<u32>
 crate::asked: impl Asked :: pub fn of(text: &str) -> Asked
 crate::drafts: impl Going<'_>
 crate::fetchers: pub fn name(d: &Device, boxes: &[BoxSeen])
+crate::folders: impl Folders
+crate::folders: impl Mergeable for Folders
+crate::folders: impl OfSitting for Last
+crate::folders: pub const FOLDERS: &str
 crate::lists: impl Mergeable for List
 crate::lists: impl Mergeable for Training
 crate::lists: impl OfSitting for Copied

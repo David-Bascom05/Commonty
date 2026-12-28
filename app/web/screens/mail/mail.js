@@ -14,6 +14,7 @@ import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
 import { pieces } from "../../shared/preview/pieces.js";
 import { kindOf, preview } from "../../shared/preview/preview.js";
+import { folders, ownName } from "./folders.js";
 import { namesIn, suggest } from "./people.js";
 import { invoke, $, status, isOpen, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
@@ -26,7 +27,8 @@ function park() {
 }
 
 // what the mail screen remembers while the app runs
-const view = { folder: "inbox", show: "all", to: null, label: null, pane: null, labels: new Set() };
+// (`filed`: one of the person's own folders, and `folders` all of them)
+const view = { folder: "inbox", show: "all", to: null, label: null, filed: null, pane: null, labels: new Set(), folders: [] };
 let screen = null;
 // the attachment shown over the mail, from the press on View: one at a time
 let pdf = null;
@@ -47,6 +49,7 @@ function filter(text) {
     spam: view.folder === "spam",
     sent: view.folder === "sent",
     archived: view.folder === "archive",
+    folder: view.filed,
     trash: view.folder === "trash",
     to: view.to,
     label: view.label,
@@ -59,10 +62,10 @@ const full = (a) => (a.includes("@") ? a : `${a}@${status.mailDomain}`);
 
 const SHOWS = [["all", "All"], ["unread", "Unread"], ["members", "From members"]];
 
-const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inbox: "Inbox", drafts: "Drafts", sent: "Sent", archive: "Archive", spam: "Spam", trash: "Trash" }[view.folder];
+const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? (view.filed ? ownName(view.filed) : null) ?? { inbox: "Inbox", drafts: "Drafts", sent: "Sent", archive: "Archive", spam: "Spam", trash: "Trash" }[view.folder];
 // the folder's tab on a phone: an address, a label, the Archive and the Trash have none,
 // so that the way back is pressed
-const tab = () => (view.to || view.label || ["archive", "trash"].includes(view.folder) ? null : view.folder);
+const tab = () => (view.to || view.label || view.filed || ["archive", "trash"].includes(view.folder) ? null : view.folder);
 
 const mailDo = (action) => invoke("mail", { action });
 // the window no longer has a draft open: Mail opens on its list
@@ -113,6 +116,7 @@ export const mail = {
     const write = btn("New email", () => go("compose"), { className: "new", variant: "primary", icon: "plus", dataset: { monty: "mail.compose-button" } });
     screen.archive = cmd("Archive", "box", () => putAway(screen.message.entry), { disabled: true });
     screen.spam = cmd("Spam", "spam", () => asSpam(screen.message.entry), { disabled: true });
+    screen.moveTo = withMenu(cmd("Move", "folder", null, { disabled: true }), () => own.targets([screen.message.entry]), { label: "Move to" });
     screen.trash = cmd("Delete", "trash", () => throwAway(screen.message.entry), { disabled: true });
     screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }), { disabled: true });
     screen.labelField = el("c-field", { className: "label-field", bare: true, placeholder: "Label", label: "Label",
@@ -123,7 +127,7 @@ export const mail = {
     screen.replyAll = cmd("Reply all", "reply-all", () => reply(true), { hidden: true });
     screen.forward = cmd("Forward", "forward", forward, { disabled: true });
     const bar = el("div", { className: "cmdbar", role: "toolbar", ariaLabel: "Mail" },
-      toggle, write, el("span", { className: "rule" }), screen.archive, screen.trash, screen.spam, screen.read, screen.label,
+      toggle, write, el("span", { className: "rule" }), screen.archive, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label,
       el("span", { className: "grow" }), screen.replyTip, screen.replyAll, screen.forward);
 
     screen.folders = el("nav", { className: "folders", ariaLabel: "Mail folders" });
@@ -157,7 +161,7 @@ export const mail = {
   },
   // over everything but spam and the Trash, or over one of these from there
   onSearch(text, typing = false) {
-    if (!apart()) Object.assign(view, { folder: "inbox", to: null, label: null });
+    if (!apart()) Object.assign(view, { folder: "inbox", to: null, label: null, filed: null });
     find(text, typing);
   },
   // another device's mail or marks: the list drawn again in place, the open
@@ -200,8 +204,9 @@ function picks() {
   return [
     ...(view.folder === "drafts" ? [] : [{ heading: "Show" },
       ...SHOWS.map(([value, label]) => ({ label, checked: view.show === value, onpick: () => { view.show = value; screen.show.value = value; load(); } }))]),
+    ...own.listed(),
     ...(view.labels.size ? [{ heading: "Labels" }, ...[...view.labels].sort().map((l) => ({ label: l, checked: view.label === l, onpick: () => pick({ label: l }) }))] : []),
-    "-", { label: "Archive", icon: "box", onpick: () => pick({ folder: "archive" }) },
+    { heading: "Mail" }, { label: "Archive", icon: "box", onpick: () => pick({ folder: "archive" }) },
     { label: "Trash", icon: "trash", onpick: () => pick({ folder: "trash" }) },
     { heading: "Addresses" },
     ...(screen.addresses ?? []).map((a) => ({ label: full(a), checked: view.to === a, onpick: () => pick({ to: a }) })),
@@ -211,8 +216,26 @@ function picks() {
 }
 
 function pick(change) {
-  Object.assign(view, { folder: "inbox", to: null, label: null }, change);
+  Object.assign(view, { folder: "inbox", to: null, label: null, filed: null }, change);
   find("");
+}
+
+// where a message stands: "" the inbox, the Archive, or a folder's whole name
+const placeOf = (e) => (!archived(e) ? "" : view.folders.find((f) => e.labels.includes(f.name))?.name ?? ARCHIVED);
+const own = folders({
+  all: () => view.folders,
+  at: () => view.filed,
+  show: (name) => pick({ filed: name }),
+  put: (list, to, where) => move(list, { to }, `${several(list, "Moved", "moved")} to ${where}`),
+  place: placeOf,
+  load: () => { if (screen) load(); },
+  undoes: (f, only) => { if (!only || undo === only) undo = f; },
+});
+// what was dragged onto a place in the column
+function dropped(list, to) {
+  if (to === TRASHED) throwAway(...list);
+  else if (to === " spam") asSpam(...list);
+  else if (list.some((e) => placeOf(e) !== to)) move(list, { to }, `${several(list, "Moved", "moved")} to ${{ "": "the inbox", [ARCHIVED]: "the archive" }[to] ?? ownName(to)}`);
 }
 
 // the list of a search, or without one the folder's own
@@ -245,14 +268,17 @@ function drawFolders() {
   f.classList.toggle("open", view.pane === true);
   const item = (label, name, on, onclick, n, cls = "") => el("button", { type: "button", className: `folder ${cls}${on ? " on" : ""}`, onclick },
     icon(name, cls.includes("small") ? 16 : undefined), el("span", { className: "name", text: label, title: label }), n ? el("span", { className: "n", text: n.toLocaleString() }) : null);
-  const plain = !view.to && !view.label && !screen.query;
+  const plain = !view.to && !view.label && !view.filed && !screen.query;
+  // one that mail can be dropped on
+  const drop = (to, row) => { row.dataset.to = to; return row; };
   f.replaceChildren(
-    item("Inbox", "inbox", plain && view.folder === "inbox", () => pick({ folder: "inbox" }), screen.unread),
+    drop("", item("Inbox", "inbox", plain && view.folder === "inbox", () => pick({ folder: "inbox" }), screen.unread)),
     item("Drafts", "file", plain && view.folder === "drafts", () => pick({ folder: "drafts" }), screen.drafts.length),
     item("Sent", "sent", plain && view.folder === "sent", () => pick({ folder: "sent" })),
-    item("Archive", "box", plain && view.folder === "archive", () => pick({ folder: "archive" })),
-    item("Spam", "spam", plain && view.folder === "spam", () => pick({ folder: "spam" })),
-    item("Trash", "trash", plain && view.folder === "trash", () => pick({ folder: "trash" })),
+    drop(ARCHIVED, item("Archive", "box", plain && view.folder === "archive", () => pick({ folder: "archive" }))),
+    drop(" spam", item("Spam", "spam", plain && view.folder === "spam", () => pick({ folder: "spam" }))),
+    drop(TRASHED, item("Trash", "trash", plain && view.folder === "trash", () => pick({ folder: "trash" }))),
+    ...own.column(item),
     ...(view.labels.size ? [el("div", { className: "rule" }), el("span", { className: "head", text: "Labels" }),
       ...[...view.labels].sort().map((l) => item(l, "label", view.label === l, () => pick({ label: l }), 0, "small"))] : []),
     el("div", { className: "rule" }),
@@ -284,6 +310,8 @@ function lookOutside() {
       if (!v?.mails) return;
       v.known ||= warned === status.username;
       const news = JSON.stringify(v) !== JSON.stringify(outward);
+      // what the open message shows of it; drawn again, it shuts an open menu
+      const shown = () => JSON.stringify([outward.on, outward.stopped, screen?.message && outsideOf(screen.message.entry)]), had = shown();
       outward = v;
       for (const m of v.mails.filter(cameBack)) {
         const key = `${m.entry} ${m.to}`;
@@ -294,7 +322,7 @@ function lookOutside() {
       }
       if (news && screen) {
         if (view.folder === "sent") drawList();
-        if (screen.message && !writing) drawReader();
+        if (screen.message && !writing && shown() !== had) drawReader();
       }
       // one just handed over is on its way within the minute
       if (v.mails.some((m) => m.state === "waiting" && (m.when ?? 0) * 1000 < Date.now() + 60000)) lookAgain = setTimeout(() => { if (screen) lookOutside(); }, 20000);
@@ -352,6 +380,9 @@ async function read() {
   screen.unread = l.unread;
   screen.addresses = l.addresses;
   if (l.labels) view.labels = new Set(l.labels);
+  if (l.folders) view.folders = l.folders;
+  // the one shown was renamed or deleted on another device
+  if (view.filed && l.folders && !l.folders.some((f) => f.name === view.filed)) { pick({}); return; }
   drawFolders();
   drawList();
   drawPicked();
@@ -462,8 +493,8 @@ function drawList(from = 0) {
     rows(items, [], () => el("span"));
     // still looking further back
     if (screen.next) { items.replaceChildren(el("p", { className: "looking", role: "status", text: "Searching…" })); return; }
-    const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
-    items.replaceChildren(el("c-empty", { className: "nothing", icon: { sent: "sent", archive: "box", trash: "trash" }[view.folder] ?? "inbox", title: empty ? "Inbox is empty" : screen.query ? "No messages found" : "Nothing here",
+    const empty = view.folder === "inbox" && !view.to && !view.label && !view.filed && view.show === "all" && !screen.query;
+    items.replaceChildren(el("c-empty", { className: "nothing", icon: { sent: "sent", archive: "box", trash: "trash" }[view.folder] ?? (view.filed ? "folder" : "inbox"), title: empty ? "Inbox is empty" : screen.query ? "No messages found" : "Nothing here",
       line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
     return;
   }
@@ -496,6 +527,7 @@ function drawList(from = 0) {
       e.start ? el("span", { className: "start", text: e.start }) : null);
     const took = held(row, e.id);
     row.dataset.id = e.id;
+    own.drags(row, () => (screen.picked.has(e.id) ? pickedOnes() : [entryFor(e.id) ?? e]).filter(canArchive), dropped);
     return row;
   };
   if (!from || !moreRows(items, listed(from), make)) rows(items, listed(0), make);
@@ -806,9 +838,12 @@ function turn(m, t) {
 
 function drawReader() {
   const at = screen.answer?.w.el.contains(document.activeElement) ? document.activeElement : null;
-  // drawn again: the person stays where they read
-  const top = screen.message && screen.drawn === screen.message.entry.id ? screen.reader.firstChild?.scrollTop : 0;
+  // drawn again: the person stays where they read, a label being typed too
+  const again = Boolean(screen.message) && screen.drawn === screen.message.entry.id;
+  const top = again ? screen.reader.firstChild?.scrollTop : 0;
+  const label = again && screen.labelField.isConnected, typing = label && screen.labelField.contains(document.activeElement);
   drawMessage();
+  if (label) askLabel(true, typing);
   keepReply();
   screen.drawn = screen.message?.entry.id;
   if (top) screen.reader.firstChild.scrollTop = top;
@@ -819,11 +854,11 @@ function drawMessage() {
   const r = screen.reader;
   const m = screen.message;
   park();
-  for (const b of [screen.archive, screen.trash, screen.spam, screen.read, screen.label, screen.reply, screen.forward]) b.disabled = !m;
+  for (const b of [screen.archive, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label, screen.reply, screen.forward]) b.disabled = !m;
   screen.replyAll.hidden = !m?.answerAll;
   // what the person sent is no spam
   if (m && !canSpam(m.entry)) screen.spam.disabled = true;
-  if (m && !canArchive(m.entry)) screen.archive.disabled = true;
+  if (m && !canArchive(m.entry)) screen.archive.disabled = screen.moveTo.disabled = true;
   screen.labelField.remove();
   delete screen.replyTip.dataset.tip;
   if (!m && screen.coming) {
@@ -880,7 +915,7 @@ function drawMessage() {
     const said = { waiting: `To ${o.to}: ${goesAt(o)}`, reported: `${o.to} marked it as spam` }[o.state] ?? `Not delivered to ${o.to}${o.why ? `: ${o.why}` : ""}`;
     if (o.state === "waiting" || cameBack(o)) parts.push(el("c-notice", { tone: o.state === "waiting" ? "wait" : "warn", text: said }));
   }
-  const tags = e.labels.filter((l) => !OWN.includes(l));
+  const tags = e.labels.filter((l) => !OWN.includes(l) && l !== placeOf(e));
   parts.push(el("div", { className: "tags", hidden: !tags.length }, ...tags.map((t) => el("span", { className: "chip" }, el("span", { className: "name", text: t, title: t }),
     el("button", { type: "button", ariaLabel: `Remove label ${t}`, onclick: () => setLabel(t, false) }, icon("x")))))); // a chip's own remove, as in c-chips
   if (m.attachments.length) parts.push(filesOf(m));
@@ -904,6 +939,7 @@ function drawMessage() {
     withMenu(el("c-iconbutton", { variant: "edge", size: "large", label: "More" }), () => [
       ...(m.answerAll ? [{ label: "Reply all", icon: "reply-all", onpick: () => reply(true) }] : []),
       { label: "Forward", icon: "forward", onpick: forward },
+      ...(canArchive(e) ? [{ label: "Move", icon: "folder", onpick: () => own.opens(r.querySelector(".phone-acts"), own.targets([e]), { label: "Move to", align: "end" }) }] : []),
       { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
       { label: "Label", icon: "label", onpick: () => askLabel(true) },
       ...(canSpam(e) ? [{ label: e.spam ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(e) }] : []),
@@ -962,7 +998,7 @@ const several = (list, one, more) => (list.length === 1 ? one : `${list.length} 
 // one message or several: those that are not there yet, or all of them back
 function putAway(...list) {
   const inbox = list.filter((e) => !archived(e));
-  return inbox.length ? move(inbox, { archived: true }, several(inbox, "Archived", "archived")) : move(list, { archived: false }, several(list, "Moved to the inbox", "moved to the inbox"));
+  return inbox.length ? move(inbox, { archived: true }, several(inbox, "Archived", "archived")) : move(list, { to: "" }, several(list, "Moved to the inbox", "moved to the inbox"));
 }
 function asSpam(...list) {
   const good = list.filter((e) => !e.spam);
@@ -1022,11 +1058,15 @@ function drawPicked() {
   const act = (name, label, onclick) => el("c-iconbutton", { icon: name, label, size: "small", onclick });
   bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, String(list.length), el("span", { text: " selected" })), btn("All", pickAll), el("span", { className: "grow" }),
     ...(!list.every(canArchive) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
+    ...(!list.every(canArchive) ? [] : [screen.moveMany ??= withMenu(act("folder", "Move"), () => own.targets(pickedOnes()), { label: "Move to" })]),
     act(list.every(trashed) ? "undo" : "trash", list.every(trashed) ? "Put back" : "Delete", () => throwAway(...pickedOnes())),
-    ...(!list.every(canSpam) ? [] : [act("spam", list.every((e) => e.spam) ? "Not spam" : "Spam", () => asSpam(...pickedOnes()))]),
     // the same one however often the bar is drawn: its menu may be open
     screen.labelMany ??= withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
-    act("read", list.some((e) => !e.read) ? "Mark read" : "Mark unread", markPicked));
+    screen.moreMany ??= withMenu(act("more", "More"), () => {
+      const now = pickedOnes();
+      return [{ label: now.some((e) => !e.read) ? "Mark read" : "Mark unread", icon: "read", onpick: markPicked },
+        ...(now.every(canSpam) ? [{ label: now.every((e) => e.spam) ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(...now) }] : [])];
+    }, { label: "More", align: "end" }));
 }
 // the labels there are, ticked where all the selected have them, and a new one
 function labelsFor() {
@@ -1073,7 +1113,14 @@ function held(row, id) {
 // of the list at once, saved behind it
 async function move(list, change, said) {
   let ids = list.flatMap(idsOf);
-  const mine = screen, send = (c) => mailDo({ do: "markAll", ids, ...c });
+  const mine = screen;
+  // (into a folder, or out of one: the app answers where each was)
+  let was = null;
+  const send = async (c) => {
+    if (c.to === undefined) return await mailDo({ do: "markAll", ids, ...c });
+    ({ was } = await mailDo({ do: "move", moves: was ?? [{ ids, to: c.to }] }));
+    return {};
+  };
   const [what, on] = Object.entries(change)[0];
   // (a search and a label's list hold it still: they are read again)
   mine.turn = (mine.turn ?? 0) + 1;
@@ -1122,7 +1169,7 @@ function step(by) {
 }
 
 const KEYS = [
-  ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["E", "Archive"], ["#", "Delete"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"], ["Shift + R", "Reply all"], ["F", "Forward"],
+  ["J / K", "Next / previous message"], ["X", "Select"], ["A", "Select all"], ["E", "Archive"], ["V", "Move"], ["#", "Delete"], ["!", "Spam"], ["U", "Mark unread"], ["L", "Label"], ["R", "Reply"], ["Shift + R", "Reply all"], ["F", "Forward"],
   ["C", "New email"], ["Ctrl + Enter", "Send"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
 ];
 
@@ -1145,7 +1192,7 @@ function onKey(ev) {
   const act = {
     j: () => step(1), k: () => step(-1), x: () => { if (listShows()) pickRow(screen.open); }, a: () => { if (listShows()) pickAll(); },
     e: on(() => { if (pickedOnes().every(canArchive)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => { if (pickedOnes().every(canSpam)) asSpam(...pickedOnes()); }, screen.spam),
-    "#": on(() => throwAway(...pickedOnes()), screen.trash), Delete: on(() => throwAway(...pickedOnes()), screen.trash), u: on(markPicked, screen.read), l: on(() => press(screen.labelMany)(), screen.label), r: () => press(ev.shiftKey && !screen.replyAll.hidden ? screen.replyAll : screen.reply)(), f: press(screen.forward),
+    "#": on(() => throwAway(...pickedOnes()), screen.trash), Delete: on(() => throwAway(...pickedOnes()), screen.trash), u: on(markPicked, screen.read), v: on(() => { if (screen.moveMany?.isConnected) press(screen.moveMany)(); }, screen.moveTo), l: on(() => press(screen.labelMany)(), screen.label), r: () => press(ev.shiftKey && !screen.replyAll.hidden ? screen.replyAll : screen.reply)(), f: press(screen.forward),
     c: () => go("compose"), "/": () => { const f = $("header").querySelector("input[type=search]"); f.focus(); f.select(); }, z: () => undo?.(),
     Escape: () => { if (screen.picked.size) unpick(); else if (screen.open) closeMessage(); else if (screen.query) find(""); },
     "?": () => popup({ title: "Keys", className: "mail-keys", body: el("dl", {}, ...KEYS.flatMap(([k, w]) => [el("dt", {}, el("kbd", { text: k })), el("dd", { text: w })])) }),
@@ -1156,13 +1203,13 @@ function onKey(ev) {
 }
 
 // the field for a new label stands after the labels there are
-function askLabel(on) {
+function askLabel(on, focus = on) {
   const tags = screen.reader.querySelector(".tags");
   if (!tags) return;
   tags.querySelector(".label-picks")?.remove();
   if (on) tags.append(screen.labelField, labelPicks()); else screen.labelField.remove();
   tags.hidden = !tags.childElementCount;
-  if (on) screen.labelField.focus();
+  if (focus) screen.labelField.focus();
 }
 
 // the labels there are, one press each: those the message has not, that say
@@ -1188,6 +1235,7 @@ async function addLabel() {
 
 async function setLabel(label, on) {
   const mine = screen, e = mine.message.entry, had = e.labels;
+  if (on) askLabel(false);
   const show = (labels) => { e.labels = labels; if (still(mine, e)) drawReader(); };
   show([...had.filter((l) => l !== label), ...(on ? [label] : [])]);
   if (on) { view.labels.add(label); drawFolders(); }
