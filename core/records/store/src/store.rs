@@ -696,6 +696,13 @@ impl Syncing<'_> {
                 self.parted()?;
             }
         }
+        // begun by a recovery and on no box yet: the log before it may have gone
+        // on further than was held here, so what was written since is made
+        // again beside that, not passed over for it
+        let own = self.replica.batches().any(|x| x.0 == self.replica.log);
+        if first.is_some() && own && self.tried() == 0 && !self.chain.signers.contains_key(&self.replica.log) && !self.read_local("close").is_empty() {
+            self.note_fork(0)?;
+        }
         let listed = self.listed();
         let links;
         let mut moved = false;
