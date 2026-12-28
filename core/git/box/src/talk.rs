@@ -24,6 +24,9 @@ use std::sync::Arc;
 pub const MOST_PER_PASS: usize = 50;
 // names collected from one writer's space in one pass, over all repositories
 pub const MOST_NAMES: usize = 25_000;
+
+// an account's signers, and the lines about its devices that left
+type Stood = (Signers, Vec<Vec<u8>>);
 // notes kept of one writer's batches that did not check out, per repository;
 // past it nothing more is noted, and the pass's share alone bounds the work
 pub const MOST_MARKS: usize = 1_000;
@@ -189,7 +192,7 @@ pub fn intake(
     let base = format!("git/pub/{repo}/talk/");
     // each writer's, once a pass, with what stays of their devices that left
     let theirs = talk::theirs(owner, repo);
-    let read: RefCell<BTreeMap<Key, (Signers, Vec<Vec<u8>>)>> = RefCell::default();
+    let read: RefCell<BTreeMap<Key, Stood>> = RefCell::default();
     let signers_of = |k: &Key| -> Signers {
         if k == owner {
             return owner_signers.clone();
