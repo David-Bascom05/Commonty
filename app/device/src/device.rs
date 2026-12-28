@@ -923,9 +923,11 @@ impl Device {
         })?;
         self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
         if let Some(pin) = pin.filter(|_| self.store.needs_pin()) {
-            // tried again at the next unlock
-            if let Err(e) = crate::devkey::one_pin(self.store.as_ref(), &self.dir, pin) {
-                eprintln!("the keys under another PIN are not all gone yet: {e}");
+            // tried again at the next unlock; not while a sign-in is using them
+            if let Some(_up) = self.not_setting_up() {
+                if let Err(e) = crate::devkey::one_pin(self.store.as_ref(), &self.dir, pin) {
+                    eprintln!("the keys under another PIN are not all gone yet: {e}");
+                }
             }
         }
         crate::hooks::ended_said(&self.dir);
@@ -1897,7 +1899,17 @@ impl Device {
     /// unlocked; the key and everything it opens stay as they are
     pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String> {
         let me = self.with_client(|c| Ok(c.device_key().public()))?;
+        let _up = self.not_setting_up().ok_or("This device is being set up again. Try once more in a moment")?;
         crate::devkey::change_pin(self.store.as_ref(), &self.dir, now, new, &me)
+    }
+
+    // None while a sign-in sets this device up again; none begins while it is held
+    fn not_setting_up(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        match self.setting_up.try_lock() {
+            Ok(up) => Some(up),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
     }
 
     /// An idle lock found by a tick: what `lock` does, under the state's
