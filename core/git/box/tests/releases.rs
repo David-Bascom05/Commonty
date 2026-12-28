@@ -566,6 +566,63 @@ fn a_published_drafts_files_are_whatever_a_box_lists() {
     }
 }
 
+// While a record of the repository cannot be read, in the clear or in the
+// owner's storage, it may name a file nothing else does: no file goes. Taking
+// one out and deleting say so, nothing changed; publishing goes on, and the
+// next change once all is read takes what was left.
+#[test]
+fn no_release_file_goes_while_a_record_cannot_be_read() {
+    use commonty_git::{record::id_of, releases, repo};
+    let w = World::new();
+    devices(&w);
+    w.ok("laptop", w.tmp.path(), &["git", "init", "-q", "-b", "main", "a"]);
+    let a = w.p("a");
+    std::fs::write(a.join("README.md"), "# Tool\n").unwrap();
+    w.ok("laptop", &a, &["git", "add", "-A"]);
+    w.ok("laptop", &a, &["git", "commit", "-q", "-m", "one"]);
+    w.ok("laptop", &a, &["git", "tag", "v1"]);
+    w.ok("laptop", &a, &["git", "push", "-q", "commonty://ann/tool", "main", "v1"]);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["public", "tool"]).unwrap();
+    let file = w.p("one");
+    let bytes = noise(9_000, 41);
+    std::fs::write(&file, &bytes).unwrap();
+    let oid = commonty_git::area::sha256_file(&file).unwrap().0;
+    let private = |c: &Client| c.list().iter().any(|l| !l.path.starts_with("git/pub/") && l.path.ends_with(&format!("lfs/{oid}")));
+    let clear = || boxes_hold(&w, &bytes[100..164]);
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let f = fresh(&mut c);
+    // one of a later version's, as `left_out` tells them
+    let later = b"CGT9 what a later version writes".to_vec();
+    let name = format!("tips/{}", hex(&id_of(&later)));
+    for place in [true, false] {
+        let up = releases::upload(&mut c, "tool", "tool.zip", &file).unwrap();
+        let new = |draft: bool| releases::New { tag: "v1".into(), name: "v1".into(), notes: String::new(), draft, prerelease: false, assets: vec![up.clone()], now: 100 };
+        releases::publish(&mut c, "tool", new(true), &f).unwrap();
+        assert!(private(&c) && !clear(), "in the clear: {place}");
+        let mut at = repo::area(&mut c, "tool", place);
+        at.put_all(None, &[(name.clone(), later.clone())]).unwrap();
+        at.done().unwrap();
+        drop(at);
+        for r in [releases::remove(&mut c, "tool", "v1", "tool.zip", 110, &f).map(drop), releases::delete(&mut c, "tool", "v1", &f)] {
+            assert!(r.unwrap_err().contains("nothing was changed"));
+        }
+        assert_eq!(releases::list(&mut c, "tool").unwrap()[0].assets.len(), 1);
+        // published, and a draft again: each time there, and nothing gone
+        releases::publish(&mut c, "tool", new(false), &f).unwrap();
+        assert!(private(&c) && clear());
+        releases::publish(&mut c, "tool", new(true), &f).unwrap();
+        assert!(private(&c) && clear() && releases::list(&mut c, "tool").unwrap()[0].draft);
+        let mut at = repo::area(&mut c, "tool", place);
+        at.delete(&name).unwrap();
+        at.done().unwrap();
+        drop(at);
+        releases::publish(&mut c, "tool", new(true), &f).unwrap();
+        assert!(private(&c) && !clear());
+        releases::delete(&mut c, "tool", "v1", &f).unwrap();
+        assert!(!private(&c) && !clear());
+    }
+}
+
 // Actions (docs/design/ci.md): a workflow's GitHub action copied into the
 // member's own public repository on first use and pinned to the exact
 // commit; a Commonty repository's pinned as it is; an update looked for and

@@ -185,15 +185,21 @@ pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Resu
     // what may leave the place the release is no longer in
     let mut leaving = copied.clone();
     let left = public && (gone.is_some() || (clear && before.is_some() && !held.in_clear(&r.tag)));
+    // a draft's, still in the clear since a box was away
+    if public && !clear {
+        leaving.extend(r.assets.iter().filter(|a| there.contains(&a.oid)).cloned());
+    }
     if left {
         leaving.extend(before.iter().flat_map(|b| b.assets.iter().cloned()));
         leaving.extend(held.shown(&r.tag).iter().flat_map(|b| b.assets.iter().cloned()));
     }
-    let mut elsewhere = if leaving.is_empty() { BTreeSet::new() } else { named_elsewhere(c, repo)? };
+    // a box that is away stops nobody from publishing: what may leave stays
+    // then, and the next change looks again
+    let mut others = if leaving.is_empty() { None } else { others(c, repo, &r.tag, "Publishing").ok() };
     // the record about to be written names these in the clear, also if no box
     // answers when that is looked up after
-    if clear {
-        elsewhere.extend(copied.iter().map(|a| a.oid.clone()));
+    if let Some(o) = others.as_mut().filter(|_| clear) {
+        o.clear.extend(copied.iter().map(|a| a.oid.clone()));
     }
     copy_files(c, repo, &copied, clear)?;
     let key = c.device_key();
@@ -204,7 +210,9 @@ pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Resu
     if left {
         drop_records(c, repo, &r.tag, !clear, fresh)?;
     }
-    drop_files(c, repo, &leaving, elsewhere, fresh)?;
+    if let Some(others) = others {
+        drop_files(c, repo, &leaving, others, fresh)?;
+    }
     Ok(r)
 }
 
@@ -321,9 +329,16 @@ fn change_files(c: &mut dyn Storage, repo: &str, tag: &str, now: u64, fresh: &Fr
         now,
     };
     let leaving: Vec<Asset> = old.assets.iter().filter(|a| new.assets.iter().all(|n| n.oid != a.oid)).cloned().collect();
-    let elsewhere = if leaving.is_empty() { BTreeSet::new() } else { named_elsewhere(c, repo)? };
+    let others = match leaving.is_empty() {
+        true => None,
+        // taken out: the bytes go, or nothing changes and it says why
+        false if new.assets.len() < old.assets.len() => Some(others(c, repo, tag, "Taking the file out")?),
+        false => others(c, repo, tag, "Adding the files").ok(),
+    };
     let r = publish(c, repo, new, fresh)?;
-    drop_files(c, repo, &leaving, elsewhere, fresh)?;
+    if let Some(others) = others {
+        drop_files(c, repo, &leaving, others, fresh)?;
+    }
     Ok(r)
 }
 
@@ -355,7 +370,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str, tag: &str, fresh: &Fresh) -> Resu
     if shown.is_some() {
         fresh.may_publish(c, Some(&m))?;
     }
-    let elsewhere = named_elsewhere(c, repo)?;
+    let others = others(c, repo, tag, "Deleting the release")?;
     let gone = Release { seq: old.seq + 1, deleted: true, assets: vec![], ..old.clone() };
     let key = c.device_key();
     let mut files = old.assets;
@@ -366,22 +381,30 @@ pub fn delete(c: &mut dyn Storage, repo: &str, tag: &str, fresh: &Fresh) -> Resu
     if !held.in_clear(tag) {
         signed::put(area(c, repo, false).as_mut(), &gone, key.as_ref())?;
     }
-    drop_files(c, repo, &files, elsewhere, fresh)
+    drop_files(c, repo, &files, others, fresh)
 }
 
-// The objects a run, a package or a pointer in the commits names. Asked for
-// before a record changes: what cannot be read is an error, and nothing has
-// changed or gone
-fn named_elsewhere(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, String> {
-    let mut named: BTreeSet<String> = crate::ci::runs(c, repo)?.values().filter(|r| !r.deleted).flat_map(|r| r.outputs.iter().map(|o| o.oid.clone())).collect();
-    named.extend(crate::packages::named(c, repo)?);
-    named.extend(crate::repo::named_objects(c, repo)?);
-    Ok(named)
+// What everything but the release `tag` names, in the clear and in the owner's
+// storage
+struct Others {
+    clear: BTreeSet<String>,
+    private: BTreeSet<String>,
+}
+
+// Asked for before a record changes: a record that cannot be read or does not
+// count here (`left_out`) is an error, and nothing has changed or gone
+fn others(c: &mut dyn Storage, repo: &str, tag: &str, doing: &str) -> Result<Others, String> {
+    let (_, public) = locate(c, repo);
+    let mut of = |clear: bool| {
+        let held = crate::left_out::none(c, repo, clear, doing, None)?;
+        held.named(c, repo, clear, &|dir, name| dir == Release::DIR && name == tag)
+    };
+    Ok(Others { private: of(false)?, clear: if public { of(true)? } else { BTreeSet::new() } })
 }
 
 // Of `files`, once a newer record no longer names them where they are: the
-// bytes, but none a release there or anything `elsewhere` still names
-fn drop_files(c: &mut dyn Storage, repo: &str, files: &[Asset], elsewhere: BTreeSet<String>, fresh: &Fresh) -> Result<(), String> {
+// bytes, but none a release there or anything of `others` still names
+fn drop_files(c: &mut dyn Storage, repo: &str, files: &[Asset], others: Others, fresh: &Fresh) -> Result<(), String> {
     if files.is_empty() {
         return Ok(());
     }
@@ -392,20 +415,16 @@ fn drop_files(c: &mut dyn Storage, repo: &str, files: &[Asset], elsewhere: BTree
         here.flat_map(|r| r.assets.iter().map(|a| a.oid.clone())).collect()
     };
     if public {
-        // beside drafts, the runs from before it was public
-        let (owner, signers) = (c.owner(), c.signers());
         let mut kept = named(false);
-        let mut a = area(c, repo, false);
-        kept.extend(crate::ci::for_move(a.as_mut(), &owner, repo, &signers).1.into_keys());
-        let there: BTreeSet<String> = a.lfs_objects().into_iter().collect();
-        drop(a);
+        kept.extend(others.private.iter().cloned());
+        let there: BTreeSet<String> = area(c, repo, false).lfs_objects().into_iter().collect();
         // one named in the clear goes only once the boxes give it back
         // whole; until then both stay, and the next change looks again
         let clear = named(true);
         let gone: BTreeSet<&str> = files
             .iter()
             .filter(|f| !kept.contains(&f.oid) && there.contains(&f.oid))
-            .filter(|f| !(clear.contains(&f.oid) || elsewhere.contains(&f.oid)) || reads_back(c, repo, f))
+            .filter(|f| !(clear.contains(&f.oid) || others.clear.contains(&f.oid)) || reads_back(c, repo, f))
             .map(|f| f.oid.as_str())
             .collect();
         let mut a = area(c, repo, false);
@@ -414,7 +433,7 @@ fn drop_files(c: &mut dyn Storage, repo: &str, files: &[Asset], elsewhere: BTree
         }
         a.done()?;
     }
-    let mut kept = elsewhere;
+    let mut kept = if public { others.clear } else { others.private };
     kept.extend(named(public));
     let mut a = area(c, repo, public);
     let mut drops = Vec::new();
