@@ -326,7 +326,6 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   signed in with; a card and an address;
   the browser's own right-click menu; the popup by its button and by its key
   (Ctrl+Shift+L on Linux, where Firefox has Ctrl+Shift+Y for its downloads).
-  refused, a page that covers the menu, and locked.
 - Windows' own start of the command, without a browser (`app/agent/tests/browser_start.rs`):
   a program named as a browser starts it through the system's shell, itself, and
   as Firefox does, from a folder with a space in its name. Each is answered; a
