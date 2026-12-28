@@ -107,6 +107,7 @@ crate::allowance: impl Device
 crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
 crate::allowance: impl commonty_accounts::Speaker for Way
 crate::android: pub fn background_test()
+crate::android: pub fn begin(env: &JNIEnv, app: &JObject) -> Result<(), String>
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>
@@ -128,6 +129,10 @@ crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
 crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
+crate::android: pub fn photos_arm(how: Option<(bool, bool)>) -> Result<(), String>
+crate::android: pub fn photos_open(b: &[u8]) -> Result<Vec<u8>, String>
+crate::android: pub fn photos_seal(key: &[u8]) -> Result<Vec<u8>, String>
+crate::android: pub fn photos_stop() -> Result<(), String>
 crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
@@ -139,6 +144,7 @@ crate::android: pub fn testing() -> bool
 crate::android: pub fn unlocked(now: bool)
 crate::android: pub fn vpn_start(config: &str) -> Option<i32>
 crate::android: pub fn vpn_stop()
+crate::android: pub use jni
 crate::apps: impl Device
 crate::apps: impl Device :: pub fn app_on(&self, app: &str) -> bool
 crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, String>

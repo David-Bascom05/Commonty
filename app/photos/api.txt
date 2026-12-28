@@ -180,12 +180,19 @@ crate::photos_import: pub trait PhotosImportExt :: fn photos_pending(&self) -> u
 crate::photos_import: pub trait PhotosImportExt :: fn photos_program_imported(&self, failed: Option<String>)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_resume(&self)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_send_one(&self, f: Found) -> Result<(), String>
+crate::photos_job: #[cfg(target_os = "android")] impl crate::photos_locked::Keys for PhoneKey
+crate::photos_job::called: pub extern "system" fn Java_org_commonty_app_PhotosJob_begin(env: JNIEnv, _: JObject, app: JObject)
+crate::photos_job::called: pub extern "system" fn Java_org_commonty_app_PhotosJob_send(mut env: JNIEnv, job: JObject, dir: JString, run: jint) -> jint
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq)] pub enum After
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq)] pub enum After :: Done
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq)] pub enum After :: Left
+crate::photos_locked: #[derive(Clone, Copy, Debug, PartialEq)] pub enum After :: Nothing
 crate::photos_locked: impl Its
 crate::photos_locked: impl OfSitting for Pending
 crate::photos_locked: impl PhotosLockedExt for Device
 crate::photos_locked: impl Place<'_>
-crate::photos_locked: pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<(), String>
-crate::photos_locked: pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, now: u64, going: &dyn Fn() -> bool) -> Result<(), String>
+crate::photos_locked: pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<After, String>
+crate::photos_locked: pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, now: u64, going: &dyn Fn() -> bool) -> Result<After, String>
 crate::photos_locked: pub struct To<'a>
 crate::photos_locked: pub struct To<'a> :: pub adder: &'a SigningKey
 crate::photos_locked: pub struct To<'a> :: pub boxes: &'a[(u64, String)]
@@ -229,10 +236,12 @@ crate::photos_phone: impl Passing<'_>
 crate::photos_phone: impl PhotosPhoneExt for Device
 crate::photos_phone: impl Take for Backup<'_>
 crate::photos_phone: pub trait Phone
+crate::photos_phone: pub trait Phone :: fn arm(&self, _how: Option<(bool, bool)>)
 crate::photos_phone: pub trait Phone :: fn keys(&self) -> Option<&dyn crate::photos_locked::Keys>
 crate::photos_phone: pub trait Phone :: fn list(&self) -> Result<Vec<Listed>, String>
 crate::photos_phone: pub trait Phone :: fn now(&self) -> Result<Now, String>
 crate::photos_phone: pub trait Phone :: fn open(&self, uri: &str) -> Picking
+crate::photos_phone: pub trait Phone :: fn stop(&self)
 crate::photos_phone: pub trait PhotosPhoneExt
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_pass(&self, phone: &dyn Phone, now: i64)
 crate::photos_phone: pub trait PhotosPhoneExt :: fn phone_backup_set(&self, phone: &dyn Phone, action: &Value) -> Result<Value, String>

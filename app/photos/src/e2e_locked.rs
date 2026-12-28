@@ -2,7 +2,7 @@
 //! (photos_locked.rs), on made-up devices with a box on this disk
 use crate::e2e::APhone;
 use crate::e2e_filing::*;
-use crate::photos_locked::{run, turn, Keys, To};
+use crate::photos_locked::{run, turn, After, Keys, To};
 use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_storage::boxes::{DirStore, PieceStore};
@@ -42,12 +42,12 @@ impl Phone {
         self.d().phone_backup_pass(&self.gallery, self.now.get() as i64);
     }
     // a run while locked, with this many steps
-    fn locked(&self, steps: usize) {
+    fn locked(&self, steps: usize) -> After {
         let left = Cell::new(steps);
         let folder = self.t._w.tmp.path().join("box");
         let reach = |to: &To| -> Vec<(u64, Box<dyn DropBox>)> { assert!(to.shows.starts_with("adder."), "nothing to show a relay"); to.boxes.iter().map(|(p, _)| (*p, Box::new(AtDisk(DirStore::open(&folder).unwrap())) as Box<dyn DropBox>)).collect() };
         let going = || { let n = left.get(); left.set(n.saturating_sub(1)); n > 0 };
-        run(&self.d().dir, &Key, &self.gallery, &reach, self.now.get(), &going).unwrap();
+        run(&self.d().dir, &Key, &self.gallery, &reach, self.now.get(), &going).unwrap()
     }
     fn uploads(&self) -> usize { self.t.store.list("drops/").unwrap().iter().filter(|n| n.ends_with("/header")).count() }
     fn kept(&self) -> Vec<std::path::PathBuf> { std::fs::read_dir(self.d().dir.join("photos/locked")).unwrap().map(|f| f.unwrap().path()).filter(|f| f.is_file()).collect() }
@@ -60,7 +60,7 @@ fn a_locked_phones_photos_are_filed_in_by_another_device_and_sent_once() {
     let p = phone();
     // before any unlock since it was turned on there is nothing to send with
     p.gallery.has("DCIM/Camera", "a.jpg", &jpeg(10));
-    p.locked(100);
+    assert_eq!(p.locked(100), After::Nothing);
     assert_eq!(p.t.left(), 0);
     p.unlocked();
     assert_eq!(count(p.d()), 1, "sent by the unlocked phone itself");
@@ -70,10 +70,9 @@ fn a_locked_phones_photos_are_filed_in_by_another_device_and_sent_once() {
     p.gallery.has("Pictures/Screenshots", "shot.png", b"not chosen");
     // not while the unlocked app's backup goes on
     let theirs = turn(&p.d().dir, true).unwrap();
-    p.locked(100);
-    assert_eq!(p.t.left(), 0);
+    assert_eq!((p.locked(100), p.t.left()), (After::Left, 0));
     drop(theirs);
-    p.locked(100);
+    assert_eq!(p.locked(100), After::Done);
     assert_eq!(p.uploads(), 1);
     p.locked(100);
     assert_eq!(p.uploads(), 1, "and once");
@@ -111,7 +110,7 @@ fn a_file_half_sent_is_given_up_at_the_unlock_and_sent_by_the_unlocked_phone() {
     p.unlocked();
     p.gallery.has("DCIM/Camera", "b.jpg", &jpeg(20));
     // stopped after its first part, no header yet
-    p.locked(1);
+    assert_eq!(p.locked(1), After::Left);
     assert_eq!((p.t.left(), p.uploads()), (1, 0));
     let half = p.t.store.list("drops/").unwrap();
     p.t.until(p.d(), "never sent", || { p.unlocked(); count(p.d()) == 1 });
@@ -155,7 +154,7 @@ fn a_locked_phone_goes_by_the_persons_settings_and_the_grants_end() {
     p.gallery.says(|n| n.unmetered = true);
     let now = p.now.get();
     p.now.set(now + 30 * DAY);
-    p.locked(100);
+    assert_eq!(p.locked(100), After::Nothing);
     assert_eq!(p.t.left(), 0, "a month without an unlock");
     p.now.set(now);
     p.d().phone_backup_set(&p.gallery, &serde_json::json!({ "on": false })).unwrap();

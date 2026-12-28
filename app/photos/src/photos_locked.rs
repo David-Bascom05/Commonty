@@ -124,8 +124,19 @@ impl Place<'_> {
 }
 fn place<'a>(dir: &Path, keys: &'a dyn Keys) -> Place<'a> { Place { dir: dir.join("photos").join("locked"), keys } }
 
+/// How a run ended
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum After {
+    /// everything there is to send is sent
+    Done,
+    /// stopped, or no box took more: the rest goes at a later run
+    Left,
+    /// nothing is set up to send with, until the next unlock
+    Nothing,
+}
+
 /// A run over the network, on a transport of its own that is closed at its end
-pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, now: u64, going: &dyn Fn() -> bool) -> Result<(), String> {
+pub fn send(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, now: u64, going: &dyn Fn() -> bool) -> Result<After, String> {
     let way = OnceCell::new();
     let reach = |to: &To| match Way::open(to.adder, to.boxes, to.relays, to.shows) {
         Ok(w) => way.get_or_init(|| w).boxes(&to.owner, to.boxes),
@@ -149,17 +160,18 @@ pub(crate) fn turn(dir: &Path, wait: bool) -> Result<Option<std::fs::File>, Stri
 
 /// One run of a locked phone, as far as `going` lets it: first what was begun,
 /// then what is new in the chosen folders. `dir` is the app's own folder.
-pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<(), String> {
-    let Some(_turn) = turn(dir, false)? else { return Ok(()) };
+pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u64, going: &dyn Fn() -> bool) -> Result<After, String> {
+    let Some(_turn) = turn(dir, false)? else { return Ok(After::Left) };
     let at = place(dir, keys);
-    let Some(mut k) = at.state()? else { return Ok(()) };
-    let Some(may) = k.may.clone().filter(|m| now < m.ends) else { return Ok(()) };
+    let Some(mut k) = at.state()? else { return Ok(After::Nothing) };
+    let Some(may) = k.may.clone().filter(|m| now < m.ends) else { return Ok(After::Nothing) };
+    if !k.set.on { return Ok(After::Nothing); }
     let is = phone.now()?;
     let ready = |set: &Settings| going() && phone.now().is_ok_and(|n| n.allowed != "none" && waits(set, &n).is_none());
-    if !k.set.on || !ready(&k.set) { return Ok(()); }
+    if !ready(&k.set) { return Ok(After::Left); }
     let adder = SigningKey::from_bytes(&k.adder);
     let boxes = reach(&To { owner: may.owner, adder: &adder, boxes: &may.boxes, relays: &may.relays, shows: &may.shows });
-    if boxes.is_empty() { return Ok(()); }
+    if boxes.is_empty() { return Ok(After::Left); }
     let boxes: Vec<(u64, &dyn DropBox)> = boxes.iter().map(|(p, b)| (*p, b.as_ref())).collect();
     let listed = phone.list()?;
     let one = |k: &mut Kept, id: &str, mut u: Upload, l: &Listed| -> Result<bool, String> {
@@ -191,7 +203,7 @@ pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u
         let Some(l) = listed.iter().find(|l| its.is(l)) else { continue };
         let Some(b) = at.get(&id)? else { continue };
         let u = Upload::decode(&b).map_err(|e| e.to_string())?;
-        if !one(&mut k, &id, u, l)? { return Ok(()); }
+        if !one(&mut k, &id, u, l)? { return Ok(After::Left); }
     }
     for l in &listed {
         let Some(size) = l.size else { continue };
@@ -209,9 +221,9 @@ pub fn run(dir: &Path, keys: &dyn Keys, phone: &dyn Phone, reach: &Reach, now: u
         at.put(&id, &u.encode())?;
         k.files.insert(id.clone(), Its { path, size, modified: l.modified, sha: hex::encode(u.sha256()), sent: false, waits: None });
         at.keep(&k)?;
-        if !one(&mut k, &id, u, l)? { return Ok(()); }
+        if !one(&mut k, &id, u, l)? { return Ok(After::Left); }
     }
-    Ok(())
+    Ok(After::Done)
 }
 
 /// The files that wait to be filed in: the backup of an unlocked phone leaves

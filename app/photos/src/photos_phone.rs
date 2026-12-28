@@ -55,6 +55,10 @@ pub trait Phone {
     fn open(&self, uri: &str) -> Picking;
     /// The phone's own key, where it sends while locked too (photos_locked.rs)
     fn keys(&self) -> Option<&dyn crate::photos_locked::Keys> { None }
+    /// A run while locked, still under way, ends after its next part
+    fn stop(&self) {}
+    /// It sends while locked, on Wi-Fi alone and at the charger alone as set; or not
+    fn arm(&self, _how: Option<(bool, bool)>) {}
 }
 /// Opens one of the gallery's files, each time from its start
 pub type Picking = Arc<dyn Fn() -> std::io::Result<std::fs::File> + Send + Sync>;
@@ -192,12 +196,16 @@ impl PhotosPhoneExt for Device {
         // one pass at a time, and none beside a run while locked: such a one
         // ends at its next part
         let Some(_one) = Passing::begin(&sitting) else { return };
+        phone.stop();
         let _turn = match crate::photos_locked::turn(&self.dir, true) {
             Ok(turn) => turn,
             Err(e) => return eprintln!("photos: no backup from this phone now: {e}"),
         };
         // first what became of the files sent while locked
-        if phone.keys().is_some_and(|keys| !self.phone_locked_settle(keys, now.max(0) as u64)) { return; }
+        if let Some(keys) = phone.keys() {
+            if !self.phone_locked_settle(keys, now.max(0) as u64) { return; }
+            phone.arm(read::<Settings>(self, SETTINGS).ok().filter(|s| s.on).map(|s| (s.wifi, s.charging)));
+        }
         let once = || {
             // off, nothing of the gallery is read
             if !read::<Settings>(self, SETTINGS)?.on { return Ok(true); }
@@ -306,6 +314,13 @@ impl Phone for ThisPhone {
     fn open(&self, uri: &str) -> Picking {
         let uri = uri.to_string();
         Arc::new(move || commonty_app_device::android::gallery_open(&uri))
+    }
+    fn keys(&self) -> Option<&dyn crate::photos_locked::Keys> { Some(&crate::photos_job::PhoneKey) }
+    fn stop(&self) {
+        if let Err(e) = commonty_app_device::android::photos_stop() { eprintln!("photos: a run while locked goes on to its end: {e}"); }
+    }
+    fn arm(&self, how: Option<(bool, bool)>) {
+        if let Err(e) = commonty_app_device::android::photos_arm(how) { eprintln!("photos: sending while locked is not armed: {e}"); }
     }
 }
 

@@ -986,8 +986,8 @@ Existing history behavior (subject to the retention requirement above):
 
 ## Uploads of a locked phone
 
-What a box does for a phone's add key ([add-key.md](add-key.md)). No phone
-makes one yet: this is the boxes' part, `core/storage/net/src/adders.rs`, by
+What a box does for a phone's add key ([add-key.md](add-key.md)): this is
+the boxes' part, `core/storage/net/src/adders.rs`, by
 the rule in `core/storage/store/src/adder.rs`.
 
 The phone's side is in two files of storage and one of Photos. In
@@ -1009,8 +1009,16 @@ is a day old, and looks at each file sent while locked: filed in, it counts as
 backed up, also if its photo was deleted since; half sent, or at no box whole
 for a week, it is given up on the list first and then sent by the unlocked
 phone. Until one of these is so the unlocked backup leaves the file alone. A
-run and that backup take turns by a lock on `photos/locked.turn`. No
-phone has such a key yet (`Phone::keys`), so none of this runs.
+run and that backup take turns by a lock on `photos/locked.turn`.
+
+On Android (`app/android`, PhotosJob.kt; `app/photos/src/photos_job.rs`) jobs of
+the system's scheduler start a run: at a random time within the hour after the
+gallery changed or the app locked, once there is Wi-Fi or the charger as set.
+A look twice a day, which also follows a restart of the phone, sets them up
+again. They run in a process of their own, which holds nothing of the unlocked
+app, and only while the app is locked. Each file in `photos/locked/` is sealed
+under a key of its own, and that one under a key in the phone's keystore. An
+unlock ends a run after its next part.
 
 - One of the account's devices puts the grant at `adders/<add key>` in the
   account's space, signed by the phone it is for. The box takes it only from

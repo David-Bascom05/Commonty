@@ -24,6 +24,8 @@ pub mod photos_phone;
 pub mod photos_draft;
 pub mod photos_filing;
 pub mod photos_locked;
+#[cfg(any(target_os = "android", test))]
+mod photos_job;
 pub mod photos_fit;
 pub mod photos_glance;
 pub mod photos_import;

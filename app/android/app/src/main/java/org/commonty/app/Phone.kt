@@ -339,6 +339,63 @@ object Phone {
         return openFile(context, uri)
     }
 
+    // Photos while locked (PhotosJob.kt): armed with {"wifi", "charging"}, or
+    // "" where nothing is to be sent; "stop" ends a run under way
+    @JvmStatic
+    fun photosArm(context: Context, how: String): String = try {
+        when (how) {
+            "" -> PhotosJob.disarm(context)
+            "stop" -> PhotosJob.stop(context)
+            else -> JSONObject(how).let { PhotosJob.arm(context, it.getBoolean("wifi"), it.getBoolean("charging")) }
+        }
+        ok()
+    } catch (e: Exception) {
+        failure(e.message)
+    }
+
+    private const val PHOTOS_KEY = "commonty-photos-locked"
+
+    // The phone's own key for them, in its keystore: no person is needed, and
+    // it is of use on this phone only. The app's files, and so what it opens,
+    // are there from the first unlock of the phone since a restart
+    private fun photosKey(): javax.crypto.SecretKey {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(PHOTOS_KEY, null) as? javax.crypto.SecretKey)?.let { return it }
+        val both = android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            android.security.keystore.KeyGenParameterSpec.Builder(PHOTOS_KEY, both)
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    // {"bytes": base64}: a file's own key sealed under it, or opened again
+    @JvmStatic
+    fun photosSeal(@Suppress("UNUSED_PARAMETER") context: Context, plain: String): String = try {
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, photosKey())
+        bytes(c.iv + c.doFinal(android.util.Base64.decode(plain, android.util.Base64.NO_WRAP)))
+    } catch (e: Exception) {
+        failure("the phone's keystore: ${e.message}")
+    }
+
+    @JvmStatic
+    fun photosOpen(@Suppress("UNUSED_PARAMETER") context: Context, sealed: String): String = try {
+        val b = android.util.Base64.decode(sealed, android.util.Base64.NO_WRAP)
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, photosKey(), javax.crypto.spec.GCMParameterSpec(128, b.copyOfRange(0, 12)))
+        bytes(c.doFinal(b.copyOfRange(12, b.size)))
+    } catch (e: Exception) {
+        failure("the phone's keystore: ${e.message}")
+    }
+
+    private fun bytes(b: ByteArray): String =
+        JSONObject().put("bytes", android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP)).toString()
+
     // "New mail", without who or what: the lock screen may show it
     @JvmStatic
     fun notifyMail(context: Context, howMany: String): String {
@@ -500,6 +557,12 @@ object Phone {
     fun setUnlocked(context: Context, now: String): String {
         unlocked = now == "true"
         MainActivity.activity()?.let { a -> a.runOnUiThread { secure(a) } }
+        // Photos: the unlocked app sends by itself, the locked phone after it
+        try {
+            if (unlocked) PhotosJob.stop(context) else PhotosJob.locked(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "photos while locked: ${e.message}")
+        }
         val service = Intent(context, UnlockedService::class.java)
         if (now == "true") askNotifications(context)
         return try {
