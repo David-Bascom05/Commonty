@@ -137,15 +137,18 @@
 .ph-page.ph-full { height: calc(100vh - var(--header)); min-height: 0; overflow: hidden; }
 .ph-full .ph-main { height: 100%; padding-bottom: 24px; }
 .ph-cards { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.ph-cards.backup { grid-template-rows: minmax(0, 1fr) auto; }
 .ph-cards.import { grid-template-rows: auto minmax(0, 1fr); }
 .ph-cards > .wide { grid-column: 1 / -1; }
 .ph-cards > .fill { min-height: 0; overflow: auto; }
+/* Backup and Trash is higher than a low window: one page that scrolls */
+.ph-page.ph-full.ph-grows { height: auto; min-height: calc(100vh - var(--header)); overflow: visible; }
+.ph-grows .ph-main { height: auto; }
+.ph-cards.backup { grid-template-rows: 1fr auto; }
 .ph-card .ph-tools { margin-top: auto; padding-top: 6px; }
 .ph-folders { display: flex; flex-direction: column; }
 .ph-folders .ph-line { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .ph-line { display: flex; align-items: center; gap: 12px; }
-.ph-line span { flex: 1; }
+.ph-line > span { flex: 1; }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 /* its tools are in rows here: a line between two is no line between them */
 @media (max-width: 1080px) { .ph-ed-strip .ph-ed-line { display: none; } }
