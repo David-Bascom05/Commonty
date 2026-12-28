@@ -7,6 +7,7 @@
 import { invoke, isOpen, status, settingsWrite } from "./app.js";
 
 let spaces = null;
+let invited = [];
 let picked;
 const watchers = new Set();
 
@@ -16,6 +17,9 @@ const colours = ["green", "navy", "amber", "teal", "plum"];
 export function spaceList() {
   return (spaces ?? []).map((s, i) => ({ ...s, colour: colours[i % colours.length] }));
 }
+
+// the organisations this person is invited to, and not in yet
+export function invitations() { return invited; }
 
 // the current space; none while the list is not read, or with nothing but one's own
 export function currentSpace() {
@@ -41,10 +45,11 @@ export async function loadSpaces() {
   if (!isOpen() || !status.account || !status.organisations) return;
   try {
     const r = await invoke("org", { action: { do: "spaces" } });
-    const was = JSON.stringify([spaces, currentSpace()?.id]);
+    const was = JSON.stringify([spaces, invited, currentSpace()?.id]);
     spaces = r.spaces;
+    invited = r.invited ?? [];
     picked ??= r.current;
-    if (JSON.stringify([spaces, currentSpace()?.id]) !== was) for (const f of watchers) f();
+    if (JSON.stringify([spaces, invited, currentSpace()?.id]) !== was) for (const f of watchers) f();
   } catch { /* the switcher shows once the list is read */ }
 }
 

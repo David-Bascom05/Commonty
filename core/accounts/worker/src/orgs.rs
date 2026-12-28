@@ -808,7 +808,7 @@ impl Book {
 
     // a stored value the object read because a request needed it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
-        if key.starts_with(SNAPSHOT) || key.starts_with(crate::invited::STORED) {
+        if [SNAPSHOT, crate::invited::STORED, crate::invited::YES].iter().any(|p| key.starts_with(p)) {
             self.cold.insert(key.to_string(), value.unwrap_or_default());
         }
     }
@@ -1039,12 +1039,25 @@ impl Book {
         } else {
             self.cold.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.clone()).collect()
         };
-        let list: Vec<Value> = keys
+        let ids: Vec<Key> = keys.iter().filter_map(|k| hex32(k.strip_prefix(&prefix)?).ok()).filter(|id| self.index.contains_key(id)).collect();
+        // whether somebody said yes to coming in (invited.rs)
+        let yes = match self.said_yes(&ids) {
+            Ok(y) => y,
+            Err(ask) => {
+                self.listed = Some((prefix, keys));
+                return Ok(ask);
+            }
+        };
+        let list: Vec<Value> = ids
             .iter()
-            .filter_map(|k| hex32(k.strip_prefix(&prefix)?).ok())
-            .filter_map(|id| {
-                let ix = self.index.get(&id)?;
-                Some(json!({ "record": hex::encode(id), "whose": hex::encode(ix.whose), "kind": kind_name(ix.kind) }))
+            .zip(yes)
+            .filter_map(|(id, yes)| {
+                let ix = self.index.get(id)?;
+                let mut v = json!({ "record": hex::encode(id), "whose": hex::encode(ix.whose), "kind": kind_name(ix.kind) });
+                if yes {
+                    v["accepted"] = json!(true);
+                }
+                Some(v)
             })
             .collect();
         Ok(Reply::json(json!(list)))
@@ -1062,7 +1075,7 @@ impl Book {
                 book.pages.insert(k, v);
                 continue;
             }
-            if [SNAPSHOT, MARK, crate::invited::STORED, crate::invited::MARK].iter().any(|p| k.starts_with(p)) {
+            if [SNAPSHOT, MARK, crate::invited::STORED, crate::invited::MARK, crate::invited::YES].iter().any(|p| k.starts_with(p)) {
                 book.cold.insert(k, v);
                 continue;
             }

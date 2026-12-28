@@ -18,6 +18,8 @@ pub struct Listed {
     pub record: Key,
     pub whose: Key,
     pub kind: String,
+    /// somebody said yes to being in it and is not in yet
+    pub accepted: bool,
 }
 
 /// An invitation, as the Worker lists it
@@ -166,10 +168,14 @@ impl Users {
     /// Whoever said yes to an invitation of this record is taken in, by
     /// `account`. Both signatures count, not the service's word: the inviter
     /// may make the change now, and the person neither came nor went since.
-    /// How many came in
+    /// How many came in; none at a service from before there were invitations
     pub fn access_take_in(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<usize, String> {
         let mut came = 0;
-        for i in self.access_invited(Some(record), account, by)?.into_iter().filter(|i| i.what.yes.is_some()) {
+        let all = match self.access_invited(Some(record), account, by) {
+            Err(e) if e.contains("(404)") => return Ok(0),
+            other => other?,
+        };
+        for i in all.into_iter().filter(|i| i.what.yes.is_some()) {
             let ch = self.access_read(record, account, by)?;
             let Ok(Parsed::Op(op)) = op_from(&i.what.op) else { continue };
             let inviter = hex32(&i.what.account)?;
@@ -195,6 +201,19 @@ impl Users {
         Ok(came)
     }
 
+    // for tests elsewhere: somebody is invited to `op`, says yes and is taken in
+    #[doc(hidden)]
+    pub fn comes_in(&self, record: &Key, boss: (&Key, &dyn Speaker), who: (&Key, &dyn Speaker), op: &Value) -> Result<(), String> {
+        let (_, next) = self.access_state(record, boss.0, boss.1)?;
+        self.access_invite(record, next, who.0, op, boss.0, boss.1)?;
+        let i = self.access_invited(None, who.0, who.1)?.into_iter().find(|i| i.record == *record).ok_or("no invitation")?;
+        self.access_answer(&i, Say::Accept, who.0, who.1)?;
+        match self.access_take_in(record, boss.0, boss.1)? {
+            1 => self.access_read(record, boss.0, boss.1).map(|_| ()),
+            n => Err(format!("{n} came in")),
+        }
+    }
+
     // The records the account belongs to.
     pub fn access_mine(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Vec<Listed>, String> {
         let sig = by.sign(&mine_bytes(&self.owner(), account, &by.public(), now));
@@ -214,6 +233,7 @@ impl Users {
                     record: hex32(r["record"].as_str().unwrap_or_default())?,
                     whose: hex32(r["whose"].as_str().unwrap_or_default())?,
                     kind: r["kind"].as_str().unwrap_or_default().to_string(),
+                    accepted: r["accepted"] == true,
                 })
             })
             .collect()

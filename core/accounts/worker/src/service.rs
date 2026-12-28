@@ -974,6 +974,7 @@ impl Service {
                 || k.starts_with(crate::orgs::INDEX)
                 || k.starts_with(crate::invited::STORED)
                 || k.starts_with(crate::invited::MARK)
+                || k.starts_with(crate::invited::YES)
             {
                 access.push((k, v));
                 continue;

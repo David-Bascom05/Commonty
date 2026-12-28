@@ -122,8 +122,7 @@ impl World {
         u.sign_up(&bob.account, "bob", bob.keys.signer(), bob.device(), None).unwrap();
         let acme = u.found(&a, alice.device(), "acme").unwrap();
         let record = u.access_create(&a, alice.device(), &acme, AccessKind::Work).unwrap();
-        let (_, next) = u.access_state(&record, &a, alice.device()).unwrap();
-        u.access_change(&record, next, &a, alice.device(), &json!({"do": "add", "key": hex::encode(bob.id()), "role": "member"})).unwrap();
+        u.comes_in(&record, (&a, alice.device()), (&bob.id(), bob.device()), &json!({"do": "add", "key": hex::encode(bob.id()), "role": "member"})).unwrap();
         let signers = Signers { owner: fleet, admins, names: public(&key(NAMES)), controller: public(&key(CONTROLLER)) };
         World { u, local, alice, bob, acme, record, signers }
     }

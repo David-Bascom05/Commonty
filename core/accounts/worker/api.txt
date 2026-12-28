@@ -9,6 +9,7 @@ crate: pub mod declared
 crate: pub mod fleet
 crate: pub mod guestbook
 crate: pub mod held
+crate: pub mod invited
 crate: pub mod limits
 crate: pub mod mailside
 crate: pub mod mls
@@ -476,6 +477,43 @@ crate::held: pub fn read_token(users: &VerifyingKey, t: &str) -> Option<Ask>
 crate::held: pub fn token(users: &ed25519_dalek::SigningKey, ask: &Ask) -> String
 crate::held::hexkey: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Key, D::Error>
 crate::held::hexkey: pub fn serialize<S: Serializer>(k: &Key, s: S) -> Result<S::Ok, S::Error>
+crate::invited: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say
+crate::invited: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Accept
+crate::invited: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Decline
+crate::invited: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Invite
+crate::invited: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Withdraw
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invitation
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invitation :: pub account: String
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invitation :: pub at: u64
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invitation :: pub op: String
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invitation :: pub said: Said
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invitation :: pub since: u64
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invitation :: pub yes: Option<Said>
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Said
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Said :: pub at: u64
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Said :: pub by: String
+crate::invited: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Said :: pub signature: String
+crate::invited: impl Book
+crate::invited: impl Book :: pub fn invite(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure>
+crate::invited: impl Book :: pub fn invited(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure>
+crate::invited: impl Invitation
+crate::invited: impl Invitation :: pub fn checks(&self, owner: &Key, st: &State, record: &Key, person: &Key) -> bool
+crate::invited: impl Writes
+crate::invited: pub const LASTS: u64
+crate::invited: pub const LISTED: usize
+crate::invited: pub const MARK: &str
+crate::invited: pub const READ_DOMAIN: &[u8]
+crate::invited: pub const STEP_DOMAIN: &[u8]
+crate::invited: pub const STORED: &str
+crate::invited: pub const WAITING: usize
+crate::invited: pub const YES: &str
+crate::invited: pub fn inside(a: &Access, k: &Key) -> bool
+crate::invited: pub fn mark_key(record: &Key, person: &Key) -> String
+crate::invited: pub fn read_bytes(owner: &Key, record: Option<&Key>, account: &Key, by: &Key, at: u64) -> Vec<u8>
+crate::invited: pub fn step_bytes(owner: &Key, record: &Key, person: &Key, say: Say, op: &str, since: u64, account: &Key, by: &Key, at: u64) -> Vec<u8>
+crate::invited: pub fn stored_key(person: &Key, record: &Key) -> String
+crate::invited: pub fn taken_in(a: &Access, after: &Access, op: &Op) -> Vec<Key>
+crate::invited: pub fn yes_key(record: &Key) -> String
 crate::limits: #[derive(Default)] pub struct Limits
 crate::limits: impl Limits
 crate::limits: impl Limits :: pub fn guest_sign_up(&mut self, inviter: &[u8; 32], guest: &[u8; 32], source: Option<&str>, pending: u32, now: u64) -> bool
@@ -647,6 +685,7 @@ crate::orgs: #[derive(Clone, Debug, Default)] pub struct Book :: pub index: BTre
 crate::orgs: #[derive(Clone, Debug, Default)] pub struct Book :: pub latest_at: u64
 crate::orgs: #[derive(Clone, Debug, Default)] pub struct Book :: pub listed: Option<(String, Vec<String>)>
 crate::orgs: #[derive(Clone, Debug, Default)] pub struct Book :: pub pages: BTreeMap<String, String>
+crate::orgs: #[derive(Clone, Debug, Default)] pub struct Book :: pub reads: bool
 crate::orgs: #[derive(Clone, Debug, Default)] pub struct Book :: pub snapshot_max: Option<usize>
 crate::orgs: #[derive(Clone, Debug, Default)] pub struct Book :: pub whose: BTreeMap<Key, Key>
 crate::orgs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Change

@@ -29,6 +29,9 @@ pub const READ_DOMAIN: &[u8] = b"commonty access invitations v1\n";
 pub const STORED: &str = "~i:";
 /// `~j:<record>:<person>`: that there is one
 pub const MARK: &str = "~j:";
+/// `~k:<record>`: somebody said yes and is not in yet; said with the records
+/// an account belongs to, so no device asks for it
+pub const YES: &str = "~k:";
 /// How long one is good for, and the yes to it
 pub const LASTS: u64 = 30 * 24 * 60 * 60;
 /// Invitations of one record that wait at once
@@ -173,6 +176,10 @@ pub fn mark_key(record: &Key, person: &Key) -> String {
     format!("{MARK}{}:{}", hex::encode(record), hex::encode(person))
 }
 
+pub fn yes_key(record: &Key) -> String {
+    format!("{YES}{}", hex::encode(record))
+}
+
 fn no(why: &str) -> Failure {
     Failure::Access(why.into())
 }
@@ -220,6 +227,17 @@ impl Book {
     // the stored invitations under `keys`, or a reply that asks for them. On
     // Cloudflare each was read for this answer and is not kept after it
     fn invitations(&mut self, keys: &[String]) -> Result<Vec<Option<Invitation>>, Reply> {
+        Ok(self.values(keys)?.into_iter().map(|v| serde_json::from_str(&v?).ok()).collect())
+    }
+
+    // which of `records` somebody said yes to and is not in yet, or a reply
+    // that asks for it
+    pub(crate) fn said_yes(&mut self, records: &[Key]) -> Result<Vec<bool>, Reply> {
+        let keys: Vec<String> = records.iter().map(yes_key).collect();
+        Ok(self.values(&keys)?.into_iter().map(|v| v.is_some_and(|v| !v.is_empty())).collect())
+    }
+
+    fn values(&mut self, keys: &[String]) -> Result<Vec<Option<String>>, Reply> {
         let lean = self.lean();
         if lean {
             let need: Vec<String> = keys.iter().filter(|k| !self.cold.contains_key(*k)).cloned().collect();
@@ -232,7 +250,6 @@ impl Book {
         Ok(keys
             .iter()
             .map(|k| if lean { self.cold.remove(k) } else { self.cold.get(k).cloned() })
-            .map(|v| serde_json::from_str(&v?).ok())
             .collect())
     }
 
@@ -366,6 +383,7 @@ impl Book {
         match r.say {
             Say::Accept => {
                 i.yes = Some(Said { by: r.by, at: r.at, signature: r.signature });
+                out.writes.put.insert(yes_key(&record), "1".into());
                 out.writes.put.insert(slot, serde_json::to_string(&i).map_err(|_| bad())?);
             }
             Say::Withdraw => {
@@ -427,11 +445,13 @@ impl Book {
             Err(ask) => return Ok(ask),
         };
         let mut list = Vec::new();
+        let mut yes = false;
         for ((rec, person), i) in of.iter().zip(found) {
             let (Some(i), Some(ix)) = (i.filter(|i| !i.over(now)), self.index.get(rec)) else {
                 out.writes.uninvite(rec, person);
                 continue;
             };
+            yes |= i.yes.is_some();
             if let Some(h) = &held {
                 let may = matches!(op_from(&i.op), Ok(Parsed::Op(op)) if made(&h.access, &account, &op, now).is_ok());
                 if !may && i.account != r.account {
@@ -443,6 +463,10 @@ impl Book {
                 "person": hex::encode(person), "invitation": i,
             }));
         }
+        // nobody left who said yes: said no longer
+        if let Some(id) = record.filter(|_| !yes) {
+            out.writes.delete.push(yes_key(&id));
+        }
         out.body = json!(list).to_string();
         Ok(self.wrote(out))
     }
@@ -451,7 +475,7 @@ impl Book {
     /// what the caller deletes. The marks other records have of it go when
     /// they are next listed
     pub(crate) fn forget_invited(&mut self, owner: &Key, account: &Key, w: &mut Writes) {
-        for p in [format!("{STORED}{}:", hex::encode(account)), format!("{MARK}{}:", hex::encode(record_id(owner, account)))] {
+        for p in [format!("{STORED}{}:", hex::encode(account)), format!("{MARK}{}:", hex::encode(record_id(owner, account))), yes_key(&record_id(owner, account))] {
             self.cold.retain(|k, _| !k.starts_with(&p));
             w.delete_prefix.push(p);
         }

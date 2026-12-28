@@ -2081,7 +2081,7 @@ fn mine(w: &mut World, account: u8, by: u8) -> Value {
     use commonty_accounts_worker::orgs::mine_bytes;
     let at = w.now;
     let sig = signing(by).sign(&mine_bytes(&fleet(), &public(account), &public(by), at));
-    w.post("/v1/access/mine", json!({ "account": hex::encode(public(account)), "by": hex::encode(public(by)),
+    ask(w, "/v1/access/mine", json!({ "account": hex::encode(public(account)), "by": hex::encode(public(by)),
         "at": at, "signature": hex::encode(sig.to_bytes()) })).unwrap()
 }
 
@@ -4505,7 +4505,7 @@ fn ask(w: &mut World, path: &str, body: Value) -> Result<Value, (u16, String)> {
         if r.need.is_empty() && r.list.is_none() {
             w.keep(&r.writes);
             if w.s.access.reads {
-                assert!(!w.s.access.cold.keys().any(|k| k.starts_with(commonty_accounts_worker::invited::STORED)), "an invitation is held after its answer");
+                assert!(!w.s.access.cold.keys().any(|k| k.starts_with(commonty_accounts_worker::invited::STORED) || k.starts_with(commonty_accounts_worker::invited::YES)), "an invitation is held after its answer");
             }
             return if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap()) } else { Err((r.status, r.body)) };
         }
@@ -4578,6 +4578,8 @@ fn nobody_comes_into_an_organisation_without_their_own_yes() {
         let as_admin = json!({"do": "add", "key": ann, "role": "admin"});
         refused(say(&mut w, &rec, 1, "accept", &as_admin, since, 1, 51), "NoInvitation");
         say(&mut w, &rec, 1, "accept", &as_member, since, 1, 51).unwrap();
+        // who may take her in is told with the records, without asking
+        assert_eq!(mine(&mut w, OWNER, 50)[0]["accepted"], true);
         assert!(invited(&mut w, Some(&rec), OWNER, 50).unwrap()[0]["invitation"]["yes"].is_object());
         refused(try_it(&mut w, 1, &as_admin), "NotAccepted");
         // asked for the same again it stands; for another, her yes is gone
@@ -4602,6 +4604,9 @@ fn nobody_comes_into_an_organisation_without_their_own_yes() {
         try_it(&mut w, 1, &as_member).unwrap();
         assert_eq!(waiting(&w), 0);
         assert_eq!(mine(&mut w, 1, 51)[0]["record"], hex::encode(rec));
+        // looked at once more, nobody who said yes waits
+        assert_eq!(invited(&mut w, Some(&rec), OWNER, 50).unwrap(), json!([]));
+        assert_eq!(mine(&mut w, OWNER, 50)[0]["accepted"], Value::Null);
         // in it, her role and grants change as before
         try_it(&mut w, 2, &json!({"do": "setRole", "key": ann, "role": "admin"})).unwrap();
         // out of it and wanted again, she is asked again

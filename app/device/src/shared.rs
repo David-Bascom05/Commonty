@@ -381,6 +381,21 @@ impl Device {
         }
         result
     }
+    /// Who said yes to an organisation comes in, by whoever of its people is
+    /// here first and may take them in: the service says so with the records
+    /// (`Listed::accepted`)
+    pub fn take_in(&self, users: &Users, records: &[commonty_accounts::access::Listed], account: &Key, way: &dyn Speaker) {
+        use commonty_accounts_core::access::{allows, Kind, Rung, Where};
+        for r in records.iter().filter(|r| r.accepted) {
+            let one = || -> Result<(), String> {
+                let a = users.access_read(&r.record, account, way)?.access;
+                if a.kind != Kind::Personal && allows(&a, account, &Where::Everything, Rung::Manage) { users.access_take_in(&r.record, account, way)?; }
+                Ok(())
+            };
+            // one that cannot be read never stops the others, nor the upkeep
+            if let Err(e) = one() { eprintln!("organisations: who said yes is not in yet: {e}"); }
+        }
+    }
     fn shared_maintenance_pass(&self) -> Result<(), String> {
         use commonty_accounts_core::access::{self, Rung, Where, Service};
         let schedule_path=self.dir.join("shared/maintenance-cycle.json");
@@ -397,6 +412,13 @@ impl Device {
             Err(e)=>return Err(e.to_string()),
         }
         let account = self.account_key()?;
+        // before the client is held, and whether or not a box is there
+        let records = {
+            let way = Way(self.with_client_lent(|c| Ok(c.device_key()))?);
+            let records = users.access_mine(&account, &way, now())?;
+            self.take_in(&users, &records, &account, &way);
+            records
+        };
         let (listed, readers, failed) = self.with_client_lent(|client| {
             let device = client.device_key();
             self.shared_inbox_key(device.as_ref(), account)?;
@@ -422,7 +444,6 @@ impl Device {
             };
             ring.set_persist(persist.clone());
             ring.publish(self.cfg.transport.as_ref())?;
-            let records = users.access_mine(&account, way.as_ref(), now())?;
             // a record that cannot be read or synced stops its own upkeep, never the
             // other spaces'; without the users service at all, everything waits
             let mut failed: std::collections::BTreeMap<Key, String> = std::collections::BTreeMap::new();

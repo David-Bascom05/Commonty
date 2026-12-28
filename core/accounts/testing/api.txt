@@ -33,3 +33,4 @@ crate: pub struct World :: pub fleet: Key
 crate: pub struct World :: pub local: Local
 crate: pub struct World :: pub record: Key
 crate: pub struct World :: pub u: Users
+crate: pub struct World :: pub ways: std::sync::Mutex<Vec<(Key, SigningKey)>>

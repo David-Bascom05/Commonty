@@ -41,7 +41,7 @@ fn private_git_packs_and_settings_survive_founder_leaving() {
         let (_, next) = users.access_state(&record, &owner, &owner_way).unwrap();
         users.access_change(&record, next, &owner, &owner_way, &op).unwrap();
     };
-    change(json!({"do":"add", "key":hex::encode(member), "role":"member"}));
+    users.comes_in(&record, (&owner, &owner_way), (&member, &member_way), &json!({"do":"add", "key":hex::encode(member), "role":"member"})).unwrap();
     let mut owner_ring = KeyRing::new(fleet, owner, Arc::new(owner_way.clone()));
     let mut member_ring = KeyRing::new(fleet, member, Arc::new(member_way.clone()));
     owner_ring.publish(&transport).unwrap();
