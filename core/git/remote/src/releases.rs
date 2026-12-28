@@ -201,6 +201,23 @@ pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Resu
     if let Some(o) = others.as_mut().filter(|_| clear) {
         o.clear.extend(copied.iter().map(|a| a.oid.clone()));
     }
+    if public {
+        // out of the clear: what was shown there and is not any more
+        let named: BTreeSet<&str> = held
+            .clear
+            .iter()
+            .filter(|(tag, o)| **tag != r.tag && !o.deleted)
+            .flat_map(|(_, o)| &o.assets)
+            .chain(r.assets.iter().filter(|_| clear))
+            .map(|a| a.oid.as_str())
+            .collect();
+        let was = held.shown(&r.tag).into_iter().flat_map(|o| &o.assets).chain(r.assets.iter().filter(|a| !clear && there.contains(&a.oid)));
+        let out: Vec<Asset> = was.filter(|a| !named.contains(a.oid.as_str())).cloned().collect();
+        crate::leaving::note(c, repo, &r.tag, &out)?;
+        for a in copied.iter().filter(|_| clear) {
+            crate::leaving::storing(c, repo, &a.oid, crate::repo::now())?;
+        }
+    }
     copy_files(c, repo, &copied, clear)?;
     let key = c.device_key();
     signed::put(area(c, repo, clear).as_mut(), &r, key.as_ref())?;
@@ -212,6 +229,9 @@ pub fn publish(c: &mut dyn Storage, repo: &str, new: New, fresh: &Fresh) -> Resu
     }
     if let Some(others) = others {
         drop_files(c, repo, &leaving, others, fresh)?;
+    }
+    if public {
+        crate::leaving::settle(c, repo);
     }
     Ok(r)
 }
@@ -289,6 +309,10 @@ fn store(c: &mut dyn Storage, repo: &str, clear: bool, name: &str, path: &Path) 
         return Err(format!("{name}: not a release file's name"));
     }
     locate(c, repo).0.ok_or("no such repository")?;
+    if clear {
+        let (oid, _) = crate::area::sha256_file(path)?;
+        crate::leaving::storing(c, repo, &oid, crate::repo::now())?;
+    }
     let (oid, size) = crate::ci::put(c, repo, clear, path)?;
     Ok(Asset { name: name.into(), oid, size })
 }
@@ -338,6 +362,9 @@ fn change_files(c: &mut dyn Storage, repo: &str, tag: &str, now: u64, fresh: &Fr
     let r = publish(c, repo, new, fresh)?;
     if let Some(others) = others {
         drop_files(c, repo, &leaving, others, fresh)?;
+        if locate(c, repo).1 {
+            crate::leaving::settle(c, repo);
+        }
     }
     Ok(r)
 }
@@ -375,13 +402,18 @@ pub fn delete(c: &mut dyn Storage, repo: &str, tag: &str, fresh: &Fresh) -> Resu
     let key = c.device_key();
     let mut files = old.assets;
     if let Some(shown) = shown {
+        crate::leaving::note(c, repo, tag, &shown.assets)?;
         signed::put(area(c, repo, true).as_mut(), &Release { name: shown.name, notes: shown.notes, ..gone.clone() }, key.as_ref())?;
         files.extend(shown.assets);
     }
     if !held.in_clear(tag) {
         signed::put(area(c, repo, false).as_mut(), &gone, key.as_ref())?;
     }
-    drop_files(c, repo, &files, others, fresh)
+    drop_files(c, repo, &files, others, fresh)?;
+    if public {
+        crate::leaving::settle(c, repo);
+    }
+    Ok(())
 }
 
 // What everything but the release `tag` names, in the clear and in the owner's

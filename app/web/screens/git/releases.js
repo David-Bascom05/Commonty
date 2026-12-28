@@ -16,6 +16,14 @@ export const fileAt = (site, tag, name) => `${site}/releases/${tag === null ? "l
 // the one the newest address gives: neither a draft nor a pre-release
 export const newestOf = (all) => all.find((r) => !r.draft && !r.prerelease) ?? null;
 
+// files to be off the boxes that one still has, or may have: until then
+// anyone who has the link may read them there
+export const stillThere = (names) => {
+  const one = names.length === 1;
+  const which = names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
+  return `${which} ${one ? "is" : "are"} not off every box yet and may still be downloaded. Commonty removes ${one ? "it" : "them"} when every box is back.`;
+};
+
 // the last argument: what the other pages of a repository use too (git.js)
 export function releasesPage(p, host, main, repo, { to, ago, size, wrong, loading, nothing, askDelete, fileOf, httpsOf }) {
   const mine = !host.web && !host.readOnly && p.owner === host.me();
@@ -109,6 +117,7 @@ export function releasesPage(p, host, main, repo, { to, ago, size, wrong, loadin
           }) : null),
         rel.notes ? el("div", { className: "notes" }, markdown(rel.notes)) : null,
         files.length ? el("div", { className: "assets" }, ...files.map((a) => fileRow(rel, a))) : null,
+        rel.behind?.length ? el("p", { className: "behind", role: "status", text: stillThere(rel.behind) }) : null,
       ].filter(Boolean));
     };
     show();

@@ -4,14 +4,14 @@
 // verdict is the page's text
 import "./kit/late.js";
 import { render, to } from "./screens/git/git.js";
-import { fileAt, newestOf } from "./screens/git/releases.js";
+import { fileAt, newestOf, stillThere } from "./screens/git/releases.js";
 
 const bad = [], asked = [], copied = [];
 const is = (got, want, what) => { if (got !== want) bad.push(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
 const release = (tag, created, more = {}) => ({ tag, name: tag, notes: "", draft: false, prerelease: false, created, assets: [], ...more });
 let kept = [release("v2-rc", 30, { prerelease: true }), release("v1", 10, { assets: [{ name: "a b.pdf", oid: "c".repeat(64), size: 1200 }] })];
 const change = (tag, f) => { kept = kept.map((r) => (r.tag === tag ? f(r) : r)); return kept.find((r) => r.tag === tag); };
-let closed = false;
+let closed = false, left = null;
 const answers = {
   repo: async (o, r) => ({ name: r, defaultBranch: "main", public: true }),
   tags: async () => [{ name: "v2" }, { name: "v2-rc" }, { name: "v1" }],
@@ -21,7 +21,7 @@ const answers = {
     if (!kept.some((x) => x.tag === tag)) kept = [release(tag, 40), ...kept];
     return change(tag, (x) => ({ ...x, name: name || tag, notes, prerelease, draft }));
   },
-  addReleaseFiles: async (r, tag) => { asked.push(`add ${tag}`); return closed ? null : change(tag, (x) => ({ ...x, assets: [...x.assets, { name: "tool.zip", oid: "d".repeat(64), size: 5 }] })); },
+  addReleaseFiles: async (r, tag) => { asked.push(`add ${tag}`); if (left) return change(tag, (x) => ({ ...x, behind: left })); return closed ? null : change(tag, (x) => ({ ...x, assets: [...x.assets, { name: "tool.zip", oid: "d".repeat(64), size: 5 }] })); },
   removeReleaseFile: async (r, tag, name) => { asked.push(`remove ${tag} ${name}`); return change(tag, (x) => ({ ...x, assets: x.assets.filter((a) => a.name !== name) })); },
 };
 const host = {
@@ -83,12 +83,23 @@ try {
   await settle();
   is(copied.join(), "https://git.commonty.org/david/garden/releases/latest/download/tool.zip", "the link to the newest");
 
+  // a box that was away has a file still: said where it was, until it is gone
+  is(work.querySelectorAll(".behind").length, 0, "nothing left on a box");
+  left = ["tool.zip"];
+  await press(card("v2"), "Add files");
+  is(card("v2").querySelector(".behind")?.textContent, stillThere(["tool.zip"]), "left on a box");
+  is(card("v1").querySelector(".behind"), null, "only at its release");
+  is(stillThere(["a", "b", "c", "d"]).startsWith("a, b, c and 1 more are"), true, "several");
+  left = [];
+  await press(card("v2"), "Add files");
+  is(card("v2").querySelector(".behind"), null, "gone from the boxes");
+
   await press(card("v1"), "More for a b.pdf");
   items().find((b) => b.textContent.includes("Delete")).click();
   await settle();
   is(asked.some((a) => a.startsWith("remove")), false, "asked first");
   await press(card("v1").querySelector(".asset"), "Delete");
   is(card("v1").querySelectorAll(".asset").length, 0, "the file is gone");
-  is(asked.join(), "new v2 true,add v2,add v2,new v2 false,remove v1 a b.pdf", "what the app was asked");
+  is(asked.join(), "new v2 true,add v2,add v2,new v2 false,add v2,add v2,remove v1 a b.pdf", "what the app was asked");
 } catch (e) { bad.push(String(e?.stack ?? e)); }
 document.getElementById("out").textContent = bad.length ? `RELEASES FAILED\n${bad.join("\n")}` : "RELEASES OK";

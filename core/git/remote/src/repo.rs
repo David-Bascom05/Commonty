@@ -539,7 +539,7 @@ pub fn reached_all(c: &dyn Storage) -> bool {
     c.current() && c.boxes().iter().any(|b| !c.removed(b.place)) && all_answer(c)
 }
 
-fn all_answer(c: &dyn Storage) -> bool {
+pub(crate) fn all_answer(c: &dyn Storage) -> bool {
     c.boxes()
         .iter()
         .filter(|b| !c.removed(b.place))
@@ -1547,6 +1547,7 @@ pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, Stri
             Err(e) => eprintln!("git: {} waits: {e}", p.repo),
         }
     }
+    crate::leaving::retry(c, seen);
 }
 
 // The Git LFS objects a repository's signed records reach name, oid ->

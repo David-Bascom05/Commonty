@@ -990,8 +990,14 @@ Threats, and the test for each:
   Drafts stay behind when a repository goes public.
 - No file goes while a record of the repository cannot be read, in either place:
   it may be the only one that names it. Deleting a release or taking a file out
-  then changes nothing and says why; publishing and adding go on, and what was
-  left goes at a later change.
+  then changes nothing and says why; publishing and adding go on.
+- What such a change could not take off the boxes (a release made a draft, a
+  file replaced, while a box is away) may still be downloaded there. The
+  release's page names the files. Before the record is written the device
+  writes them down, and the app takes them off by itself, retained versions
+  too, once every box answers and every record can be read
+  (`core/git/remote/src/leaving.rs`). A draft's file another device left in
+  the clear is found by the boxes' lists when the repository is looked at.
 - Addresses that stay, for a public repository: `/<owner>/<repo>/releases/
   download/<tag>/<file>`, and `/releases/latest/download/<file>` for the
   newest release that is neither a draft nor a pre-release (`/releases/latest`

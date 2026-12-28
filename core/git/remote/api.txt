@@ -17,6 +17,7 @@ crate: pub mod gitcli
 crate: pub mod gixops
 crate: pub mod helper
 crate: pub mod images
+crate: pub mod leaving
 crate: pub mod lfs
 crate: pub mod manual
 crate: pub mod mirrors
@@ -164,6 +165,7 @@ crate::app: impl Handed :: pub fn read(which: &str, all: impl FnOnce() -> Result
 crate::app: impl Local
 crate::app: impl Local :: pub fn bare(&self, repo: &str) -> PathBuf
 crate::app: impl Local :: pub fn beginning(&self, repo: &str) -> impl Send + 'static
+crate::app: impl Local :: pub fn clear_left(&self, c: &mut dyn Storage)
 crate::app: impl Local :: pub fn cold(&self, repo: &str) -> bool
 crate::app: impl Local :: pub fn count_about(&self, repo: &str, reference: Option<&str>) -> Result<(), String>
 crate::app: impl Local :: pub fn early(&self, a: &Action) -> Option<Result<Value, String>>
@@ -558,6 +560,10 @@ crate::images: pub fn save(c: &mut dyn Storage, owner: &str, yaml: &str, visibil
 crate::images: pub fn shown(e: &Entry) -> Value
 crate::images: pub fn update_git(c: &mut dyn Storage, owner: &str, name: &str, bare: &Path, public_repo: bool, commit: &str, now: u64) -> Result<Entry, String>
 crate::images: pub fn usable(c: &dyn Storage, owner: &str) -> Vec<Entry>
+crate::leaving: pub fn behind(c: &mut dyn Storage, repo: &str, all: &[Release]) -> Result<BTreeMap<String, BTreeSet<String>>, String>
+crate::leaving: pub fn clear(c: &mut dyn Storage, repo: &str, fresh: &Fresh, now: u64) -> Result<(), String>
+crate::leaving: pub fn retry(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>)
+crate::leaving: pub fn waits(c: &dyn Storage) -> Result<bool, String>
 crate::left_out: #[derive(Default)] pub struct Held
 crate::left_out: impl Area for Over<'_>
 crate::left_out: impl At<'_>
