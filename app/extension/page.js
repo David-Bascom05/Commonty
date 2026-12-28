@@ -3,7 +3,7 @@
 // secret before that press. What is typed is read only in a user name's field,
 // while the menu is up, to narrow it
 if (!globalThis.commonty.page) {
-  const { find, read, clear, box, ours, sends, detail } = globalThis.commonty;
+  const { find, read, clear, box, ours, sends, detail, within } = globalThis.commonty;
   let open = null; // the menu up now: { field, token, close }
   let tabbed = -Infinity;
 
@@ -51,8 +51,7 @@ if (!globalThis.commonty.page) {
 
   // the field a person right-clicked, which has the focus then
   const active = () => {
-    let a = document.activeElement;
-    while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+    const a = within(document.activeElement);
     return a?.localName === "input" || a?.localName === "textarea" ? a : null;
   };
   /** The login a person says this field is part of, where the finder saw none:
@@ -84,7 +83,7 @@ if (!globalThis.commonty.page) {
     const width = Math.min(Math.max(r.width, 300), 400);
     const below = innerHeight - r.bottom > 220 || r.top < 220;
     const css = { width: `${width}px`, left: `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`, ...(below ? { top: `${r.bottom + 6}px` } : { bottom: `${innerHeight - r.top + 6}px` }) };
-    open = { field, as, ...box("menu.html", token, css, below ? "top" : "bottom", () => { open = null; }) };
+    open = { field, as, ...box("menu.html", token, css, below ? "top" : "bottom", () => { open = null; }, field) };
   };
 
   const fresh = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""); // not randomUUID: a page over http has none
@@ -136,7 +135,7 @@ if (!globalThis.commonty.page) {
     close();
     const token = fresh();
     const f = other ? { fresh: [] } : formOf(field, as);
-    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, details: other?.kind, asked: Boolean(as) }).catch(() => null);
+    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, details: other?.kind, asked: Boolean(as), passkey: f.username || f.password ? globalThis.commontyUnder?.() : null }).catch(() => null);
     show(field, token, as); // of no height until its page has something to show
     if (await up !== true && open?.token === token) close();
   };
@@ -157,7 +156,7 @@ if (!globalThis.commonty.page) {
       offer(f.code[0]);
     }, 500);
   };
-  const target = (e) => { const t = e.composedPath()[0]; return t?.localName === "input" ? t : null; };
+  const target = (e) => { const t = within(e.composedPath()[0]); return t?.localName === "input" ? t : null; };
   const fill = (d, values) => {
     const lang = document.documentElement.lang || navigator.language;
     for (const [role, e] of Object.entries(d?.parts ?? {})) {
@@ -193,8 +192,9 @@ if (!globalThis.commonty.page) {
   }, true);
 
   const put = (e, v) => {
-    if (!e || e.readOnly || e.disabled || typeof v !== "string") return;
-    e.focus();
+    if (!e || e.disabled || typeof v !== "string") return;
+    e.focus(); // some are locked until they have it
+    if (e.readOnly) return;
     e.value = v;
     for (const t of ["input", "change"]) e.dispatchEvent(new Event(t, { bubbles: true, composed: true }));
   };
@@ -264,7 +264,12 @@ if (!globalThis.commonty.page) {
       close();
       if (f && own) {
         put(f.username, m.values.username);
+        // a page may draw the rest anew once it has the name: then the field
+        // that is in its place now
+        const anew = () => { if (f.password && !f.password.isConnected && f.username?.isConnected) f.password = form(f.username)?.password ?? f.password; };
+        anew();
         put(f.password, m.values.password);
+        if (f.password) setTimeout(() => { if (!f.password.isConnected) { anew(); if (f.password.isConnected && !f.password.value) put(f.password, m.values.password); } }, 120);
         for (const e of f.fresh) put(e, m.values.fresh);
         const code = m.values.code;
         // in boxes, one to each
@@ -275,5 +280,8 @@ if (!globalThis.commonty.page) {
       answer(Boolean(f && own));
     }
   });
-  Object.assign(globalThis.commonty, { page: true, own, active, byHand });
+  // the press that woke us, which came before these lines
+  const first = globalThis.commonty.pressed;
+  if (first?.isConnected && active() === first) offer(first);
+  Object.assign(globalThis.commonty, { page: true, own, active, byHand, pressed: null });
 }
