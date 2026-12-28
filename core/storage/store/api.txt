@@ -276,6 +276,7 @@ crate::boxes: impl DirStore :: pub fn retained_versions(&self) -> io::Result<Vec
 crate::boxes: impl DirStore :: pub fn retained_versions_for_name(&self, name:&str) -> io::Result<Vec<crate::retention::Version>>
 crate::boxes: impl DirStore :: pub fn retention_status(&self) -> io::Result<serde_json::Value>
 crate::boxes: impl DirStore :: pub fn root(&self) -> &Path
+crate::boxes: impl DirStore :: pub fn sizes(&self, prefix: &str) -> io::Result<Vec<(String, u64)>>
 crate::boxes: impl DirStore :: pub fn visit_live_names(&self, visitor:&mut dyn FnMut(String) -> io::Result<()>) -> io::Result<()>
 crate::boxes: impl DirStore :: pub fn visit_retained_versions(&self, visitor:&mut dyn FnMut(crate::retention::Version) -> io::Result<()>) -> io::Result<()>
 crate::boxes: impl DirStore :: pub fn with_authority_lock<T>(&self, operation: impl FnOnce(&DirStore) -> io::Result<T>) -> io::Result<T>

@@ -984,6 +984,30 @@ Existing history behavior (subject to the retention requirement above):
   record each owner's device signs at every sync; nothing names an owner or a
   file.
 
+## Uploads of a locked phone
+
+What a box does for a phone's add key ([add-key.md](add-key.md)). No phone
+makes one yet: this is the boxes' part, `core/storage/net/src/adders.rs`, by
+the rule in `core/storage/store/src/adder.rs`.
+
+- One of the account's devices puts the grant at `adders/<add key>` in the
+  account's space, signed by the phone it is for. The box takes it only from
+  a device that is in the account now, and only with a higher number than the
+  last it saw of that phone. The newest grant of a device in the account
+  can't be deleted, so an old one can't be shown again.
+- The key may put a part at `drops/<its own key>/<item>/<part>`, and ask
+  whether a part there is whole by its length and hash. A part is never
+  changed. For anything else it is answered as a key nobody knows. The grant
+  is looked at against the newest account link for every request.
+- The parts of all the account's phones count together against the grant's
+  half, each phone's against its own limit, and a box more than 90 % full
+  takes none. The count is read from the disk after a restart.
+- A connection of an add key is for these requests alone: the feed and every
+  other protocol close it, and it ends when the grant no longer stands.
+- Nothing of it comes through the Cloudflare relay.
+- The account's devices list, read and delete parts as they do all else in
+  their space. They put none there.
+
 ## Removing a box
 
 - A member takes one of their boxes off their account from a device of
