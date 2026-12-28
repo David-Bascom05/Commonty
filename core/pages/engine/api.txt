@@ -22,6 +22,7 @@ crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Blo
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block :: pub text: Vec<Span>
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub children: Vec<PageNode>
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub form: BTreeMap<String, String>
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub icon: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub id: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub kind: String
@@ -112,7 +113,9 @@ crate: impl Doc :: pub fn views(&self) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn waiting(&self) -> bool
 crate: impl Doc :: pub fn would_create(&self, bytes: &[u8]) -> Result<bool, Error>
 crate: impl std::fmt::Display for Error
+crate: pub const CELL: &str
 crate: pub const FIXED: &[&str]
+crate: pub const FORM: &str
 crate: pub const GROWING: &[&str]
 crate: pub const LOOK: [&str; 5]
 crate: pub fn ends(bytes: &[u8]) -> Result<Vec<u8>, Error>

@@ -79,6 +79,7 @@ crate::pages::files: impl Pages :: pub fn takes_files(&mut self, page: &str) -> 
 crate::pages::files: pub fn file_name(path: &str) -> &str
 crate::pages::files: pub fn file_parts(path: &str) -> Option<(&str, &str)>
 crate::pages::files: pub fn file_path(page: &str, name: &str) -> Result<String, String>
+crate::pages::form: impl Pages
 crate::pages::import: impl Pages
 crate::pages::import: impl Plan<'_>
 crate::pages::import: pub const MAX_FILE: usize
