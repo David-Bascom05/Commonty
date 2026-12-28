@@ -7,6 +7,7 @@
 "use strict";
 
 import "../../kit/pin.js";
+import "../../kit/button.js";
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
@@ -349,6 +350,8 @@ const VIEWS = [
 // Hidden and its photos
 let hiddenOpen = false;
 let inHidden = false;
+// Hidden, and Hidden's own Trash
+export const hiddenView = (view) => view === "hidden" || view === "hiddenTrash";
 export function nowIn(hidden) { inHidden = hidden; }
 export function leftHidden() {
   inHidden = false;
@@ -428,12 +431,14 @@ export const photos = {
   render(p) {
     const view = p.view ?? "timeline";
     photos.leave = leftHidden;
-    if (view === "hidden" && !hiddenOpen) return hiddenAsk(side("hidden"));
-    inHidden = view === "hidden";
+    if (hiddenView(view) && !hiddenOpen) return hiddenAsk(side("hidden"));
+    inHidden = hiddenView(view);
     const scroller = el("div", { className: "ph-scroll", tabIndex: 0 });
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
-    const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view];
+    const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", hiddenTrash: "Hidden photos in Trash", trash: "Trash" }[view];
+    const other = hiddenView(view) ? el("c-button", { variant: "secondary", size: "small", label: view === "hidden" ? "Trash" : "Back to Hidden",
+      onclick: () => go("photos", { view: view === "hidden" ? "hiddenTrash" : "hidden" }) }) : null;
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
@@ -449,12 +454,12 @@ export const photos = {
       ask.el.querySelector(".quiet").focus();
     } }) : null;
     const count = el("span", { className: "ph-count" });
-    const head = el("div", { className: "ph-head" }, el("h1", { text: title }), count, el("span", { className: "grow" }), empty, view === "timeline" ? add : null);
+    const head = el("div", { className: "ph-head" }, el("h1", { text: title }), count, el("span", { className: "grow" }), empty, other, view === "timeline" ? add : null);
     // quiet word on the page when the device is slow or could not answer:
     // the grid stays as it was
     const note = el("span", { className: "ph-note", role: "status" });
     head.insertBefore(note, head.querySelector(".grow"));
-    const page = el("div", { className: "ph-page ph-timeline" }, side(view), el("main", { className: "ph-main" }, head, scroller));
+    const page = el("div", { className: "ph-page ph-timeline" }, side(hiddenView(view) ? "hidden" : view), el("main", { className: "ph-main" }, head, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
     let tile = 0, cols = 1;
@@ -495,7 +500,7 @@ export const photos = {
     // a drag while some are still being made
     let glancesAt = -Infinity, reading = false;
     const readGlances = (wait = 5000) => {
-      if (view === "hidden" || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
+      if (hiddenView(view) || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
       glancesAt = performance.now();
       reading = true;
       fetch(`${base}gl/${view}`).then(async (a) => { if (a.ok) { const g = readAll(await a.arrayBuffer()); if (!left) months.set(`${view}/glances`, g); } })
@@ -787,7 +792,7 @@ export const photos = {
       summary = o.summary;
       const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
-      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" || view === "hiddenTrash" ? "Trash is empty" : "No photos yet" })); return; }
       sizer.querySelector(".empty")?.remove();
       const first = !layout.length;
       ro.observe(scroller);

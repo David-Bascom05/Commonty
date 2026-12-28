@@ -1275,14 +1275,15 @@ impl Photos {
 
     // The one place Hidden is kept out (photos.md, Browsing): every view,
     // count, month, album and picture asks here. A hidden entry shows only
-    // while Hidden is open, and the Hidden view only then.
+    // while Hidden is open, and the Hidden views only then.
     fn shown(&self, i: &Item, open: bool) -> bool { !i.hidden || open }
     fn visible(&self, view: View, open: bool) -> Vec<Entry> {
-        if view == View::Hidden && !open { return Vec::new(); }
+        if matches!(view, View::Hidden | View::HiddenTrash) && !open { return Vec::new(); }
         self.lib.items.values().filter(|i| self.shown(i, open) && match view {
             View::Timeline => !i.hidden && i.trashed.is_none(),
             View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
             View::Hidden => i.hidden && i.trashed.is_none(),
+            View::HiddenTrash => i.hidden && i.trashed.is_some(),
             View::Trash => i.trashed.is_some(),
         }).map(core::entry).collect()
     }

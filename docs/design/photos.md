@@ -677,6 +677,7 @@ with hosting and member VMs, compute.md):
   member sets (30 days by default), then it is gone. Trash can be emptied at
   any time.
 - Trash counts against storage until it is emptied.
+- A hidden photo in Trash shows in Hidden's own Trash, behind the same lock.
 
 ## Built on
 

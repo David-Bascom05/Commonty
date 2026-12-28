@@ -124,7 +124,7 @@ impl Glances {
     /// count (32 bits each, little-endian), then for every photo in the
     /// grid's order whether there is one, and its colours. Never Hidden's.
     pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String> {
-        if view == View::Hidden { return Err("no such picture".into()); }
+        if matches!(view, View::Hidden | View::HiddenTrash) { return Err("no such picture".into()); }
         let all = lib.listed(view, false);
         let mut months: Vec<(u32, u32)> = Vec::new();
         for (m, _) in &all { match months.last_mut() { Some(l) if l.0 == *m => l.1 += 1, _ => months.push((*m, 1)) } }
@@ -216,7 +216,7 @@ mod tests {
         assert!(!read(&open(dir.path())).values().any(|k| k.of.contains_key(&ids[0])), "on the disk");
         g.make(&p, &b, true, || true).unwrap();
         assert!(!read(&open(dir.path())).values().any(|k| k.of.contains_key(&ids[0])), "nor made again");
-        assert!(g.view(&p.read(), View::Hidden).is_err());
+        for hidden in [View::Hidden, View::HiddenTrash] { assert!(g.view(&p.read(), hidden).is_err()); }
         // shown again, it has one again
         p.write().change(&b, &ids[0], T + 2, |l| l.hide(&ids[0], false)).unwrap();
         g.make(&p, &b, true, || true).unwrap();
