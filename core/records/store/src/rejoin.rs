@@ -406,17 +406,15 @@ impl Syncing<'_> {
         self.append(b, crate::chain::Change::SetAside { log, count: head.count, last: head.last })
     }
 
-    /// What a box holds of this device's own batches that were sent and that
-    /// the end of their log left out
-    fn closed_out(&mut self, b: &dyn PieceStore, log: LogId, sent: u64) -> Result<BTreeMap<u64, Vec<Vec<u8>>>, Error> {
+    /// What a box holds of this device's own batches that the end of their log
+    /// left out: those sent from here, and those sent before this folder was
+    /// put back from an older copy
+    fn closed_out(&mut self, b: &dyn PieceStore, log: LogId) -> Result<BTreeMap<u64, Vec<Vec<u8>>>, Error> {
         let mut out: BTreeMap<u64, Vec<Vec<u8>>> = BTreeMap::new();
-        let cut = self.chain.access.cut(&log).map_or(sent, |c| c.0);
-        if cut >= sent {
-            return Ok(out);
-        }
+        let Some((cut, _)) = self.chain.access.cut(&log) else { return Ok(out) };
         let dir = self.keys.log_dir(&log);
         for name in self.away(|| names(b, &dir))? {
-            let Some(n) = number(&name).filter(|n| (cut..sent).contains(n)) else { continue };
+            let Some(n) = number(&name).filter(|n| *n >= cut) else { continue };
             if let Some(bytes) = self.away(|| get(b, &name))?.filter(|bytes| self.keys.signed(&log, n, &name, bytes)) {
                 out.entry(n).or_default().push(bytes);
             }
@@ -442,7 +440,7 @@ impl Syncing<'_> {
             if path.exists() {
                 // the list may not name it: this device wrote it all the same
                 self.keys.expect(&self.chain, &[self.replica.log, log]);
-                let back = self.closed_out(first, log, sent)?;
+                let back = self.closed_out(first, log)?;
                 self.keys.expect(&self.chain, &[self.replica.log, log]);
                 let gone_over = self.go_over(log, sent, listed, back);
                 self.keys.expect(&self.chain, &[self.replica.log]);
@@ -456,7 +454,14 @@ impl Syncing<'_> {
             }
             let _ = std::fs::remove_file(path);
         }
-        self.keep_local("close", &left)
+        self.keep_local("close", &left)?;
+        // a log let go of is gone over no more
+        let back = self.read_local("back");
+        let kept: Vec<u8> = back.chunks_exact(16).filter(|log| left.chunks_exact(24).any(|c| c.starts_with(log))).flatten().copied().collect();
+        if kept != back {
+            self.keep_local("back", &kept)?;
+        }
+        Ok(())
     }
 
     /// Notes what each writer has sent, and removes those silent too long
@@ -567,7 +572,8 @@ impl Store {
     fn go_over(&mut self, log: LogId, sent: u64, listed: bool, back: BTreeMap<u64, Vec<Vec<u8>>>) -> Result<(bool, u64), Error> {
         // the first box's list, read just now, does not name it: what was sent
         // counts for nobody, and is made again with the rest
-        let cut = if listed { self.chain.access.cut(&log).map_or(sent, |c| c.0).min(sent) } else { 0 };
+        let end = if listed { self.chain.access.cut(&log).map_or(sent, |c| c.0) } else { 0 };
+        let cut = end.min(sent);
         let mut old = Replica::open(log, Journal::new(journal_path(&self.dir, &log))?, self.keys.clone(), own(&self.chain, log))?;
         // the list may have been lacking when the log was left
         let counts: Vec<(LogId, u64, Vec<u8>)> = old.batches().filter(|x| x.1 < self.chain.access.upto(&x.0)).map(|(l, n, b)| (l, n, b.to_vec())).collect();
@@ -577,18 +583,31 @@ impl Store {
         let over = self.all_over(&old, cut);
         // closed below what was taken to count, by a device that had not read
         // all of it: that part is made again too
-        if cut < sent {
+        // what a damaged journal lost of that is still where it was sent, and so
+        // is what was sent before the folder was put back. Not past where a copy
+        // of this device went its own way: it makes that again itself
+        let here: Vec<(u64, Vec<u8>)> = old.batches().filter(|x| x.0 == log).map(|x| (x.1, x.2.to_vec())).collect();
+        let held = |n: u64| here.iter().any(|x| x.0 == n);
+        let apart = back.iter().find(|(n, there)| held(**n) && !there.iter().any(|s| here.contains(&(**n, s.clone())))).map_or(u64::MAX, |x| *x.0);
+        // once: the log may have to be gone over again
+        let mut done = self.read_local("back");
+        let again = done.chunks_exact(16).any(|l| l == log);
+        let back: Vec<_> = back.iter().filter(|(n, _)| !again && !held(**n) && **n < apart).collect();
+        if cut < sent || !back.is_empty() {
             old.drop_own_from(sent);
-            // what a damaged journal lost of that is still where it was sent
-            let here: Vec<u64> = old.batches().filter(|x| x.0 == log).map(|x| x.1).collect();
-            let lost = (cut..sent).any(|n| !here.contains(&n));
-            for (n, sealed) in back.iter().filter(|(n, _)| !here.contains(n)) {
+            let lost = !back.is_empty() || (cut..sent).any(|n| !held(n));
+            for (n, sealed) in back {
                 // of two, one is a copy's, which makes it again itself
                 if let [sealed] = sealed.as_slice() {
                     old.take_back(*n, sealed);
                 }
             }
-            self.remake(&old, cut, listed && !lost)?;
+            let some = lost;
+            self.remake(&old, end, listed && !lost)?;
+            if some {
+                done.extend_from_slice(&log);
+                self.keep_local("back", &done)?;
+            }
         }
         Ok((over && self.on_disk(), cut))
     }
@@ -600,7 +619,7 @@ impl Store {
     /// was never sent: the list may be lacking
     fn all_over(&self, old: &Replica<Journal, crate::seal::Keys>, from: u64) -> bool {
         let applied = self.replica.applied();
-        let covered = old.settled().is_none_or(|c| c.frontier.iter().all(|(log, h)| applied.get(log).map_or(0, |a| a.count) >= h.count));
+        let covered = old.settled().is_none_or(|c| c.frontier.iter().all(|(log, h)| applied.get(log).map_or(0, |a| a.count) >= h.count.min(self.chain.access.cut(log).map_or(u64::MAX, |c| c.0))));
         let held: std::collections::BTreeSet<(LogId, u64, &[u8])> = self.replica.batches().collect();
         let settled = self.replica.settled();
         covered && old.batches().all(|(log, n, sealed)| {
@@ -621,13 +640,22 @@ impl Store {
         let after = old.top().max(self.after());
         self.replica.raise(after);
         self.keep_local("after", &after.to_le_bytes())?;
-        self.replica.take_over(old);
+        // one that counts past where the list closed a log is not what the
+        // others stand on, if a box has another: that comes first, and what of
+        // this device's own it leaves out is made again on it
+        let past = old.settled().is_some_and(|c| c.frontier.iter().any(|(log, h)| self.chain.access.cut(log).is_some_and(|(end, _)| h.count > end)));
+        if !past {
+            self.replica.take_over(old);
+        }
         // what the boxes held: a checkpoint the old log would not take, since
         // it counts another copy's batches, is this one's to stand on
         for head in &there.heads {
             if self.replica.start_from_head(head, |_| None) {
                 break;
             }
+        }
+        if past && self.replica.settled().is_none() {
+            self.replica.take_over(old);
         }
         for (log, n, sealed) in &there.batches {
             if *n < self.chain.access.upto(log) {

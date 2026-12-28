@@ -1232,6 +1232,44 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             created.extend(self.ops(&self.log, n, h).iter().filter(|o| o.creates).map(|o| (o.table.clone(), o.record)));
         }
         let (mut safe, mut unsure) = (Vec::new(), Vec::new());
+        let under = &self.base.checkpoint;
+        let folded = from < count(&under.frontier, &self.log);
+        // what of its own part of a counter counts already
+        let counts = |key: &Key| {
+            let held = now.get(key).and_then(|v| v.last().filter(|v| v.at.log == self.log && v.at.n < from).map(|v| v.bytes.clone()));
+            held.and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
+        };
+        if folded {
+            // closed below what had settled here: those batches are gone, and
+            // what they left is in the checkpoint
+            let covers = |v: &crate::state::Value| if v.at.log == self.log { v.at.n < from } else { v.at.n < count(&under.frontier, &v.at.log) };
+            let saw_floor = floor.iter().all(|(log, n)| *n <= count(&under.frontier, log));
+            let left = checkpoint::cells_of(&under.root, &self.seal.list_keys(), &self.pages, &self.failed);
+            left.each(|key, values| {
+                for v in values.iter().filter(|v| v.at.log == self.log && v.at.n >= from) {
+                    let mut value = v.bytes.clone();
+                    if key.kind == Kind::Counter && key.member == self.log {
+                        let total = value.as_slice().try_into().map_or(0, u64::from_le_bytes);
+                        value = total.saturating_sub(counts(key)).to_le_bytes().to_vec();
+                    }
+                    let op = Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: v.time, creates: false, value: Some(value), replaces: Vec::new() };
+                    let record = now.record(&op.table, &op.record);
+                    let exists = !record.is_empty() || saw_floor;
+                    let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !v.iter().all(covers));
+                    match exists && !deleted_unseen && now.get(key).is_none_or(|v| v.iter().all(covers)) {
+                        true => safe.push(op),
+                        false => unsure.push(op),
+                    }
+                }
+            });
+            // and what they took away stands again: whose doing that was is no
+            // longer told, so the person is
+            now.each(|key, values| {
+                if values.iter().all(covers) && left.get(key).is_none() {
+                    unsure.push(Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: 0, creates: false, value: None, replaces: Vec::new() });
+                }
+            });
+        }
         for (n, h) in own() {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
@@ -1239,12 +1277,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             let seen = |v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes))))))));
             for op in self.ops(&self.log, n, h).iter() {
                 let mut op = op.clone();
+                let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
                 // another part of the counter is written whole each time
                 if op.kind == Kind::Counter && op.member == self.log {
                     let total = op.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
-                    op.value = Some(total.saturating_sub(self.own_total(&op, from)).to_le_bytes().to_vec());
+                    let counted = if folded { counts(&key) } else { self.own_total(&op, from) };
+                    op.value = Some(total.saturating_sub(counted).to_le_bytes().to_vec());
                 }
-                let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
                 let record = now.record(&op.table, &op.record);
                 let exists = !record.is_empty() || created.contains(&(op.table.clone(), op.record));
                 let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !seen(v));
