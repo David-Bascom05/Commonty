@@ -159,10 +159,12 @@ fn a_mailbox_elsewhere_comes_along_once_and_nothing_changes_there() {
     // the password is nowhere on the device
     let mut dirs = vec![tmp.path().to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()) {
+        for f in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()) {
             if f.is_dir() {
                 dirs.push(f);
-            } else if let Ok(bytes) = std::fs::read(&f) {
+            } else if f.is_file() {
+                // (one the app has just put another in the place of is gone)
+                let bytes = commonty_storage::kept::read(&f).unwrap().unwrap_or_default();
                 assert!(!bytes.windows(19).any(|w| w == b"seven rusty-kettles"), "{}", f.display());
             }
         }
