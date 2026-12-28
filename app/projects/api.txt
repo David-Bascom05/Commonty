@@ -11,10 +11,13 @@ crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct N
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub money: bool
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub n: u64
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub peer: u64
+crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub shared: bool
 crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub team: String
 crate::log: #[derive(Serialize, Deserialize)] pub struct Part
 crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub changes: Vec<Change>
 crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub space: String
+crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub team: String
+crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub v: u32
 crate::log: impl Log for SavedLog
 crate::log: impl Name
 crate::log: impl Name :: pub fn parse(name: &str) -> Option<Name>
@@ -27,6 +30,26 @@ crate::log: impl std::fmt::Display for Name
 crate::log: pub struct SavedLog
 crate::pictures: pub fn add(device: &Device, who: &str, a: &Value) -> Result<Value, String>
 crate::pictures: pub fn show(device: &Device, a: &Value) -> Result<Value, String>
+crate::tell: pub fn news(sitting: &Sitting)
+crate::together: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Known(BTreeMap<String, Shared>)
+crate::together: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Theirs
+crate::together: impl Access for Seats
+crate::together: impl Known
+crate::together: impl Known :: pub fn judged(&self, name: &Name, changes: Vec<Change>) -> Vec<Change>
+crate::together: impl Known :: pub fn read(device: &Device) -> Known
+crate::together: impl Known :: pub fn seats(&self, team: &str) -> Option<(String, String, Arc<Seats>)>
+crate::together: impl Known :: pub fn theirs(&self) -> impl Iterator<Item = (Name, &Theirs)>
+crate::together: impl Seat
+crate::together: impl Seats
+crate::together: impl Seats :: pub fn put(&self, known: &Known, team: &str)
+crate::together: pub fn begin(device: &Device, who: &str, space: &str) -> Result<(String, Arc<Seats>), String>
+crate::together: pub fn carry(device: &Device) -> Result<bool, String>
+crate::together: pub fn is_space(space: &str) -> bool
+crate::together: pub fn made(device: &Device, team: &str, seats: &Seats) -> Result<(), String>
+crate::together: pub fn read(device: &Device, name: &Name) -> Result<Vec<u8>, String>
+crate::together: pub fn team_of(ns: &Namespace) -> Option<String>
+crate::together: pub fn waiting(device: &Device) -> Result<BTreeSet<String>, String>
+crate::together: pub struct Seats(Mutex<Shared>)
 crate::you: impl PersonalFile for You
 crate::you: impl You
 crate::you: impl You :: pub fn read(saves: Saves) -> You

@@ -33,7 +33,8 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     match space {
         None => device.things(),
         Some(space) if space.is_empty() => device.personal_things(),
-        Some(space) => device.shared_things(&space),
+        // what an app keeps there (a team of Projects) is not among the files
+        Some(space) => device.shared_things(&space).map(|all| all.into_iter().filter(|t| !commonty_app_core::apps::hidden_from_files(&t.name)).collect()),
     }
 })}
 
@@ -156,6 +157,13 @@ pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>) {
 #[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()
+}
+
+/// Notifications (docs/design/notifications.md): the app the window shows,
+/// which says nothing while it is looked at, and what a press of one opens
+#[tauri::command(async)]
+pub fn notices(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.in_one_sitting(|| device.notices(&action))
 }
 
 /// Signing in or up; what is typed (PINs, a password, the recovery key)

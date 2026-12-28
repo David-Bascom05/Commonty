@@ -1,0 +1,199 @@
+//! A team shared by two people, end to end and headless: a users service, two
+//! boxes, and each person's own device and account
+use crate::{carry_now, handle, register, together};
+use commonty_accounts::codes::{invite_code, invite_key, new_secret};
+use commonty_accounts::transport::Http;
+use commonty_accounts::{Speaker, Users};
+use commonty_accounts_worker::local::serve;
+use commonty_accounts_worker::service::Service;
+use commonty_app_core::commands::SignIn;
+use commonty_app_core::lock::Why;
+use commonty_app_core::org::Org;
+use commonty_app_device::device::Device;
+use commonty_app_device::signin::Config;
+use commonty_app_device::testing::*;
+use commonty_app_keystore::FileStore;
+use commonty_app_org::prelude::*;
+use commonty_storage::catalog::BoxRec;
+use ed25519_dalek::SigningKey;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+fn ask(d: &Device, a: Value) -> Value {
+    handle(d, &a).unwrap_or_else(|e| panic!("{a}: {e}"))
+}
+
+fn id(v: Value) -> String {
+    v["id"].as_str().unwrap().to_string()
+}
+
+struct People {
+    ann: Device,
+    ravi: Device,
+    family: String,
+    rt: Option<tokio::runtime::Runtime>,
+    _tmp: tempfile::TempDir,
+}
+
+// the boxes gone at once, not when their last connection has idled out
+impl Drop for People {
+    fn drop(&mut self) {
+        self.rt.take().unwrap().shutdown_background();
+    }
+}
+
+fn org(d: &Device, v: Value) -> Value {
+    d.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap()
+}
+
+/// Ann's family, Ravi in it as `role`
+fn people(role: &str) -> People {
+    register();
+    let (rt, tmp) = (runtime(), tempfile::tempdir().unwrap());
+    let owner_key = [5; 32];
+    let (admin, admin_public) = ssh_key(tmp.path());
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&users, &admin, Speaker::public(&first));
+    users.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let signed_up = |name: &str| {
+        let dir = tmp.path().join(name);
+        let config = Config {
+            transport: Arc::new(Http::new(&url)),
+            owner: Some(owner_key),
+            admins: vec![admin_public.clone()],
+            boxes: vec![],
+            mail_url: None,
+            mail_keys: vec![],
+            names_key: Some(names_key),
+            users_url: None,
+            storage_url: None,
+            storage_key: None,
+            transport_relays: Vec::new(),
+            domain: "commonty.org".into(),
+        };
+        let d = Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), config, None, None);
+        let secret = new_secret().unwrap();
+        users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+        d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
+        d.test_sign_up(pin()).unwrap();
+        d
+    };
+    let (ann, ravi) = (signed_up("ann"), signed_up("ravi"));
+    let boxes: Vec<BoxRec> = (1..=2u8)
+        .map(|n| {
+            let key = SigningKey::from_bytes(&[20 + n; 32]);
+            let public = key.verifying_key().to_bytes();
+            let gate = box_gate(public, owner_key, names_key, &url);
+            // both keep their own storage there too, as on a fleet
+            let disk = Arc::new(commonty_storage::boxes::DirStore::create(&tmp.path().join(format!("box{n}"))).unwrap());
+            let roots = [ann.test_storage_root(), ravi.test_storage_root()];
+            let server = Arc::new(commonty_storage_net::server::PieceServer::new(disk, key.clone(), &roots, &[], &[], 1 << 30).with_shared(Arc::new(gate)));
+            let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+            let at = listener.local_addr().unwrap();
+            rt.spawn(commonty_storage_net::service::direct(listener, server, key));
+            let path = commonty_storage_net::remote::spec(&public, &[commonty_storage_net::remote::Route::Direct(format!("http://{at}"))]);
+            BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
+        })
+        .collect();
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    for d in [&ann, &ravi] {
+        d.with_client_mut(|c| {
+            for b in &boxes {
+                c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?;
+            }
+            d.net.connect(c);
+            c.sync().map(|_| ()).map_err(|e| e.to_string())
+        })
+        .unwrap();
+    }
+    let family = id(org(&ann, json!({ "do": "found", "name": "family", "kind": "family" })));
+    org(&ann, json!({ "do": "add", "id": family, "username": "ravi", "role": role, "pin": PIN }));
+    // as the app does by itself: from then on he can be given a namespace's keys
+    ravi.shared_maintenance().unwrap();
+    People { ann, ravi, family, rt: Some(rt), _tmp: tmp }
+}
+
+/// One round behind the window, waited for
+fn round(d: &Device) {
+    let s = d.this_sitting().unwrap();
+    // one begun by an action goes first, and ends
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while s.memory(|o: &mut crate::Open| o.carrying).unwrap() {
+        assert!(std::time::Instant::now() < until, "the round behind the window does not end");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    carry_now(&s);
+}
+
+fn teams(d: &Device) -> Vec<Value> {
+    ask(d, json!({ "do": "home" }))["teams"].as_array().unwrap().clone()
+}
+
+fn issue(d: &Device, id: &str) -> Value {
+    ask(d, json!({ "do": "issue", "id": id }))["issue"].clone()
+}
+
+#[test]
+fn two_people_change_one_issue_of_a_shared_team_and_both_changes_stay() {
+    let p = people("member");
+    let team = id(ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family })));
+    let door = id(ask(&p.ann, json!({ "do": "create", "team": team, "title": "Paint the door" })));
+    round(&p.ann);
+    assert_eq!(together::waiting(&p.ann), Ok(Default::default()));
+    round(&p.ravi);
+    assert_eq!(teams(&p.ravi).iter().map(|t| (t["id"].clone(), t["name"].clone())).collect::<Vec<_>>(), [(json!(team), json!("House"))]);
+    assert_eq!(issue(&p.ravi, &door)["title"], "Paint the door");
+    let meta = ask(&p.ravi, json!({ "do": "team", "team": team }));
+    let mut names: Vec<_> = meta["people"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect();
+    names.sort();
+    assert_eq!(names, ["ann", "ravi"]);
+
+    // both change it while neither hears of the other
+    let set = |d: &Device, field: &str, value: Value| ask(d, json!({ "do": "set", "id": door, "field": field, "value": value }));
+    set(&p.ann, "priority", json!(1));
+    set(&p.ravi, "estimate", json!(3));
+    set(&p.ravi, "assignee", meta["me"].clone());
+    ask(&p.ravi, json!({ "do": "comment", "id": door, "text": "@ann two coats" }));
+    for d in [&p.ann, &p.ravi, &p.ann] {
+        round(d);
+    }
+    let (a, r) = (issue(&p.ann, &door), issue(&p.ravi, &door));
+    for i in [&a, &r] {
+        assert_eq!((&i["priority"], &i["estimate"], &i["assignee"]), (&json!(1), &json!(3), &meta["me"]));
+    }
+    assert_eq!(a["key"], r["key"]);
+    // the mention reached her inbox, by name
+    let inbox = ask(&p.ann, json!({ "do": "inbox" })).to_string();
+    assert!(inbox.contains("mentioned") && inbox.contains("ravi"), "{inbox}");
+
+    // what both wrote opens again after a lock
+    p.ravi.lock(Why::Asked);
+    p.ravi.unlock(Some(PIN)).unwrap();
+    assert_eq!(issue(&p.ravi, &door)["priority"], 1);
+    // none of it is among the person's files
+    assert!(p.ravi.personal_things().unwrap().is_empty());
+}
+
+#[test]
+fn a_member_sets_no_status_of_anothers_team_and_a_guest_sees_none_until_added() {
+    let p = people("guest");
+    let team = id(ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": p.family })));
+    round(&p.ann);
+    round(&p.ravi);
+    let meta = ask(&p.ravi, json!({ "do": "team", "team": team }));
+    assert_eq!(meta["rung"], "read");
+    let _ = handle(&p.ravi, &json!({ "do": "create", "team": team, "title": "Not his to make" }));
+    round(&p.ravi);
+    round(&p.ann);
+    assert_eq!(teams(&p.ann)[0]["open"], 0);
+}
