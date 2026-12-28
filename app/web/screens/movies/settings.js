@@ -7,7 +7,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail, size, toast, when } from "../../app.js";
 import { currentSpace } from "../../space.js";
-import { appSettings, section, block, toggle, select } from "../appsettings.js";
+import { appSettings, section, toggle, select } from "../appsettings.js";
 import { watched } from "../../shared/take/watched.js";
 
 const ask = (action) => invoke("movies", { action: { space: null, ...action } });
@@ -83,7 +83,7 @@ function foldersSection() {
     ask: (what, more) => ask({ do: does[what], ...more }) });
   leave = folders.leave;
   folders.start();
-  return block("Folders whose new films and shows are added", el("div", { className: "mv-watched" }, ...folders.parts));
+  return section("Folders whose new films and shows are added", el("div", { className: "mv-watched" }, ...folders.parts));
 }
 
 export const screens = { moviesSettings };
