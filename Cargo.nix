@@ -9263,6 +9263,11 @@ rec {
             packageId = "hex";
           }
           {
+            name = "rustix";
+            packageId = "rustix";
+            features = [ "fs" ];
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];

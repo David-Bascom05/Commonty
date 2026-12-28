@@ -866,8 +866,8 @@ Built:
   not know (made before it kept them) cannot be grown.
 - Room for disks: disks take space on the box only as they fill, and a new
   computer is not measured against it. A box may say how much is free
-  (`Observed.compute_free`, GiB, two digits, so it is not written at each
-  change; the engine keeps it by box in `compute_free`): growth past it is
+  (`Observed.compute_free`, GiB, two digits, looked at once an hour at
+  most, as each change is a write at the controller; the engine keeps it by box in `compute_free`): growth past it is
   refused. A box that says nothing is not asked.
 - Game servers (built 2026-12-19, games.md, Built and not yet): placed by
   the same controller on the `games` image, from the same allowance; what

@@ -5,7 +5,7 @@
 //! executor activated a guest with it, and phones attached with USB
 //! debugging on, each named by a digest of the box key and its serial.
 use commonty_control_worker::protocol::{Edition, ImageBuild, Observed, MOST_IMAGE_BUILDS};
-use std::{fs, path::Path};
+use std::{fs, path::Path, sync::Mutex, time::{Duration, Instant}};
 
 /// Where the box's image builders write each build's state, one
 /// `<use>-<name>.json` each (os/services/ci/images.nix, compute/images.nix)
@@ -44,6 +44,39 @@ pub fn behind(file: &Path) -> Vec<String> {
     ids.dedup();
     ids.truncate(64);
     ids
+}
+
+/// Where the compute service keeps its computers' disks: there on a box that
+/// hosts computers alone
+pub const COMPUTE_STATE: &str = "/var/lib/commonty-compute";
+/// Its free space is looked at this often at most: a busy box's changes all
+/// the time, and each change is a write at the controller
+const FREE_EVERY: Duration = Duration::from_secs(3600);
+static FREE: Mutex<Option<(Instant, Option<u64>)>> = Mutex::new(None);
+
+/// Bytes free on the disk `dir` is on; none where it is not there
+fn free(dir: &Path) -> Option<u64> {
+    let s = rustix::fs::statvfs(dir).ok()?;
+    Some(s.f_bavail.saturating_mul(s.f_frsize))
+}
+
+/// What `look` said last, asked again once `FREE_EVERY` has passed. One that
+/// said nothing is asked again at once: computers may be new on this box
+fn hourly(last: &mut Option<(Instant, Option<u64>)>, now: Instant, look: impl FnOnce() -> Option<u64>) -> Option<u64> {
+    match *last {
+        Some((at, Some(said))) if now.duration_since(at) < FREE_EVERY => Some(said),
+        _ => {
+            let said = look();
+            *last = Some((now, said));
+            said
+        }
+    }
+}
+
+/// GiB free for this box's computers' disks, as it is reported
+pub fn compute_free() -> Option<u64> {
+    let mut last = FREE.lock().unwrap_or_else(|p| p.into_inner());
+    hourly(&mut last, Instant::now(), || free(Path::new(COMPUTE_STATE)).map(commonty_control_worker::protocol::free_said))
 }
 
 /// Where the CI executor writes the edition its Windows guest activated as
@@ -111,6 +144,7 @@ pub fn observe(root: &Path, box_key: &str) -> Observed {
         compute_images: crate::compute::images(&at(crate::compute::IMAGES)),
         image_builds: image_builds(&at(IMAGE_BUILDS)),
         compute_behind: behind(&at(COMPUTE_BEHIND)),
+        // `compute_free`, beside this: its look is not made each time
         compute_free: None,
     }
 }
@@ -123,6 +157,18 @@ mod tests {
         let f = root.join(p);
         fs::create_dir_all(f.parent().unwrap()).unwrap();
         fs::write(f, text).unwrap();
+    }
+
+    #[test]
+    fn free_space_is_looked_at_hourly_and_only_where_computers_are() {
+        assert!(free(&std::env::temp_dir()).is_some());
+        assert_eq!(free(Path::new("/nonexistent/commonty-compute")), None);
+        let (mut last, t) = (None, Instant::now());
+        let later = |s| t + Duration::from_secs(s);
+        assert_eq!(hourly(&mut last, t, || None), None);
+        assert_eq!(hourly(&mut last, later(1), || Some(430)), Some(430), "nothing said is asked again");
+        assert_eq!(hourly(&mut last, later(3600), || panic!("within the hour")), Some(430));
+        assert_eq!(hourly(&mut last, later(3601), || Some(420)), Some(420));
     }
 
     #[test]
