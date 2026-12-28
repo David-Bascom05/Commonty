@@ -122,7 +122,8 @@ open_photos() { local at; at=$(by_words Photos) || true; [ -n "$at" ] || return 
 most=60 until_ok "Photos opened" open_photos || { dump >&2; log >&2; exit 1; }
 menu_to 'Backup and Trash'
 expect "Backup from this phone" "the backup's page" 30
-switch() { touch_at Switch "\"$1\"" || touch_at ToggleButton "\"$1\""; }
+# a WebView of before 2024 calls a switch a toggle button
+switch() { local kind=Switch; [ -z "$(middle ToggleButton "\"$1\"")" ] || kind=ToggleButton; touch_at $kind "\"$1\""; }
 switch 'Back up new photos and videos'
 asked() { local f; f=$(focus); grep -qF GrantPermissions <<<"$f"; }
 most=30 until_ok "Android asking for the photos" asked || { dump >&2; log >&2; exit 1; }
