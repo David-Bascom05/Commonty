@@ -1,5 +1,6 @@
 # commonty-storage-net: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod convert
+crate: pub mod adders
 crate: pub mod allowance
 crate: pub mod arbiter
 crate: pub mod backoff
@@ -35,6 +36,15 @@ crate: pub mod shared
 crate: pub mod status
 crate: pub mod tpm
 crate: pub mod wire
+crate::adders: impl Adders
+crate::adders: impl Adders :: pub fn answer(&self, owner: &Key, req: &Request, now: u64) -> Answer
+crate::adders: impl Adders :: pub fn new(store: Arc<DirStore>) -> Adders
+crate::adders: impl Adders :: pub fn owners(&self, owner: &Key, inner: &str, req: &Request) -> Option<Answer>
+crate::adders: impl Adders :: pub fn stands(&self, owner: &Key, key: &Key, now: u64) -> bool
+crate::adders: impl Space
+crate::adders: pub const HELD: &[u8]
+crate::adders: pub const NO_ROOM: &str
+crate::adders: pub struct Adders
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry :: pub at: u64
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry :: pub key: Key
@@ -402,6 +412,7 @@ crate::disks: pub struct Watched
 crate::disks: pub struct Watched :: pub inner: Arc<dyn PieceStore>
 crate::disks: pub struct Watched :: pub state: PathBuf
 crate::disks: pub trait Handle: Send + Sync
+crate::disks: pub trait Handle: Send + Sync :: fn adds(&self, _key: &Key) -> bool
 crate::disks: pub trait Handle: Send + Sync :: fn handle(&self, frame: &[u8]) -> Vec<u8>
 crate::disks: pub trait Handle: Send + Sync :: fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>)
 crate::disks: pub type Report = Arc<dyn Fn() -> Vec<(u64, u64, u64, bool)> + Send + Sync>
@@ -903,12 +914,14 @@ crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart ::
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Request
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Way
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
+crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Adder
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Checker
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Owner
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Peer
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Stranger
 crate::server: impl Party
 crate::server: impl PieceServer
+crate::server: impl PieceServer :: pub fn adds_for_any(&self, key: &Key) -> bool
 crate::server: impl PieceServer :: pub fn answer_opened(&self, req: &Request, id: &[u8; 32]) -> Vec<u8>
 crate::server: impl PieceServer :: pub fn answer_opened_seen(&self, req: &Request, id: &[u8; 32]) -> (Vec<u8>, Option<Key>)
 crate::server: impl PieceServer :: pub fn cached_owners(&self) -> usize
@@ -934,6 +947,7 @@ crate::server: impl PieceServer :: pub fn signers_now(&self, owner: &Key) -> Sig
 crate::server: impl PieceServer :: pub fn space(&self) -> std::io::Result<(u64, u64)>
 crate::server: impl PieceServer :: pub fn sweep_public(&self) -> usize
 crate::server: impl PieceServer :: pub fn sweep_public_checked(&self) -> io::Result<usize>
+crate::server: impl PieceServer :: pub fn uploads_on_a_disk_of(mut self, free: u64, total: u64) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_arbiter(mut self, key: Key) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_binding(mut self, name: &str, at: u64, tpm_sig: &str) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> PieceServer

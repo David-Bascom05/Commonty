@@ -227,6 +227,7 @@ MAY = {
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
+    "core/storage/net/src/adders.rs": {CARRIES: "owners_now"},
     "core/storage/net/src/bin/commonty-storage.rs": {OWN: "public"},
     "core/storage/net/src/bin/retention/custodian.rs": {
         OWN: "bootstrap_root_index migrate_commitments serve",
