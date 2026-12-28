@@ -158,6 +158,22 @@ fn a_familys_pages_are_read_and_written_by_its_people() { two(|Two { ann, ravi, 
         assert_eq!((l["threads"][0]["replies"][0]["text"].as_str(), l["threads"][0]["replies"][0]["mine"].as_bool()), (Some("from ann"), Some(mine)));
     }
 
+    // many small turns of hers while he is away: her own objects go once they are in a snapshot
+    // that was read back, and he still has every word
+    let list = || ann.with_shared(ns.clone(), false, |c| Ok(c.entries().len())).unwrap();
+    let mut most = 0;
+    for i in 0..24 {
+        write(ann, &page, &format!("turn {i}")).unwrap();
+        shared::one(ann, &ns.thing).unwrap();
+        most = list().max(most);
+    }
+    shared::one(ann, &ns.thing).unwrap();
+    assert!(most > 24 && list() < 20, "{most}, then {}", list());
+    shared::all(ravi).unwrap();
+    let l = lines(ravi, &page);
+    for i in 0..24 { assert!(l.contains(&format!("turn {i}")), "{i}: {l:?}"); }
+    assert_eq!(l, lines(ann, &page));
+
     // the person's own pages are not the family's
     let own = ann.pages(&json!({ "do": "add_page" })).unwrap()["id"].as_str().unwrap().to_string();
     shared::all(ann).unwrap();
@@ -174,6 +190,16 @@ fn a_familys_pages_are_read_and_written_by_its_people() { two(|Two { ann, ravi, 
     org(json!({ "do": "remove", "id": family, "person": ravis, "pin": PIN }));
     let _ = shared::all(ravi);
     assert!(!tree(ravi).iter().any(|n| n["section"] == *family));
+
+    // what she writes cannot go out: it is said in that page, and kept. Once it went, no more
+    let here = |d: &Device| tree(d).into_iter().filter(|n| n["here"]["since"].is_u64()).map(|n| n["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    write(ann, &page, "on her own").unwrap();
+    shared::reach(ann, false);
+    assert!(shared::one(ann, &ns.thing).is_err());
+    assert_eq!(here(ann), [page.clone()]);
+    shared::reach(ann, true);
+    shared::one(ann, &ns.thing).unwrap();
+    assert!(here(ann).is_empty() && lines(ann, &page).contains(&"on her own".to_string()));
 }) }
 
 #[test]

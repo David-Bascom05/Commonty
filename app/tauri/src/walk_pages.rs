@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 static LOST: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
+static HERE: AtomicBool = AtomicBool::new(false);
 static READS: AtomicBool = AtomicBool::new(false);
 // the one page shared with people here, and them: (name, rung)
 type With = (String, Vec<(String, String)>);
@@ -26,12 +27,14 @@ static PLACES: Mutex<Option<Export>> = Mutex::new(None);
 fn places<R>(f: impl FnOnce(&mut Export) -> R) -> R { f(PLACES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default()) }
 
 /// The walk-world settings Pages reads: `pagesReads` (the space's pages may only be read) and
+/// `pagesHere` (what is written in them does not go out) and
 /// `pagesProblems` (Pages is on Home
 /// as every app is: `pages` in the world is no switch)
 pub fn set(world: &Value) {
     if let Some(on) = world["pagesProblems"].as_bool() {
         PROBLEMS.store(on, Ordering::SeqCst);
     }
+    if let Some(on) = world["pagesHere"].as_bool() { HERE.store(on, Ordering::SeqCst); }
     if let Some(on) = world["pagesReads"].as_bool() { READS.store(on, Ordering::SeqCst); }
 }
 
@@ -235,6 +238,9 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
     }
     if action["do"] == "open" && READS.load(Ordering::SeqCst) {
         for n in out["tree"].as_array_mut().into_iter().flatten().filter(|n| n["section"] != "private") { n["reads"] = json!(true); }
+    }
+    if action["do"] == "open" && HERE.load(Ordering::SeqCst) {
+        for n in out["tree"].as_array_mut().into_iter().flatten().filter(|n| n["section"] != "private") { n["here"] = json!({ "since": 0, "full": false }); }
     }
     if action["do"] == "open" && PROBLEMS.load(Ordering::SeqCst) {
         out["problems"] = json!(["…/0000000000000099 (an update) not a Pages object (its header is missing or wrong)"]);
