@@ -322,7 +322,8 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   the page cuts off to nothing is a trap, and left alone.
 - In a real Firefox 153 (`firefox.mjs`), through the same command and door: the
   menu, the keyboard, a login filled and saved, a one-time code, another site
-  refused, a page that covers the menu, and locked; signing in with a passkey;
+  refused, a page that covers the menu, and locked; a passkey made and
+  signed in with; a card and an address;
   the browser's own right-click menu; the popup by its button and by its key
   (Ctrl+Shift+L on Linux, where Firefox has Ctrl+Shift+Y for its downloads).
 - The agent's ordinary rule looks past a shell script to the browser that ran
@@ -330,5 +331,5 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
 
 Not tried: the running app itself with a real login (its part is compiled,
 and its reads are tested in `core/passwords`); Edge, Brave, Safari, Mac, Snap, Flatpak;
-in Firefox making a passkey, cards and addresses. On Windows CI runs
+a payment company's frames in Firefox. On Windows CI runs
 `firefox.mjs` and a small part of `fill.mjs`; no person has used it there.

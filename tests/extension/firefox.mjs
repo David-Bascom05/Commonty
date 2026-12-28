@@ -61,6 +61,8 @@ const PAGES = {
   "/later": page(`<button id="b" onclick='document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)})'>Sign in</button>`),
   "/code": page(`<label>Verification code <input id="u" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>`),
   "/odd": page(`<div><label>Reference <input id="u" name="q1"></label><br><br><label>Security code <input id="p" type="password" name="q2" autocomplete="cc-csc"></label><button>Go</button></div>`),
+  "/card": page(`<form onsubmit="return false"><label>Name on card <input id="n" name="ccname"></label><br><br><label>Card number <input id="c" name="cardnumber" inputmode="numeric"></label><br><br><label>Expiry <input id="x" name="exp-date" placeholder="MM/YY"></label></form>`),
+  "/address": page(`<form onsubmit="return false"><label>First name <input id="g" autocomplete="given-name"></label><br><br><label>Last name <input id="f" autocomplete="family-name"></label><br><br><label>City <input id="t" autocomplete="address-level2"></label><br><br><label>Country <select id="k" autocomplete="country"><option value="">-</option><option value="ES">Spain</option></select></label><input autocomplete="tel" id="hid" style="position:absolute;left:-900px"></form>`),
   "/closed": page(`<div id="h"></div><script>const r = h.attachShadow({ mode: "closed" }); r.innerHTML = ${JSON.stringify(form)}; window.values = () => [r.querySelector("#u").value, r.querySelector("#p").value]; window.at = (s) => r.querySelector(s).getBoundingClientRect();</script>`),
   "/cover": page(`${form}${cover}`),
   "/cover-old": page(`${form}${cover}<script>c.showPopover()</script>`),
@@ -233,6 +235,34 @@ const TESTS = {
       assert.deepEqual(await filled(), ["ana.moreno", "made-up-ana"]);
     }
   },
+  "a card after a yes in Commonty, and an address": async () => {
+    const has = (...ids) => run("return arguments[0].map((i) => document.getElementById(i).value)", ids);
+    const questions = () => seen.filter((l) => l.startsWith("asked") && l.includes("give library.test"));
+    await say("lock"); await say("unlock");
+    await visit("/card"); seen.length = 0; await on("#c"); await up(); await shot("card");
+    assert.deepEqual([await has("n", "c", "x"), questions()], [["", "", ""], []], "nothing before the press");
+    await row(0); await until(async () => (await has("c"))[0], "filled");
+    assert.deepEqual(await has("n", "c", "x"), ["Ana Moreno", "4111111111111111", "08/30"]);
+    assert.match(questions().join(), /your card “Everyday”: number, expiry date and name on it"/);
+    await say("deny"); await visit("/card"); seen.length = 0; await on("#c"); await row(0);
+    await until(() => questions().length === 1, "asked again"); await wait(300);
+    assert.deepEqual([await has("n", "c", "x"), seen.some((l) => l.startsWith("gave"))], [["", "", ""], false], "a no gives nothing");
+    await say("allow"); await say("lock"); await say("unlock");
+    await visit("/address"); await on("#g"); await row(0); await until(async () => (await has("g"))[0], "filled");
+    assert.deepEqual(await has("g", "f", "t", "k", "hid"), ["Ana", "Moreno", "Madrid", "ES", ""], "and nothing nobody sees");
+  },
+  "makes a passkey": async () => {
+    const make = () => run(`window.got = null; navigator.credentials.create({ publicKey: { challenge: new TextEncoder().encode("made-up-challenge"), rp: { id: "library.test", name: "Library" }, user: { id: new Uint8Array(8).fill(7), name: "ana.moreno", displayName: "Ana" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }] } }).then((c) => { window.got = { ...c.toJSON(), is: c instanceof PublicKeyCredential }; }, (e) => { window.got = { error: e.name }; })`);
+    const made = () => seen.filter((l) => l.startsWith("made a passkey"));
+    await visit("/none"); await press(300, 400); await make();
+    const b = await up(); await shot("passkey-new");
+    assert.deepEqual(made(), [], "nothing before the press");
+    // its button is the last thing in it
+    await press(b.x + b.width - 60, b.y + b.height - 32);
+    const v = await until(() => run("return window.got"), "an outcome");
+    assert.deepEqual([v.is, v.type, made()], [true, "public-key", ["made a passkey library.test ana"]], JSON.stringify(v));
+    assert.deepEqual(JSON.parse(Buffer.from(v.response.clientDataJSON, "base64url")), { type: "webauthn.create", challenge: Buffer.from("made-up-challenge").toString("base64url"), origin: "https://library.test", crossOrigin: false });
+  },
   "signs in with a passkey": async () => {
     await visit("/none"); await press(300, 400);
     await run(`window.got = null; navigator.credentials.get({ publicKey: { challenge: new TextEncoder().encode("made-up-challenge"), rpId: "library.test", userVerification: "preferred" } }).then((c) => { window.got = { ...c.toJSON(), is: c instanceof PublicKeyCredential }; }, (e) => { window.got = { error: e.name }; })`);
@@ -267,8 +297,8 @@ try {
   session = `/session/${s.sessionId}`;
   await call("POST", "/moz/addon/install", { path: process.env.EXTENSION ?? join(root, "app/extension"), temporary: true });
   await wait(500);
-  // the quick stand-in has no passkeys
-  for (const [name, f] of Object.entries(TESTS).filter(([name]) => !(quick && name.includes("passkey")) && (!only || name.includes(only)))) {
+  // the quick stand-in has no passkeys and no cards
+  for (const [name, f] of Object.entries(TESTS).filter(([name]) => !(quick && /passkey|a card/.test(name)) && (!only || name.includes(only)))) {
     n++; seen.length = 0;
     const began = performance.now();
     try { await f(); console.log(`ok   ${name}, ${((performance.now() - began) / 1000).toFixed(1)} s`); }
