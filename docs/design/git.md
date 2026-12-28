@@ -77,6 +77,12 @@ leave the boxes once the encrypted copy is safe.
   the very record that says private is in its own storage and every file
   beside it is on the boxes. Until then another device is still sending
   them; the next look clears.
+- Nor does any device write a record on top of one that is not in its own
+  storage yet. What a person changes there meanwhile (description, topics,
+  default branch, name, going public) is kept on the device (`later.json`,
+  later.rs) and shown as made, a new name and going public as still to come;
+  it is written once the record is there. What cannot be written then stays,
+  with the reason.
 - The purge names the owner, `git/pub/<repo>/` and the sequence number of
   the private record, signed by a device of the owner's account. A box
   checks the signature against the account it holds for the owner and

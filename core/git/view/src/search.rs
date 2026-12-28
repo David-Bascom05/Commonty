@@ -45,6 +45,18 @@ pub struct Card {
     // the members who starred it (git-public.md, Stars)
     #[serde(default)]
     pub stars: usize,
+    // what its owner changed and is not written yet (commonty_git's later.rs)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coming: Option<Coming>,
+}
+
+/// A new name, or going public, that waits for the repository's files; and
+/// why it could not be written, where it could not
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Coming {
+    pub name: Option<String>,
+    pub public: bool,
+    pub said: Option<String>,
 }
 
 impl Card {

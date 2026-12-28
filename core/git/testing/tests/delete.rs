@@ -664,3 +664,101 @@ fn a_purge_waits_under_any_name() {
         assert!(!holds(&w, "box2", &peas[1000..1064]), "{name}");
     }
 }
+
+/// What is changed on one device while another still sends what it made
+/// private: shown as made, nothing of the public copy goes for it, and it is
+/// written once the rest is there
+#[test]
+fn a_change_waits_for_what_another_device_sends() {
+    use commonty_git::repo::{self, Fresh};
+    use serde_json::json;
+    let changes = [
+        json!({ "do": "describe", "repo": "garden", "description": "Beans" }),
+        json!({ "do": "describe", "repo": "garden", "topics": ["beans"] }),
+        json!({ "do": "rename", "repo": "garden", "to": "Garden" }),
+        json!({ "do": "rename", "repo": "garden", "to": "orchard" }),
+        json!({ "do": "visibility", "repo": "garden", "public": true }),
+    ];
+    for change in changes {
+        let order = Arc::new(MemoryOrder::default());
+        let w = World::new();
+        let needle = garden(&w, &order);
+        let both = |w: &World| holds(w, "box1", &needle) && holds(w, "box2", &needle);
+        let tip = w.git("laptop", "a", &["rev-parse", "HEAD"]);
+        let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+        let f = Fresh::with(true, 0, commonty_git::order::get(&s.owner()));
+        repo::move_to(&mut s, "garden", false, &f).unwrap();
+
+        let local = commonty_git::app::Local::new(&w.p("desktop/app-git"), "ann");
+        let run = |c: &mut Client, a: &serde_json::Value| local.run(c, serde_json::from_value(a.clone()).unwrap());
+        let mut c = synced(&w, "desktop");
+        let made = run(&mut c, &change).unwrap();
+        match &change {
+            a if a["to"] == "orchard" => assert_eq!((&made["name"], &made["coming"]["name"]), (&json!("garden"), &json!("orchard"))),
+            a if a["to"] == "Garden" => assert_eq!(made["coming"]["name"], "Garden"),
+            a if a["public"] == true => assert_eq!((&made["public"], &made["coming"]["public"]), (&json!(false), &json!(true))),
+            a => assert!(made["description"] == a["description"] || made["topics"] == a["topics"], "{made}"),
+        }
+        local.tidy(&mut c, "garden").unwrap();
+        drop(c);
+        // the device that sends looks too, and one that starts anew
+        repo::retry_purges(&mut s, &|_| Ok(0));
+        let mut c = synced(&w, "desktop");
+        local.tidy(&mut c, "garden").unwrap();
+        assert!(both(&w), "it stays: {change}");
+        assert_eq!(repo::list(&mut c).iter().map(|m| m.repo.clone()).collect::<Vec<_>>(), ["garden"]);
+        drop(c);
+
+        s.slow = false;
+        s.sync().unwrap();
+        drop(s);
+        let mut c = synced(&w, "desktop");
+        local.order_all(&mut c).unwrap();
+        let name = change["to"].as_str().unwrap_or("garden");
+        let card = run(&mut c, &json!({ "do": "repo", "repo": name })).unwrap();
+        assert_eq!((card["name"].as_str(), &card["coming"]), (Some(name), &serde_json::Value::Null), "{card}");
+        for k in ["description", "topics", "public"] {
+            assert!(change.get(k).is_none_or(|v| card[k] == *v), "{k}: {card}");
+        }
+        drop(c);
+        // whole on every device under the name it has now
+        w.agents.borrow_mut().clear();
+        for d in ["laptop", "desktop"] {
+            let to = format!("again-{d}");
+            w.ok(d, w.tmp.path(), "git", &["clone", "-q", &format!("commonty://ann/{name}"), &to]);
+            assert_eq!(w.git(d, &to, &["rev-parse", "HEAD"]), tip, "{change}");
+        }
+    }
+}
+
+/// A record another device's app wrote on top before the rest came stands
+/// for no files either
+#[test]
+fn a_record_written_too_early_clears_nothing() {
+    use commonty_git::repo::{self, Fresh};
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    let needle = garden(&w, &order);
+    let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+    let f = Fresh::with(true, 0, commonty_git::order::get(&s.owner()));
+    repo::move_to(&mut s, "garden", false, &f).unwrap();
+    let mut c = synced(&w, "desktop");
+    let (_, mut m) = repo::locate(&mut c, "garden").0.unwrap();
+    m.description = "Beans".into();
+    m.seq += 1;
+    let f = Fresh::with(true, 0, commonty_git::order::get(&c.owner()));
+    let b = f.record(&c, m).unwrap().encode();
+    let id = blake3::hash(&b).to_hex().to_string();
+    let mut a = repo::area(&mut c, "garden", false);
+    a.put_all(None, &[(format!("meta/{id}"), b)]).unwrap();
+    a.done().unwrap();
+    drop(a);
+    let local = commonty_git::app::Local::new(&w.p("desktop/app-git"), "ann");
+    local.tidy(&mut c, "garden").unwrap();
+    assert!(holds(&w, "box1", &needle) && holds(&w, "box2", &needle));
+    s.slow = false;
+    s.sync().unwrap();
+    c.sync().unwrap();
+    local.tidy(&mut c, "garden").unwrap();
+    assert!(!holds(&w, "box1", &needle) && !holds(&w, "box2", &needle));
+}
