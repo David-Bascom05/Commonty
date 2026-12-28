@@ -762,3 +762,32 @@ fn a_record_written_too_early_clears_nothing() {
     local.tidy(&mut c, "garden").unwrap();
     assert!(!holds(&w, "box1", &needle) && !holds(&w, "box2", &needle));
 }
+
+/// A name that waited while the repository's rules were still on their way
+/// stays when one of them needs others, and says why
+#[test]
+fn a_waiting_name_meets_the_rules_that_come() {
+    use commonty_git::repo::{self, Fresh};
+    use serde_json::json;
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    garden(&w, &order);
+    say(&w, "Which beans");
+    does(&w, json!({ "do": "rulesetSave", "repo": "garden", "set": { "name": "main", "tags": false, "enforcement": "active", "include": ["~DEFAULT_BRANCH"], "exclude": [],
+        "rules": [{ "type": "checks", "names": ["test"], "strict": false, "elsewhere": false }], "bypass": [] } })).unwrap();
+    let mut s = Stops { c: synced(&w, "laptop"), left: usize::MAX, blind: false, slow: true };
+    let f = Fresh::with(true, 0, commonty_git::order::get(&s.owner()));
+    repo::move_to(&mut s, "garden", false, &f).unwrap();
+    let local = commonty_git::app::Local::new(&w.p("desktop/app-git"), "ann");
+    let mut run = |a: serde_json::Value| local.run(&mut synced(&w, "desktop"), serde_json::from_value(a).unwrap()).unwrap();
+    assert_eq!(run(json!({ "do": "rename", "repo": "garden", "to": "orchard" }))["coming"]["name"], "orchard");
+    s.slow = false;
+    s.sync().unwrap();
+    drop(s);
+    local.order_all(&mut synced(&w, "desktop")).unwrap();
+    let card = run(json!({ "do": "repo", "repo": "garden" }));
+    assert_eq!(card["coming"]["name"], "orchard");
+    assert!(card["coming"]["said"].as_str().unwrap().contains("keeps its name"), "{card}");
+    // its own name again: nothing waits
+    assert_eq!(run(json!({ "do": "rename", "repo": "garden", "to": "garden" }))["coming"], serde_json::Value::Null);
+}
