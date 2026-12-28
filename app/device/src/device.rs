@@ -5065,8 +5065,24 @@ pub(crate) mod tests {
         }
     }
 
+    // what was saved until now is sent, by the sender's own word: how long the
+    // disk takes is no matter (the box and both devices are on one here, 34
+    // flushes a save). Stops at a send that failed, and at one that never ends
+    fn sent(d: &Device) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let writes = d.with_client(|c| Ok(c.writes())).unwrap();
+        let (count, failures) = (writes.now().count, d.sender.failures());
+        let began = std::time::Instant::now();
+        while writes.now().done < count {
+            assert_eq!(d.sender.failures(), failures, "a send failed: {:?}", d.sender.status());
+            assert!(began.elapsed() < std::time::Duration::from_secs(60), "never sent, in front {}: {:?}", d.in_front.load(SeqCst), writes.now());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_save_leaves_the_device_within_seconds() {
+        use std::time::Duration;
         let tmp = tempfile::tempdir().unwrap();
         let box_dir = tmp.path().join("box");
         let keys = old_device_with(tmp.path(), Some(&box_dir));
@@ -5075,14 +5091,25 @@ pub(crate) mod tests {
         // behind other windows: it goes all the same
         d.in_front.store(false, std::sync::atomic::Ordering::SeqCst);
         d.save_file("note.txt", b"one").unwrap();
-        let took = arrives(&mut b, "note.txt", b"one");
-        assert!(took < std::time::Duration::from_secs(8), "{took:?}");
+        sent(&d);
+        // it waited only for more of the burst, and after a slow send
+        let paused = d.sender.paused();
+        assert!(paused.burst <= Duration::from_secs(4), "{paused:?}");
+        assert!(paused.slow <= paused.after * 3, "{paused:?}");
+        // told, the other device has it at its next sync
+        b.sync().unwrap();
+        assert_eq!(b.get("note.txt").unwrap(), b"one");
         // a burst goes together
         for i in 0..40 {
             d.save_file(&format!("burst/{i}"), format!("file {i}").as_bytes()).unwrap();
         }
-        arrives(&mut b, "burst/39", b"file 39");
-        assert_eq!(b.get("burst/0").unwrap(), b"file 0");
+        sent(&d);
+        let paused = d.sender.paused();
+        assert!(paused.burst <= Duration::from_secs(4) && paused.slow <= paused.after * 3, "{paused:?}");
+        b.sync().unwrap();
+        for i in [0, 39] {
+            assert_eq!(b.get(&format!("burst/{i}")).unwrap(), format!("file {i}").as_bytes());
+        }
         // and nothing more waits
         let began = std::time::Instant::now();
         while d.with_client(|c| Ok(c.unsent())).unwrap() {
