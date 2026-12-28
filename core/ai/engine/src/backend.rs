@@ -113,7 +113,10 @@ impl Backend for Ggml {
             let layers = spec.gpu_layers.unwrap_or(999) as usize;
             Loaded::Llama(Llama::open(path, spec.context as usize, layers, threads).map_err(|e| Error::Engine(e.to_string()))?)
         } else {
-            Loaded::Whisper(Whisper::open(path, gpu || spec.gpu_layers.is_none()).map_err(|e| Error::Engine(e.to_string()))?)
+            let gpu = gpu || spec.gpu_layers.is_none();
+            // the processor if the graphics card fails
+            let w = Whisper::open(path, gpu).or_else(|e| if gpu { Whisper::open(path, false) } else { Err(e) });
+            Loaded::Whisper(w.map_err(|e| Error::Engine(e.to_string()))?)
         };
         *self.state.lock().unwrap() = Some(State { model, sha256: spec.sha256.clone(), context: spec.context });
         Ok(())
@@ -131,11 +134,11 @@ impl Backend for Ggml {
             (Job::Transcribe { pcm, languages, .. }, Loaded::Whisper(w)) => {
                 // one pinned language is passed on; several or none are detected
                 let language = if languages.len() == 1 { Some(languages[0].as_str()) } else { None };
-                let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-                let r = w.transcribe(pcm, language, threads).map_err(|e| match e {
+                let r = w.transcribe_while(pcm, language, commonty_ai_runtime::cores() as usize, &self.hurry).map_err(|e| match e {
                     crate::Error::Audio => Error::TooLong,
                     e => Error::Engine(e.to_string()),
                 })?;
+                let Some(r) = r else { return Ok(Done { usage: Usage::default(), finish: Finish::Stopped }) };
                 let mut finish = Finish::Stop;
                 let mut words = 0;
                 for s in r.segments {

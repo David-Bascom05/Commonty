@@ -1,0 +1,12 @@
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -7000,6 +7000,9 @@
+         }
+     }
+ 
++    // Commonty: the language is looked for in the window that is asked for, not always in thirty seconds
++    state->exp_n_audio_ctx = params.audio_ctx;
++
+     // auto-detect language if not specified
+     if (params.language == nullptr || strlen(params.language) == 0 || strcmp(params.language, "auto") == 0 || params.detect_language) {
+         std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);

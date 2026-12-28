@@ -54,60 +54,77 @@ pub struct Engines {
     pub warm: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-/// Speech to text: Qwen3-ASR for the languages it has (all but what the person pinned that it lacks), and Whisper for those,
-/// loaded the first time one is wanted and only if it was downloaded.
+/// Speech to text with the best model that is downloaded for what is spoken (`models::hears`). One is loaded at a time; one that
+/// was downloaded since is taken from the next recognition on.
 pub struct Ears {
-    qwen: Ggml,
     dir: std::path::PathBuf,
-    whisper: Mutex<Option<Arc<Ggml>>>,
+    loaded: Mutex<Option<(Role, Arc<Ggml>)>>,
 }
 
 impl Ears {
-    /// Loads Qwen3-ASR (and its audio part) from the store, each file checked first: with a graphics card when the build has
-    /// one and it works, on the processor if not.
+    /// Loads the model for speech in general, each file checked first: with a graphics card when the build has one and it
+    /// works, on the processor if not.
     pub fn open(dir: &Path) -> Result<Ears, String> {
-        let store = Store::new(dir).map_err(|e| e.to_string())?;
-        let (model, projector) = models::ears_ready(&store).ok_or("Dictation's speech model is not downloaded yet")?;
-        let qwen = Ggml::new();
-        qwen.load(&spec(&models::wanted(Role::Ears).file.sha256, 0), &model, Some(&projector)).map_err(|e| e.to_string())?;
-        Ok(Ears { qwen, dir: dir.to_path_buf(), whisper: Mutex::new(None) })
+        let ears = Ears { dir: dir.to_path_buf(), loaded: Mutex::new(None) };
+        ears.model(&[]).map_err(|e| e.to_string())?;
+        Ok(ears)
     }
 
-    fn whisper(&self) -> Result<Arc<Ggml>, BackendError> {
-        let mut w = self.whisper.lock().unwrap_or_else(|e| e.into_inner());
-        if w.is_none() {
-            let store = Store::new(&self.dir).map_err(|e| BackendError::Engine(e.to_string()))?;
-            let path = models::ready(&store, Role::Whisper).ok_or_else(|| BackendError::Engine("The language you chose needs Whisper: download it in Dictation's settings. It is not downloaded yet".into()))?;
-            let g = Ggml::new();
-            g.load(&spec(&models::wanted(Role::Whisper).file.sha256, 0), &path, None)?;
-            *w = Some(Arc::new(g));
+    fn model(&self, languages: &[String]) -> Result<Arc<Ggml>, BackendError> {
+        let engine = |e: String| BackendError::Engine(e);
+        let store = Store::new(&self.dir).map_err(|e| engine(e.to_string()))?;
+        let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+        let role = models::hears(&store, languages);
+        if let Some((r, g)) = &*loaded {
+            // the files of one that is loaded may be gone meanwhile: it still hears
+            if role.is_none_or(|role| role == *r) {
+                return Ok(g.clone());
+            }
         }
-        Ok(w.as_ref().expect("just set").clone())
+        let role = role.ok_or_else(|| engine(MISSING.into()))?;
+        // the one held goes first: two at once may not fit
+        *loaded = None;
+        let g = Ggml::new();
+        let sha = models::wanted(role).file.sha256;
+        if role == Role::Ears {
+            let (model, projector) = models::ears_ready(&store).ok_or_else(|| engine(MISSING.into()))?;
+            g.load(&spec(&sha, 0), &model, Some(&projector))?;
+        } else {
+            let model = models::ready(&store, role).ok_or_else(|| engine(MISSING.into()))?;
+            g.load(&spec(&sha, 0), &model, None)?;
+        }
+        Ok(loaded.insert((role, Arc::new(g))).1.clone())
+    }
+
+    /// The model that is in, if one is: never waits for one that loads.
+    fn now(&self) -> Option<Arc<Ggml>> {
+        self.loaded.try_lock().ok()?.as_ref().map(|l| l.1.clone())
     }
 }
 
+const MISSING: &str = "Dictation's speech model is not downloaded yet";
+
 impl Backend for Ears {
     fn describe(&self) -> Described {
-        self.qwen.describe()
+        self.now().map_or_else(|| Ggml::new().describe(), |g| g.describe())
     }
     fn load(&self, _: &LoadSpec, _: &Path, _: Option<&Path>) -> Result<(), BackendError> {
         Ok(())
     }
     fn unload(&self) {
-        self.qwen.unload();
-        *self.whisper.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.loaded.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
     fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, BackendError> {
-        match job {
-            Job::Transcribe { languages, .. } if models::needs_whisper(languages) => self.whisper()?.run(job, out),
-            _ => self.qwen.run(job, out),
-        }
+        let Job::Transcribe { languages, .. } = job else { return Err(BackendError::Unsupported("anything but speech on the speech model")) };
+        self.model(languages)?.run(job, out)
     }
     fn hurry(&self) {
-        self.qwen.hurry();
+        if let Some(g) = self.now() {
+            g.hurry();
+        }
     }
     fn clear(&self, slot: u32) -> Result<(), BackendError> {
-        self.qwen.clear(slot)
+        self.now().map_or(Ok(()), |g| g.clear(slot))
     }
 }
 
@@ -216,8 +233,8 @@ impl Engines {
     pub fn supervised(dir: &Path, load_brain: bool, command: Arc<dyn Fn() -> Command + Send + Sync>) -> Result<Engines, String> {
         commonty_ai_engine::cpu_supported()?;
         let store = Store::new(dir).map_err(|e| e.to_string())?;
-        if models::files(Role::Ears).iter().any(|w| store.path(&w.file).is_none()) {
-            return Err("Dictation's speech model is not downloaded yet".into());
+        if models::hears(&store, &[]).is_none() {
+            return Err(MISSING.into());
         }
         let brain_here = load_brain && store.path(&models::wanted(Role::Brain).file).is_some();
         let worker = Arc::new(worker::Worker::new(command, worker::Init { dir: dir.to_string_lossy().into_owned(), brain: brain_here }));

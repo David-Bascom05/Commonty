@@ -17,7 +17,7 @@ const field = (label, more) => el("c-field", { className: "dic-setting", label, 
 const KEEP = [["off", "Not kept"], ["day", "A day"], ["week", "A week"], ["month", "A month"], ["year", "A year"], ["forever", "Forever"]];
 const MODES = [["clean", "Clean up"], ["raw", "As heard"], ["code", "Code (never a new line)"]];
 const LANGS = [["", "Detect"], ["en", "English"], ["zh", "Chinese"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["ja", "Japanese"], ["ko", "Korean"], ["pt", "Portuguese"], ["ru", "Russian"], ["it", "Italian"],
-  // not in Qwen3-ASR: recognised by Whisper, which is fetched when one of them is chosen
+  // not in Qwen3-ASR: recognised by Whisper
   ["he", "Hebrew (Whisper)"], ["uk", "Ukrainian (Whisper)"], ["bn", "Bengali (Whisper)"], ["ur", "Urdu (Whisper)"], ["sw", "Swahili (Whisper)"], ["ta", "Tamil (Whisper)"]];
 
 export const dictationSettings = appSettings({ app: "dictation", label: "Dictation", load: async () => {

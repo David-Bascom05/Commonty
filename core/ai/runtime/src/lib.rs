@@ -27,3 +27,21 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 pub(crate) fn is_hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+
+/// The processor's cores, not its threads: a model is slower on two threads
+/// of one core than on one
+pub fn cores() -> u32 {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let text = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut package = "";
+    for l in text.lines() {
+        let Some((k, v)) = l.split_once(':') else { continue };
+        match k.trim() {
+            "physical id" => package = v,
+            "core id" => drop(seen.insert((package, v))),
+            _ => {}
+        }
+    }
+    if seen.is_empty() { threads as u32 } else { seen.len().min(threads) as u32 }
+}

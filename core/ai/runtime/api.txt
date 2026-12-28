@@ -1,4 +1,5 @@
 # commonty-ai-runtime: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn cores() -> u32
 crate: pub fn sha256_hex(bytes: &[u8]) -> String
 crate: pub mod asr_lang
 crate: pub mod backend

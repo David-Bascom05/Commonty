@@ -10,11 +10,13 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// speech to text: Qwen3-ASR (30 languages, with its punctuation)
+    /// speech to text, the small one a device begins with: Whisper small
+    Small,
+    /// speech to text, better and larger: Qwen3-ASR (30 languages, with its punctuation). Used as soon as it is here
     Ears,
     /// the audio part of Qwen3-ASR (llama.cpp reads it beside the model): fetched and kept with `Ears`
     Projector,
-    /// speech to text for the languages Qwen3-ASR lacks: Whisper, fetched only when one of them is chosen
+    /// the better model for the languages Qwen3-ASR lacks: the large Whisper, offered when one of them is chosen
     Whisper,
     /// clean-up and commands
     Brain,
@@ -36,6 +38,17 @@ fn file(quant: &str, url: &str, sha256: &str, size: u64) -> ModelFile {
 /// What a device downloads for Dictation, smallest useful set first.
 pub fn built_in() -> Vec<Wanted> {
     vec![
+        Wanted {
+            role: Role::Small,
+            name: "Whisper small",
+            licence: "MIT",
+            file: file(
+                "Q5_1",
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
+                "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+                190_085_487,
+            ),
+        },
         Wanted {
             role: Role::Ears,
             name: "Qwen3-ASR 0.6B",
@@ -106,10 +119,21 @@ pub fn files(role: Role) -> Vec<Wanted> {
     }
 }
 
-/// Whether Whisper is needed for what the person speaks: a language the device is pinned to that Qwen3-ASR does not have.
+/// Whether the person speaks what only a Whisper has: a language the device is pinned to that Qwen3-ASR does not have.
 /// (Detection, or no pinning, is Qwen3-ASR's: it names the language itself.)
 pub fn needs_whisper(languages: &[String]) -> bool {
     languages.len() == 1 && !commonty_ai_runtime::asr_lang::supports(&languages[0])
+}
+
+/// Whether the store holds all of a role's files (`ready` hashes them before they are used).
+pub fn held(store: &Store, role: Role) -> bool {
+    files(role).iter().all(|w| store.path(&w.file).is_some())
+}
+
+/// The model that hears these languages here: the best of those the store holds. None: none is downloaded.
+pub fn hears(store: &Store, languages: &[String]) -> Option<Role> {
+    let best = if needs_whisper(languages) { [Role::Whisper, Role::Small].as_slice() } else { &[Role::Ears, Role::Small, Role::Whisper] };
+    best.iter().copied().find(|r| held(store, *r))
 }
 
 /// The speech model and its audio part, checked, if the store holds both.
@@ -156,14 +180,15 @@ mod tests {
             assert!(!w.licence.is_empty());
         }
         let roles: Vec<Role> = built_in().iter().map(|w| w.role).collect();
-        assert_eq!(roles, [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+        assert_eq!(roles, [Role::Small, Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
     }
 
     #[test]
     fn a_missing_model_is_not_ready_and_a_wrong_download_is_refused() {
         let dir = tmp("a");
         let store = Store::new(&dir).unwrap();
-        assert_eq!(missing(&store), [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+        assert_eq!(hears(&store, &[]), None);
+        assert_eq!(missing(&store), [Role::Small, Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
         assert!(ready(&store, Role::Voice).is_none());
         // a source that sends other bytes than the pinned file: refused, nothing kept
         let lie = FromFn(|_: &str| Ok(vec![7u8; 885_098]));
@@ -183,5 +208,22 @@ mod tests {
         assert!(!needs_whisper(&s(&["en"])) && !needs_whisper(&s(&["zh"])) && !needs_whisper(&s(&["ja"])));
         assert!(needs_whisper(&s(&["sw"])) && needs_whisper(&s(&["is"])), "Swahili and Icelandic are Whisper's");
         assert!(!needs_whisper(&s(&["en", "sw"])), "several are detected, by Qwen");
+    }
+    #[test]
+    fn the_best_model_that_is_here_hears() {
+        let dir = tmp("best");
+        let store = Store::new(&dir).unwrap();
+        let sw = ["sw".to_string()];
+        let put = |role| {
+            for w in files(role) {
+                let f = std::fs::File::create(dir.join(&w.file.sha256)).unwrap();
+                f.set_len(w.file.size).unwrap();
+            }
+            (hears(&store, &[]), hears(&store, &sw))
+        };
+        assert_eq!(put(Role::Small), (Some(Role::Small), Some(Role::Small)), "the small one hears every language");
+        assert_eq!(put(Role::Ears), (Some(Role::Ears), Some(Role::Small)), "Qwen3-ASR does not have Swahili");
+        assert_eq!(put(Role::Whisper), (Some(Role::Ears), Some(Role::Whisper)));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

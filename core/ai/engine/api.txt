@@ -58,6 +58,7 @@ crate: impl Vad :: pub fn speech(&mut self, pcm: &[f32], params: VadParams) -> R
 crate: impl Whisper
 crate: impl Whisper :: pub fn open(path: &Path, use_gpu: bool) -> Result<Whisper, Error>
 crate: impl Whisper :: pub fn transcribe(&mut self, pcm: &[f32], language: Option<&str>, threads: usize) -> Result<Recognised, Error>
+crate: impl Whisper :: pub fn transcribe_while(&mut self, pcm: &[f32], language: Option<&str>, threads: usize, hurry: &AtomicI32) -> Result<Option<Recognised>, Error>
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub const MAX_SAMPLES: usize

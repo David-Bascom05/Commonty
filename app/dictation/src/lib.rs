@@ -154,6 +154,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn role_name(r: Role) -> &'static str {
     match r {
+        Role::Small => "small",
         Role::Ears => "ears",
         Role::Projector => "projector",
         Role::Whisper => "whisper",
@@ -163,7 +164,7 @@ fn role_name(r: Role) -> &'static str {
 }
 
 fn role_of(s: &str) -> Option<Role> {
-    [Role::Ears, Role::Whisper, Role::Brain, Role::Voice].into_iter().find(|r| role_name(*r) == s)
+    [Role::Small, Role::Ears, Role::Whisper, Role::Brain, Role::Voice].into_iter().find(|r| role_name(*r) == s)
 }
 
 fn new_id(device: &str) -> String {
@@ -263,7 +264,7 @@ fn sitting(device: &Device) -> Result<Sitting, String> {
 /// Nothing is recorded that nothing here could recognise: said before the person speaks, not after
 fn can_hear(device: &Device) -> Result<(), String> {
     let store = Store::new(&models_dir(device)).map_err(|e| e.to_string())?;
-    if models::files(Role::Ears).iter().all(|w| store.path(&w.file).is_some()) {
+    if models::hears(&store, &[]).is_some() {
         return Ok(());
     }
     Err("Dictation needs its speech model first: download it on the Record page".into())
@@ -297,25 +298,31 @@ fn model_state(device: &Device) -> Result<Value, String> {
     }
     let store = Store::new(&models_dir(device)).map_err(|e| e.to_string())?;
     let busy = sitting(device)?.memory(|l: &mut Live| l.download).flatten();
-    // Whisper is shown only where the person's language needs it: it is fetched when one of them is chosen, not before
+    // the large Whisper is shown only where the person's language needs it, the small one only until a better one is here
     let own = Own::new(device);
     let id = device_id(device)?;
     let languages = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") }.current().1.languages;
     let wants_whisper = models::needs_whisper(&languages);
-    let models: Vec<Value> = [Role::Ears, Role::Whisper, Role::Voice, Role::Brain].into_iter().filter(|r| *r != Role::Whisper || wants_whisper).map(|role| {
+    let hears = models::hears(&store, &languages);
+    let shown = |r: &Role| match r {
+        Role::Small => hears.is_none_or(|h| h == Role::Small),
+        Role::Whisper => wants_whisper,
+        _ => true,
+    };
+    let models: Vec<Value> = [Role::Small, Role::Ears, Role::Whisper, Role::Voice, Role::Brain].into_iter().filter(shown).map(|role| {
         // a role is one or more files (the speech model and its audio part): shown as one, sizes and bytes together
         let files = models::files(role);
         let first = &files[0];
         let size: u64 = files.iter().map(|w| w.file.size).sum();
-        let ready = files.iter().all(|w| store.path(&w.file).is_some());
+        let ready = models::held(&store, role);
         let kept: u64 = if ready { size } else { files.iter().map(|w| if store.path(&w.file).is_some() { w.file.size } else { store.partial_len(&w.file) }).sum() };
         let active = busy.filter(|b| b.0 == role).map(|b| b.1);
         json!({
             "role": role_name(role), "name": first.name, "licence": first.licence, "size": size,
             "ready": ready,
-            // the speech model is the one thing dictation cannot do without (Whisper, where the language needs it); the others make it better
-            "required": role == Role::Ears || role == Role::Whisper,
-            "note": match role { Role::Whisper => "for the language you chose, which Qwen3-ASR does not have", Role::Ears => "speech, in 30 languages and 22 Chinese dialects", Role::Voice => "finds where the speech is", _ => "tidies what you said" },
+            // one speech model is the one thing dictation cannot do without, and the small one is enough; the others make it better
+            "required": role == Role::Small,
+            "note": match role { Role::Small => "speech, in 99 languages. Makes many mistakes in Chinese", Role::Whisper => "fewer mistakes in the language you chose", Role::Ears => "fewer mistakes, in 30 languages. The one to choose for Chinese, with 22 dialects", Role::Voice => "finds where the speech is", _ => "tidies what you said" },
             "from": first.file.url.split('/').nth(2).unwrap_or(""),
             "got": active,
             "kept": kept,
