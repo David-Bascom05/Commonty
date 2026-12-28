@@ -884,8 +884,6 @@ export function extendsKeeping(nextWhole, oldWhole) {
 // `logRoot`: the root the users log holds for this owner, when known
 export function replacesAccount(nextWhole, oldWhole, logRoot = null) {
   if (hex(nextWhole.owner) !== hex(oldWhole.owner)) return false;
-  // a chain that drops the protection mark never replaces one holding it
-  if (oldWhole.links.some((l) => l.protected) && !nextWhole.links.some((l) => l.protected)) return false;
   const len = (a) => (a.start ?? 0) + a.links.length;
   const both = alignedAccounts(nextWhole, oldWhole);
   // a checkpoint past everything held, whose links before it are not here:
@@ -902,6 +900,8 @@ export function replacesAccount(nextWhole, oldWhole, logRoot = null) {
     return anchored && (nextWhole.start ?? 0) >= len(oldWhole) && len(nextWhole) > len(oldWhole);
   }
   const [next, old] = both;
+  // a chain that drops the protection mark never replaces one holding it
+  if (old.links.some((l) => l.protected) && !next.links.some((l) => l.protected)) return false;
   let common = 0;
   while (common < old.links.length && common < next.links.length
     // a link is what its signer signed: a copy signed again is the same link
