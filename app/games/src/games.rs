@@ -3086,7 +3086,7 @@ mod kept_when_busy {
     fn a_folder_two_versions_worked_in_has_the_last_list() {
         crate::register();
         commonty_app_device::testing::between(|d| {
-            assert_eq!(Live(d.this_sitting()).store_read(".commonty/games/1/worlds.json").unwrap().unwrap(), b"three");
+            assert_eq!(Live::new(d).store_read(".commonty/games/1/worlds.json").unwrap().unwrap(), b"three");
         });
     }
 
@@ -3098,7 +3098,7 @@ mod kept_when_busy {
         use commonty_app_device::testing::ended_at_every_step;
         crate::register();
         const LIST: &str = ".commonty/games/1/worlds.json";
-        let live = |d: &Device| Live(d.this_sitting());
+        let live = |d: &Device| Live::new(d);
         let before = |d: &Device| live(d).store_write(LIST, b"one").unwrap();
         let shows = |d: &Device| format!("{:?} {:?}", live(d).store_read(LIST).unwrap(), live(d).store_list(".commonty/games/"));
         ended_at_every_step(&before, &|d| live(d).store_write(LIST, b"two"), &shows);
@@ -3118,7 +3118,7 @@ mod kept_when_busy {
     fn a_copy_beside_a_file_stays_when_it_is_written() {
         crate::register();
         let (one, other) = (".commonty/games/1/worlds.json", ".commonty/games/2/worlds.json");
-        commonty_app_device::testing::a_copy_stays_beside_a_write("games", one, other, &|d, n, b| Live(d.this_sitting()).store_write(n, b), &|d, n| Live(d.this_sitting()).store_read(n)?.ok_or_else(|| "not there".into()));
+        commonty_app_device::testing::a_copy_stays_beside_a_write("games", one, other, &|d, n, b| Live::new(d).store_write(n, b), &|d, n| Live::new(d).store_read(n)?.ok_or_else(|| "not there".into()));
     }
 
     #[test]
@@ -3127,7 +3127,7 @@ mod kept_when_busy {
         let tmp = tempfile::tempdir().unwrap();
         let d = alone(tmp.path());
         d.unlock(Some(PIN)).unwrap();
-        let live = Live(d.this_sitting());
+        let live = Live::new(&d);
         let list = ".commonty/games/1/worlds.json";
         live.store_write(list, b"one").unwrap();
 
