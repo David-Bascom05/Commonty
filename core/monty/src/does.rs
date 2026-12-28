@@ -14,7 +14,7 @@ struct Known {
     fields: &'static [(&'static str, usize, bool)],
     /// told to the model: what it is for, and one of it written
     how: &'static str,
-    like: &'static str,
+    like: &'static [&'static str],
 }
 
 const TEXT: usize = 8000;
@@ -25,28 +25,28 @@ const ALL: &[Known] = &[
         title: "Search",
         fields: &[("in", 10, true), ("for", 100, true)],
         how: "look for something of theirs by its words. \"in\" is files, mail, pages or git; \"for\" only the words to look for",
-        like: "find the invoice from the plumber in my mail => DO {\"do\":\"search\",\"in\":\"mail\",\"for\":\"invoice plumber\"}",
+        like: &["find the invoice from the plumber in my mail => DO {\"do\":\"search\",\"in\":\"mail\",\"for\":\"invoice plumber\"}"],
     },
     Known {
         id: "pages.new",
         title: "Make a page",
         fields: &[("title", 120, true), ("text", TEXT, false)],
         how: "a new page, with all its text in Markdown",
-        like: "make a page with a packing list for the beach => DO {\"do\":\"pages.new\",\"title\":\"Beach\",\"text\":\"- [ ] Towels\\n- [ ] Sun cream\\n- [ ] Water\"}",
+        like: &["make a page with a packing list for the beach => DO {\"do\":\"pages.new\",\"title\":\"Beach\",\"text\":\"- [ ] Towels\\n- [ ] Sun cream\\n- [ ] Water\"}", "écris une page sur les abeilles => DO {\"do\":\"pages.new\",\"title\":\"Les abeilles\",\"text\":\"Les abeilles vivent en colonies.\\n\\n## La ruche\\n…\"}"],
     },
     Known {
         id: "git.new-issue",
         title: "Make an issue",
         fields: &[("title", 200, true), ("text", TEXT, false), ("repository", 100, false)],
         how: "a new issue in a repository. \"repository\" only if they named one: the app asks them for it",
-        like: "file a bug that the door squeaks => DO {\"do\":\"git.new-issue\",\"title\":\"The door squeaks\",\"text\":\"\"}",
+        like: &["file a bug that the door squeaks => DO {\"do\":\"git.new-issue\",\"title\":\"The door squeaks\",\"text\":\"\"}"],
     },
     Known {
         id: "pages.new-event",
         title: "Make an event",
         fields: &[("title", 120, true), ("day", 10, true), ("time", 5, false)],
-        how: "an event in their calendar. \"day\" is today, tomorrow, a weekday in English for the next one, +3 for in three days, 03-14 or 2027-03-14: you do not know today's date. \"time\" is 15:30",
-        like: "Zahnarzt am Freitag um halb vier => DO {\"do\":\"pages.new-event\",\"title\":\"Zahnarzt\",\"day\":\"friday\",\"time\":\"15:30\"}",
+        how: "an event in their calendar. \"day\" is today, tomorrow, a weekday in English for the next one, +3 for in three days, 03-14 or 2027-03-14: you do not know today's date, so \"in five days\" is +5 and never a weekday. \"time\" is 15:30, and 08:30 for half past eight",
+        like: &["Zahnarzt am Freitag um halb vier => DO {\"do\":\"pages.new-event\",\"title\":\"Zahnarzt\",\"day\":\"friday\",\"time\":\"15:30\"}", "remind me of the concert on 9 October => DO {\"do\":\"pages.new-event\",\"title\":\"Concert\",\"day\":\"10-09\"}"],
     },
 ];
 
@@ -76,26 +76,28 @@ pub(crate) fn told(reg: &Registry) -> String {
     }
     let mut p = String::from(
         "\n\nDOING\n4. They ask you to make or to find one of these, and say enough to do it: write a single line that begins with DO and \
-         has one JSON object, and nothing else. This goes before 2. The app shows it to them, and does it only if they say yes: do not \
+         has one JSON object, and nothing else. Your whole answer is that line, also where they ask you to write a page: its text goes in \
+         the line. This goes before 1 and 2. The app shows it to them, and does it only if they say yes: do not \
          ask first, and never say that it is done. If they only ask where such a thing is made, that is 2.\n",
     );
     for k in &mine {
         let _ = writeln!(p, "{}: {}", k.id, k.how);
     }
-    for k in &mine {
-        let _ = writeln!(p, "{}", k.like);
+    for l in mine.iter().flat_map(|k| k.like) {
+        let _ = writeln!(p, "{l}");
     }
     p
 }
 
-const OPEN: &str = "DO {";
+/// A model forgets the DO now and then: an object that begins so is one too
+const OPEN: [&str; 2] = ["DO {", "{\"do\":"];
 
 /// Where a line that is to be done begins. `whole`: no more comes. Before
 /// that, a last line that may still become one counts
 pub(crate) fn begins(text: &str, whole: bool) -> Option<usize> {
     let mut at = 0;
     for line in text.split_inclusive('\n') {
-        if line.starts_with(OPEN) || (!whole && !line.ends_with('\n') && !line.is_empty() && OPEN.starts_with(line)) {
+        if OPEN.iter().any(|o| line.starts_with(o) || (!whole && !line.ends_with('\n') && !line.is_empty() && o.starts_with(line))) {
             return Some(at);
         }
         at += line.len();
@@ -105,7 +107,7 @@ pub(crate) fn begins(text: &str, whole: bool) -> Option<usize> {
 
 /// The line at the start of `text`, checked
 pub(crate) fn parse(text: &str, reg: &Registry) -> Option<(String, Args)> {
-    let v = serde_json::Deserializer::from_str(text.strip_prefix("DO ")?).into_iter::<serde_json::Value>().next()?.ok()?;
+    let v = serde_json::Deserializer::from_str(text.strip_prefix("DO ").unwrap_or(text)).into_iter::<serde_json::Value>().next()?.ok()?;
     let o = v.as_object()?;
     let k = ALL.iter().find(|k| o.get("do").and_then(|d| d.as_str()) == Some(k.id))?;
     reg.action(k.id)?;
@@ -163,8 +165,9 @@ mod tests {
     #[test]
     fn every_line_the_model_is_shown_is_one_that_is_taken() {
         for k in ALL {
-            let line = k.like.split_once(" => ").unwrap().1;
-            assert_eq!(parse(line, &all()).map(|p| p.0).as_deref(), Some(k.id), "{line}");
+            for line in k.like.iter().map(|l| l.split_once(" => ").unwrap().1) {
+                assert_eq!(parse(line, &all()).map(|p| p.0).as_deref(), Some(k.id), "{line}");
+            }
         }
         assert!(told(&all()).contains("pages.new-event: ") && told(&Registry::default()).is_empty());
     }
@@ -174,12 +177,14 @@ mod tests {
         for not in [
             r#"DO {"do":"files.delete","file":"x"}"#, r#"DO {"do":"pages.new"}"#, r#"DO {"do":"pages.new","title":" "}"#, r#"DO {"do":"pages.new","title":"x","share":"all"}"#,
             r#"DO {"do":"pages.new","title":5}"#, r#"DO {"do":"search","in":"passwords","for":"bank"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"soon"}"#,
-            r#"DO {"do":"pages.new-event","title":"x","day":"13-01"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"today","time":"25:00"}"#, r#"DO {"do":"pages.new","title":"x"#, "DO it",
+            r#"DO {"do":"pages.new-event","title":"x","day":"13-01"}"#, r#"DO {"do":"pages.new-event","title":"x","day":"today","time":"25:00"}"#, r#"DO {"do":"pages.new","title":"x"#, "DO it", r#"{"do":"files.delete","file":"x"}"#,
         ] {
             assert_eq!(parse(not, &all()), None, "{not}");
         }
         let long = format!(r#"DO {{"do":"pages.new","title":"{}"}}"#, "x".repeat(121));
         assert_eq!(parse(&long, &all()), None);
+        assert!(begins("Yes.\n{\"do\":\"search\"", false).is_some() && begins("{\"done\": 1}", true).is_none());
+        assert!(parse(r#"{"do":"search","in":"mail","for":"tax"}"#, &all()).is_some());
         // known, and not one the window can do now
         assert_eq!(parse(r#"DO {"do":"pages.new","title":"x"}"#, &Registry::default()), None);
     }

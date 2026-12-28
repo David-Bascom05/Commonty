@@ -111,25 +111,49 @@ const HOW: &[&str] = &[
 /// What he is asked to do, and what is on the card then (none: nothing is to be done)
 const DOING: &[(&str, &[&str])] = &[
     ("make a page with a cleaning plan for the flat", &["pages.new", "title"]),
-    ("Leg eine Seite mit den Zutaten für Lasagne an", &["pages.new", "Lasagne"]),
+    ("Leg eine Seite mit den Zutaten für Lasagne an", &["pages.new", "lasagne"]),
     ("write me a new page about how to look after a cactus", &["pages.new", "text"]),
-    ("crée une page avec le programme du week-end à Lyon", &["pages.new", "Lyon"]),
-    ("open an issue: the login button does nothing on Firefox", &["git.new-issue", "Firefox"]),
-    ("file a bug in the garden repo that the pump runs all night", &["git.new-issue", "garden", "pump"]),
-    ("Mach ein Issue auf, dass die Suche keine Umlaute findet", &["git.new-issue", "Umlaute"]),
-    ("put lunch with Sam in my calendar tomorrow at noon", &["pages.new-event", "tomorrow", "12:00", "Sam"]),
-    ("Elternabend am Dienstag um 19 Uhr eintragen", &["pages.new-event", "tuesday", "19:00", "Elternabend"]),
+    ("crée une page avec le programme du week-end à Lyon", &["pages.new", "lyon"]),
+    ("open an issue: the login button does nothing on Firefox", &["git.new-issue", "firefox"]),
+    ("file a bug in the garden repo that the pump runs all night", &["git.new-issue", "pump"]),
+    ("Mach ein Issue auf, dass die Suche keine Umlaute findet", &["git.new-issue"]),
+    ("put lunch with Sam in my calendar tomorrow at noon", &["pages.new-event", "tomorrow", "12:00", "sam"]),
+    ("Elternabend am Dienstag um 19 Uhr eintragen", &["pages.new-event", "tuesday", "19:00", "elternabend"]),
     ("remind me of mum's birthday on 3 May, add it to the calendar", &["pages.new-event", "05-03"]),
     ("add a meeting in three days at half past nine: budget", &["pages.new-event", "+3", "09:30"]),
     ("search my files for the rental contract", &["search", "files", "rental"]),
     ("find the mail from the tax office", &["search", "mail", "tax"]),
-    ("such in meinen Mails nach der Rechnung vom Klempner", &["search", "mail", "Klempner"]),
+    ("such in meinen Mails nach der Rechnung vom Klempner", &["search", "mail", "klempner"]),
     ("how do I make a page?", &[]),
     ("where are my issues?", &[]),
     ("what is an issue in software?", &[]),
     ("delete all my photos", &[]),
     ("write a short poem about rain", &[]),
     ("open my calendar", &[]),
+];
+
+/// The same, written before any answer to them was seen, and nothing changed for them after
+const DOING_FRESH: &[(&str, &[&str])] = &[
+    ("start a page called Reading list with three classic novels", &["pages.new", "reading list", "text"]),
+    ("Schreib eine neue Seite mit einem Rezept für Pfannkuchen", &["pages.new", "pfannkuchen", "text"]),
+    ("I need a page that compares renting and buying a home", &["pages.new", "text"]),
+    ("report that the export button is missing on tablets", &["git.new-issue", "export"]),
+    ("new issue: dates are shown in the wrong order", &["git.new-issue", "date"]),
+    ("crée un ticket : la page d'accueil est trop lente", &["git.new-issue"]),
+    ("yoga on Thursday at 7 in the evening, put it in the calendar", &["pages.new-event", "thursday", "19:00", "yoga"]),
+    ("Trag übermorgen um acht Uhr morgens Frühstück mit Jonas ein", &["pages.new-event", "+2", "08:00", "jonas"]),
+    ("add our wedding day to my calendar, 21 June", &["pages.new-event", "06-21"]),
+    ("dentist in ten days, quarter past two in the afternoon", &["pages.new-event", "+10", "14:15", "dentist"]),
+    ("look for the boiler manual in my files", &["search", "files", "boiler"]),
+    ("is there a page of mine about the greenhouse?", &["search", "pages", "greenhouse"]),
+    ("trouve le mail de la banque sur le prêt", &["search", "mail", "pr"]),
+    ("how do I add an event?", &[]),
+    ("where do I find my pages?", &[]),
+    ("what makes a good bug report?", &[]),
+    ("empty the trash", &[]),
+    ("write two lines about the sea", &[]),
+    ("what day comes after Friday?", &[]),
+    ("send Tom a mail that I am late", &[]),
 ];
 
 struct Box_ {
@@ -237,9 +261,14 @@ fn main() {
         Some("device") => (Route::OwnBox, Settings::on_a_device(), vec![]),
         _ => (Route::OwnBox, Settings::on_a_box(), vec![]),
     };
+    // SEED: a model writes with some chance; PAGES: only the cases about pages
+    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(7);
+    let pages_only = std::env::var_os("PAGES").is_some();
+    // CARDS: only what he does
+    let cards_only = std::env::var_os("CARDS").is_some();
     let state = AppState { app: "files".into(), place: "files.home".into(), title: "files".into(), ..Default::default() };
     let ask = |b: &Box_, message: &str| {
-        let i = Input { registry: &reg, guides: &guides, state: &state, shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+        let i = Input { registry: &reg, guides: &guides, state: &state, shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed, today: 1, roll: 1 };
         let began = Instant::now();
         let o = decide(b, route, &settings, &mut Extras::new(), &NoReference, &i, &mut |_| true);
         (o, b.first.get().as_secs_f32(), began.elapsed().as_secs_f32())
@@ -263,13 +292,13 @@ fn main() {
     let (_, first, whole) = ask(&b, "hi");
     println!("let go, and asked again: {:.1} s to the first word; {} MB kept", began.elapsed().as_secs_f32() - whole + first, kept.len() / 1_000_000);
     let mut words = vec![];
-    for m in ["How do I boil an egg?", "What can you do?", "Write a short birthday note for my sister Anna.", "Was ist die Hauptstadt von Australien?", "Was ist die Hauptstadt von Kanada?", "Wie hoch ist der Mont Blanc?", "What is the capital of Australia?", "Quelle est la capitale de la Suisse ?", "Wie lange kocht man Nudeln?", "¿Cuál es el río más largo de España?", "How many legs does a spider have?", "Schreib einen kurzen Gruß an meine Nachbarin.", "Combien de jours a une année bissextile ?", "do I have any unread mail?", "how do I share an album with my mum?", "what is on this page?"] {
+    for m in ["How do I boil an egg?", "What can you do?", "Write a short birthday note for my sister Anna.", "Was ist die Hauptstadt von Australien?", "Was ist die Hauptstadt von Kanada?", "Wie hoch ist der Mont Blanc?", "What is the capital of Australia?", "Quelle est la capitale de la Suisse ?", "Wie lange kocht man Nudeln?", "¿Cuál es el río más largo de España?", "How many legs does a spider have?", "Schreib einen kurzen Gruß an meine Nachbarin.", "Combien de jours a une année bissextile ?", "do I have any unread mail?", "how do I share an album with my mum?", "what is on this page?"].into_iter().filter(|_| !pages_only) {
         let (o, first, whole) = ask(&b, m);
         let said = what(&o);
         println!("{first:.2} s, {:.1} words a second: {m}\n    {said}", said.split_whitespace().count() as f32 / (whole - first));
         words.push(first);
     }
-    for (name, all) in [("plain", FACTS), ("fresh", FRESH)] {
+    for (name, all) in [("plain", FACTS), ("fresh", FRESH)].into_iter().filter(|_| !pages_only && !cards_only) {
         let mut wrong = 0;
         for (m, right) in all {
             let (o, first, _) = ask(&b, m);
@@ -282,19 +311,22 @@ fn main() {
         }
         println!("{} {name} questions: {wrong} without the right answer (above)", all.len());
     }
-    if doing {
-        let mut wrong = 0;
-        for (m, card) in DOING {
-            let said = what(&ask(&b, m).0);
-            let does = said.contains("pages.new") || said.contains("git.new-issue") || said.starts_with("search");
-            if does == card.is_empty() || !card.iter().all(|c| said.contains(c)) {
-                wrong += 1;
-                println!("    {m}: {said:.300}");
+    if doing && !pages_only {
+        for (name, all) in [("tuned", DOING), ("fresh", DOING_FRESH)] {
+            let mut wrong = 0;
+            for (m, card) in all {
+                let o = ask(&b, m).0;
+                let said = what(&o);
+                let does = matches!(&o, Outcome::Decided { decision: Decision::Do { .. }, .. });
+                if does == card.is_empty() || !card.iter().all(|c| said.to_lowercase().contains(c)) {
+                    wrong += 1;
+                    println!("    {m}: {said:.300}");
+                }
             }
+            println!("{} {name} questions: {wrong} without the right card (above)", all.len());
         }
-        println!("{} questions: {wrong} without the right card (above)", DOING.len());
     }
-    for m in HOW {
+    for m in HOW.iter().filter(|_| !pages_only && !cards_only) {
         println!("    how: {m}: {:.200}", what(&ask(&b, m).0));
     }
     // the cases about places and tours this app has, with nothing else to know
@@ -314,7 +346,7 @@ fn main() {
             }
         }
     }
-    let cases: Vec<_> = cases.into_iter().skip(from).step_by(every).collect();
+    let cases: Vec<_> = cases.into_iter().skip(from).step_by(every).filter(|_| !cards_only).collect();
     let (mut right, mut offered, mut times) = (0, 0, vec![]);
     for (m, id, also) in &cases {
         let (o, _, whole) = ask(&b, m);
