@@ -9,6 +9,8 @@ use ed25519_dalek::{Signer, SigningKey};
 use std::{path::Path, sync::Arc};
 
 const EXECUTOR: &str = "/run/current-system/sw/bin/commonty-ci-executor";
+/// The box's count of what it cleared, beside its journal
+const CLEARED: &str = "ci-cleared.json";
 
 /// `commonty-git-box bundle`, named by the unit (os/services/control)
 struct GitBox(String, String);
@@ -98,7 +100,20 @@ pub fn running(journal_path: &Path) -> bool {
     })
 }
 
-pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &SigningKey) -> Result<(), String> {
+/// Files of jobs that are over go from the box's work folder. After each
+/// look, also one that failed: on a full disk this makes room for the next
+pub fn clear(journal_path: &Path, clearing: &mut private::Clearing, now: u64) {
+    if !Path::new(EXECUTOR).exists() {
+        return;
+    }
+    let lists = ["private-jobs.json", "public-jobs.json"].map(|f| journal_path.with_file_name(f));
+    let lists = [lists[0].as_path(), lists[1].as_path()];
+    if let Err(e) = clearing.run(&lists, &journal_path.with_file_name(CLEARED), &mut super::Installed(EXECUTOR.into()), now) {
+        eprintln!("finished jobs not cleared: {e}");
+    }
+}
+
+pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &SigningKey, clearing: &mut private::Clearing) -> Result<(), String> {
     if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() {
         return Ok(());
     }
@@ -185,7 +200,10 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
     for mut job in running {
         if stop.contains(&job.notice.job) {
             match private::stop(&job.assignment, &mut exec) {
-                Ok(()) => soft(told(config, key, &job.notice.space, &JobReport { job: job.notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None })),
+                Ok(()) => {
+                    soft(told(config, key, &job.notice.space, &JobReport { job: job.notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None }));
+                    clearing.ended(&job.assignment);
+                }
                 Err(e) => {
                     eprintln!("private job {}: {e}", &job.notice.job[..12]);
                     still.push(job);
@@ -201,6 +219,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
             Ok(Some(r)) => {
                 hand_to_storage(config);
                 told(config, key, &job.notice.space, &r)?;
+                clearing.ended(&job.assignment);
             }
             Ok(None) => {
                 if let Some(r) = private::failing(&job.assignment, &job.notice.job, &mut job.failing, &mut exec) {
@@ -223,6 +242,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
                 hand_to_storage(config);
                 // a job placed elsewhere since is refused: it goes either way
                 soft(told(config, key, &job.notice.space, &r));
+                clearing.ended(&job.assignment);
             }
             Ok(None) => {
                 if let Some(r) = private::failing(&job.assignment, &job.notice.job, &mut job.failing, &mut exec) {
@@ -269,16 +289,22 @@ fn publish(config: &Config, journal: &Journal, sent: &Path, key: &SigningKey, ex
     images.sort();
     images.dedup();
     // "limits": the most one job may ask of this box (absent: an older release)
-    let payload = serde_json::json!({ "info": t, "images": images, "named": named, "limits": info.get("limits"), "capacity": info.get("capacity") }).to_string();
+    let mut payload = serde_json::json!({ "info": t, "images": images, "named": named, "limits": info.get("limits"), "capacity": info.get("capacity") });
+    let said = payload.to_string();
+    // "cleared": goes along with the next one, and is no reason to send one
+    match private::cleared(&sent.with_file_name(CLEARED)) {
+        Ok(c) => payload["cleared"] = serde_json::json!(c),
+        Err(e) => eprintln!("what was cleared is not known: {e}"),
+    }
     let now = super::now()?;
     let last: Option<(String, u64)> = std::fs::read(sent).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if let Some((was, at)) = last {
-        if was == payload && now < at.saturating_add(600) {
+        if was == said && now < at.saturating_add(600) {
             return Ok(());
         }
     }
-    super::enrollment::call(config, "ci-transport", payload.clone(), key)?;
-    commonty_control_agent::save_value(sent, &(payload, now))
+    super::enrollment::call(config, "ci-transport", payload.to_string(), key)?;
+    commonty_control_agent::save_value(sent, &(said, now))
 }
 
 /// One public job without the plan's connection (tests and recovery, as

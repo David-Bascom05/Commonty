@@ -180,7 +180,7 @@ pub fn id(a: &JobAssignment) -> String {
     commonty_ci_client::attempt_id(a)
 }
 
-fn journal_path(config: &Config, a: &JobAssignment) -> PathBuf {
+pub(crate) fn journal_path(config: &Config, a: &JobAssignment) -> PathBuf {
     config
         .spool
         .join(&a.job)
@@ -218,7 +218,7 @@ fn remove_staged(path: &Path) -> Result<(), String> {
 
 /// A failed D-Bus query is not evidence that a VM stopped. Unknown unit names
 /// have ActiveState=inactive; activating/deactivating units still own resources.
-fn unit_inactive(config: &Config, unit: &str) -> Result<bool, String> {
+pub(crate) fn unit_inactive(config: &Config, unit: &str) -> Result<bool, String> {
     let output = Command::new(&config.systemctl)
         .args(["show", "--property=ActiveState", "--value", unit])
         .output()
@@ -237,7 +237,7 @@ pub struct Busy {
     pub busy: bool,
     pub draining: bool,
 }
-fn activation_lock(config: &Config) -> Result<File, String> {
+pub(crate) fn activation_lock(config: &Config) -> Result<File, String> {
     fs::create_dir_all(&config.private_dir).map_err(|e| e.to_string())?;
     let lock = OpenOptions::new()
         .read(true)

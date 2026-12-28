@@ -17,7 +17,7 @@ fn run() -> Result<(), String> {
         [command]
             if matches!(
                 command.as_str(),
-                "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read" | "local-store" | "local-read" | "local-bundle"
+                "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read" | "local-store" | "local-read" | "local-bundle" | "clear"
             ) =>
         {
             let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
@@ -81,6 +81,12 @@ fn run() -> Result<(), String> {
                         &serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
                         now,
                     )?),
+                    // what finished jobs left, by what the agent still needs
+                    "clear" => {
+                        use commonty_ci_executor::clear;
+                        let ask = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                        serde_json::to_value(clear::clear(&config, &ask, &clear::Most::here(&config)?, now)?)
+                    }
                     _ => unreachable!(),
                 }
                 .map_err(|e| e.to_string())?
