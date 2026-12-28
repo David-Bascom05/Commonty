@@ -23,6 +23,14 @@ Tinos (Copyright 2026 The Tinos Project Authors), under the SIL Open Font
   does not carry it, cut to the letters the standard encodings need. Version
   1.340 from Google Fonts. Source: https://github.com/googlefonts/tinos
 
+On Windows, Wintun 0.14.1 (WireGuard LLC), under its Prebuilt Binaries
+  License (wintun-LICENSE.txt beside the app): wintun.dll as WireGuard LLC
+  signed it, unchanged. It is no part of Commonty and not free software.
+  Another program, commonty-network-adapter.exe, uses it by its published
+  functions, to make the private networks' adapters. Without it the app works
+  the same, with the networks in the app alone. Source of the file:
+  https://www.wintun.net
+
 On Linux, 3D pictures of STEP and .fg files are made by commonty-shapes, which has
 parts of ForgeCAD built into it:
 

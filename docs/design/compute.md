@@ -1176,7 +1176,9 @@ stable, and changes are noted here.
   own addresses (`tun::create_for`, `.internal` routed with resolvectl),
   then opens it unprivileged; on Android one VpnService interface carries
   every network (Vpn.kt, `tun::run_many`) after the system's consent.
-  Windows and macOS join in the app only.
+  On Windows a service of its own makes one adapter per network and the app
+  carries the packets ([network-windows.md](network-windows.md)). macOS joins
+  in the app only.
 - On a VM: IPv4 only where the network's /16 does not clash on the node
   (100.64/10 has 64 of them); IPv6 always.
 
@@ -1298,9 +1300,10 @@ Asked for by David, 2026-12-26. None of this is built.
    minutes off screen (`OFF_SCREEN_MOST`), and the network with it. It should
    stay up, as other private networks do, on a key that opens nothing but the
    network. The design: [network-locked.md](network-locked.md).
-2. On Windows and macOS only the app itself is on the network
-   (`system_offered`). Other programs reach it through forwards from
-   127.0.0.1. Every program should be on it, Windows before macOS.
+2. On macOS only the app itself is on the network (`system_offered`). Other
+   programs reach it through forwards from 127.0.0.1. For Windows it is built,
+   not released, and not yet tried on a real one
+   ([network-windows.md](network-windows.md)).
 3. Devices of the home that cannot run Commonty: built, not released
    ([Devices at home](#devices-at-home)); needs a box release, then the app's.
 4. Internet through home, a box one owns as the way out for a device's

@@ -630,18 +630,21 @@ crate::privnet: #[cfg(target_os = "linux")] pub use system::helper
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub forwards: Vec<Forward>
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub system: bool
-crate::privnet: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Joined
-crate::privnet: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Joined :: InApp
-crate::privnet: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Joined :: System(String)
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub local: u16
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub name: String
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub port: u16
 crate::privnet: #[derive(Clone, Default)] pub struct Switches
+crate::privnet: #[derive(Debug)] pub enum Joined
+crate::privnet: #[derive(Debug)] pub enum Joined :: InApp
+crate::privnet: #[derive(Debug)] pub enum Joined :: System(String, Held)
+crate::privnet: #[derive(Debug, Default)] pub struct Held(Option<tokio::task::AbortHandle>)
 crate::privnet: #[derive(Default)] pub struct Privnet
 crate::privnet: #[derive(Default)] pub struct Privnet :: pub home: Switches
 crate::privnet: impl Bound
+crate::privnet: impl Drop for Held
 crate::privnet: impl Drop for Running
+crate::privnet: impl Held
 crate::privnet: impl Ports
 crate::privnet: impl Privnet
 crate::privnet: impl Privnet :: pub fn forward(&self, name: &str, port: u16) -> Result<Forward, String>
@@ -675,8 +678,9 @@ crate::privnet: pub fn control_key() -> Option<String>
 crate::privnet: pub fn forward_name_ok(n: &str) -> bool
 crate::privnet: pub fn signers(owner: Option<[u8; 32]>, admins: &[String], names: Option<[u8; 32]>, control_key: Option<&str>) -> Option<Signers>
 crate::privnet: pub fn system_offered() -> bool
-crate::privnet::system: pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<String>
-crate::privnet::system: pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<String>
+crate::privnet::system: pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<(String, Held)>
+crate::privnet::system: pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)>
+crate::privnet::system: pub fn ask_again()
 crate::privnet::system: pub fn helper(args: &[String]) -> Result<(), String>
 crate::privnet::system: pub fn iface(id: &NetId) -> String
 crate::reads: #[derive(Default)] pub struct Views

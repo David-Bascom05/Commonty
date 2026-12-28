@@ -51,6 +51,10 @@ tempfile = { version = "3", optional = true }
 jni = "0.21"
 ndk-context = "0.1"
 
+[target.'cfg(windows)'.dependencies]
+# the private networks for every program, by its service (privnet.rs)
+commonty-adapter = { path = "../../core/network/adapter" }
+
 [target.'cfg(unix)'.dependencies]
 # crash reports' signal handlers (crash.rs)
 libc = "0.2"

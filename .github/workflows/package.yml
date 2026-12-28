@@ -83,6 +83,15 @@ jobs:
           for c in commonty-cli git-remote-commonty git-lfs-commonty; do
             cp "../target/app/$c$ext" "tauri/binaries/$c-$triple$ext"
           done
+      # the private networks for every program of Windows
+      # (docs/design/network-windows.md): a service of its own, and the driver
+      # it uses, fetched as it was signed and never kept here
+      - name: The networks' service
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --profile app -p commonty-adapter --bins
+          cp ../target/app/commonty-network-adapter.exe "tauri/binaries/commonty-network-adapter-$(rustc -vV | sed -n 's/^host: //p').exe"
+          bash ../core/network/adapter/wintun.sh tauri/binaries
       - name: The reader of 3D files
         if: runner.os == 'Linux'
         run: bash ../core/shapes/build.sh tauri/binaries
@@ -91,10 +100,15 @@ jobs:
         # these signatures are thrown away and the packages signed offline
         run: |
           key=$(mktemp -d)/throwaway.key
-          shapes=; [ "$RUNNER_OS" = Linux ] && shapes=',"binaries/commonty-shapes"'
+          more=; files=
+          [ "$RUNNER_OS" = Linux ] && more=',"binaries/commonty-shapes"'
+          if [ "$RUNNER_OS" = Windows ]; then
+            more=',"binaries/commonty-network-adapter"'
+            files=',"resources":{"binaries/wintun.dll":"wintun.dll","binaries/wintun-LICENSE.txt":"wintun-LICENSE.txt"},"windows":{"wix":{"fragmentPaths":["network-service.wxs"],"componentGroupRefs":["NetworkService"]}}'
+          fi
           cargo tauri signer generate --ci -w "$key" -p ''
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
-            cargo tauri build ${{ runner.os == 'Linux' && '--features vulkan' || '' }} --config "{\"bundle\":{\"externalBin\":[\"binaries/commonty-cli\",\"binaries/git-remote-commonty\",\"binaries/git-lfs-commonty\"$shapes]}}" -- --profile app
+            cargo tauri build ${{ runner.os == 'Linux' && '--features vulkan' || '' }} --config "{\"bundle\":{\"externalBin\":[\"binaries/commonty-cli\",\"binaries/git-remote-commonty\",\"binaries/git-lfs-commonty\"$more]$files}}" -- --profile app
           find "../target/app/bundle" -name '*.sig' -delete
       # Linux's: our three packages, never linuxdeploy's own AppImages
       # (appimage/tools) nor the trees they were packed from

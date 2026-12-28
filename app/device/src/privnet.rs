@@ -128,10 +128,29 @@ impl Drop for Running {
 }
 
 /// How this device is on one network now
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Joined {
     InApp,
-    System(String),
+    System(String, Held),
+}
+
+/// What carries a network's packets for the system where this app does so
+/// itself (Windows): it ends when this goes, and the adapter with it
+#[derive(Debug, Default)]
+pub struct Held(Option<tokio::task::AbortHandle>);
+
+impl Held {
+    fn over(&self) -> bool {
+        self.0.as_ref().is_some_and(|t| t.is_finished())
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(t) = &self.0 {
+            t.abort();
+        }
+    }
 }
 
 // each (network, node) joined, how, and its in-app stack
@@ -444,6 +463,8 @@ impl Privnet {
         let mut s = self.settings();
         s.system = on;
         self.save(s)?;
+        #[cfg(windows)]
+        system::ask_again();
         // joined again the chosen way
         self.joined.lock().unwrap_or_else(|e| e.into_inner()).clear();
         Ok(())
@@ -463,7 +484,7 @@ impl Privnet {
                         let n = all.iter().find(|n| n.id == id)?;
                         let me = n.nodes.iter().find(|x| x.key() == node)?;
                         let how = match joined.get(&(id, node.clone())).map(|j| &j.0) {
-                            Some(Joined::System(i)) => json!({ "system": i }),
+                            Some(Joined::System(i, _)) => json!({ "system": i }),
                             Some(Joined::InApp) => json!("app"),
                             None => Value::Null,
                         };
@@ -523,7 +544,7 @@ pub fn carry(rt: &tokio::runtime::Handle, stack: &Stack, to: std::net::SocketAdd
 
 /// Whether this device can join through the system
 pub fn system_offered() -> bool {
-    cfg!(any(target_os = "linux", target_os = "android"))
+    cfg!(any(target_os = "linux", target_os = "android", windows))
 }
 
 // the forwards' held ports, and those down
@@ -568,7 +589,10 @@ async fn keep_joined(
 ) {
     let s = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let local: Vec<(NetId, String)> = router.local_nodes();
-    joined.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| local.contains(k));
+    joined.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, (how, _)| {
+        // one that ended by itself is joined anew
+        local.contains(k) && !matches!(how, Joined::System(_, h) if h.over())
+    });
     let missing: Vec<(NetId, String)> = {
         let j = joined.lock().unwrap_or_else(|e| e.into_inner());
         local.iter().filter(|k| !j.contains_key(*k)).cloned().collect()
@@ -576,7 +600,7 @@ async fn keep_joined(
     for (id, node) in missing {
         let how = if s.system { system::join(router, &id, &node).await } else { None };
         let entry = match how {
-            Some(iface) => (Joined::System(iface), None),
+            Some((iface, held)) => (Joined::System(iface, held), None),
             None => {
                 let Some(port) = router.attach(&id, &node) else { continue };
                 (Joined::InApp, Stack::start(router.clone(), port))
@@ -626,7 +650,7 @@ mod system {
 
     // the interface made by the helper, approved by the person (pkexec asks
     // in the system's own words), then opened here unprivileged
-    pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<String> {
+    pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)> {
         let nets = router.networks();
         let n = nets.iter().find(|n| n.id == *id)?;
         let me = n.nodes.iter().find(|x| x.key() == node)?;
@@ -657,7 +681,7 @@ mod system {
             let e = commonty_network::tun::run(r, port, fd).await;
             eprintln!("network: {n2} ended: {e:?}");
         });
-        Some(name)
+        Some((name, Held::default()))
     }
 
     /// The helper, run as root by pkexec: makes the interface for the user
@@ -694,13 +718,13 @@ mod system {
     // One VPN interface for every network (Android has one VpnService):
     // asked for once with the system's own consent, then each network's
     // node carried on it (tun::run_many)
-    pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<String> {
+    pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)> {
         let nets = router.networks();
         let local = router.local_nodes();
         // the interface carries every network: made when the first is joined
         let first = local.first()? == &(*id, node.to_string());
         if !first {
-            return Some("vpn".into());
+            return Some(("vpn".into(), Held::default()));
         }
         let mut addrs = vec![];
         let mut routes = vec![];
@@ -727,15 +751,75 @@ mod system {
             eprintln!("network: the VPN interface ended: {e:?}");
             crate::android::vpn_stop();
         });
-        Some("vpn".into())
+        Some(("vpn".into(), Held::default()))
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+// a service of its own makes each network's adapter, with rights this app has
+// not; the packets are carried here (docs/design/network-windows.md)
+#[cfg(windows)]
+mod system {
+    use super::*;
+    use commonty_adapter::ask::{self, Why};
+    use commonty_adapter::{carry, Plan};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // an administrator was asked for and did not say yes: asked again only
+    // when the switch is turned on again
+    static REFUSED: AtomicBool = AtomicBool::new(false);
+
+    pub fn ask_again() {
+        REFUSED.store(false, Ordering::SeqCst);
+    }
+
+    pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)> {
+        let plan = {
+            let nets = router.networks();
+            let me = nets.iter().find(|n| n.id == *id)?.nodes.iter().find(|x| x.key() == node)?;
+            Plan::of(me.v6, me.v4)?
+        };
+        let mut r = ask::join(&plan).await;
+        if matches!(r, Err(Why::NotSetUp)) && !REFUSED.load(Ordering::SeqCst) {
+            match tokio::task::spawn_blocking(ask::set_up).await {
+                Ok(Ok(())) => r = ask::join(&plan).await,
+                e => {
+                    REFUSED.store(true, Ordering::SeqCst);
+                    eprintln!("network: not for every program: {e:?}");
+                }
+            }
+        }
+        let s = match r {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("network: {} was not made: {e:?}", plan.name());
+                return None;
+            }
+        };
+        let mut port = router.attach(id, node)?;
+        let (r, id, node) = (router.clone(), *id, node.to_string());
+        let task = tokio::spawn(async move {
+            let (tx, rx) = tokio::sync::mpsc::channel(1024);
+            let out = async {
+                while let Some(p) = port.rx.recv().await {
+                    if tx.send(p.to_vec()).await.is_err() {
+                        break;
+                    }
+                }
+            };
+            tokio::select! {
+                e = carry(s, rx, |p| r.send(&id, &node, p.into())) => eprintln!("network: an adapter ended: {e:?}"),
+                _ = out => {}
+            }
+        });
+        Some((plan.name(), Held(Some(task.abort_handle()))))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
 mod system {
     use super::*;
 
-    pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<String> {
+    pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<(String, Held)> {
         None
     }
 }
