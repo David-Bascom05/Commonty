@@ -68,6 +68,10 @@ MAY = {
         "the users service, asked now, says the account is in no such space": "space_read_behind",
         "the account removed this device: made again from the boxes": "space_lists_forget",
     },
+    "app/device/src/shared/opened.rs": {
+        "this device's sealed copy of an opened file its own list no longer has; the space's file stays on the boxes": "opened_change_held",
+        "the account removed this device: copies of files that are on the boxes": "opened_forget",
+    },
     "app/device/src/signin.rs": {CARRIES: "delete"},
     "app/games/src/games.rs": {"the sealed one was read back the same": "seal_before"},
     "app/games/src/games_worlds.rs": {OWN: "drop new upload"},
