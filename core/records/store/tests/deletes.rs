@@ -523,3 +523,32 @@ fn the_checkpoint_of_an_emptied_store_is_one() {
         assert!(a.store().unwrap().replica.is_checkpoint(&plain));
     }
 }
+
+/// Before its first sync a store takes one large change, then its journal goes
+/// bad twice: each recovery brings the change over, whole
+#[test]
+fn a_large_change_is_brought_over_by_a_store_on_no_list() {
+    let d = tempfile::TempDir::new().unwrap();
+    let home = d.path().join("a");
+    let mut a = open(&home, 11);
+    a.edit(&T, |e| {
+        for n in 0..40 {
+            let id = e.new_record();
+            e.put(id, A, format!("song {n}").as_str());
+        }
+    })
+    .unwrap();
+    for turn in 0..2 {
+        // what goes bad is a later one
+        add(&mut a, "later");
+        drop(a);
+        let journal = fs::read_dir(&home).unwrap().map(|f| f.unwrap().path()).find(|p| p.file_name().unwrap().to_string_lossy().starts_with("journal-")).unwrap();
+        let mut bytes = fs::read(&journal).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        fs::write(&journal, bytes).unwrap();
+        a = Db::recover(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap().0;
+        let songs = a.list(&T, 100).into_iter().filter_map(|id| a.text(&T, id, A)).filter(|t| t.starts_with("song")).count();
+        assert_eq!(songs, 40, "after recovery {turn}");
+    }
+}

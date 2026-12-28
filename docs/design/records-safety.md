@@ -238,7 +238,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48.
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51.
 
 **E2. A change made again is the same change.**
 Exactly: it has the value, the kind, the amount and the writer's time of the first,
@@ -467,6 +467,7 @@ Each was red before its mend.
 | 48 | E1 | A change that was sent, left out where the others closed the log, and lost here to a damaged journal was not made again, though the box still held it |
 | 49 | F4 | A member could vouch for a checkpoint of its own making that said the others' changes were forgotten, or stood above any number they could write |
 | 50 | D5 | One stray name beside the settled checkpoints, before the first, and none was ever offered |
+| 51 | E1, A3 | A large change of a store on no list yet, read back while its log was left, did not open and was taken for empty: gone without a word |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

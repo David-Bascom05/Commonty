@@ -566,8 +566,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         use std::borrow::Cow;
         match h.shed {
             false => Cow::Borrowed(&h.batch.ops),
-            // it opened when it was taken, under the same keys
-            true => Cow::Owned(self.seal.open(log, n, &h.sealed).as_deref().and_then(Batch::decode).map(|b| b.ops).unwrap_or_default()),
+            // it opened when it was taken, under the same keys. Where it does
+            // not, it is not taken for empty: nothing more is written
+            true => Cow::Owned(self.seal.open(log, n, &h.sealed).as_deref().and_then(Batch::decode).map(|b| b.ops).unwrap_or_else(|| {
+                self.failed.store(true, Ordering::Relaxed);
+                Vec::new()
+            })),
         }
     }
 
@@ -889,6 +893,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     ops.push(op);
                 }
             }
+            if self.broken() {
+                return false;
+            }
             let (first, last) = (&run[0].batch, &run[run.len() - 1].batch);
             let batch = Batch { log: self.log, n, num: first.num, prev, seen: first.seen.clone(), ack: last.ack, ops };
             let mut batch = batch;
@@ -1207,14 +1214,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Own writes that do not count, for a device that must join again with a
     /// new log: from batch `from` on, those that may be written again as they
     /// are (`safe`), and the rest, for the person to choose (`unsure`).
-    /// `now` is the new log's store.
+    /// `now` is the new log's store. None where one of them cannot be read:
+    /// nothing may be taken for made again then.
     ///
     /// Safe: nobody changed the cell since it was written over, and its record
     /// still exists, or these writes are what creates it. A record that is
     /// gone may have been deleted and forgotten: so these writes create it
     /// only if they were made having seen all that has been forgotten since
     /// (another device may have made the same id, and deleted it).
-    pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>) {
+    pub fn unsent(&self, from: u64, now: &Self) -> Option<(Vec<Op>, Vec<Op>)> {
         let floor = &now.base.checkpoint.floor;
         let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
         let now = now.cells();
@@ -1247,7 +1255,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 }
             }
         }
-        (safe, unsure)
+        (!self.failed.load(Ordering::Relaxed)).then_some((safe, unsure))
     }
 }
 

@@ -249,7 +249,7 @@ impl Store {
     /// The keys told who signs each log, as the links held say, without
     /// opening the journal
     pub(crate) fn expect_writers(dir: &Path, keys: &Keys, log: LogId) -> Result<(), Error> {
-        keys.expect(&read_links(dir, keys)?.0, log);
+        keys.expect(&read_links(dir, keys)?.0, &[log]);
         Ok(())
     }
 
@@ -268,7 +268,7 @@ impl Store {
             }
         };
         let state = State::load(dir, &keys)?;
-        keys.expect(&chain, log);
+        keys.expect(&chain, &[log]);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
         let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, syncing: false, _lock: lock };
         let after = store.after();
@@ -352,7 +352,7 @@ impl Store {
         }
         self.links.push(plain);
         self.save_links()?;
-        self.keys.expect(&self.chain, self.replica.log);
+        self.keys.expect(&self.chain, &[self.replica.log]);
         self.keep_writing();
         self.replica.set_access(own(&self.chain, self.replica.log));
         Ok(())
@@ -926,7 +926,7 @@ impl Syncing<'_> {
                 self.chain = ahead;
                 self.links = links;
                 self.save_links()?;
-                self.keys.expect(&self.chain, self.replica.log);
+                self.keys.expect(&self.chain, &[self.replica.log]);
                 self.keep_writing();
                 let access = own(&self.chain, self.replica.log);
                 self.replica.replace_access(access);

@@ -270,7 +270,7 @@ impl Store {
         if self.read_local("told") == self.replica.log {
             return Ok(());
         }
-        let (safe, mut unsure) = self.replica.unsent(cut, &self.replica);
+        let (safe, mut unsure) = self.replica.unsent(cut, &self.replica).ok_or(Error::Keys)?;
         unsure.extend(safe);
         if !unsure.is_empty() {
             self.keep_unsent(&unsure)?;
@@ -350,7 +350,7 @@ impl Store {
     /// Makes again what `old` held from its batch `from` on: written where
     /// nothing changed it meanwhile, else left for the person
     fn remake(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, counted: bool) -> Result<(), Error> {
-        let (safe, mut unsure) = old.unsent(from, &self.replica);
+        let (safe, mut unsure) = old.unsent(from, &self.replica).ok_or(Error::Keys)?;
         let mut again = Vec::new();
         // with the count before unknown, adding again could count twice: the
         // person says
@@ -441,11 +441,11 @@ impl Syncing<'_> {
             }
             if path.exists() {
                 // the list may not name it: this device wrote it all the same
-                self.keys.expect(&self.chain, log);
+                self.keys.expect(&self.chain, &[self.replica.log, log]);
                 let back = self.closed_out(first, log, sent)?;
-                self.keys.expect(&self.chain, log);
+                self.keys.expect(&self.chain, &[self.replica.log, log]);
                 let gone_over = self.go_over(log, sent, listed, back);
-                self.keys.expect(&self.chain, self.replica.log);
+                self.keys.expect(&self.chain, &[self.replica.log]);
                 let (over, cut) = gone_over?;
                 // not known to be anywhere else: the journal stays
                 if !over {
@@ -525,14 +525,14 @@ impl Store {
                 log
             }
         };
-        self.keys.expect(&self.chain, log);
+        self.keys.expect(&self.chain, &[self.replica.log, log]);
         let path = journal_path(&self.dir, &log);
         let _ = std::fs::remove_file(&path);
         let fresh = Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log))?;
         let old = std::mem::replace(&mut self.replica, fresh);
         if let Err(e) = self.carry_over(&old, from, there, counted && self.read_local("uncounted").is_empty()) {
             self.replica = old;
-            self.keys.expect(&self.chain, self.replica.log);
+            self.keys.expect(&self.chain, &[self.replica.log]);
             return Err(e);
         }
         sure(&self.dir, atomic_write(&self.dir, "log", &log, None))?;
