@@ -14,9 +14,26 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# the service: its door, its sealed key and its transport
+commonty-agent = { path = "../agent" }
+commonty-app-keystore = { path = "../keystore" }
+commonty-transport = { path = "../../core/transport" }
+libc = "0.2"
+zeroize = "1"
+
 [target.'cfg(windows)'.dependencies]
 # the private networks for every program, by its service
 commonty-adapter = { path = "../../core/network/adapter" }
 
 [dev-dependencies]
 tempfile = "3"
+# real records, as core/network's own tests make them (tests/service.rs)
+base64 = "0.22"
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-guests = { path = "../../core/accounts/guests" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+ed25519-dalek = "2"
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
+tokio = { version = "1", features = ["macros"] }

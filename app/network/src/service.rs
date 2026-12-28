@@ -1,0 +1,128 @@
+//! The program that carries a device's private networks by its network key,
+//! whether Commonty is locked or not (docs/design/network-locked.md, What
+//! runs). It starts from its own folder alone, and ends by itself when its
+//! device is removed or its key is no longer the one
+use crate::door::{self, Inside};
+use crate::given::{self, Given};
+use crate::{limits, Joins};
+use commonty_agent::ipc::Listener;
+use commonty_app_keystore::Alone;
+use commonty_network::kept::Keeper;
+use commonty_network::locked::service::{run, stands, token, Ended};
+use commonty_network::{Either, NetTrust, Router, ALPN};
+use commonty_transport::iroh::{Config, IrohTransport};
+use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
+use std::io::Read;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use zeroize::Zeroizing;
+
+/// Where the network key is
+pub enum KeyAt {
+    /// sealed in its folder, for this device alone
+    Sealed,
+    /// 32 bytes on the standard input, given once by the app that starts it: a
+    /// device without the hardware for it, where the key is never written
+    Given,
+}
+
+/// Until it ends, and why. Called before the process has a second thread:
+/// from its first step it reaches its folder and its socket's, no more
+pub fn main(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String> {
+    let door = Listener::bind(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
+    let beside = socket.parent().ok_or("no folder")?;
+    limits::only(&[folder, beside]).map_err(|e| format!("this system cannot keep it from the app's data: {e}"))?;
+    let alone = commonty_app_keystore::alone(folder);
+    let (key, sealed) = match key {
+        KeyAt::Sealed => {
+            let s = alone.ok_or("no hardware here keeps the key")?;
+            let k = match s.get(given::KEY) {
+                Ok(Some(k)) => k,
+                Ok(None) => return Ok(Ended::Over),
+                Err(e) => return Err(format!("the key: {e}")),
+            };
+            (k, Some(s))
+        }
+        KeyAt::Given => {
+            let mut k = Zeroizing::new(vec![0u8; 32]);
+            std::io::stdin().read_exact(&mut k).map_err(|e| format!("no key given: {e}"))?;
+            (k, None)
+        }
+    };
+    let secret: Zeroizing<[u8; 32]> = Zeroizing::new(key.as_slice().try_into().map_err(|_| "not a network key")?);
+    drop(key);
+    let ended = carried(folder, door, &secret, sealed.as_deref().map(|s| s as &dyn Alone).is_some())?;
+    // the key goes with its reason to be; one only not known yet stays
+    if matches!(ended, Ended::Removed | Ended::Over) {
+        if let Some(s) = sealed {
+            s.forget(given::KEY).map_err(|e| format!("the key is not deleted: {e}"))?;
+        }
+    }
+    Ok(ended)
+}
+
+fn carried(folder: &Path, door: Listener, secret: &[u8; 32], sealed: bool) -> Result<Ended, String> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let given = Given::read(folder).map_err(|e| format!("what the app gave: {e}"))?;
+    // damaged records start nothing: an older chain may name a removed device
+    let keeper = Arc::new(Keeper::open_whole(given.signers.clone(), given::records(folder), now).map_err(|e| format!("the records: {e}"))?);
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("network").enable_all().build().map_err(|e| e.to_string())?;
+    let (boxes, trust) = (Roster::new(), NetTrust::new());
+    for b in &given.boxes {
+        boxes.set(b.at.key, Peer { kind: Kind::Box, name: b.name.clone(), owner: String::new() });
+    }
+    let mut c = Config::new(*secret, Arc::new(Either { first: boxes, net: trust.clone() }));
+    c.alpns = vec![ALPN.to_vec()];
+    c.relays = given.relays.clone();
+    c.pinned = given.pinned.clone();
+    c.relay_token = token(&keeper, &given.mine);
+    let t = rt.block_on(IrohTransport::bind(c)).map_err(|e| e.to_string())?;
+    let key: NodeKey = t.key();
+    if let Err(why) = stands(&keeper, &given.mine, &key, now) {
+        rt.block_on(t.close());
+        return Ok(why);
+    }
+    let router = Router::new(t.clone());
+    trust.set(&router);
+    router.set_hints(given.boxes.iter().map(|b| (b.at.key, b.at.clone())).collect());
+    rt.spawn(router.clone().serve());
+    let joins = Arc::new(Joins::made_by_others());
+    joins.open(folder);
+    rt.spawn(joins.keep(router.clone()));
+    let (tell, mut told) = tokio::sync::mpsc::channel::<Ended>(1);
+    let own = folder.to_path_buf();
+    let gone = Mutex::new(());
+    let end = move |forget: bool| {
+        let _one = gone.lock().unwrap_or_else(|e| e.into_inner());
+        if forget && sealed {
+            commonty_app_keystore::alone(&own).ok_or("the key's hardware does not answer")?.forget(given::KEY).map_err(|e| e.to_string())?;
+        }
+        // not known to be over: a key that stays is started from again
+        let _ = tell.try_send(Ended::Unknown);
+        Ok(())
+    };
+    door::open(door, Inside { joins: joins.clone(), router: router.clone(), rt: rt.handle().clone(), end: Box::new(end) });
+    let show = {
+        let t = t.clone();
+        move |token| {
+            let t = t.clone();
+            async move { t.set_token(Some(token)).await }
+        }
+    };
+    let to = given.boxes.iter().map(|b| b.at.clone()).collect();
+    let ended = rt.block_on(async {
+        tokio::select! {
+            e = run(t.clone(), router, keeper, given.mine, to, show) => e,
+            Some(e) = told.recv() => {
+                // its answer is on its way
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                e
+            }
+        }
+    });
+    joins.leave();
+    rt.block_on(t.close());
+    rt.shutdown_timeout(Duration::from_secs(1));
+    Ok(ended)
+}

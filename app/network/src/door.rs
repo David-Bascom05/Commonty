@@ -1,0 +1,141 @@
+//! The service's one door: a local socket that takes this user alone, by the
+//! kernel's word (`commonty_agent::ipc`). One request to a connection. There is
+//! none that gives the network key, takes one, or names a record
+use crate::{carry, Forward, Joins};
+use commonty_agent::frame::{self, Frame};
+use commonty_agent::ipc::{self, Halves, Listener, Stream};
+use commonty_network::Router;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// connections at once, at most
+const MOST: usize = 64;
+const MOST_ASKED: usize = 4096;
+const TO_ASK: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Ask {
+    /// the networks and forwards, as the window shows them, and which key
+    State,
+    /// a forward, on the port on 127.0.0.1 it had if it had one
+    Forward { name: String, port: u16, local: Option<u16> },
+    Unforward { local: u16 },
+    /// through the system, or in the app only
+    System { on: bool },
+    /// this connection, carried to a name and port until its end is closed
+    Connect { name: String, port: u16 },
+    /// the service ends; with `forget`, its key is deleted before the answer
+    End { forget: bool },
+}
+
+/// `$XDG_RUNTIME_DIR/commonty-network/service.sock`: a folder of its own,
+/// that the service may reach without the app's other sockets
+pub fn address() -> io::Result<PathBuf> {
+    let run = ipc::default_address()?;
+    let run = run.parent().and_then(Path::parent).ok_or(io::ErrorKind::NotFound)?;
+    Ok(run.join("commonty-network").join("service.sock"))
+}
+
+pub(crate) struct Inside {
+    pub joins: Arc<Joins>,
+    pub router: Arc<Router>,
+    pub rt: tokio::runtime::Handle,
+    /// ends the service; true: its key deleted first
+    pub end: Box<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+}
+
+/// Answers on threads of its own, for as long as the process is there
+pub(crate) fn open(l: Listener, inside: Inside) {
+    let (inside, count) = (Arc::new(inside), Arc::new(AtomicUsize::new(0)));
+    std::thread::spawn(move || loop {
+        match l.accept() {
+            Ok((s, _)) => {
+                if count.fetch_add(1, Ordering::SeqCst) >= MOST {
+                    count.fetch_sub(1, Ordering::SeqCst);
+                    continue;
+                }
+                let (inside, count) = (inside.clone(), count.clone());
+                std::thread::spawn(move || {
+                    if let Err(e) = answer(&s, &inside) {
+                        eprintln!("network-service: a request: {e}");
+                    }
+                    s.closer().close();
+                    count.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+            Err(e) => {
+                eprintln!("network-service: {e}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    });
+}
+
+fn answer(s: &Stream, inside: &Inside) -> io::Result<()> {
+    s.set_read_timeout(Some(TO_ASK))?;
+    let (mut from, mut into) = s.halves()?;
+    let Frame::Json(b) = frame::read(&mut from, MOST_ASKED)? else { return Err(io::ErrorKind::InvalidData.into()) };
+    let r = match serde_json::from_slice::<Ask>(&b) {
+        Err(_) => Err("no such request".to_string()),
+        Ok(Ask::State) => Ok(json!({ "key": inside.router.key().hex(), "status": inside.joins.status(Some(&inside.router)) })),
+        Ok(Ask::Forward { name, port, local }) => inside.joins.forward_at(&name, port, local).map(|f| json!(f)),
+        Ok(Ask::Unforward { local }) => inside.joins.unforward(local).map(|()| json!({})),
+        Ok(Ask::System { on }) => inside.joins.set_system(on).map(|()| json!({})),
+        Ok(Ask::End { forget }) => (inside.end)(forget).map(|()| json!({})),
+        Ok(Ask::Connect { name, port }) => match inside.joins.reach(&name) {
+            Some((stack, ip)) => {
+                s.set_read_timeout(None)?;
+                frame::write_json(&mut into, &Reply::Ok(json!({})))?;
+                carry(&inside.rt, &stack, (ip, port).into(), from, into);
+                return Ok(());
+            }
+            None => Err(format!("{name} is not on a network joined here")),
+        },
+    };
+    frame::write_json(&mut into, &r.map_or_else(Reply::No, Reply::Ok))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Reply {
+    Ok(Value),
+    No(String),
+}
+
+fn asked(at: &Path, a: &Ask) -> io::Result<(Result<Value, String>, Stream, Halves)> {
+    let s = ipc::connect(at)?;
+    s.set_read_timeout(Some(TO_ASK))?;
+    let (mut from, mut into) = s.halves()?;
+    frame::write_json(&mut into, a)?;
+    let Frame::Json(b) = frame::read(&mut from, 4 << 20)? else { return Err(io::ErrorKind::InvalidData.into()) };
+    let r = match serde_json::from_slice(&b)? {
+        Reply::Ok(v) => Ok(v),
+        Reply::No(why) => Err(why),
+    };
+    s.set_read_timeout(None)?;
+    Ok((r, s, (from, into)))
+}
+
+/// The app's side: one request. An error of the first kind when no service of
+/// this user answers at `at`
+pub fn ask(at: &Path, a: &Ask) -> io::Result<Result<Value, String>> {
+    asked(at, a).map(|(r, ..)| r)
+}
+
+/// A connection to a name and port on a network: ended when both are dropped
+pub fn connect(at: &Path, name: &str, port: u16) -> io::Result<Result<Halves, String>> {
+    let (r, _, halves) = asked(at, &Ask::Connect { name: name.into(), port })?;
+    Ok(r.map(|_| halves))
+}
+
+/// A forward the service was asked for
+pub fn forward(at: &Path, name: &str, port: u16, local: Option<u16>) -> io::Result<Result<Forward, String>> {
+    let r = ask(at, &Ask::Forward { name: name.into(), port, local })?;
+    Ok(r.and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string())))
+}

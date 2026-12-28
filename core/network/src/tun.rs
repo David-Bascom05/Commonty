@@ -138,10 +138,15 @@ pub fn ours(name: &str, id: &NetId) -> Option<bool> {
 
 /// Whether the interface carries this address now
 pub fn has_addr(name: &str, a: Ipv6Addr) -> bool {
-    Command::new("ip")
-        .args(["-o", "-6", "addr", "show", "dev", name])
-        .output()
-        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).split_whitespace().any(|w| w.split('/').next() == Some(&a.to_string())))
+    // address, index, prefix, scope, flags, name; no program is started for
+    // it, which the locked network's service may not
+    let a = hex::encode(a.octets());
+    std::fs::read_to_string("/proc/net/if_inet6").is_ok_and(|t| {
+        t.lines().any(|l| {
+            let mut w = l.split_whitespace();
+            w.next() == Some(&a) && w.last() == Some(name)
+        })
+    })
 }
 
 pub fn remove(name: &str) -> io::Result<()> {

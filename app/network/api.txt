@@ -3,6 +3,10 @@ crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub start: fn(&str) -> Option<i32>
 crate: #[cfg(target_os = "android")] #[derive(Clone, Copy)] pub struct Phone :: pub stop: fn()
 crate: #[cfg(target_os = "android")] pub fn set_phone(p: Phone)
+crate: #[cfg(target_os = "linux")] pub mod door
+crate: #[cfg(target_os = "linux")] pub mod given
+crate: #[cfg(target_os = "linux")] pub mod limits
+crate: #[cfg(target_os = "linux")] pub mod service
 crate: #[cfg(target_os = "linux")] pub use system::helper
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub forwards: Vec<Forward>
@@ -21,8 +25,10 @@ crate: impl Drop for Held
 crate: impl Held
 crate: impl Joins
 crate: impl Joins :: pub fn forward(&self, name: &str, port: u16) -> Result<Forward, String>
+crate: impl Joins :: pub fn forward_at(&self, name: &str, port: u16, local: Option<u16>) -> Result<Forward, String>
 crate: impl Joins :: pub fn keep(&self, router: Arc<Router>) -> impl std::future::Future<Output = ()> + Send + 'static
 crate: impl Joins :: pub fn leave(&self)
+crate: impl Joins :: pub fn made_by_others() -> Joins
 crate: impl Joins :: pub fn open(&self, dir: &Path)
 crate: impl Joins :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>
 crate: impl Joins :: pub fn set_system(&self, on: bool) -> Result<(), String>
@@ -37,9 +43,43 @@ crate: pub const SETTINGS_FILE: &str
 crate: pub fn carry(rt: &tokio::runtime::Handle, stack: &Stack, to: std::net::SocketAddr, mut from: Box<dyn Read + Send>, mut into: Box<dyn Write + Send>)
 crate: pub fn forward_name_ok(n: &str) -> bool
 crate: pub fn system_offered() -> bool
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Connect { name: String, port: u16 }
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: End { forget: bool }
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Forward { name: String, port: u16, local: Option<u16> }
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: State
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: System { on: bool }
+crate::door: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Unforward { local: u16 }
+crate::door: pub fn address() -> io::Result<PathBuf>
+crate::door: pub fn ask(at: &Path, a: &Ask) -> io::Result<Result<Value, String>>
+crate::door: pub fn connect(at: &Path, name: &str, port: u16) -> io::Result<Result<Halves, String>>
+crate::door: pub fn forward(at: &Path, name: &str, port: u16, local: Option<u16>) -> io::Result<Result<Forward, String>>
+crate::given: #[derive(Clone, Debug)] pub struct Given
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub boxes: Vec<ABox>
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub mine: Mine
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub pinned: Vec<RelaySpec>
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub relays: Vec<String>
+crate::given: #[derive(Clone, Debug)] pub struct Given :: pub signers: Signers
+crate::given: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ABox
+crate::given: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ABox :: pub at: NodeAddr
+crate::given: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ABox :: pub name: String
+crate::given: impl Given
+crate::given: impl Given :: pub fn read(folder: &Path) -> io::Result<Given>
+crate::given: impl Given :: pub fn write(&self, folder: &Path) -> io::Result<()>
+crate::given: impl Written
+crate::given: pub const KEY: &str
+crate::given: pub fn folder(app: &Path) -> Option<PathBuf>
+crate::given: pub fn records(folder: &Path) -> PathBuf
+crate::limits: pub fn only(own: &[&Path]) -> io::Result<()>
+crate::service: pub enum KeyAt
+crate::service: pub enum KeyAt :: Given
+crate::service: pub enum KeyAt :: Sealed
+crate::service: pub fn main(folder: &Path, socket: &Path, key: KeyAt) -> Result<Ended, String>
 crate::system: pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<(String, Held)>
 crate::system: pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)>
 crate::system: pub fn anothers() -> bool
 crate::system: pub fn ask_again()
 crate::system: pub fn helper(args: &[String]) -> Result<(), String>
 crate::system: pub fn iface(id: &NetId) -> String
+crate::system: pub fn made(_: &Router, _: &NetId, _: &str) -> bool
+crate::system: pub fn made(router: &Router, id: &NetId, node: &str) -> bool

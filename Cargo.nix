@@ -7941,6 +7941,16 @@ rec {
             target = { target, features }: (target."windows" or false);
           }
           {
+            name = "commonty-agent";
+            packageId = "commonty-agent";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "commonty-network";
             packageId = "commonty-network";
           }
@@ -7949,8 +7959,18 @@ rec {
             packageId = "commonty-storage";
           }
           {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "serde";
@@ -7966,11 +7986,51 @@ rec {
             packageId = "tokio";
             features = [ "rt-multi-thread" "net" "sync" "time" ];
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
         ];
         devDependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "macros" ];
           }
         ];
 

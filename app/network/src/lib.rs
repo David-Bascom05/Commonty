@@ -8,6 +8,16 @@
 //!   on Linux, made by a helper the person approves (polkit), then opened
 //!   unprivileged; Android's VpnService, one interface for all of them.
 
+// the service, on Linux so far (docs/design/network-locked.md, Releases)
+#[cfg(target_os = "linux")]
+pub mod door;
+#[cfg(target_os = "linux")]
+pub mod given;
+#[cfg(target_os = "linux")]
+pub mod limits;
+#[cfg(target_os = "linux")]
+pub mod service;
+
 use commonty_network::addr::NetId;
 use commonty_network::userspace::Stack;
 use commonty_network::Router;
@@ -158,9 +168,18 @@ pub struct Joins {
     // the person's choices (the same as on disk)
     settings: Arc<Mutex<Settings>>,
     dir: Mutex<Option<PathBuf>>,
+    // an interface is only opened, never asked for: whoever can ask the
+    // person makes it
+    opens_only: bool,
 }
 
 impl Joins {
+    /// For a program that cannot ask the person: it is on a network through
+    /// the system from when the app has made the interface
+    pub fn made_by_others() -> Joins {
+        Joins { opens_only: true, ..Joins::default() }
+    }
+
     /// What is kept in `dir`, and the saved forwards' ports taken now
     pub fn open(&self, dir: &Path) {
         let s = match Settings::read(dir) {
@@ -188,9 +207,10 @@ impl Joins {
     pub fn keep(&self, router: Arc<Router>) -> impl std::future::Future<Output = ()> + Send + 'static {
         let (joined, listening, settings) = (self.joined.clone(), self.listening.clone(), self.settings.clone());
         let ports = Ports { held: self.held.clone(), down: self.down.clone() };
+        let opens_only = self.opens_only;
         async move {
             loop {
-                keep_joined(&router, &joined, &listening, &settings, &ports).await;
+                keep_joined(&router, &joined, &listening, &settings, &ports, opens_only).await;
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         }
@@ -225,6 +245,12 @@ impl Joins {
 
     /// Adds a forward: a free port on 127.0.0.1 is picked
     pub fn forward(&self, name: &str, port: u16) -> Result<Forward, String> {
+        self.forward_at(name, port, None)
+    }
+
+    /// The same on `local`, the port it had with another program of
+    /// Commonty's; down, and said so, while that is not free
+    pub fn forward_at(&self, name: &str, port: u16, local: Option<u16>) -> Result<Forward, String> {
         if !forward_name_ok(name) || port == 0 {
             return Err("a forward is a name ending .internal and a port".into());
         }
@@ -234,6 +260,16 @@ impl Joins {
         }
         if s.forwards.len() >= MOST_FORWARDS {
             return Err("too many forwards".into());
+        }
+        if let Some(local) = local {
+            if local < 1024 || s.forwards.iter().any(|f| f.local == local) {
+                return Err("that port is taken".into());
+            }
+            let f = Forward { name: name.into(), port, local };
+            s.forwards.push(f.clone());
+            self.save(s)?;
+            self.take_port(local);
+            return Ok(f);
         }
         let (local, bound) = free_port()?;
         let f = Forward { name: name.into(), port, local };
@@ -416,19 +452,22 @@ async fn keep_joined(
     listening: &Arc<Mutex<BTreeMap<Half, tokio::task::JoinHandle<()>>>>,
     settings: &Arc<Mutex<Settings>>,
     ports: &Ports,
+    opens_only: bool,
 ) {
     let s = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let local: Vec<(NetId, String)> = router.local_nodes();
     joined.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, (how, _)| {
-        // one that ended by itself is joined anew
-        local.contains(k) && !matches!(how, Joined::System(_, h) if h.over())
+        // one that ended by itself is joined anew, and one in the app only
+        // for want of an interface once that is there
+        let made = opens_only && s.system && matches!(how, Joined::InApp) && system::made(router, &k.0, &k.1);
+        local.contains(k) && !made && !matches!(how, Joined::System(_, h) if h.over())
     });
     let missing: Vec<(NetId, String)> = {
         let j = joined.lock().unwrap_or_else(|e| e.into_inner());
         local.iter().filter(|k| !j.contains_key(*k)).cloned().collect()
     };
     for (id, node) in missing {
-        let how = if s.system { system::join(router, &id, &node).await } else { None };
+        let how = if s.system && (!opens_only || system::made(router, &id, &node)) { system::join(router, &id, &node).await } else { None };
         let entry = match how {
             Some((iface, held)) => (Joined::System(iface, held), None),
             None => {
@@ -476,6 +515,13 @@ mod system {
     /// The interface's name for a network, from a hash of its whole id
     pub fn iface(id: &NetId) -> String {
         commonty_network::tun::iface_name(id)
+    }
+
+    // whether the interface is there for this very node
+    pub fn made(router: &Router, id: &NetId, node: &str) -> bool {
+        let name = iface(id);
+        let v6 = router.networks().iter().find(|n| n.id == *id).and_then(|n| n.nodes.iter().find(|x| x.key() == node).map(|x| x.v6));
+        commonty_network::tun::ours(&name, id) == Some(true) && v6.is_some_and(|v6| commonty_network::tun::has_addr(&name, v6))
     }
 
     // the interface made by the helper, approved by the person (pkexec asks
@@ -545,6 +591,10 @@ mod system {
     use super::*;
     use std::os::fd::{FromRawFd, OwnedFd};
 
+    pub fn made(_: &Router, _: &NetId, _: &str) -> bool {
+        false
+    }
+
     // One VPN interface for every network (Android has one VpnService):
     // asked for once with the system's own consent, then each network's
     // node carried on it (tun::run_many)
@@ -600,6 +650,10 @@ mod system {
     // when the switch is turned on again
     static REFUSED: AtomicBool = AtomicBool::new(false);
     static ANOTHERS: AtomicBool = AtomicBool::new(false);
+
+    pub fn made(_: &Router, _: &NetId, _: &str) -> bool {
+        false
+    }
 
     /// Another person of this computer has the networks for every program
     pub fn anothers() -> bool {
@@ -658,6 +712,10 @@ mod system {
 #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
 mod system {
     use super::*;
+
+    pub fn made(_: &Router, _: &NetId, _: &str) -> bool {
+        false
+    }
 
     pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<(String, Held)> {
         None
