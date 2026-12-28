@@ -95,6 +95,9 @@ pub(super) fn plays(part: &str, at: &Path) {
         _ => d.unlock(Some(PIN)).unwrap_or_else(|e| panic!("{part}: the unlock: {e:?}")),
     }
     goes_on(&d);
+    if part == "home-1" {
+        known(&d, &fleet);
+    }
     match part {
         "home-1" => fill(&d, &fleet, at),
         "laptop-off" => {
