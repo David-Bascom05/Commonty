@@ -153,7 +153,9 @@ fn two_copies_on_two_boxes_lose_nothing() {
     // the copy that cannot reach the first box says so, and keeps its change
     assert!(matches!(b.sync(&on_y), Err(Error::FirstBoxAway)));
     assert_eq!(all(&b), ["from a", "from b"]);
-    assert_eq!(all(&c), ["from a"]);
+    // one that reaches both boxes has it by now: the log both wrote ends where
+    // that copy's part does
+    assert_eq!(all(&c), ["from a", "from b"]);
     for _ in 0..2 {
         b.sync(&on_both).unwrap();
         c.sync(&on_both).unwrap();

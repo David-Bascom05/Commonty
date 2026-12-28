@@ -3510,7 +3510,10 @@ fn plays_before_and_after_a_copy_put_back_are_counted_once() {
         }
         let asked: u64 = a.unsent().iter().filter(|u| u.field == "plays").map(|u| u64::from_le_bytes(u.value.clone().unwrap().try_into().unwrap())).sum();
         let total = [&a, &b, &c].map(|db| db.total(&T, song, PLAYS));
-        if total.iter().any(|t| t + asked != 3) {
+        // once a checkpoint settled over them the box looks the same as where a
+        // second copy played (`a_play_only_a_second_copy_knows_...`): it may ask
+        let may_ask = u64::from(on(2));
+        if total.iter().any(|t| *t > 3 || t + asked < 3 || t + asked > 3 + may_ask) {
             wrong.push(format!("way {way:04b}: {total:?} of 3, asked about {asked}"));
         }
     }

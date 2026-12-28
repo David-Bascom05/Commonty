@@ -31,6 +31,7 @@ crate::access: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Access
 crate::access: impl Access
 crate::access: impl Access :: pub fn admit(&mut self, log: LogId, start: Vec<(LogId, u64)>)
 crate::access: impl Access :: pub fn cut(&self, log: &LogId) -> Option<(u64, Hash)>
+crate::access: impl Access :: pub fn end_at(&mut self, log: LogId, count: u64, last: Hash)
 crate::access: impl Access :: pub fn expect(&mut self, log: LogId)
 crate::access: impl Access :: pub fn named(&self, log: &LogId) -> u64
 crate::access: impl Access :: pub fn open(&self) -> impl Iterator<Item = &LogId>
@@ -158,6 +159,7 @@ crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused ::
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along :: pub from: u64
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along :: pub known: bool
+crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along :: pub skip: usize
 crate::replica: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Along :: pub to: (u64, u32)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn access(&self) -> &Access
@@ -166,6 +168,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn along(&self, from
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn applied(&self) -> &Frontier
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn batches(&self) -> impl Iterator<Item = (LogId, u64, &[u8])>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn behind_itself(&self) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn branch(&self, log: &LogId, mine: impl Fn(u64, &[u8]) -> bool) -> Option<Head>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>

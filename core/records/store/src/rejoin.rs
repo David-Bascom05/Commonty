@@ -134,10 +134,13 @@ fn whole_or_aside(dir: &Path, keys: &Keys) -> Result<(), Error> {
 }
 
 /// The part of a counter that holds what an old log had counted as `was` from
-/// its batch `from` on, made again by `new`: under a name only `new` may write
+/// its batch `from` on, made again by `new`: under a name only `new` may write.
+/// One made again before keeps the rest of its name, so that it can be told
+/// wherever it went, through logs too that no box ever heard of
 fn part(was: &[u8], new: &LogId, from: u64) -> Vec<u8> {
-    let told = commonty_records::hash(&[&b"made again"[..], new, &from.to_le_bytes(), was].concat());
-    [&new[..], &told[..16]].concat()
+    let told = commonty_records::hash(&[&b"made again"[..], &from.to_le_bytes(), was].concat());
+    let origin = was.get(new.len()..).filter(|rest| rest.len() == 16).unwrap_or(&told[..16]);
+    [&new[..], origin].concat()
 }
 
 /// What this device last saw of each writer, and since when by its own clock
@@ -448,7 +451,13 @@ impl Syncing<'_> {
                 *at.entry(n).or_default() += 1;
             }
         }
-        // or else two batches stand at the next number: neither counts, and
+        // two selves of this folder may have written there: what this one wrote
+        // it makes again. The other may be gone, where the folder was put back
+        // from a copy, so the log ends where that one did
+        if let Some(end) = self.other_self(log)? {
+            return self.append(b, crate::chain::Change::SetAside { log, count: end.count, last: end.last });
+        }
+        // else two batches stand at the next number: neither counts, and
         // what each copy wrote from there on is its own to make again
         // nor does one that can never count, or any after it
         let ends = at.get(&head.count).is_some_and(|held| *held >= 2) || self.replica.shut_out(&log).is_some_and(|n| n <= head.count);
@@ -456,6 +465,20 @@ impl Syncing<'_> {
             return Ok(false);
         }
         self.append(b, crate::chain::Change::SetAside { log, count: head.count, last: head.last })
+    }
+
+    /// The end of what another self of this folder wrote in `log`, where that and
+    /// what was written here part
+    fn other_self(&mut self, log: LogId) -> Result<Option<commonty_records::checkpoint::Head>, Error> {
+        let path = journal_path(&self.dir, &log);
+        if self.replica.branch(&log, |_, _| false).is_none() || !path.exists() {
+            return Ok(None);
+        }
+        self.keys.expect(&self.chain, &[self.replica.log, log]);
+        let old = Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log));
+        self.keys.expect(&self.chain, &[self.replica.log]);
+        let old = old?;
+        Ok(self.replica.branch(&log, |n, sealed| old.wrote(&log, n, sealed)))
     }
 
     /// What a box holds of this device's own batches that the end of their log
@@ -767,8 +790,20 @@ impl Store {
                 self.replica.receive(log, n, sealed);
             }
         }
+        // another self of this folder wrote on in the old log, which ends where
+        // that one did ([`Syncing::close`]): made again on top of it
+        let other = self.replica.branch(&old.log, |n, sealed| old.wrote(&old.log, n, sealed));
+        if let Some(end) = other {
+            let mut access = own(&self.chain, self.replica.log);
+            access.end_at(old.log, end.count, end.last);
+            self.replica.replace_access(access);
+        }
         let counted = counted || old.along(from, &self.replica).known;
-        self.remake(old, from, counted, false)?;
+        let remade = self.remake(old, from, counted, false);
+        if other.is_some() {
+            self.replica.replace_access(own(&self.chain, self.replica.log));
+        }
+        remade?;
         // what was only taken in, too: the new log is about to be named
         self.replica.keep().map_err(Error::Refused)
     }
