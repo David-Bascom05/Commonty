@@ -76,6 +76,8 @@ pub struct Control {
     // the backup archives on their way out and in, beside the saves
     transfer: Folder,
     outbox: Mutex<Option<u64>>,
+    // what the owner was told that backups leave out
+    left_out: Mutex<Vec<&'static str>>,
     // one mod comes in at a time
     incoming: Mutex<()>,
 }
@@ -122,6 +124,7 @@ impl Control {
             lock: Mutex::new(()),
             transfer,
             outbox: Mutex::new(None),
+            left_out: Mutex::new(vec![]),
             incoming: Mutex::new(()),
         })
     }
@@ -179,6 +182,13 @@ impl Control {
         let n = self.next_save.fetch_add(1, Ordering::SeqCst);
         let (n, files) = world::save(&self.server.spec.game, &self.server.folder, &self.saves, n).map_err(|e| e.to_string())?;
         world::prune(&self.saves, world::KEEP_LOCAL).map_err(|e| e.to_string())?;
+        // said when it changes, not at every backup; the backup is made
+        let left = world::left_out(&self.server.spec.game, &self.server.folder).unwrap_or_default();
+        let mut said = self.left_out.lock().unwrap();
+        if *said != left && !left.is_empty() {
+            self.server.console.push(&format!("== backups leave out these folders: {}", left.join(", ")));
+        }
+        *said = left;
         Ok(json!({"save": n, "files": files}))
     }
 
