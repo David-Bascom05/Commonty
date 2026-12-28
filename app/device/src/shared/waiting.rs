@@ -38,10 +38,20 @@ struct Seen {
     // what the screen was last given, to tell it of another
     given: BTreeSet<PathBuf>,
     reading: BTreeSet<String>,
+    // how often a space's kept list was changed by what this device sent
+    turns: BTreeMap<String, u64>,
 }
 impl OfSitting for Seen {
     const APP: &'static str = "files";
 }
+
+// one writer of the kept lists at a time
+static LISTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn listing() -> std::sync::MutexGuard<'static, ()> {
+    LISTING.lock().unwrap_or_else(|e| e.into_inner())
+}
+// a space that this device sends to all the while is read again this often
+const READS: usize = 3;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Last {
@@ -89,15 +99,22 @@ impl Device {
                 Err(_) => Vec::new(),
             },
         };
+        let left = self.space_names(record)?;
+        let as_shown = |t: Thing| {
+            let name = names::shown_as(&left, t.namespace.as_deref(), None, &t.name).0;
+            if name == t.name { t } else { Thing { name, label: None, unsent: true, ..t } }
+        };
+        let waiting = waiting.into_iter().map(|w| Waiting { name: names::shown_as(&left, w.namespace.as_deref(), Some(&w.kept), &w.name).0, ..w });
         // what Pages and Projects keep among them is theirs to show
-        Ok(over(things, waiting).into_iter().filter(|t| !crate::given::an_apps(&t.name)).collect())
+        Ok(over(things.into_iter().map(as_shown).collect(), waiting.collect()).into_iter().filter(|t| !crate::given::an_apps(&t.name)).collect())
     }
 
     /// One file of it, by its item's id: what waits here opens from here. No
     /// id is one that was queued with a name alone
     pub fn space_view(&self, name: &str, thing: Option<&str>) -> Result<View, String> {
         let record = self.settings().space.ok_or("choose a shared space first")?;
-        let mine = self.space_waiting(&record)?.into_iter().rfind(|w| w.name == name && w.namespace.as_deref() == thing);
+        let left = self.space_names(&record)?;
+        let mine = self.space_waiting(&record)?.into_iter().rfind(|w| w.namespace.as_deref() == thing && names::shown_as(&left, thing, Some(&w.kept), &w.name).0 == name);
         if let Some(w) = mine {
             if w.size > VIEW_LIMIT as u64 || w.source.is_none() {
                 return Ok(View { name: name.into(), size: w.size, text: None });
@@ -107,7 +124,64 @@ impl Device {
                 return Ok(commonty_app_core::commands::view(name, &bytes));
             }
         }
+        // renamed here: there under the name it had, until it is sent
+        if !left.is_empty() && thing.is_some() {
+            let was = self.space_listed(&record)?.into_iter().find(|(t, n)| Some(t.as_str()) == thing && n != name && names::shown_as(&left, thing, None, n).0 == name);
+            if let Some(v) = was.and_then(|(_, n)| self.shared_view(&n, thing).ok()) {
+                return Ok(commonty_app_core::commands::View { name: name.into(), ..v });
+            }
+        }
         self.shared_view(name, thing)
+    }
+
+    /// The files of the space's list as it is kept here: the item, the name
+    pub(super) fn space_listed(&self, record: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(self.space_last(record)?.map(|l| l.files.into_iter().map(|f| (f.0, f.1)).collect()).unwrap_or_default())
+    }
+
+    /// Files of one item have other names on the boxes now
+    pub(super) fn space_listed_as(&self, record: &str, thing: &str, pairs: &[(String, String)]) -> Result<(), String> {
+        self.space_changed(record, |l| for (f, label) in l.files.iter_mut().zip(l.labels.iter_mut()).filter(|(f, _)| f.0 == thing) {
+            if let Some((_, to)) = pairs.iter().find(|(from, _)| *from == f.1) { (f.1, *label) = (to.clone(), None); }
+        })
+    }
+
+    /// A file saved here is on the boxes: the kept list has it before it
+    /// leaves the queue, so that it is never gone from the screen between
+    pub(super) fn space_listed_with(&self, record: &str, thing: &str, name: &str, of: (u64, u64), mark: Option<Key>) -> Result<(), String> {
+        self.space_changed(record, |l| {
+            let file = (thing.to_string(), name.to_string(), of.0, of.1);
+            match l.files.iter().position(|f| f.0 == thing && f.1 == name) {
+                Some(i) => (l.files[i], l.marks[i]) = (file, mark),
+                None => { l.files.push(file); l.marks.push(mark); l.labels.push(None); }
+            }
+        })
+    }
+
+    // what this device did to the space, in the list it keeps; a reading that
+    // began before it is not kept over it
+    fn space_changed(&self, record: &str, change: impl FnOnce(&mut Last)) -> Result<(), String> {
+        let _one = listing();
+        if let Some(s) = self.this_sitting() { s.memory(|n: &mut Seen| *n.turns.entry(record.into()).or_default() += 1); }
+        let Some(mut l) = self.space_last(record)? else { return Ok(()) };
+        l.marks.resize(l.files.len(), None);
+        l.labels.resize(l.files.len(), None);
+        change(&mut l);
+        self.space_keep(&l)
+    }
+
+    fn space_turn(&self, record: &str) -> u64 {
+        self.this_sitting().and_then(|s| s.memory(|n: &mut Seen| n.turns.get(record).copied())).flatten().unwrap_or(0)
+    }
+
+    fn space_keep(&self, last: &Last) -> Result<(), String> {
+        let plain = Zeroizing::new(serde_json::to_vec(last).map_err(|e| e.to_string())?);
+        let sealed = seal_to(&self.read_copy()?.device_key().seal_public(), &plain).map_err(|e| e.to_string())?;
+        // the list is shown whether or not this disk keeps it
+        if let Err(e) = atomic_write(&self.dir.join(LISTS), &space_file(&last.record)?, &sealed, None) {
+            eprintln!("shared: a space's list is not kept: {e}");
+        }
+        Ok(())
     }
 
     fn space_waiting_bytes(&self, w: &Waiting) -> Result<Zeroizing<Vec<u8>>, String> {
@@ -241,6 +315,21 @@ impl Device {
     // from the users service and the boxes. A folder whose boxes do not answer
     // stays as it was last read here; one that is no longer the member's goes
     fn space_read(&self, record: &str) -> Result<Vec<Thing>, String> {
+        for _ in 0..READS {
+            let turn = self.space_turn(record);
+            let last = self.space_read_once(record)?;
+            let _one = listing();
+            if turn != self.space_turn(record) { continue; }
+            if self.space_last(record)?.is_none_or(|b| (&b.files, &b.marks, &b.labels) != (&last.files, &last.marks, &last.labels)) {
+                self.space_keep(&last)?;
+            }
+            return Ok(shown(last));
+        }
+        // the kept one has what was sent; the next look reads again
+        self.space_last(record)?.map(shown).ok_or_else(|| "the space is being changed".into())
+    }
+
+    fn space_read_once(&self, record: &str) -> Result<Last, String> {
         let before = self.space_last(record)?;
         let (mut files, mut marks, mut labels) = (Vec::new(), Vec::new(), Vec::new());
         for ns in self.shared_namespaces(record, commonty_accounts_core::access::Service::Files)? {
@@ -265,16 +354,7 @@ impl Device {
                 },
             }
         }
-        let last = Last { account: self.account_key()?, record: record.into(), files, marks, labels };
-        if before.is_none_or(|b| (&b.files, &b.marks, &b.labels) != (&last.files, &last.marks, &last.labels)) {
-            let plain = Zeroizing::new(serde_json::to_vec(&last).map_err(|e| e.to_string())?);
-            let sealed = seal_to(&self.read_copy()?.device_key().seal_public(), &plain).map_err(|e| e.to_string())?;
-            // the list is shown whether or not this disk keeps it
-            if let Err(e) = atomic_write(&self.dir.join(LISTS), &space_file(record)?, &sealed, None) {
-                eprintln!("shared: a space's list is not kept: {e}");
-            }
-        }
-        Ok(shown(last))
+        Ok(Last { account: self.account_key()?, record: record.into(), files, marks, labels })
     }
 
     /// The person's spaces, as `answer` has them now, and as last read here

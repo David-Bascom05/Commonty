@@ -68,6 +68,16 @@ struct Manifest {
     // each file's signed entry; files from before file keys have none
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     entries: BTreeMap<String, FileEntry>,
+    // a file that was renamed: what its author signed, under the name it had.
+    // App 0.14 passes over it, and leaves it out when it changes the item
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    renamed: BTreeMap<String, Renamed>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Renamed {
+    name: String,
+    // none: a file from before entries, whose author nothing says
+    entry: Option<FileEntry>,
 }
 /// Which space key: the key set's place, epoch and generation.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -423,7 +433,7 @@ impl<'a> Content<'a> {
             (manifest, Some(under), bytes.len() as u64)
         } else {
             (Manifest { logical: Logical { salt: crypto::random_bytes().map_err(err)?, files: BTreeMap::new() }, chunks: BTreeMap::new(),
-                chain: Vec::new(), entries: BTreeMap::new() }, None, 0)
+                chain: Vec::new(), entries: BTreeMap::new(), renamed: BTreeMap::new() }, None, 0)
         };
         let mut reader_keys=BTreeMap::new();
         reader_keys.insert(current.clone(),reader);
@@ -466,16 +476,17 @@ impl<'a> Content<'a> {
 
     /// Who wrote a file: its signed entry's account, once checked against
     /// the access record (Write at the entry's ordered position). None for a
-    /// file from before entries, whose author nothing says.
+    /// file from before entries, whose author nothing says. Another name does
+    /// not make it another's: what its author signed goes with it.
     pub fn author(&self, name: &str) -> Result<Option<Key>, String> {
         let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
-        match self.manifest.entries.get(name) {
-            Some(entry) => {
-                self.check_author(name, file, entry)?;
-                Ok(Some(entry.author.account))
-            }
-            None => Ok(None),
-        }
+        let (name, entry) = match self.manifest.renamed.get(name) {
+            Some(r) => (r.name.as_str(), r.entry.as_ref()),
+            None => (name, self.manifest.entries.get(name)),
+        };
+        let Some(entry) = entry else { return Ok(None) };
+        self.check_author(name, file, entry)?;
+        Ok(Some(entry.author.account))
     }
     pub fn entries(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
@@ -708,6 +719,7 @@ impl<'a> Content<'a> {
         }
         self.manifest.logical.files.insert(name.into(), File { size, time, chunks: ids });
         self.manifest.entries.remove(name);
+        self.manifest.renamed.remove(name);
         self.pending.insert(name.into());
         Ok(())
     }
@@ -718,6 +730,7 @@ impl<'a> Content<'a> {
         if !self.write { return Err("you may only read this shared item".into()); }
         self.manifest.logical.files.remove(name).ok_or("no such shared file")?;
         self.manifest.entries.remove(name);
+        self.manifest.renamed.remove(name);
         self.pending.remove(name);
         Ok(())
     }
@@ -729,9 +742,18 @@ impl<'a> Content<'a> {
         if self.manifest.logical.files.contains_key(to) { return Err("a shared file has this name".into()); }
         let file = self.manifest.logical.files.remove(from).ok_or("no such shared file")?;
         self.manifest.logical.files.insert(to.into(), file);
-        self.manifest.entries.remove(from);
-        self.pending.remove(from);
-        self.pending.insert(to.into());
+        let entry = self.manifest.entries.remove(from);
+        let first = self.manifest.renamed.remove(from);
+        // written here just now: signed once, under its new name
+        if self.pending.remove(from) && first.is_none() {
+            self.pending.insert(to.into());
+            return Ok(());
+        }
+        match first.unwrap_or_else(|| Renamed { name: from.into(), entry }) {
+            // its author's own again
+            Renamed { name, entry: Some(entry) } if name == to => { self.manifest.entries.insert(name, entry); }
+            r => { self.manifest.renamed.insert(to.into(), r); self.pending.insert(to.into()); }
+        }
         Ok(())
     }
     /// Commit all pending file/ref edits atomically. For a CAS conflict, reopen
@@ -766,6 +788,7 @@ impl<'a> Content<'a> {
         self.manifest.chunks.retain(|id, _| live.contains(id));
         let files = &self.manifest.logical.files;
         self.manifest.entries.retain(|name, _| files.contains_key(name));
+        self.manifest.renamed.retain(|name, _| files.contains_key(name));
         let before = (self.manifest.entries.clone(), self.manifest.chain.clone());
         let result = self.seal_and_commit(operation);
         if result.is_err() { (self.manifest.entries, self.manifest.chain) = before; }
@@ -1159,6 +1182,23 @@ mod tests {
     fn id(epoch: u64) -> KeyId { KeyId { place: "00".into(), epoch, generation: 0 } }
     fn chunk(key: &Key) -> Chunk {
         Chunk { size: 1, sealed: 41, piece_len: 21, pieces: vec![], disks: vec![], commit: Some(crypto::key_commit(key)), key: Some(*key), epoch: None }
+    }
+
+    // App 0.14 reads the list of an item in which a file was renamed: it knows
+    // a file and its entry, and nothing of the name before
+    #[test]
+    fn an_older_app_reads_an_item_with_a_renamed_file() {
+        #[derive(Deserialize)]
+        struct Older { logical: Logical, chunks: BTreeMap<String, Chunk>, #[serde(default)] chain: Vec<ChainLink>, #[serde(default)] entries: BTreeMap<String, FileEntry> }
+        let entry = FileEntry { id: [1; 32], purpose: PURPOSE_ORIGINAL.into(), epoch: id(1), wrap: String::new(), commit: [2; 32], body: String::new(),
+            author: Author { account: [3; 32], by: [4; 32], at: 1, names: 1, access: 1, signature: String::new() } };
+        let file = File { size: 1, time: 1, chunks: vec![] };
+        let mut m = Manifest { logical: Logical { salt: [0; 32], files: [("new".to_string(), file)].into() }, chunks: BTreeMap::new(), chain: vec![],
+            entries: [("new".to_string(), entry.clone())].into(), renamed: BTreeMap::new() };
+        assert!(!serde_json::to_string(&m).unwrap().contains("renamed"), "nothing new is stored where nothing was renamed");
+        m.renamed.insert("new".into(), Renamed { name: "old".into(), entry: Some(entry) });
+        let older: Older = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
+        assert!(older.logical.files.contains_key("new") && older.entries.contains_key("new") && older.chunks.is_empty() && older.chain.is_empty());
     }
 
     // A wrap moved to another file, another namespace, another epoch or

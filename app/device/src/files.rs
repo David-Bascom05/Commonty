@@ -56,6 +56,9 @@ pub enum Action {
     Share { names: Vec<String>, space: String },
     /// one whose name is taken, or none for all that ask
     Answer { id: Option<u64>, how: crate::uploads::How },
+    /// files or folders of a shared space get other names, in the same folder
+    /// of it or, within one shared folder, in another
+    Name { space: String, names: Vec<crate::shared::Rename> },
     /// a save whose file in a shared space is gone, and where it goes
     Place { id: String, to: crate::shared::To },
     Retry { id: u64 },
@@ -460,6 +463,7 @@ impl Device {
             Action::Who { items, space } => return self.space_who(items, space),
             Action::TakeBack { files, space } => return self.take_back(files, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
+            Action::Name { space, names } => return self.space_rename(space, names),
             Action::Place { id, to } => {
                 self.space_place(id, *to)?;
                 return self.uploads();
@@ -476,7 +480,7 @@ impl Device {
         let settings = self.settings();
         if let Some(space) = &settings.space {
             return match action {
-                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [] })),
+                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [], "renames": self.space_writes() })),
                 _ => Err("Only in your own files".into()),
             };
         }

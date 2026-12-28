@@ -474,14 +474,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
+        "files" => crate::walk_files::files(&args["action"]),
         "here" => crate::walk_here::here(&args["action"]),
-        "files" => {
-            let space = world().space.clone();
-            match space {
-                Some(space) if args["action"]["do"] == "list" => Ok(json!({ "things": list_things(Some(&space)), "folders": [] })),
-                _ => crate::walk_files::files(&args["action"]),
-            }
-        }
         "open_pdf" | "open_mail_pdf" => crate::walk_pdf::open(),
         "pdf" => crate::walk_pdf::handle(&args["action"]),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),

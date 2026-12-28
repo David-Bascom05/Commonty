@@ -560,6 +560,9 @@ impl Device {
             u["cut"] = json!({ "done": c.done, "count": c.count, "whole": c.whole });
         }
         u["waits"] = json!(self.space_waits()?);
+        // said once
+        let refused = self.names_refused();
+        if !refused.is_empty() { u["unnamed"] = json!(refused); }
         u["down"] = self.downloads()?;
         Ok(u)
     }
@@ -1039,6 +1042,7 @@ mod tests {
             d.shared_save_file(&one, "b.txt", b"b"),
             d.queue_shared_file(&one, "b.txt", b"b"),
             d.save_locked("b.txt", b"b"),
+            d.space_rename(&one, &[]).map(drop),
         ];
         for (n, w) in ways.into_iter().enumerate() {
             assert_eq!(w, Err("Files cannot go into a shared space in this version".into()), "way {n}");
