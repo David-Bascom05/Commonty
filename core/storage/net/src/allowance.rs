@@ -16,7 +16,7 @@
 // Worker away, or refusing the box) refuses its copy, and while checks keep
 // failing no new copy is taken. The month's key as this box read it from
 // the Worker is kept too: a member's device makes tokens only under a key a
-// box saw (commonty_accounts::Users::allowance_issue), so the Worker cannot
+// box saw (commonty_accounts::Users::token_issue), so the Worker cannot
 // give one account a key of its own to tell its tokens apart.
 use crate::wire::{hex, now, Key};
 use commonty_accounts_worker::allowance::{self as al, Token};
@@ -153,6 +153,75 @@ fn dummy(month: u32) -> String {
     t.to_string()
 }
 
+// `real` in random places among BATCH entries, the rest dummies: the entries,
+// and what stands at each real place
+pub(crate) fn padded<T>(real: Vec<(String, T)>, month: u32) -> (Vec<String>, BTreeMap<usize, T>) {
+    let mut entries: Vec<String> = (0..al::BATCH).map(|_| dummy(month)).collect();
+    let mut places: Vec<usize> = (0..al::BATCH).collect();
+    let mut at = BTreeMap::new();
+    for (token, what) in real {
+        let p = places.swap_remove(random_index(places.len()));
+        entries[p] = token;
+        at.insert(p, what);
+    }
+    (entries, at)
+}
+
+// One check signed by this box and sent through `send`: a verdict an entry
+pub(crate) fn verdicts(
+    kind: &al::Kind,
+    t: u64,
+    key: &SigningKey,
+    entry: &BoxEntry,
+    entries: &[String],
+    send: &mut dyn FnMut(Vec<u8>) -> Result<(u16, String), String>,
+) -> Result<Vec<bool>, String> {
+    let sig = key.sign(&al::check_bytes(kind, &entry.key, t, entries));
+    let body = json!({
+        "box": { "name": entry.name, "key": hex(&entry.key), "at": entry.at, "sig": hex(&entry.sig) },
+        "time": t,
+        "entries": entries,
+        "signature": hex(&sig.to_bytes()),
+    });
+    let (status, text) = send(serde_json::to_vec(&body).map_err(|e| e.to_string())?)?;
+    if status != 200 {
+        return Err(format!("the users Worker answered {status}: {text}"));
+    }
+    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let verdicts: Vec<bool> = v["verdicts"].as_array().ok_or("no verdicts")?.iter().map(|b| b.as_bool().unwrap_or(false)).collect();
+    if verdicts.len() != al::BATCH {
+        return Err("verdicts of the wrong length".into());
+    }
+    Ok(verdicts)
+}
+
+// a check sent to the users Worker at `users`
+pub(crate) fn post_check(kind: &al::Kind, users: &str, body: &[u8]) -> Result<(u16, String), String> {
+    let mut r = agent()
+        .post(&format!("{}/v1/{}/check", users.trim_end_matches('/'), kind.path))
+        .header("content-type", "application/json")
+        .send(body)
+        .map_err(|e| e.to_string())?;
+    let status = r.status().as_u16();
+    let text = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    Ok((status, text))
+}
+
+// the month's key for `kind` as the users Worker publishes it
+pub(crate) fn fetch_key(kind: &al::Kind, users: &str, month: u32) -> Result<Key, String> {
+    let mut r = agent()
+        .get(&format!("{}/v1/{}/key?month={month}", users.trim_end_matches('/'), kind.path))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let text = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    v["key"].as_str().and_then(key_of).ok_or(format!("the users Worker gave no {} key", kind.path))
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(20))).build().into()
+}
+
 impl Allowance {
     // kept in `dir` (the box's state directory)
     pub fn at(dir: &std::path::Path) -> Allowance {
@@ -260,14 +329,7 @@ impl Allowance {
             if real.is_empty() && i > 0 {
                 break;
             }
-            let mut entries: Vec<String> = (0..al::BATCH).map(|_| dummy(month)).collect();
-            let mut places: Vec<usize> = (0..al::BATCH).collect();
-            let mut at = BTreeMap::new();
-            for r in real {
-                let p = places.swap_remove(random_index(places.len()));
-                entries[p] = r.1.clone();
-                at.insert(p, r);
-            }
+            let (entries, at) = padded(real.into_iter().map(|r| (r.1.clone(), r)).collect(), month);
             out.push((entries, at));
         }
         out
@@ -298,22 +360,7 @@ impl Allowance {
         if let Err(e) = self.learn_key(users) {
             eprintln!("allowance: the month's key: {e}");
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build()
-            .into();
-        let url = format!("{}/v1/allowance/check", users.trim_end_matches('/'));
-        self.check_with(t, key, entry, &mut |body| {
-            let mut r = agent
-                .post(&url)
-                .header("content-type", "application/json")
-                .send(body.as_slice())
-                .map_err(|e| e.to_string())?;
-            let status = r.status().as_u16();
-            let text = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
-            Ok((status, text))
-        })
+        self.check_with(t, key, entry, &mut |body| post_check(&al::ALLOWANCE, users, &body))
     }
 
     // the same, sending through `send` (tests)
@@ -345,22 +392,7 @@ impl Allowance {
     ) -> Result<usize, String> {
         let mut refused = 0;
         for (entries, at) in self.batches(t) {
-            let sig = key.sign(&al::check_bytes(&entry.key, t, &entries));
-            let body = json!({
-                "box": { "name": entry.name, "key": hex(&entry.key), "at": entry.at, "sig": hex(&entry.sig) },
-                "time": t,
-                "entries": entries,
-                "signature": hex(&sig.to_bytes()),
-            });
-            let (status, text) = send(serde_json::to_vec(&body).map_err(|e| e.to_string())?)?;
-            if status != 200 {
-                return Err(format!("the users Worker answered {status}: {text}"));
-            }
-            let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            let verdicts: Vec<bool> = v["verdicts"].as_array().ok_or("no verdicts")?.iter().map(|b| b.as_bool().unwrap_or(false)).collect();
-            if verdicts.len() != al::BATCH {
-                return Err("verdicts of the wrong length".into());
-            }
+            let verdicts = verdicts(&al::ALLOWANCE, t, key, entry, &entries, send)?;
             refused += at.keys().filter(|p| !verdicts[**p]).count();
             self.answered(&at, &verdicts, t);
         }
@@ -402,18 +434,7 @@ impl Allowance {
         if let Some(k) = self.month_key(month) {
             return Ok(k);
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build()
-            .into();
-        let mut r = agent
-            .get(&format!("{}/v1/allowance/key?month={month}", users.trim_end_matches('/')))
-            .call()
-            .map_err(|e| e.to_string())?;
-        let text = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
-        let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let key = v["key"].as_str().and_then(key_of).ok_or("the users Worker gave no allowance key")?;
+        let key = fetch_key(&al::ALLOWANCE, users, month)?;
         self.take_key(month, key, t)
     }
 
@@ -490,8 +511,8 @@ mod tests {
 
     fn tokens(month: u32, n: usize) -> Vec<String> {
         let p = al::blind(month, n, &mut rand_core::OsRng).unwrap();
-        let (ev, proof) = al::evaluate(&SEED, month, &p.blinded, &mut rand_core::OsRng).unwrap();
-        al::finish(&p, &al::month_key(&SEED, month).unwrap(), &ev, &proof).unwrap().iter().map(|t| t.to_string()).collect()
+        let (ev, proof) = al::evaluate(&al::ALLOWANCE, &SEED, month, &p.blinded, &mut rand_core::OsRng).unwrap();
+        al::finish(&p, &al::month_key(&al::ALLOWANCE, &SEED, month).unwrap(), &ev, &proof).unwrap().iter().map(|t| t.to_string()).collect()
     }
 
     // a stand-in for the users Worker: valid under SEED and not spent before
@@ -504,7 +525,7 @@ mod tests {
                 .iter()
                 .map(|e| {
                     let t = Token::parse(e).unwrap();
-                    al::valid(&SEED, &t) && spent.insert(e.clone())
+                    al::valid(&al::ALLOWANCE, &SEED, &t) && spent.insert(e.clone())
                 })
                 .collect();
             Ok((200, json!({ "verdicts": verdicts }).to_string()))
