@@ -369,7 +369,8 @@ impl Store {
 
     /// Changes written here that no box has yet: they are on this device only
     pub fn not_on_boxes(&self) -> usize {
-        let sent = self.sent();
+        // what a closed log holds past its end counts nowhere
+        let sent = self.sent().min(self.chain.access.cut(&self.replica.log).map_or(u64::MAX, |c| c.0));
         self.replica.batches().filter(|x| x.0 == self.replica.log && x.1 >= sent).map(|x| x.1).collect::<BTreeSet<_>>().len()
     }
 
@@ -626,6 +627,14 @@ impl Syncing<'_> {
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         self.short = false;
         self.sync_with(boxes, now)?;
+        // the list may have told only now that this log was closed: what it
+        // sent past that counts for nobody until it is made again
+        for _ in 0..2 {
+            if !self.set_aside_itself() {
+                break;
+            }
+            self.sync_with(boxes, now)?;
+        }
         // not after a box failed: what it has could not be asked for
         let mut since = None;
         if self.replica.waits() {

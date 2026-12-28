@@ -391,3 +391,36 @@ fn the_person_is_told_when_a_box_holds_a_page_back() {
     sync(&mut c, &boxes, days(1));
     assert_eq!((c.list(&T, 5000).len(), c.withheld()), (1500, None));
 }
+
+/// A device long silent is closed by one that is then removed itself. The
+/// first reads that only in the middle of its next sync: what the sync says is
+/// done is read by the others, whatever becomes of this device's folder then
+#[test]
+fn a_sync_that_finds_its_own_log_closed_does_not_end_there() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let gone = Arc::new(AtomicBool::new(false));
+    let open = |name: &str, who: u8| {
+        let (gone, left) = (gone.clone(), keys(13).device.public());
+        let accepts = move |s: &[u8; 32]| if *s == left && gone.load(SeqCst) { Standing::Before } else { Standing::Now };
+        Db::open(&d.path().join(name), keys(who), Box::new(accepts), Indexes::default()).unwrap()
+    };
+    let (mut a, mut b, mut c) = (open("a", 11), open("b", 12), open("c", 13));
+    add(&mut a, "first");
+    for _ in 0..2 {
+        for db in [&mut a, &mut b, &mut c] {
+            sync(db, &boxes, days(1));
+        }
+    }
+    add(&mut b, "b is not silent");
+    sync(&mut b, &boxes, days(1));
+    sync(&mut c, &boxes, days(200));
+    gone.store(true, SeqCst);
+    add(&mut a, "late");
+    sync(&mut a, &boxes, days(1));
+    assert_eq!(a.not_on_boxes(), 0);
+    drop(a);
+    sync(&mut b, &boxes, days(1));
+    assert_eq!(b.list(&T, 10).len(), 3);
+}
