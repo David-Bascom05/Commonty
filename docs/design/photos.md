@@ -87,6 +87,14 @@ lost to a bug.
   first saw the mark, so a clock running ahead frees nothing early; a mark
   dated in the device's future means the clocks disagree, and that pass
   frees nothing.
+- Emptying Trash, the freeing pass and new thumbnails read what they need
+  first, with the library held by nobody, so no change waits for a box then.
+  A photo leaves Trash only if its entry and its months' packs were read as
+  they are now, asked again right before each is deleted; one that was not
+  stays, and the others go. An original is
+  freed only if every entry was read: one that changes while the pass runs
+  counts as last read in it, as an entry never refers to another original
+  than its own; one that was never read stops the freeing.
 - Emptied photos' thumbnails leave their packs at once.
 - Checked by tests (a forced fingerprint collision keeps both, deleting one
   of two duplicates keeps the other, a crash anywhere in freeing keeps every
@@ -370,6 +378,11 @@ sealed `photos/state`, 17 MB for 20,000 photos) never makes anyone wait:
 - A photo's change writes that entry alone, at once, beside the record
   (`photos/state-since`), so a photo just hidden is hidden after a sudden
   stop too. The next whole record takes it in.
+- It says which fields its writer knew (`form`). An older version on the same
+  device writes it anew without a field it does not know (0.14 leaves out an
+  edit's filter) and with every stamp as it was: the entries that may have had
+  one are read from storage again at the next refresh. Until then an edit with
+  nothing in it shows by the record beside the entry (`photos/marks`).
 
 ## Map
 
@@ -487,6 +500,10 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   or Redo in the editor brings them.
   Two devices that save without having seen each other show the later, with
   the other kept the same way.
+- No change waits for a box: it is made on the entry this device last read,
+  kept here and shown at once. Where storage by then has another, that one
+  is joined into it now if it is on this device, else once it has come. So
+  Save asks about the edits this device has; the refresh brings them.
 - Crop has handles at the frame's corners and sides; the photo is dragged and
   zoomed (wheel, pinch, + and -) under it, the rest of it dimmed round the
   frame. Let go, the frame grows to fill the room in a fifth of a second. A
