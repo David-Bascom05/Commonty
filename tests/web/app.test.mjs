@@ -19,10 +19,10 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
 
 const settleCode = cut("function settle() {", "function settle() {");
 // the page is told of a lock (Pages hands over what it holds): a window that takes the event
-const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "computerScreens", "window", "clear", "forgetErrors",
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "aiScreens", "computerScreens", "window", "clear", "forgetErrors",
   "opened", `${settleCode}; settle(); return opened;`);
 // every app whose page keeps what it read, forgotten at a lock
-const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "computers"];
+const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "ai", "computers"];
 // what the page said of what went wrong goes too, once for each time the app was open
 const SAID = ["toasts", "errors"];
 // counts the events it is told (Pages forgets on "commonty-locked")
@@ -211,6 +211,28 @@ function hear(screen, services, focus = null) {
   heard({ detail: { services } });
   return { ...did, at: view.scrollTop };
 }
+
+// Android's WebView knows popovers from 114 on: before, the cover lay over the
+// whole app and took every tap, and each status threw
+test("the cover for a lock lies over the app only while it is on, with popovers and without", () => {
+  const css = readFileSync(new URL("../../app/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /^#cover:not\(\.on\) \{ display: none; \}$/m);
+  const code = text.slice(text.indexOf("const covered = "), text.indexOf('window.addEventListener("commonty-locked"'));
+  for (const popovers of [true, false]) {
+    const on = new Set(), top = [];
+    const c = { classList: { contains: (n) => on.has(n), toggle: (n, is) => (is ? on.add(n) : on.delete(n)) },
+      matches: () => { throw new SyntaxError("':popover-open' is not a valid selector"); } };
+    if (popovers) c.togglePopover = (is) => top.push(is);
+    const { cover, covered } = new Function("$", `${code}; return { cover, covered };`)(() => c);
+    cover(false);
+    assert.equal(covered(), false);
+    cover(true); cover(true);
+    assert.equal(covered(), true);
+    cover(false);
+    assert.equal(covered(), false);
+    assert.deepEqual(top, popovers ? [true, false] : []);
+  }
+});
 
 test("another device's change redraws the screen that shows it, where it was, and no other", () => {
   assert.deepEqual(hear({ service: "Pages" }, ["pages"]), { drawn: 1, own: null, bell: 0, at: 40 });
