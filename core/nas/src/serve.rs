@@ -1,7 +1,7 @@
 //! The NAS's side: what it keeps, whom it answers, and what.
 use crate::folders::{read, Folders};
 use crate::join::{Hello, Joining, Relays};
-use crate::pass::{Pass, Word};
+use crate::pass::{Pass, Ticket, Word};
 use crate::proto::{line, Ask, Call, Order, State, LINE};
 use crate::{code, now, Key};
 use base64::engine::general_purpose::STANDARD;
@@ -121,10 +121,15 @@ fn speaks(a: &Account, w: &Word, nas: &Key) -> bool {
     w.holds(&a.owner, nas, now()) && w.by().is_some_and(|d| a.member(&d).is_some())
 }
 
-/// The owner's devices, by the newest chain seen, and no one else
+/// The owner's devices, by the newest chain seen, and no one else; before a
+/// NAS is let in, the one device that made its text
 pub struct Owners(Mutex<Vec<Key>>);
 
 impl Owners {
+    fn one(k: Key) -> Arc<Owners> {
+        Arc::new(Owners(Mutex::new(vec![k])))
+    }
+
     pub fn of(a: &Account) -> Arc<Owners> {
         Arc::new(Owners(Mutex::new(a.devices().iter().map(|m| m.sign).collect())))
     }
@@ -182,8 +187,11 @@ pub fn start(dir: &Path, folders: Folders, text: Option<&str>) -> Result<Next, S
 pub struct Candidate {
     dir: PathBuf,
     joining: Joining,
+    ticket: Ticket,
     by: SigningKey,
     kept: Kept,
+    // the key it had for this account, let go once it is let in
+    had: Option<SigningKey>,
     pub owners: Arc<Owners>,
 }
 
@@ -192,29 +200,26 @@ impl Candidate {
     fn new(dir: &Path, had: &Kept, joining: Joining) -> Result<Option<Candidate>, String> {
         let Some(by) = joining.key() else { return Ok(None) };
         let me = by.verifying_key().to_bytes();
-        let Some(a) = joining.pass().and_then(|p| p.checked(&me)) else { return Ok(None) };
+        let Some((ticket, maker)) = joining.ticket().and_then(|t| t.by(&me).map(|d| (t, d))) else { return Ok(None) };
         if had.joined_by == hex::encode(me) {
             return Ok(None);
         }
-        // let in again by the same account: the key it has. Else a new one,
-        // the same after a restart
-        let same = had.account().is_some_and(|h| h.owner == a.owner);
+        // always a new key, the same after a restart: the one it had may have
+        // been copied, and a NAS that was off when it was removed was never told
         let kept = match Kept::load(dir, CANDIDATE).ok().flatten() {
             Some(c) if c.joined_by == hex::encode(me) => c,
             _ => {
-                let mut k = if same { had.clone() } else { Kept::default() };
-                if k.key().is_none() {
-                    let mut seed = [0; 32];
-                    getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
-                    k.seed = hex::encode(seed);
-                    seed.zeroize();
-                }
-                k.joined_by = hex::encode(me);
+                let mut seed = [0; 32];
+                getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
+                let k = Kept { seed: hex::encode(seed), joined_by: hex::encode(me), ..Kept::default() };
+                seed.zeroize();
                 k.save(dir, CANDIDATE)?;
                 k
             }
         };
-        Ok(Some(Candidate { dir: dir.into(), owners: Owners::of(&a), joining, by, kept }))
+        // another account is not told what it was before
+        let had = had.account().filter(|h| h.owner == ticket.owner).and_then(|_| had.key());
+        Ok(Some(Candidate { dir: dir.into(), owners: Owners::one(maker), joining, ticket, by, kept, had }))
     }
 
     pub fn secret(&self) -> Key {
@@ -222,7 +227,7 @@ impl Candidate {
     }
 
     pub fn token(&self) -> String {
-        self.joining.pass.clone()
+        self.joining.ticket.clone()
     }
 
     pub fn relays(&self) -> &Relays {
@@ -230,7 +235,7 @@ impl Candidate {
     }
 
     pub fn until(&self) -> u64 {
-        self.joining.pass().map_or(0, |p| p.word.until)
+        self.ticket.word.until
     }
 
     /// The first letters of its key, which the app shows too
@@ -268,12 +273,11 @@ impl Candidate {
 
     fn hello(&self, folders: &Folders, name: &str) -> Result<Value, String> {
         let key = self.kept.key().ok_or("This NAS has no key")?;
-        serde_json::to_value(Hello::of(&self.by.verifying_key().to_bytes(), &key, name, folders.names()?)).map_err(|e| e.to_string())
+        serde_json::to_value(Hello::of(&self.by.verifying_key().to_bytes(), &key, self.had.as_ref(), name, folders.names()?)).map_err(|e| e.to_string())
     }
 
     fn allow(&mut self, by: &Key, call: &Call) -> Result<Value, String> {
-        let owner = self.joining.pass().and_then(|p| Account::decode(&p.chain).ok()).map(|a| a.owner);
-        if account(&call.chain).map(|a| a.owner) != owner {
+        if account(&call.chain).map(|a| a.owner) != Some(self.ticket.owner) {
             return Err("This NAS waits for another account".into());
         }
         let mut k = self.kept.clone();

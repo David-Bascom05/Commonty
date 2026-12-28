@@ -697,6 +697,7 @@ crate::relay_gate: impl GuestPass :: pub fn token(&self) -> String
 crate::relay_gate: impl RelayGate
 crate::relay_gate: impl RelayGate :: pub fn admit_device(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn admit_guest(&self, key: &NodeKey, token: &str) -> bool
+crate::relay_gate: impl RelayGate :: pub fn admit_joining(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn admit_nas(&self, key: &NodeKey, token: &str) -> bool
 crate::relay_gate: impl RelayGate :: pub fn kept(boxes: Arc<Roster>, members: Option<Arc<RootGate>>, store: Option<Arc<dyn PieceStore>>, dir: Option<PathBuf>) -> Arc<RelayGate>
 crate::relay_gate: impl RelayGate :: pub fn new(boxes: Arc<Roster>, members: Option<Arc<RootGate>>) -> Arc<RelayGate>

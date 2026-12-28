@@ -34,7 +34,8 @@
 // A NAS (docs/design/nas.md, The NAS's key) shows its owner's chain and a word
 // on its key by one of the owner's devices (commonty_nas::pass): served while
 // the owner is a member, that device is in the newest chain held, and the word
-// has not run out.
+// has not run out. While it waits to be let in it shows the word alone
+// (commonty_nas::pass::Ticket), and the chain is the one held here.
 // The relay cannot hold a guest to its host box (iroh's relay forwards to
 // any key, with no hook per packet): the host box's own check of the guest
 // key, end to end, is what keeps a guest to what it was invited to.
@@ -456,11 +457,31 @@ impl RelayGate {
         if !self.member(&shown) {
             return false;
         }
-        let owner = shown.owner;
-        if self.take_in(&owner, Some(shown)) {
+        self.serve_nas(key, shown.owner, Some(shown), device, pass.word.until)
+    }
+
+    // a NAS that waits to be let in, by one device's word: its owner's chain
+    // is not shown but known here, from that device's own use of this relay
+    // or from the box
+    pub fn admit_joining(&self, key: &NodeKey, token: &str) -> bool {
+        let Some(t) = commonty_nas::pass::Ticket::parse(token) else {
+            return false;
+        };
+        let Some(device) = t.by(&key.0) else {
+            return false;
+        };
+        self.serve_nas(key, t.owner, None, device, t.word.until)
+    }
+
+    fn serve_nas(&self, key: &NodeKey, owner: Key, shown: Option<Account>, device: Key, until: u64) -> bool {
+        if self.take_in(&owner, shown) {
             self.sweep();
         }
-        let who = Who::Nas { owner, device, until: pass.word.until };
+        let held = self.state().chains.get(&owner).cloned();
+        if !held.is_some_and(|a| self.member(&a)) {
+            return false;
+        }
+        let who = Who::Nas { owner, device, until };
         let mut s = self.state();
         let ok = self.allowed(&s, key, &who);
         if ok {
@@ -518,6 +539,8 @@ impl Admit for RelayGate {
                     self.admit_guest(key, &token)
                 } else if token.starts_with(commonty_nas::pass::PREFIX) {
                     self.admit_nas(key, &token)
+                } else if token.starts_with(commonty_nas::pass::Ticket::PREFIX) {
+                    self.admit_joining(key, &token)
                 } else {
                     self.admit_device(key, &token)
                 }

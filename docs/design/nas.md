@@ -81,18 +81,48 @@ a short text for each NAS on how. It is in no registry; that comes later.
 
 ## The NAS's key
 
-A NAS has one key of its own (Ed25519), made inside the container at its first
-start and kept in a file in its volume (`/data/nas.json`). There is no TPM to keep it in. It is
-none of the account's keys, is not made from one, and is never in the
-account's chain of devices.
+A NAS has one key of its own (Ed25519), made inside the container each time it
+is let in and kept in a file in its volume (`/data/nas.json`). There is no TPM
+to keep it in. It is none of the account's keys, is not made from one, and is
+never in the account's chain of devices.
 
 **How it is let in.** The app makes the text to paste. In it is a joining key
 that works once and for one hour, signed by the owner's device. With it the
-NAS can only wait at our boxes' relays for the owner's app. The app calls it
-there, is given the NAS's name and real key, and shows both; the person
-allows it. The device then signs a **pass** for that key: the account, the
-key, and an end 90 days on. No Worker takes part or learns that there is a
-NAS. Which folders are open is an order any of the owner's devices gives the
+NAS can only wait at our boxes' relays, and only for the one device that made
+the text. The app calls it there and is given the NAS's name and real key. The
+person compares the code and allows it. The device then signs a **pass** for
+that key: the account, the key, and an end 90 days on. No Worker takes part or
+learns that there is a NAS.
+
+**The code is what stops somebody else's use of a stolen text.** Whoever gets
+hold of the text within its hour can let a machine of their own wait with it,
+and the app cannot tell which of the two it called. So the app shows a code
+made from the real key that answered (its first 64 bits, four groups of four),
+and the NAS writes the code of its own key in its log. The app says: "Allow it
+only if the NAS's log shows the same one." Another machine has another key and
+so another code; making one that matches takes 2^64 tries. The app then allows
+the key it showed and no other: if another answers meanwhile, it says so and
+the code is looked at again. Somebody who presses Allow without comparing can
+let in the wrong machine. It would then show false files under that NAS's
+name, and hold the list below.
+
+**What it is told of the owner.** The pasted text holds the account's public
+key, the public key of the one device that made it, that device's signature and
+the addresses of our relays: nothing of any other device. The relay looks the
+account up itself.
+
+Once let in, the NAS gets the account's chain of devices, and that **holds the
+name and the public keys of every device of the owner**, the names of ones
+removed since the chain was last shortened, and the public key of every device
+there ever was. It cannot be given less: whom to
+let into the folders is decided on the NAS, and only the chain, whose every
+link is signed whole, proves that a device was removed. A list without names,
+signed by one of the devices, would let a stolen laptop sign itself a newer
+one and stay. It also sees when each device calls it. The page says so before
+Allow: "It will hold a list of your devices, their names too, to know who may
+open its folders. Whoever can get into the NAS can read that list."
+
+ Which folders are open is an order any of the owner's devices gives the
 NAS on a connection both keys have proved, with a number, the highest kept.
 
 **What the key can do**
@@ -116,9 +146,9 @@ backup of that folder, can copy the key. With the copy they can
   which are opened, and receive what is written to them;
 - keep the owner from reaching the real one.
 
-They cannot read a file, photo, mail or password of the owner, see that the
-owner has other devices, get into the account or the network, or reach another
-NAS. The files *on* the NAS are open to whoever holds the NAS in any case:
+They also read the list of the owner's devices, with their names, as above.
+They cannot read a file, photo, mail or password of the owner, get into the
+account or the network, or reach another NAS. The files *on* the NAS are open to whoever holds the NAS in any case:
 Commonty does not encrypt what is in its folders. The app says this where
 changing files is switched on: "Whoever can get into this NAS can see and
 replace what you save there."
@@ -134,11 +164,16 @@ there:
 - what is left of a copy is that our relays carry it, to nobody, until its
   pass ends: 90 days at most.
 
-A key taken away never comes back: joining again makes a new one.
+**A key taken away never comes back.** A NAS that was off when it was removed
+is never told, and still has its key; so may a copy of it. So being let in
+always makes a new key, also for the same account, and the old one is wiped
+from the NAS's volume. The NAS proves to the app that it held the old key,
+and the app takes that one off the account's list too, if it was still there.
+From then on no device calls the old key.
 
 Every device of the owner gives the NAS a pass of its own at each sync, so
 that one device's removal does not cut the NAS off. A NAS that no device has
-called for 90 days is let in again with a new text.
+called for 90 days is let in again with a new text, and has a new key.
 
 **Who may open its folders** is decided on the NAS, at every ask: only a
 device in the newest chain of the account it has seen, which it keeps on disk.
@@ -181,7 +216,10 @@ Built, for opening folders:
 |---|---|
 | a stranger, a removed device or another member asks | `core/nas/tests/nas.rs` |
 | a link, or a name with `..`, leads out of a folder | `core/nas/tests/nas.rs` |
-| the joining text is used twice, late, or by another account | `core/nas/tests/nas.rs` |
+| the joining text is used twice, late, by another account or by a stranger | `core/nas/tests/nas.rs` |
+| the joining text tells of the owner's other devices, or another device answers it | `the_text_tells_nothing_of_the_owners_other_devices_and_waits_for_its_maker_alone` |
+| a copy of the key works again after the NAS, removed while off, is let in anew | `removed_while_off_and_let_in_again_it_has_a_new_key_and_the_old_one_is_refused` |
+| a relay carries a waiting NAS for an account it does not know, or by a removed device's word | `a_relay_carries_a_waiting_nas_by_the_chain_it_holds_itself` |
 | a relay carries a NAS whose device was removed, or a stranger with its pass | `core/storage/net/tests/nas.rs` |
 | the text given to the NAS lets it do more, by a name or a path | `core/nas/src/compose.rs` |
 | the image does not run as confined, or forgets its key when the NAS is off | `core/storage/net/tests/nas_image.rs`, in real Docker (`nas-image`) |

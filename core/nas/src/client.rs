@@ -1,6 +1,6 @@
 //! The owner's device's side
 use crate::join::{Hello, Joining, Relays};
-use crate::pass::{Pass, Word, JOINING, LASTS};
+use crate::pass::{Ticket, Word, JOINING, LASTS};
 use crate::proto::{ask, Ask, Call, Listed, Order, Part, State};
 use crate::{now, Key};
 use base64::engine::general_purpose::STANDARD;
@@ -34,8 +34,8 @@ impl Me<'_> {
         let mut seed = [0; 32];
         getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
         let key = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
-        let pass = Pass { chain: self.chain.to_vec(), word: self.word(&key, JOINING) }.token();
-        Ok((Joining { seed: hex::encode(seed), pass, relays: relays.clone() }, key))
+        let ticket = Ticket { owner: self.owner, word: self.word(&key, JOINING) }.token();
+        Ok((Joining { seed: hex::encode(seed), ticket, relays: relays.clone() }, key))
     }
 
     pub fn call(&self, nas: &Key, relays: &Relays, order: Order) -> Call {

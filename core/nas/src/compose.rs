@@ -50,7 +50,7 @@ fn text(s: &str) -> String {
 
 pub fn compose(name: &str, as_user: &str, paths: &[String], joining: &str) -> Result<String, String> {
     if joining.len() > MOST_JOIN {
-        return Err("Your account's history is too long for a NAS: type your recovery key once in Settings to shorten it".into());
+        return Err("The text would be too long for a NAS".into());
     }
     let as_user = user(as_user)?;
     let mut seen = BTreeSet::new();

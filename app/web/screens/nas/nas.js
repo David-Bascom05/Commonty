@@ -104,9 +104,10 @@ const nasAdd = {
       }) });
       second.update({ state: "done" });
       third.update({ body: el("div", { className: "nas-steps" },
-        el("span", { className: "text", text: "Its code, which its log shows too" }),
+        el("span", { className: "text", text: "Its code. Allow it only if the NAS's log shows the same one." }),
         el("span", { className: "nas-code mono", text: n.code }),
         el("span", { className: "text", text: n.folders.length ? `Folders: ${n.folders.join(", ")}` : "It was given no folders" }),
+        el("span", { className: "text", text: "It will hold a list of your devices, their names too, to know who may open its folders. Whoever can get into the NAS can read that list." }),
         allow, wrong) });
     };
     waiting = 0;

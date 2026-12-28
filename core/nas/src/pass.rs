@@ -50,6 +50,41 @@ impl Word {
     }
 }
 
+/// What a joining key shows instead of a pass, as it travels in the pasted
+/// text: the account's key and one device's word, and nothing of the chain,
+/// which tells of every device. The relay looks the chain up itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ticket {
+    pub owner: Key,
+    pub word: Word,
+}
+
+impl Ticket {
+    pub const PREFIX: &'static str = "nas-join.";
+
+    pub fn token(&self) -> String {
+        let word = serde_json::to_vec(&self.word).unwrap_or_default();
+        format!("{}{}.{}", Self::PREFIX, URL_SAFE_NO_PAD.encode(word), hex::encode(self.owner))
+    }
+
+    pub fn parse(token: &str) -> Option<Ticket> {
+        if token.len() > 1024 {
+            return None;
+        }
+        let (word, owner) = token.strip_prefix(Self::PREFIX)?.split_once('.')?;
+        let word = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(word).ok()?).ok()?;
+        Some(Ticket { owner: crate::key_of(owner)?, word })
+    }
+
+    /// The device that signed it for this joining key, while it holds, which
+    /// is an hour. Whether the device is the account's is for whoever has
+    /// the chain
+    pub fn by(&self, joining: &Key) -> Option<Key> {
+        let at = now();
+        (self.word.until <= at + JOINING + SLACK && self.word.holds(&self.owner, joining, at)).then(|| self.word.by())?
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pass {
     /// the account's chain, encoded

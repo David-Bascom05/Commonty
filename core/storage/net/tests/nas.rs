@@ -5,7 +5,7 @@
 use commonty_nas::client::{self, addr, Me};
 use commonty_nas::folders::Folders;
 use commonty_nas::join::Relays;
-use commonty_nas::pass::{Pass, Word};
+use commonty_nas::pass::{Pass, Ticket, Word};
 use commonty_nas::proto::{Folder, Order};
 use commonty_nas::serve::{start, Next};
 use commonty_nas::{now, run, Key};
@@ -77,6 +77,38 @@ fn a_relay_carries_a_nas_while_a_device_of_its_owner_speaks_for_it() {
     assert_eq!(*kicked.lock().unwrap(), vec![nas]);
     assert!(!g.admit_nas(&nas, &shown(2, &chain, &nas.0, now() + 1000)), "the older chain does not bring it in");
     assert!(g.admit_nas(&nas, &shown(1, &b.encode(), &nas.0, now() + 1000)));
+}
+
+// one that waits to be let in shows no chain: the relay has it from the
+// owner's own device, and until it has, carries nothing
+#[test]
+fn a_relay_carries_a_waiting_nas_by_the_chain_it_holds_itself() {
+    let (root, a) = account(&[1, 2]);
+    let joining = NodeKey([3; 32]);
+    let shown = |by: u8, for_: &Key, until: u64| {
+        let (k, _) = dev(by);
+        Ticket { owner: a.owner, word: Word::sign(&a.owner, for_, until, k.public(), |m| k.sign(m)) }.token()
+    };
+    let g = gate(Roster::new(), &[a.owner]);
+    assert!(!g.admit_joining(&joining, &shown(1, &joining.0, now() + 1000)), "an account it does not know");
+    assert!(g.admit_device(&NodeKey(dev(1).0.public()), &token(&a.encode())));
+    assert!(g.admit_joining(&joining, &shown(1, &joining.0, now() + 1000)));
+    assert_eq!(g.sweep(), 0);
+    // for another key, run out, for longer than an hour, by a stranger
+    assert!(!g.admit_joining(&NodeKey([4; 32]), &shown(1, &joining.0, now() + 1000)));
+    assert!(!g.admit_joining(&joining, &shown(1, &joining.0, now())));
+    assert!(!g.admit_joining(&joining, &shown(1, &joining.0, now() + 3 * 3600)));
+    assert!(!g.admit_joining(&joining, &shown(7, &joining.0, now() + 1000)));
+    // by a device removed since
+    let mut b = a.clone();
+    let next = GenKeys::from_secret([5; 32], &[9; 32]);
+    b.append(root.signer(), 1, root.recovery_public(), vec![dev(1).1], &next, Some(&root.gen0()), &[]).unwrap();
+    assert!(g.admit_device(&NodeKey(dev(1).0.public()), &token(&b.encode())));
+    assert!(!g.admit_joining(&joining, &shown(2, &joining.0, now() + 1000)));
+    // of no member any more
+    let none = gate(Roster::new(), &[]);
+    assert!(!none.admit_device(&NodeKey(dev(1).0.public()), &token(&a.encode())));
+    assert!(!none.admit_joining(&joining, &shown(1, &joining.0, now() + 1000)));
 }
 
 async fn dial(t: &IrohTransport, may: &Roster, key: &Key, relays: &Relays, alpn: &[u8]) -> Conn {

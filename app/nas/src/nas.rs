@@ -299,12 +299,20 @@ impl Here<'_> {
             return Err("Another NAS answers now: look at its code again".into());
         }
         let had = self.kept(&key)?;
-        let k = Kept { name, open: h.folders.iter().cloned().collect(), folders: h.folders, number: had.as_ref().map_or(0, |h| h.0.number).max(now()) + 1 };
+        let k = Kept { name, open: h.folders.iter().cloned().collect(), folders: h.folders.clone(), number: had.as_ref().map_or(0, |h| h.0.number).max(now()) + 1 };
         let who = self.who()?;
         let call = who.me().call(&key, &relays, k.order());
         off_runtime(|| rt.block_on(client::allow(&c, call)))?;
         c.close("let in");
         self.keep(&key, &k, had.map(|h| h.1))?;
+        // the key it had is off the list with it: a copy of it is called by
+        // nobody from now on
+        if let Some(old) = h.replaces(&by) {
+            if let Some((_, on)) = self.kept(&old)? {
+                self.device().saves(APP).remove(&at(&old), on).map_err(|e| e.to_string())?;
+            }
+            self.drop(&old)?;
+        }
         self.mem(|m| m.joining = None)?;
         self.device().net.nas_drop(&by);
         Ok(json!({ "key": hex::encode(key) }))
@@ -331,6 +339,17 @@ impl Here<'_> {
         Ok(json!({ "ok": true }))
     }
 
+    // nothing of this device goes to it any more
+    fn drop(&self, key: &Key) -> Result<(), String> {
+        self.device().net.nas_drop(key);
+        self.mem(|m| {
+            if let Some(c) = m.conns.remove(key) {
+                c.close("taken away");
+            }
+            m.heard.remove(key);
+        })
+    }
+
     // off the account's list first: a NAS that is away holds nobody up
     fn remove(&self, a: &Value) -> Result<Value, String> {
         let key = key_of(&a["key"])?;
@@ -349,11 +368,7 @@ impl Here<'_> {
                 }
                 c.close("taken away");
             }
-            here.device().net.nas_drop(&key);
-            let _ = here.mem(|m| {
-                m.conns.remove(&key);
-                m.heard.remove(&key);
-            });
+            let _ = here.drop(&key);
         });
         Ok(json!({ "ok": true }))
     }

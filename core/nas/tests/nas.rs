@@ -4,7 +4,7 @@
 use commonty_nas::client::{self, addr, Me};
 use commonty_nas::folders::Folders;
 use commonty_nas::join::{Joining, Relays};
-use commonty_nas::pass::{Pass, Word, LASTS};
+use commonty_nas::pass::{Pass, Ticket, Word, JOINING, LASTS};
 use commonty_nas::proto::{Folder, Order};
 use commonty_nas::serve::{start, Candidate, Nas, Next};
 use commonty_nas::{now, Key};
@@ -216,20 +216,123 @@ async fn another_account_neither_lets_it_in_nor_commands_it() {
 }
 
 #[test]
-fn a_text_is_good_for_an_hour_and_by_a_device_of_the_account() {
+fn a_text_is_good_for_an_hour_and_no_longer() {
     let (d, (_, a)) = (tempfile::tempdir().unwrap(), account(&[1]));
     let chain = a.encode();
     let good = |by: u8, until: u64| {
         let (k, _) = dev(by);
         let (j, joining) = Me { owner: a.owner, chain: &chain, device: &k }.text(&Relays::default()).unwrap();
         let word = Word::sign(&a.owner, &joining, until, k.public(), |m| k.sign(m));
-        Joining { pass: Pass { chain: chain.clone(), word }.token(), ..j }.encode()
+        Joining { ticket: Ticket { owner: a.owner, word }.token(), ..j }.encode()
     };
     let waits = |t: &str| matches!(start(d.path(), folders(d.path()), Some(t)).unwrap(), Next::Wait(_));
     assert!(waits(&good(1, now())), "it has run out");
-    assert!(waits(&good(5, now() + 60)), "by a stranger");
+    assert!(waits(&good(1, now() + 3 * JOINING)), "it would last too long");
     assert!(waits("half a te"));
     assert!(matches!(start(d.path(), folders(d.path()), Some(&good(1, now() + 60))).unwrap(), Next::Join(_)));
+}
+
+// let in by the same account a second time, as in `let_in`, but its key was
+// copied before and it was off when it was taken away
+#[tokio::test(flavor = "multi_thread")]
+async fn removed_while_off_and_let_in_again_it_has_a_new_key_and_the_old_one_is_refused() {
+    let (d, hub, (_, a)) = (tempfile::tempdir().unwrap(), Hub::new(), account(&[1]));
+    let p = phone(&hub, 1);
+    let (_, old, first) = let_in(&hub, d.path(), &p, &a, open(&["films"], 1)).await;
+    let thief = tempfile::tempdir().unwrap();
+    std::fs::copy(d.path().join("nas.json"), thief.path().join("nas.json")).unwrap();
+    // off, and taken away: the phone's list has it no more, and it hears nothing
+    p.may.remove(&NodeKey(old));
+
+    let hub = Hub::new();
+    let p = phone(&hub, 1);
+    let chain = a.encode();
+    let me = p.me(&chain, &a);
+    let (j, by) = me.text(&Relays::default()).unwrap();
+    let text = j.encode();
+    let code = candidate(d.path(), &text).code();
+    let mut c = candidate(d.path(), &text);
+    assert_eq!(c.code(), code, "the same new key after a restart");
+    let t = hub.node(NodeKey(by), c.owners.clone(), vec![commonty_nas::join::ALPN.to_vec()]);
+    let f = folders(d.path());
+    let waits = tokio::spawn(async move { c.serve(&*t, &f, "Attic").await });
+    let conn = p.dial(&by, commonty_nas::join::ALPN).await.unwrap();
+    let (h, new) = client::hello(&conn, &by).await.unwrap();
+    assert_ne!(new, old);
+    // it proves the old one, which the app takes off the list; nobody else can say so
+    assert_eq!(h.replaces(&by), Some(old));
+    let mut lies = h.clone();
+    lies.before.as_mut().unwrap().key = hex::encode(p.key.public());
+    assert_eq!(lies.replaces(&by), None);
+    client::allow(&conn, me.call(&new, &Relays::default(), open(&["films"], 1))).await.unwrap();
+    conn.close("done");
+    waits.await.unwrap().unwrap();
+    let nas = serving(d.path(), Some(&text));
+    run(&hub, &nas, &new);
+    let c = p.dial(&new, NAS).await.unwrap();
+    assert!(client::list(&c, "films", "", "").await.is_ok());
+
+    // nothing of the old key is left on it
+    let copied = std::fs::read_to_string(thief.path().join("nas.json")).unwrap();
+    let secret = serde_json::from_str::<serde_json::Value>(&copied).unwrap()["seed"].as_str().unwrap().to_string();
+    for e in std::fs::read_dir(d.path()).unwrap().flatten().filter(|e| e.path().is_file()) {
+        assert!(!std::fs::read_to_string(e.path()).unwrap().contains(&secret), "{:?}", e.path());
+    }
+    // the copy runs with the old key: the phone takes nothing from it, and
+    // the first text does not bring it back
+    let copy = serving(thief.path(), Some(&first));
+    run(&hub, &copy, &old);
+    assert!(p.t.dial(&addr(&old, &Relays::default()), NAS).await.is_err(), "the old key is refused");
+    let from = hub.node(NodeKey(old), copy.owners.clone(), vec![]);
+    assert!(from.dial(&addr(&p.key.public(), &Relays::default()), NAS).await.is_err());
+}
+
+// what is pasted into a NAS, and lies in its settings, tells of the account
+// and of the one device that made it
+#[tokio::test(flavor = "multi_thread")]
+async fn the_text_tells_nothing_of_the_owners_other_devices_and_waits_for_its_maker_alone() {
+    let (d, hub, (_, a)) = (tempfile::tempdir().unwrap(), Hub::new(), account(&[1, 2]));
+    let (p, tablet) = (phone(&hub, 1), phone(&hub, 2));
+    let chain = a.encode();
+    let (j, by) = p.me(&chain, &a).text(&Relays::default()).unwrap();
+    let ticket = Ticket::parse(&j.ticket).unwrap();
+    assert_eq!((ticket.owner, ticket.word.by()), (a.owner, Some(p.key.public())));
+    assert!(j.encode().len() < 1200, "{}", j.encode().len());
+    let mut c = candidate(d.path(), &j.encode());
+    let kept = std::fs::read_to_string(d.path().join("joining.json")).unwrap();
+    let other = dev(2).1;
+    for told in [serde_json::to_string(&j).unwrap(), serde_json::to_string(&ticket.word).unwrap(), kept] {
+        assert!(!told.contains(&hex::encode(other.sign)) && !told.contains(&hex::encode(other.seal)) && !told.contains("\"d2\""));
+    }
+    // even the owner's other device does not get to it
+    let t = hub.node(NodeKey(by), c.owners.clone(), vec![commonty_nas::join::ALPN.to_vec()]);
+    let f = folders(d.path());
+    tokio::spawn(async move { c.serve(&*t, &f, "Attic").await });
+    match tablet.dial(&by, commonty_nas::join::ALPN).await {
+        Err(_) => {}
+        Ok(c) => assert!(client::hello(&c, &by).await.is_err()),
+    }
+    let conn = p.dial(&by, commonty_nas::join::ALPN).await.unwrap();
+    assert!(client::hello(&conn, &by).await.unwrap().0.before.is_none(), "it was let in by nobody before");
+}
+
+// a stranger's text for somebody's account: the NAS would wait for the
+// stranger, who cannot let it in to that account
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_by_a_stranger_lets_nobody_in() {
+    let (d, hub, (_, a)) = (tempfile::tempdir().unwrap(), Hub::new(), account(&[1]));
+    let stranger = phone(&hub, 5);
+    let chain = a.encode();
+    let me = stranger.me(&chain, &a);
+    let (j, by) = me.text(&Relays::default()).unwrap();
+    let mut c = candidate(d.path(), &j.encode());
+    let t = hub.node(NodeKey(by), c.owners.clone(), vec![commonty_nas::join::ALPN.to_vec()]);
+    let f = folders(d.path());
+    tokio::spawn(async move { c.serve(&*t, &f, "Attic").await });
+    let conn = stranger.dial(&by, commonty_nas::join::ALPN).await.unwrap();
+    let (_, key) = client::hello(&conn, &by).await.unwrap();
+    assert!(client::allow(&conn, me.call(&key, &Relays::default(), open(&["films"], 1))).await.is_err());
+    assert!(!d.path().join("nas.json").exists());
 }
 
 #[test]
