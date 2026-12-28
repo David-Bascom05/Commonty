@@ -23,6 +23,7 @@ crate: pub mod kept
 crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
+crate: pub mod openfiles
 crate: pub mod ownership
 crate: pub mod plans
 crate: pub mod played
@@ -607,6 +608,8 @@ crate::online: pub const MAIL: &str
 crate::online: pub const STORAGE: &str
 crate::online: pub const USERS: &str
 crate::online: pub fn answers(base: &str) -> bool
+crate::openfiles: #[cfg(not(target_os = "linux"))] pub fn raise()
+crate::openfiles: #[cfg(target_os = "linux")] pub fn raise()
 crate::ownership: impl Device
 crate::ownership: impl Device :: pub fn ban_account(&self, target: &[u8; 32]) -> Result<(), String>
 crate::ownership: impl Device :: pub fn ownership_open(&self, key: &dyn DeviceKey, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>
