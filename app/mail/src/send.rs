@@ -268,7 +268,7 @@ impl commonty_app_device::sitting::OfSitting for Hears {
     const APP: &'static str = "mail";
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn waited(d: &Device, secs: u64) {
     d.this_sitting().unwrap().memory(|h: &mut Hears| h.0 = h.0.map(|s| s - secs));
 }
