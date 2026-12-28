@@ -4,7 +4,8 @@
 "use strict";
 
 const VERSION = 1, ROUNDS = 600_000; // the version says the rounds, never a box
-const SEGMENT = 256 * 1024, TAG = 16;
+export const SEGMENT = 256 * 1024;
+const TAG = 16;
 const MOST = 4 << 20; // what one answer has at most
 const STEP = 4096, MOST_LIST = 16 << 20; // the list is a multiple of the first, and no longer than the other
 const AT_ONCE = 8; // segments in one question
@@ -57,6 +58,9 @@ export async function openList(sealed, { id, list }) {
   return JSON.parse(new TextDecoder().decode(plain));
 }
 
+// how much of a part is here, told as it comes
+export const far = (part, told) => { let n = 0; return (more) => { n += more; told(Math.min(part.size, n)); }; };
+
 const segments = (size) => Math.max(1, Math.ceil(size / SEGMENT));
 // a segment's place and whether it is the last are in its nonce
 export async function openSegment(key, size, n, sealed) {
@@ -72,23 +76,35 @@ export const wait = (ms, signal) => new Promise((done, stop) => {
   signal?.addEventListener("abort", () => { clearTimeout(t); stop(signal.reason); }, { once: true });
 });
 
+// an answer as it comes (Safari cannot go through one with for await)
+async function* parts(body) {
+  const from = body.getReader();
+  for (let r = await from.read(); !r.done; r = await from.read()) yield r.value;
+}
+
 // One link open: asks its box, again and again where that helps
 export class Opened {
   constructor(link, ask = fetch.bind(globalThis)) { this.opening = null; this.link = link; this.ask = ask; this.opened = new Map(); }
 
-  async pull(pack, from, to, signal, told) {
+  // `came`: how many more bytes are here, as they come; fewer again when an
+  // answer was cut short
+  async pull(pack, from, to, signal, told, came) {
     const { id, proof } = this.keys;
     const path = `/v1/packs/${hex(id)}/${pack}?from=${from}&to=${to}`;
     for (let tries = 0; ; tries++) {
       signal?.throwIfAborted();
-      let pause = Math.min(15, 2 ** tries), r = null;
+      let pause = Math.min(15, 2 ** tries), r = null, n = 0;
       try {
         r = await this.ask(path, { signal, cache: "no-store", credentials: "omit", redirect: "error", headers: { ...(proof && { "link-proof": hex(proof) }), ...(this.opening && { "link-opening": this.opening }) } });
         if (r.ok) {
           told?.(Number(r.headers.get("link-length")));
-          return new Uint8Array(await r.arrayBuffer());
+          if (!came || !r.body) return new Uint8Array(await r.arrayBuffer());
+          const got = [];
+          for await (const b of parts(r.body)) { got.push(b); n += b.length; came(b.length); }
+          return joined(...got);
         }
       } catch (e) {
+        if (n) came(-n);
         // the network, or an answer cut short
         if (signal?.aborted || tries >= 8) throw e;
       }
@@ -132,10 +148,10 @@ export class Opened {
   }
 
   // the plain bytes of `count` segments from `first`
-  async run(part, first, count, signal) {
+  async run(part, first, count, signal, came) {
     const step = SEGMENT + TAG, all = segments(part.size), end = Math.min(all, first + count);
     const whole = part.size + all * TAG;
-    const sealed = await this.pull(part.pack, part.at + first * step, part.at + Math.min(end * step, whole), signal);
+    const sealed = await this.pull(part.pack, part.at + first * step, part.at + Math.min(end * step, whole), signal, null, came);
     const key = await this.key(part);
     return joined(...await Promise.all(Array.from({ length: end - first }, (_, i) => openSegment(key, part.size, first + i, sealed.subarray(i * step, (i + 1) * step)))));
   }
@@ -148,9 +164,9 @@ export class Opened {
   }
 
   // all of it, piece after piece, the next one fetched meanwhile
-  async *pieces(part, signal) {
+  async *pieces(part, signal, came) {
     const all = segments(part.size);
-    const ask = (n) => { if (n >= all) return null; const p = this.run(part, n, AT_ONCE, signal); p.catch(() => { /* said when it is waited for */ }); return p; };
+    const ask = (n) => { if (n >= all) return null; const p = this.run(part, n, AT_ONCE, signal, came); p.catch(() => { /* said when it is waited for */ }); return p; };
     let now = ask(0), next = ask(AT_ONCE);
     for (let n = AT_ONCE; now; n += AT_ONCE) {
       yield await now;
@@ -160,8 +176,7 @@ export class Opened {
 
   async whole(part, signal, told) {
     const got = [];
-    let n = 0;
-    for await (const piece of this.pieces(part, signal)) { got.push(piece); n += piece.length; told?.(n); }
+    for await (const piece of this.pieces(part, signal, told && far(part, told))) got.push(piece);
     return got;
   }
 }

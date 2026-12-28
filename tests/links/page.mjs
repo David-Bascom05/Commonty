@@ -68,10 +68,10 @@ const TYPES = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; char
 // the page's rules, as the box's program sends them
 const rules = /RULES: &str = "([^;]+(?:;[^"]*)?)"/s.exec(await readFile(join(core, "boxes/src/serving.rs"), "utf8"))[1].replace(/\\\n\s*/g, "");
 const links = new Map(), asked = [], came = new Map();
-let slow = 0, busy = 0, lost = 0;
+let slow = 0, thin = 0, busy = 0, lost = 0;
 const door = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
-  asked.push({ url: req.url, headers: JSON.stringify(req.headers), method: req.method });
+  asked.push({ when: Date.now(), url: req.url, headers: JSON.stringify(req.headers), method: req.method });
   const say = (status, headers = {}, body = "") => { res.writeHead(status, { "x-content-type-options": "nosniff", ...headers }); res.end(body); };
   if (url.pathname === "/") return say(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": rules, "referrer-policy": "no-referrer" }, await readFile(join(files, "index.html")));
   const file = /^\/_\/([\w./-]+)$/.exec(url.pathname)?.[1];
@@ -107,6 +107,12 @@ const door = createServer(async (req, res) => {
   const all = pack === "list" ? l.list : l.packs[pack], from = Number(url.searchParams.get("from")), to = Number(url.searchParams.get("to"));
   if (!all || !(from < to && to <= all.length && to - from <= 4 << 20)) return say(404);
   if (slow) await new Promise((r) => setTimeout(r, slow));
+  // a thin line: a little at a time
+  if (thin) {
+    res.writeHead(200, { "content-type": "application/octet-stream", "link-length": String(all.length) });
+    for (let at = from; at < to && !res.destroyed; at += 64 << 10) { res.write(all.subarray(at, Math.min(to, at + (64 << 10)))); await new Promise((r) => setTimeout(r, thin)); }
+    return res.end();
+  }
   say(200, { "content-type": "application/octet-stream", "link-length": String(all.length), "content-disposition": "attachment", "content-security-policy": "sandbox; default-src 'none'" }, all.subarray(from, to));
 });
 await new Promise((done) => door.listen(0, "127.0.0.1", done));
@@ -158,6 +164,7 @@ const SAVED = `window.saved = []; const real = URL.createObjectURL; const blobs 
   delete window.showSaveFilePicker;`;
 const open = async (hash, o = {}) => { const p = await page(b, { width: 1100, height: 760, script: SAVED, ...o }); await p.open(`${site}#${hash}`); return p; };
 const press = (p, find) => p.run(`(${find}).click()`);
+const back = async (p) => { await press(p, "document.querySelector('[aria-label=Back]')"); await p.until("!document.querySelector('.lk-one')", "the list again"); };
 const row = (name) => `[...document.querySelectorAll(".lk-open")].find((r) => r.querySelector("b").textContent === ${JSON.stringify(name)})`;
 const words = (p) => p.run("document.body.innerText");
 const settled = (p) => p.until("document.querySelector('.lk-stage') && !document.querySelector('.lk-stage > .c-spin')", "what is open");
@@ -201,11 +208,11 @@ async function seen() {
   await p.until("document.querySelector('.lk-stage img')?.naturalWidth === 300", "the picture");
   await p.rest();
   await shot(p, "picture");
-  await press(p, "document.querySelector('[aria-label=\"Back\"]')");
+  await back(p);
   await press(p, row("plan.txt"));
   await settled(p);
   check("a text is read", (await p.run("document.querySelector('.lk-text').textContent")) === "Open the house\nin May");
-  await press(p, "document.querySelector('[aria-label=\"Back\"]')");
+  await back(p);
   await press(p, row("a paper.pdf"));
   await settled(p);
   check("a PDF is in the browser's own viewer, or to be saved", await p.run("navigator.pdfViewerEnabled ? document.querySelector('.lk-stage iframe')?.src.startsWith('blob:') : Boolean(document.querySelector('.lk-none'))"));
@@ -275,7 +282,7 @@ async function hostile() {
     check(`${name} is shown and not run`, !stage.scripts && !stage.on && !stage.a.some((h) => /^\s*javascript/i.test(h)), stage);
     if (name.endsWith(".svg")) check("an SVG is only saved", await p.run("Boolean(document.querySelector('.lk-none'))"));
     if (name === "notes.md") check("its links leave without saying from where", await p.run("[...document.querySelectorAll('.lk-stage a')].every((x) => x.rel.includes('noreferrer') && x.target === '_blank')"));
-    await press(p, "document.querySelector('[aria-label=\"Back\"]')");
+    await back(p);
   }
   check("nothing shared ran", await p.run("window.ran === undefined"));
   await p.close();
@@ -481,13 +488,13 @@ async function movies() {
   for (const l of [heard, unheard, odd]) links.set(l.id, l);
   const p = await open(heard.hash, { width: 390, height: 780 });
   await p.until("document.querySelector('.lk-stage video')?.readyState >= 1 && document.querySelector('.lk-stage track') && document.querySelector('video').poster", "the film, at once, with its subtitles and picture");
-  check("it is called by its title", (await p.run("document.querySelector('.lk-bar .name').textContent")) === "Quiet Test (2024).webm" && !(await words(p)).includes("without sound"));
+  check("it is called by its title", (await p.run("document.querySelector('.lk-bar .name').textContent")) === "Quiet Test (2024)" && !(await words(p)).includes("without sound"));
   await p.run("document.querySelector('video').textTracks[0].mode = 'showing'");
   await p.until("document.querySelector('video').textTracks[0].cues?.length === 1", "what is said in it");
   check("its subtitles by their language", (await p.run("document.querySelector('track').label")) === "German" && (await p.run("document.querySelector('track').srclang")) === "de");
   check("as wide as the phone", await p.run("document.documentElement.scrollWidth <= innerWidth"));
   await shot(p, "movie");
-  await press(p, "document.querySelector('[aria-label=Back]')");
+  await back(p);
   await p.until("document.querySelectorAll('.lk-open').length === 2", "the film and its subtitles, to save");
   await p.close();
   const q = await open(unheard.hash, { width: 390, height: 780 });
@@ -528,7 +535,81 @@ async function photos() {
   await p.close();
 }
 
-for (const f of [vectors, adds, photos, movies, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
+// ---- by hand, on a phone with a poor line: what was found there
+
+async function phone() {
+  const html = await readFile(join(files, "index.html"), "utf8"), wants = new Set(), seen = new Set(["site/page.js"]);
+  for (const f of seen) for (const [, to] of (await readFile(join(files, f), "utf8")).matchAll(/^(?:import|export)\b(?:[^;"]*\bfrom)? *"(\.[^"]+)"/gm)) { const n = join(f, "..", to); seen.add(n); wants.add(n); }
+  const ahead = [...html.matchAll(/modulepreload" href="\/_\/([^"]+)"/g)].map((m) => m[1]);
+  check("every script is asked for at once, not one after another", ahead.sort().join() === [...wants].sort().join(), { ahead, wants: [...wants].sort() });
+  check("something moves before any script is here", /<main id="view">.*c-spin/.test(html));
+
+  const tile = items[0][1], many = Array.from({ length: 60 }, (_, i) => [`IMG_${100 + i}.jpg`, png(300, 200), { w: 300, h: 200 }, { tile, screen: cat(png(600, 400)) }]);
+  const album = await link({ title: "Lake", kind: "photos", items: many });
+  const one = await link({ title: "Lake", kind: "photos", items: [["IMG_100.jpg", png(300, 200), { w: 3000, h: 2000 }, { tile, screen: cat(png(600, 400), Buffer.alloc(900_000)) }]] });
+  const films = await link({ title: "Quiet Test (2024)", kind: "movies", items: [["Quiet Test (2024).webm", film, { length: 40_000, sound: "vorbis" }, { tile }]] });
+  const files1 = await link({ title: "Trip", items: [["Plans/Rental agreement signed 2027-03-14 final version (2).txt", Buffer.from("a")], ["b.txt", Buffer.from("b")], ["c.txt", Buffer.from("c")], ["large.jpg", cat(png(300, 200), Buffer.alloc(3_000_000))]] });
+  for (const l of [album, one, films, files1]) links.set(l.id, l);
+  const packs = (from) => asked.slice(from).filter((a) => /packs\/[0-9a-f]+\/\d/.test(a.url)).map((a) => Number(/to=(\d+)/.exec(a.url)[1]) - Number(/from=(\d+)/.exec(a.url)[1]));
+
+  // the browser's own Back, and where the album was
+  const p = await open(album.hash, { width: 390, height: 780 });
+  await p.until("document.querySelectorAll('.lk-photo').length === 60", "the album");
+  await p.run("scrollTo(0, 700)");
+  await press(p, "document.querySelectorAll('.lk-photo')[20]");
+  await p.until("document.querySelector('.lk-stage img')?.naturalWidth === 600", "the photo");
+  const bar = JSON.parse(await p.run("JSON.stringify([...document.querySelectorAll('.lk-bar .name')].map((e) => [e.scrollWidth <= e.clientWidth, e.textContent]))"));
+  check("a photo's name fits beside its buttons", bar[0][0] && bar[0][1] === "IMG_120.jpg", bar);
+  check("and it is saved from there", await p.run("[...document.querySelectorAll('.lk-bar [aria-label=Download], .lk-bar c-button')].some((e) => e.getBoundingClientRect().width > 0)"));
+  await press(p, "document.querySelector('[aria-label=Next]')");
+  await p.until("document.querySelector('.lk-bar .name').textContent === 'IMG_121.jpg'", "the next one");
+  await p.run("history.back()");
+  await p.until("document.querySelectorAll('.lk-photo').length === 60", "the album, by the browser's Back");
+  check("it is where it was left", Math.abs(await p.run("scrollY") - 700) < 2, await p.run("scrollY"));
+  await p.run("history.forward()");
+  await p.until("document.querySelector('.lk-bar .name')?.textContent === 'IMG_121.jpg'", "the photo again");
+  await p.close();
+
+  const f = await open(files1.hash, { width: 390, height: 780 });
+  await f.until(row("Plans"), "the list");
+  await press(f, row("Plans"));
+  check("a long name has two lines", await f.run("(() => { const b = document.querySelector('.lk-open b'), r = b.getBoundingClientRect(); return r.height > 30 && document.documentElement.scrollWidth <= innerWidth; })()"));
+  await press(f, "document.querySelector('.lk-open')");
+  await settled(f);
+  await f.run("history.back()");
+  await f.until("document.querySelector('.lk-path')", "the folder");
+  await f.run("history.back()");
+  await f.until(row("Plans"), "the first list");
+
+  // a poor line: every answer comes late
+  slow = 700;
+  thin = 60;
+  await press(f, row("large.jpg"));
+  await f.until("/^[\\d.]+ .*of 3.1 MB$/.test(document.querySelector('.lk-far')?.textContent ?? '')", "how much of a large file is here");
+  thin = 0;
+  await settled(f);
+  await f.close();
+  thin = 60;
+  const q = await open(one.hash, { width: 390, height: 780 });
+  await q.until("document.querySelector('.lk-stage img')?.naturalWidth % 600 > 0", "the small picture first");
+  const small = await q.run("JSON.stringify(document.querySelector('.lk-stage img').getBoundingClientRect())"), { width, height, bottom } = JSON.parse(small);
+  check("all of it on the page, in its own shape", width === 390 && Math.abs(height - 260) < 1 && bottom < 780, small);
+  await q.until("document.querySelector('.lk-stage img')?.naturalWidth === 600", "then the large one");
+  check("in the same place", small === await q.run("JSON.stringify(document.querySelector('.lk-stage img').getBoundingClientRect())"), small);
+  await q.close();
+  thin = 0;
+  const at = asked.length, m = await open(films.hash, { width: 390, height: 780 });
+  await m.until("document.querySelector('.lk-stage video')?.poster", "the film's picture");
+  slow = 0;
+  await m.until("document.querySelector('.lk-stage video').readyState >= 1", "the film");
+  const got = packs(at), when = asked.slice(at).filter((a) => /packs\/[0-9a-f]+\/\d/.test(a.url)).map((a) => a.when);
+  check("the film waits for its picture", got[0] === tile.length + 16 && when[1] - when[0] >= 690, { got, when });
+  check("a film begins with a little of it", got[1] === 256 * 1024 + 16, got);
+  check("it is called what it is called", (await m.run("document.querySelector('.lk-bar .name').textContent")) === "Quiet Test (2024)");
+  await m.close();
+}
+
+for (const f of [vectors, phone, adds, photos, movies, music, written, once, seen, plays, saves, hostile, password, ends, comes].filter((f) => !process.env.ONLY || process.env.ONLY === f.name)) {
   try { await f(); } catch (e) { bad.push(`${f.name}: ${e.stack ?? e}`); }
 }
 

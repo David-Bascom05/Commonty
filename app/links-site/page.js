@@ -10,7 +10,7 @@ import "../kit/field.js";
 import "../kit/iconbutton.js";
 import "../kit/copyfield.js";
 import { kindOf, iconOf, languageOf, endOf } from "../shared/kinds.js";
-import { read, Opened, Gone, Locked, Later, Newer } from "./opens.js";
+import { read, wait, Opened, Gone, Locked, Later, Newer, SEGMENT } from "./opens.js";
 import { saveOne, saveAll, base } from "./save.js";
 import { add, Full, TooLarge } from "./adds.js";
 
@@ -55,6 +55,23 @@ function asks(wrong) {
 }
 
 const sound = (p) => p && [p.pack, p.at, p.size].every((n) => Number.isSafeInteger(n) && n >= 0) && /^[0-9a-f]{64}$/.test(p.key);
+// ---- where one is: the browser's own Back goes from a photo to the list and
+// from a folder to the one above, and only then out of the link
+
+let first = null, of = null; // what the link opens with, and which link that is
+history.scrollRestoration = "manual";
+const kept = () => history.replaceState({ ...history.state, y: scrollY }, "");
+// `folder`, and the `name` of what is open in it
+function to(state) { kept(); history.pushState(state, ""); place(); }
+const back = () => (history.state ? history.back() : to({ folder: "" }));
+function place() {
+  const at = history.state, among = at?.name ? inside(at.folder).here : [], n = among.findIndex((i) => i.name === at.name);
+  folder = list.items.some((i) => i.name.startsWith(at?.folder ?? "")) ? at?.folder ?? "" : "";
+  if (n >= 0) one(among, n); else if (typeof at?.folder === "string") all(); else first();
+  scrollTo(0, at?.y ?? 0);
+}
+addEventListener("popstate", () => { if (list && !list.opens && of === location.hash) place(); });
+
 function shown(got) {
   list = { title: String(got.title ?? ""), items: (got.items ?? []).filter((i) => typeof i.name === "string" && sound(i.parts?.whole)) };
   // photos are shown by their pictures, in the order they were taken
@@ -66,14 +83,14 @@ function shown(got) {
   list.adds = adds && /^04[0-9a-f]{128}$/.test(adds.to) && Number.isSafeInteger(adds.most) ? { to: adds.to, most: adds.most } : null;
   list.opens = Number.isSafeInteger(got.opens) && got.opens > 0;
   document.title = list.title || "Commonty";
-  folder = "";
   // looking at what it is costs nothing: only the button opens it. (what a
   // program that follows links fetches has no key, and is not this)
-  if (list.opens && list.items.length && !list.coming) once();
-  else if (got.kind === "music" && list.items[0]?.parts.songs) songs(list.items[0]);
-  else if (got.kind === "pages" && list.items[0]?.parts.lines) written(list.items[0]);
-  else if (list.film && !list.coming && !list.adds) one([list.film], 0);
-  else if (list.items.length === 1 && !list.coming && !list.adds) one(list.items, 0); else all();
+  if (list.opens && list.items.length && !list.coming) { once(); return; }
+  if (got.kind === "music" && list.items[0]?.parts.songs) first = () => songs(list.items[0]);
+  else if (got.kind === "pages" && list.items[0]?.parts.lines) first = () => written(list.items[0]);
+  else if (list.film && !list.coming && !list.adds) first = () => one([list.film], 0);
+  else if (list.items.length === 1 && !list.coming && !list.adds) first = () => one(list.items, 0); else first = all;
+  place();
   if (list.coming) more(opened);
 }
 
@@ -85,18 +102,19 @@ function more(mine) {
     if (document.hidden || !view.querySelector(".lk")) { more(mine); return; }
     try {
       const got = await mine.again();
-      const at = folder;
       if (mine !== opened) return;
       if (!view.querySelector(".lk") || got.coming === list.coming && got.items?.length === list.items.length && Boolean(got.adds) === Boolean(list.adds)) { more(mine); return; }
+      kept();
       shown(got);
-      if (at && view.querySelector(".lk") && list.items.some((i) => i.name.startsWith(at))) { folder = at; all(); }
     } catch (e) { if (mine === opened) { if (e instanceof Gone || e instanceof Locked) start(); else more(mine); } }
   }, AGAIN);
 }
 
 // ---- the list
 
-function all() {
+const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+// what a folder holds, in the order it is shown
+function inside(folder) {
   const under = list.items.filter((i) => i.name.startsWith(folder));
   const folders = new Map(), here = [];
   for (const i of under) {
@@ -104,11 +122,14 @@ function all() {
     if (cut < 0) here.push(i);
     else { const f = rest.slice(0, cut); folders.set(f, (folders.get(f) ?? 0) + i.parts.whole.size); }
   }
-  const go = (to) => { folder = to; all(); };
+  if (!list.photos) here.sort((a, b) => order(a.name, b.name));
+  return { under, folders, here };
+}
+function all() {
+  const { under, folders, here } = inside(folder);
+  const go = (f) => to({ folder: f });
   const row = (ic, name, said, onclick, end) => el("div", { className: "lk-row" },
     el("button", { type: "button", className: "lk-open", onclick }, icon(ic, 20), el("b", { text: name, title: name }), el("span", { text: said })), end); // a row of the list, not a button's look
-  const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
-  if (!list.photos) here.sort((a, b) => order(a.name, b.name));
   const parts = folder.split("/").filter(Boolean);
   const total = under.reduce((n, i) => n + i.parts.whole.size, 0);
   const photos = list.photos ? grid(here) : null;
@@ -122,7 +143,7 @@ function all() {
       parts.flatMap((p, n) => [el("span", { text: "/" }), el("button", { type: "button", text: p, onclick: () => go(`${parts.slice(0, n + 1).join("/")}/`) })])) : null, // as the first
     photos ? photos.shown : el("div", { className: "lk-list" },
       [...folders].sort(([a], [b]) => order(a, b)).map(([f, n]) => row("folder", f, size(n), () => go(`${folder}${f}/`))),
-      here.map((i, n) => row(iconOf(i.name), base(i.name), size(i.parts.whole.size), () => one(here, n),
+      here.map((i) => row(iconOf(i.name), base(i.name), size(i.parts.whole.size), () => to({ folder, name: i.name }),
         el("c-iconbutton", { icon: "download", label: `Download ${base(i.name)}`, onclick: () => saveThis(i) }))))));
   close = photos?.end ?? null;
 }
@@ -228,7 +249,7 @@ function grid(items) {
     next();
     const item = items[cell.dataset.n];
     try {
-      const url = await blob(item.parts.tile, "image/jpeg", left.signal);
+      const url = await picture(item.parts.tile, left.signal);
       if (left.signal.aborted) { URL.revokeObjectURL(url); return; }
       urls.push(url);
       const img = el("img", { alt: "", src: url });
@@ -242,7 +263,7 @@ function grid(items) {
   }, { rootMargin: "600px" });
   const cells = items.map((i, n) => {
     const long = i.about?.length, film = kindOf(i.name) === "video";
-    const cell = el("button", { type: "button", className: "lk-photo", ariaLabel: base(i.name), title: base(i.name), dataset: { n }, onclick: () => one(items, n) }, // a photo, not a button's look
+    const cell = el("button", { type: "button", className: "lk-photo", ariaLabel: base(i.name), title: base(i.name), dataset: { n }, onclick: () => to({ folder, name: i.name }) }, // a photo, not a button's look
       icon(iconOf(i.name), 28), film ? el("span", { className: "long", text: Number.isFinite(long) && long > 0 ? clock(long) : "Video" }) : null);
     if (i.parts.tile) near.observe(cell);
     return cell;
@@ -263,8 +284,12 @@ function plays() {
       const t = playing.get(data.token);
       if (!t) { ports[0]?.postMessage(null); return; }
       const { part, type, signal } = t, { from } = data, to = Math.min(part.size, data.to ?? part.size);
+      // little at first, so that it starts soon on a slow line, and twice as
+      // much each time it goes on from there
+      t.step = from === t.next ? Math.min(8, t.step * 2) : 1;
       let bytes = null;
-      try { if (from < to) bytes = (await opened.bytes(part, from, to, signal)).slice(); } catch { ports[0].postMessage(null); return; }
+      try { if (from < to) bytes = (await opened.bytes(part, from, Math.min(to, (Math.floor(from / SEGMENT) + t.step) * SEGMENT), signal)).slice(); } catch { ports[0].postMessage(null); return; }
+      t.next = from + (bytes?.length ?? 0);
       ports[0].postMessage({ from, size: part.size, type, bytes }, bytes ? [bytes.buffer] : []);
     });
     w.startMessages();
@@ -274,7 +299,20 @@ function plays() {
   })().catch(() => false);
 }
 
-const blob = async (part, type, signal) => URL.createObjectURL(new Blob(await opened.whole(part, signal), { type }));
+const blob = async (part, type, signal, told) => URL.createObjectURL(new Blob(await opened.whole(part, signal, told), { type }));
+
+// the small pictures, kept while the page is open: a photo is shown by its
+// tile at once, and one that was seen is not fetched again
+const KEEP = 48 << 20, pictures = new Map();
+let held = 0;
+async function picture(part, signal) {
+  const got = pictures.get(part.key) ?? new Blob(await opened.whole(part, signal), { type: "image/jpeg" });
+  if (pictures.delete(part.key)) held -= got.size;
+  pictures.set(part.key, got);
+  held += got.size;
+  for (const [key, b] of pictures) { if (held <= KEEP || b === got) break; pictures.delete(key); held -= b.size; }
+  return URL.createObjectURL(got);
+}
 
 // a language's own name in the reader's, or its letters as they came
 const language = (l) => { try { return new Intl.DisplayNames(undefined, { type: "language" }).of(l); } catch { return l; } };
@@ -285,20 +323,23 @@ function one(among, n) {
   let url = null, token = null;
   const urls = [];
   const stage = el("div", { className: "lk-stage" }, el("span", { className: "c-spin" }));
+  // how far it is, for what takes a while
+  const told = (n) => { let p = stage.querySelector(".lk-far"); if (!p) stage.querySelector(".c-spin")?.after(p = el("p", { className: "lk-far" })); if (p) p.textContent = `${size(n)} of ${size(part.size)}`; };
   const none = (said) => { if (!signal.aborted) stage.replaceChildren(el("div", { className: "lk-none" }, icon(iconOf(item.name), 40), el("b", { text: base(item.name) }), el("span", { text: said ?? size(part.size) }))); };
   const act = (label, ic, onclick, cls = "") => el("c-iconbutton", { icon: ic, label, onclick, className: cls });
-  const step = (d) => { if (among[n + d]) one(among, n + d); };
+  const step = (d) => { if (!among[n + d]) return; history.replaceState({ ...history.state, name: among[n + d].name }, ""); one(among, n + d); };
   const keys = (e) => {
     if (e.target.closest?.("video, audio, input")) return;
-    if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1); else if (e.key === "Escape" && list.items.length > 1) all();
+    if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1); else if (e.key === "Escape" && list.items.length > 1) back();
   };
   draw(el("div", { className: "lk-one c-dark" },
     el("div", { className: "lk-bar" },
-      list.items.length > 1 ? act("Back", "back", all) : null,
-      el("span", { className: "name", text: base(item.name), title: item.name }),
+      list.items.length > 1 ? act("Back", "back", back) : null,
+      el("span", { className: "name", text: item === list.film ? list.title : base(item.name), title: item.name }),
       among.length > 1 ? el("span", { className: "count", text: `${n + 1} of ${among.length}` }) : null,
       n > 0 ? act("Previous", "back", () => step(-1)) : null, n < among.length - 1 ? act("Next", "back", () => step(1), "fwd") : null,
-      el("c-button", { label: "Download", icon: "download", size: "small", variant: "secondary", onclick: () => saveThis(item) })),
+      el("c-button", { className: "lk-wide", label: "Download", icon: "download", size: "small", variant: "secondary", onclick: () => saveThis(item) }),
+      act("Download", "download", () => saveThis(item), "lk-narrow")),
     stage));
   addEventListener("keydown", keys);
   // a swipe, but not over a player's own controls
@@ -317,19 +358,40 @@ function one(among, n) {
     const silent = typeof about?.sound === "string" && !["mp4", "webm"].some((c) => codec && e.canPlayType(`audio/${c}; codecs="${codec}"`));
     const words = list.items.filter((i) => endOf(i.name) === "vtt" && typeof i.about?.language === "string" && i.parts.whole.size <= MOST_TEXT);
     e.addEventListener("loadedmetadata", () => { if (!e.videoWidth) none("This browser can't play it. Download it to watch it."); }, { once: true });
-    const told = el("p", { className: "lk-silent", role: "status" });
-    const say = (what) => { told.textContent = [told.textContent, what].filter(Boolean).join(" "); if (!told.isConnected) stage.append(told); };
+    const says = el("p", { className: "lk-silent", role: "status" });
+    const say = (what) => { says.textContent = [says.textContent, what].filter(Boolean).join(" "); if (!says.isConnected) stage.append(says); };
     if (silent) say("This browser plays it without sound. Download it to hear it.");
     const own = (u) => { if (signal.aborted) URL.revokeObjectURL(u); else urls.push(u); return u; };
-    if (tile) blob(tile, "image/jpeg", signal).then((u) => { e.poster = own(u); }).catch(() => {}); // only the picture before it plays
     for (const w of words) blob(w.parts.whole, "text/vtt", signal).then((u) => { e.append(el("track", { kind: "subtitles", src: own(u), srclang: w.about.language, label: language(w.about.language) })); })
       .catch(() => { if (!signal.aborted) say(`The subtitles (${language(w.about.language)}) could not be loaded.`); });
+    // its picture first, which is small; the film takes the line for longer
+    if (tile) await Promise.race([picture(tile, signal).then((u) => { e.poster = own(u); }).catch(() => {}), wait(4000, signal)]); // only the picture before it plays
   };
-  const put = (e, src) => { e.src = src; e.onerror = () => none("This browser can't show it."); stage.replaceChildren(e); };
+  const put = (e, src) => { if (src) e.src = src; e.onerror = () => none("This browser can't show it."); stage.replaceChildren(e); return e; };
+  // a photo by its tile at once, then as it is to be looked at, and the next one after it
+  const photo = async () => {
+    const { about, parts: { tile, screen } } = item, whole = (x) => Number.isSafeInteger(x) && x > 0;
+    const own = (u) => { if (signal.aborted) URL.revokeObjectURL(u); else urls.push(u); return u; };
+    const img = el("img", { alt: base(item.name) });
+    if (tile && whole(about?.w) && whole(about?.h)) {
+      // in the photo's own shape, so that nothing moves when it comes
+      const { w, h } = about;
+      Object.assign(img.style, { width: `min(100cqw, calc(100cqh * ${w} / ${h}), ${w}px)`, aspectRatio: `${w} / ${h}` });
+      picture(tile, signal).then((u) => { own(u); if (!signal.aborted && !img.src) { img.className = "small"; put(img, u); } }).catch(() => {}); // the photo itself is on its way
+    }
+    const large = new Image();
+    large.src = own(await picture(screen, signal));
+    await large.decode();
+    if (signal.aborted) return;
+    img.className = "";
+    put(img, large.src);
+    const next = among[n + 1]?.parts;
+    for (const p of [next?.tile, next?.screen]) if (p) await picture(p, signal).then(own, () => {}); // asked for again if it is gone to
+  };
   const text = async () => {
     const got = new TextDecoder("utf-8", { fatal: true });
     let all = "";
-    for (const piece of await opened.whole(part, signal)) all += got.decode(piece, { stream: true });
+    for (const piece of await opened.whole(part, signal, told)) all += got.decode(piece, { stream: true });
     return all + got.decode();
   };
   (async () => {
@@ -339,19 +401,19 @@ function one(among, n) {
         if (signal.aborted) return;
         token = crypto.randomUUID();
         playing.set(token, { part, type, signal });
-        put(e, `/_/play/${token}`);
-        if (item === list.film) film(e);
+        put(e);
+        if (item === list.film) await film(e);
+        if (!signal.aborted) e.src = `/_/play/${token}`;
       } else if (part.size <= MOST_SHOWN) {
-        url = await blob(part, type, signal);
+        url = await blob(part, type, signal, told);
         put(e, url);
         if (item === list.film) film(e);
       } else none();
     } else if (kind === "picture" && item.parts.screen) {
       // made to be looked at, and shown where the browser has no HEIC
-      url = await blob(item.parts.screen, "image/jpeg", signal);
-      put(el("img", { alt: base(item.name) }), url);
+      await photo().catch((e) => { if (signal.aborted || !stage.querySelector("img")) throw e; stage.append(el("p", { className: "lk-silent", role: "status", text: "This is only a small picture of it. The large one could not be fetched." })); });
     } else if ((kind === "picture" || (kind === "pdf" && navigator.pdfViewerEnabled)) && type && part.size <= MOST_SHOWN) {
-      url = await blob(part, type, signal);
+      url = await blob(part, type, signal, told);
       put(kind === "pdf" ? el("iframe", { title: base(item.name) }) : el("img", { alt: base(item.name) }), url);
     } else if (["text", "code", "markdown"].includes(kind) && part.size <= MOST_TEXT) {
       const said = await text().catch((e) => { if (e instanceof TypeError) return null; throw e; });
@@ -439,6 +501,10 @@ async function start() {
   sending?.abort();
   saving.replaceChildren();
   adding.replaceChildren();
+  list = null;
+  of = location.hash;
+  pictures.clear();
+  held = 0;
   let link;
   try { link = read(location.hash); } catch (e) { if (!(e instanceof Newer)) throw e; card("This page is older than the link", el("c-button", { label: "Load it again", variant: "secondary", onclick: () => location.reload() })); return; }
   if (!link) { card("Part of this link is missing", el("p", { text: "Copy all of it, to its last letter." })); return; }
