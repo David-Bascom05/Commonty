@@ -602,7 +602,7 @@ Off now: `sites` in `fleet/fleet.json` is null and no box's facts name `sites`. 
 box release is enough: it carries the code and the setting. In this order:
 
 1. The three hosting groups in main; `sites-whole`, `sites-speed`, `sites-back`,
-   `sites-old-controller` and `site-ci-vm` green on the commit of step 5.
+   `sites-old-controller`, `site-ci-vm` and `ci-back` green on the commit of step 5.
 2. **David** makes a Cloudflare API token with two rights and no more: Account,
    Cloudflare Tunnel, Edit, for the account the joined boxes' tunnels are in;
    Zone, DNS, Edit, for the zone `commonty.org` alone. It serves the joined boxes'

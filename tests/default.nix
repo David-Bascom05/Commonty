@@ -1611,6 +1611,8 @@ in
     '';
   private-ci-vm = vm "ci" "private-ci-vm" { timeout = 1200; };
   site-ci-vm = vm "ci" "site-ci-vm" { timeout = 1200; env.example = "${../docs/examples/site-build}"; };
+  # a job on this release, on the one before, and on this one again
+  ci-back = vm "ci" "ci-back" { timeout = 1800; };
   # a public job through the controller, from the device to a box no one
   # claimed (docs/design/ci.md, Carrying a public job)
   public-ci-vm = vm "ci" "public-ci-vm" { timeout = 1500; };
