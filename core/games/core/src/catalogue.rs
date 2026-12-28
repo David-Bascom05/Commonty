@@ -264,6 +264,8 @@ pub enum Lies {
     Files,
     /// each file as it came, archives too
     Whole,
+    /// Minecraft Bedrock's add-ons: packs that say what they are
+    Packs,
 }
 
 /// The file in which a game names its mods.

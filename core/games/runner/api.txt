@@ -6,6 +6,7 @@ crate: pub mod files
 crate: pub mod game
 crate: pub mod ids
 crate: pub mod mods
+crate: pub mod packs
 crate: pub mod players
 crate: pub mod rcon
 crate: pub mod serve
@@ -152,6 +153,15 @@ crate::mods: pub fn order(server: &Folder, m: &Mods, names: &[String]) -> std::i
 crate::mods: pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()>
 crate::mods: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
 crate::mods: pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Result<()>
+crate::packs: impl Pack
+crate::packs: pub const RECORD: &str
+crate::packs: pub fn files(server: &Folder, m: &Mods) -> std::io::Result<Vec<String>>
+crate::packs: pub fn install<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put>
+crate::packs: pub fn list(server: &Folder) -> std::io::Result<Vec<Installed>>
+crate::packs: pub fn put_back(server: &Folder, m: &Mods, saved: &Folder) -> std::io::Result<()>
+crate::packs: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
+crate::packs: pub fn switch(server: &Folder, name: &str, on: bool) -> std::io::Result<()>
+crate::packs: pub fn tell(server: &Folder) -> Vec<String>
 crate::players: pub fn fill(template: &str, name: Option<&str>, text: Option<&str>) -> Option<String>
 crate::players: pub fn is_name(s: &str) -> bool
 crate::players: pub fn listening(port: u16) -> bool

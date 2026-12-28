@@ -7,6 +7,7 @@ pub mod files;
 pub mod game;
 pub mod ids;
 pub mod mods;
+pub mod packs;
 pub mod players;
 pub mod rcon;
 pub mod serve;

@@ -412,6 +412,14 @@ Decided 2026-12-08 (David).
   person adds it, and nothing is mirrored. Only versions with a LinuxServer
   file for the build of the game the server runs are offered, and SML, the
   loader, comes along as the dependency it is.
+- Minecraft Bedrock's add-ons come as files (`.mcaddon`, `.mcpack`, a zip or
+  a folder). One file is one row, however many packs it holds; each pack lies
+  under its own id in `behavior_packs/` or `resource_packs/`, and the server's
+  start names the ones that are on in the world's two lists, leaving what the
+  world names itself. A newer file takes the place of the packs it brings
+  again. Players are sent what they need. Not taken: Marketplace add-ons,
+  which are encrypted; add-ons that need experiments, which are a switch in
+  the world itself.
 
 ## Running a server
 
