@@ -490,11 +490,10 @@ keeps Owner.
   sync. Taken back from everybody it stands among the private ones again, and
   stays where it is stored. A page inside a shared one has that one's people.
 - Writes are checked twice. A box takes a write only with a ticket
-  (shared-content.md, rule 6); comment access gets a ticket only for
-  `pages/<doc>/c/` objects, a second change to rule 6. Every device takes
-  an update to a page, database or sidebar document only from a signer
-  with Write at the update's access position, and to a comments document
-  from Comment up.
+  (shared-content.md, rule 6). Every device takes an update to a page,
+  database or sidebar document only from a signer with Write at the
+  update's access position. Who may only comment has Write on another
+  content, that of the comments (Comments, Commenting without editing).
 - Guests are given view, comment or edit on pages shared with them and
   find them under Shared. A guest creates nothing (accounts.md,
   Access): devices refuse a new page, a new database row or a new
@@ -999,6 +998,42 @@ the document model in JavaScript).
   Trip plan"), shown only by the person named in it.
 - Mentioning someone who cannot open the page asks the writer whether to
   share it with them, at which level; nothing is sent until they say.
+
+### Commenting without editing (proposed, not built)
+
+A right for one prefix of a content cannot be checked by the Worker or a box:
+an object's name is inside the sealed manifest. So the comments get a content of
+their own, and the rights that exist do the rest.
+
+1. A shared page (with the pages inside it) has at most one second shared content,
+   for comments only: service `files`, a random id, under the same access record.
+   It is made when somebody is first given "Can comment".
+2. The page's content names that id in an object only a writer of the page can
+   write. A comments content the page does not name is ignored.
+3. **Who may write what**: "Can view" is Read on both. "Can comment" is Read on the page's
+   and Write on the comments' content. "Can edit" is Write on both. Each is an
+   ordinary grant on one thing; taking a person out takes back both.
+4. **The Worker** checks what it checks today: Write on that thing for a new head.
+   It learns no new word and needs no release.
+5. **A box** checks what it checks today: a ticket for that thing. No release either.
+6. **The reading device** takes from the comments' content only comment documents, only
+   of pages that are in the page's content, and only from an author who had Write
+   there at that point of the access record. All else is dropped, never shown.
+7. It also judges each change in a comment document by its signed author: anybody
+   may add, answer and resolve; words are changed only by who wrote them, and
+   deleted by them or by a writer of the page. What breaks this is not taken over.
+8. Comments made before the second content move into it: written and on the disk
+   there first, then deleted in the page's, as a page does when it is shared.
+9. **What a commenter could still do**: a changed app of theirs could write a head that leaves
+   out others' comments, or fills the owner's storage. Devices keep the comments
+   they have read, and a writer's device puts missing ones back.
+10. **Costs**: a second head to ask for with each sync of such a page, and the Worker and
+    boxes see that a second content exists and when it changes, not what it is. An
+    older app shows no comments of such a page and changes nothing in them.
+
+For the second reader: is 7 enough where one update carries changes of several
+people, so that each update must be of one author; and may anybody resolve a
+thread, as in Notion, or only its writer and the page's writers?
 
 ## Embeds and files
 
