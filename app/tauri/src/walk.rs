@@ -3760,7 +3760,7 @@ fn desktop() -> Vec<Step> {
         s("PasswordsCloseNowAsks", "__w.click('.pw-set c-row .act', 'Close')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsCloseNowDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup')"),
         s("PasswordsHomeAgain", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
-        s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
+        s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input') && document.activeElement === document.querySelector('.locked.over c-pin input')"),
         s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw c-sidenav') && !document.querySelector('.locked.over')"),
         // the entry discarded at Close now is gone, not back as an unfinished one
         still("PasswordsDiscardedStaysGone", "new Promise((r) => setTimeout(r, 600))", "=document.querySelectorAll('.pw c-listitem').length > 0 && !document.querySelector('.pw-unfinished') && !document.querySelector('.pw-name-input')", "what must not come back"),
@@ -3840,6 +3840,8 @@ fn desktop() -> Vec<Step> {
         s("PasswordsTurnOff", "import('./app.js').then((m) => m.go('passwordsSettings')).then(() => new Promise((r) => setTimeout(r, 400))).then(() => __w.click('.pw-set c-row .act', 'Turn off'))", ".pw-set c-row .act.danger"),
         s("PasswordsOffAgain", "__w.click('.pw-set c-row .act.danger')", "=!!document.querySelector('.home-page .apps .app[data-key=passwords]')"),
         s("PasswordsFirstAgain", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
+        s("PasswordsEscaped", "document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
+        s("PasswordsFirstOnceMore", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
         s("PasswordsCancelled", "__w.click('.locked.over c-button button', 'Cancel')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,

@@ -713,7 +713,10 @@ function unlockOver(page, first = false) {
       await load(page);
     },
   }));
-  if (isOpen()) { escCancels(veil, cancel); document.body.append(veil); }
+  if (!isOpen()) return;
+  escCancels(veil, cancel);
+  document.body.append(veil);
+  veil.querySelector("c-pin, c-button")?.focus?.();
 }
 
 // the keys: / the search, n a new item, the arrows along the list, Enter opens the first, c and u copy the
