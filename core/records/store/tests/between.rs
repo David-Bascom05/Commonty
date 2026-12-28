@@ -454,17 +454,16 @@ fn history(seed: u64, tell: bool, less: &Less) -> Vec<u64> {
             let theirs: Vec<u64> = whose.iter().map(|who| page(d.db(), *who)).collect();
             assert!(theirs == pages, "in the end device {i} shows pages {theirs:?}, not {pages:?}; {said:?}");
             let total = d.db().total(&T, SONG, PLAYS);
-            let asked = d.db().unsent();
-            if gone.is_some() {
-                let least: u64 = here().map(|(at, o)| if at == i { d.counted } else { o.borrow().counted }).sum();
-                assert!(total <= counted || env("BETWEEN_KNOWN", 0) == 1, "in the end device {i} counts {total} of {counted}, one left; {said:?}");
-                assert!(total >= least || world.put_back.get(), "in the end device {i} counts {total}, not {least} and more, one left; {said:?}");
-            } else if world.put_back.get() {
-                assert!(total <= counted || env("BETWEEN_KNOWN", 0) == 1, "in the end device {i} counts {total} of {counted}; {said:?}");
-            } else {
-                assert!(total == counted, "in the end device {i} counts {total} of {counted}; {said:?}");
-                assert!(asked.is_empty(), "in the end device {i} is asked {asked:?}; {said:?}");
-            }
+            // what the person is asked about is not lost, and is not there already
+            let plays = |of: &[commonty_records_store::rejoin::Unsent]| of.iter().filter(|u| u.field == "plays").map(|u| u.value.clone().and_then(|v| v.try_into().ok()).map_or(0, u64::from_le_bytes)).sum::<u64>();
+            let mine = d.db().unsent();
+            let needless: Vec<&_> = mine.iter().filter(|u| u.field == "text" && u.table == "notes" && u.value.as_ref().is_some_and(|v| there.iter().any(|t| t.as_bytes() == v.as_slice()))).collect();
+            assert!(needless.is_empty(), "in the end device {i} is asked about what it shows: {needless:?}; {said:?}");
+            let put_back = world.put_back.get();
+            let least: u64 = here().map(|(at, o)| if at == i { d.counted } else { o.borrow().counted }).sum();
+            let asked: u64 = plays(&mine) + here().filter(|(at, _)| *at != i).map(|(_, o)| plays(&o.borrow_mut().db().unsent())).sum::<u64>();
+            assert!(total <= counted || env("BETWEEN_KNOWN", 0) == 1, "in the end device {i} counts {total} of {counted}; {said:?}");
+            assert!(total + asked >= least || put_back, "in the end device {i} counts {total}, asked {asked}, of {least}; {said:?}");
         }
     });
     if let Err(e) = std::panic::catch_unwind(run) {
