@@ -904,7 +904,14 @@ async function remembered(p) {
     m.go("projects", { place: list }); await wait(50);
     await go({ kind: "mine" }); await go(list); no("a later choice made elsewhere is not taken", !board());
     no("what was only taken was stored again", sent().length === 1);
-    window.__shapes = {};
+    // the groups folded are kept with it: after a lock, and as another device has them; a team's projects too
+    const head = (key) => document.querySelector('.pj-list:not(.away) .pj-group[data-key="' + key + '"], .pj-projects .pj-group[data-key="' + key + '"]'), shut = (key) => head(key)?.querySelector(".pj-fold").ariaExpanded === "false";
+    head("s2")?.click(); await wait(150); no("a folded group is not stored", JSON.stringify(sent().at(-1).shape.folded) === '{"status":["s2"]}');
+    const said = sent().length; window.__shapes = { [by]: [9.1e9, { ...shape("list"), folded: { status: ["s3"] } }], "projects T": [9e9, { layout: "", group: "", lanes: "", order: "", filter: "", hide: [], folded: { state: ["started"] } }] };
+    m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); await go(list); await wait(200); no("after a lock the groups are not as they were kept", shut("s3") && !shut("s2")); no("folds only taken were stored again", sent().length === said);
+    await go({ kind: "projects", team: "T" }); await wait(200); no("a team's projects are not folded as they were kept", shut("started")); head("started")?.click(); await wait(150);
+    no("a team's projects opened again are not stored", JSON.stringify(window.__sent.findLast((a) => a.do === "shape" && a.place === "projects T")?.shape.folded) === "{}");
+    window.__shapes = {}; m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); await go(list);
     return found; })()`);
 }
 // On a phone every page has the window to itself, the menu is one of them, and

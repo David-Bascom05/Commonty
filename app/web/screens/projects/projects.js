@@ -85,11 +85,11 @@ function shape(p = place) {
 // it was chosen; a saved view is as it was saved. A choice made elsewhere is
 // taken when its page is next opened, never under the reader's eyes
 const kept = new Map(); // place -> [the time of what is stored, as it is stored]
-const keptBy = (p) => (["list", "mine", "project"].includes(p.kind) && !p.view ? [p.kind, p.team, p.scope, p.project, p.cycle, p.by].filter(Boolean).join(" ") : null);
+const keptBy = (p) => (["list", "mine", "project", "projects"].includes(p.kind) && !p.view ? [p.kind, p.team, p.scope, p.project, p.cycle, p.by].filter(Boolean).join(" ") : null);
 function keepShape() {
   const by = keptBy(place);
   if (!by || !home) return;
-  const now = JSON.stringify(shape());
+  const now = JSON.stringify({ ...shape(), folded: foldsOf(place) });
   if (!kept.has(by)) kept.set(by, [0, now]);
   if (kept.get(by)[1] === now) return;
   // until it is answered, no older one takes its place
@@ -103,7 +103,10 @@ function takeShape(p) {
   if (!s || at <= (kept.get(by)?.[0] ?? 0)) return;
   const now = shape(p);
   for (const [k, v] of Object.entries(s)) if (k in now && (k === "filter" || k === "lanes" || v.length || k === "hide")) now[k] = v;
-  kept.set(by, [at, JSON.stringify(now)]);
+  const here = `${placeKey(p)} `;
+  for (const k of [...foldedAt.keys()]) if (k.startsWith(here)) foldedAt.delete(k);
+  for (const [by, keys] of Object.entries(s.folded ?? {})) if (Array.isArray(keys)) foldedAt.set(here + by, new Set(keys));
+  kept.set(by, [at, JSON.stringify({ ...now, folded: foldsOf(p) })]);
 }
 
 const meta = (team) => metas.get(team);
@@ -944,9 +947,11 @@ function renewRows(v, ids, triage) {
   }
 }
 
-// The groups of a list folded to their heads, by place and grouping, until the
-// app is locked: a press on the head, or T at one of its issues
+// The groups of a list folded to their heads, by place and grouping: a press on
+// the head, or T at one of its issues. Kept with how the list is shown; a saved
+// view's until the app is locked
 const foldedAt = new Map();
+const foldsOf = (p) => { const here = `${placeKey(p)} `; return Object.fromEntries([...foldedAt].filter(([k, f]) => k.startsWith(here) && f.size).map(([k, f]) => [k.slice(here.length), [...f].sort()])); };
 function foldedHere() {
   const k = `${placeKey()} ${shape().group}`;
   if (!foldedAt.has(k)) foldedAt.set(k, new Set());

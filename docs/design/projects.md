@@ -156,7 +156,7 @@ built in; a line goes when it is.
 
 ```
                     here                                  missing
-List and board      grouped, lanes, order, shown symbols, groups staying folded after a lock
+List and board      grouped, lanes, order, shown symbols, -
                     parts (All, Active, Backlog), drag,
                     groups that fold
 An issue            title, text, symbols, comments with   -
@@ -199,9 +199,6 @@ wrong, unless encryption forces it. What comes next, in this order:
 4. On a phone, the list and an issue as screens of their own: built. The
    side column is a page too, behind the first button of every list; the
    header's arrow and the phone's own back go one page back.
-
-One needs a new stored form that an older app skips, with a test of that:
-which groups are folded.
 
 Open, not planned: chores that take turns, and a plain list for a household.
 

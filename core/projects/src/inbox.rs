@@ -94,6 +94,13 @@ impl Workspace {
                 }
                 let hide = of.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| h.len() <= 40).take(20).map(String::from).collect();
                 let shape = crate::model::View { layout: word("layout")?, group: word("group")?, swimlane: word("lanes")?, order: word("order")?, filter, hide, ..Default::default() };
+                // the groups folded to their heads, by what the list is grouped by
+                let mut shape = shape;
+                let folded: serde_json::Map<String, Value> = of.get("folded").and_then(|f| f.as_object()).into_iter().flatten().filter(|(by, _)| by.len() <= 40).take(20).filter_map(|(by, keys)| {
+                    let keys: Vec<&str> = keys.as_array()?.iter().filter_map(|k| k.as_str()).filter(|k| k.len() <= 200).take(200).collect();
+                    (!keys.is_empty()).then(|| (by.clone(), json!(keys)))
+                }).collect();
+                shape.more.insert(crate::notify::FOLDED.into(), folded.into());
                 let at = self.personal.set_shape(&place, shape, now);
                 self.save_personal()?;
                 Ok(json!({ "at": at }))

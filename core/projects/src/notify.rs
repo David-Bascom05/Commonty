@@ -180,6 +180,9 @@ impl Settings {
 /// person's own views, under this and the place, as a view with no team. An
 /// app that does not know of it keeps it and shows it nowhere
 const SHAPE: &str = "shape:";
+/// In a place's shape, which of its groups are folded, by what it is grouped
+/// by. An app that does not know of it keeps it when it saves the shape
+pub const FOLDED: &str = "folded";
 /// The most places whose shape is kept: past it the oldest go
 pub const MAX_SHAPES: usize = 500;
 
@@ -267,7 +270,10 @@ impl Personal {
         let key = format!("{SHAPE}{place}");
         let was = self.views.remove(&key);
         let at = was.as_ref().map_or(now, |w| now.max(w.0 + 1));
-        shape.more = was.and_then(|w| w.2).map(|v| v.more).unwrap_or_default();
+        let mut more = was.and_then(|w| w.2).map(|v| v.more).unwrap_or_default();
+        more.append(&mut shape.more);
+        more.retain(|k, v| k != FOLDED || v.as_object().is_some_and(|f| !f.is_empty()));
+        shape.more = more;
         self.views.insert(key, (at, String::new(), Some(shape)));
         self.few_shapes();
         at

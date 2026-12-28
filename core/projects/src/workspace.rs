@@ -693,7 +693,13 @@ impl Workspace {
 
     // how lists were last shown, by place: when it was chosen, and how
     fn shapes(&self) -> Value {
-        let one = |v: &View| json!({ "layout": v.layout, "group": v.group, "lanes": v.swimlane, "order": v.order, "filter": v.filter, "hide": v.hide });
+        let one = |v: &View| {
+            let mut out = json!({ "layout": v.layout, "group": v.group, "lanes": v.swimlane, "order": v.order, "filter": v.filter, "hide": v.hide });
+            if let Some(f) = v.more.get(crate::notify::FOLDED) {
+                out[crate::notify::FOLDED] = f.clone();
+            }
+            out
+        };
         self.personal.shapes().map(|(place, at, v)| (place.to_string(), json!([at, one(v)]))).collect::<serde_json::Map<_, _>>().into()
     }
 

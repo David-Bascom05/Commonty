@@ -699,6 +699,7 @@ crate::notify: impl PersonalFile for MemoryFile
 crate::notify: impl Settings
 crate::notify: impl Settings :: pub fn decide(&self, k: NoteKind, team: &str, project: Option<&str>, issue: Option<&str>) -> Reach
 crate::notify: impl Settings :: pub fn reach_of(&self, k: NoteKind) -> Reach
+crate::notify: pub const FOLDED: &str
 crate::notify: pub const KINDS: [NoteKind; 10]
 crate::notify: pub const MAX_FILE: usize
 crate::notify: pub const MAX_NOTES: usize
