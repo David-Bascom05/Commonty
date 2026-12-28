@@ -291,8 +291,10 @@ mod tests {
         assert_eq!(a("files"), None);
         assert_eq!(asked(&[]), None);
         let fox = |file: &str, id: &str| asked(&[file.to_string(), id.to_string()]);
-        assert_eq!(fox(&format!("/home/ana/.mozilla/native-messaging-hosts/{HOST}.json"), FIREFOX_ID), Some(true));
-        assert_eq!(fox(&format!("/home/ana/.mozilla/native-messaging-hosts/{HOST}.json"), "other@example.org"), Some(false));
+        // a whole path, as each system writes one
+        let file = format!("{}/browsers/firefox/{HOST}.json", if cfg!(windows) { "C:/Users/ana" } else { "/home/ana" });
+        assert_eq!(fox(&file, FIREFOX_ID), Some(true));
+        assert_eq!(fox(&file, "other@example.org"), Some(false));
         assert_eq!(fox("files", "list"), None);
         // the ids are those of the extension as it is
         let m: Value = serde_json::from_str(include_str!("../../extension/manifest.json")).unwrap();
@@ -419,5 +421,45 @@ mod tests {
         assert_eq!((&v["allowed_extensions"], &v["allowed_origins"]), (&json!([FIREFOX_ID]), &Value::Null));
         untell(home.path());
         assert!(!f.exists() && !g.exists());
+    }
+
+    // Windows: under a key of the test's own, so that no browser here hears of it
+    #[cfg(windows)]
+    #[test]
+    fn only_browsers_that_are_there_are_told_by_the_registry() {
+        use windows::core::PCWSTR;
+        use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyW, RegDeleteTreeW, RegGetValueW, HKEY, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let own = format!(r"Software\CommontyTest{}", std::process::id());
+        let key = |k: &str| {
+            let (k, mut open) = (wide(&format!(r"{own}\{k}")), HKEY::default());
+            // SAFETY: the name lives through the call; the key made is closed
+            unsafe {
+                RegCreateKeyW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), &mut open).ok().unwrap();
+                let _ = RegCloseKey(open);
+            }
+        };
+        let read = |k: &str| {
+            let (k, mut b, mut n) = (wide(&format!(r"{own}\{k}\NativeMessagingHosts\{HOST}")), [0u16; 300], 600u32);
+            // SAFETY: at most `n` bytes are written, the size of `b`
+            let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR::null(), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut n)) };
+            r.is_ok().then(|| String::from_utf16_lossy(&b[..n as usize / 2 - 1]))
+        };
+        let names = [("Chrome", "Chrome", false), ("Brave", "Chrome", false), ("Edge", "Edge", false), ("Mozilla", "Mozilla", true)].map(|(there, root, fox)| (format!(r"{own}\{there}"), format!(r"{own}\{root}"), fox));
+        let keys: Vec<(&str, &str, bool)> = names.iter().map(|(t, r, f)| (t.as_str(), r.as_str(), *f)).collect();
+        let command = Path::new(r"C:\Users\Zoë M\Commonty\bin\commonty.exe");
+        let tell = || registry::tell_as(HOST, &keys, &|fox| kept_at(command, fox)).unwrap();
+        assert_eq!((tell(), read("Chrome")), (0, None), "no browser, nothing written");
+        // Brave alone is there: it reads Chrome's
+        key("Brave");
+        key("Mozilla");
+        assert_eq!(tell(), 2);
+        let at = |kind: &str| Some(format!(r"C:\Users\Zoë M\Commonty\browsers\{kind}\{HOST}.json"));
+        assert_eq!((read("Chrome"), read("Edge"), read("Mozilla")), (at("chromium"), None, at("firefox")));
+        registry::untell_as(HOST, &keys);
+        assert_eq!((read("Chrome"), read("Mozilla")), (None, None));
+        let k = wide(&own);
+        // SAFETY: the test's own key
+        unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())).ok().unwrap() };
     }
 }
