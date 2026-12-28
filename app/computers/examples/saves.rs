@@ -195,6 +195,8 @@ fn pattern(seed: u8, len: usize) -> Vec<u8> {
     }).collect()
 }
 
+type Then = Box<dyn Fn(&App)>;
+
 /// The app: the member's storage, and the boxes their computers are on
 struct App {
     store: RefCell<BTreeMap<String, Vec<u8>>>,
@@ -216,7 +218,7 @@ struct App {
     locks: RefCell<Option<&'static str>>,
     locked: Cell<bool>,
     /// done just before the ask of this name
-    before: RefCell<Option<(&'static str, Box<dyn Fn(&App)>)>>,
+    before: RefCell<Option<(&'static str, Then)>>,
     asked: RefCell<Vec<String>>,
     /// a save with a piece of its own
     lone: RefCell<Option<(u64, String)>>,
