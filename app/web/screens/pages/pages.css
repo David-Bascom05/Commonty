@@ -243,6 +243,7 @@
 @media (hover: hover) {
   .pages-screen .dbwhen:not(:hover, :focus-within) c-iconbutton { opacity: 0; }
 }
+.dbfield .dboption { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .pages-screen .dbnum { position: relative; }
 .pages-screen .dbnum input[type]:not(:focus) { color: transparent; }
 .pages-screen .dbnum input:focus + .dbseen { visibility: hidden; }

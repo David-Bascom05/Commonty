@@ -31,6 +31,7 @@ import { BY, canGroup, SCALES } from "./groups.js";
 import { TONES } from "../../shared/kit/tones.js";
 import { groupedBy, datesOf, views } from "./views.js";
 import { atOf, whenOf, whenSeen } from "./when.js";
+import { placed, removed, renamed } from "./options.js";
 import { iconButton } from "../../shared/emoji/picker.js";
 import { forget as forgetSigns, pictureOf, signs } from "./sign.js";
 import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/editor.js";
@@ -385,14 +386,16 @@ function cellInput(page, col, row, state) {
   }
   if (kind === "select" || kind === "choices") {
     const many = kind === "choices";
+    const change = {}; // the last of the list: no option of this name can be
     const take = (o, on = true) => {
+      if (o === change) { columnsOf.options(() => (b.isConnected ? b : document.querySelector(`[data-cell="${CSS.escape(`${row.id} ${col.id}`)}"]`)), page, col, () => pages.changed(["pages"])); return; }
       const v = many ? [...(row.cells[col.id] ?? []).filter((x) => x !== o), ...(on ? [o] : [])] : o;
       save(v || null, many ? v.join(", ") : v);
       b.draw(v);
       b.dispatchEvent(new Event("change", { bubbles: true }));
     };
     const b = pickCell(col, row, (v) => (v ? [v].flat().map((o) => tag(col, o)) : []), { many, take,
-      items: () => [...(!many && row.cells[col.id] ? [{ value: "", label: "Nothing", icon: "x" }] : []), ...inStages(col).map((o) => ({ value: o, label: o, ...(isStatus(col) ? { group: STAGES.find(([k]) => k === stageOf(col, o))[1] } : {}), mark: () => el("span", { className: `dbdot bg-${toneOf(col, o)}` }) }))],
+      items: () => [...(!many && row.cells[col.id] ? [{ value: "", label: "Nothing", icon: "x" }] : []), ...inStages(col).map((o) => ({ value: o, label: o, ...(isStatus(col) ? { group: STAGES.find(([k]) => k === stageOf(col, o))[1] } : {}), mark: () => el("span", { className: `dbdot bg-${toneOf(col, o)}` }) })), ...(col.options?.length ? [{ value: change, label: "Change the options", icon: "pen", group: " " }] : [])],
       onnew: async (text) => {
         const o = text.replace(/,/g, " ").trim().slice(0, 80).trim();
         if (!o) return;
@@ -1056,7 +1059,20 @@ async function turnColumn(page, col, start, label, done) {
   done();
   toast(`${col.name} is now ${label}${t.left ? `. ${t.left === 1 ? "1 cell" : `${t.left} cells`} did not fit and ${t.left === 1 ? "is" : "are"} empty` : ""}`, "", () => send(t.back).then(done, () => null)); // `dbEdit` said why
 }
-const columnsOf = fields({ ask, fail, el, menu: openMenu, edit: dbEdit, toast, turn: turnColumn, tables: () => tree.filter((n) => n.kind === "database"),
+// an option of a column with another name or place, or gone, in every row and view there is
+async function changeOption(page, col, how, ...a) {
+  const send = async (all) => { for (let i = 0; i < all.length; i += AT_ONCE) await dbEdit(page, all.slice(i, i + AT_ONCE)); };
+  let e;
+  try {
+    await saveCell();
+    const d = joined(await ask({ do: "db_read", page, inside: true }));
+    e = how === "renamed" ? renamed(col, d.rows, d.views, ...a) : how === "removed" ? removed(col, d.rows, ...a) : placed(col, ...a);
+  } catch (err) { fail(err); return false; }
+  try { await send(e.edits); } catch { return true; } // `dbEdit` said why
+  if (how === "removed") toast(`"${a[0]}" is deleted from ${col.name}`, "", () => send(e.back).then(() => pages.changed(["pages"]), () => null)); // `dbEdit` said why
+  return true;
+}
+const columnsOf = fields({ choice: changeOption, ask, fail, el, menu: openMenu, edit: dbEdit, toast, turn: turnColumn, tables: () => tree.filter((n) => n.kind === "database"),
   popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)), picker: () => import("../../kit/picker.js").then((m) => m.picker) });
 
 const PRIVATE_SECTION = "private";

@@ -562,7 +562,9 @@ keeps Owner.
   The name stays first and is never hidden (`layout.js`). A part that is not
   known stays as it is.
 - An option has the colour of its place in the list, or one that was chosen:
-  `colours` in the column, by the option.
+  `colours` in the column, by the option. One renamed is renamed in the column, its
+  rows and the views that name it, as edits of their own (`options.js`); before one
+  is moved or deleted the others' colours are written down, so they keep them.
 - A date's cell is its day, as every version knows it. Its time, its reminder and its
   end are in the cell behind it, `<column>*`, with the day they were put beside:
   `[day, "2026-12-28T15:00/60", "2026-12-30T17:00"]`, written as the dates in a text
@@ -1349,7 +1351,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 157 are the same, 38 differ, 102 are missing. A pull request that closes
+297 lines: 158 are the same, 38 differ, 101 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1716,7 +1718,7 @@ then the rest from the top.
 | Number | same |  |
 | Number as money, percent, a bar or a ring | same |  |
 | Select, several choices, with colours | same |  |
-| Options renamed, moved and coloured from the cell | missing | the column's panel does it |
+| Options renamed, moved and coloured from the cell | same |  |
 | Status with its three groups | differs | a new row has none until one is chosen, and no filter by a group |
 | Date | same |  |
 | Date with an end, a time, a reminder | same |  |

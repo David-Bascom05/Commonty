@@ -36,7 +36,9 @@ A **Date** can have a time, a last day and a reminder: point at the cell and pre
 
 The **Format** of a number can be money or a percentage: 0.5 is 50%. **Show as** draws it as a bar or a ring, full at the number under **Full at**.
 
-**Colours** gives each choice of a column its own colour. These are for the open tab only:
+**Options** lists the choices of a column. Click one to give it another name or colour, move it or delete it. A new name goes to every row that has it. **Change the options** at the end of a cell's list leads there too.
+
+These are for the open tab only:
 
 - Draw a column's name onto another one to move it there.
 - Draw the right edge of its name to make it wider or narrower.

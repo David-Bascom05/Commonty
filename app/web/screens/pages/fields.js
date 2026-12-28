@@ -34,8 +34,8 @@ const LATER = ["choices", "people", "files", "url", "email", "phone"];
 // a new column of a kind
 export const startOf = (kind) => (kind === "status" ? { type: "select", options: ["Not started", "In progress", "Done"], groups: { "In progress": "doing", Done: "done" } } : LATER.includes(kind) ? { type: "text", as: kind } : { type: kind });
 
-// turn(page, col, start, done): one that becomes another kind. ask: the `pages` command; tables(): [{ id, title }] there are; edit(page, edits)
-export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toast, turn }) {
+// turn(page, col, start, done): one that becomes another kind. choice(page, col, how, option, ...): one of options.js, whether it is done. ask: the `pages` command; tables(): [{ id, title }] there are; edit(page, edits)
+export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toast, turn, choice }) {
   // the panel of a new column (`col` without an id) or of one that is there
   async function panel(anchor, page, col, columns, done) { // done(id): it is there
     const name = el("c-field", { label: "Name", value: col.name ?? "", maxlength: 80 });
@@ -125,27 +125,38 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
     name.input.focus();
     name.input.select();
   }
-  // an option is chosen, then its colour
-  async function colours(anchor, page, col, done) {
+  // an option is chosen, then what is to become of it
+  async function options(anchor, page, col, done) {
     const list = await picker();
-    list(anchor(), { label: `Colours of ${col.name}`, items: (col.options ?? []).map((o) => ({ value: o, label: o, mark: () => el("span", { className: `dbdot bg-${toneOf(col, o)}` }) })), none: "No options yet", onpick: async (o) => {
-      const p = await popover(anchor(), { label: o, className: "pages-pop", body: el("c-tones", { label: o, kind: "behind", value: col.colours?.[o] ?? "", onchange: async (e) => {
+    list(anchor(), { label: `Options of ${col.name}`, items: (col.options ?? []).map((o) => ({ value: o, label: o, mark: () => el("span", { className: `dbdot bg-${toneOf(col, o)}` }) })), none: "No options yet", onpick: async (o) => {
+      const name = el("c-field", { label: "Name", value: o, maxlength: 80 }), i = col.options.indexOf(o);
+      // (words, for a comma parts the options of a cell that has several)
+      const named = () => name.value.replace(/,/g, " ").trim();
+      const act = async (how, ...a) => { p.close(); if (await choice(page, col, how, o, ...a)) done(); };
+      const tone = async (t) => {
         p.close();
         const { id, ...def } = col, { [o]: was, ...rest } = col.colours ?? {};
-        try { await edit(page, [{ do: "set_column", column: id, def: { ...def, colours: e.detail ? { ...rest, [o]: e.detail } : rest } }]); } catch { return; } // `edit` said why
+        try { await edit(page, [{ do: "set_column", column: id, def: { ...def, colours: t ? { ...rest, [o]: t } : rest } }]); } catch { return; } // `edit` said why
         done();
-      } }) });
+      };
+      const p = await popover(anchor(), { label: o, className: "pages-pop", body: el("form", { className: "dbfield", onsubmit: (e) => { e.preventDefault(); if (named() && named() !== o) act("renamed", named()); else p.close(); } },
+        name, el("c-tones", { label: "Colour", kind: "behind", value: col.colours?.[o] ?? "", onchange: (e) => tone(e.detail) }),
+        el("div", { className: "dboption" },
+          el("c-button", { variant: "quiet", size: "small", label: "Move up", disabled: i === 0, onclick: () => act("placed", -1) }),
+          el("c-button", { variant: "quiet", size: "small", label: "Move down", disabled: i === col.options.length - 1, onclick: () => act("placed", 1) }),
+          el("c-button", { variant: "quiet", size: "small", label: "Delete", onclick: () => act("removed") }),
+          el("c-button", { size: "small", type: "submit", label: "Save" }))) });
     } });
   }
   return {
-    panel,
+    panel, options,
     // `anchor()`: the button now, for the table is drawn again meanwhile
     add: (anchor, page, columns, done) => menu(anchor(), KINDS.map(([type, label, icon]) => ({ label, icon, onpick: () => panel(anchor, page, { ...startOf(type), name: "" }, columns, done) })), { label: "New column" }),
     // sorted: null, "up" or "down"; filter: one on it; more: what else can be done with it in this view
     change: (anchor, page, col, columns, { sorted, sort, filter, done, more = [] }) => menu(anchor(), [
       ...(col.id === "name" || col.unknown ? [] : [{ label: "Change", icon: "pen", onpick: () => panel(anchor, page, col, columns, done) },
         ...(becomes(col).length ? [{ label: "Turn into", icon: "swap", onpick: () => menu(anchor(), KINDS.filter(([k]) => becomes(col).includes(k)).map(([k, label, icon]) => ({ label, icon, onpick: () => turn(page, col, startOf(k), label, done) })), { label: `Turn ${col.name} into` }) }] : []),
-        ...(["select", "choices"].includes(kindOf(col)) ? [{ label: "Colours", icon: "tone", onpick: () => colours(anchor, page, col, done) }] : []), "-"]),
+        ...(["select", "choices"].includes(kindOf(col)) ? [{ label: "Options", icon: "label", onpick: () => options(anchor, page, col, done) }] : []), "-"]),
       { label: "Sort up", hint: "A to Z", checked: sorted === "up", onpick: () => sort(sorted === "up" ? null : "up") },
       { label: "Sort down", hint: "Z to A", checked: sorted === "down", onpick: () => sort(sorted === "down" ? null : "down") },
       ...(filter && !col.unknown ? [{ label: "Filter", icon: "filter", onpick: filter }] : []),
