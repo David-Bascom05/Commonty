@@ -65,3 +65,26 @@ export function moved(groups, to, ids, { after, before } = {}) {
   const depth = b >= 0 ? to.rows[b][1] : a >= 0 ? to.rows[a][1] : 0;
   to.rows.splice(b >= 0 ? b : a >= 0 ? end(to.rows, a) : to.rows.length, 0, ...taken.map((r) => [r[0], r[1] + depth]));
 }
+
+// the same move in the board of the same groups, in place: `ids` to its column
+// `key`, before the one they stand before in the list's `rows` as it is now. In
+// each lane they were in, and not taken out of another column with `many`
+export function movedCards(board, key, ids, rows, many = false) {
+  const ci = board.columns.findIndex((c) => c.key === key);
+  if (ci < 0) return;
+  const last = rows.findIndex((r) => r[0] === ids[ids.length - 1]);
+  const under = rows.slice(last + 1).filter((r) => r[1] === rows[last]?.[1] && !ids.includes(r[0])).map((r) => r[0]);
+  const from = new Map();
+  for (const [, , cells] of board.lanes) {
+    const mine = ids.filter((id) => cells.some((c) => c.includes(id)));
+    if (!mine.length) continue;
+    cells.forEach((c, i) => {
+      if (many && i !== ci) return;
+      for (const id of mine) { const at = c.indexOf(id); if (at >= 0) { c.splice(at, 1); from.set(id, i); } }
+    });
+    const next = under.find((id) => cells[ci].includes(id));
+    cells[ci].splice(next ? cells[ci].indexOf(next) : cells[ci].length, 0, ...mine);
+  }
+  for (const i of from.values()) { board.columns[i].count--; board.columns[ci].count++; }
+  for (const c of board.columns) c.over = Boolean(c.wip && c.count > c.wip);
+}

@@ -45,6 +45,36 @@ pub const KINDS: [NoteKind; 10] = [
     NoteKind::Dates, NoteKind::Blocker, NoteKind::Updates, NoteKind::Triage, NoteKind::Due,
 ];
 
+impl NoteKind {
+    /// Its name as it is stored
+    pub fn word(self) -> &'static str {
+        match self {
+            NoteKind::Assigned => "assigned",
+            NoteKind::Mentioned => "mentioned",
+            NoteKind::Comments => "comments",
+            NoteKind::Status => "status",
+            NoteKind::SubIssues => "subIssues",
+            NoteKind::Dates => "dates",
+            NoteKind::Blocker => "blocker",
+            NoteKind::Updates => "updates",
+            NoteKind::Triage => "triage",
+            NoteKind::Due => "due",
+        }
+    }
+}
+
+/// One thing for the person to be told outside the app
+#[derive(Debug, Clone, PartialEq)]
+pub struct Say {
+    pub kind: NoteKind,
+    /// what it is about: a later one of the same takes the first one's place
+    pub about: String,
+    pub title: String,
+    pub text: String,
+    /// where it opens, as the pages name places
+    pub place: serde_json::Value,
+}
+
 /// Where a kind reaches the person
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -460,9 +490,10 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
     if seen.ready && seen.version == team.version {
         return vec![];
     }
-    let me_l = me.to_ascii_lowercase();
+    let who = team.access().people().into_iter().find(|x| x.account == me);
+    let means_me = |m: &String| m.eq_ignore_ascii_case(me) || who.as_ref().is_some_and(|w| w.is(m));
     let issues = team.issues();
-    let (rung, role) = team.rung_of(me, 0);
+    let (rung, role) = team.rung_of(me, crate::store::NOW);
     let triages = rung >= Rung::Write && !role.forbids(Limit::Triage) && team.access().kind(me) != Kind::Guest;
     let first = !seen.ready;
     let mut made: Vec<Note> = Vec::new();
@@ -492,7 +523,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
         if i.assignee.as_deref() == Some(me) {
             p.auto_sub(&i.id, i.updated);
         }
-        if mentions.contains(&me_l) {
+        if mentions.iter().any(means_me) {
             p.auto_sub(&i.id, i.updated);
         }
         if !first {
@@ -505,7 +536,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
                 made.push(note(NoteKind::Assigned, "unassigned", i, &a_by, a_at, stamp_str(team, &i.id, "assignee"), String::new()));
             }
             let (d_by, d_at) = stamp_of(team, Entity::Issue, &i.id, "description");
-            if mentions.contains(&me_l) && !was.is_some_and(|w| w.mentions.contains(&me_l)) && d_by != me && !d_by.is_empty() {
+            if mentions.iter().any(means_me) && !was.is_some_and(|w| w.mentions.iter().any(means_me)) && d_by != me && !d_by.is_empty() {
                 made.push(note(NoteKind::Mentioned, "mentioned", i, &d_by, d_at, stamp_str(team, &i.id, "description"), excerpt(&i.description)));
             }
             match was {
@@ -563,7 +594,7 @@ pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Not
             if seen.comments.contains(&c.id) || c.deleted {
                 continue;
             }
-            let mentioned = words::mentions(&c.text).contains(&me_l);
+            let mentioned = words::mentions(&c.text).iter().any(means_me);
             if c.by == me {
                 p.auto_sub(&i.id, c.at);
                 continue;
@@ -636,10 +667,11 @@ pub struct Preview {
 /// The preview notes a writer's changes call for: each person they assign
 /// or mention, never the writer, and only people of the team
 pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&crate::model::Issue) -> String) -> Vec<Preview> {
-    let people: Vec<String> = team.access().people().into_iter().map(|p| p.account).collect();
+    let people = team.access().people();
     let mut out: Vec<Preview> = Vec::new();
     let mut add = |who: &str, what: &str, issue_id: &str| {
-        let Some(who) = people.iter().find(|p| p.eq_ignore_ascii_case(who)) else { return };
+        // a mention names a person, a change's value their account
+        let Some(who) = people.iter().find(|p| p.is(who)).map(|p| &p.account) else { return };
         if who == writer || out.iter().any(|x| &x.who == who && x.what == what && x.issue == issue_id) {
             return;
         }

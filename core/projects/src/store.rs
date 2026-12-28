@@ -116,15 +116,29 @@ pub struct Person {
     pub kind: Kind,
 }
 
+impl Person {
+    /// Whether a text's @word means them
+    pub fn is(&self, word: &str) -> bool {
+        self.account.eq_ignore_ascii_case(word) || self.name.eq_ignore_ascii_case(word)
+    }
+}
+
 /// What the access record says (accounts.md, Access): a person's rung at a
 /// position of the team's record, their kind, and who is in the team
 pub trait Access: Send + Sync {
     fn rung(&self, account: &str, position: u64) -> Rung;
     fn kind(&self, account: &str) -> Kind;
     fn people(&self) -> Vec<Person>;
+    /// The place in the record a change written now is judged at
+    fn position(&self) -> u64 {
+        0
+    }
     /// whether the account's newest chain lists the device
     fn holds(&self, account: &str, device: &str) -> bool;
 }
+
+/// Asked for a rung as the record is now, not as it was at some place in it
+pub const NOW: u64 = u64::MAX;
 
 /// The users Worker's signature on a block of numbers (Numbers)
 pub trait BlockCheck: Send + Sync {
@@ -212,6 +226,10 @@ const SENT: &str = "sent:";
 
 pub fn sent_field(peer: u64) -> String {
     format!("{SENT}{peer:016x}")
+}
+
+pub(crate) fn is_sent(field: &str) -> bool {
+    field.starts_with(SENT)
 }
 
 /// The longest a writer's clock may be ahead of the reader's (P15)
@@ -649,11 +667,18 @@ impl Team {
         roles.into_iter().find(|r| r.id == id).unwrap_or_else(|| Role { id: id.into(), name: id.into(), rung, limits: vec![] })
     }
 
+    fn status_gone(&self, id: &str) -> bool {
+        self.val(Entity::Status, id, "deleted").and_then(|v| v.as_bool()) == Some(true)
+    }
+
+    /// The team's statuses. The last ones of a kind, taken away on two devices
+    /// at once, stay: every issue has one to be shown under
     pub fn statuses(&self) -> Vec<Status> {
-        let mut out: Vec<Status> = self
-            .ids(Entity::Status)
+        let ids = self.ids(Entity::Status);
+        let left: HashSet<String> = ids.iter().filter(|id| !self.status_gone(id)).map(|id| self.text(Entity::Status, id, "kind")).collect();
+        let mut out: Vec<Status> = ids
             .into_iter()
-            .filter(|id| self.val(Entity::Status, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter(|id| !self.status_gone(id) || !left.contains(&self.text(Entity::Status, id, "kind")))
             .filter_map(|id| {
                 let kind = StatusKind::parse(&self.text(Entity::Status, &id, "kind"))?;
                 Some(Status {
@@ -677,9 +702,17 @@ impl Team {
         self.statuses().into_iter().find(|s| s.kind == StatusKind::Triage).map(|s| s.id)
     }
 
+    // the rung the record gives, and Manage for whoever made a shared team
+    // for as long as they may write in it
+    fn base(&self, account: &str, position: u64) -> Rung {
+        let rung = self.access.rung(account, position);
+        let made = || self.reg(&Key::new(Entity::Team, "", "founder")).is_some_and(|r| r.author == account);
+        if rung == Rung::Write && self.access.kind(account) == Kind::Person && made() { Rung::Manage } else { rung }
+    }
+
     /// A person's rung here as their role narrows it
     pub fn rung_of(&self, account: &str, position: u64) -> (Rung, Role) {
-        let rung = self.access.rung(account, position);
+        let rung = self.base(account, position);
         let role = self.role_of(account, rung);
         (rung.min(role.rung.max(Rung::Read)).min(rung), role)
     }
@@ -688,7 +721,7 @@ impl Team {
         if c.stamp.peer != peer_of(&c.device, &self.id) || !self.access.holds(&c.author, &c.device) {
             return false;
         }
-        let base = self.access.rung(&c.author, c.position);
+        let base = self.base(&c.author, c.position);
         if base < Rung::Read {
             return false;
         }
@@ -700,7 +733,13 @@ impl Team {
             Entity::Team if c.key.field.starts_with(SENT) => {
                 !guest && may(Rung::Write, None) && c.key.field == sent_field(c.stamp.peer) && c.value.as_u64().is_some_and(|upto| upto < c.stamp.lamport)
             }
-            Entity::Team | Entity::Status | Entity::Label | Entity::Role | Entity::Person => !guest && base >= Rung::Manage,
+            // said once, by the account the team's id is made from
+            Entity::Team if c.key.field == "founder" => {
+                !guest && base >= Rung::Write && c.value.as_str().is_some_and(|nonce| crate::rules::team_id(&c.author, nonce) == self.id)
+            }
+            // anyone who writes issues names what they are about
+            Entity::Label => !guest && may(Rung::Write, None),
+            Entity::Team | Entity::Status | Entity::Role | Entity::Person => !guest && base >= Rung::Manage,
             // a template's fields are what its author may set: its status
             // closes nothing their role may not close
             // only its author, or someone with Manage, writes a template: its
@@ -779,7 +818,9 @@ impl Team {
             // a number from the writing device's own block, by a device of the
             // account whose device made the issue: another of its devices gives
             // a new one where the first never comes back to
-            "number" => created.is_some_and(|r| r.author == c.author),
+            // A guest's device knows only its project's numbers: whoever may
+            // write gives its issues theirs
+            "number" => created.is_some_and(|r| r.author == c.author || (may(None) && self.access.kind(&r.author) == Kind::Guest)),
             "status" => {
                 let closing = crate::links::status_of(&c.value).and_then(|s| self.status_kind(s)).is_some_and(|k| k.closed());
                 // a change citing Git: only as Git's signed records say,
@@ -915,6 +956,8 @@ impl Team {
             i.due = v.get("day").and_then(|d| d.as_str()).and_then(crate::date::Date::parse);
         }
         let s = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(|s| s.to_string());
+        // the project a guest makes it in: a guest writes no other field that says so
+        i.project = created.value.get("project").and_then(s);
         let mut status_at = 0;
         for (f, r) in self.fields(Entity::Issue, id) {
             i.updated = i.updated.max(r.at);
@@ -964,6 +1007,12 @@ impl Team {
         i.labels.retain(|l| defined.contains(l));
         if self.status_kind(&i.status).is_none() {
             i.status = self.statuses().into_iter().find(|s| s.kind == StatusKind::Backlog || s.kind == StatusKind::Unstarted).map(|s| s.id).unwrap_or_default();
+        } else if self.status_gone(&i.status) {
+            // one the team took away: under the first of its kind
+            let (all, kind) = (self.statuses(), self.status_kind(&i.status));
+            if let Some(to) = all.iter().find(|s| s.id == i.status).or_else(|| all.iter().find(|s| Some(s.kind) == kind)) {
+                i.status = to.id.clone();
+            }
         }
         // P2b: an issue from someone without Write shows at triage, with
         // nobody on it, until someone with Write accepts it
@@ -1245,6 +1294,62 @@ impl Team {
         }
         // each in its place, whoever comes and goes
         out.sort();
+        out
+    }
+
+    /// What someone given one project and nothing else of the team reads: as
+    /// each field stands now, the project's own, its milestones, updates,
+    /// issues and their comments, with the statuses, the labels they use and
+    /// the team's name. `given`: the issues and comments they have already;
+    /// one that is gone from the project says so, and nothing more
+    pub fn copy_of(&self, project: &str, given: &HashSet<String>) -> Vec<Change> {
+        let of = |entity: Entity, id: &str| self.val(entity, id, "created").and_then(|v| v.get("issue")).and_then(|i| i.as_str()).map(String::from);
+        let here: HashSet<&str> = self.issues.values().filter(|i| i.project.as_deref() == Some(project) && !i.deleted).map(|i| i.id.as_str()).collect();
+        let labels: HashSet<&str> = self.issues.values().filter(|i| here.contains(i.id.as_str())).flat_map(|i| i.labels.iter().map(String::as_str)).collect();
+        let milestones: HashSet<String> = self.milestones().into_iter().filter(|m| m.project == project).map(|m| m.id).collect();
+        let updates: HashSet<String> = self.updates(project).into_iter().map(|u| u.id).collect();
+        // a recurring issue is judged by the version of its template it was made of
+        let version = |i: &&str| self.val(Entity::Issue, i, "created").and_then(|v| serde_json::from_value::<Stamp>(v.get("version")?.clone()).ok());
+        let versions: HashSet<Stamp> = here.iter().filter_map(version).collect();
+        let mut out = vec![];
+        for c in self.log.changes() {
+            if c.key.entity == Entity::Template && versions.contains(&c.stamp) {
+                out.push(c.clone());
+                continue;
+            }
+            let (id, field) = (c.key.id.as_str(), c.key.field.as_str());
+            if self.reg(&c.key).is_none_or(|r| r.stamp != c.stamp) {
+                continue;
+            }
+            let mut c = c.clone();
+            let shown = match c.key.entity {
+                Entity::Team => matches!(field, "name" | "prefix" | "founder" | "estimates" | "guestIssues"),
+                Entity::Status => true,
+                Entity::Label => labels.contains(id),
+                Entity::Project => id == project,
+                Entity::Milestone => milestones.contains(id),
+                Entity::Update => updates.contains(id),
+                Entity::Issue if here.contains(id) => match field {
+                    "cycle" => false,
+                    "parent" => c.value.as_str().is_none_or(|p| p.is_empty() || here.contains(p)),
+                    f => !f.starts_with("custom:") && !f.starts_with("dismiss:"),
+                },
+                Entity::Issue => given.contains(id) && matches!(field, "project" | "deleted"),
+                Entity::Comment => {
+                    let deleted = self.val(Entity::Comment, id, "deleted").and_then(|v| v.as_bool()) == Some(true);
+                    let read = of(Entity::Comment, id).is_some_and(|i| here.contains(i.as_str()));
+                    // what was written first is not said of one written again
+                    if field == "created" && self.reg(&Key::new(Entity::Comment, id, "text")).is_some() {
+                        c.value["text"] = Value::String(String::new());
+                    }
+                    if deleted { field == "deleted" && given.contains(id) } else { read }
+                }
+                _ => false,
+            };
+            if shown {
+                out.push(c);
+            }
+        }
         out
     }
 
