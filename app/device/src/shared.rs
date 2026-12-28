@@ -11,10 +11,6 @@ use commonty_storage_net::{remote::{parse_spec, RemoteStore}, shared::SharedStor
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-/// Names at the top of a space, each with who can read it and whether they may
-/// change it
-pub type Readers = Vec<(String, Vec<(String, bool)>)>;
-
 mod placed;
 mod waiting;
 pub use placed::To;

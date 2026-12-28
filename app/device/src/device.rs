@@ -930,6 +930,7 @@ impl Device {
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        client.cached_apart = crate::plans::STORED_FIRST.iter().map(|p| p.to_string()).collect();
         inner.client = Some(client);
         inner.heard = 0;
         // a sync is due at once, behind Home
@@ -959,6 +960,8 @@ impl Device {
     /// dropped from the account locks, as at any sync
     pub fn after_unlock(&self) {
         let began = std::time::Instant::now();
+        // whether or not a box answers
+        self.here_soon();
         self.net.probe();
         let probed = began.elapsed().as_millis();
         let network = crate::net::network_now();
@@ -1337,6 +1340,9 @@ impl Device {
                 shows(&page.into_iter().collect::<Vec<_>>());
             }
             crate::hooks::changed_here(&d, &apps);
+            if !apps.is_empty() {
+                d.here_soon();
+            }
             std::thread::sleep(TELL_PACE);
         });
         if begun.is_err() {
@@ -1437,6 +1443,7 @@ impl Device {
                 crate::hooks::after_sync(self);
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
+                self.here_soon();
             }
             Err(_) => self.left(),
         }
@@ -1520,6 +1527,7 @@ impl Device {
         crate::notify::forget();
         crate::hooks::revoked(self);
         self.space_lists_forget();
+        self.here_forget();
     }
 
     // what a sync does once the catalogs are in, with the client: the
@@ -2223,7 +2231,7 @@ impl Device {
             return c.get(name).map_err(|e| e.to_string());
         }
         let name = name.to_string();
-        crate::reads::within(crate::reads::READ_DEADLINE, move || c.get(&name).map_err(|e| e.to_string()))
+        crate::reads::within(crate::reads::READ_DEADLINE, move || c.get_opened(&name).map_err(|e| e.to_string()))
     }
 
     /// Whether `name` is a file now, as `get_file` would read it (None: not found)
@@ -2511,6 +2519,9 @@ impl Device {
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
         drop(inner);
+        if matches!(name, "cacheMb" | "keepMobile") {
+            self.here_soon();
+        }
         // a service's previews turned on or off: its keys in or out of the store
         #[cfg(target_os = "android")]
         if name == "previews" {
