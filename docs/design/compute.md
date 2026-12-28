@@ -969,6 +969,15 @@ box's side `core/compute/box/src/saves.rs`):
   does not read. They are deleted as any file is: storage's cleanup, which
   nothing starts yet, gives the space back. A purge keeps the backups and
   offers them for deletion.
+- One device may delete while another saves. The one that saves looks before
+  its list is written and again once it has heard the other devices, and only
+  then lets the box drop its copy; the one that deleted looks once it has
+  heard them. Each brings back, from storage's history, the packs a save that
+  is there needs; the daily look does so for the newest too. A storage box
+  that is away holds nobody up.
+- Packs without a list, left by a first save cut short or by a delete cut
+  short, are shown with what they take and go with **Delete all**. Nothing
+  removes them by itself: another device may be writing the save they are of.
 - Tried in `app/computers/examples/saves.rs`, which its test runs (both sides on real encrypted disks
   under QEMU, the box then lost) and in compute-boot (a real guest).
 

@@ -28,6 +28,8 @@ Backups are kept until you delete them. **Backups** shows how much storage they 
 1. Click **Delete** beside a backup, or **Delete all**.
 2. Confirm. What other backups need stays.
 
+Parts of a backup that was cut short are shown as **Of a backup that is not finished**. **Delete all** removes them too.
+
 ## If something goes wrong
 
 - Going back was cut short, by a lock for example: the computer starts again as it was, within half an hour of Commonty being open and unlocked.

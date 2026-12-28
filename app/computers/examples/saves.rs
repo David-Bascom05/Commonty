@@ -220,6 +220,12 @@ struct App {
     /// done just before the ask of this name
     before: RefCell<Option<(&'static str, Then)>>,
     asked: RefCell<Vec<String>>,
+    /// what was deleted, as the storage keeps it
+    gone: RefCell<BTreeMap<String, Vec<u8>>>,
+    /// what another device did, told when this one next listens
+    others: RefCell<Option<Then>>,
+    /// a box of the storage is away: what is heard is never all
+    away: Cell<bool>,
     /// a save with a piece of its own
     lone: RefCell<Option<(u64, String)>>,
 }
@@ -295,6 +301,11 @@ impl Source for App {
         if self.quits.borrow().is_some_and(|q| path.contains(q)) {
             return Err("quit".into());
         }
+        // a list is never there with a part of it missing
+        if let Some((of, _)) = path.split_once("/saves/") {
+            let l: saves::Save = serde_json::from_slice(bytes).unwrap();
+            assert!(l.packs.iter().all(|p| self.store.borrow().contains_key(&format!("{of}/packs/{p}"))), "{path} names a part that is not there");
+        }
         let old = self.store.borrow_mut().insert(path.into(), bytes.into());
         assert!(old.is_none(), "{path} is written once, never changed");
         Ok(())
@@ -304,8 +315,25 @@ impl Source for App {
     }
     fn remove(&self, paths: &[String]) -> Result<(), String> {
         let mut s = self.store.borrow_mut();
-        assert!(paths.iter().all(|p| s.remove(p).is_some()), "{paths:?}");
+        for p in paths {
+            let was = s.remove(p).unwrap_or_else(|| panic!("{p}"));
+            self.gone.borrow_mut().insert(p.clone(), was);
+        }
         Ok(())
+    }
+    fn back(&self, paths: &[String]) -> Result<(), String> {
+        for p in paths {
+            let was = self.gone.borrow_mut().remove(p).ok_or("not in the history")?;
+            assert!(self.store.borrow_mut().insert(p.clone(), was).is_none(), "{p} was there");
+        }
+        Ok(())
+    }
+    fn hear(&self) -> Result<bool, String> {
+        let told = self.others.borrow_mut().take();
+        if let Some(f) = told {
+            f(self);
+        }
+        Ok(!self.away.get())
     }
     fn room(&self) -> Result<(u64, u64), String> {
         Ok((0, self.limit.get()))
@@ -331,7 +359,8 @@ impl Source for App {
 
 fn saved_and_brought_back() {
     let app = App { store: Default::default(), on: Default::default(), clock: Cell::new(0), read: Cell::new(0), quits: Default::default(), limit: Cell::new(1 << 40), behind: Cell::new(0),
-        waits: Cell::new(0), goes: Cell::new(true), lost: Cell::new(false), locks: Default::default(), locked: Cell::new(false), before: Default::default(), asked: Default::default(), lone: Default::default() };
+        waits: Cell::new(0), goes: Cell::new(true), lost: Cell::new(false), locks: Default::default(), locked: Cell::new(false), before: Default::default(), asked: Default::default(), lone: Default::default(),
+        gone: Default::default(), others: Default::default(), away: Cell::new(false) };
     app.on.borrow_mut().insert(A.into(), Boxed::new("a"));
     app.boxed(A, |b| b.create(A));
     app.change(A, "start").unwrap();
@@ -558,6 +587,78 @@ fn saved_and_brought_back() {
     saves::delete(&app, A, &left).unwrap();
     assert_eq!(saves::bytes(&app, A), Ok(0));
     assert_eq!(saves::computers(&app).unwrap(), [B]);
+
+    step("while it waits for uploads its box hears that it goes on");
+    app.boxed(B, |b| (0..24).for_each(|n| b.write(B, "home", 50 + n, 50 + n as u8)));
+    app.asked.borrow_mut().clear();
+    app.waits.set(14);
+    saves::take(&app, B, true).unwrap();
+    let asked = app.asked.borrow().clone();
+    let (from, to) = (asked.iter().position(|a| a == "read").unwrap(), asked.iter().rposition(|a| a == "read").unwrap());
+    assert!(asked[from..to].iter().filter(|a| *a == "status").count() >= 5, "{asked:?}");
+    // and storage that takes nothing in for long ends it, with the computer as it was
+    app.waits.set(14);
+    app.goes.set(false);
+    app.boxed(B, |b| b.write(B, "home", 90, 90));
+    assert!(saves::take(&app, B, true).unwrap_err().contains("does not take it in"));
+    app.goes.set(true);
+    app.waits.set(0);
+
+    let whole = |app: &App, (at, s): &(u64, String)| all_there(app, B, &saves::read(app, B, *at, s).unwrap());
+    step("another device deletes all saves while this one takes the next: its parts are brought back");
+    *app.before.borrow_mut() = Some(("read", Box::new(|app| {
+        let all = saves::saves(app, B).unwrap();
+        saves::delete(app, B, &all).unwrap();
+    })));
+    let one = saves::take(&app, B, true).unwrap();
+    assert_eq!(saves::saves(&app, B).unwrap(), std::slice::from_ref(&one));
+    assert!(whole(&app, &one));
+
+    step("its delete is heard of only once the next is written: the same, and its box is told after");
+    let stale: Vec<String> = app.list(&format!("{}{B}/", saves::FOLDER)).unwrap().into_keys().collect();
+    app.boxed(B, |b| b.write(B, "home", 91, 91));
+    app.asked.borrow_mut().clear();
+    *app.others.borrow_mut() = Some(Box::new(move |app| {
+        assert!(!app.asked.borrow().iter().any(|a| a == "taken"));
+        app.remove(&stale).unwrap();
+    }));
+    app.away.set(true);
+    let two = saves::take(&app, B, true).unwrap();
+    app.away.set(false);
+    assert!(app.asked.borrow().iter().any(|a| a == "taken"), "a storage box that is away holds nothing up");
+    assert_eq!(saves::saves(&app, B).unwrap(), std::slice::from_ref(&two));
+    assert!(whole(&app, &two));
+
+    step("this device deletes, and hears only then of a save another wrote: what that needs is brought back");
+    let list = app.store.borrow().iter().find(|(k, _)| k.contains(&two.1)).map(|(k, v)| (k.clone(), v.clone())).unwrap();
+    let packs = saves::delete(&app, B, std::slice::from_ref(&two)).unwrap();
+    assert!(!packs.is_empty() && saves::bytes(&app, B) == Ok(0));
+    let of = list.clone();
+    *app.others.borrow_mut() = Some(Box::new(move |app| drop(app.store.borrow_mut().insert(of.0.clone(), of.1.clone()))));
+    saves::deleted(&app, B, &packs).unwrap();
+    assert!(whole(&app, &two));
+    // seen at the daily look too, where the device that deleted went away
+    let l = saves::read(&app, B, two.0, &two.1).unwrap();
+    app.remove(&[format!("{}{B}/packs/{}", saves::FOLDER, l.packs[0])]).unwrap();
+    assert_eq!(saves::pass(&app, B).unwrap(), None);
+    assert!(whole(&app, &two));
+    // gone from the history too, the day gets a save that is whole
+    let lost = format!("{}{B}/packs/{}", saves::FOLDER, l.packs[0]);
+    app.store.borrow_mut().remove(&lost).unwrap();
+    let three = saves::pass(&app, B).unwrap().unwrap();
+    assert!(whole(&app, &three));
+
+    step("the parts a first save cut short left are seen, and go when asked");
+    let all = saves::saves(&app, B).unwrap();
+    saves::delete(&app, B, &all).unwrap();
+    assert_eq!(saves::computers(&app).unwrap(), [""; 0]);
+    *app.quits.borrow_mut() = Some("/saves/");
+    saves::take(&app, B, true).unwrap_err();
+    *app.quits.borrow_mut() = None;
+    assert_eq!((saves::computers(&app).unwrap(), saves::saves(&app, B).unwrap().len()), (vec![B.to_string()], 0));
+    assert!(saves::bytes(&app, B).unwrap() > 0);
+    saves::delete(&app, B, &[]).unwrap();
+    assert_eq!(saves::bytes(&app, B), Ok(0));
 }
 
 /// Every pack a save names is in the storage

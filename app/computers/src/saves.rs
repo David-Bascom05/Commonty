@@ -36,6 +36,8 @@ const COPY_WITHIN: u64 = 6 * 3600;
 const TURN_WITHIN: u64 = 900;
 /// nothing going to the storage for this long gives a restore up
 const SENT_WITHIN: u64 = 1800;
+/// the other devices are listened for so many times
+const HEAR: u32 = 3;
 /// what the storage keeps free beside a save, of what the member has
 const LEFT_FREE: u64 = 10;
 
@@ -68,6 +70,11 @@ pub trait Source {
     /// the names under a folder, each with its bytes
     fn list(&self, prefix: &str) -> Result<BTreeMap<String, u64>, String>;
     fn remove(&self, paths: &[String]) -> Result<(), String>;
+    /// deleted files there again as they were, with nothing sent anew
+    fn back(&self, paths: &[String]) -> Result<(), String>;
+    /// what the member's other devices did until now, known here. False: not
+    /// all of it, ask again
+    fn hear(&self) -> Result<bool, String>;
     /// bytes in the storage and how many it may hold
     fn room(&self) -> Result<(u64, u64), String>;
     /// what waits on this device to go to the storage's boxes
@@ -146,9 +153,10 @@ pub fn saves(src: &dyn Source, id: &str) -> Result<Vec<(u64, String)>, String> {
     Ok(all)
 }
 
-/// The computers that have a save, whether they are still there or not
+/// The computers that have a save, or parts of one that was cut short,
+/// whether they are still there or not
 pub fn computers(src: &dyn Source) -> Result<Vec<String>, String> {
-    let of = |p: &String| Some(p.strip_prefix(FOLDER)?.split_once("/saves/")?.0.to_string());
+    let of = |p: &String| Some(p.strip_prefix(FOLDER)?.split_once('/')?.0.to_string());
     Ok(src.list(FOLDER)?.keys().filter_map(of).collect::<BTreeSet<_>>().into_iter().collect())
 }
 
@@ -322,10 +330,7 @@ pub fn take(src: &dyn Source, id: &str, fresh: bool) -> Result<(u64, String), St
             // (reads.rs, KEPT): none of these is one
             bytes.resize(bytes.len().max(PIECE as usize + 1), 0);
             // this device never fills with what still has to go up
-            while src.waiting() > 8 {
-                here(src)?;
-                src.sleep(Duration::from_secs(1));
-            }
+            sent(src, id, 8)?;
             src.write(&pack_path(id, &pack), &bytes)?;
         }
         kept.extend(some.iter().enumerate().map(|(k, p)| (p.2.clone(), (pack.clone(), k as u32))));
@@ -344,23 +349,55 @@ pub fn take(src: &dyn Source, id: &str, fresh: bool) -> Result<(u64, String), St
         out.disks.insert(name.to_string(), d);
     }
     here(src)?;
-    let there = src.list(&format!("{}packs/", folder(id)))?;
-    if out.packs.iter().any(|p| !there.contains_key(&pack_path(id, p))) {
-        return Err("a backup it goes on from was deleted meanwhile".into());
-    }
+    mend(src, id, &out.packs)?;
     src.write(&list_path(id, at, &save), &serde_json::to_vec(&out).map_err(|e| e.to_string())?)?;
-    taken(src, id, &save);
+    taken(src, id, at, &save);
     Ok((at, save))
 }
 
-/// Waited for until nothing of this device's is still on its way to the
-/// storage's boxes. Only when nothing went for long is it given up
-fn sent(src: &dyn Source, id: &str) -> Result<(), String> {
+/// Packs a save names that another device deleted meanwhile, with the save it
+/// deleted: there again
+fn mend(src: &dyn Source, id: &str, packs: &[String]) -> Result<(), String> {
+    let there = src.list(&format!("{}packs/", folder(id)))?;
+    let gone: Vec<String> = packs.iter().map(|p| pack_path(id, p)).filter(|p| !there.contains_key(p)).collect();
+    if gone.is_empty() {
+        return Ok(());
+    }
+    eprintln!("computers: {} parts of {id}'s save were deleted meanwhile: brought back", gone.len());
+    src.back(&gone).map_err(|e| format!("a part of it was deleted meanwhile: {e}"))
+}
+
+/// What this device did is in the storage, and what the others did is known
+/// here. Of a device that writes a save and one that deletes, each by this
+/// before it looks a last time, one at least sees what the other did. A box
+/// of the storage that is away holds nobody up: what it would have told is
+/// seen at a later pass
+fn agreed(src: &dyn Source, id: &str) -> Result<(), String> {
+    sent(src, id, 0)?;
+    for _ in 0..HEAR {
+        here(src)?;
+        if src.hear()? {
+            break;
+        }
+        src.sleep(Duration::from_secs(5));
+    }
+    Ok(())
+}
+
+/// A save in storage with every part of it, whatever other devices deleted
+fn sure(src: &dyn Source, id: &str, at: u64, save: &str) -> Result<(), String> {
+    agreed(src, id)?;
+    mend(src, id, &read(src, id, at, save)?.packs)
+}
+
+/// Waited for until at most `most` of this device's are still on their way to
+/// the storage's boxes. Only when nothing went for long is it given up
+fn sent(src: &dyn Source, id: &str, most: usize) -> Result<(), String> {
     let (mut least, mut since) = (usize::MAX, src.now());
     loop {
         here(src)?;
         let left = src.waiting();
-        if left == 0 {
+        if left <= most {
             return Ok(());
         }
         if left < least {
@@ -376,11 +413,10 @@ fn sent(src: &dyn Source, id: &str) -> Result<(), String> {
     }
 }
 
-/// The box told that a save is in storage, once it has left this device: the
-/// box then lets go of what it kept for the case that it does not get there.
+/// The box told that a save is in storage, once it is there whole: the box then lets go of what it kept for the case that it does not get there.
 /// Not told, it is told at the next pass
-fn taken(src: &dyn Source, id: &str, save: &str) {
-    if let Err(e) = sent(src, id).and_then(|_| src.ask(id, &json!({"do": "taken", "save": save}), WAIT)) {
+fn taken(src: &dyn Source, id: &str, at: u64, save: &str) {
+    if let Err(e) = sure(src, id, at, save).and_then(|_| src.ask(id, &json!({"do": "taken", "save": save}), WAIT)) {
         eprintln!("computers: its box not told that the save is kept: {e}");
     }
 }
@@ -393,12 +429,18 @@ pub fn pass(src: &dyn Source, id: &str) -> Result<Option<(u64, String)>, String>
     let have = saves(src, id)?;
     // one dated ahead of now says nothing about today
     let today = |at: u64| at <= src.now().saturating_add(3600) && src.now() < at.saturating_add(EVERY);
-    if let Some((_, save)) = have.iter().find(|h| today(h.0)) {
+    if let Some((at, save)) = have.iter().find(|h| today(h.0)) {
         let st = src.ask(id, &json!({"do": "status"}), LOOK)?;
-        if st["ready"]["save"] == json!(save) {
-            taken(src, id, save);
+        // one that lost a part for good is no save of today
+        match read(src, id, *at, save).and_then(|l| mend(src, id, &l.packs)) {
+            Err(e) => eprintln!("computers: {id} is saved again: {e}"),
+            Ok(()) => {
+                if st["ready"]["save"] == json!(save) {
+                    taken(src, id, *at, save);
+                }
+                return Ok(None);
+            }
         }
-        return Ok(None);
     }
     take(src, id, false).map(Some)
 }
@@ -491,7 +533,7 @@ pub fn put_back(src: &dyn Source, from: &str, at: u64, save: &str, to: &str, kee
     }
     // what is on its way already goes first, while the computer still runs
     if keep {
-        sent(src, to)?;
+        sent(src, to, 0)?;
     }
     if c.running || !keep {
         src.ask(to, &json!({"do": "stopping", "why": {"new": !keep, "from": from, "at": at, "save": save}}), WAIT)?;
@@ -504,7 +546,7 @@ pub fn put_back(src: &dyn Source, from: &str, at: u64, save: &str, to: &str, kee
     let done = (|| {
         let mut after = None;
         if keep {
-            let first = take(src, to, true).and_then(|t| sent(src, to).map(|_| t.1));
+            let first = take(src, to, true).and_then(|t| sure(src, to, t.0, &t.1).map(|_| t.1));
             after = Some(first.map_err(|e| format!("what is on it now could not be saved first, so nothing was changed: {e}"))?);
         }
         put(src, from, &s, to, after).inspect_err(|_| {
@@ -603,14 +645,28 @@ pub fn bytes(src: &dyn Source, id: &str) -> Result<u64, String> {
     Ok(src.list(&folder(id))?.values().sum())
 }
 
-/// Saves the owner asked to delete, and what no other save needs of them.
-/// The lists go first: a save is never listed with a part missing
-pub fn delete(src: &dyn Source, id: &str, gone: &[(u64, String)]) -> Result<(), String> {
+/// Saves the owner asked to delete, and what no other save needs of them:
+/// the packs that went, for `deleted`. The lists go first: a save is never
+/// listed with a part missing
+pub fn delete(src: &dyn Source, id: &str, gone: &[(u64, String)]) -> Result<Vec<String>, String> {
     let packs: Vec<String> = only_of(src, id, gone)?.into_keys().collect();
     let lists: Vec<String> = saves(src, id)?.iter().filter(|s| gone.contains(s)).map(|(at, s)| list_path(id, *at, s)).collect();
     here(src)?;
     src.remove(&lists)?;
-    src.remove(&packs)
+    src.remove(&packs)?;
+    Ok(packs)
+}
+
+/// After a delete, once every device's word is in: what a save that another
+/// device wrote meanwhile needs of it is brought back
+pub fn deleted(src: &dyn Source, id: &str, packs: &[String]) -> Result<(), String> {
+    agreed(src, id)?;
+    for (at, save) in saves(src, id)? {
+        let Ok(l) = read(src, id, at, &save) else { continue };
+        let needs: Vec<String> = l.packs.into_iter().filter(|p| packs.contains(&pack_path(id, p))).collect();
+        mend(src, id, &needs)?;
+    }
+    Ok(())
 }
 
 /// Which saves the rule every file's history goes by would let go (all of 30

@@ -21,7 +21,8 @@ const APP = `(() => {
       saves: window.__mode === "full" ? { saves: Array.from({ length: 40 }, (_, n) => ({ at: now - 3000 - n * 86400, save: String(n).padStart(16, "0") })), doing: "save", step: { what: "saving", done: 3, of: 8 }, bytes: 18 * GB, error: null }
         : { saves: [], doing: null, step: {}, error: "your storage has no room for its save: it takes 12.4 GB" },
       savesKept: { computers: window.__mode === "full" ? [{ id: "a", name: "dev", here: true, at: now - 3000, count: 40, bytes: 18 * GB, os: "nixos", cores: 2, memory: 4 },
-        { id: "z", name: "a-computer-with-a-name-of-forty-letters1", here: false, at: now - 9e6, count: 1, bytes: 3 * GB, os: "debian", cores: 1, memory: 2 }] : [] } })[a.do],
+        { id: "z", name: "a-computer-with-a-name-of-forty-letters1", here: false, at: now - 9e6, count: 1, bytes: 3 * GB, os: "debian", cores: 1, memory: 2 },
+        { id: "y", name: "halfway", here: false, at: null, count: 0, bytes: 2 * GB, os: null, cores: null, memory: null }] : [] } })[a.do],
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "computers" && window.__mode === "refused") return args.action.do === "known" ? Promise.resolve(null) : Promise.reject("the controller does not answer");
@@ -39,7 +40,7 @@ await look({
     ["failed", "computer", { id: "b" }],
     ["settings", "computersSettings"],
     ["backups", "computerSettings", { id: "a", tab: "backups" }, "", { full: [["Saving · 37%", true], ["Go back", true], ["Show all", true], ["40 backups, kept until you delete them", true], ["Delete all", true]] }],
-    ["all backups", "computersSettings", { tab: "backups" }, "", { full: [["No longer here", true]], empty: [["No backups yet", true]] }],
+    ["all backups", "computersSettings", { tab: "backups" }, "", { full: [["No longer here", true], ["Of a backup that is not finished", true]], empty: [["No backups yet", true]] }],
     ["one gone", "computersSettings", { tab: "backups", of: "z" }, "", { full: [["New computer", true], ["Go back", false]] }],
     ["new", "computers", {}, "document.querySelector('.cp-new-btn').click();", { full: [["on cellar", true]], empty: [[none, true]], refused: [[none, false], ["the controller does not answer", true]], waiting: [[none, false]] }],
     // another system: only the boxes that hold it count

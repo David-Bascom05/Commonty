@@ -111,6 +111,19 @@ impl Source for Live<'_> {
             c.save().map_err(|e| e.to_string())
         })
     }
+    fn back(&self, paths: &[String]) -> Result<(), String> {
+        self.on()?.by("computers").with_client_lent(|c| {
+            for p in paths {
+                let last = c.versions_of(p).into_iter().filter(|v| !v.deleted && !c.is_forgotten(v.id)).max_by_key(|v| (v.time, v.id.device, v.id.seq));
+                let last = last.ok_or("it is not in the storage's history")?;
+                c.restore(p, last.id).map_err(|e| e.to_string())?;
+            }
+            c.save().map_err(|e| e.to_string())
+        })
+    }
+    fn hear(&self) -> Result<bool, String> {
+        self.on()?.sync_whole()
+    }
     fn room(&self) -> Result<(u64, u64), String> {
         self.on()?.storage_usage().map(|u| (u.used, u.limit))
     }
@@ -197,8 +210,8 @@ pub fn told(d: &Device, sitting: &Sitting, username: &str, a: &Value) -> Result<
             let mut out = vec![];
             for id in saves::computers(&live)? {
                 let all = saves::saves(&live, &id)?;
-                let Some((at, save)) = all.first() else { continue };
-                let last = saves::read(&live, &id, *at, save);
+                let at = all.first().map(|a| a.0);
+                let last = all.first().ok_or_else(String::new).and_then(|(at, save)| saves::read(&live, &id, *at, save));
                 let name = known.get(&id).cloned().or(last.as_ref().ok().map(|s| s.name.clone())).unwrap_or_else(|| id.clone());
                 let gib = |n: &str| last.as_ref().map(|s| s.disks[n].bytes >> 30).unwrap_or(0);
                 out.push(json!({ "id": id, "name": name, "here": known.contains_key(&id), "at": at, "count": all.len(), "bytes": saves::bytes(&live, &id)?,
@@ -234,7 +247,15 @@ pub fn told(d: &Device, sitting: &Sitting, username: &str, a: &Value) -> Result<
             }
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| saves::delete(&live, &id, &gone))).unwrap_or_else(|_| Err("it failed".into()));
             end(sitting, &id, Ok(()));
-            r.map(|_| json!({ "deleted": gone.len() }))
+            let packs = r?;
+            // nobody waits for the other devices' word
+            let username = username.to_string();
+            d.behind("computers", move |s| {
+                if let Err(e) = saves::deleted(&Live { sitting: s, username: &username }, &id, &packs) {
+                    eprintln!("computers: whether a save made meanwhile needs what was deleted is not known: {e}");
+                }
+            });
+            Ok(json!({ "deleted": gone.len() }))
         }
         // a new computer with a save on it: whether the one it was taken from
         // is there, in Trash or gone with its box
@@ -308,4 +329,55 @@ pub fn tick(d: &Device, daily: bool) {
         // a long pass is not followed by another at once
         s.memory(|b: &mut Board| b.passed = if soon { (now() + SOON).saturating_sub(PASS_EVERY) } else { now() });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_app_device::testing;
+
+    // two real devices of one account on one box: a part the other deleted is
+    // there again for both, and stays where the other's delete, made before it
+    // heard of that, comes later
+    #[test]
+    fn a_part_brought_back_stays_whichever_device_deletes_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = testing::with_slow_box(&tmp.path().join("desktop"));
+        let mut other = testing::second(&d, &tmp.path().join("laptop"), &slow);
+        let sitting = d.this_sitting().unwrap();
+        let live = Live { sitting: &sitting, username: "ann" };
+        let hear = || while !live.hear().unwrap() {};
+        let (a, b) = (format!("{}x/packs/a", saves::FOLDER), format!("{}x/packs/b", saves::FOLDER));
+        live.write(&a, b"one part").unwrap();
+        live.write(&b, b"another").unwrap();
+        hear();
+        other.sync().unwrap();
+
+        // heard of, then brought back
+        other.delete_all(std::slice::from_ref(&a)).unwrap();
+        other.save().unwrap();
+        other.sync().unwrap();
+        hear();
+        assert_eq!(live.list(saves::FOLDER).unwrap().into_keys().collect::<Vec<_>>(), [b.as_str()]);
+        live.back(std::slice::from_ref(&a)).unwrap();
+        hear();
+        other.sync().unwrap();
+        assert_eq!(live.read(&a).unwrap(), b"one part");
+        assert_eq!(other.get(&a).unwrap(), b"one part");
+
+        // deleted and brought back here, while the other deletes what it knew
+        live.remove(std::slice::from_ref(&b)).unwrap();
+        live.back(std::slice::from_ref(&b)).unwrap();
+        other.delete_all(std::slice::from_ref(&b)).unwrap();
+        other.save().unwrap();
+        other.sync().unwrap();
+        hear();
+        other.sync().unwrap();
+        assert_eq!(live.read(&b).unwrap(), b"another");
+        assert_eq!(other.get(&b).unwrap(), b"another");
+        assert_eq!(live.list(saves::FOLDER).unwrap().len(), 2);
+
+        // one that never was is said
+        assert!(live.back(&[format!("{}x/packs/c", saves::FOLDER)]).is_err());
+    }
 }
