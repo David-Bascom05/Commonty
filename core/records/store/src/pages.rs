@@ -56,7 +56,8 @@ impl Held {
         }
         // what is past the last whole page was never synced and named
         if len < end {
-            file.set_len(len)?;
+            // Windows cuts nothing off through a file opened to append
+            OpenOptions::new().write(true).open(path)?.set_len(len)?;
         }
         Ok(Held { file, at, len })
     }
@@ -102,6 +103,11 @@ impl PageStore for PageFile {
                 }
             }
             let size = u32::try_from(bytes.len()).ok().filter(|s| *s <= MOST_PAGE).ok_or_else(|| io::Error::other("a page too long"))?;
+            // one that found no more room left half a page, behind which none
+            // is found again: cut off first
+            if h.file.metadata()?.len() != h.len {
+                *h = Held::open(&self.path)?;
+            }
             let entry = [&size.to_le_bytes()[..], name, bytes].concat();
             h.file.write_all(&entry)?;
             // where it went, whoever else wrote meanwhile

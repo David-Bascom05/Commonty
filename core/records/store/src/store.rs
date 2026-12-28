@@ -280,11 +280,24 @@ impl Store {
         if anew.is_err() {
             store.replica.read_only();
         }
-        store.finish_switch()?;
+        // nor is a step that a full disk keeps from being finished
+        store.or_read_only(Store::finish_switch)?;
         // set aside before it was closed: it goes on until the next sync
         store.keep_writing();
-        store.finish_recovery()?;
+        store.or_read_only(Store::finish_recovery)?;
         Ok(store)
+    }
+
+    /// Does a step that was stopped halfway. Where the disk does not take it,
+    /// the store is only read until it is opened again, which does it then
+    fn or_read_only(&mut self, step: impl FnOnce(&mut Store) -> Result<(), Error>) -> Result<(), Error> {
+        match step(self) {
+            Err(Error::Io(_) | Error::Refused(Refused::Disk)) => {
+                self.replica.read_only();
+                Ok(())
+            }
+            done => done,
+        }
     }
 
     pub fn log(&self) -> LogId {
@@ -345,9 +358,9 @@ impl Store {
         self.withheld
     }
 
-    fn save_links(&self) -> Result<(), Error> {
+    fn save_links(&self, links: &[Vec<u8>]) -> Result<(), Error> {
         let mut w = Writer::default();
-        for plain in &self.links {
+        for plain in links {
             w.bytes(&commonty_records::Seal::seal_local(&self.keys, plain));
         }
         let dir = self.links_file.parent().ok_or(Error::Chain)?;
@@ -359,11 +372,17 @@ impl Store {
     }
 
     fn take_link(&mut self, plain: Vec<u8>) -> Result<(), Error> {
-        if !self.chain.take(&plain) {
+        let mut chain = self.chain.clone();
+        if !chain.take(&plain) {
             return Err(Error::Chain);
         }
+        // written down first: one that could not be is read again
         self.links.push(plain);
-        self.save_links()?;
+        if let Err(e) = self.save_links(&self.links) {
+            self.links.pop();
+            return Err(e);
+        }
+        self.chain = chain;
         self.keys.expect(&self.chain, &[self.replica.log]);
         self.keep_writing();
         self.replica.set_access(own(&self.chain, self.replica.log));
@@ -1249,9 +1268,9 @@ impl Syncing<'_> {
                 self.away(|| b.delete(&name))?;
             }
             let Some(change) = lost.pop_front() else {
+                self.save_links(&links)?;
                 self.chain = ahead;
                 self.links = links;
-                self.save_links()?;
                 self.keys.expect(&self.chain, &[self.replica.log]);
                 self.keep_writing();
                 let access = own(&self.chain, self.replica.log);

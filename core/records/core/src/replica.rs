@@ -152,8 +152,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                 _ => return Err(bad("the journal holds what a newer version wrote")),
             }
         }
-        if read.good < journal.len() {
-            r.disk.replace(&journal[..read.good])?;
+        // where the torn end cannot be cut off now, nothing is written behind
+        // it: what is there can be read all the same
+        if read.good < journal.len() && r.disk.replace(&journal[..read.good]).is_err() {
+            r.broken = true;
         }
         r.refold();
         Ok(r)

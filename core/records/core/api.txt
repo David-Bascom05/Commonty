@@ -175,6 +175,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn keep(&mut self) -
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn keep_own(&mut self, keep: bool)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn lacks(&self, log: &LogId) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn made_under(&self, head: &[u8]) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Option<Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn next_checkpoint(&self) -> Option<Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn offered(&mut self, cp: Checkpoint)
@@ -185,12 +186,14 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_ends_otherwis
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_whole_to(&self) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page(&self, name: &Hash) -> Option<Vec<u8>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn parted_at(&self, old: &Self, from: u64) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn put_back(&self, table: &str, record: &crate::RecordId) -> Vec<Op>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn raise(&mut self, num: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn read_only(&mut self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn replace_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut self) -> Result<(), Refused>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn seen_by(&self, log: &LogId, by: impl Fn(&LogId) -> bool) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled(&self) -> Option<&Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_head(&self) -> Option<Vec<u8>>

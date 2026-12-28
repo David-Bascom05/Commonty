@@ -574,7 +574,7 @@ impl Store {
     }
 
     /// Finishes a change of log that stopped once the new one was named
-    pub(crate) fn finish_switch(&self) -> Result<(), Error> {
+    pub(crate) fn finish_switch(&mut self) -> Result<(), Error> {
         match self.read_local("next") == self.replica.log {
             true => self.switched(),
             false => Ok(()),

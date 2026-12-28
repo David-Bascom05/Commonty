@@ -43,7 +43,7 @@ afterwards holds every change confirmed before, or opening fails and names what
 cannot be read. The same holds of what a recovery opens, less what it names.
 Rests on *Disk*, *Keys*, *One program*. Code: `replica.rs` `write`, `open`,
 `rewrite_journal`; `journal.rs`; `rejoin.rs` `switch`, `recover_locked`.
-Today: tested (`journal.rs`, `confirmed.rs`, `power.rs`). **Was false**: 5, 8, 9.
+Today: tested (`journal.rs`, `confirmed.rs`, `power.rs`, `full.rs`). **Was false**: 5, 8, 9, 74.
 
 **A2. A change is there whole or not at all.**
 Exactly: after any stop, of each edit either all writes are held or none.
@@ -56,7 +56,7 @@ as one that holds less; only the unfinished end of a last write is cut. Recovery
 does without a damaged `state` or `access` as it does without a missing one.
 Rests on *Crypto*. Code: `disk.rs` `next`; `files.rs` `check`; `checkpoint.rs`.
 Today: tested, for every bit of a journal and a bad bit in each byte of the other
-files (`hunt.rs`, `damage.rs`). **Was false**: 29, 51.
+files (`hunt.rs`, `damage.rs`). **Was false**: 29, 51, 73.
 
 **A4. After a sync to disk has failed, nothing is confirmed that rests on what
 that sync was to keep.**
@@ -89,7 +89,7 @@ a log the list does not name is not taken for one never sent. **Was false**: 8, 
 Exactly: every operation that returns an error leaves held what was held.
 Rests on nothing. Code: `replica.rs` `rewrite_own`, `gather`, `start_from_head`.
 Today: tested for `rewrite_own` (`contract.rs`), not shown for the others. **Was
-false**: 12.
+false**: 12, 67, 72.
 
 ## B. Devices that hold the same show the same
 
@@ -100,7 +100,7 @@ may write and the settled checkpoint. Not of arrival order, repeats, or restarts
 Two devices on different links of the list, or of which one has not yet taken the
 settled checkpoint, may differ until both have synced.
 Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
-`apply`. **Was false**: 17, 25, 53, 64, 65, 66. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
+`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
 of a set has no order; the loop in `advance` is where an order could enter, and it
 is only tested, by the simulator).
 
@@ -145,7 +145,7 @@ Only a log's own writer can write its count. **One exception**: a record put bac
 while a clean-up forgets it loses what others had counted on it.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
 `own_total`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
-**Was false**: 2 (too few), 6, 28 (twice), 22, 41 (another's overwritten).
+**Was false**: 2 (too few), 6, 28, 70 (twice), 22, 41 (another's overwritten).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
@@ -505,8 +505,11 @@ Each was red before its mend.
 | 67 | A6, E1, G2 | A link said again after the box had lost it counted as said without being read back. Lost once more, the store did not open, a lost phone's notes were gone for all, or a count stood twice |
 | 68 | G2 | One byte of a link read wrong took a good link off the box |
 | 69 | E1 | A person was asked about the version of a table, which is the app's own note, and about values that stand already |
-| 70 | E1, C5 | A folder put back from before a checkpoint asked for the same amount twice, and for amounts that stand |
+| 70 | E1, C3 | A folder put back from before a checkpoint asked for the same amount twice, and for amounts that stand |
 | 71 | H1 | The same folder took in what its later self had written past where they parted. Its sync broken off there, it could write nothing |
+| 72 | A6, B1 | A link that could not be written down on the device once was taken for held: what others wrote was not shown, or what it wrote reached no box, and each sync said all was well |
+| 73 | A3 | The disk full in the middle of a page: what was written behind that half was not found again, and the store did not open |
+| 74 | A1 | The disk full in the middle of a journal entry: the store did not open to be read until there was room |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 
