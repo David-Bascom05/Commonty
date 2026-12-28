@@ -219,6 +219,11 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         viewer.made_bare(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
         return Ok(json!({ "name": "text (no hidden information).pdf", "signed": false }));
     }
+    if action["do"] == "flat" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        viewer.made_flat(&commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": "lease (form fixed).pdf", "signed": false }));
+    }
     if action["do"] == "lighter" {
         let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
         let made = viewer.made_lighter(action["low"] == true, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;

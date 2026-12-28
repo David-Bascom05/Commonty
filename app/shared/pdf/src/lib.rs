@@ -18,7 +18,7 @@ mod compare;
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
-use commonty_pdf_edit::{bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -57,6 +57,8 @@ pub enum Failure {
     Fixed(&'static str),
     /// a page (from 0) cannot be redacted: why
     Page(usize, &'static str),
+    /// the form on a page (from 0) cannot be made part of it: why
+    Form(usize, &'static str),
 }
 
 impl From<Refused> for Failure {
@@ -92,6 +94,7 @@ impl std::fmt::Display for Failure {
             Failure::Crashed => write!(f, "This PDF could not be shown."),
             Failure::Fixed(why) => write!(f, "{why}"),
             Failure::Page(n, why) => write!(f, "Page {} cannot be redacted yet: {why}.", n + 1),
+            Failure::Form(n, why) => write!(f, "The form on page {} cannot be fixed: {why}.", n + 1),
         }
     }
 }
@@ -504,12 +507,20 @@ impl Viewer {
         if !action["details"].is_null() {
             let to: [String; 4] = serde_json::from_value(action["details"].clone()).map_err(|_| Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| tell(&self.doc, &to, cancel));
-            return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
+            let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+                Refused::Cannot(_) => Failure::Fixed("This PDF is signed. Changing its details would break the signature."),
+                e => e.into(),
+            })?;
+            return Viewer::of(new, cancel);
         }
         if !action["contents"].is_null() {
             let to = action["contents"].as_array().and_then(|a| a.iter().map(entry).collect::<Option<Vec<Entry>>>()).ok_or(Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| contents(&self.doc, &to, cancel));
-            return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
+            let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+                Refused::Cannot(_) => Failure::Fixed("This PDF is signed. Changing its contents list would break the signature."),
+                e => e.into(),
+            })?;
+            return Viewer::of(new, cancel);
         }
         if action["marks"].is_null() {
             if !guests.is_empty() {
@@ -657,6 +668,16 @@ impl Viewer {
     pub fn made_bare(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure> {
         let make = std::panic::AssertUnwindSafe(|| bared(&self.doc, cancel).map(|d| d.data().to_vec()));
         Ok(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??)
+    }
+
+    /// A copy with its form made part of the pages: the answers seen as they are, and no field left
+    pub fn made_flat(&self, cancel: &Cancel) -> Result<Vec<u8>, Failure> {
+        let make = std::panic::AssertUnwindSafe(|| flat(&self.doc, cancel).map(|d| d.data().to_vec()));
+        std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::Cannot(_) => Failure::Fixed("This PDF has no form."),
+            Refused::CannotOn(page, why) => Failure::Form(page, why),
+            e => e.into(),
+        })
     }
 
     /// Where its form is filled in, page by page, and whether the form would

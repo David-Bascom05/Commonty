@@ -220,7 +220,10 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign h
   of others, and takes any field off. The total is that same line, so other programs add it up too. A name is made one of a kind,
   as a form asks. Fields are in Helvetica with a thin grey edge. Taking off one with an answer writes the file anew without it.
   A signed PDF is refused.
-- One of several to tick, other fonts and colours for a field, and fixing a form's answers into the page, are not built.
+- `flat.rs` makes a form part of its pages, in a copy (Save with the form fixed, under More): what each field shows is drawn into the page, in its own
+  look or, where the file has none, in ours. Fields, their scripts, signatures and hidden answers go, and the file is written anew without them. A button
+  meant for the screen alone is left out. Comments stay as they are. An answer that cannot be drawn is refused, with its page, and never dropped.
+- One of several to tick, and other fonts and colours for a field, are not built.
 
 ## A password (`lock.rs`)
 
@@ -318,7 +321,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Highlights, notes, drawing, shapes, stamps, answers | yes | yes | same |
 | Forms filled in | yes | yes | same, with sums; no other scripts are run |
 | Form fields made | yes | ? | different: no "one of several" buttons |
-| Form made part of the page | yes | yes | missing |
+| Form made part of the page | yes | yes | same, in a copy (`flat.rs`) |
 | Signed by drawing | yes | yes | same |
 | Signed with a certificate | yes | yes | waits for the owner |
 | Blacked out for good | yes | yes | same: the words, pictures and earlier versions under a box are gone, and it says what is still said elsewhere |
@@ -337,7 +340,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | To and from Word, Excel | yes | yes | not here: belongs to the documents app |
 | Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
 
-What is missing and needs no library, most used first: the form made part of the page, blank pages found and pages put in twice,
+What is missing and needs no library, most used first: blank pages found and pages put in twice,
 pages as pictures and pictures as a PDF, attachments, several pages on a sheet, pictures of a page moved.
 
 ## What it does not do

@@ -50,7 +50,8 @@ pub fn tell(doc: &Document, to: &[String; 4], cancel: &Cancel) -> Result<Documen
     if to.iter().any(|s| s.chars().count() > MOST_SAID || s.chars().any(char::is_control)) {
         return Err(Refused::TooMuch);
     }
-    let (root, pages) = whole_tree(doc, cancel)?;
+    let (_, pages) = whole_tree(doc, cancel)?;
+    let root = doc.root().ok_or(Refused::OtherFile)?;
     // the name of the object it is in cannot be changed by an update that leaves the trailer as it is
     let Some(at) = doc.trailer().get(&key("Info")).and_then(Object::as_ref).filter(|r| doc.locate(r.num).is_some()) else {
         return anew(doc, &to, cancel);

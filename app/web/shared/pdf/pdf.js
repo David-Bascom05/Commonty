@@ -123,6 +123,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     { label: "Page numbers", icon: "text", open: () => openRuns("numbers") },
     { label: "Watermark", icon: "stamp", open: () => openRuns("watermark") },
     { label: "Details", icon: "info", open: () => openDetails() },
+    { label: "Save with the form fixed", icon: "form", form: true, open: () => ask({ do: "flat" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) },
     { label: "Save a smaller copy", icon: "download", open: () => lightCopy({ ask, onSaved: saved }) },
     { label: "Save with a password", icon: "padlock", open: () => lockCopy({ ask, onSaved: saved }) },
     { label: "Save without the password", icon: "key", secret: true, open: () => ask({ do: "unlocked" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) }];
@@ -132,7 +133,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
         ...(it.key ? { checked: mode?.key === it.key, many: true } : {}), onpick: () => choose(it) })), { label: g.label });
     }
     m.menuButton(also, () => [lists, remarks, copies, prints].filter((b) => !b.none && b.hidden).map((b) => ({ label: b.label, icon: b.icon, disabled: b.disabled, onpick: () => b.does() }))
-      .concat(wholes.filter((it) => (!it.secret || secret) && (!it.many || sizes.length > 1)).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
+      .concat(wholes.filter((it) => (!it.secret || secret) && (!it.many || sizes.length > 1) && (!it.form || !fills.none)).map((it) => ({ label: it.label, icon: it.icon, disabled: !sizes.length, onpick: () => choose(it) }))), { label: "More", align: "end" });
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;

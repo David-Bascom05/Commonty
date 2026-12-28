@@ -63,6 +63,8 @@ To answer it, choose **Answer** there, write, and choose **Change** and then **S
 
 A total adds itself up while you type. Some forms work a box out in a way Commonty does not know. They say so when you open them, and you fill that box in yourself.
 
+To send a filled-in form so that nobody changes the answers by accident, choose **More** and **Save with the form fixed**. You get a copy with the answers as part of the page. The original can still be filled in.
+
 ## Make a form
 
 1. Choose **Add fields** in the bar, and pick what to add: **Text**, **Several lines**, **Tick box**, **List** or **Total**.

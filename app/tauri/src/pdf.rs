@@ -51,8 +51,8 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "addable" {
         return addable(device, action);
     }
-    if action["do"] == "bared" {
-        return bared(device, action);
+    if action["do"] == "bared" || action["do"] == "flat" {
+        return copied(device, action);
     }
     if action["do"] == "past" {
         return past(device, action);
@@ -207,13 +207,14 @@ fn own_files(device: &Device, action: &Value, endings: &[&str]) -> Result<Value,
     Ok(json!(names))
 }
 
-/// A copy without what its pages do not show, beside the original
-fn bared(device: &Device, action: &Value) -> Result<Value, String> {
+/// A copy beside the original: without what its pages do not show ("bared"), or with its form made part of them ("flat")
+fn copied(device: &Device, action: &Value) -> Result<Value, String> {
     let (_, viewer, kept) = own(device, action)?;
     let cancel = commonty_pdf::Cancel::new();
-    let bytes = viewer.made_bare(&cancel).map_err(|e| e.to_string())?;
+    let (bytes, what) = if action["do"] == "flat" { (viewer.made_flat(&cancel), "form fixed") } else { (viewer.made_bare(&cancel), "no hidden information") };
+    let bytes = bytes.map_err(|e| e.to_string())?;
     let name = device.by("pdf").with_client_mut(|c| {
-        let name = beside(c, &kept.name, "no hidden information");
+        let name = beside(c, &kept.name, what);
         c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
         Ok(name)
     })?;
@@ -564,6 +565,14 @@ mod tests {
         assert!(fill(&json!(id), &json!("x"), "Zoë").is_err() && fill(&json!(id), &json!(1), "Zoë").is_err());
         assert_eq!(heads(&d), 1);
         let out = fill(&json!(id), &field["of"], "Zoë").unwrap();
+        assert_eq!(of(&out["session"])["value"], json!("Zoë"));
+        // a copy with the answer part of the page, and the original still to be filled in
+        let got = handle(&d, &json!({ "do": "flat", "session": out["session"] })).unwrap();
+        assert_eq!(got, json!({ "name": "lease (form fixed).pdf", "signed": false }));
+        let copy = json!(open_file(&d, "Taxes/lease (form fixed).pdf".into()).unwrap());
+        assert_eq!(handle(&d, &json!({ "do": "info", "session": copy })).unwrap()["form"], json!(false));
+        assert!(handle(&d, &json!({ "do": "text", "session": copy, "page": 2 })).unwrap().to_string().contains("Zo"));
+        assert!(handle(&d, &json!({ "do": "flat", "session": copy })).unwrap_err().contains("has no form"));
         assert_eq!(of(&out["session"])["value"], json!("Zoë"));
         d.with_client(|c| {
             assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first));
