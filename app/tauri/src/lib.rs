@@ -519,6 +519,7 @@ pub fn run() {
                     #[cfg(target_os = "android")]
                     commonty_app_photos::photos_phone::send(&device);
                     device.photos_resume();
+                    device.photos_file_in();
                 });
             }
 

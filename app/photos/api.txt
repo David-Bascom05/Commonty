@@ -8,6 +8,7 @@ crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
 crate: pub mod photos_draft
+crate: pub mod photos_filing
 crate: pub mod photos_fit
 crate: pub mod photos_glance
 crate: pub mod photos_import
@@ -47,6 +48,7 @@ crate::photos: impl<'a> Sending<'a>
 crate::photos: impl<'a> Sending<'a> :: pub fn new(d: &'a Device) -> Sending<'a>
 crate::photos: pub enum Bring
 crate::photos: pub enum Bring :: Big(Picked, Upload)
+crate::photos: pub enum Bring :: Parts(Parts, Upload)
 crate::photos: pub enum Bring :: Whole(Upload)
 crate::photos: pub fn app_origin(origin: &str) -> bool
 crate::photos: pub fn fit_size(dims: &str) -> Option<(u32, u32)>
@@ -82,6 +84,7 @@ crate::photos: pub trait PhotosExt :: fn photos_warm_videos(&self, action: &Valu
 crate::photos: pub trait PhotosExt :: fn photos_weekly(&self)
 crate::photos: pub trait PhotosExt :: fn video_bytes(&self, path: &str, start: u64, len: u64) -> Result<Played, String>
 crate::photos: pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool)
+crate::photos: pub type Parts = Box<dyn Fn() -> std::io::Result<Box<dyn store::ReadSeek>> + Send + Sync>
 crate::photos: pub use commonty_app_device::played::Played
 crate::photos_agent: #[derive(Default)] pub struct Originals
 crate::photos_agent: impl Drop for Counts
@@ -138,6 +141,11 @@ crate::photos_draft: pub fn keep_on(on: &Locals, lib: Option<&Library>, id: &[u8
 crate::photos_draft: pub fn of(lib: &Photos, id: &[u8; 32]) -> Result<Option<Draft>, String>
 crate::photos_draft: pub fn saved(lib: &Photos, id: &[u8; 32], recipe: Option<&Recipe>) -> Result<(), String>
 crate::photos_draft: pub fn tidy(lib: &Photos) -> Result<(), String>
+crate::photos_filing: impl Drop for Turn<'_>
+crate::photos_filing: impl OfSitting for Filing
+crate::photos_filing: impl PhotosFilingExt for Device
+crate::photos_filing: pub trait PhotosFilingExt
+crate::photos_filing: pub trait PhotosFilingExt :: fn photos_file_in(&self)
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
 crate::photos_fit: impl Fitted :: pub fn close(&self)
@@ -218,6 +226,7 @@ crate::prelude: pub use crate::photos::PhotosExt
 crate::prelude: pub use crate::photos_agent::PhotosAgentExt
 crate::prelude: pub use crate::photos_albums::PhotosAlbumsExt
 crate::prelude: pub use crate::photos_backup::PhotosBackupExt
+crate::prelude: pub use crate::photos_filing::PhotosFilingExt
 crate::prelude: pub use crate::photos_import::PhotosImportExt
 crate::prelude: pub use crate::photos_mend::PhotosMendExt
 crate::prelude: pub use crate::photos_phone::PhotosPhoneExt
