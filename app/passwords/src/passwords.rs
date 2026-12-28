@@ -5,15 +5,17 @@
 //! events, through the `Shell` the window gives it
 use commonty_app_device::device::Device;
 use commonty_app_device::devkey::DEVICE_KEY;
+use commonty_app_device::sitting::OfSitting;
 use commonty_passwords::api::Host;
 use commonty_passwords::sso::App;
-use commonty_passwords::vault::{Store, Stored};
+use commonty_passwords::vault::{attachment_of, names, Store, Stored};
 use commonty_passwords::Passwords;
 use commonty_app_device::saves::{NotSaved, Saves, Stamp, MOST_BYTES};
 use commonty_storage::client::Client;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 /// Where the records live in the member's storage
 pub const FOLDER: &str = ".commonty/passwords/";
@@ -311,6 +313,107 @@ pub fn start(device: &Device, shell: Arc<dyn Shell>) {
     if device.settings().passwords {
         p.start_if_set_up();
     }
+}
+
+// The files of attachments no entry names any more, and since when this device
+// knows it, in this sitting: a lock forgets it, and the next one begins anew
+#[derive(Default)]
+struct Unnamed(BTreeMap<String, Instant>);
+impl OfSitting for Unnamed {
+    const APP: &'static str = "passwords";
+}
+
+// An entry goes at once, its attachments' files only later: another device may
+// have put it back, or changed it, without this one having heard. So a file
+// goes after a sync that began when nothing named it any more, in which the
+// boxes answered and every other device's files were read (`heard`), and
+// nothing names it still. Until then it stays, and is looked at again after
+// the next sync: nobody is told, nothing waits
+pub(crate) fn let_files_go(device: &Device) {
+    device.behind("passwords", |s| {
+        let d = s.device();
+        let heard = d.heard_whole();
+        // out of the memory while it is worked on: the storage takes its time
+        let Some(mut noted) = s.memory(|u: &mut Unnamed| std::mem::take(&mut u.0)) else { return };
+        let known = &mut noted;
+        // nothing to write, most of the time: looked at on a copy. What is only
+        // on a box is read here too, where nobody waits for it
+        if d.with_client(|c| Ok(look_for_unnamed(c, known, heard, true) && entries_read(c))) == Ok(true) {
+            if let Err(e) = d.by("passwords").with_client_lent(|c| drop_unnamed(c, known, heard, &|| entry_waits(d))) {
+                eprintln!("attachments nothing names stay for now: {e}");
+            }
+        }
+        s.memory(|u: &mut Unnamed| u.0 = noted);
+    });
+}
+
+// Whether every version of every entry could be read, and so is on this device
+fn entries_read(c: &Client) -> bool {
+    c.list_under(&format!("{FOLDER}items/")).iter().flat_map(|l| c.heads_of(&l.path)).all(|v| c.read_version(&v).is_ok())
+}
+
+// Notes what is not named now; whether any of it may go. Boxes are asked only
+// with `ask`; what is not read counts as naming a file
+fn look_for_unnamed(c: &Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>, ask: bool) -> bool {
+    let now = Instant::now();
+    let files: BTreeSet<String> = c.list_under(&format!("{FOLDER}files/")).into_iter().map(|l| l.path).collect();
+    let unnamed: BTreeSet<String> = files.into_iter().filter(|p| was_named(c, p, ask)).collect();
+    known.retain(|p, _| unnamed.contains(p));
+    for p in unnamed {
+        known.entry(p).or_insert(now);
+    }
+    known.values().any(|since| heard.is_some_and(|h| *since < h))
+}
+
+// Whether the entry this file belongs to named it once and does not now. A
+// file that none ever named is on its way in: its entry lists it once it is there
+fn was_named(c: &Client, file: &str, ask: bool) -> bool {
+    let Some((item, att)) = file.strip_prefix(FOLDER).and_then(attachment_of) else { return false };
+    let entry = format!("{FOLDER}items/{item}.json");
+    let now = c.heads_of(&entry);
+    let names = |v: &_| (ask || c.version_here(v)).then(|| c.read_version(v).ok()).flatten().and_then(|b| names(&b, att));
+    if now.iter().any(|v| names(v) != Some(false)) {
+        return false;
+    }
+    let before = c.versions_of(&entry);
+    if now.is_empty() { !before.is_empty() } else { before.iter().any(|v| !v.deleted && names(v) == Some(true)) }
+}
+
+// Whether an entry saved here is not in storage yet, which cannot say then what
+// it names
+fn entry_waits(d: &Device) -> Result<bool, String> {
+    Ok(!d.saves("passwords").here(&format!("{FOLDER}items/"))?.is_empty())
+}
+
+fn drop_unnamed(c: &mut Client, known: &mut BTreeMap<String, Instant>, heard: Option<Instant>, waits: &dyn Fn() -> Result<bool, String>) -> Result<(), String> {
+    if !look_for_unnamed(c, known, heard, false) {
+        return Ok(());
+    }
+    // every version of every entry, Trash and conflict copies too: one that
+    // cannot be read may name any of them
+    let mut entries = Vec::new();
+    for l in c.list_under(&format!("{FOLDER}items/")) {
+        let v = c.heads_of(&l.path).into_iter().find(|v| v.id == l.version).ok_or("an entry changed while it was read")?;
+        // a save would wait for the box
+        if !c.version_here(&v) {
+            return Err("an entry is not on this device".into());
+        }
+        entries.push(c.read_version(&v).map_err(|e| e.to_string())?);
+    }
+    // asked last: one saved while these were read counts too
+    if waits()? {
+        return Err("an entry is not in storage yet".into());
+    }
+    for file in known.iter().filter(|(_, since)| heard.is_some_and(|h| **since < h)).map(|(p, _)| p.clone()).collect::<Vec<_>>() {
+        let Some((_, att)) = file.strip_prefix(FOLDER).and_then(attachment_of) else { continue };
+        if entries.iter().all(|e| names(e, att) == Some(false)) {
+            for v in c.heads_of(&file) {
+                c.delete_version(&file, v.id).map_err(|e| e.to_string())?;
+            }
+            known.remove(&file);
+        }
+    }
+    c.save().map_err(|e| e.to_string())
 }
 
 // Trash, and the passwords made before, are looked through behind the window,
@@ -1402,32 +1505,281 @@ mod tests {
         assert_eq!(shown(&a), ["new", "phone"]);
     }
 
-    // An item deleted while a copy of it stays: the copy's files stay too
+    // an entry with one attachment, there on both devices; its id and the file's name
+    fn with_a_deed(a: &Mine, b: &Mine) -> (String, String) {
+        let mut v = Vault::load(a).unwrap();
+        let id = v.create(a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        let att = "ab".repeat(16);
+        v.add_attachment(a, &id, &att, "deed.pdf", b"the deed").unwrap();
+        a.sync();
+        b.sync();
+        (id.clone(), format!("files/{id}/{att}"))
+    }
+
+    // a device's sitting: what it knows to be unnamed, and its syncs, each
+    // followed by the look at the files, as in the app
+    struct Sitting<'a>(&'a Mine, BTreeMap<String, Instant>, Option<Instant>);
+    impl Sitting<'_> {
+        fn device(&self) -> &Device {
+            let Laptop(_, d) = self.0 else { unreachable!("only the laptop looks") };
+            d
+        }
+        fn sync(&mut self) {
+            let began = Instant::now();
+            let d = self.device();
+            let whole = d.with_client_mut(|c| {
+                commonty_app_device::saves::folder(&d.storage_dir()).give(c, true);
+                c.sync().map(|s| s.whole).map_err(|e| e.to_string())
+            });
+            if whole.unwrap() {
+                self.2 = Some(began);
+            }
+            self.look().unwrap();
+        }
+        fn look(&mut self) -> Result<(), String> {
+            let (d, heard) = (self.device().clone(), self.2);
+            let ready = d.with_client(|c| Ok(look_for_unnamed(c, &mut self.1, heard, true) && entries_read(c)))?;
+            if ready { d.with_client_lent(|c| drop_unnamed(c, &mut self.1, heard, &|| entry_waits(&d))) } else { Ok(()) }
+        }
+    }
+
+    // An entry put back while a sync has the storage, or while the files are
+    // looked at: it waits here, storage still says that nothing names its file
+    #[test]
+    fn an_attachment_stays_while_an_entry_that_waits_names_it() {
+        for during in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, b) = two_devices(tmp.path());
+            let (id, file) = with_a_deed(&a, &b);
+            let mut screen = Vault::load(&a).unwrap();
+            let mut here = Sitting(&a, BTreeMap::new(), None);
+            here.sync();
+            let name = format!("items/{id}.json");
+            let entry = a.get(&name).unwrap();
+            screen.purge(&a, &id).unwrap();
+            // noted, and the next look may let it go
+            here.sync();
+            assert_eq!(here.1.len(), 1);
+            here.2 = Some(Instant::now());
+            let d = here.device().clone();
+            if during {
+                let put_back = || {
+                    a.put(&name, &entry).unwrap();
+                    entry_waits(&d)
+                };
+                let heard = here.2;
+                let e = d.with_client_lent(|c| drop_unnamed(c, &mut here.1, heard, &put_back)).unwrap_err();
+                assert!(e.contains("not in storage yet"), "{e}");
+            } else {
+                commonty_app_device::testing::with_a_sync_out(&d, || a.put(&name, &entry).unwrap());
+                here.look().unwrap();
+            }
+            for _ in 0..3 {
+                here.sync();
+                b.sync();
+            }
+            for x in [&a, &b] {
+                assert_eq!(Vault::load(x).unwrap().attachment(x, &id, &"ab".repeat(16)).unwrap().1, b"the deed", "during {during}");
+            }
+        }
+    }
+
+    // An entry deleted for good is gone at once; its file only after a sync
+    // that began later. One the phone put back meanwhile, before it had heard
+    // of the deletion or after, has its attachment still
+    #[test]
+    fn an_attachment_stays_while_any_device_names_it() {
+        for back in ["never", "before it heard", "after it heard"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, b) = two_devices(tmp.path());
+            let (id, file) = with_a_deed(&a, &b);
+            let mut screen = Vault::load(&a).unwrap();
+            screen.trash(&a, &id, true).unwrap();
+            a.sync();
+            b.sync();
+            let mut phone = Vault::load(&b).unwrap();
+            let mut here = Sitting(&a, BTreeMap::new(), None);
+            here.sync();
+            Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+            assert!(Vault::load(&a).unwrap().all_items().is_empty(), "gone for the person at once");
+            here.look().unwrap();
+            assert_eq!(a.get(&file).unwrap(), b"the deed", "a sync from before it was let go is none ({back})");
+            if back == "after it heard" {
+                a.sync();
+                b.sync();
+            }
+            if back != "never" {
+                // from its screen, which shows the entry still
+                phone.trash(&b, &id, false).unwrap();
+            }
+            b.sync();
+            for _ in 0..3 {
+                here.sync();
+                b.sync();
+            }
+            for d in [&a, &b] {
+                let left = Vault::load(d).unwrap();
+                if back == "never" {
+                    assert!(left.all_items().is_empty() && d.get(&file).is_err());
+                } else {
+                    let att = file.rsplit('/').next().unwrap();
+                    assert_eq!(left.attachment(d, &id, att).unwrap().1, b"the deed", "{back}");
+                }
+            }
+        }
+    }
+
+    // A conflict copy names the file: it stays with it, and the last one takes
+    // it along. An entry that cannot be read may name any file
     #[test]
     fn a_file_a_copy_still_names_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let (a, b) = two_devices(tmp.path());
-        let mut v = Vault::load(&a).unwrap();
-        let id = v.create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
-        let att = "ab".repeat(16);
-        v.add_attachment(&a, &id, &att, "deed.pdf", b"the deed").unwrap();
-        a.sync();
-        b.sync();
+        let (id, file) = with_a_deed(&a, &b);
         Vault::load(&b).unwrap().update(&b, &id, login("phone"), None).unwrap();
-        v.update(&a, &id, login("laptop"), None).unwrap();
-        a.sync();
+        Vault::load(&a).unwrap().update(&a, &id, login("laptop"), None).unwrap();
         b.sync();
-        a.sync();
-        let mut v = Vault::load(&a).unwrap();
-        v.purge(&a, &id).unwrap();
-        let left = Vault::load(&a).unwrap().all_items();
-        assert_eq!(left.len(), 1);
-        assert_eq!(attachments(&left[0].0)[0]["id"], att.as_str());
-        assert_eq!(a.get(&format!("files/{id}/{att}")).unwrap(), b"the deed");
-        // the last one takes it along
-        let id = left[0].0["id"].as_str().unwrap().to_string();
+        let mut here = Sitting(&a, BTreeMap::new(), None);
+        here.sync();
         Vault::load(&a).unwrap().purge(&a, &id).unwrap();
-        assert!(a.get(&format!("files/{id}/{att}")).is_err());
+        for _ in 0..3 {
+            here.sync();
+        }
+        let left = Vault::load(&a).unwrap().all_items();
+        assert_eq!((left.len(), &attachments(&left[0].0)[0]["id"]), (1, &json!("ab".repeat(16))));
+        assert_eq!(a.get(&file).unwrap(), b"the deed");
+        let copy = left[0].0["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().purge(&a, &copy).unwrap();
+        let broken = "items/00000001-0000-4000-8000-000000000000.json";
+        a.put(broken, b"{").unwrap();
+        for _ in 0..3 {
+            here.sync();
+        }
+        assert_eq!(a.get(&file).unwrap(), b"the deed", "one entry cannot be read");
+        a.delete(broken).unwrap();
+        here.sync();
+        assert!(a.get(&file).is_err());
+    }
+
+    // An attachment taken off its entry goes in the same way; one the phone's
+    // version still lists stays, and so does one on its way in, which nothing
+    // has listed yet
+    #[test]
+    fn an_attachment_taken_off_goes_when_no_version_lists_it() {
+        for changed in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, b) = two_devices(tmp.path());
+            let (id, file) = with_a_deed(&a, &b);
+            let coming = format!("files/{id}/{}", "cd".repeat(16));
+            a.put(&coming, b"on its way").unwrap();
+            if changed {
+                Vault::load(&b).unwrap().update(&b, &id, login("phone"), None).unwrap();
+            }
+            Vault::load(&a).unwrap().remove_attachment(&a, &id, &"ab".repeat(16)).unwrap();
+            assert!(a.get(&file).is_ok());
+            b.sync();
+            let mut here = Sitting(&a, BTreeMap::new(), None);
+            for _ in 0..3 {
+                here.sync();
+            }
+            assert_eq!(a.get(&file).is_ok(), changed);
+            assert_eq!(a.get(&coming).unwrap(), b"on its way");
+        }
+    }
+
+    // what the app's loop does behind the window, a moment after a save
+    #[cfg(unix)]
+    fn in_storage(d: &Device) {
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+    }
+
+    // In the app: a box that says nothing takes nothing, however often it is
+    // tried, nor does a sync of an earlier sitting; once it answers, the file goes
+    #[cfg(unix)]
+    #[test]
+    fn a_silent_box_lets_no_attachment_go() {
+        use commonty_app_device::testing::{until_whole, with_slow_box};
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        let s = super::DeviceStore(Arc::new(OneDevice(d.clone())));
+        let mut v = Vault::load(&s).unwrap();
+        let id = v.create(&s, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        let att = "ab".repeat(16);
+        v.add_attachment(&s, &id, &att, "deed.pdf", b"the deed").unwrap();
+        in_storage(&d);
+        until_whole(&d);
+        let file = format!("files/{id}/{att}");
+        let looked = |what: &str| {
+            super::let_files_go(&d);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(s.get(&file).unwrap(), b"the deed", "{what}");
+        };
+        slow.refuse(Some("index/"));
+        v.purge(&s, &id).unwrap();
+        in_storage(&d);
+        for _ in 0..3 {
+            looked("not heard");
+            assert!(!d.sync_whole().unwrap());
+        }
+        looked("a silent box");
+        slow.refuse(None);
+        until_whole(&d);
+        let t = Instant::now();
+        while s.get(&file).is_ok() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(10), "it never went");
+            super::let_files_go(&d);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    // Entries that are only on a box which says nothing: a save waits for none
+    // of them, the file stays, and goes once they can be read
+    #[cfg(unix)]
+    #[test]
+    fn a_save_waits_for_no_entry_read_to_let_a_file_go() {
+        use commonty_app_device::testing::{let_go, until_whole, with_slow_box};
+        use std::time::Duration;
+        let start = Instant::now();
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        let s = super::DeviceStore(Arc::new(OneDevice(d.clone())));
+        let mut v = Vault::load(&s).unwrap();
+        v.create(&s, login("stays")).unwrap();
+        let id = v.create(&s, login("goes")).unwrap()["id"].as_str().unwrap().to_string();
+        let att = "ab".repeat(16);
+        v.add_attachment(&s, &id, &att, "deed.pdf", b"the deed").unwrap();
+        let file = format!("{}files/{id}/{att}", super::FOLDER);
+        let there = || d.with_client(|c| Ok(c.list_under(&file).len())).unwrap() == 1;
+        in_storage(&d);
+        until_whole(&d);
+        v.purge(&s, &id).unwrap();
+        in_storage(&d);
+        // noted before that sync began, so this look may let it go
+        d.this_sitting().unwrap().memory(|u: &mut super::Unnamed| u.0.insert(file.clone(), start)).unwrap();
+        assert!(let_go(&d.dir) > 0 && there());
+        slow.hold();
+        super::let_files_go(&d);
+        let t = Instant::now();
+        while slow.waiting() == 0 {
+            assert!(t.elapsed() < Duration::from_secs(20), "no entry was asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let saver = d.clone();
+        std::thread::spawn(move || tell.send(saver.by("passwords").save_file(&format!("{}items/00000002-0000-4000-8000-000000000000.json", super::FOLDER), b"{}")));
+        // less than the 2 s after which a call to the box is given up
+        let saved = told.recv_timeout(Duration::from_millis(1500));
+        let stayed = there();
+        slow.release();
+        saved.expect("a save waits for the box").unwrap();
+        assert!(stayed);
+        let t = Instant::now();
+        while there() {
+            assert!(t.elapsed() < Duration::from_secs(20), "it never went");
+            until_whole(&d);
+            super::let_files_go(&d);
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
