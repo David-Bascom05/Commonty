@@ -33,7 +33,7 @@ use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
 use crate::words;
 use commonty_accounts_worker::service::State;
-use commonty_mail::index::{Entry, Filter, Index, ARCHIVED, TRASHED};
+use commonty_mail::index::{REMOVED_DEVICE, Entry, Filter, Index, ARCHIVED, TRASHED};
 use commonty_mail::keys::{mail_public, secret_for};
 use commonty_mail::open::{open_mail, Me, Opened, Origin};
 use commonty_mail::sealed::Sealed;
@@ -80,13 +80,19 @@ pub(crate) fn devices_in(st: Option<&State>, a: &Key) -> Vec<Key> {
         .unwrap_or_default()
 }
 
-// the devices that sign a member's mail: those listed, and those listed once.
-// A removed device stays the member's in the log, and the mail service takes
-// nothing from it once it is removed, so what it signed was sent before
-fn signers_in(st: Option<&State>, a: &Key) -> Vec<Key> {
-    let mut all = devices_in(st, a);
-    all.extend(st.and_then(|st| rules::find(&st.signin, a).map(|i| &st.signin.accounts[i].removed)).into_iter().flatten());
-    all
+// Mail signed by a device that was removed from its member's account: theirs,
+// and marked, since who holds that device now can sign as it still
+fn mark_removed(st: Option<&State>, o: &mut Opened) {
+    let Some((a, device)) = &o.claimed else { return };
+    let removed = st.and_then(|st| rules::find(&st.signin, a).map(|i| &st.signin.accounts[i].removed));
+    if removed.is_some_and(|r| r.contains(device)) {
+        o.summary.checks.dmarc = REMOVED_DEVICE.into();
+    }
+}
+
+// whether a newer member list may still say who sent it
+fn to_check(o: &Opened) -> bool {
+    o.claimed.is_some() && o.summary.checks.dmarc != REMOVED_DEVICE
 }
 
 // An opened message kept as a file of the account's own with its entry:
@@ -116,7 +122,11 @@ pub(crate) fn entry_of(filter: &spam::Filter, opened: &Opened, username: Option<
     if entry.received == 0 {
         entry.received = commonty_app_device::device::now();
     }
-    if opened.origin == Origin::Member(*mine) && !opened.summary.sent_to.is_empty() {
+    let removed = entry.from_removed_device().then_some(opened.claimed).flatten().map(|(a, _)| a);
+    if removed.is_some() {
+        entry.from = username.unwrap_or_default().to_string();
+    }
+    if (opened.origin == Origin::Member(*mine) || removed == Some(*mine)) && !opened.summary.sent_to.is_empty() {
         entry.sent = true;
         entry.read = true;
         entry.to = opened.summary.sent_to.clone();
@@ -164,7 +174,7 @@ const NOT_CHECKED: &str = "Sender not checked yet";
 // it is shown until the list can be read again. A copy of this account's own
 // mail is not: it is one of the sent once it is judged
 fn unchecked(opened: Opened, mine: &Key) -> Option<One> {
-    if opened.claimed == Some(*mine) {
+    if opened.claimed.is_some_and(|(a, _)| a == *mine) {
         return None;
     }
     let mut entry = Entry::new(&opened, None);
@@ -303,7 +313,8 @@ fn start_of(raw: &[u8]) -> String {
 pub(crate) fn view(e: &Entry) -> MailEntry {
     // outside mail: the From header's display name, decoded, and whether it
     // dresses itself as another address
-    let (from, spoofed) = if e.member {
+    let removed = e.from_removed_device();
+    let (from, spoofed) = if e.member || removed {
         (e.from.clone(), false)
     } else {
         let name = message::display_name(&e.from);
@@ -312,6 +323,8 @@ pub(crate) fn view(e: &Entry) -> MailEntry {
     };
     let label = if e.member {
         String::new()
+    } else if removed {
+        "removed".into()
     } else if !e.unverified && e.checks.dmarc == "pass" {
         "verified".into()
     } else {
@@ -331,7 +344,7 @@ pub(crate) fn view(e: &Entry) -> MailEntry {
         read: e.read,
         spam: e.spam == Some(true),
         labels: e.labels.clone(),
-        can_reply: e.member,
+        can_reply: e.member || removed,
         sent: e.sent,
         spoofed,
         attachments: e.attachments,
@@ -485,11 +498,13 @@ impl MailExt for Device {
                 return Err(format!("this device does not have key {gen}"));
             };
             let me = Me { public: mail_public(gk), addresses: &addresses, hold_keys: &hold_keys };
-            let opened = open_mail(&secret, sealed, &me, |a| signers_in(st, a)).map_err(|e| format!("{e:?}"))?;
-            let username = match opened.origin {
-                Origin::Member(a) => st.and_then(|st| st.username(&a)),
-                _ => None,
+            let mut opened = open_mail(&secret, sealed, &me, |a| devices_in(st, a)).map_err(|e| format!("{e:?}"))?;
+            mark_removed(st, &mut opened);
+            let from = match opened.origin {
+                Origin::Member(a) => Some(a),
+                _ => opened.claimed.map(|(a, _)| a),
             };
+            let username = from.and_then(|a| st.and_then(|st| st.username(&a)));
             Ok((opened, username))
         };
         // the member list read again, once a look, for mail whose sender the
@@ -530,7 +545,7 @@ impl MailExt for Device {
                         let id = commonty_mail::member::hex(&sealed.head.id);
                         let new = !known.iter().any(|e| e.id == id) && !first.iter().any(|o| o.entry.id == id) && !arrived::waits(self, &id);
                         match new.then(|| open(c, &sealed, st.as_ref())) {
-                            Some(Ok((opened, _))) if opened.claimed.is_some() => first.extend(unchecked(opened, &account)),
+                            Some(Ok((opened, _))) if to_check(&opened) => first.extend(unchecked(opened, &account)),
                             Some(Ok((opened, username))) => {
                                 let start = words::of_text(&message::text_of(&opened.raw));
                                 let mut entry = entry_of(&filter, &opened, username.as_deref(), &account);
@@ -606,12 +621,12 @@ impl MailExt for Device {
                     continue;
                 }
                 let mut got = open(c, &sealed, st.as_ref());
-                if got.as_ref().is_ok_and(|(o, _)| o.claimed.is_some()) {
+                if got.as_ref().is_ok_and(|(o, _)| to_check(o)) {
                     let (st, answered) = newer.get_or_init(read_again);
                     if let Some(st) = st {
                         got = open(c, &sealed, Some(st));
                     }
-                    if !answered && got.as_ref().is_ok_and(|(o, _)| o.claimed.is_some()) {
+                    if !answered && got.as_ref().is_ok_and(|(o, _)| to_check(o)) {
                         if let (Ok((o, _)), false) = (got, waits.contains(&id)) {
                             arrived::wait(self, unchecked(o, &account), HELD);
                             waits.push(id);

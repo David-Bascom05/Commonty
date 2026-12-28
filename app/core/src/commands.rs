@@ -752,7 +752,8 @@ pub struct MailEntry {
     pub member: bool,
     /// outside mail: "verified" when the sender passed DMARC as Cloudflare
     /// saw it, else "unverified"; "unchecked" while a member's is still to be
-    /// checked; empty for member mail
+    /// checked, "removed" when their device was since removed from their
+    /// account; empty for member mail
     pub label: String,
     pub read: bool,
     pub spam: bool,
