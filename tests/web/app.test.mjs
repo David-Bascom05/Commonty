@@ -212,6 +212,28 @@ function hear(screen, services, focus = null) {
   return { ...did, at: view.scrollTop };
 }
 
+// Android's WebView knows popovers from 114 on: before, the cover lay over the
+// whole app and took every tap, and each status threw
+test("the cover for a lock lies over the app only while it is on, with popovers and without", () => {
+  const css = readFileSync(new URL("../../app/web/app.css", import.meta.url), "utf8");
+  assert.match(css, /^#cover:not\(\.on\) \{ display: none; \}$/m);
+  const code = text.slice(text.indexOf("const covered = "), text.indexOf('window.addEventListener("commonty-locked"'));
+  for (const popovers of [true, false]) {
+    const on = new Set(), top = [];
+    const c = { classList: { contains: (n) => on.has(n), toggle: (n, is) => (is ? on.add(n) : on.delete(n)) },
+      matches: () => { throw new SyntaxError("':popover-open' is not a valid selector"); } };
+    if (popovers) c.togglePopover = (is) => top.push(is);
+    const { cover, covered } = new Function("$", `${code}; return { cover, covered };`)(() => c);
+    cover(false);
+    assert.equal(covered(), false);
+    cover(true); cover(true);
+    assert.equal(covered(), true);
+    cover(false);
+    assert.equal(covered(), false);
+    assert.deepEqual(top, popovers ? [true, false] : []);
+  }
+});
+
 test("another device's change redraws the screen that shows it, where it was, and no other", () => {
   assert.deepEqual(hear({ service: "Pages" }, ["pages"]), { drawn: 1, own: null, bell: 0, at: 40 });
   assert.equal(hear({ service: "Commonty" }, ["home"]).drawn, 1);
