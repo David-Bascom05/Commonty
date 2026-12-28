@@ -119,6 +119,8 @@ crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8;
 crate::pages::sync_: pub trait Objects :: fn stamps(&self, _prefix: &str) -> HashMap<String, (u64, u64)>
 crate::pages::table: pub const MAX_CELLS: usize
 crate::pages::table: pub const NOTE: &str
+crate::pages::written: impl Pages
+crate::pages::written: impl Pages :: pub fn written_at_once(&mut self, db: &str, row: &str, column: &str, here: &Value, device: DeviceKey, there: &Value) -> Result<(), String>
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: impl Objects for Fetched<'_>

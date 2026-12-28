@@ -118,7 +118,21 @@ crate: pub fn loro_json(v: &LoroValue) -> serde_json::Value
 crate: pub fn loro_to_value(v: &LoroValue) -> Value
 crate: pub fn value_to_loro(v: &Value) -> LoroValue
 crate: pub struct Doc
+crate: pub use both::Write
 crate: pub use undo::
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub at: i64
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub counter: i32
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub key: String
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub lost: bool
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub of: String
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub peer: u64
+crate::both: #[derive(Clone, Debug, PartialEq)] pub struct Write :: pub value: Json
+crate::both: impl Doc
+crate::both: impl Doc :: pub fn put_written(&mut self, of: &str, peer: u64, counter: i32) -> Result<Write, Error>
+crate::both: impl Doc :: pub fn settle(&mut self) -> Result<bool, Error>
+crate::both: impl Doc :: pub fn writes(&self, of: Option<&str>) -> Result<Vec<Write>, Error>
+crate::both: impl Op
 crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone
 crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone :: pub at: Option<(String, usize)>
 crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone :: pub other: Vec<(String, String, String)>
