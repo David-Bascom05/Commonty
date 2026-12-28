@@ -884,7 +884,7 @@ fn mail(action: Value) -> Result<Value, String> {
             Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "colours": if LABEL_RED.load(std::sync::atomic::Ordering::Relaxed) { json!({ "boxes": "red" }) } else { json!({}) }, "addresses": ["david", "shopping.k7d2", "bank.p4x9"], "folders": [{ "name": "House", "unread": 0 }, { "name": "House/Orders", "unread": 2 }] }))
         }
         "labelColour" => {
-            LABEL_RED.store(a["colour"] == "red", std::sync::atomic::Ordering::Relaxed);
+            LABEL_RED.store(action["colour"] == "red", std::sync::atomic::Ordering::Relaxed);
             Ok(json!({ "ok": true }))
         }
         "move" => {
