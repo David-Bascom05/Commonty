@@ -426,6 +426,19 @@ The 0.12 app, for one release:
   discovery, publishing one's own packages and rejoin requests use use.
   Clients also check pending-removal restrictions when replaying access
   history; private email holds are enforced by the users Worker.
+  The controller (computers, game servers, jobs, boxes) asks the same: from
+  the ask on, whoever asked, the device lists what the account has, stops
+  computers and game servers, pauses a box and stops or cancels jobs. It
+  starts, makes, changes, deletes, restores and grants nothing, and is told
+  why; an operation has its place by name (`authority::stays_open`), and one
+  without a place is not open. Once removed it asks nothing. What runs goes
+  on, the account's other devices ask as before, and a removal called off or
+  contested gives the device all of it back.
+  Before the controller's release of 26 December 2026, it did not look
+  whether a removal was waiting: a device asked to be removed could go on
+  making, changing and deleting computers and games, sending jobs and adding
+  boxes until its removal was finished. A device already removed could still
+  read, and cancel, the jobs it had sent itself. Both are mended since then.
 
   ```
   state of the way             use  sign-in  contest  dispute  remove  grant  redirect  witness

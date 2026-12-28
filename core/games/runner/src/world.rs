@@ -36,6 +36,16 @@ fn world_files(game: &Game, server: &Folder) -> std::io::Result<Vec<(String, u64
     Ok(out)
 }
 
+/// The folders a backup leaves out though the server has files of its own in
+/// them, for its owner to be told
+pub fn left_out(game: &Game, server: &Folder) -> std::io::Result<Vec<&'static str>> {
+    if !game.world.is_empty() {
+        return Ok(vec![]);
+    }
+    let own = shipped::own(server)?;
+    Ok(NOT_WORLD.iter().copied().filter(|n| own.iter().any(|(path, _)| within(path, n))).collect())
+}
+
 /// The game's own settings files, as its recipe names them
 fn settings(game: &Game) -> impl Iterator<Item = &str> {
     game.recipe.files.as_object().into_iter().flat_map(|o| o.keys()).map(|p| p.trim_start_matches('/')).filter(|p| commonty_games_core::catalogue::is_inside(p))
@@ -199,7 +209,7 @@ pub fn restore(game: &Game, server: &Folder, saves: &Folder, n: u64) -> std::io:
     if !saves.exists(&format!("{dir}/.complete")) {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no complete save by that number"));
     }
-    shipped::put_back(server)?;
+    shipped::play(server)?;
     for w in &game.world {
         server.remove(w)?;
     }
@@ -328,6 +338,22 @@ mod tests {
         // a note that can't be read leaves nothing out
         server.write(".commonty/installed.json", b"{").unwrap();
         assert_eq!(got(), ["Game/big.pak", "Game/config.ini", "Game/more.pak", "Saves/a.sav", "start.sh"]);
+    }
+
+    #[test]
+    fn what_a_backup_leaves_out_on_purpose_is_named() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Folder::open(&tmp.path().join("server")).unwrap();
+        let mut game = bundled().game("barotrauma").unwrap().clone();
+        game.world.clear();
+        shipped::begin(&server).unwrap();
+        server.write("Engine/core.pak", b"x").unwrap();
+        shipped::end(&server).unwrap();
+        assert!(left_out(&game, &server).unwrap().is_empty(), "the install's own is no loss");
+        server.write("Engine/Saved/a.log", b"x").unwrap();
+        server.write(".cache/x", b"x").unwrap();
+        server.write("Saves/a.sav", b"x").unwrap();
+        assert_eq!(left_out(&game, &server).unwrap(), [".cache", "Engine"]);
     }
 
     // one installed before there was a note: all of it, as before, an update too
