@@ -3,7 +3,7 @@
 //! none that gives the network key, takes one, or names a record
 use crate::{carry, Forward, Joins};
 use commonty_agent::frame::{self, Frame};
-use commonty_agent::ipc::{self, Halves, Listener, Stream};
+use commonty_agent::ipc::{self, Closer, Halves, Listener, Stream};
 use commonty_network::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -83,7 +83,7 @@ fn answer(s: &Stream, inside: &Inside) -> io::Result<()> {
     let Frame::Json(b) = frame::read(&mut from, MOST_ASKED)? else { return Err(io::ErrorKind::InvalidData.into()) };
     let r = match serde_json::from_slice::<Ask>(&b) {
         Err(_) => Err("no such request".to_string()),
-        Ok(Ask::State) => Ok(json!({ "key": inside.router.key().hex(), "status": inside.joins.status(Some(&inside.router)) })),
+        Ok(Ask::State) => Ok(json!({ "key": inside.router.key().hex(), "release": crate::drive::carrying::release(), "status": inside.joins.status(Some(&inside.router)) })),
         Ok(Ask::Forward { name, port, local }) => inside.joins.forward_at(&name, port, local).map(|f| json!(f)),
         Ok(Ask::Unforward { local }) => inside.joins.unforward(local).map(|()| json!({})),
         Ok(Ask::System { on }) => inside.joins.set_system(on).map(|()| json!({})),
@@ -128,10 +128,11 @@ pub fn ask(at: &Path, a: &Ask) -> io::Result<Result<Value, String>> {
     asked(at, a).map(|(r, ..)| r)
 }
 
-/// A connection to a name and port on a network: ended when both are dropped
-pub fn connect(at: &Path, name: &str, port: u16) -> io::Result<Result<Halves, String>> {
-    let (r, _, halves) = asked(at, &Ask::Connect { name: name.into(), port })?;
-    Ok(r.map(|_| halves))
+/// A connection to a name and port on a network: ended when both halves are
+/// dropped, or by whoever holds the closer
+pub fn connect(at: &Path, name: &str, port: u16) -> io::Result<Result<(Halves, Closer), String>> {
+    let (r, s, halves) = asked(at, &Ask::Connect { name: name.into(), port })?;
+    Ok(r.map(|_| (halves, s.closer())))
 }
 
 /// A forward the service was asked for

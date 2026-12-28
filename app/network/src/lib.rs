@@ -8,6 +8,7 @@
 //!   on Linux, made by a helper the person approves (polkit), then opened
 //!   unprivileged; Android's VpnService, one interface for all of them.
 
+pub mod drive;
 // the service, on Linux so far (docs/design/network-locked.md, Releases)
 #[cfg(target_os = "linux")]
 pub mod door;
@@ -72,7 +73,7 @@ impl Settings {
         }
     }
 
-    fn write(&self, dir: &Path) -> Result<(), String> {
+    pub(crate) fn write(&self, dir: &Path) -> Result<(), String> {
         let b = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         kept::write(&dir.join(SETTINGS_FILE), &b).map_err(|e| e.to_string())
     }
@@ -521,13 +522,30 @@ mod system {
 
     // whether the interface is there for this very node
     pub fn made(router: &Router, id: &NetId, node: &str) -> bool {
-        let name = iface(id);
-        let v6 = router.networks().iter().find(|n| n.id == *id).and_then(|n| n.nodes.iter().find(|x| x.key() == node).map(|x| x.v6));
-        commonty_network::tun::ours(&name, id) == Some(true) && v6.is_some_and(|v6| commonty_network::tun::has_addr(&name, v6))
+        router.networks().iter().find(|n| n.id == *id).and_then(|n| n.nodes.iter().find(|x| x.key() == node).map(|x| x.v6)).is_some_and(|v6| carries(id, v6))
     }
 
-    // the interface made by the helper, approved by the person (pkexec asks
-    // in the system's own words), then opened here unprivileged
+    /// The interface made by the helper, approved by the person (pkexec asks
+    /// in the system's own words); whether it was
+    pub fn make(id: &NetId, v6: std::net::Ipv6Addr, v4: Option<std::net::Ipv4Addr>) -> bool {
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let name = iface(id);
+        let v4 = v4.map(|a| a.to_string()).unwrap_or_else(|| "-".into());
+        let args = ["network-helper".to_string(), "create".into(), name.clone(), hex::encode(id.0), v6.to_string(), v4];
+        let ok = std::process::Command::new("pkexec").arg(exe).args(args).status().is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("network: {name} was not made (not approved, or no polkit)");
+        }
+        ok
+    }
+
+    /// Whether an interface of that network's carries this address already
+    pub fn carries(id: &NetId, v6: std::net::Ipv6Addr) -> bool {
+        let name = iface(id);
+        commonty_network::tun::ours(&name, id) == Some(true) && commonty_network::tun::has_addr(&name, v6)
+    }
+
+    // made first if it is not there, then opened here unprivileged
     pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<(String, Held)> {
         let nets = router.networks();
         let n = nets.iter().find(|n| n.id == *id)?;
@@ -535,18 +553,12 @@ mod system {
         let name = iface(id);
         // an interface of that name is taken only when it was made for this
         // network and carries this node's address; anything else is made anew
-        let reuse = commonty_network::tun::ours(&name, id) == Some(true) && commonty_network::tun::has_addr(&name, me.v6);
+        let reuse = carries(id, me.v6);
         let fd = match reuse.then(|| commonty_network::tun::open(&name)) {
             Some(Ok(fd)) => fd,
             _ => {
-                let exe = std::env::current_exe().ok()?;
-                let v4 = me.v4.map(|a| a.to_string()).unwrap_or_else(|| "-".into());
-                let args = ["network-helper".to_string(), "create".into(), name.clone(), hex::encode(id.0), me.v6.to_string(), v4];
-                let ok = tokio::task::spawn_blocking(move || std::process::Command::new("pkexec").arg(exe).args(args).status())
-                    .await
-                    .is_ok_and(|s| s.is_ok_and(|s| s.success()));
-                if !ok {
-                    eprintln!("network: {name} was not made (not approved, or no polkit)");
+                let (id, v6, v4) = (*id, me.v6, me.v4);
+                if !tokio::task::spawn_blocking(move || make(&id, v6, v4)).await.is_ok_and(|made| made) {
                     return None;
                 }
                 commonty_network::tun::open(&name).ok()?

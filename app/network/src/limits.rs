@@ -46,6 +46,12 @@ fn made(r: libc::c_long) -> io::Result<libc::c_long> {
     if r < 0 { Err(io::Error::last_os_error()) } else { Ok(r) }
 }
 
+/// Whether this kernel has them
+pub fn offered() -> bool {
+    // SAFETY: asks for the version alone, with no attributes
+    unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<Ruleset>(), 0usize, VERSION) > 0 }
+}
+
 /// This thread from now on, and every thread and program it starts: called
 /// before there is another. `own`: the folders it may change
 pub fn only(own: &[&Path]) -> io::Result<()> {

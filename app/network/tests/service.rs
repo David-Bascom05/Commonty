@@ -315,7 +315,7 @@ async fn the_network_and_a_forward_stay_without_the_app_and_end_when_the_device_
     let name = v["status"]["networks"].as_array().unwrap().iter().flat_map(|n| n["nodes"].as_array().unwrap()).filter_map(|n| n["name"].as_str()).find(|n| n.starts_with("db.")).unwrap().to_string();
     tokio::task::block_in_place(|| {
         // the app's own connection, which ends with the app's side of it
-        let (from, into) = door::connect(&sock, &name, 5432).unwrap().unwrap();
+        let ((from, into), _) = door::connect(&sock, &name, 5432).unwrap().unwrap();
         assert_eq!(says(into, from).unwrap(), b"hello");
         assert!(door::connect(&sock, "nobody.alice.internal", 5432).unwrap().is_err());
     });

@@ -7985,7 +7985,14 @@ rec {
           {
             name = "commonty-transport";
             packageId = "commonty-transport";
-            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
           }
           {
             name = "hex";
@@ -8013,7 +8020,6 @@ rec {
           {
             name = "zeroize";
             packageId = "zeroize";
-            target = { target, features }: ("linux" == target."os" or null);
           }
         ];
         devDependencies = [
@@ -8036,10 +8042,6 @@ rec {
           {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
-          }
-          {
-            name = "ed25519-dalek";
-            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "ssh-key";

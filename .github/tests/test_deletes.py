@@ -78,6 +78,7 @@ MAY = {
     "app/music/src/catalogue/keep.rs": {OWN: "clear prune remove"},
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/nas/src/nas.rs": {OWN: "save"},
+    "app/network/src/drive/carrying.rs": {"the service's copy of the networks' records: the app holds them all, and writes them anew": "records_anew"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
     "app/passwords/src/passwords.rs": {
