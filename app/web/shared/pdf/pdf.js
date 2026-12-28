@@ -43,6 +43,7 @@ import { lightCopy } from "./lighter.js";
 import { chooseOther } from "./add.js";
 import { comparePdfs } from "./compare.js";
 import { pdfContents } from "./contents.js";
+import { attachedFiles } from "./attached.js";
 import { pdfDetails } from "./details.js";
 import { pagesAsPictures } from "./pictures.js";
 import { splitPdf } from "./split.js";
@@ -124,6 +125,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     { label: "Change the contents list", icon: "list", open: () => openContents() },
     { label: "Page numbers", icon: "text", open: () => openRuns("numbers") },
     { label: "Watermark", icon: "stamp", open: () => openRuns("watermark") },
+    { label: "Attached files", icon: "file", open: () => openAttached() },
     { label: "Details", icon: "info", open: () => openDetails() },
     { label: "Save with the form fixed", icon: "form", form: true, open: () => ask({ do: "flat" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) },
     { label: "Save a smaller copy", icon: "download", open: () => lightCopy({ ask, onSaved: saved }) },
@@ -861,6 +863,14 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
       await ask({ do: "arrange" });
       const had = await ask({ do: "details" });
       if (!closed) pdfDetails({ ask, had, onSaved: resaved, onCopy: (got) => { if (!closed) saved(got); } });
+    } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
+  }
+  async function openAttached() {
+    why.replaceChildren();
+    try {
+      await ask({ do: "arrange" });
+      const { files } = await ask({ do: "attached" });
+      if (!closed) attachedFiles({ ask, had: files, onSaved: resaved, onTaken: ({ name }) => { if (!closed) why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved in Files as “${name}”, beside the PDF.` })); } });
     } catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: String(e) })); }
   }
   async function openSplit() {

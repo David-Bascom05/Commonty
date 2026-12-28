@@ -60,6 +60,12 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "asPicture" {
         return as_picture(device, action);
     }
+    if action["do"] == "attach" || action["do"] == "detach" {
+        return attach(device, action);
+    }
+    if action["do"] == "attachment" {
+        return attachment(device, action);
+    }
     if action["do"] == "past" {
         return past(device, action);
     }
@@ -189,9 +195,51 @@ fn guests(device: &Device, action: &Value) -> Result<Guests, String> {
 
 /// The person's own PDFs, whose pages can be put into one of them; with `"pictures"`, those too, each a page
 fn addable(device: &Device, action: &Value) -> Result<Value, String> {
+    if action["any"] == true {
+        return own_files(device, action, &[]);
+    }
     let all = [&["pdf"][..], if action["pictures"] == true { &PICTURES } else { &[] }].concat();
     own_files(device, action, &all)
 }
+
+/// One of the person's own files put into the open PDF, or the `"n"`th of its attached files taken out: saved, and the
+/// files it has then
+fn attach(device: &Device, action: &Value) -> Result<Value, String> {
+    let (id, viewer, kept) = own(device, action)?;
+    let cancel = commonty_pdf::Cancel::new();
+    let new = if action["do"] == "detach" {
+        viewer.changed(&json!({ "detach": action["n"].as_u64().ok_or("no such file")? }), &Guests::default(), &cancel)
+    } else {
+        let name = action["name"].as_str().ok_or("no such file")?;
+        if !own_files(device, action, &[])?.as_array().is_some_and(|all| all.iter().any(|n| n == name)) {
+            return Err("no such file".into());
+        }
+        viewer.with_file(last(name), &device.get_file(name)?, &cancel)
+    }.map_err(|e| e.to_string())?;
+    let files = new.files(&cancel).map_err(|e| e.to_string())?;
+    let mut done = put(device, id, kept, new)?;
+    done["files"] = files;
+    Ok(done)
+}
+
+/// An attached file as a file of its own beside the PDF, under a name that is safe on every system
+fn attachment(device: &Device, action: &Value) -> Result<Value, String> {
+    let (_, viewer, kept) = own(device, action)?;
+    let n = action["n"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("no such file")?;
+    let (name, bytes) = viewer.file(n, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let name = commonty_app_core::message::safe_file_name(&name);
+    let folder = kept.name.rsplit_once('/').map_or(String::new(), |(f, _)| format!("{f}/"));
+    let (stem, end) = name.rsplit_once('.').map_or((&name[..], String::new()), |(s, e)| (s, format!(".{e}")));
+    let name = device.by("pdf").with_client_mut(|c| {
+        let name = (1u32..).map(|n| if n == 1 { format!("{folder}{stem}{end}") } else { format!("{folder}{stem} ({n}){end}") }).find(|n| c.versions_of(n).is_empty()).unwrap_or_default();
+        c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
+        Ok(name)
+    })?;
+    Ok(json!({ "name": last(&name) }))
+}
+
+/// The actions that write a file: what they wrote is synced soon
+pub const WRITES: [&str; 13] = ["save", "redacted", "extract", "bared", "flat", "album", "asPicture", "lock", "unlocked", "lighter", "attach", "detach", "attachment"];
 
 fn is_picture(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, end)| PICTURES.iter().any(|p| end.eq_ignore_ascii_case(p)))
@@ -249,10 +297,11 @@ pub fn takes_pictures(device: &Device, action: &Value) -> Result<(), String> {
 }
 
 // the person's own files with one of these endings
+// (no endings: every file)
 fn own_files(device: &Device, action: &Value, endings: &[&str]) -> Result<Value, String> {
     own(device, action)?;
     let mut names: Vec<String> = device.things()?.into_iter().filter(|t| t.namespace.is_none() && !t.name.starts_with(".commonty/")).map(|t| t.name).collect();
-    names.retain(|n| n.rsplit_once('.').is_some_and(|(_, end)| endings.iter().any(|e| end.eq_ignore_ascii_case(e))));
+    names.retain(|n| endings.is_empty() || n.rsplit_once('.').is_some_and(|(_, end)| endings.iter().any(|e| end.eq_ignore_ascii_case(e))));
     Ok(json!(names))
 }
 
@@ -647,6 +696,41 @@ mod tests {
         let d = commonty_pdf::Document::open(f.to_vec(), commonty_pdf::Limits::default(), &commonty_pdf::Cancel::new()).unwrap();
         let c = commonty_pdf::Cancel::new();
         d.pages(&c).unwrap().iter().any(|p| d.page_text(p, &c).unwrap().plain().contains(what)) || f.windows(what.len()).any(|w| w == what.as_bytes())
+    }
+
+    #[test]
+    fn a_file_is_attached_saved_out_again_and_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        d.save_file("Plans/house.txt", b"SECRET plan").unwrap();
+        d.save_file("empty", b"").unwrap();
+        let ask = |s: &Value, a: Value| { let mut a = a; a["session"] = s.clone(); handle(&d, &a) };
+        let id = json!(open_file(&d, N.into()).unwrap());
+        assert_eq!(ask(&id, json!({ "do": "attached" })).unwrap(), json!({ "files": [] }));
+        let all = ask(&id, json!({ "do": "addable", "any": true })).unwrap().to_string();
+        assert!(all.contains("Plans/house.txt") && all.contains("empty"));
+        for bad in ["gone.txt", "../Plans/house.txt", ".commonty/x"] {
+            assert!(ask(&id, json!({ "do": "attach", "name": bad })).is_err());
+        }
+        let got = ask(&id, json!({ "do": "attach", "name": "Plans/house.txt" })).unwrap();
+        assert_eq!(got["files"], json!([{ "name": "house.txt", "about": "", "size": 11, "page": null }]));
+        let id = got["session"].clone();
+        for want in ["house.txt", "house (2).txt"] {
+            assert_eq!(ask(&id, json!({ "do": "attachment", "n": 0 })).unwrap(), json!({ "name": want }));
+            assert_eq!(d.get_file(&format!("Taxes/{want}")).unwrap(), b"SECRET plan");
+        }
+        let id = ask(&id, json!({ "do": "attach", "name": "empty" })).unwrap()["session"].clone();
+        assert_eq!(ask(&id, json!({ "do": "attachment", "n": 0 })).unwrap(), json!({ "name": "empty" }));
+        assert!(ask(&id, json!({ "do": "attachment", "n": 2 })).is_err() && ask(&id, json!({ "do": "detach", "n": 2 })).is_err() && ask(&id, json!({ "do": "detach" })).is_err());
+        let got = ask(&id, json!({ "do": "detach", "n": 1 })).unwrap();
+        assert_eq!(got["files"].as_array().unwrap().len(), 1);
+        // a name that leads elsewhere is only a name
+        let mean = commonty_pdf::Cancel::new();
+        let doc = Viewer::open(d.get_file(N).unwrap(), &mean).unwrap().with_file("../../.commonty/x:y.txt", b"z", &mean).unwrap();
+        d.save_file("mean.pdf", doc.document().data()).unwrap();
+        let id = json!(open_file(&d, "mean.pdf".into()).unwrap());
+        assert_eq!(ask(&id, json!({ "do": "attachment", "n": 0 })).unwrap(), json!({ "name": "xy.txt" }));
+        assert_eq!(d.get_file("xy.txt").unwrap(), b"z");
     }
 
     #[test]

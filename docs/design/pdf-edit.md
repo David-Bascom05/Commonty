@@ -102,6 +102,9 @@ empty pages made for it is. A copy is a page of its own; the contents list goes 
 at all is drawn on it. If it has a scan and no words, dust and paper that is not white do not count: the page is looked at in squares of 16 points, and none
 may be darker than the paper by more than a speck makes it. Blank pages are only picked, never deleted unasked.
 
+Attached files (`attached.rs`) are those of the PDF's own list and those pinned to a page, each once. One is saved into Files beside the PDF, under a name
+made safe, never opened from the viewer. Taken out, the PDF is written anew and read back, and its bytes are no longer in it; a signed PDF refuses that.
+
 A picture (JPEG or PNG) is a guest too, as a PDF of one page that it fills (`album.rs`), as large as A4 on its longer side. In Files, Make a PDF does the same with
 all pictures picked, in the order of the list: up to 500, and 200 MB together. The other way, Save pages as pictures draws each page as it is printed, with
 its marks, into a PNG or a JPEG beside the PDF. A very large page gets as many dots as are drawn at all, not as many as asked.
@@ -342,7 +345,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Made smaller | yes | yes | same |
 | Print | yes | ? | same, not on Android |
 | Several pages on a sheet, booklet | in Print | yes | missing |
-| Attachments seen, put in, taken out | yes | yes | missing |
+| Attachments seen, put in, taken out | yes | yes | same, up to 50 MB each (`attached.rs`) |
 | Pages as pictures, pictures as a PDF | yes | yes | same, PNG and JPEG (`album.rs`) |
 | Blank pages found and taken out | ? | yes | same: they are picked, the person deletes them (`blank.rs`) |
 | A page put in twice, a blank page put in | yes | yes | same |
@@ -350,7 +353,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | To and from Word, Excel | yes | yes | not here: belongs to the documents app |
 | Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
 
-What is missing and needs no library, most used first: attachments, several pages on a sheet, pictures of a page moved.
+What is missing and needs no library, most used first: several pages on a sheet, pictures of a page moved.
 
 ## What it does not do
 

@@ -18,6 +18,7 @@ crate: impl std::error::Error for Refused
 crate: pub mod lines
 crate: pub use album::
 crate: pub use arrange::
+crate: pub use attached::
 crate: pub use blank::
 crate: pub use contents::
 crate: pub use crop::
@@ -87,6 +88,16 @@ crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), R
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached :: pub about: String
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached :: pub name: String
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached :: pub page: Option<usize>
+crate::attached: #[derive(Clone, Debug, PartialEq)] pub struct Attached :: pub size: Option<u64>
+crate::attached: pub const MOST_ATTACHED: usize
+crate::attached: pub fn attach(doc: &Document, name: &str, bytes: &[u8], cancel: &Cancel) -> Result<Document, Refused>
+crate::attached: pub fn attached(doc: &Document, cancel: &Cancel) -> Result<Vec<Attached>, Refused>
+crate::attached: pub fn attachment(doc: &Document, n: usize, cancel: &Cancel) -> Result<Vec<u8>, Refused>
+crate::attached: pub fn detach(doc: &Document, n: usize, cancel: &Cancel) -> Result<Document, Refused>
 crate::blank: pub const MOST_BLANK: usize
 crate::blank: pub fn blanks(sizes: &[(f64, f64)], cancel: &Cancel) -> Result<Document, Refused>
 crate::blank: pub fn is_blank(doc: &Document, page: &Page, cancel: &Cancel) -> Result<bool, Refused>
@@ -282,7 +293,7 @@ crate::rewrite: impl<'a> Rewrite<'a>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn catalog(&self) -> (u32, Dict)
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn follow(&self, o: &Object) -> (Option<u32>, Arc<Object>)
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn get(&self, num: u32) -> Arc<Object>
-crate::rewrite: impl<'a> Rewrite<'a> :: pub fn name_tree(&self, names: &Dict) -> Vec<(Vec<u8>, Object)>
+crate::rewrite: impl<'a> Rewrite<'a> :: pub fn name_tree(&self, names: &Dict, which: &str) -> Vec<(Vec<u8>, Object)>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Rewrite<'a>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn part(&self, k: &str) -> Option<Dict>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn put_part(&mut self, k: &str, d: Dict)

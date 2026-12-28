@@ -2,6 +2,7 @@
 // its pages, or a picture for a page.
 //
 //   choosePdf(ask, onadd), choosePicture(ask, onadd)  ->  the popup
+//   chooseFile(ask, onadd): any file, attached to this PDF as it is chosen
 //   chooseOther(ask, onadd): a PDF to hold this one against, an earlier version of this one too
 //
 // - ask(action): the viewer's way to the `pdf` command
@@ -38,6 +39,12 @@ export function chooseOther(ask, onadd) {
     late: (got) => { ask({ do: "close", session: got.session }).catch(() => {}); } }); // it goes at a lock anyway
 }
 
+export function chooseFile(ask, onadd) {
+  return choose({ title: "Attach a file", search: "Search your files", none: "No file by that name", does: "Attach", names: () => ask({ do: "addable", any: true }),
+    add: (name) => ask({ do: "attach", name }), onadd,
+    late: onadd }); // closed meanwhile, it is attached all the same
+}
+
 export function choosePicture(ask, onadd) {
   return choose({ title: "Add a picture", search: "Search your pictures", none: "No JPEG or PNG picture by that name", names: () => ask({ do: "pictures" }),
     add: (name) => ask({ do: "picture", name }), onadd, elsewhere: () => ask({ do: "pickPicture" }) });
@@ -70,7 +77,7 @@ function choose({ title, search, none, names: ofAll, add: take, onadd, late = ()
     wrong.replaceChildren();
     try {
       const got = await get();
-      if (!open) { if (got) late(got); return; }
+      if (!open) { if (got) late({ ...got, name }); return; }
       if (got) { p.close(); onadd({ ...got, name }); }
     } catch (e) { wrong.replaceChildren(el("c-notice", { failure: e })); }
     finally { busy = false; }
