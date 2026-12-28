@@ -76,9 +76,13 @@ impl MemDisk {
     pub fn fails_after(&self, n: u32, on: bool) {
         self.pages.held().fate.fails = Some((n, on));
     }
-    /// Nothing goes wrong any more
+    /// Nothing goes wrong any more, and the store is to be opened again, which
+    /// writes anew what a failed sync left in doubt
     pub fn mend(&self) {
-        self.pages.held().fate = Fate::default();
+        let mut held = self.pages.held();
+        held.fate = Fate::default();
+        let late = std::mem::take(&mut held.late);
+        held.unsynced.extend(late);
     }
     /// Writes a small file beside the journal, as a store's notes are; false if
     /// the disk did not take it
@@ -107,7 +111,8 @@ struct Written {
     pages: BTreeMap<Hash, Vec<u8>>,
     /// those not yet synced
     unsynced: BTreeSet<Hash>,
-    /// put after the disk died: the one that died reads them back, no one else
+    /// put after the disk died, or lost by a sync that failed: the one that
+    /// died reads them back, no one else
     late: BTreeSet<Hash>,
     fate: Fate,
 }
@@ -163,7 +168,13 @@ impl PageStore for SimPages {
         match held.fate.turn() {
             Turn::Done => held.unsynced.clear(),
             Turn::Dead => {}
-            Turn::Fails => return Err(failed()),
+            // what it was to keep never arrives, though it is read back and
+            // the next sync is called done
+            Turn::Fails => {
+                let lost = std::mem::take(&mut held.unsynced);
+                held.late.extend(lost);
+                return Err(failed());
+            }
         }
         Ok(())
     }

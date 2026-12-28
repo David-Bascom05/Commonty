@@ -258,12 +258,19 @@ fn found_a_new_log_waits_for_its_start() {
     put(&mut a, "f", "v");
     acc.admit(C, vec![(A, 1)]);
     let mut c = device(C, &acc);
-    assert_eq!(c.write(vec![set("t", R, "f", Kind::Latest, b"", Some(b"early"))], 0), Err(Refused::Behind));
+    // it writes all the same, sees what it wrote, and is told to say it again
+    put(&mut c, "g", "early");
+    assert_eq!(value(&c, "g").as_deref(), Some("early"));
+    assert!(c.stuck() && c.shut_out(&C) == Some(0) && c.next_checkpoint().is_none());
+    assert_eq!(c.rewrite_own(), Err(Refused::Behind));
     give(&a, &mut c);
+    c.rewrite_own().unwrap();
+    assert!(!c.stuck());
     put(&mut c, "f", "after");
     a.set_access(acc);
     give(&c, &mut a);
     assert_eq!(value(&a, "f").as_deref(), Some("after"));
+    assert_eq!(value(&a, "g").as_deref(), Some("early"));
 }
 
 /// Found: a checkpoint forgot things while a removed writer's accepted batch

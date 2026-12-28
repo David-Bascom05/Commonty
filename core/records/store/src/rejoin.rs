@@ -224,11 +224,13 @@ impl Store {
         let mut ends = [cut, self.fork()].into_iter().flatten().min();
         if let (Some(at), Some(_)) = (&mut ends, self.fork()) {
             // noted lower than it need be where all that was known is that it
-            // parted: what a box holds the same is not made again
+            // parted: what a box holds the same is not made again. Not so what can
+            // never count, wherever it is
+            let shut = self.replica.shut_out(&self.replica.log).unwrap_or(u64::MAX);
             let log = self.replica.log;
             let on_box = |n: u64| there.batches.iter().filter(move |x| x.0 == log && x.1 == n);
             let same = |n: u64| self.replica.batches().any(|(l, m, mine)| l == log && m == n && on_box(n).any(|x| x.2 == mine));
-            while cut.is_none_or(|c| *at < c) && same(*at) && on_box(*at).all(|x| self.replica.wrote(&log, *at, &x.2)) {
+            while *at < shut.min(cut.unwrap_or(u64::MAX)) && same(*at) && on_box(*at).all(|x| self.replica.wrote(&log, *at, &x.2)) {
                 *at += 1;
             }
             // another stands right there: nothing of it was counted unseen
@@ -358,10 +360,44 @@ impl Store {
 
 
 
+    /// What another log of this device's own made again of these counts of
+    /// `old`: a later self of this folder wrote it, before the folder was put
+    /// back from a copy. By the count's place, its time and amount there
+    fn counted_again(&self, old: &Replica<Journal, crate::seal::Keys>, counts: &[Op]) -> Vec<Option<(u64, Vec<u8>)>> {
+        let me = self.keys.device.public();
+        let mine: Vec<&LogId> = self.chain.signers.iter().filter(|(log, s)| **s == me && **log != old.log && **log != self.replica.log).map(|x| x.0).collect();
+        // from which batch on it was made again there is not told: any
+        let mut names: BTreeMap<&[u8], std::collections::BTreeSet<Vec<u8>>> = BTreeMap::new();
+        counts
+            .iter()
+            .map(|op| {
+                if mine.is_empty() || op.kind != Kind::Counter {
+                    return None;
+                }
+                let named = names.entry(&op.member).or_insert_with(|| mine.iter().flat_map(|log| (0..=old.own_whole_to()).map(|n| part(&op.member, log, n))).collect());
+                let there = self.replica.cells().record(&op.table, &op.record);
+                there.iter().filter(|(key, _)| key.kind == Kind::Counter && *key.field == *op.field && named.contains(&key.member)).find_map(|(_, v)| v.last().map(|v| (v.time, v.bytes.clone())))
+            })
+            .collect()
+    }
+
     /// Makes again what `old` held from its batch `from` on: written where
-    /// nothing changed it meanwhile, else left for the person
-    fn remake(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, counted: bool) -> Result<(), Error> {
+    /// nothing changed it meanwhile, else left for the person. `over`: of a log
+    /// this one was moved on from before, which had part of it made again then
+    fn remake(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, counted: bool, over: bool) -> Result<(), Error> {
         let (safe, mut unsure) = old.unsent(from, &self.replica).ok_or(Error::Keys)?;
+        // the last count of each is all of it
+        let last: Vec<Op> = latest(safe.iter().filter(|o| o.kind == Kind::Counter).cloned().collect());
+        let again = self.counted_again(old, &last);
+        let mut safe: Vec<Op> = safe.into_iter().filter(|o| o.kind != Kind::Counter).collect();
+        for (op, there) in last.into_iter().zip(again) {
+            match there {
+                Some((time, bytes)) if time == op.time && Some(&bytes) == op.value.as_ref() => {}
+                // how much of the one is in the other, only the person knows
+                Some(_) if !over => unsure.push(op),
+                _ => safe.push(op),
+            }
+        }
         let mut again = Vec::new();
         // the version of a table is no person's: the highest stands
         let version = |o: &Op| o.value.as_deref().and_then(|v| v.try_into().ok()).map_or(0, u64::from_le_bytes);
@@ -415,7 +451,7 @@ impl Syncing<'_> {
         // or else two batches stand at the next number: neither counts, and
         // what each copy wrote from there on is its own to make again
         // nor does one that can never count, or any after it
-        let ends = at.get(&head.count).is_some_and(|held| *held >= 2) || self.replica.shut_out(&log);
+        let ends = at.get(&head.count).is_some_and(|held| *held >= 2) || self.replica.shut_out(&log).is_some_and(|n| n <= head.count);
         if head.count < at.keys().next_back().map_or(0, |n| n + 1) && !ends {
             return Ok(false);
         }
@@ -619,7 +655,7 @@ impl Store {
                 }
             }
             let some = lost;
-            self.remake(&old, end, listed && !lost)?;
+            self.remake(&old, end, listed && !lost, true)?;
             if some {
                 done.extend_from_slice(&log);
                 self.keep_local("back", &done)?;
@@ -667,9 +703,8 @@ impl Store {
         // what the boxes held: a checkpoint the old log would not take, since
         // it counts another copy's batches, is this one's to stand on
         for head in &there.heads {
-            if self.replica.start_from_head(head, |_| None) {
-                break;
-            }
+            // the last of those that follow one another
+            self.replica.start_from_head(head, |_| None);
         }
         if past && self.replica.settled().is_none() {
             self.replica.take_over(old);
@@ -689,7 +724,7 @@ impl Store {
             }
         }
         let counted = counted || old.along(from, &self.replica).known;
-        self.remake(old, from, counted)?;
+        self.remake(old, from, counted, false)?;
         // what was only taken in, too: the new log is about to be named
         self.replica.keep().map_err(Error::Refused)
     }

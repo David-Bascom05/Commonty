@@ -32,8 +32,7 @@ const E_OWN: u8 = 4;
 pub enum Refused {
     /// this log is not admitted, or was removed
     NotAWriter,
-    /// this device has not yet applied what it must see before writing: it
-    /// syncs first
+    /// what this log's own is to be written again on top of has not come yet
     Behind,
     TooBig,
     /// own batches are missing from the journal (a box holds more than we do)
@@ -113,6 +112,8 @@ pub struct Replica<D: Disk, S: Seal> {
     still: BTreeSet<LogId>,
     /// see [`Replica::find_lacking`]
     lacking: BTreeMap<LogId, u64>,
+    /// see [`Replica::shut_out`]
+    shut: BTreeMap<LogId, u64>,
 }
 
 impl<D: Disk, S: Seal> Replica<D, S> {
@@ -120,7 +121,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new(), lacking: BTreeMap::new() };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), forks: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false, loose: true, still: BTreeSet::new(), lacking: BTreeMap::new(), shut: BTreeMap::new() };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -322,8 +323,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             let Some(names) = checkpoint::page_names(&root, &keys, &*self.pages, None) else { return };
             keep.extend(names);
         }
+        // a sync that failed may have lost pages that are named later as if they
+        // were on the disk
         if self.pages.sync().is_err() || self.pages.retain(&|name| keep.contains(name)).is_err() {
-            // only room is lost
+            self.broken = true;
+            return;
         }
         self.live = self.pages.len();
     }
@@ -579,14 +583,47 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     /// How many batches of `log` can count for now. A log that forked stops
-    /// there until the list names one; what others wrote having seen past that
-    /// waits for it no more than for a batch past a cut
+    /// there until the list names one, and one that is shut out stops for good;
+    /// what others wrote having seen past that waits for it no more than for a
+    /// batch past a cut
     fn upto(&self, log: &LogId) -> u64 {
+        let open = self.open_to(log);
+        self.shut.get(log).filter(|_| *log != self.log).map_or(open, |n| open.min(*n))
+    }
+
+    /// The same, but for what is shut out
+    fn open_to(&self, log: &LogId) -> u64 {
         let listed = self.access.upto(log);
         match self.forks.get(log) {
             Some(fork) if *log != self.log && self.access.cut(log).is_none() => listed.min(*fork),
             _ => listed,
         }
+    }
+
+    /// Whether the batch of `(log, n)` had not seen what is first to be seen:
+    /// what its writer's joining and the floor ask of it
+    fn is_shut(&self, log: &LogId, n: u64) -> bool {
+        let Some(held) = self.chosen(log, n) else { return false };
+        let floor = self.base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
+        let needs: Vec<Need> = floor.chain(self.access.start(log).iter().copied()).filter(|(of, _)| of != log).map(|(of, c)| Need { seen: held.batch.saw(&of), need: c, upto: self.open_to(&of) }).collect();
+        !rules::saw_all(&needs)
+    }
+
+    fn note_shut(&mut self, log: &LogId, n: u64) {
+        if self.is_shut(log, n) {
+            let first = self.shut.entry(*log).or_insert(n);
+            *first = n.min(*first);
+        }
+    }
+
+    fn find_shut(&mut self) {
+        let mut shut = BTreeMap::new();
+        for (log, n) in self.held.keys() {
+            if !shut.contains_key(log) && *n >= count(&self.base.checkpoint.frontier, log) && self.is_shut(log, *n) {
+                shut.insert(*log, *n);
+            }
+        }
+        self.shut = shut;
     }
 
     /// Finds the forks again, once held batches were let go
@@ -614,10 +651,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return false;
         }
         self.append(&Self::entry(&log, n, sealed, false));
-        // a second batch under an applied number undoes it
-        if n < count(&self.fold.applied, &log) || self.lacking.contains_key(&log) {
+        // a second batch under an applied number undoes it, and where
+        // a log forked anything of it may say which one counts
+        if n < count(&self.fold.applied, &log) || self.lacking.contains_key(&log) || self.forks.contains_key(&log) {
             self.refold();
         } else {
+            self.note_shut(&log, n);
             let mut fold = std::mem::take(&mut self.fold);
             self.advance(&mut fold, None);
             self.fold = fold;
@@ -690,10 +729,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         rules::most_num(b.n, &seen, self.closed())
     }
 
-    /// How many logs are at an end: removed, or two under one name
+    /// How many logs are at an end: removed, two under one name, or shut out
     fn closed(&self) -> u64 {
-        let forked = self.forks.keys().filter(|log| self.access.cut(log).is_none()).count();
-        (self.access.removed().count() + forked) as u64
+        let ended: BTreeSet<&LogId> = self.forks.keys().chain(self.shut.keys()).filter(|log| self.access.cut(log).is_none()).collect();
+        (self.access.removed().count() + ended.len()) as u64
     }
 
     /// Whether `b`'s writer had seen all of `needs` that counts
@@ -729,10 +768,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return false;
         }
         // what a writer had seen never shrinks, and covers what its joining
-        // and the floor ask of it
+        // and the floor ask of it. This device's own that does not is shown here
+        // all the same, until it is made again in a new log
         let before = fold.seen.get(&b.log).into_iter().flatten();
-        let floor = self.base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
-        if !self.saw_all(b, before.copied()) || !self.saw_all(b, self.access.start(&b.log).iter().copied()) || !self.saw_all(b, floor) {
+        let shut = b.log != self.log && self.shut.get(&b.log).is_some_and(|n| *n <= b.n);
+        if shut || !self.saw_all(b, before.copied()) {
             return false;
         }
         // everything it saw that counts is applied, so replaced values are gone
@@ -831,6 +871,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     fn refold(&mut self) {
+        self.find_shut();
         self.find_lacking();
         let mut fold = self.base_fold();
         self.advance(&mut fold, None);
@@ -887,6 +928,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// Own batches held that do not count, though the log may still write
     pub fn stuck(&self) -> bool {
+        if self.shut.contains_key(&self.log) {
+            return true;
+        }
         let applied = count(&self.fold.applied, &self.log);
         self.held.range((self.log, applied)..=(self.log, u64::MAX)).next().is_some() && applied < self.access.upto(&self.log)
     }
@@ -903,7 +947,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// two contents is a fork). The journal changes at once or not at all.
     pub fn rewrite_own(&mut self) -> Result<(), Refused> {
         // on top of what they stand on, or they would replace less
-        if !self.lacking.is_empty() {
+        // and on all that is first to be seen, or they would count no more than now
+        let behind = |(log, c): &(LogId, u64)| *log != self.log && count(&self.fold.applied, log) < (*c).min(self.upto(log));
+        if !self.lacking.is_empty() || self.access.start(&self.log).iter().any(behind) {
             return Err(Refused::Behind);
         }
         let own: Vec<(u64, Vec<Op>)> = self.held.range((self.log, 0)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some((*n, self.ops(&self.log, *n, v.first()?).into_owned()))).collect();
@@ -1117,10 +1163,6 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if self.held.contains_key(&(self.log, n)) {
             return Err(Refused::Forked);
         }
-        let behind = |log: &LogId, c: u64| count(&self.fold.applied, log) < c.min(self.upto(log));
-        if self.base.checkpoint.floor.iter().any(|(log, c)| behind(log, *c)) || self.access.start(&self.log).iter().any(|(log, c)| behind(log, *c)) {
-            return Err(Refused::Behind);
-        }
         for op in ops.iter_mut() {
             op.creates = self.fold.cells.record(&op.table, &op.record).is_empty();
             if op.kind.replaces() {
@@ -1158,6 +1200,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     fn take_own(&mut self, n: u64, plain: &[u8], sealed: Vec<u8>, batch: Batch) {
         self.ack = None;
         self.held.insert((self.log, n), vec![Held { shed: false, own: true, hash: hash(plain), sealed, batch }]);
+        let log = self.log;
+        self.note_shut(&log, n);
         let mut fold = std::mem::take(&mut self.fold);
         self.advance(&mut fold, None);
         self.fold = fold;
@@ -1184,7 +1228,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// None where a cell is past what a list takes, which no batch that
     /// decodes can make, and where something is lacking under what is here
     fn checkpoint_of(&self, fold: &Fold) -> Option<Checkpoint> {
-        if !self.lacking.is_empty() {
+        // nor where this log's own is shown that counts for no one
+        if !self.lacking.is_empty() || self.shut.contains_key(&self.log) {
             return None;
         }
         let under = &self.base.checkpoint.frontier;
@@ -1248,13 +1293,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         same_place && self.voted().is_some_and(|(held, _)| *held < hash(manifest))
     }
 
-    /// Whether the next batch of `log` can never count, here or anywhere: it
-    /// had not seen what was first to be seen, and some of that is forgotten.
-    /// So of a device that joined while the boxes had lost the store
-    pub fn shut_out(&self, log: &LogId) -> bool {
-        let Some(held) = self.chosen(log, count(&self.fold.applied, log)) else { return false };
-        let floor = self.base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
-        !self.saw_all(&held.batch, floor) || !self.saw_all(&held.batch, self.access.start(log).iter().copied())
+    /// From where on `log` can never count, here or anywhere: a batch of it had
+    /// not seen what was first to be seen, and some of that is forgotten. So of a
+    /// device that joined while the boxes had lost the store
+    pub fn shut_out(&self, log: &LogId) -> Option<u64> {
+        self.shut.get(log).copied()
     }
 
     /// Agrees to one of [`Replica::next_checkpoint`], unless what it stands on
@@ -1408,7 +1451,6 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return along;
         }
         let counted = count(&now.fold.applied, &self.log);
-        let mut moved: BTreeMap<(u64, u32), (u64, u32)> = BTreeMap::new();
         let mut own = own.into_iter().peekable();
         for at in from..counted {
             let Some(there) = now.chosen(&self.log, at) else { return along };
@@ -1416,13 +1458,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             let mut end = 0;
             while let Some((n, h)) = own.next_if(|_| end < there.len() || there.is_empty()) {
                 let ops = self.ops(&self.log, n, h);
-                let same = end + ops.len() <= there.len() && ops.iter().zip(&there[end..]).enumerate().all(|(i, (o, t))| {
-                    moved.insert((n, i as u32), (at, (end + i) as u32));
-                    let replaces = o.replaces.iter().map(|r| match moved.get(&(r.n, r.index)) {
-                        Some(&(n, index)) if r.log == self.log => OpRef { log: r.log, n, index },
-                        _ => *r,
-                    });
-                    o.table == t.table && o.record == t.record && o.field == t.field && o.member == t.member && o.kind == t.kind && o.time == t.time && o.creates == t.creates && o.value == t.value && replaces.eq(t.replaces.iter().copied())
+                // what each replaced may differ: written again on top of what others
+                // did, before any of it went up
+                let same = end + ops.len() <= there.len() && ops.iter().zip(&there[end..]).all(|(o, t)| {
+                    o.table == t.table && o.record == t.record && o.field == t.field && o.member == t.member && o.kind == t.kind && o.time == t.time && o.value == t.value
                 });
                 if !same {
                     along.known = true;

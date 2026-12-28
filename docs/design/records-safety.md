@@ -70,7 +70,8 @@ Rests on *Disk*, and that the program is not killed between the failed sync and 
 next call, which removes the file. Code: `replica.rs` `append`, `broken`; `files.rs`
 `doubt`, `write_anew`. Today: tested with failing disks in the simulator, and with each
 sync of a history failing in turn and the power going at any moment after
-(`power.rs`). **Was false**: 19, 42.
+(`power.rs`); a clean-up of old pages that fails at each of its steps (`rules.rs`).
+**Was false**: 19, 42, 83.
 
 **A5. Moving to a new log is one step: everything is under the old log or
 everything is under the new one, and neither is thrown away while anything needs it.**
@@ -100,7 +101,7 @@ may write and the settled checkpoint. Not of arrival order, repeats, or restarts
 Two devices on different links of the list, or of which one has not yet taken the
 settled checkpoint, may differ until both have synced.
 Rests on *Crypto*. Code: `replica.rs` `advance`, `ready`, `chosen`; `state.rs`
-`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
+`apply`. **Was false**: 17, 25, 53, 64, 65, 66, 72, 85. Today: model for one cell (`merge_any_order`, `latest_one`: that a function
 of a set has no order; the loop in `advance` is where an order could enter, and it
 is only tested, by the simulator).
 
@@ -109,8 +110,11 @@ Exactly: a batch is applied only when, for each log, all its writer had seen and
 that counts is applied. One exception, on one device and for a while: the list may name
 a writer only after this device had read, and written on, a batch whose own writer had
 seen that one's. What was shown and written here then stands as it did, and all is put
-in order once the rest is here. The device agrees to no checkpoint until then.
-Rests on *Crypto*. Code: `ready`, `find_lacking`, `rules::saw_all`. Today: code for the comparison
+in order once the rest is here. The other way round, a batch that had not seen what is
+first to be seen never counts, and what others wrote having seen it does not wait for
+it. The device that wrote it shows it until its next whole sync, which makes it again
+or asks. In both cases the device agrees to no checkpoint until then.
+Rests on *Crypto*. Code: `ready`, `find_lacking`, `find_shut`, `rules::saw_all`. Today: code for the comparison
 (`saw_all_spec`); tested for the rest, each check by a test of its own (`rules.rs`).
 **Was false**: 18, 32.
 
@@ -148,7 +152,7 @@ Only a log's own writer can write its count. **One exception**: a record put bac
 while a clean-up forgets it loses what others had counted on it.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
 `own_total`, `along`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
-**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81 (twice), 22, 41 (another's overwritten).
+**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81, 87, 88 (twice), 22, 41 (another's overwritten).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
@@ -241,7 +245,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89. **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does.
 
@@ -255,7 +259,7 @@ alone (`hunt.rs`). **Was false**: 7.
 **E3. A change made again does not overwrite what its writer had not seen.**
 Exactly: it is made again by itself only where every value now in the cell, and any
 deletion of the record, was seen when it was written; else the person chooses.
-Rests on nothing. Code: `unsent`. Today: tested.
+Rests on nothing. Code: `unsent`, `fetch`. Today: tested. **Was false**: 89.
 
 **E4. A folder that was copied, restored or run twice harms no one: both copies keep
 what they wrote, and every other device goes on.**
@@ -374,7 +378,7 @@ and fails only for its own disk, a change too large, a missing key or a table a 
 app has taken over.
 Rests on *Members*. Code: `syncing.rs`, `next`, `keep_writing`. Today: tested
 (`nowait.rs`, `one_fault.rs`: each call to a box goes wrong in turn; `between.rs`:
-others act at any call). **Was false**: 3, 5, 21, 26, 32, 71, 75, 79, 82.
+others act at any call). **Was false**: 3, 5, 21, 26, 32, 71, 75, 79, 82, 84, 85, 86.
 
 **H2. Every sync ends, and enough syncs bring everything over.**
 Exactly: with boxes that answer or fail, `sync` ends after a number of calls bounded by
@@ -522,6 +526,13 @@ Each was red before its mend.
 | 80 | C3, E1 | A folder that had sent several changes joined into one was put back from before that. Where a checkpoint had settled over them, a play was counted twice, nobody asked |
 | 81 | C3, E1 | The same, with no checkpoint: the person was asked to add plays that stood, together with those that did not |
 | 82 | H1 | A call to a box that panicked ended the whole app, not only the sync |
+| 83 | A1, A4 | The disk refused a sync as old pages were cleared out, and that was passed over: pages named by a later checkpoint were not on the disk, and once the power went the store did not open |
+| 84 | E1, H1 | A device joined while a checkpoint settled that did not know it. Its next sync broken off: its own notes were gone from the screen, not asked about, and it could write nothing |
+| 85 | B1, H1 | The same, for a device that had read the new one and written on that: its notes were gone for everyone, and it could write nothing, until the new one came back |
+| 86 | E1, H1 | A folder put back from before it joined, its sync broken off once it had read the list: the same |
+| 87 | C3 | A folder's first changes were written again on top of others' before they went up. Put back from before that, its play was counted twice |
+| 88 | C3 | A folder put back twice, from two copies: what the first had made again in a new log, the second made again too, and a play was counted twice |
+| 89 | E1, E3 | A checkpoint settled while a folder put back read the box: its words from before stood over the ones written since, or were written over, and nobody was asked |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

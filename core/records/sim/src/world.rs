@@ -191,7 +191,7 @@ impl World {
                 }
             }
             // what it needs has not reached it, or it is no writer now
-            Err(Refused::Behind | Refused::NotAWriter) => {}
+            Err(Refused::NotAWriter) => {}
             Err(Refused::Disk) if self.people[i].failing => {}
             Err(e) => self.fail(format!("device {i} may write and was refused: {e:?}")),
         }
@@ -354,9 +354,14 @@ impl World {
         // what it sent can never count: it joins again
         let p = &self.people[i];
         let own = p.replica.log;
-        if self.access.upto(&own) == u64::MAX && p.replica.shut_out(&own) && !p.failing {
-            let head = p.replica.applied().get(&own).copied().unwrap_or_default();
-            self.access.remove(own, head.count, head.last);
+        let shut = p.replica.shut_out(&own).filter(|_| self.access.upto(&own) == u64::MAX && !p.failing);
+        if let Some(from) = shut {
+            let under = p.replica.settled().and_then(|c| c.frontier.get(&own)).copied().unwrap_or_default();
+            let last = match from.checked_sub(1).filter(|_| from > under.count) {
+                Some(last) => p.replica.batches().find(|b| b.0 == own && b.1 == last).and_then(|b| SimSeal.open(&own, last, b.2)).map_or(under.last, |plain| commonty_records::hash(&plain)),
+                None => under.last,
+            };
+            self.access.remove(own, from, last);
             self.rejoin(i);
         }
         self.send(i, at);
