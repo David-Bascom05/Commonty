@@ -54,7 +54,7 @@ fn free_port() -> u16 {
 
 // A software TPM of this test's own, on ports of its own: started fresh, it
 // has a new seed, as a TPM cleared in the firmware does
-struct Swtpm {
+pub(crate) struct Swtpm {
     child: Child,
     tcti: String,
     _state: tempfile::TempDir,
@@ -68,22 +68,22 @@ impl Drop for Swtpm {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn swtpm() -> Option<Swtpm> {
+pub(crate) fn swtpm() -> Option<Swtpm> {
     None
 }
 
 #[cfg(not(target_os = "linux"))]
-fn tpm_store(_: &std::path::Path, _: &Swtpm) -> Box<dyn KeyStore> {
+pub(crate) fn tpm_store(_: &std::path::Path, _: &Swtpm) -> Box<dyn KeyStore> {
     unreachable!("no TPM store here")
 }
 
 #[cfg(target_os = "linux")]
-fn tpm_store(dir: &std::path::Path, t: &Swtpm) -> Box<dyn KeyStore> {
+pub(crate) fn tpm_store(dir: &std::path::Path, t: &Swtpm) -> Box<dyn KeyStore> {
     Box::new(commonty_app_keystore::TpmStore::with_tcti(dir.join("keys"), &t.tcti).unwrap())
 }
 
 #[cfg(target_os = "linux")]
-fn swtpm() -> Option<Swtpm> {
+pub(crate) fn swtpm() -> Option<Swtpm> {
     // only where the test session runs one (keystore/test-session.sh): swtpm is there
     std::env::var_os("COMMONTY_TEST_TCTI")?;
     let state = tempfile::tempdir().ok()?;
@@ -448,6 +448,120 @@ fn a_lost_recovery_key_is_replaced_from_a_device_after_the_week() {
     let fresh = w.file_device("fresh");
     fresh.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(next), pin: z(PIN) }).unwrap();
     assert_eq!(fresh.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+}
+
+// The next start finds the saves made while locked still with the storage that
+// was replaced (again.rs): they are there after the unlock, and after the
+// device is set up once more
+#[test]
+fn saves_made_while_locked_outlive_a_stop_while_the_device_is_set_up_again() {
+    let w = World::new();
+    let d = w.file_device("laptop");
+    let invite = crate::testing::commonty(
+        w.tmp.path(),
+        &w.url,
+        &w.tmp.path().join("admin"),
+        &["account", "first-invite", "--owner", &hex::encode(w.owner)],
+    );
+    let invite = invite.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    d.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
+    d.test_sign_up(z(PIN)).unwrap();
+    d.manage(&Manage::SetPassword { password: Zeroizing::new(PASSWORD.into()), pin: z(PIN) }).unwrap();
+    d.lock(Why::Asked);
+    let again = |d: &Device| d.sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new(PASSWORD.into()), pin: z(NEW_PIN) }).unwrap();
+
+    // the control: with no stop it comes along
+    d.save_locked("first.txt", b"first").unwrap();
+    assert!(again(&d).done);
+    assert_eq!(d.view("first.txt").unwrap().text.as_deref(), Some("first"));
+    d.lock(Why::Asked);
+
+    d.save_locked("second.txt", b"second").unwrap();
+    let (inbox, old) = (d.storage_dir().join("inbox"), d.dir.join(crate::device::AGAIN).join("old"));
+    assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 1);
+    drop(d);
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::rename(&inbox, old.join("inbox")).unwrap();
+
+    let d = w.file_device("laptop");
+    d.unlock(Some(NEW_PIN)).unwrap();
+    let mut seen = vec![("after the next unlock", d.view("second.txt").is_ok(), old.exists())];
+    d.lock(Why::Asked);
+    assert!(again(&d).done);
+    seen.push(("after signing in again", d.view("second.txt").is_ok(), old.exists()));
+    d.lock(Why::Asked);
+    assert!(seen.iter().all(|s| s.1), "(when, file there, old folder there): {seen:?}");
+}
+
+// Stopped after the sign-in, a new try with a wrong password under another PIN
+// changes nothing: the PIN of the one that went through opens the device
+#[test]
+fn a_wrong_password_after_a_stop_leaves_the_pin_that_went_through() {
+    for stop in [0, 1, 2, 4] {
+        let w = World::new();
+        let d = w.file_device("laptop");
+        let invite = crate::testing::commonty(w.tmp.path(), &w.url, &w.tmp.path().join("admin"), &["account", "first-invite", "--owner", &hex::encode(w.owner)]);
+        let invite = invite.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+        d.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
+        d.test_sign_up(z(PIN)).unwrap();
+        d.manage(&Manage::SetPassword { password: Zeroizing::new(PASSWORD.into()), pin: z(PIN) }).unwrap();
+        d.lock(Why::Asked);
+        d.save_locked("first.txt", b"first").unwrap();
+        let way = |password: &str, pin| SignIn::Password { name: "ann".into(), password: Zeroizing::new(password.into()), pin: z(pin) };
+        crate::again::STOP.set(Some(stop));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.sign_in(&way(PASSWORD, NEW_PIN)))).is_err(), "stopped");
+        crate::again::STOP.set(None);
+        drop(d);
+        let d = w.file_device("laptop");
+        assert!(d.sign_in(&way("another password altogether", "112358")).is_err());
+        drop(d);
+        let d = w.file_device("laptop");
+        d.unlock(Some(NEW_PIN)).unwrap_or_else(|e| panic!("stopped at {stop}: {e}"));
+        assert_eq!(d.view("first.txt").unwrap().text.as_deref(), Some("first"), "stopped at {stop}");
+        d.lock(Why::Asked);
+    }
+}
+
+// Stopped after the sign-in, the next unlock takes the key this device had out
+// of the account; a second stop leaves two of them, and both go
+#[test]
+fn the_old_keys_leave_the_account_at_the_next_unlock_after_a_stop() {
+    let w = World::new();
+    let d = w.file_device("laptop");
+    let invite = crate::testing::commonty(w.tmp.path(), &w.url, &w.tmp.path().join("admin"), &["account", "first-invite", "--owner", &hex::encode(w.owner)]);
+    let invite = invite.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    d.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
+    d.test_sign_up(z(PIN)).unwrap();
+    d.manage(&Manage::SetPassword { password: Zeroizing::new(PASSWORD.into()), pin: z(PIN) }).unwrap();
+    d.lock(Why::Asked);
+    let mut old = vec![key_of_locked(&d)];
+    let mut d = d;
+    for (pin, stop) in [("112358", 1), (NEW_PIN, 3)] {
+        crate::again::STOP.set(Some(stop));
+        let way = SignIn::Password { name: "ann".into(), password: Zeroizing::new(PASSWORD.into()), pin: z(pin) };
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.sign_in(&way))).is_err(), "stopped");
+        crate::again::STOP.set(None);
+        let taking = std::fs::read_to_string(d.dir.join(crate::device::AGAIN).join("taking")).unwrap();
+        old.push(commonty_accounts::users::hex32(taking.lines().nth(1).unwrap()).unwrap());
+        drop(d);
+        d = w.file_device("laptop");
+    }
+    let me = old.pop().unwrap();
+    d.unlock(Some(NEW_PIN)).unwrap();
+    let left = || d.with_client(|c| Ok(c.account().devices().iter().map(|x| x.sign).collect::<Vec<_>>())).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !crate::again::old_keys(&d.dir).unwrap().is_empty() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(crate::again::old_keys(&d.dir).unwrap().is_empty());
+    let there = left();
+    assert!(there.contains(&me) && old.iter().all(|k| !there.contains(k)), "{} devices", there.len());
+    let st = d.users().unwrap().state().unwrap();
+    let a = &st.signin.accounts[0];
+    for k in &old {
+        let listed = a.ways.iter().any(|x| x.key == *k);
+        assert!(!listed || commonty_accounts_core::signin::pending_of(&a.pending, k).is_some(), "its removal is asked");
+    }
 }
 
 // the key a locked device holds, from what it last opened

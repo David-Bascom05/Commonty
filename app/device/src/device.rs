@@ -288,6 +288,8 @@ pub struct Parts {
     back: std::sync::Condvar,
     // held by the unlock under way
     unlocking: Mutex<()>,
+    // held while the keys this device had are taken out of the account
+    pub(crate) old_keys: Mutex<()>,
     // the waits begun for a sync under way, for the test of it
     #[cfg(test)]
     queued: std::sync::atomic::AtomicUsize,
@@ -627,6 +629,10 @@ impl Device {
         passkey: Option<Box<dyn Authenticator>>,
     ) -> Device {
         move_storage(dir);
+        // setting the device up again, cut short: the part that needs no key
+        if let Err(e) = crate::again::place(dir).and_then(|()| crate::again::carry(dir)) {
+            eprintln!("setting this device up again goes on at the next unlock: {e}");
+        }
         // the ones before stand in for damaged ones; ones that cannot be
         // read now are not written over (`keep_settings`)
         let settings = commonty_storage::kept::read_or_last(&dir.join(SETTINGS), Settings::read);
@@ -691,6 +697,7 @@ impl Device {
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             unlocking: Mutex::new(()),
+            old_keys: Mutex::new(()),
             #[cfg(test)]
             queued: Default::default(),
             #[cfg(test)]
@@ -783,6 +790,7 @@ impl Device {
         let crash_waiting = crate::crash::waiting(&settings);
         let files = self.status_files.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let lost = self.lost.with(|| self.sitting(), |l| l.clone()).flatten();
+        let here_alone = if unlocked { Some([0; 2]) } else { commonty_storage::unsent::files_alone(&self.storage_dir()) };
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -813,6 +821,8 @@ impl Device {
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
             protects: commonty_storage::protection::ON,
+            files_alone: here_alone.map(|n| n[0]),
+            apps_alone: here_alone.map(|n| n[1]),
             not_on_boxes_unknown: lost == Some(None),
             not_on_boxes: lost.flatten().unwrap_or_default(),
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
@@ -900,10 +910,16 @@ impl Device {
         let ticket = self.inner().lock.begin_unlock();
         // one at a time: the files opened twice, only the later one writes
         let _one = self.unlocking.lock().unwrap_or_else(|e| e.into_inner());
-        let key = HeldKey::load(self.store.as_ref(), pin).inspect_err(|e| {
+        let key = self.go_on_again(pin).and_then(|()| HeldKey::load(self.store.as_ref(), pin)).inspect_err(|e| {
             self.key_gone.store(e == crate::devkey::KEY_GONE, std::sync::atomic::Ordering::SeqCst);
         })?;
         self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Some(pin) = pin.filter(|_| self.store.needs_pin()) {
+            // tried again at the next unlock
+            if let Err(e) = crate::devkey::one_pin(self.store.as_ref(), &self.dir, pin) {
+                eprintln!("the keys under another PIN are not all gone yet: {e}");
+            }
+        }
         crate::hooks::ended_said(&self.dir);
         // open already (an unlock asked for twice): the client there stays
         {
@@ -915,6 +931,7 @@ impl Device {
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
         let mut client = Client::open_with(&self.storage_dir(), Arc::new(key), commonty_storage::FleetConfig::app(None)).map_err(|e| e.to_string())?;
+        client.set_carried(crate::saves::folder(&self.storage_dir()).carried());
         client.take_in_first = true;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
@@ -987,6 +1004,9 @@ impl Device {
             // the boxes reached: Photos and Movies read with no client from here
             crate::plans::renew(self, client);
             if content {
+                if let Err(e) = crate::again::give(&self.dir, client) {
+                    eprintln!("{e}");
+                }
                 if let Err(e) = client.take_inbox() {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }
@@ -1032,6 +1052,9 @@ impl Device {
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         self.send_users_pending();
+        if let Err(e) = self.old_keys_out() {
+            eprintln!("this device's old key is still in the account: {e}");
+        }
         // the order of git repositories' records, at the users service (hooks.rs)
         crate::hooks::users_ready(self);
         // the fleet owner's app takes the pinned boxes nobody owns yet
@@ -1896,7 +1919,7 @@ impl Device {
     /// unlocked; the key and everything it opens stay as they are
     pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String> {
         let me = self.with_client(|c| Ok(c.device_key().public()))?;
-        crate::devkey::change_pin(self.store.as_ref(), now, new, &me)
+        crate::devkey::change_pin(self.store.as_ref(), &self.dir, now, new, &me)
     }
 
     /// An idle lock found by a tick: what `lock` does, under the state's
