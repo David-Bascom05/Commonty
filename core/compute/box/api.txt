@@ -57,7 +57,8 @@ crate::computer: pub const MIN_ROOT: u64
 crate::computer: pub const OVERHEAD: u64
 crate::games: pub const ASLEEP_COPY: &str
 crate::games: pub const ASLEEP_META: &str
-crate::games: pub const FILES: [&str; 4]
+crate::games: pub const FILES: [&str; 5]
+crate::games: pub const PLAN: &str
 crate::games: pub const SETTINGS: &str
 crate::games: pub fn forget(disks: &std::path::Path) -> Result<(), String>
 crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State

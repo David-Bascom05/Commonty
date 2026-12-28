@@ -2,6 +2,7 @@
 crate: pub mod allowance
 crate: pub mod catalogue
 crate: pub mod idle
+crate: pub mod plan
 crate: pub mod render
 crate: pub mod settings
 crate: pub mod spec
@@ -191,6 +192,43 @@ crate::idle: impl Default for AutoStop
 crate::idle: impl Watch
 crate::idle: impl Watch :: pub fn look(&mut self, now: u64, players: Option<u32>, rule: AutoStop) -> Decision
 crate::idle: impl Watch :: pub fn started(now: u64) -> Watch
+crate::plan: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind
+crate::plan: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Box
+crate::plan: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Down
+crate::plan: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Restart
+crate::plan: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Mark
+crate::plan: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Mark :: pub done: u64
+crate::plan: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Mark :: pub told: Option<(u64, u32)>
+crate::plan: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Next
+crate::plan: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Next :: Do(Stop)
+crate::plan: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Next :: Wait
+crate::plan: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Next :: Warn(Stop, u32)
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Down
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Down :: pub from: u64
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Down :: pub until: u64
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Down :: pub why: String
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Plan
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Plan :: pub down: Vec<Down>
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Plan :: pub restarts: Vec<Restart>
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Plan :: pub warn: Vec<u32>
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Plan :: pub zone: Vec<(u64, i32)>
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Restart
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Restart :: pub at: u16
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Restart :: pub days: Vec<u8>
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Stop
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Stop :: pub at: u64
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Stop :: pub kind: Kind
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Stop :: pub until: Option<u64>
+crate::plan: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Stop :: pub why: String
+crate::plan: impl Default for Plan
+crate::plan: impl Plan
+crate::plan: impl Plan :: pub fn check(&self) -> Result<(), String>
+crate::plan: impl Plan :: pub fn down_at(&self, now: u64) -> Option<&Down>
+crate::plan: impl Plan :: pub fn look(&self, mark: &Mark, restarts_at: Option<u64>, now: u64) -> Next
+crate::plan: impl Plan :: pub fn next(&self, after: u64) -> Option<Stop>
+crate::plan: pub const LATE: u64
+crate::plan: pub fn spoken(minutes: u32) -> String
+crate::plan: pub fn words(s: &Stop, minutes: u32) -> String
 crate::render: pub fn startup(line: &str, env: &Env) -> (String, Vec<String>)
 crate::render: pub fn value(v: &str, env: &Env) -> String
 crate::settings: #[derive(Debug, PartialEq, Eq)] pub enum Refused
