@@ -163,6 +163,24 @@ where the list's one file allows:
   of it. The boxes and the mail service are asked with the client lent, so
   reads and locking go on meanwhile.
 
+## Mail kept on this device
+
+- "All mail", under the folders (on a phone in the list's menu),
+  keeps every message with its attachments here, to be read with no
+  connection: inbox, archive and sent, no spam. It is the shared piece
+  (storage.md, Kept on this device), its one id `all`; Mail says which files
+  the messages are (`app/mail/src/mail_here.rs`).
+- New mail follows by itself. A message marked as spam or deleted is let go of
+  here, and one marked as not spam comes back.
+- Off until a person turns it on, with its size said first.
+
+| Threat | Met by | Tested |
+| --- | --- | --- |
+| Spam and its attachments are brought to the disk unasked | spam is no part of `all` | `all_mail_is_read_with_the_box_away_and_spam_is_not_kept` |
+| A list that cannot be read yet lacks messages, and they are thrown out | an error, on which nothing goes | `a_list_not_read_yet_lets_go_of_no_mail` |
+
+## What grows
+
 Still growing with the mailbox: a change to one message (read, spam, a label,
 new mail) rewrites the whole list, behind what the screen shows, and a search
 that goes to the end looks through every text once.
