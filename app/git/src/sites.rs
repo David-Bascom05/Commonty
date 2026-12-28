@@ -81,9 +81,13 @@ pub fn show(device: &Device, repo: &str) -> Result<String, String> {
     bring_up(label, mine_only, &out, &signers, commonty_app_device::device::now(), &boxes, ways)
 }
 
-/// What the controller was last told of the sites' names in this sitting.
+/// What the controller was last told of the sites' names in this sitting,
+/// once all of them work, and what it last said of each.
 #[derive(Default)]
-struct Named(Option<BTreeMap<String, BTreeSet<String>>>);
+struct Named {
+    done: Option<BTreeMap<String, BTreeSet<String>>>,
+    said: serde_json::Value,
+}
 
 impl OfSitting for Named {
     const APP: &'static str = "git";
@@ -98,13 +102,37 @@ fn name_all(device: &Device) -> Result<Vec<String>, String> {
     }
     let sitting = device.this_sitting().ok_or("locked")?;
     let hosts = commonty_git::siteapp::hosts(&mut device.read_copy()?.read_copy())?;
-    if hosts.is_empty() || sitting.memory(|n: &mut Named| n.0.as_ref() == Some(&hosts)).unwrap_or(true) {
+    if hosts.is_empty() || sitting.memory(|n: &mut Named| n.done.as_ref() == Some(&hosts)).unwrap_or(true) {
         return Ok(vec![]);
     }
     let answer = Live(device).ask("site-names", serde_json::json!({ "sites": hosts })).map_err(words_of)?;
     let (works, wrong) = named(&hosts, &answer);
-    sitting.memory(|n: &mut Named| n.0 = works.then_some(hosts));
+    let news = sitting.memory(|n: &mut Named| {
+        n.done = works.then_some(hosts);
+        std::mem::replace(&mut n.said, answer.clone()) != answer
+    });
+    // an open Site tab says it
+    if news == Some(true) {
+        device.tell_page("git");
+    }
     Ok(wrong)
+}
+
+/// Adds to what the Site tab draws whether the live site's address leads to
+/// the boxes yet, and what the controller says of one that cannot. Only where
+/// each site has a name of its own in DNS; nothing before the controller was
+/// asked.
+pub fn with_address(device: &Device, mut drawn: serde_json::Value) -> serde_json::Value {
+    if device.sites_owner_only() {
+        let said = device.this_sitting().and_then(|s| s.memory(|n: &mut Named| n.said.clone())).unwrap_or_default();
+        add_address(&mut drawn, &said);
+    }
+    drawn
+}
+
+fn add_address(drawn: &mut serde_json::Value, said: &serde_json::Value) {
+    let Some(its) = drawn["site"]["label"].as_str().map(|l| said[l].clone()).filter(|v| v.is_object()) else { return };
+    drawn["site"]["address"] = its;
 }
 
 /// Whether every name leads to the boxes, and what the controller says of
@@ -286,6 +314,21 @@ mod tests {
         assert_eq!(named(&hosts, &answer("")), (true, vec![]));
         assert_eq!(named(&hosts, &answer("in use")), (false, vec!["in use".to_string()]));
         assert_eq!(named(&hosts, &serde_json::json!({})), (false, vec![]));
+    }
+
+    #[test]
+    fn the_tab_is_told_of_its_own_address_only() {
+        let said = serde_json::json!({ "blog--ada": { "works": false, "why": "in use" } });
+        let of = |label: &str| {
+            let mut drawn = serde_json::json!({ "site": { "label": label } });
+            add_address(&mut drawn, &said);
+            drawn["site"]["address"].clone()
+        };
+        assert_eq!(of("blog--ada"), said["blog--ada"]);
+        assert!(of("other--ada").is_null(), "not asked yet");
+        let mut none = serde_json::json!({ "site": null, "domain": "x" });
+        add_address(&mut none, &said);
+        assert_eq!(none, serde_json::json!({ "site": null, "domain": "x" }), "no site");
     }
 
     #[test]

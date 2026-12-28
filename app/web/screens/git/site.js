@@ -184,6 +184,8 @@ export function sitePage(p, host, main, show) {
     // what comes of it is drawn: queued, building, or why it could not start
     const again = () => asks("Build again", async () => draw(await host.data.changeSite(p.repo, { to: "build" })), host);
     const address = `${site.label}.${domain}`;
+    // null: it needs no making, or nobody was asked yet
+    const made = live && !site.mineOnly ? site.address : null, away = Boolean(made && !made.works);
     const stands = live ? `Shows “${live.summary || "a commit"}”, pushed to ${site.branch}.`
       : now ? "The first deployment is being built. It goes live when the build has passed."
         : site.unbuilt ? "Nothing is live yet. The first deployment goes live once it is built."
@@ -194,14 +196,17 @@ export function sitePage(p, host, main, show) {
       site.out ? el("c-notice", { tone: "warn", text: `${site.out === 1 ? "A box was" : `${site.out} boxes were`} taken out of this site: ${site.out === 1 ? "it" : "they"} sent visitors something you did not deploy. The other boxes go on serving it.` },
         button("Let back in", () => confirmPopup({ title: "Let it hold the site again?", danger: false, yes: "Let back in",
           text: "Do this only if you know why the answer was wrong. If it happens again, it is taken out again.", onyes: () => change({ to: "letBack" }, "Let back in") }))) : null,
+      away && made.why ? el("section", { className: "card set site-away" }, el("h2", { text: "The address does not work yet" }),
+        note("It is tried again by itself every few minutes. If this stays, whoever looks after this Commonty's domain needs to know:"), el("p", { className: "note mono", text: made.why })) : null,
       site.held ? el("c-notice", { text: "You went back to an earlier deployment. New pushes wait until you put one live." }) : null,
       bad ? el("section", { className: "card set site-failed" }, el("h2", { text: bad.passed ? "The last build was not deployed" : "The last build failed" }),
         note(`“${bad.summary || "A commit"}”, ${show.ago(bad.at)}. ${bad.passed ? "The end of its log says why." : ""}${live ? " What is live stays." : ""}`.replace(/ +/g, " ").trim()), ...log(bad.run), now ? null : el("div", { className: "buttons" }, again())) : null,
       site.unbuilt && !now ? el("section", { className: "card set site-unbuilt" }, el("h2", { text: "The build has not started yet" }),
         note(`“${site.unbuilt.summary || "A commit"}” waits. It is started by itself as soon as it can be.`), el("p", { className: "note mono", text: site.unbuilt.why })) : null,
       el("section", { className: "card set inline site-address" }, el("div", { className: "grow-row site-switch" },
-        el("span", { className: "with-copy" }, el("h2", { text: address }), show.copy(`https://${address}`, "Copy the address")), note(stands)),
-      live && !site.mineOnly ? asks("Visit", () => host.data.visitSite(p.repo), host, "primary") : null),
+        el("span", { className: "with-copy" }, el("h2", { text: address }), show.copy(`https://${address}`, "Copy the address")), note(stands),
+        away && !made.why ? note("The address is being made. The first time, this can take a few minutes.") : null),
+      live && !site.mineOnly && !away ? asks("Visit", () => host.data.visitSite(p.repo), host, "primary") : null),
       live && !site.mineOnly ? visits : null,
       el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" }), pushes.length > 0 && !bad && !now && !site.unbuilt ? again() : null),
       el("div", { className: "card rrows" }, now ? el("div", { className: "rrow site-building" }, el("div", { className: "what" },

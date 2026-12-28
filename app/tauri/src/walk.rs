@@ -887,6 +887,8 @@ static MEMBERS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static INVITES: Mutex<Option<Vec<Value>>> = Mutex::new(None);
 // the made-up site an admin suspended
 static SITE_SUSPENDED: AtomicBool = AtomicBool::new(false);
+// what the controller says of the site's address, made up
+static SITE_ADDRESS: Mutex<Value> = Mutex::new(Value::Null);
 
 fn admin(action: Value) -> Result<Value, String> {
     let mut members = MEMBERS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1015,7 +1017,11 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
         a => {
             let w = walk_git()?;
             let listed = matches!(a, commonty_git::app::Action::Refresh { repo: None });
-            let said = w.first(&a, |copy| { std::thread::spawn(copy); }).unwrap_or_else(|| w.run(a));
+            let of_site = matches!(a, commonty_git::app::Action::Site { .. });
+            let mut said = w.first(&a, |copy| { std::thread::spawn(copy); }).unwrap_or_else(|| w.run(a));
+            if let Some(site) = said.as_mut().ok().filter(|_| of_site).and_then(|v| v["site"].as_object_mut()) {
+                site.insert("address".into(), SITE_ADDRESS.lock().unwrap_or_else(|e| e.into_inner()).clone());
+            }
             // the first copies behind the list, as the app makes them (git.rs, copies_behind)
             if listed {
                 std::thread::spawn(move || w.copies());
@@ -1366,6 +1372,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         // a page pushed to the repository, and what its build leaves
         if let Some(repo) = value["gitSite"].as_str() {
             walk_git()?.push_site(repo, value["page"].as_str().unwrap_or("a page"))?;
+        }
+        // whether its address works, and why not
+        if let Some(said) = value.get("siteAddress") {
+            *SITE_ADDRESS.lock().unwrap_or_else(|e| e.into_inner()) = said.clone();
+            commonty_git::app::tell_moved("garden");
         }
         if let Some(repo) = value["gitPart"].as_str() {
             walk_git()?.push_part(repo)?;
@@ -2693,6 +2704,9 @@ fn desktop() -> Vec<Step> {
         s("GitSiteBuilding", "__w.world({ gitBuilds: true })", "=[...document.querySelectorAll('.site-building')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge').textContent}`).join() === 'The first page/Building'"),
         s("GitSiteFollowed", "__w.click('.site-building .outs button', 'Build log')", "=document.querySelector('.site-building .run-log pre')?.textContent === '> Build\\nbuilding the pages'"),
         s("GitSiteLive", "__w.world({ gitSite: 'garden' })", "=!document.querySelector('.site-building') && document.querySelector('.site-address c-button')?.label === 'Visit' && [...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The first page/Live'"),
+        s("GitSiteAddressMade", "__w.world({ siteAddress: { works: false, why: '' } })", "=document.querySelector('.site-address')?.textContent.includes('The address is being made') && !document.querySelector('.site-address c-button') && !document.querySelector('.site-away')"),
+        s("GitSiteAddressAway", "__w.world({ siteAddress: { works: false, why: 'Cloudflare: a record with that name already exists' } })", "=document.querySelector('.site-away .mono')?.textContent === 'Cloudflare: a record with that name already exists'"),
+        s("GitSiteAddressWorks", "__w.world({ siteAddress: { works: true, why: '' } })", "=!document.querySelector('.site-away') && document.querySelector('.site-address c-button')?.label === 'Visit'"),
         still("GitSiteVisits", "0", "=document.querySelector('.site-visits')?.textContent.includes((1234).toLocaleString()) && document.querySelector('.site-visits').textContent.includes('1 box did not answer')", "the live site's page counts its visits from the start"),
         s("GitSiteTold", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); setTimeout(() => __w.click('.git-row .place.bell'), 900)", "=document.querySelector('.nrow.unread .head')?.textContent === 'garden--david is live' && document.querySelector('.nrow .snip')?.textContent === 'The first page'"),
         s("GitSiteFromBell", "document.querySelector('.nrow').click()", "=document.querySelector('.site-address h2')?.textContent === 'garden--david.sites.example'"),

@@ -405,6 +405,7 @@ impl GitExt for Device {
             Action::Site { repo, change: Some(_) } => Some(repo.clone()),
             _ => None,
         };
+        let of_site = matches!(action, Action::Site { .. });
         let run = |c: &mut dyn commonty_git::storage::Storage| {
             let local = match (&users, account) {
                 (Some(u), Some(a)) => {
@@ -451,6 +452,9 @@ impl GitExt for Device {
         }
         if let Some(repo) = site.filter(|_| answer.is_ok()) {
             crate::sites::show_soon(self, &repo);
+        }
+        if of_site {
+            return answer.map(|a| crate::sites::with_address(self, a));
         }
         answer
     }
