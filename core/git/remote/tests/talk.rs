@@ -22,9 +22,9 @@ fn pk(n: u8) -> Key {
 fn account(owner: u8, dev: u8) -> impl Fn(&Key) -> Signers {
     move |k: &Key| {
         if *k == pk(owner) {
-            Signers { owner: pk(owner), root: Some(pk(owner)), devices: vec![pk(dev)] }
+            Signers { owner: pk(owner), root: Some(pk(owner)), devices: vec![pk(dev)], left: Default::default() }
         } else {
-            Signers { owner: *k, root: None, devices: vec![] }
+            Signers { owner: *k, root: None, devices: vec![], left: Default::default() }
         }
     }
 }
@@ -161,6 +161,6 @@ fn a_device_key_seals_too() {
     let dev = commonty_storage::keys::FileDeviceKey::from_secret([2; 32]);
     let d = KeySigner::public(&dev);
     let b = talk::seal(&RID, &pk(1), true, &dev, 1, None, &[comment("x")]).unwrap();
-    let acct = move |k: &Key| Signers { owner: *k, root: Some(pk(1)), devices: vec![d] };
+    let acct = move |k: &Key| Signers { owner: *k, root: Some(pk(1)), devices: vec![d], left: Default::default() };
     assert!(talk::open(&b, &RID, &pk(1), &acct).is_ok());
 }

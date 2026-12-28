@@ -21,7 +21,7 @@ fn pk(n: u8) -> [u8; 32] {
 
 // account 1, its root, with device 2
 fn signers() -> Signers {
-    Signers { owner: pk(1), root: Some(pk(1)), devices: vec![pk(2)] }
+    Signers { owner: pk(1), root: Some(pk(1)), devices: vec![pk(2)], left: Default::default() }
 }
 
 fn tip(seq: u64, target: Option<&str>) -> TipRecord {
