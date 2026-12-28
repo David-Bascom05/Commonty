@@ -311,6 +311,39 @@ fn a_removed_member_and_a_revoked_device_drop_off_at_once() {
     assert!(!on_any(&k, &nk(w.bob.device())), "a removed member is on no network");
 }
 
+// A newer version's change to acme's record that this keeper cannot read, as
+// the users Worker placed it: it may be the one that takes bob out, so he is on
+// acme's network no longer. The same words from anybody else change nothing
+#[test]
+fn a_record_that_cannot_be_read_to_its_end_lets_nobody_in() {
+    use commonty_accounts_worker::orgs::{attest_bytes, stored_hash};
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let on_acmes = |k: &Keeper| k.networks(now()).iter().any(|n| n.label == "acme" && n.carries(&nk(w.bob.device())));
+    assert!(on_acmes(&k));
+    let page = k.all().iter().find_map(|r| match Rec::decode(r) {
+        Some(Rec::Access { id, changes, .. }) => Some((id, changes)),
+        _ => None,
+    });
+    let (id, changes) = page.expect("acme's record");
+    let last = changes.last().unwrap();
+    let mut odd = last.clone();
+    odd.change.index += 1;
+    odd.change.op = r#"{"do":"somethingNew"}"#.into();
+    let prev: [u8; 32] = commonty_accounts::users::hex32(&last.hash).unwrap();
+    let hash = stored_hash(&prev, &odd.change, odd.names_at);
+    odd.hash = hex::encode(hash);
+    let next = |s: &commonty_accounts_worker::orgs::Stored| Rec::Access { id: id.clone(), from: s.change.index, changes: vec![s.clone()] }.encode();
+    let (_, refused) = k.take(&[next(&odd)], now());
+    assert_eq!(refused, vec![kept::Refused::Forged]);
+    assert!(on_acmes(&k), "anybody's own words");
+    let record = commonty_accounts::users::hex32(&id).unwrap();
+    odd.attest = hex::encode(key(NAMES).sign(&attest_bytes(&w.signers.owner, &record, odd.change.index, &hash, &prev)).to_bytes());
+    k.take(&[next(&odd)], now());
+    assert!(!on_acmes(&k), "the Worker's");
+}
+
 #[test]
 fn a_device_is_sent_only_what_makes_its_own_networks() {
     let w = World::new();

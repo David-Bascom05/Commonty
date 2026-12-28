@@ -772,7 +772,7 @@ fn what_nothing_reaches_is_not_read_by_its_id() {
 fn a_repository_gone_private_leaves_no_trace() {
     let mut w = world();
     let mut c = w.client("ann");
-    w.ann.run(&mut c, Action::Visibility { repo: "tide-clock".into(), public: false }).unwrap();
+    w.ann.run(&mut c, Action::Visibility { repo: "tide-clock".into(), public: false, lose_missing: false }).unwrap();
     drop(c);
     w.scanner.scan();
     for path in ["/api/v1/home", "/sitemap.xml", "/api/v1/search/repos?q=", "/api/v1/users/ann/repos", "/"] {
