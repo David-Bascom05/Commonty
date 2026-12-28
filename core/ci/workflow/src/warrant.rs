@@ -245,6 +245,9 @@ impl Warrant {
 mod tests {
     use super::*;
 
+    // what it is called, and what it does to a warrant
+    type Change = (&'static str, &'static dyn Fn(&mut Warrant));
+
     const FLOW: &str = ".commonty/workflows/ci.yml";
     fn set<T: Ord>(all: impl IntoIterator<Item = T>) -> BTreeSet<T> {
         all.into_iter().collect()
@@ -337,7 +340,7 @@ mod tests {
     #[test]
     fn a_changed_warrant_starts_nothing() {
         let w = warrant().sign(&device());
-        let changes: [(&str, &dyn Fn(&mut Warrant)); 9] = [
+        let changes: [Change; 9] = [
             ("another repository", &|w| w.repository = "ann/other".into()),
             ("public", &|w| w.public = true),
             ("commit", &|w| w.commit = "e".repeat(40)),
@@ -361,7 +364,7 @@ mod tests {
 
     #[test]
     fn a_warrant_of_no_shape_starts_nothing() {
-        let bad: [(&str, &dyn Fn(&mut Warrant)); 7] = [
+        let bad: [Change; 7] = [
             ("no box", &|w| w.boxes.clear()),
             ("a job twice", &|w| { let j = Job { writes: set([Write::Push("main".into())]), ..w.jobs[0].clone() }; w.jobs.push(j); }),
             ("a job of a workflow it does not have", &|w| w.jobs[0].workflow = "x.yml".into()),

@@ -173,7 +173,7 @@ Nothing here delays a push or asks anyone to try again.
 
 ### Proofs and tests
 
-Written in Lean, not yet run, on the code that decides (`commonty_ci_core::warrant`): what
+Proved in Lean, on the code that decides (`commonty_ci_core::warrant`): what
 the box starts is within the warrant (`start_within_warrant`); a record counts
 only within its warrant (`record_within_warrant`); private code starts only on
 an own box (`private_starts_at_home`); an older pack or order never replaces a
