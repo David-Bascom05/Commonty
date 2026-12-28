@@ -13,14 +13,16 @@ let at = -1, all = null, drawn = 0;
 // those whose user name or name has the words typed; all of them for none
 const fitting = (v, text) => {
   const words = text.trim().toLowerCase();
-  return { ...v, ok: { logins: v.ok.logins.filter((l) => !words || `${l.user} ${l.name}`.toLowerCase().includes(words)) } };
+  const some = (all) => all.filter((l) => !words || `${l.user} ${l.name}`.toLowerCase().includes(words));
+  // a passkey is pressed by its place among all of them
+  return { ...v, ok: { logins: some(v.ok.logins), passkeys: some((v.ok.passkeys ?? []).map((l, i) => ({ ...l, i }))) } };
 };
 let typed = "", asked = false; // by a right-click: then nothing to be left alone from
 const show = (v) => {
   at = -1;
   const now = v.ok?.logins ? fitting(v, typed) : v;
   // none goes with it: nothing in the way of the typing, until some do again
-  if (typed && now.ok?.logins && !now.ok.logins.length) list.replaceChildren();
+  if (typed && now.ok?.logins && !now.ok.logins.length && !now.ok.passkeys.length) list.replaceChildren();
   else draw(list, now, (e, m) => { if (byKey || (e.isTrusted && performance.now() - drawn > 250)) press(m); });
   if (list.children.length && !asked) {
     const foot = never((e) => { if (byKey || (e.isTrusted && performance.now() - drawn > 250)) press({ do: "never" }); });

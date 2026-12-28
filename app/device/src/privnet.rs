@@ -96,8 +96,17 @@ pub enum Joined {
 // each (network, node) joined, how, and its in-app stack
 type JoinedMap = Arc<Mutex<BTreeMap<(NetId, String), (Joined, Option<Arc<Stack>>)>>>;
 
+/// Who may join a game server by its owner's list
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerList {
+    pub invited: Vec<[u8; 32]>,
+    pub managers: Vec<[u8; 32]>,
+}
+
 #[derive(Default)]
 pub struct Privnet {
+    // one_list
+    lists: Mutex<()>,
     keeper: Mutex<Option<Arc<Keeper>>>,
     running: Mutex<Option<Running>>,
     // the guests ledger as last read or answered, and when it was read
@@ -206,6 +215,34 @@ impl Privnet {
         Ok(())
     }
 
+    /// Held from reading an invite list to signing the next one: two changes at
+    /// once would each miss the other's, and bring back whom one took off
+    pub fn one_list(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.lists.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The newest invite list held for `owner`'s server `name`: whom it
+    /// invites, and who manages it. None: none has reached this device
+    pub fn server_list(&self, owner: &[u8; 32], name: &str) -> Option<ServerList> {
+        let thing = commonty_accounts_guests::game_thing(owner, name);
+        let mut all = self.held().map(|k| k.all()).unwrap_or_default();
+        all.extend(self.invites.lock().unwrap_or_else(|e| e.into_inner()).get(&thing).cloned());
+        let list = all.iter().filter_map(|r| match kept::Rec::decode(r) {
+            Some(kept::Rec::Invites { body, .. }) => serde_json::from_str::<kept::Invites>(&body).ok().filter(|l| l.thing == thing),
+            _ => None,
+        });
+        let list = list.max_by_key(|l| l.version)?;
+        let keys = |v: &[String]| v.iter().filter_map(|h| commonty_accounts::users::hex32(h).ok()).collect();
+        Some(ServerList { invited: keys(&list.invited), managers: keys(&list.managers) })
+    }
+
+    /// Whether the controller has `owner`'s server `name` on a box now, as far
+    /// as this device was told
+    pub fn has_server(&self, owner: &[u8; 32], name: &str) -> bool {
+        let thing = commonty_accounts_guests::game_thing(owner, name);
+        self.held().is_some_and(|k| k.facts(now()).hosted.iter().any(|h| h.thing == thing))
+    }
+
     /// An invite list this device signed for a server of its account
     pub fn set_invites(&self, rec: Vec<u8>) {
         let Some(kept::Rec::Invites { body, .. }) = kept::Rec::decode(&rec) else { return };
@@ -217,8 +254,9 @@ impl Privnet {
     }
 
     /// What this device offers its box: its users log, its organisations'
-    /// access records, the guests ledger it holds, its servers' invite lists
-    pub fn offered(&self, log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>> {
+    /// access records, the guests ledger it holds, the invite lists it (`me`)
+    /// signed, those of before the app was last closed among them
+    pub fn offered(&self, me: &[u8; 32], log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>> {
         let mut out = kept::log_pages(log);
         // the head the Worker signed: boxes count the log only up to one, and
         // one that parts from theirs is the Worker's second history
@@ -229,7 +267,12 @@ impl Privnet {
         if let Some(l) = self.ledger.lock().unwrap_or_else(|e| e.into_inner()).0.clone() {
             out.push(l);
         }
-        out.extend(self.invites.lock().unwrap_or_else(|e| e.into_inner()).values().cloned());
+        let signed = self.invites.lock().unwrap_or_else(|e| e.into_inner());
+        out.extend(signed.values().cloned());
+        let me = hex::encode(me);
+        out.extend(self.held().map(|k| k.all()).unwrap_or_default().into_iter().filter(|r| {
+            !signed.values().any(|s| s == r) && matches!(kept::Rec::decode(r), Some(kept::Rec::Invites { by, .. }) if by == me)
+        }));
         out
     }
 

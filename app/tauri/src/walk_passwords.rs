@@ -22,6 +22,39 @@ static HAS: AtomicBool = AtomicBool::new(false);
 // a second login (Cafe), for the walk's arrow keys: the walk asks for it
 static MORE: AtomicBool = AtomicBool::new(false);
 
+// a vault of fifty entries and a shared link, as a person has after a while: the walk asks for it
+static FIFTY: AtomicBool = AtomicBool::new(false);
+
+/// Fifty entries (38 logins, 5 cards, 5 notes, 2 identities) in two folders, and one in Trash
+fn fifty() -> Value {
+    const LOGINS: &str = "Airline,Bakery,Bank,Bike shop,Bookshop,Broadband,Cafe,Car hire,Cinema,City library,Cloud disk,Council,Dentist,Electricity,Films,Florist,Forum,Games shop,Gas,Gym,Holiday flat,Insurance,Job board,Mobile phone,Museum,News,Online shop,Parking,Pharmacy,Photo prints,Radio,School,Swimming pool,Tax office,Train tickets,Water,Weather,Work mail";
+    let mut items = Vec::new();
+    let mut add = |kind: u8, name: &str, folder: Option<&str>, deleted: bool, more: Value| {
+        let mut item = json!({ "id": format!("50000000-0000-4000-8000-{:012}", items.len()), "type": kind, "name": name, "editable": true, "favorite": false, "folderId": folder,
+            "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": deleted.then_some("2026-12-22T10:00:00.000Z") });
+        if let (Some(item), Value::Object(more)) = (item.as_object_mut(), more) {
+            item.extend(more);
+        }
+        items.push(item);
+    };
+    for (i, name) in LOGINS.split(',').enumerate() {
+        let folder = if i % 5 == 0 { Some("f1") } else if i % 7 == 0 { Some("f2") } else { None };
+        add(1, name, folder, false, json!({ "login": { "username": format!("ana{i}@mail.example"), "password": format!("made-up-{i}"), "totp": null,
+            "uris": [{ "uri": format!("https://{}.example", name.to_lowercase().replace(' ', "-")), "match": null }] } }));
+    }
+    for name in ["Everyday card", "Travel card", "Work card", "Old card", "Gift card"] {
+        add(3, name, None, false, json!({ "card": { "cardholderName": "Ana Example", "brand": "Visa", "number": "4111111111111111", "expMonth": "4", "expYear": "2031", "code": "123" } }));
+    }
+    for name in ["Alarm code", "Bike lock", "Locker", "Recovery words", "Wifi at home"] {
+        add(2, name, None, false, json!({ "notes": "made up", "secureNote": { "type": 0 } }));
+    }
+    for name in ["Me", "Work address"] {
+        add(4, name, None, false, json!({ "identity": { "firstName": "Ana", "lastName": "Example", "city": "Town" } }));
+    }
+    add(1, "Old forum", None, true, json!({ "login": { "username": "old", "password": "made-up", "totp": null, "uris": [] } }));
+    json!({ "items": items, "folders": [{ "id": "f1", "name": "Family" }, { "id": "f2", "name": "House" }], "shared": [], "revision": 1 })
+}
+
 /// Whether Passwords is turned on in the walk's world (the setting Home's tile follows)
 pub fn on() -> bool {
     ON.load(Ordering::SeqCst)
@@ -83,8 +116,15 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         "counts" => Ok(json!({ "saves": SAVES.load(Ordering::SeqCst), "lastId": LAST_ID.lock().map(|g| g.clone()).unwrap_or_default(), "lastName": LAST_NAME.lock().map(|g| g.clone()).unwrap_or_default() })),
         "items" if OPEN.load(Ordering::SeqCst) && BREAK_ITEMS.swap(false, Ordering::SeqCst) => Err("the list could not be read".into()),
         "emergency" => Ok(json!({ "available": false })),
+        "items" if OPEN.load(Ordering::SeqCst) && FIFTY.load(Ordering::SeqCst) => Ok(fifty()),
+        "sends" if OPEN.load(Ordering::SeqCst) && FIFTY.load(Ordering::SeqCst) => Ok(json!({ "available": true, "sends": [{ "id": "22222222-2222-4222-8222-222222222222", "type": 0, "name": "Wifi for guests",
+            "text": "made up", "link": "https://links.example/#made-up", "deletionDate": "2027-01-02T10:00:00.000Z", "accessCount": 1, "maxAccessCount": 3 }] })),
         // the first use holds nothing; a login saved is the walk's one item, Bank
         "items" if OPEN.load(Ordering::SeqCst) && !HAS.load(Ordering::SeqCst) => Ok(json!({ "items": [], "folders": [], "shared": [], "revision": 1 })),
+        "fifty" => {
+            FIFTY.store(action["on"].as_bool().unwrap_or(false), Ordering::SeqCst);
+            Ok(json!({}))
+        }
         "more" => {
             MORE.store(true, Ordering::SeqCst);
             Ok(json!({}))
