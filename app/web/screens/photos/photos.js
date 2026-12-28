@@ -114,6 +114,48 @@ export function decoded(url) {
   return p;
 }
 
+// Small pictures, a few at once: WebKit decodes each on a thread of its own, and
+// the hundreds of an album at once end the page where it may open 1024 files.
+// One no longer wanted when its turn comes is let go. The person's own and a
+// shared album's each have their places: a shared one may wait for the network
+const THUMBS_AT_ONCE = 6;
+const places = () => ({ waiting: [], now: 0 });
+export const ownThumbs = places(), sharedThumbs = places();
+export function thumb(from, url, wanted = () => true) {
+  if (ready_.has(url)) return decoded(url);
+  return new Promise((came) => { from.waiting.push({ url, wanted, came }); nextThumb(from); });
+}
+function nextThumb(from) {
+  while (from.now < THUMBS_AT_ONCE && from.waiting.length) {
+    const { url, wanted, came } = from.waiting.shift();
+    if (!wanted()) { came(null); continue; }
+    tileStats.thumbsMost = Math.max(tileStats.thumbsMost, ++from.now);
+    decoded(url).then((img) => { from.now--; came(img); nextThumb(from); });
+  }
+}
+// a square of a shared album, or of what may be added to it: its picture is
+// read once it is near the screen
+const squares = new WeakMap(); // square -> { from, url, put, near, asked }
+let nearby = null;
+export function squarePicture(from, b, url, put) {
+  if (ready_.has(url)) { decoded(url).then((img) => { if (img) put(img); }); return; }
+  nearby ??= new IntersectionObserver((seen) => {
+    for (const { target, isIntersecting } of seen) {
+      const s = squares.get(target);
+      s.near = isIntersecting;
+      if (!s.near || s.asked) continue;
+      s.asked = true;
+      thumb(s.from, s.url, () => s.near && target.isConnected).then((img) => {
+        if (!img) { s.asked = false; return; }
+        nearby.unobserve(target);
+        s.put(img);
+      });
+    }
+  }, { rootMargin: "600px" });
+  squares.set(b, { from, url, put, near: false, asked: false });
+  nearby.observe(b);
+}
+
 // The grid's pictures (photos.md, Browsing): each read, decoded and fitted
 // to its tile's size in device pixels by the page (createImageBitmap, then
 // one draw into a canvas of its own that keeps its pixels). An <img> the
@@ -163,7 +205,7 @@ async function byBitmap(r) {
   done(r, c);
 }
 // what the grid did, for the walk's PhotosScrollLoad: tiles decoded, the most decodes at once, draws, and videos read ahead
-export const tileStats = { decodes: 0, inFlightMost: 0, draws: 0, videosAhead: 0 };
+export const tileStats = { decodes: 0, inFlightMost: 0, thumbsMost: 0, draws: 0, videosAhead: 0 };
 function byImage(r) {
   const img = el("img", { decoding: "async", src: r.url });
   img.decode().then(() => img, () => null).then((got) => done(r, got));
@@ -917,7 +959,7 @@ export const photoShared = {
     const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
     const tile = (e, onclick) => {
       const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
-      later(b, sharedTile(album, e.id, e.tile), () => { if (window.__shared.first < 0) window.__shared.first = performance.now() - t0; });
+      later(sharedThumbs, b, sharedTile(album, e.id, e.tile), () => { if (window.__shared.first < 0) window.__shared.first = performance.now() - t0; });
       if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
       return b;
     };
