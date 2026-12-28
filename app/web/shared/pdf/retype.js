@@ -3,7 +3,7 @@
 // it will be; the file has it once they save.
 //
 //   pdfRetype(root, pages, { ask, onDraft, onSaved, onDone })
-//     ->  { load(box, page, size), unload(page), open(), holds(), close() }
+//     ->  { load(box, page, size), unload(page), open(), holds(), leave(then), close() }
 //
 // - ask, load, unload: as in marks.js
 // - onDraft(session): the pages are drawn from this one now; null: from the PDF as it is saved
@@ -30,7 +30,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
 
   const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "tiny", onclick });
   const undoes = button("Undo", undo);
-  const leaves = button("Done", leave);
+  const leaves = button("Done", () => leave());
   const saves = button("Save", save, "primary");
   const said = el("span", { className: "pdfv-said", role: "status" });
   const wrong = el("div", { className: "pdfv-wrong" });
@@ -198,10 +198,11 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
     onDone();
   }
 
-  function leave() {
+  // `then`: what the person goes on to
+  function leave(then) {
     if (busy) return;
-    if (!holds()) { stop(); return; }
-    confirmPopup({ title: "Discard your changes?", text: "The text stays as it was when you last saved.", yes: "Discard", onyes: async () => stop() });
+    if (!holds()) { stop(); then?.(); return; }
+    confirmPopup({ title: "Discard your changes?", text: "The text stays as it was when you last saved.", yes: "Discard", onyes: async () => { stop(); then?.(); } });
   }
 
   async function save() {
@@ -230,7 +231,7 @@ export function pdfRetype(root, pages, { ask, onDraft, onSaved, onDone }) {
     if (word) said.textContent = word;
   }
 
-  return { load, unload, open, holds, close() {
+  return { load, unload, open, holds, leave, close() {
     closed = true;
     field?.close();
     if (draft) letGo(draft);

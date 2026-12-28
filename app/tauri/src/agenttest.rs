@@ -625,6 +625,7 @@ fn steps(t: &T) {
     }
     mark("remembered across the lock, not asked again");
     // Stop forgets it: asked again
+    last_words(t);
     let me_key = commonty_agent::peer::program(std::process::id()).map(|p| p.key()).unwrap_or_default();
     if !t.agent().stop(&t.app, &me_key).unwrap_or(false) {
         fail("Stop found nothing remembered".into());
@@ -662,4 +663,46 @@ fn steps(t: &T) {
     if commonty_agent::ipc::connect(&commonty_agent::ipc::default_address().unwrap_or_default()).is_ok() {
         fail("something answered after turning it off".into());
     }
+}
+
+// Someone types in Pages, a letter every few milliseconds, and the computer
+// locks: every letter that stood in the page is there after the unlock, at
+// whatever point of a save the lock comes. The same for a table's cell
+fn last_words(t: &T) {
+    let pages = |a: serde_json::Value| commonty_app_pages::PagesExt::pages(&*t.device(), &a).unwrap_or_else(|e| fail(format!("{a}: {e}")));
+    let made = |a: serde_json::Value| pages(a)["id"].as_str().unwrap_or_else(|| fail("no page".into())).to_string();
+    let page = made(serde_json::json!({ "do": "add_page", "section": "private" }));
+    let table = made(serde_json::json!({ "do": "add_page", "section": "private", "kind": "database" }));
+    pages(serde_json::json!({ "do": "db_edit", "page": table, "edits": [{ "do": "add_row", "row": "r1" }] }));
+    let mut lost = vec![];
+    for (id, field) in [(&page, ".blocks .txt"), (&table, ".dbtable tbody tr input[type=text]")] {
+        for round in 0..20u64 {
+            // what stands in the field when the lock comes goes into the address
+            t.eval(&format!(
+                "(async () => {{ history.replaceState(null, '', '#'); const {{ go }} = await import('./app.js'); go('pages', {{ page: {id:?} }});\
+                   let f; for (let i = 0; i < 600 && !(f = document.querySelector('.pages-screen ' + {field:?})); i++) await new Promise((r) => setTimeout(r, 50));\
+                   f.focus(); let n = 0, all = 'r{round}-';\
+                   const stop = () => {{ clearInterval(typing); history.replaceState(null, '', '#' + all); }};\
+                   const typing = setInterval(() => {{ if (document.body.inert || !f.isConnected) return; all += n++ % 10; if ('value' in f) f.value = all; else f.textContent = all; f.dispatchEvent(new InputEvent('input', {{ bubbles: true }})); if (n === 5) history.replaceState(null, '', '#typing'); }}, 3);\
+                   window.addEventListener('commonty-ending', () => {{ if (!document.getElementById('cover').matches(':popover-open')) all += '-in-sight'; }}, {{ once: true }});\
+                   window.addEventListener('commonty-locked', stop, {{ once: true }}); }})();"
+            ));
+            let at = || t.app.get_webview_window("main").and_then(|w| w.url().ok()).and_then(|u| u.fragment().map(str::to_string)).unwrap_or_default();
+            t.wait("typing", 60, || at() == "typing");
+            std::thread::sleep(Duration::from_millis(30 + round * 7));
+            crate::leaving::lock(&t.app, Why::SystemLocked);
+            t.wait("locked in the middle of it", 60, || at().starts_with(&format!("r{round}-")));
+            let typed = at();
+            t.unlock_in_the_window();
+            let there = pages(if id == &page { serde_json::json!({ "do": "read", "page": id }) } else { serde_json::json!({ "do": "db_read", "page": id }) }).to_string();
+            if !there.contains(&format!("\"{typed}\"")) {
+                let kept = there.split('"').find(|s| s.starts_with(&format!("r{round}-"))).unwrap_or("nothing of it");
+                lost.push(format!("{field} {round}: typed {} letters, there {}", typed.len(), if kept.starts_with('r') { kept.len().to_string() } else { kept.into() }));
+            }
+        }
+    }
+    if !lost.is_empty() {
+        fail(format!("{} of 40 locks lost what was typed last: {}", lost.len(), lost.join("; ")));
+    }
+    mark("40 locks in the middle of typing: every letter is there");
 }
