@@ -5,7 +5,7 @@ use crate::services::prelude::*;
 use commonty_app_device::buckets;
 use commonty_app_git::keys as gitkeys;
 use commonty_app_device::device::Device;
-use commonty_app_device::picked::Picked;
+use commonty_shared_take::picked::Picked;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
@@ -1272,7 +1272,7 @@ mod sitting_tests {
 const PHONE_MOST: u64 = 500 << 20;
 #[cfg(target_os = "android")]
 fn phone_files() -> Result<Vec<(String, Vec<u8>)>, String> {
-    commonty_app_device::picked::read_whole(&commonty_app_device::android::pick_files()?, PHONE_MOST, "Too large for a phone: 500 MB at once")
+    commonty_shared_take::picked::read_whole(&commonty_app_device::android::pick_files()?, PHONE_MOST, "Too large for a phone: 500 MB at once")
 }
 
 #[cfg(test)]

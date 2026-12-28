@@ -10,7 +10,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
-use commonty_app_device::picked::Picked;
+use commonty_shared_take::picked::Picked;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::{Added, Blobs, Photos};

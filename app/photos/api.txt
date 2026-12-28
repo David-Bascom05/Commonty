@@ -119,17 +119,17 @@ crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep(&self, s:
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_keep_named(&self, name: &str, bytes: &[u8])
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_tile_local(&self, s: &Sitting, album: &str, key: &str) -> Option<Vec<u8>>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String>
-crate::photos_backup: #[derive(Default, Serialize, Deserialize)] pub struct State
 crate::photos_backup: impl OfSitting for Running
 crate::photos_backup: impl PhotosBackupExt for Device
-crate::photos_backup: pub const EVERY: std::time::Duration
+crate::photos_backup: impl Take for Backup<'_>
 crate::photos_backup: pub trait PhotosBackupExt
 crate::photos_backup: pub trait PhotosBackupExt :: #[cfg(not(target_os = "android"))] fn photos_backup_add(&self, folders: Vec<PathBuf>) -> Result<Value, String>
-crate::photos_backup: pub trait PhotosBackupExt :: fn backup_save(&self, s: &State) -> Result<(), String>
-crate::photos_backup: pub trait PhotosBackupExt :: fn backup_state(&self) -> Result<State, String>
+crate::photos_backup: pub trait PhotosBackupExt :: fn backup_save(&self, s: &Watched) -> Result<(), String>
+crate::photos_backup: pub trait PhotosBackupExt :: fn backup_state(&self) -> Result<Watched, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, now: i64)
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
+crate::photos_backup: pub use commonty_shared_take::watched::EVERY
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe

@@ -8,7 +8,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
-use commonty_app_device::picked::Picked;
+use commonty_shared_take::picked::Picked;
 use crate::photos::{library_of, Store};
 use commonty_agent::proto::{Grant, Request, Risk};
 use commonty_agent::server::Reply;
