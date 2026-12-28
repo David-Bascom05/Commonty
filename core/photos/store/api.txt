@@ -132,6 +132,7 @@ crate::library: impl Photos :: pub fn local(&self, name: &str) -> Result<Option<
 crate::library: impl Photos :: pub fn local_turn(&self) -> std::sync::MutexGuard<'_, ()>
 crate::library: impl Photos :: pub fn locals(&self) -> Arc<Locals>
 crate::library: impl Photos :: pub fn look(&self) -> Look
+crate::library: impl Photos :: pub fn made_from(&self, b: &dyn Blobs, id: &[u8; 32], hash: &[u8; 32]) -> Result<bool, String>
 crate::library: impl Photos :: pub fn month(&self, view: View, month: u32, open: bool) -> Vec<Entry>
 crate::library: impl Photos :: pub fn note(&mut self) -> Note
 crate::library: impl Photos :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String>
