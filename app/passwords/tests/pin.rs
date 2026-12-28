@@ -77,6 +77,12 @@ fn act(d: &Device, v: Value) -> std::result::Result<Value, String> {
 fn keys_that_cannot_be_opened_are_made_anew_once_and_said() {
     let tmp = tempfile::tempdir().unwrap();
     let (d, wrong) = device(tmp.path(), "123456");
+    // the key store as it is before Passwords has any keys
+    std::fs::create_dir(tmp.path().join("before")).unwrap();
+    for f in std::fs::read_dir(tmp.path().join("keys")).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), tmp.path().join("before").join(f.file_name())).unwrap();
+    }
     assert!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["renewed"].is_null());
     act(&d, json!({ "do": "draftKeep", "name": "new-1", "item": { "name": "half" } })).unwrap();
     act(&d, json!({ "do": "close" })).unwrap();
@@ -101,4 +107,12 @@ fn keys_that_cannot_be_opened_are_made_anew_once_and_said() {
     act(&d, json!({ "do": "close" })).unwrap();
     assert!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["renewed"].is_null(), "said once");
     assert_eq!(wrong.load(Ordering::SeqCst), before + 1, "and never again");
+    // no keys kept any more, and an unfinished entry left from them: said as well, once
+    act(&d, json!({ "do": "draftKeep", "name": "new-2", "item": { "name": "half" } })).unwrap();
+    act(&d, json!({ "do": "close" })).unwrap();
+    std::fs::remove_dir_all(tmp.path().join("keys")).unwrap();
+    std::fs::rename(tmp.path().join("before"), tmp.path().join("keys")).unwrap();
+    assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["renewed"], json!({ "unfinished": 1 }));
+    act(&d, json!({ "do": "close" })).unwrap();
+    assert!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["renewed"].is_null());
 }

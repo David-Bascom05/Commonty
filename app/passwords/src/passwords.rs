@@ -432,9 +432,10 @@ pub struct Renewed {
 }
 
 // what was sealed under keys that nothing opens any more goes with them, once the new ones are kept
+// (`lost`: old ones were there; without them, what they sealed tells of them)
 fn renewed(dir: &Path, lost: bool, made: bool) -> Option<Renewed> {
-    (lost && made).then(|| {
-        let unfinished = commonty_passwords::draft::held(dir).unwrap_or(0);
+    let unfinished = commonty_passwords::draft::held(dir).unwrap_or(0);
+    (made && (lost || unfinished > 0 || commonty_passwords::recent::any(dir))).then(|| {
         commonty_passwords::draft::drop_all(dir);
         commonty_passwords::recent::drop_all(dir);
         Renewed { unfinished }
