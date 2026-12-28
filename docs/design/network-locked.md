@@ -1,7 +1,9 @@
 # The private network while Commonty is locked
 
 A second reader agreed to it on 2026-12-28. Built, not released: the boxes'
-side (Releases, 1). The app's side is not built, so nothing changes yet.
+side (Releases, 1), and of the app's the numbers, the sealed key for Linux and
+Android, and the service on Linux. Nothing starts the service yet, so nothing
+changes for anybody.
 What it adds to: [compute.md](compute.md), Networking.
 
 David expects the network to stay up when Commonty is closed or locked, as
@@ -224,16 +226,26 @@ the router, the interface and the forwards on the two kinds of network, locked
 or not, so nothing changes hands at a lock.
 
 - **It has its own folder** and reads that alone: the sealed network key, the
-  networks' records, the boxes' addresses, the forwards. It is started without
-  the app's folder: on Linux as a systemd user unit that has the app's data
-  made unreachable, on Android as the VPN service in a process of its own. It
-  holds no other key, and has no call that takes one.
+  networks' records, the boxes' addresses, the forwards. On Linux the kernel
+  holds it to that (Landlock, `app/network/src/limits.rs`), from before it
+  reads anything: it opens no file of the app's or the person's, reads no other
+  program's memory and starts no program. A system whose kernel cannot do that
+  runs no service, and the network ends at a lock as before. (A systemd unit's
+  limits would not do: many systems do not let a person's own unit have them.)
+  On Android it is the VPN service in a process of its own. That process is the
+  same app's to Android, so there it is our code that leaves the app's folder
+  alone, not the system. It holds no other key, and has no call that takes one.
+- **Without the hardware for the key** the app hands it over once, on the
+  service's standard input as it starts it. It is in no file and no request.
 - **The app talks to it over a local socket** that takes the same user only
   (checked by the kernel's word on the peer). It can ask: the state; a forward
   added or ended; a connection to a name and port, which the app's own SSH
   uses and which ends with the app's side of it, so at a lock; end. It cannot ask for the key.
-- Linux: from login to logout. Making the interface still asks once, through
-  polkit. Android: a foreground service with the system's own notice, and
+- Linux: from login to logout. Making the interface asks through polkit once
+  after each start of the computer, as today. The service cannot ask, since it
+  starts no program: the unlocked app does, and the service opens the interface
+  as soon as it is there. So between a restart and the first unlock the forwards
+  work and the interface does not. Android: a foreground service with the system's own notice, and
   "always-on" if the person sets that in Android. Windows and Mac: the
   service of the network driver, built with it.
 - **Removals while locked.** The service asks every box of the owner for the
@@ -344,9 +356,9 @@ chain, so it does not wait.
 | the network key used at the storage, users and control Workers, or Git | they know device keys | a signed request to each, refused |
 | a removed device's key, while its sign-in still waits its day | its device is not in the chain | refused when it dials, and an open connection with a running transfer ends |
 | the laptop off while it is removed, then back | the others hold the newer chain | the same, with the laptop stopped first |
-| a device's clock runs a year ahead, then is set right | numbers count from what a box accepted | its record is refused, and the next one after the clock is right taken at once |
-| a box names a number the device never signed, or one far ahead | only this device's own record counts, a day ahead at most | the next number does not move |
-| the locked service does not hear of a removal, or forgets it | it asks every box, checks the chain itself, keeps the newest on disk | one box silent and one showing the old chain; the service restarted; the kept chain damaged: the removed laptop is refused each time |
+| a device's clock runs a year ahead, then is set right | numbers count from what a box accepted | `a_number_comes_from_the_clock_and_from_what_a_box_accepted_never_from_a_wrong_clock`, `one_signed_ahead_is_outdone_when_the_clock_gets_there` |
+| a box names a number the device never signed, or one far ahead | only this device's own record counts, a day ahead at most | the first of those two |
+| the locked service does not hear of a removal, or forgets it | it asks every box, checks the chain itself, keeps the newest on disk | `a_removed_device_is_refused_whichever_box_is_silent_and_after_a_restart`, `damaged_files_start_nothing_and_no_older_ones_are_taken_for_them` |
 | an old record said again, after the switch was turned off or the key replaced | the mark on disk | `an_old_network_key_never_comes_back`: refused, also after a restart, and after the newer one has ended |
 | a laptop kept locked for good, never reported | the record's end | off every node after 30 days, open connections too |
 | a record that would last for ever | number and end checked against the clock | one from the future, and one with a longer life, refused |
@@ -356,9 +368,9 @@ chain, so it does not wait.
 | a network key claimed that is a device's, a box's or another device's | refused | each |
 | the key on an organisation's network while locked | the rule gives it no node there | a peer refuses its packets, with the laptop's software changed to send them |
 | an organisation's connection left open at a lock | the device key and its transport end | the far end sees it end |
-| the sealed key copied to another machine | the TPM | another TPM (swtpm) does not open it |
-| the service reads the app's data, or holds another key | its own folder, the unit's limits | started beside a full account, it cannot open one file of the app's |
-| another user of the computer talks to the service | the kernel's word on the peer | refused |
+| the sealed key copied to another machine | the TPM | `a_key_kept_alone_opens_on_this_tpm_and_while_secure_boot_is_as_it_was` |
+| the service reads the app's data, or holds another key | its own folder, the kernel's limits (Linux) | `it_reaches_no_file_of_the_apps_and_starts_no_program` |
+| another user of the computer talks to the service | the kernel's word on the peer | the socket is `commonty_agent::ipc`'s, tested there |
 | the records read by a network key tell of others' things | only its own networks' | `a_box_tells_a_network_key_of_its_networks_and_of_its_removal` |
 | a box says nothing of a removal | the other boxes and the users log's signed head; a hostile box alone cannot restore a key elsewhere | two boxes, one silent |
 
@@ -370,7 +382,9 @@ whatever we do here.
 
 1. A box release: the record, the records' protocol, the relay's check, the
    two refusals in `link.rs`. Harmless alone.
-2. The app, Linux and Android first. It says with its first record that it
+2. The app, Linux and Android first. Open for Android: it has one VPN for all
+   apps together, so the service and the unlocked app cannot both join through
+   the system. Which of the two has it is David's to say. It says with its first record that it
    knows it, and changes over by itself (The change-over).
 3. Windows and Mac, with their network driver.
 
