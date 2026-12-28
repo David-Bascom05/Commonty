@@ -20,6 +20,8 @@
  "dead-disk": [39, 32],
  "disk-back": [155, 46],
  "enrolled": [261, 367],
+ "games-mods-vm": [120, 92],
+ "games-rebuild-vm": [900, 320],
  "games-vm": [38, 92],
  "git-reach": [35, 643],
  "git-vm": [35, 600],
