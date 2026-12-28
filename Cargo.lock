@@ -1660,6 +1660,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-backup"
+version = "0.1.0"
+dependencies = [
+ "commonty-backup",
+ "commonty-storage",
+ "libc",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-app-computers"
 version = "0.1.0"
 dependencies = [

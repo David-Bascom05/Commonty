@@ -214,19 +214,22 @@ time, measured from when cleanup's own side first knew of the deletion. An
 upload that nothing touched for 14 days no longer counts as live, and must
 then be refused rather than committed with chunks missing.
 
-- Rests on A3; A7 for the times.
+- Rests on A3. For backups A7 is only this: the clock of the device that lets
+  go is put right at most once while a deletion waits.
 - Files: proved, model (`GC.sweep_safe`). With backups: proved, model
-  (`BackupGC.sweep_safe`, `recently_deleted_restorable`), on its branch.
-- In the code, one step of it is proved and used: a bundle goes only if none of
-  the chunks *it is told are live* is in it (`gc.bundle_fate_delete_iff`).
-  Collecting those live chunks, waiting for the other devices, and checking
-  that moved chunks have arrived are not proved. `gc::deletable` and
-  `gc::live_set` are proved, unused.
+  (`BackupGC.sweep_safe`, `recently_deleted_restorable`).
+- In the code, three steps of it are proved and used: what is live is what is
+  named or pinned (`gc.live_set_union`), a bundle goes only if no live chunk is
+  in it (`gc.bundle_fate_delete_iff`), and a deleted backup is let go only after
+  30 true days (`waiting.over_thirty_days`) and 30 days past its own date
+  (`waiting.goes_spec`). Collecting what is named, waiting
+  for the other devices, and checking that moved chunks have arrived are not
+  proved. The models have one cleanup and one list, not two devices that mark
+  and answer. `gc::deletable` is proved, unused.
 - What thinning keeps by its rule: proved, code (`history.thin_keeps`). What
   that means for a deleted file has not been stated as a theorem.
-- Tested: `cleanup_keeps_chunks_of_every_backup` (random histories), on its
-  branch, with one clock for all devices.
-- **The backups branch breaks this in two ways the model leaves out** (below).
+- Tested: `cleanup_keeps_chunks_of_every_backup` (random histories on two
+  devices, with a clock that is wrong and put right).
 - Cleanup of files runs only from the storage command today, never from the app,
   so what a member deletes does not come free by itself.
 
@@ -249,6 +252,10 @@ called complete.
 - A disk goes only if the backup holds what is on it now
   (`a_disk_written_to_since_its_backup_gets_no_permit`). Between that check and
   the erase only the disk's edges and each partition's start are looked at again.
+- What a backup of folders never had is in its own record, with the reason
+  (`a_chosen_folder_that_is_gone_is_named_in_the_backup`). A file changed within
+  one tick of the clock as it was backed up is read again the next time
+  (`a_file_written_while_the_backup_ran_is_read_again`).
 - Names that climb out are refused (`restore_never_escapes_target`), and nothing
   is written through a link (`a_link_that_stands_there_is_never_written_through`).
 - `restore_refuses_unconfirmed_disk` is named in the design and does not exist
@@ -358,14 +365,16 @@ goes on after an error.
 Each was shown by a small test on `device-backups-b7`, or is marked as read
 only. The tests come with the fixes.
 
-1. *(i)* The note of which chunks an upload holds is added to a file. After a
-   crash in the middle of one entry, reading stops at the torn entry for good:
-   the resumed upload's later entries are written behind it and never seen, so
-   cleanup frees the chunks and the backup can never be committed. The model
-   says "pins on disk survive a crash", which is where it differs.
-2. *(i)* "Recently deleted" counts its 30 days from the clock of the device that
-   deleted. A backup deleted on a device whose clock is 40 days behind is freed
-   at the next cleanup. The model has one clock.
+1. *(i)* Mended. The note of which chunks an upload holds is added to a file.
+   After a crash in the middle of one entry, reading stopped at the torn entry
+   for good: the resumed upload's later entries were written behind it and never
+   seen, so cleanup freed the chunks and the backup could never be committed.
+   The model says "pins on disk survive a crash", which is where it differed.
+2. *(i)* Mended. "Recently deleted" counted its 30 days from the clock of the
+   device that deleted. A backup deleted on a device whose clock was 40 days
+   behind was freed at the next cleanup. The model has one clock. Now both that
+   date and the days the cleaning device itself watched must be over, and every
+   box and device heard just before.
 3. *(j)* Mended. Restoring an empty file onto a name where a link stands emptied
    the file that the link points to, outside the target.
 4. *(g)* Mended. A restore on Windows wrote `A.txt` and `a.txt` to one file, and
@@ -374,6 +383,11 @@ only. The tests come with the fixes.
    its place, so a backed up file of that very name was lost; links never came
    back; nor did a Linux file with a backslash in its name, or a Windows name of
    more than 85 Japanese letters.
+6. *(i)* Mended. Re-encrypting after a revoke asked its own question of what is
+   used, without the backups, and left their chunks behind. There is one such
+   question now, and everything that marks or frees asks it.
+7. *(k)* Mended. A backup's commit, deletion or return that was told as failed
+   could still be there, and one whose chunks were gone waited for ever.
 
 Of images and whole computers, from the second reading; all mended, each with a
 test that failed:
@@ -388,6 +402,20 @@ test that failed:
   filesystem had shrunk.
 - *(j)* A box that was away marked a backup damaged for good; saving a check
   could undo what another device had written of the backup.
+
+Of backups of folders, all but the last mended. Tests that failed: for the second
+and third; that a folder cannot be listed to its end no test provokes:
+
+- *(j)* What could not be listed, and links that could not be read, were left
+  out with nothing said, and no backup's record named what it lacks.
+- *(j)* A file changed in the moment it was backed up, with the same size and
+  times, was taken as unchanged by every later backup.
+- *(j)* A link that took a file's name after the scan was followed, and a pipe
+  held the backup up for ever.
+- *(j)* **Open.** A chunk that no box has whole any more is found damaged and
+  told, but the next backup does not send it again, though its bytes are on the
+  disk: storage still lists the chunk, and takes it as there. It needs a way to
+  say "this one is lost" in storage.
 
 ## The order of proving
 
