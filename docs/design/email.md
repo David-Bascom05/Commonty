@@ -432,9 +432,9 @@ in its place.
 |---|---|---|---|
 | 1 | **Old mail comes along**: from a Google Takeout file or any mbox file | Files on this device, storage; the `zip` crate Games has | Next. Below |
 | 2 | **Search in all mail**, whole and at once on every device | The texts each device keeps for its search (A large mailbox) | Works: words, phrases, `from:` and the rest, over everything but spam, which has its own. A device that has not read a message yet reads it from a box for a search, 300 a page. Missing: what attached files say, and dates (`before:`, `after:`). Text out of files comes from Files' search, being built |
-| 3 | **Rules**: mail from here gets that label, goes to the archive, is no spam | Labels and the archive; one synced file of its own; runs on the device that takes mail in | Not built. Labels are there, without colours or an order of their own |
-| 4 | **Trash**: Delete, and Put back to where it was | A label of Mail's own, as the archive's | Being built. Nothing is deleted for good, by hand or by age: that waits for David |
-| 4a | **Folders** of a person's own, one inside another; mail moved by menu, by dragging, several at once | A label shown as a place, and one synced list that says which labels are folders | Next. A message stands in one folder and can have many labels. An older version shows it in the archive, with the folder's name as a label |
+| 3 | **Folders of a person's own**: make, rename, delete, one within another; mail moved there by the menu, by dragging, several at once | Labels and the archive: a message in a folder is archived under the folder's name, so an older app shows it there; one small synced file says which labels are folders | Built, being landed. Labels stay beside them, without colours or an order of their own |
+| 3a | **Filters**: mail from here goes to that folder, gets that label, is marked read, is no spam | One synced file of its own; done once, on the device that takes the mail in | Built, being landed. Made from an open message too, with a look at the mail it takes |
+| 4 | **Deleting a message**, and a Trash | A label of Mail's own, as the archive has | Built, being landed. Nothing empties the Trash |
 | 5 | **Contacts**: people with their addresses, birthdays, a picture | Records (`core/records`); vCard files to bring them in and take them out | Not built. To and Cc offer whom the person wrote with. An app of its own: Mail, Calendar and shared things all ask it |
 | 6 | **Calendar**: events, invitations that come by mail | Records; iCalendar files; notifications | Not built. An app of its own. Pages and Projects show dates of theirs as a calendar, which is no calendar of the person's |
 | 7 | **Notifications on the phone** | Push and the notify-only key ([feed.md](feed.md)) | Built: a locked phone says who wrote and the subject, or only "New mail" with previews off. Missing: Archive and Reply in the notification, and a choice of whose mail is told |
@@ -455,11 +455,13 @@ to the person's own boxes, as every message.
   it. Read piece by piece, never whole in memory. On a computer; a phone's
   picker holds a whole file in memory (files.md), so not there yet.
 - **Where a message goes:** Takeout writes Gmail's labels in each message
-  (`X-Gmail-Labels`). Inbox, Sent, Unread and the person's own labels stay what
-  they were; what is not in the inbox goes to the archive; Spam, Trash, drafts
+  (`X-Gmail-Labels`). Inbox, Sent and Unread stay what they were, and the
+  person's own labels become their folders ("Clients/Acme" is Acme in
+  Clients); of several, the first by name is the folder and the others stay as
+  labels; what is not in the inbox goes to the archive; Spam, Trash, drafts
   and chats are left out, and said to be. Google writes its own labels in the
   account's language. A file with no such labels is a folder, as in Thunderbird:
-  its name says whether it is the inbox or sent mail, else it is the label.
+  its name says whether it is the inbox or sent mail, else it is the folder.
 - **Twice is once:** a message's id is made from its bytes. The same file chosen
   again, or another with some of the same mail, adds only what is missing. That
   is also how an import goes on that a lock or the end of the app stopped.
