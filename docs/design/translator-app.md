@@ -50,6 +50,46 @@ the size shown is not the real one, about 1.2 GB): [before a talk](translate/mai
 [download](translate/download.png). Typed
 text, in a browser with made-up words: [typed](translate/typed.png).
 
+## Beside Google Translate
+
+What a person who comes from Google Translate would miss (2026-12-28).
+"Built" is code whose tests pass; nothing here has been tried on a real phone.
+What Google's app does is written from what is known of it, not tried again
+for this list.
+
+Size: *small* is one PR in the page and `app/translate`; *medium* also the
+engine, Android's side or measuring; *large* needs a new model or library, and
+so David first.
+
+| What | State | Size of what is left |
+| --- | --- | --- |
+| Typed or pasted text | Built, English and Chinese | none |
+| Conversation: two people, one phone, each reads their own side | Built: it tells who speaks by the language, and translates while they speak | none |
+| Text while someone speaks (Transcribe) | Built: Listen only | none |
+| Offline | Built: all of it, always, and nothing is sent anywhere; one pair, 1.2 GB, where Google has dozens of smaller ones | none |
+| Languages, for text | Not built: 2, Google has over 200. The translator already on the phone lists 33 | medium: the request names the language; a list to choose from; each language measured before it is offered |
+| Languages, for speech | Not built: English and Mandarin | large: a listener for each; or the phone's own recogniser, which is a question for David (translator.md) |
+| Camera: point at a sign or menu and read it | Not built; there is nothing in the app that reads text in a picture | large: a model or library that reads text; then the picture and the words over it |
+| Text in a picture one has | Not built | large: the same reader; the screen after it is small |
+| Hear a translation | Built in a talk, by the phone's own voices; not for typed text, and no line can be heard again | small |
+| Copy or share one line of a talk | Not built; Save keeps the whole talk | small |
+| Phrasebook: translations starred and kept | Not built | medium: kept sealed in the person's storage and on their other devices |
+| History | Not built, on purpose so far: words are gone on Close or a lock, and only Save keeps a talk | medium: the phrasebook's storage, off until the person turns it on; whether to have it is David's |
+| Text selected in other apps, "Translate" in Android's menu | Not built | medium: Android's side, and the lock before anything shows |
+| How Chinese is said (pinyin) | Not built | medium: a table of characters, and those said two ways |
+| Handwriting | Not built; the phone's keyboard may have it | large: a model that reads strokes |
+| Documents and websites | Not built | medium: text files and the app's own Pages first |
+| On a computer | Not built: the tile is on phones only | large: the engine for each system |
+
+**Most wanted that needs nothing new: more languages for typed text.** The
+translator's file stays the same. Tried on a computer with that very file, one
+sentence each into 14 languages and back to English (Spanish, French, German,
+Portuguese, Italian, Russian, Japanese, Korean, Arabic, Hindi, Vietnamese,
+Turkish, Polish, Ukrainian): the sense came through in all of them, but not
+every detail. Into Polish, Tuesday became Monday; back from Korean, Wednesday; back
+from Arabic, 2 p.m. became 2 a.m. So each language is measured on a public test set first,
+and one that gets such things wrong too often is not offered.
+
 ## On the phone
 
 A foreground service of the microphone type, with its notification and Stop.
