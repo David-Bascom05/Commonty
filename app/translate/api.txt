@@ -11,6 +11,7 @@ crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub yours: Lang
 crate: impl Default for Choices
 crate: impl Drop for Mine
+crate: impl Drop for Unbegun
 crate: impl OfSitting for Mine
 crate: impl Service for Translator
 crate: impl Translate
@@ -108,7 +109,7 @@ crate::typed: #[derive(Default)] pub struct Typed :: pub working: bool
 crate::typed: impl Drop for Next
 crate::typed: impl Typed
 crate::typed: impl Typed :: pub fn clear(&mut self)
-crate::typed: impl Typed :: pub fn drafted(&mut self, of: u64, made: &str)
+crate::typed: impl Typed :: pub fn drafted(&mut self, of: u64, made: &str) -> bool
 crate::typed: impl Typed :: pub fn failed(&mut self, of: u64, why: String)
 crate::typed: impl Typed :: pub fn made(&mut self, next: &Next, made: String)
 crate::typed: impl Typed :: pub fn next(&mut self) -> Option<Next>

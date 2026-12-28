@@ -40,6 +40,8 @@ pub struct Typed {
     /// somebody is translating, and will see every change
     pub working: bool,
     pub error: Option<String>,
+    /// wiped with a piece in work: that one is not to be finished
+    stop: bool,
 }
 
 impl Typed {
@@ -80,6 +82,7 @@ impl Typed {
 
     /// The next piece, or none: then nobody is working any more
     pub fn next(&mut self) -> Option<Next> {
+        self.stop = false;
         let from = self.from.unwrap_or(Lang::En);
         // what is in the other language already stays as it is, and what has no word
         let stays = |p: &Part| detect(&p.text) != from || !p.text.contains(char::is_alphabetic);
@@ -95,11 +98,13 @@ impl Typed {
         Some(Next { of: self.of, at, text: self.parts[at].text.clone(), from })
     }
 
-    pub fn drafted(&mut self, of: u64, made: &str) {
-        if of == self.of {
+    /// The piece in work so far; whether the rest of it is wanted
+    pub fn drafted(&mut self, of: u64, made: &str) -> bool {
+        if of == self.of && !made.is_empty() {
             self.draft.zeroize();
             self.draft = made.into();
         }
+        !self.stop
     }
 
     pub fn made(&mut self, next: &Next, made: String) {
@@ -142,12 +147,12 @@ impl Typed {
         (out, String::new())
     }
 
-    /// Every word wiped. Whoever is translating finds nothing left to do
+    /// Every word wiped. Whoever is translating stops where they are
     pub fn clear(&mut self) {
         self.parts.iter_mut().for_each(wipe);
         self.text.zeroize();
         self.draft.zeroize();
-        *self = Typed { of: self.of + 1, working: self.working, ..Typed::default() };
+        *self = Typed { of: self.of + 1, working: self.working, stop: self.working, ..Typed::default() };
     }
 }
 
@@ -201,12 +206,16 @@ mod tests {
         t.set("Good morning.");
         let late = t.next().unwrap();
         assert!(!t.set("Good evening."), "whoever works sees it");
-        t.drafted(late.of, "no");
+        assert!(t.drafted(late.of, "no"));
         t.made(&late, "no".into());
         t.failed(late.of, "no".into());
         assert_eq!((t.said(), t.error.clone()), ((String::new(), String::new()), None));
         assert_eq!(work(&mut t), ["Good evening."]);
         let late = { t.set("Good night."); t.next().unwrap() };
+        t.clear();
+        assert!(!t.drafted(late.of, "no"), "the piece in work is not finished");
+        t.set("Good day.");
+        assert!(!t.drafted(late.of, "no") && t.next().is_some() && t.drafted(late.of, "no"));
         t.clear();
         t.made(&late, "no".into());
         assert!(t.next().is_none() && !t.working && t.text().is_empty() && t.said().0.is_empty());

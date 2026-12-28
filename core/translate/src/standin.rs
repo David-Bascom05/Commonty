@@ -7,7 +7,7 @@ use crate::audio::RATE;
 use crate::engine::{Models, Translator};
 use crate::listen::Recogniser;
 use crate::{text, Engine, Error, Lang};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Which of the things that can happen, happens. The default: all is well.
 #[derive(Debug, Clone, Default)]
@@ -107,12 +107,19 @@ struct Phrasebook {
 }
 
 impl Translator for Phrasebook {
-    fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
+    fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
         if self.break_after.is_some_and(|n| self.made >= n) {
             return Err(Error::Broke { detail: "as planned".into() });
         }
         self.made += 1;
-        std::thread::sleep(self.slow);
+        // as a model does: a word at a time, and no further where it is not wanted
+        let begun = Instant::now();
+        while begun.elapsed() < self.slow {
+            if !made(committed) {
+                return Err(Error::Broke { detail: "stopped".into() });
+            }
+            std::thread::sleep(self.slow.min(Duration::from_millis(10)));
+        }
         let Some((said, translation)) = SCRIPT.iter().find(|(said, _)| said.starts_with(source))
         else {
             return Ok(committed.to_string());

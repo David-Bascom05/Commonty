@@ -92,7 +92,9 @@ pub trait Translator: Send {
     /// A translation of `source` that starts with `committed`. `last`: the
     /// line is over. `made` is told beginnings of it while the rest is made;
     /// the last word of each may still grow.
-    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error>;
+    /// It answers whether the rest is wanted: where not, this stops there and
+    /// fails.
+    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>;
 }
 
 pub(crate) struct Models {
@@ -220,8 +222,10 @@ impl Engine {
 
     /// Translates one of the `pieces` of a written text, on this thread, while
     /// no talk is on. `made` is told beginnings of it while the rest is made.
+    /// It answers whether the rest is wanted: where not, this stops there and
+    /// gives the models back.
     /// Waits for a talk that is ending, and the next `start` for this.
-    pub fn write(&self, from: Lang, to: Lang, piece: &str, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
+    pub fn write(&self, from: Lang, to: Lang, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error> {
         if from == to {
             return Err(Error::Languages);
         }

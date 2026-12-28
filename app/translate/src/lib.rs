@@ -270,11 +270,14 @@ impl Translate {
             typed.set(text)
         };
         self.left.store(false, Ordering::SeqCst);
-        if begin && !self.aside(|me| me.write_all()) {
-            let mut typed = lock(&self.typed);
-            typed.clear();
-            typed.working = false;
-            return Err("locked".into());
+        if begin {
+            let waits = Unbegun(Some(self.clone()));
+            if !self.aside(move |me| {
+                waits.begins();
+                me.write_all();
+            }) {
+                return Err("locked".into());
+            }
         }
         Ok(())
     }
@@ -752,6 +755,26 @@ struct Mine(Option<Arc<Translate>>);
 
 impl OfSitting for Mine {
     const APP: &'static str = "translate";
+}
+
+/// The typed text's worker, which a lock may drop before its first step, its
+/// thread there or not: then nobody is translating, and no word stays
+struct Unbegun(Option<Arc<Translate>>);
+
+impl Unbegun {
+    fn begins(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unbegun {
+    fn drop(&mut self) {
+        if let Some(t) = self.0.take() {
+            let mut typed = lock(&t.typed);
+            typed.clear();
+            typed.working = false;
+        }
+    }
 }
 
 // what still holds it, work of its own at its last step, finds it over

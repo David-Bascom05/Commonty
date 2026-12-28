@@ -32,6 +32,8 @@ struct Phone {
     /// its work is this device's `behind`; none: threads
     device: Option<Device>,
     used: std::sync::atomic::AtomicU64,
+    /// a lock comes before the first step of its work
+    dropped: AtomicBool,
     // the voice's answers go back to the translator
     to: OnceLock<std::sync::Weak<Translate>>,
 }
@@ -64,6 +66,9 @@ impl Host for Shared {
         &*self.0
     }
     fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool {
+        if self.0.dropped.load(Ordering::SeqCst) {
+            return true;
+        }
         if let Some(device) = &self.0.device {
             return device.behind("translate", |_| work());
         }
@@ -623,6 +628,41 @@ fn a_lock_wipes_typed_text_in_work_and_none_is_taken_after_it() {
     std::thread::sleep(Duration::from_millis(800));
     let typed = state(&t)["typed"].clone();
     assert_eq!((&typed["text"], &typed["said"], &typed["draft"], &typed["working"]), (&json!(""), &json!(""), &json!(""), &json!(false)));
+}
+
+#[test]
+fn text_whose_worker_a_lock_dropped_is_wiped_and_in_nobodys_work() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    p.dropped.store(true, Ordering::SeqCst);
+    let typed = ask(&t, json!({ "do": "write", "text": TYPED }))["typed"].clone();
+    assert_eq!((&typed["text"], &typed["working"]), (&json!(""), &json!(false)));
+    p.dropped.store(false, Ordering::SeqCst);
+    assert_eq!(written(&t, TYPED)["said"], "Hello, is there a subway station nearby?\n\nGreat, thank you!");
+}
+
+#[test]
+fn a_lock_and_close_stop_the_piece_in_work() {
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    with_files(dir.path());
+    commonty_app_translate::register();
+    let device = alone(home.path());
+    device.unlock(Some(PIN)).unwrap();
+    // a piece takes far longer than anyone here waits
+    let (t, _) = of_device(&device, dir.path(), Plan { slow: Duration::from_secs(600), ..Plan::default() });
+    let stopped = || (0..3000).any(|_| state(&t)["typed"]["working"] == false || { std::thread::sleep(Duration::from_millis(10)); false });
+    for lock in [false, true] {
+        ask(&t, json!({ "do": "write", "text": TYPED }));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(state(&t)["typed"]["working"], true);
+        if lock {
+            device.lock(Why::Asked);
+        } else {
+            ask(&t, json!({ "do": "clear" }));
+        }
+        assert!(stopped(), "still translating, lock: {lock}");
+    }
 }
 
 #[test]

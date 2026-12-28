@@ -21,7 +21,7 @@
 using tokens = std::vector<llama_token>;
 
 // told the translation as far as it is made, while more is still made
-using Made = void (*)(void * whom, const char * text, size_t size);
+using Made = int (*)(void * whom, const char * text, size_t size);
 
 // room for each batch's choices is kept beside the model: 0.5 MB a token
 static constexpr int BATCH = 64;
@@ -128,7 +128,7 @@ struct Translator {
         const auto tell = [&] {
             if (llama_vocab_is_eog(vocab, next)) return;
             const std::string now = text + piece(next);
-            made_so_far(whom, now.data(), whole(now));
+            if (!made_so_far(whom, now.data(), whole(now))) throw std::runtime_error("stopped");
         };
         tell();
         for (int made = 1; !llama_vocab_is_eog(vocab, next) && all.size() - given < most && all.size() + 1 < CONTEXT; made++) {
@@ -206,7 +206,8 @@ EXPORT Translator * commonty_translate_open(const char * path, const char * cach
 // A translation of `source` that starts with `committed`, into `out`: its
 // length, or -1 and `out` says why. Before it returns, `made` is told how far
 // it is: each time a beginning of the translation, whose last word may still
-// grow. Not from two threads at once.
+// grow. It answers 0 where the rest is not wanted: then this stops, and
+// nothing of the text stays in the model. Not from two threads at once.
 EXPORT int commonty_translate_line(Translator * t, const char * source, size_t source_size, int to_english, const char * committed, size_t committed_size, int last, Made made, void * whom, char * out, size_t room) {
     try {
         return give(t->translate({source, source_size}, to_english, {committed, committed_size}, last, made, whom), out, room);

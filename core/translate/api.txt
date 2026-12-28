@@ -46,7 +46,7 @@ crate::engine: impl Engine :: pub fn mute(&self, on: bool)
 crate::engine: impl Engine :: pub fn start(&self, talk: Talk, begin: Begin) -> Result<Receiver<Event>, Error>
 crate::engine: impl Engine :: pub fn stop(&self)
 crate::engine: impl Engine :: pub fn unload(&self)
-crate::engine: impl Engine :: pub fn write(&self, from: Lang, to: Lang, piece: &str, made: &mut dyn FnMut(&str)) -> Result<String, Error>
+crate::engine: impl Engine :: pub fn write(&self, from: Lang, to: Lang, piece: &str, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
 crate::engine: impl Shared
 crate::engine: impl Shared :: pub fn heard(&self, recogniser: Option<Box<dyn Recogniser>>)
 crate::engine: impl Shared :: pub fn translated(&self, translator: Option<Box<dyn Translator>>)
@@ -54,7 +54,7 @@ crate::engine: impl std::error::Error for Error
 crate::engine: impl std::fmt::Display for Error
 crate::engine: pub struct Engine
 crate::engine: pub trait Translator: Send
-crate::engine: pub trait Translator: Send :: fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error>
+crate::engine: pub trait Translator: Send :: fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str) -> bool) -> Result<String, Error>
 crate::engine: pub type Begin<'a> = &'a dyn Fn(Box<dyn FnOnce() + Send>) -> bool
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub lang: Lang

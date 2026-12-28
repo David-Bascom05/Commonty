@@ -293,6 +293,7 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
             let made = translator.translate(lang, to, &phrase.text, &before, phrase.last, &mut |made| {
                 line.committer.begin(made, phrase.last);
                 tell(&mut line, made, false);
+                true
             })?;
             line.committer.offer(&made, phrase.last);
             tell(&mut line, &made, true);

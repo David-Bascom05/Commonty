@@ -99,7 +99,7 @@ our own voice can take its place. Off until the person turns Speak on.
 | --- | --- | --- |
 | Sound or words written to the phone | One sound buffer, wiped after use; words only in memory until Save | `contract::a_talk_shows_both_sides_and_nothing_is_written`; the emulator walk searches the app's folder |
 | Words outlive a lock | The translator is kept in the device's memory of the sitting (`Sitting::memory`): a lock drops it, which stops the microphone and wipes the talk. The engine's two threads, and all other work, are the device's `behind` | `contract::a_lock_closes_the_microphone_and_leaves_no_word`; the walk; the emulator walk |
-| Typed words outlive a lock, or are taken by one that has begun | They are wiped with the talk, under the lock that takes new ones | `contract::a_lock_wipes_typed_text_in_work_and_none_is_taken_after_it` |
+| Typed words outlive a lock, or are taken by one that has begun | They are wiped with the talk, under the lock that takes new ones, and the piece in work stops at its next word | `contract::a_lock_wipes_typed_text_in_work_and_none_is_taken_after_it`, `a_lock_and_close_stop_the_piece_in_work`, `text_whose_worker_a_lock_dropped_is_wiped_and_in_nobodys_work` |
 | Work of an old unlock ending late wipes a new talk, or writes into it | Each sitting has a translator of its own; an old one starts nothing any more | `contract::work_of_an_old_sitting_ending_late_leaves_the_new_talk_alone` |
 | A swapped or damaged model file, downloaded or picked | HTTPS only; size and sha256 before the file takes its name | `models` tests; `contract::files_picked_from_a_folder_are_checked_before_they_count` |
 | A locked app is asked to translate or save | The command refuses | `doortest` |
