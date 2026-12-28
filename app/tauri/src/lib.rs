@@ -34,6 +34,7 @@ mod webdata;
 mod walk_org;
 mod walk_files;
 mod walk_games;
+mod walk_people;
 mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
@@ -138,6 +139,7 @@ fn handler() -> Handler {
         commands::git_save,
         commands::projects,
         commands::passwords,
+        commands::people,
         commands::explain,
         commands::files,
     ]);

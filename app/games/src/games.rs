@@ -81,6 +81,11 @@ pub trait Source: Send + Sync {
     fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String>;
     /// the servers others invited this account to
     fn invited(&self) -> Vec<Invited>;
+    /// accounts this person blocked (people.md): the servers those invite them
+    /// to are not listed
+    fn blocked(&self) -> Vec<[u8; 32]> {
+        vec![]
+    }
     /// who may join a server, by the records: account hex, name, guest or not
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)>;
     /// accounts' names, by hex
@@ -282,14 +287,6 @@ pub fn create_ask(id: &str, name: &str, g: &Game, place: &str, key: &str) -> Val
         "where": if place == "mine" { "myHardwareOnly" } else { "any" },
         "sshKeys": [key],
     })
-}
-
-/// The accounts on `thing`'s invite list, members and managers
-fn listed(src: &dyn Source, thing: &str) -> Vec<String> {
-    src.invites(thing)
-        .and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok())
-        .map(|l| l.invited.into_iter().chain(l.managers).collect())
-        .unwrap_or_default()
 }
 
 /// A new server's network name: its game's, with a random ending. Who may
@@ -708,6 +705,11 @@ impl Games {
         })
     }
 
+    /// The name of this account's own server `id`
+    pub fn own_name(&self, src: &dyn Source, id: &str) -> Option<String> {
+        self.known(src, id).ok().filter(|k| k.entry.is_some()).map(|k| k.name)
+    }
+
     fn ask(&self, src: &dyn Source, k: &Known, ask: Value, wait: Duration) -> Result<Value, String> {
         let carrier = k.carrier.ok_or("the app has not found its box yet")?;
         src.ask(&carrier, &ask, wait)
@@ -794,6 +796,11 @@ impl Games {
         let invited = src.invited();
         let (mine, heard, joining, failed, listed) =
             self.at(&**src, |st| (st.games(), st.heard.clone(), st.joining.clone(), st.failed.clone(), st.list.is_some()))?;
+        // one this person lent memory to stays: it is taken back on its page
+        let lent = self.at(&**src, |st| st.list.as_ref().map(|l| l["chippedIn"].clone()).unwrap_or_default())?;
+        let lent = |thing: &str| lent.as_array().into_iter().flatten().any(|x| x["server"] == thing);
+        let blocked = src.blocked();
+        let invited: Vec<Invited> = invited.into_iter().filter(|i| !blocked.contains(&i.owner_key) || lent(&i.thing)).collect();
         let short = |id: &str, name: &str, game: &str, owner: Option<&str>, c: Option<&Value>| {
             json!({ "id": id, "name": name, "game": game, "owner": owner, "state": state(c, heard.get(id), joining.contains_key(id)) })
         };
@@ -843,19 +850,21 @@ impl Games {
         p["rebuildFailed"] = heard.status["rebuildFailed"].clone();
         p["can"]["modFiles"] = json!(cfg!(not(target_os = "android")) && p["can"]["mods"] == true && source != Some(ModSource::Ids));
         p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
-        // one tap for someone already on another server of theirs; anyone else
-        // is invited by typing their exact username. The page is never given
-        // the list of members (test)
+        // whom the owner may be offered: people of the servers this account
+        // plays on or runs, not themselves and not one who can join. Never a
+        // list of the fleet's members; anyone else goes by their username
+        // (docs/design/people.md)
         if k.entry.is_some() {
             let (_, account) = src.me()?;
             let out = |id: &str| id == hex::encode(account) || p["invited"].as_array().is_some_and(|all| all.iter().any(|x| x["id"] == id));
-            let theirs: BTreeSet<String> = self.at(&**src, |st| st.games())?.iter()
-                .filter_map(|c| c["name"].as_str())
-                .flat_map(|name| listed(&**src, &commonty_accounts_guests::game_thing(&account, name)))
-                .filter(|id| !out(id))
-                .collect();
-            let known: Vec<Value> = src.members().iter().filter(|(id, _)| theirs.contains(*id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
-            p["known"] = json!(known);
+            let mine = self.at(&**src, |st| st.games())?;
+            let theirs = src.invited();
+            let things = mine.iter().filter_map(|c| c["name"].as_str()).map(|n| commonty_accounts_guests::game_thing(&account, n));
+            let mut met: BTreeMap<String, String> = theirs.iter().map(|i| (hex::encode(i.owner_key), i.owner.clone())).collect();
+            for thing in things.chain(theirs.iter().map(|i| i.thing.clone())) {
+                met.extend(src.players_of(&thing).into_iter().filter(|(_, _, guest)| !guest).map(|(id, name, _)| (id, name)));
+            }
+            p["known"] = met.iter().filter(|(id, _)| !out(id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
             let managers = src.invites(&k.thing).and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok()).map(|l| l.managers).unwrap_or_default();
             for x in p["invited"].as_array_mut().into_iter().flatten() {
                 x["manager"] = json!(managers.iter().any(|m| x["id"] == m.as_str()));
@@ -1817,12 +1826,17 @@ pub fn seal_before(dir: &std::path::Path, key: &Sealer) -> Result<(), String> {
 
 /// The device's own source: its controller calls, its transport to the
 /// boxes, its network records and network
-pub struct Live(Option<Sitting>);
+pub struct Live(Option<Sitting>, Vec<[u8; 32]>);
 
 impl Live {
     /// For the sitting the device is in; while locked it answers nothing
     pub fn new(device: &Device) -> Live {
-        Live(device.this_sitting())
+        Live(device.this_sitting(), vec![])
+    }
+
+    /// The same, knowing whom this person blocked
+    pub fn without(self, blocked: Vec<[u8; 32]>) -> Live {
+        Live(self.0, blocked)
     }
 
     // the device, while that sitting stands
@@ -1832,6 +1846,10 @@ impl Live {
 }
 
 impl Source for Live {
+    fn blocked(&self) -> Vec<[u8; 32]> {
+        self.1.clone()
+    }
+
     fn me(&self) -> Result<(String, [u8; 32]), String> {
         let d = self.on()?;
         let b = d.bound().filter(|b| !b.joining).ok_or("not signed in")?;
@@ -1907,10 +1925,7 @@ impl Source for Live {
     }
 
     fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
-        let d = self.on()?;
-        let account = d.account_key()?;
-        let me = d.with_client(|c| Ok(c.device_key()))?;
-        d.privnet.sign_invites(&account, name, invited, managers, me.as_ref())
+        self.on()?.sign_invites(name, invited, managers)
     }
 
     fn poke(&self, address: &str, port: u16) -> Result<(), String> {
@@ -2087,6 +2102,8 @@ mod tests {
         lock_at: Mutex<Option<(&'static str, &'static Games)>>,
         // what was asked of the box's game and of the controller, in order
         did: Mutex<Vec<String>>,
+        invites_me: Mutex<Vec<Invited>>,
+        blocks: Mutex<Vec<[u8; 32]>>,
         refuses: std::sync::atomic::AtomicBool,
         silent: std::sync::atomic::AtomicBool,
         // this member manages sam's server, and what its box says of it
@@ -2171,10 +2188,11 @@ mod tests {
         }
         fn invited(&self) -> Vec<Invited> {
             if !self.manages.load(std::sync::atomic::Ordering::SeqCst) {
-                return vec![];
+                return self.invites_me.lock().unwrap().clone();
             }
             vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: [3; 32], carrier: [2; 32], thing: commonty_accounts_guests::game_thing(&[3; 32], "craft"), place: Place::Manager }]
         }
+        fn blocked(&self) -> Vec<[u8; 32]> { self.blocks.lock().unwrap().clone() }
         fn names(&self) -> BTreeMap<String, String> { self.members() }
         fn members(&self) -> BTreeMap<String, String> { [1u8, 3, 4].iter().map(|n| (hex::encode([*n; 32]), format!("m{n}"))).collect() }
         fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
@@ -2255,6 +2273,14 @@ mod tests {
 
     // the person picked a file that is there: it stays whole until the new
     // one is, and nothing half written is left beside it
+    /// The accounts on `thing`'s invite list, members and managers
+    fn listed(src: &dyn Source, thing: &str) -> Vec<String> {
+        src.invites(thing)
+            .and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok())
+            .map(|l| l.invited.into_iter().chain(l.managers).collect())
+            .unwrap_or_default()
+    }
+
     #[test]
     fn a_refused_server_names_the_game() {
         let no = |e: &str, id: &str| refused(e.into(), catalogue().game(id).unwrap(), false, &Value::Null);
@@ -2773,6 +2799,10 @@ mod tests {
         let add = |who: u8| g.invite(&*src, id, &format!("m{who}"));
         g.load(&src, "ann");
         g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft" }] }))).unwrap();
+        // the page names nobody met nowhere: members 3 and 4 are no list to pick from
+        let page = g.server(&src, id).unwrap();
+        assert_eq!(page["known"], json!([]));
+        assert!(!page.to_string().contains("m3") && page["members"].is_null());
         add(3).unwrap();
         add(4).unwrap();
         add(4).unwrap();
@@ -2891,6 +2921,24 @@ mod tests {
         assert_eq!(g.running(&*src), [json!({ "id": "a1", "name": "a1" })]);
         g.stopped(&*src, &entry("a1", false, 0));
         assert!(g.running(&*src).is_empty());
+    }
+
+    #[test]
+    fn a_blocked_persons_servers_are_not_listed_but_one_lent_to_is() {
+        let (g, f, src) = fake(1_000);
+        let of = |who: u8, name: &str| Invited { node: format!("{name}.x{who}"), name: name.into(), owner: format!("x{who}"), owner_key: [who; 32],
+            carrier: [2; 32], thing: commonty_accounts_guests::game_thing(&[who; 32], name), place: Place::Player };
+        *f.invites_me.lock().unwrap() = vec![of(7, "one"), of(7, "lent"), of(8, "other")];
+        let listed = || {
+            let v = g.handle(src.clone(), &json!({ "do": "servers" })).unwrap();
+            v["invited"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(listed(), ["one", "lent", "other"]);
+        g.at(&*src, |st| st.list = Some(json!({ "games": [], "chippedIn": [{ "server": of(7, "lent").thing }] }))).unwrap();
+        *f.blocks.lock().unwrap() = vec![[7; 32]];
+        assert_eq!(listed(), ["lent", "other"]);
+        f.blocks.lock().unwrap().clear();
+        assert_eq!(listed(), ["one", "lent", "other"], "unblocked");
     }
 
     #[test]

@@ -522,9 +522,12 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ matrix.units }}
+          # the longest takes half of the time by itself: two at a time end
+          # with it, and a Mac has three processors
+          TEST_RUN_JOBS: "2"
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          cargo test --no-fail-fast "${p[@]}"
+          python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" --no-fail-fast "${p[@]}"
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
@@ -630,7 +633,7 @@ jobs:
           cargo clippy --no-deps --target aarch64-linux-android --lib --keep-going \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
-            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-games -p commonty-app-updater -- $DENY
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-people -p commonty-app-games -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:
           job: android

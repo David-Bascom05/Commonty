@@ -33,8 +33,8 @@ class SideNav extends Kit {
     });
   }
   // the picked section's button, focused again after the page is drawn anew
-  focusActive() {
-    this.querySelector('[aria-selected="true"]')?.focus();
+  focusActive(how) {
+    this.querySelector('[aria-selected="true"]')?.focus(how);
   }
 }
 prop(SideNav, "tabs", "active", "label");

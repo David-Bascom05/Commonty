@@ -124,6 +124,8 @@ let
       "-p"
       "commonty-app-projects"
       "-p"
+      "commonty-app-people"
+      "-p"
       "commonty-app-ai"
       "-p"
       "commonty-app-mail"

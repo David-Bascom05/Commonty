@@ -41,6 +41,7 @@ commonty-shared-notify = { path = "../shared/notify" }
 commonty-shared-pdf = { path = "../shared/pdf" }
 commonty-pdf = { path = "../../core/pdf" }
 commonty-app-mail = { path = "../mail" }
+commonty-app-people = { path = "../people" }
 commonty-app-projects = { path = "../projects" }
 commonty-app-ai = { path = "../ai" }
 commonty-app-git = { path = "../git" }

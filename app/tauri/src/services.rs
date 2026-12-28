@@ -13,12 +13,13 @@ pub mod prelude {
     pub use commonty_app_org::prelude::*;
     pub use commonty_app_pages::prelude::*;
     pub use commonty_app_passwords::prelude::*;
+    pub use commonty_app_people::prelude::*;
     pub use commonty_app_photos::prelude::*;
 }
 
 /// Each service told what the device does, in the order the device calls
 /// them: Photos and its map, Movies, Music, remote computers, Git, Games' covers,
-/// the updater, Projects, the Files folder, AI
+/// the updater, Projects, the Files folder, Friends, AI
 pub fn register() {
     commonty_app_photos::register();
     commonty_app_mail::register();
@@ -32,6 +33,7 @@ pub fn register() {
     commonty_app_updater::register();
     commonty_app_projects::register();
     commonty_app_projects::beside(Box::new(crate::projects::Beside));
+    commonty_app_people::register();
     commonty_app_files::register();
     commonty_app_ai::register();
 }

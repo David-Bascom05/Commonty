@@ -42,8 +42,9 @@ function wouldLose(n, lose) {
   const many = n === 1 ? "1 entry" : `${n} entries`;
   const box = popup({ title: `${many} not saved yet`, body: el("p", { text: `Turning Passwords off now would lose ${n === 1 ? "it" : "them"}. Open Passwords to save ${n === 1 ? "it" : "them"} first.` }),
     foot: el("div", { className: "pw-ask" },
-      el("c-button", { label: "Open Passwords", onclick: () => { box.close(); go("passwords"); } }),
-      el("c-button", { label: `Turn off and lose ${many}`, variant: "danger", onclick: () => { box.close(); lose(); } })) });
+      el("c-button", { label: "Cancel", variant: "secondary", onclick: () => box.close() }),
+      el("c-button", { label: `Turn off and lose ${many}`, variant: "danger", onclick: () => { box.close(); lose(); } }),
+      el("c-button", { label: "Open Passwords", autofocus: true, onclick: () => { box.close(); go("passwords"); } })) });
 }
 
 const trustWords = (t) => ({
@@ -55,30 +56,39 @@ const trustWords = (t) => ({
 
 const STAY = [[60, "1 hour"], [15, "15 minutes"], [240, "4 hours"], [0, "Until Commonty locks"]];
 
+// a lock card's way out: its Cancel, and Esc
+export const lockCancel = (onclick) => el("c-button", { label: "Cancel", variant: "secondary", full: true, onclick });
+export function escCancels(veil, cancel) {
+  const esc = (e) => {
+    if (veil.isConnected && e.key !== "Escape") return;
+    document.removeEventListener("keydown", esc, true); // (taken away by a lock: Esc is not its any more)
+    if (veil.isConnected) cancel.button.click();
+  };
+  document.addEventListener("keydown", esc, true);
+}
+
 // a Bitwarden app asks to sign in: the PIN step, as Commonty's own lock
 // card over the page (David's design, 2026-12-20); Cancel refuses it
 function pinStep({ id, app }) {
   document.querySelector(".locked.over")?.remove();
   let veil;
-  const close = () => { veil.remove(); document.removeEventListener("keydown", esc, true); };
-  const cancel = el("button", { type: "button", className: "link", text: "Cancel", onclick: async () => {
-    close();
+  const cancel = lockCancel(async () => {
+    veil.remove();
     try { await ask({ do: "refuse", id }); } catch (e) { fail(e); }
-  } });
-  // taken away by a lock: Esc is not its any more
-  const esc = (e) => { if (!veil.isConnected) document.removeEventListener("keydown", esc, true); else if (e.key === "Escape") cancel.click(); };
+  });
   veil = el("div", { className: "locked over", role: "dialog", ariaLabel: `Unlock Passwords for Bitwarden ${app}` }, lockCard({
     id: "passwords-pin",
+    icon: "padlock",
     state: `Passwords · Bitwarden ${app}`,
     below: [cancel],
     unlock: async (pin) => {
       await ask({ do: "approve", id, pin });
-      close();
+      veil.remove();
       toast(`Bitwarden ${app} signed in`);
     },
   }));
   if (!isOpen()) return;
-  document.addEventListener("keydown", esc, true);
+  escCancels(veil, cancel);
   document.body.append(veil);
   veil.querySelector("c-pin, c-button")?.focus?.();
 }
@@ -121,7 +131,7 @@ export const passwordsSettings = {
         return [sets("Passwords", rows(start))];
       }
       const list = [];
-      const stay = el("select", { ariaLabel: "Stay open after unlock" }, ...STAY.map(([m, words]) => el("option", { value: String(m), text: words, selected: s.minutes === m })));
+      const stay = el("c-select", { label: "Stay open after unlock", bare: true, size: "small", options: STAY.map(([m, words]) => ({ value: String(m), label: words })), value: String(s.minutes) });
       stay.addEventListener("change", async () => {
         try { await invoke("set_setting", { name: "passwordsMinutes", value: Number(stay.value) }); toast("Saved"); }
         catch (e) { fail(e); }
@@ -163,7 +173,7 @@ export const passwordsSettings = {
       const parts = [sets("General", rows(...list))];
       const here = [];
       if (s.open) {
-        const close = el("c-row", { icon: "lock", title: "Close now", action: "Close" });
+        const close = el("c-row", { icon: "padlock", title: "Close now", action: "Close" });
         close.onaction = async () => { if (await settleEdits()) act({ do: "close" }, "Closed"); };
         here.push(close);
       }
@@ -202,7 +212,7 @@ export const passwordsSettings = {
         r.onaction = () => act({ do: "signOut", session }, "Signed out");
         return r;
       });
-      parts.push(section("Signed in", signed.length ? rows(...signed) : el("div", { className: "empty", text: "None" })));
+      parts.push(section("Signed in", signed.length ? rows(...signed) : el("c-empty", { quiet: true, title: "None" })));
       const stores = s.stores.map((st) => el("c-row", { icon: st.trust.state === "trusted" ? "check" : "warn", title: st.name, meta: trustWords(st.trust) }));
       const cli = el("c-row", { icon: "terminal", title: "Bitwarden command line", meta: "NODE_EXTRA_CA_CERTS", action: "Save certificate" });
       cli.onaction = async () => {
@@ -226,11 +236,13 @@ export const passwordsSettings = {
     };
     const importPage = (s) => {
       if (!s.open) {
-        const unlock = el("c-row", { icon: "lock", title: "Passwords is closed", action: "Unlock" });
+        const unlock = el("c-row", { icon: "padlock", title: "Passwords is closed", action: "Unlock" });
         unlock.onaction = () => go("passwords");
         return [section("Import and export", rows(unlock))];
       }
-      const file = el("input", { type: "file", id: "import-file", accept: ".csv,.json,.zip,.1pux,.kdbx,.txt" });
+      const file = el("input", { type: "file", id: "import-file", accept: ".csv,.json,.zip,.1pux,.kdbx,.txt", hidden: true, onchange: () => { chosen.textContent = file.files?.[0]?.name ?? ""; } });
+      const chosen = el("span", { className: "pw-chosen" });
+      const choose = el("div", { className: "pw-buttons" }, el("c-button", { label: "Choose a file", variant: "secondary", onclick: () => file.click() }), chosen, file);
       const pass = el("c-field", { id: "import-password", label: "Password of the file (KeePass or a protected export)", type: "password" });
       const into = el("c-field", { id: "import-folder", label: "Put everything in this folder (optional)", placeholder: "From Chrome" });
       const result = el("div", { className: "import-result" });
@@ -252,11 +264,11 @@ export const passwordsSettings = {
         const header = text.split(/\r?\n/, 1)[0].split(",").map((h) => h.replace(/^"|"$/g, ""));
         const kinds = [["name", "Name"], ["url", "Website"], ["username", "Username"], ["password", "Password"], ["notes", "Notes"], ["totp", "One-time code"], ["folder", "Folder"]];
         const picks = kinds.map(([k, label]) => {
-          const sel = el("select", { ariaLabel: label }, el("option", { value: "", text: "—" }), ...header.map((h, i) => el("option", { value: String(i), text: h || `Column ${i + 1}` })));
-          return [k, sel, el("label", { className: "pick" }, el("span", { text: label }), sel)];
+          const sel = el("c-select", { label, options: [{ value: "", label: "—" }, ...header.map((h, i) => ({ value: String(i), label: h || `Column ${i + 1}` }))], value: "" });
+          return [k, sel];
         });
         columns.hidden = false;
-        columns.replaceChildren(el("p", { className: "meta", text: "No column looked like a password. Say which is which:" }), ...picks.map((p) => p[2]),
+        columns.replaceChildren(el("p", { className: "meta", text: "No column looked like a password. Say which is which:" }), ...picks.map((p) => p[1]),
           el("c-button", { label: "Show what would be added", onclick: () => {
             const mapping = {};
             for (const [k, sel] of picks) if (sel.value !== "") mapping[k] = Number(sel.value);
@@ -292,14 +304,14 @@ export const passwordsSettings = {
       const save = () => saved({ do: "export", password: exportPass.value || null });
       const saveZip = () => saved({ do: "exportZip" });
       return [
-        section("Import", el("div", { className: "rows-form" }, file, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result),
+        section("Import", el("div", { className: "rows-form" }, choose, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result),
           el("p", { className: "meta", text: "Nothing is written until you say so. Items already here are skipped. Files up to 50 MB." })),
-        section("Export", el("div", { className: "rows-form" }, exportPass, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save }), el("c-button", { label: "Export with attachments (zip)", variant: "secondary", onclick: saveZip })),
+        section("Export", el("div", { className: "rows-form" }, exportPass, el("div", { className: "pw-buttons" }, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save }), el("c-button", { label: "Export with attachments (zip)", variant: "secondary", onclick: saveZip }))),
           el("p", { className: "meta", text: "Bitwarden's format. Without a password, and always in the zip, the file holds your passwords in the clear: keep it somewhere safe and delete it after." }))];
     };
     // Emergency access: who may get in and after how long, the requests to refuse
     const emergencyPage = () => {
-      if (!emergency.available) return [section("Emergency access", el("div", { className: "empty", text: "Needs the boxes and Commonty's account service, which this device does not reach yet" }))];
+      if (!emergency.available) return [section("Emergency access", el("c-empty", { quiet: true, title: "Needs the boxes and Commonty's account service, which this device does not reach yet" }))];
       const again = async (done) => { try { emergency = await ask({ do: "emergency" }); draw(last); if (done) toast(done); } catch (e) { fail(e); } };
       const parts = [];
       if (emergency.requests.length) {
@@ -314,7 +326,7 @@ export const passwordsSettings = {
         const r = el("c-row", { icon: "person", title: g.grantee, meta: `After a wait of ${days(g)}`, action: "End", danger: true, confirm: `End ${g.grantee}'s access? What they were given stops working.` });
         r.onaction = async () => { try { await ask({ do: "emergencyEnd", id: g.id }); await again("Ended"); } catch (e) { fail(e); } };
         return r;
-      })) : el("div", { className: "empty", text: "Nobody" })));
+      })) : el("c-empty", { quiet: true, title: "Nobody" })));
       const who = el("c-field", { id: "emergency-who", label: "Their username" });
       const wait = el("c-select", { label: "Wait", options: [1, 3, 7, 14, 30, 90].map((d) => ({ value: String(d), label: `${d} day${d > 1 ? "s" : ""}` })), value: String(emergency.defaultWait) });
       parts.push(section("Give access", el("div", { className: "rows-form" }, who, wait,
