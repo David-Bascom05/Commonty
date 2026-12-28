@@ -295,13 +295,6 @@ impl World {
     fn back(&self, b: &str) {
         std::fs::rename(self.p(&format!("{b}.away")), self.p(b)).unwrap();
     }
-    fn everywhere(&self, name: &str, bytes: &[u8]) {
-        for b in ["box1", "box2"] {
-            let p = self.p(b).join("git/pub/garden").join(name);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, bytes).unwrap();
-        }
-    }
 }
 
 // A box that does not say what it holds stops it like a record nobody gives
@@ -397,27 +390,4 @@ fn what_is_moved_is_what_was_read() {
     releases::asset(&mut c, "garden", "b", "tool.bin", &w.p("back")).unwrap();
     repo::move_to_with(&mut c, "garden", false, &f, true).unwrap();
     releases::asset(&mut c, "garden", "b", "tool.bin", &w.p("back")).unwrap();
-}
-
-// Issues, pull requests and comments are not carried yet: a repository with
-// some is not made private or renamed. Going public they stay, private
-#[test]
-fn a_repository_with_issues_stays_where_it_is() {
-    let w = World::public();
-    w.everywhere(&format!("talk/{}", "b".repeat(64)), b"an issue");
-    let before = w.on_boxes();
-    let mut c = w.open("laptop");
-    let f = repo::Fresh::sync(&mut c, 0);
-    for e in [repo::move_to_with(&mut c, "garden", false, &f, true).unwrap_err(), repo::rename(&mut c, "garden", "yard", &f).unwrap_err()] {
-        assert!(e.contains("nothing was changed") && e.contains("issues, pull requests and comments"), "{e}");
-    }
-    assert_eq!(w.on_boxes(), before);
-    let w = World::new();
-    w.push("laptop", "main", "one");
-    let mut c = w.open("laptop");
-    c.put("git/garden/talk/x", b"an issue").unwrap();
-    let f = repo::Fresh::sync(&mut c, 0);
-    assert!(repo::rename(&mut c, "garden", "yard", &f).unwrap_err().contains("issues, pull requests and comments"));
-    repo::move_to(&mut c, "garden", true, &f).unwrap();
-    assert_eq!(c.get("git/garden/talk/x").unwrap(), b"an issue");
 }

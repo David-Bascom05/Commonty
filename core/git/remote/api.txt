@@ -130,7 +130,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseNew { repo: String, tag: String, name: String, notes: String, prerelease: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ReleaseSave { repo: String, tag: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Releases { repo: String }
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Rename { repo: String, to: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Rename { repo: String, to: String, lose_missing: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Repo { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Repos
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Review { owner: Option<String>, repo: String, number: u64, verdict: String, text: String}
@@ -153,7 +153,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: S
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Stars { show: Option<bool>, tell: Option<bool>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tags { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tree { repo: String, reference: Option<String>, path: Option<String>}
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool, lose_missing: bool}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Watch { owner: Option<String>, repo: String, level: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Workflows { repo: String, reference: Option<String>}
 crate::app: impl Handed
@@ -559,7 +559,6 @@ crate::left_out: impl Out
 crate::left_out: impl Over<'_>
 crate::left_out: impl Over<'_> :: pub fn all_packs(&mut self) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::left_out: impl Over<'_> :: pub fn whole(&self) -> Result<(), String>
-crate::left_out: pub fn no_talk(c: &mut dyn Storage, repo: &str, public: bool, doing: &str) -> Result<(), String>
 crate::left_out: pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without: Option<bool>) -> Result<Held, String>
 crate::left_out: pub struct Over<'a>
 crate::lfs: impl Transfer
@@ -1115,6 +1114,7 @@ crate::talk: #[derive(Clone, Debug)] pub struct Opened :: pub id: [u8; 32]
 crate::talk: #[derive(Clone, Debug)] pub struct Opened :: pub records: Vec<Body>
 crate::talk: pub const DICT: &[u8]
 crate::talk: pub const DIR: &str
+crate::talk: pub const WITHOUT: &str
 crate::talk: pub enum Place
 crate::talk: pub enum Place :: Own { public: bool }
 crate::talk: pub enum Place :: Theirs { owner: Key }
@@ -1124,6 +1124,7 @@ crate::talk: pub fn decompress(packed: &[u8]) -> Option<Vec<u8>>
 crate::talk: pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate::repo::Fresh) -> Result<[u8; 16], String>
 crate::talk: pub fn fetch(site: &str, username: &str, repo: &str) -> Result<Vec<(Vec<u8>, Signers)>, String>
 crate::talk: pub fn fetch_with_owner(site: &str, username: &str, repo: &str, owner: &Key) -> Result<Vec<(Vec<u8>, Signers)>, String>
+crate::talk: pub fn for_move(area: &mut dyn Area, rid: Option<[u8; 16]>, lose_missing: bool, had: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::talk: pub fn load(area: &mut dyn Area, owner: &Key, rid: &[u8; 16], owner_signers: &Signers, served: &[(Vec<u8>, Signers)], names_key: Option<&Key>) -> Vec<Rec>
 crate::talk: pub fn new_rid() -> Result<[u8; 16], String>
 crate::talk: pub fn numbered(counter: &dyn Counter, rid: &[u8; 16], author: &Key, kind: collab::Kind, title: &str, body: &str, head: Option<collab::Head>) -> Result<Open, String>
@@ -1136,6 +1137,7 @@ crate::talk: pub fn stamp_hash(rid: &[u8; 16], author: &Key, h: &Header, stored:
 crate::talk: pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, bytes: &[u8]) -> Result<[u8; 32], String>
 crate::talk: pub fn theirs(owner: &Key, repo: &str) -> String
 crate::talk: pub fn ticket_ok(names_key: &Key, rid: &[u8; 16], author: &Key, o: &Open) -> bool
+crate::talk: pub fn written_by(b: &[u8], rid: &[u8; 16], owner: &Key, signers: &Signers) -> bool
 crate::talk: pub trait Counter
 crate::talk: pub trait Counter :: fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String>
 crate::talk: pub use commonty_git_core::collab::number_message

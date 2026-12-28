@@ -98,10 +98,14 @@ impl Over<'_> {
 
 impl Area for Over<'_> {
     fn names(&mut self, dir: &str) -> Vec<String> {
+        self.names_and_silent(dir).0
+    }
+    fn names_and_silent(&mut self, dir: &str) -> (Vec<String>, usize) {
         let under = format!("{dir}/");
-        let mut all: BTreeSet<String> = self.a.names(dir).into_iter().filter(|n| !self.held.without.contains(&format!("{under}{n}"))).collect();
+        let (names, silent) = self.a.names_and_silent(dir);
+        let mut all: BTreeSet<String> = names.into_iter().filter(|n| !self.held.without.contains(&format!("{under}{n}"))).collect();
         all.extend(self.held.records.range(under.clone()..).map_while(|(n, _)| n.strip_prefix(&under)).map(str::to_string));
-        all.into_iter().collect()
+        (all.into_iter().collect(), silent)
     }
     fn get(&mut self, name: &str) -> Result<Vec<u8>, String> {
         if let Some(b) = self.held.records.get(name) {
@@ -283,19 +287,10 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
         if !out.unread.is_empty() {
             why.push(format!("{} of this repository's records cannot be read now ({})", out.unread.len(), some(out.unread)));
         }
-        let or = if without.is_some() { ", or go on without what is missing" } else { "" };
+        let or = if without.is_some() { format!(", {}", crate::talk::WITHOUT) } else { String::new() };
         return Err(format!("{doing} was stopped and nothing was changed: {}. Try again when every box is back{or}.", why.join(", and ")));
     }
     Ok(out.held)
-}
-
-/// Refuses while there are issues, pull requests or comments in the place:
-/// they are not carried to another place or name yet
-pub fn no_talk(c: &mut dyn Storage, repo: &str, public: bool, doing: &str) -> Result<(), String> {
-    if area(c, repo, public).names(crate::talk::DIR).is_empty() {
-        return Ok(());
-    }
-    Err(format!("{doing} was stopped and nothing was changed: its issues, pull requests and comments cannot come along yet, and would be lost."))
 }
 
 // of the kind `kind`, in a form that is none of those this version writes

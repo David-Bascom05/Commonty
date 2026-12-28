@@ -557,9 +557,10 @@ fn all_answer(c: &dyn Storage) -> bool {
 // is not carried. Only while this device may write the repository in the
 // clear, and at most REPAIR_BYTES a pass (a pack's size is known from its
 // parts before it is read; one larger than a pass is not carried); the rest
-// the next time. Boxes never talk to each
-// other: the device carries it. Large files, conversations, releases and the
-// like are not carried yet. How many files were written
+// the next time. The owner's issues, pull requests and comments are carried
+// too, each checked to be signed as theirs. Boxes never talk to each
+// other: the device carries it. Large files, releases and the like are not
+// carried yet. How many files were written
 pub const REPAIR_BYTES: u64 = 256 << 20;
 
 pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String> {
@@ -583,6 +584,21 @@ pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path
         records.push((format!("tips/{}", hex(id)), t.encode()));
     }
     records.retain(|(n, _)| lacking(n));
+    if let Some(rid) = m.rid {
+        let mut spent = 0;
+        for n in p.names(crate::talk::DIR).into_iter().map(|n| format!("{}/{n}", crate::talk::DIR)).filter(|n| lacking(n)) {
+            // one box lists it and none gives it: nothing to carry
+            let Ok(b) = p.get(&n) else { continue };
+            if !crate::talk::written_by(&b, &rid, &owner, &signers) {
+                continue;
+            }
+            spent += b.len() as u64;
+            if spent > REPAIR_BYTES {
+                break;
+            }
+            records.push((n, b));
+        }
+    }
     let packs: Vec<(String, u32)> = p
         .parts("packs")
         .into_keys()
@@ -1137,10 +1153,9 @@ pub fn move_to_with(
     }
     let doing = if public { "Making this repository public" } else { "Making this repository private" };
     let held = crate::left_out::none(c, repo, was_public, doing, (!public).then_some(lose_missing))?;
-    // going public, issues and pull requests stay where they are, private
-    if !public {
-        crate::left_out::no_talk(c, repo, true, doing)?;
-    }
+    // what its owner wrote in issues and pull requests while public, read
+    // before anything is ordered: where some of it is missing nothing changed
+    let talk = if public { Vec::new() } else { crate::talk::for_move(area(c, repo, true).as_mut(), m.rid, lose_missing, Vec::new())? };
     // the new record, ordered before anything moves: once going private is
     // ordered, no device that asks the users service publishes again
     let mut next = m.clone();
@@ -1164,7 +1179,11 @@ pub fn move_to_with(
     // like the rest; going public they stay private where they are (their
     // artifacts were made for the repository's readers then)
     let (mut runs, mut run_objects) = if was_public && !public {
-        crate::ci::for_move(&mut from, &owner, repo, &signers)
+        let (mut files, objects) = crate::ci::for_move(&mut from, &owner, repo, &signers);
+        // and the issues and pull requests, with what was written since,
+        // beside those from before it was public
+        files.extend(crate::talk::for_move(&mut from, m.rid, lose_missing, talk)?);
+        (files, objects)
     } else {
         (Vec::new(), BTreeMap::new())
     };
@@ -2043,12 +2062,9 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
     // what stayed private when it went public is cleared under the old name too
     let doing = "Renaming this repository";
     let was_public = locate(c, repo).1;
-    let without = lose_missing.then_some(true);
+    let without = Some(lose_missing);
     let held = crate::left_out::none(c, repo, was_public, doing, without)?;
     let held_private = if was_public { crate::left_out::none(c, repo, false, doing, without)? } else { Default::default() };
-    for place in if was_public { &[true, false][..] } else { &[false] } {
-        crate::left_out::no_talk(c, repo, *place, doing)?;
-    }
     // read while the old name still has its record
     let secrets = crate::secrets::held(c, repo)?;
     let on_failure = crate::secrets::on_failure(c, repo);
@@ -2073,21 +2089,24 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         renamed_records.extend(files);
         run_objects.extend(objects);
     }
+    // issues, pull requests and comments
+    renamed_records.extend(crate::talk::for_move(&mut from, m.rid, lose_missing, Vec::new())?);
     if !lose_missing {
         from.whole()?;
     }
-    // and those left private when it went public, which stay private
-    let (old_private, private_objects) = if public {
+    // and what was left private when it went public, which stays private
+    let (old_private, private_objects, private_talk) = if public {
         drop(from);
         let mut p = held_private.over(area(c, repo, false));
-        let moved = crate::ci::for_move(&mut p, &owner, repo, &signers);
+        let (files, objects) = crate::ci::for_move(&mut p, &owner, repo, &signers);
+        let talk = crate::talk::for_move(&mut p, m.rid, lose_missing, Vec::new())?;
         if !lose_missing {
             p.whole()?;
         }
-        moved
+        (files, objects, talk)
     } else {
         drop(from);
-        (Vec::new(), BTreeMap::new())
+        (Vec::new(), BTreeMap::new(), Vec::new())
     };
     let mut all: Vec<(Id, TipRecord)> = l.refs.values().flatten().cloned().collect();
     all.sort_by_key(|(_, t)| t.seq);
@@ -2123,7 +2142,8 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
     };
     out.extend(resign(runs));
     out.extend(renamed_records);
-    let private_runs = resign(old_private);
+    let mut kept_private = resign(old_private);
+    kept_private.extend(private_talk);
     let mut named = named_lfs(c, &packs, &targets(&l))?;
     for (oid, size) in std::mem::take(&mut run_objects) {
         named.entry(oid).or_insert(size);
@@ -2138,9 +2158,9 @@ pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, los
         a.put_all(None, &out)?;
         a.done()?;
     }
-    if !private_runs.is_empty() {
+    if !kept_private.is_empty() {
         let mut a = area(c, to, false);
-        a.put_all(None, &private_runs)?;
+        a.put_all(None, &kept_private)?;
         a.done()?;
     }
     crate::secrets::renamed(c, repo, to, secrets)?;
