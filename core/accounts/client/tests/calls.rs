@@ -275,6 +275,11 @@ fn mail_is_sealed_only_to_a_key_the_members_own_device_published() {
     let mut seen = f.u.mail_keys_seen();
     seen.sort_by_key(|s| s.1);
     assert_eq!(seen, [(f.ravi, 2, 9), (f.david, 4, 5)]);
+    // the count starts again once the device that published the last key is
+    // removed: a newer generation is newer whatever it says
+    assert_eq!(told(answer(RAVI.1, RAVI.1, 1, 10, [7; 32])).unwrap(), (10, [7; 32]));
+    assert!(told(answer(RAVI.1, RAVI.1, 3, 9, [9; 32])).is_err());
+    *f.t.change.lock().unwrap() = None;
     assert!(f.u.verified_mail_key(&st, &public(99)).is_err());
 }
 

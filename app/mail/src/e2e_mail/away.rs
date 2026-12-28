@@ -6,7 +6,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
-const ANSWERS: u8 = 0;
+pub(super) const ANSWERS: u8 = 0;
 pub(super) const REFUSES: u8 = 1;
 // taken, and never answered: a line that is there and carries nothing
 const SILENT: u8 = 2;
@@ -57,13 +57,17 @@ fn line(to: &str) -> (String, Arc<AtomicU8>) {
 
 pub(super) struct Away {
     lines: [Arc<AtomicU8>; 2],
-    ann_box: PathBuf,
+    pub(super) ann_box: PathBuf,
 }
 
 impl Away {
     pub(super) fn go(&self, how: u8) {
         self.lines.iter().for_each(|l| l.store(how, Ordering::SeqCst));
         std::fs::rename(&self.ann_box, self.ann_box.with_extension("away")).unwrap();
+    }
+    /// the users service alone
+    pub(super) fn users(&self, how: u8) {
+        self.lines[0].store(how, Ordering::SeqCst);
     }
     pub(super) fn back(&self) {
         std::fs::rename(self.ann_box.with_extension("away"), &self.ann_box).unwrap();

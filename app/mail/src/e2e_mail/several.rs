@@ -75,11 +75,15 @@ fn a_mail_to_several_arrives_once_after_a_stop_between_two_copies() {
 
 // a second device that knows the draft as it was before the first sent it
 pub(super) fn second(w: &World, ann: &Device) -> Device {
+    second_of(w, "ann", ann)
+}
+
+pub(super) fn second_of(w: &World, name: &str, ann: &Device) -> Device {
     // into storage, as the app's uploader does
     ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
     w.sync(ann);
     let desk = w.device("desk");
-    let code = desk.sign_in(&SignIn::Join { name: "ann".into(), pin: pin() }).unwrap().joining.unwrap().code;
+    let code = desk.sign_in(&SignIn::Join { name: name.into(), pin: pin() }).unwrap().joining.unwrap().code;
     ann.manage(&Manage::Approve { code }).unwrap();
     assert!(desk.sign_in(&SignIn::Poll { pin: pin() }).unwrap().done);
     w.sync(&desk);
