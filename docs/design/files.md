@@ -168,14 +168,17 @@ and the file's time and size, so a changed file has a new one.
 
 - **Pictures** are drawn on the device at the size they are shown
   (`app/tauri/src/files_pictures.rs`, with Photos' renderer): the grid's and
-  the list's small ones, and the screen's. JPEG, PNG, GIF, WebP and camera raw.
+  the list's small ones. JPEG, PNG, GIF, WebP and camera raw. An open picture
+  is drawn by the page (previews.md, A file open), and one too large for it
+  by the device.
   The page asks for small ones four at a time, near the view only
   (`small.js`). They stay on this disk, 256 MB of them, so a file is read
   whole for one once.
 - **Video** plays as Photos plays it, by parts: MP4 and MOV. **Sound** is read
   whole, then played, up to 300 MB.
+- 3D models, drawings, circuit boards and tables open as in Git and Mail.
 - What no viewer takes shows its name and kind.
-- In a shared space only text, code and Markdown open.
+- In a shared space only text, code and Markdown open, and a table as its text.
 
 | What could go wrong | What holds it | Test |
 |---|---|---|
@@ -193,8 +196,8 @@ system's dialog, several or a folder into the folder chosen.
 
 - Each is written beside its place and put there whole, with its date.
 - Nothing there is written over but the one file the dialog asked about.
-- A file that cannot be shown has the button where it is opened, and says there
-  how far it is and why it is not saved.
+- An open file has Save in its bar, and says under it how far it is and why it
+  is not saved.
 - One that is not saved is told with why, and can be tried again; the rest go on.
 - A lock or Stop ends it; what is saved stays.
 - On a phone: one file at a time, 500 MB at most.

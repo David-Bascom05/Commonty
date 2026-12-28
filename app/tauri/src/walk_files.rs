@@ -8,9 +8,42 @@ pub fn text(name: &str) -> Option<&'static str> {
     Some(match name {
         "Lake house plan.md" => "# Lake house plan\n\nOpen the house **the first week of May**, before the frost is quite gone.\n\n## Before we go\n\n- [x] Water on, look at the pump\n- [x] Dock sections out of the shed\n- [ ] Two new boards for the steps\n- [ ] Ask Ravi for the long ladder\n\n## Rooms\n\n| Room | Who | Beds |\n|---|---|---|\n| Upstairs | Ann, Sam | 2 |\n| Porch | Ravi | 1 |\n| Loft | the children | 3 |\n\n> The key is under the third stone, not the second.\n",
         "backup.py" => "#!/usr/bin/env python3\n# Copies the week's pictures to the drive in the hall\nimport shutil\nfrom pathlib import Path\n\nFROM = Path.home() / \"Pictures\"\nTO = Path(\"/mnt/hall/pictures\")\n\ndef copy_new():\n    count = 0\n    for p in sorted(FROM.rglob(\"*.jpg\")):\n        to = TO / p.relative_to(FROM)\n        if to.exists():\n            continue\n        to.parent.mkdir(parents=True, exist_ok=True)\n        shutil.copy2(p, to)\n        count += 1\n    return count\n\nif __name__ == \"__main__\":\n    print(copy_new(), \"copied\")\n",
+        "Budget 2027.csv" => TABLE,
         _ => return None,
     })
 }
+
+/// The bytes of one opened in the file viewer, by its address, and what the app
+/// makes of a 3D one; None: the walk's video and sound (walk.rs)
+pub fn bytes(path: &str) -> Option<Result<Vec<u8>, String>> {
+    let mut parts = path.trim_start_matches('/').splitn(4, '/').skip(1);
+    let (kind, _, name) = (parts.next()?, parts.next()?, parts.next()?);
+    let name = String::from_utf8(hex::decode(name).ok()?).ok()?;
+    // the files of Mail's first message, by its place (walk.rs, opened)
+    let (kind, name) = match (kind, name.as_str()) {
+        ("ev", "m1 0") => ("fv", "lake-sunset.jpg".to_string()),
+        ("ev", "m1 2") => ("fv", "Budget.xlsx".into()),
+        ("ev", "m1 3") => ("fv", "Report.docx".into()),
+        _ => (kind, name),
+    };
+    let step = || commonty_app_git::gitworld::step_blocks("Bracket", &[([0., 0., 0.], [60., 40., 6.])]).into_bytes();
+    if kind == "fs" { return Some(commonty_shapes::shapes(&name, step(), &mut |_| Ok(None), || true)); }
+    if kind != "fv" { return None; }
+    Some(Ok(match name.rsplit('.').next()? {
+        _ if name.ends_with("broken.stl") => b"solid nothing\nfacet".to_vec(),
+        // no picture the page reads: the device's own is shown for it
+        _ if name == "panorama.jpg" => b"not a JPEG at all".to_vec(),
+        "stl" => commonty_app_git::gitworld::part(Some(18.0)).into_bytes(),
+        "step" => step(),
+        "csv" => TABLE.as_bytes().to_vec(),
+        // made by tests/web/preview/office.mjs: `budget({ many: 24 })` and `report`
+        "xlsx" => include_bytes!("walk_files/budget.xlsx").to_vec(),
+        "docx" => include_bytes!("walk_files/report.docx").to_vec(),
+        "jpg" => return Some(crate::walk::photo("/walk/s/lake").map(|p| p.0)),
+        _ => return None,
+    }))
+}
+const TABLE: &str = "Month,Food,House\nJanuary,412,1180\nFebruary,388,1180\nMarch,455,1240\n";
 
 type File = (String, u64, u64);
 /// The person's files, the folders with none in them, and Trash
@@ -21,11 +54,18 @@ fn first() -> Kept {
     let (t, day) = (now(), 86400);
     let files = [
         ("Lake house/porch.jpg", 4_200_000u64, 3), ("Lake house/steps.jpg", 3_100_000, 3), ("Recipes/bread.md", 2_400, 11), ("Recipes/soup.md", 1_900, 40),
-        ("School/essay.txt", 18_000, 6), ("Taxes 2026/lease.pdf", 880_000, 22), ("Taxes 2026/receipts.zip", 22_400_000, 25),
+        ("School/essay.txt", 18_000, 6), ("School/Budget.xlsx", 9_000, 30), ("School/Report.docx", 12_000, 31), ("Taxes 2026/lease.pdf", 880_000, 22), ("Taxes 2026/receipts.zip", 22_400_000, 25),
         ("Budget 2027.csv", 64_000, 1), ("Lake house plan.md", 900, 0), ("Lease.pdf", 880_000, 22), ("backup.py", 700, 9), ("bread.jpg", 2_900_000, 4),
         ("dock at dawn.jpg", 4_600_000, 2), ("lake.jpg", 3_800_000, 2), ("lullaby.m4a", 5_100_000, 80), ("model.blend", 148_000_000, 120), ("swim race.mp4", 412_000_000, 5),
     ].iter().map(|(n, s, d)| (n.to_string(), *s, t - d * day - 600)).collect();
     Kept { files, folders: vec!["Letters/".into()], trash: vec![("old list.txt".into(), 1_200, t - 2 * day)], stars: vec!["Recipes/".into()] }
+}
+
+/// Those of the person's own files, as the search over every app lists them
+pub fn things() -> Vec<Value> {
+    if crate::walk::empty() { return Vec::new(); }
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    kept.get_or_insert_with(first).files.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t, "namespace": null })).collect()
 }
 
 fn has(folder: &str, name: &str) -> bool { if folder.ends_with('/') { name.starts_with(folder) } else { name == folder } }
@@ -66,6 +106,22 @@ pub fn files(action: &Value) -> Result<Value, String> {
                     .map(|(n, s)| json!({ "app": n.split('/').next(), "name": n, "size": s, "time": now() - 86400 })).collect()
             };
             Ok(json!({ "things": said(&k.files), "folders": k.folders, "stars": k.stars, "token": "walk", "arranges": true, "apps": apps }))
+        }
+        // as Files' own search answers (app/files/src/search.rs), read with the same reader
+        "search" => {
+            let query = commonty_words::Query::of(&text("query"));
+            let hits: Vec<Value> = k.files.iter().filter_map(|(n, s, t)| {
+                let (kind, base) = (commonty_words::kind(n)?, n.rsplit('/').next()?);
+                let b = match base {
+                    "Budget.xlsx" => include_bytes!("walk_files/budget.xlsx").to_vec(),
+                    "Report.docx" => include_bytes!("walk_files/report.docx").to_vec(),
+                    "lease.pdf" => crate::walk_pdf::file(4),
+                    _ => crate::walk_files::text(base)?.as_bytes().to_vec(),
+                };
+                let f = commonty_words::find(&commonty_words::read(kind, &b, 1 << 20, &|| true).text, &query.without(&n.to_lowercase()), &query)?;
+                Some(json!({ "name": n, "size": s, "time": t, "line": f.line, "number": f.number, "page": f.page, "sheet": f.sheet, "row": f.row }))
+            }).collect();
+            Ok(json!({ "hits": if query.is_empty() { Vec::new() } else { hits }, "more": false, "left": if text("query") == "ladder" { 3 } else { 0 } }))
         }
         "trash" => Ok(json!(k.trash.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t, "version": n })).collect::<Vec<_>>())),
         "newFolder" => { k.folders.push(text("name") + "/"); Ok(json!({ "name": text("name") + "/" })) }

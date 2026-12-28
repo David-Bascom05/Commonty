@@ -42,6 +42,7 @@ pub mod saves;
 pub(crate) mod second;
 pub mod send;
 pub mod shared;
+pub mod shelf;
 pub mod signin;
 pub mod sitting;
 pub mod trust;

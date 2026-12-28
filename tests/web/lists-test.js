@@ -24,7 +24,7 @@ const mail = {
 };
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
-  files: () => ({ things: files, folders: [], apps: [] }),
+  files: ({ action }) => (action.do === "search" ? { hits: [], more: false, left: 0 } : { things: files, folders: [], apps: [] }),
   mail: ({ action }) => mail[action.do]?.(action) ?? { ok: true },
 };
 window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.(args) ?? null }, event: { listen: async () => () => {} } };
