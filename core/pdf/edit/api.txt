@@ -36,6 +36,7 @@ crate: pub use retype::
 crate: pub use rewrite::may_delete
 crate: pub use running::
 crate: pub use sheets::
+crate: pub use shifted::
 crate: pub use totals::
 crate::album: pub const MOST_ALBUM: usize
 crate::album: pub fn album(photos: &[Photo], cancel: &Cancel) -> Result<Document, Refused>
@@ -329,6 +330,10 @@ crate::sheets: impl Paper
 crate::sheets: impl Sheets
 crate::sheets: impl Sheets :: pub fn each(n: u64) -> Option<Sheets>
 crate::sheets: pub fn sheets(doc: &Document, how: Sheets, cancel: &Cancel) -> Result<Document, Refused>
+crate::shifted: impl Found
+crate::shifted: pub const LEAST_PICTURE: f64
+crate::shifted: pub fn pictures(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Vec<Bounds>, Refused>
+crate::shifted: pub fn shift(doc: &Document, changes: &[(usize, usize, Option<Bounds>)], cancel: &Cancel) -> Result<Document, Refused>
 crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How
 crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Average
 crate::totals: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum How :: Least

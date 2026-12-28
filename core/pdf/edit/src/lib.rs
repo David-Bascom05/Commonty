@@ -34,10 +34,12 @@ mod retype;
 mod rewrap;
 mod rewrite;
 mod sheets;
+mod shifted;
 mod running;
 mod totals;
 mod write;
 
+pub use shifted::{pictures, shift, LEAST_PICTURE};
 pub use sheets::{sheets, Sheets};
 pub use arrange::{may_save, save, Arrangement, Placed};
 pub use contents::{contents, Entry, To, DEEPEST, MOST_LINES, MOST_TITLE};

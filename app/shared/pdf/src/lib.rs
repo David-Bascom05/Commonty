@@ -20,7 +20,7 @@ use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
 use commonty_pdf::image::jpeg_of;
 pub use commonty_pdf_edit::Sheets;
-use commonty_pdf_edit::{sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{pictures, shift, sheets, attach, attached, attachment, detach, MOST_ATTACHED, album, MOST_ALBUM, blanks, is_blank, flat, bared, details, tell, contents, Entry, To, crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, run, running, Running, Runs, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -536,6 +536,9 @@ impl Viewer {
         if !action["lines"].is_null() {
             return self.retyped(&action["lines"], cancel);
         }
+        if !action["shift"].is_null() {
+            return self.shifted(&action["shift"], cancel);
+        }
         if !action["crop"].is_null() {
             let pages: Vec<(usize, Option<Bounds>)> = serde_json::from_value(action["crop"].clone()).map_err(|_| Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| crop(&self.doc, &pages, cancel));
@@ -625,6 +628,26 @@ impl Viewer {
         let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
             Refused::OffPage => Failure::Fixed("The line would run off the page. Make it shorter."),
             Refused::Cannot(_) => Failure::Fixed("This PDF is signed. Changing its text would break the signature."),
+            e => e.into(),
+        })?;
+        Viewer::of(new, cancel)
+    }
+
+    /// The pictures page `n` itself draws: `[[left, top, right, bottom]]`, the last on top
+    pub fn pictures(&self, n: usize, cancel: &Cancel) -> Result<Vec<Bounds>, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let read = std::panic::AssertUnwindSafe(|| pictures(&self.doc, page, cancel));
+        Ok(std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)??)
+    }
+
+    /// This PDF with some of them elsewhere: `[[page, picture, box or null]]`, null for one taken out
+    fn shifted(&self, to: &Value, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let changes: Vec<(usize, usize, Option<Bounds>)> = serde_json::from_value(to.clone()).map_err(|_| Refused::OtherFile)?;
+        let make = std::panic::AssertUnwindSafe(|| shift(&self.doc, &changes, cancel));
+        let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::OffPage => Failure::Fixed("The picture has to stay on the page."),
+            Refused::Cannot("it is signed") => Failure::Fixed("This PDF is signed. Changing its pictures would break the signature."),
+            Refused::Cannot(_) => Failure::Fixed("This picture is one with what is drawn around it. It can be removed, but not moved."),
             e => e.into(),
         })?;
         Viewer::of(new, cancel)
@@ -1052,7 +1075,7 @@ impl Sessions {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "attached" | "details" | "blanks" | "places" | "compare" | "compareLook" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "marks" | "words" | "fields" | "totals" | "runs" | "attached" | "details" | "blanks" | "places" | "compare" | "compareLook" | "typed" | "retype" | "shiftable" | "shift" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -1176,6 +1199,17 @@ impl Sessions {
             Some("retype") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let new = v.retyped(&action["lines"], &Cancel::new()).and_then(|v| self.add(v)).map_err(|e| e.to_string())?;
+                Ok(json!({ "session": new }))
+            }
+            // the pictures of a page, and them elsewhere: a draft, as for its lines
+            Some("shiftable") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let n = action["page"].as_u64().ok_or("no page")? as usize;
+                Ok(json!({ "pictures": v.pictures(n, &Cancel::new()).map_err(|e| e.to_string())? }))
+            }
+            Some("shift") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let new = v.shifted(&action["pictures"], &Cancel::new()).and_then(|v| self.add(v)).map_err(|e| e.to_string())?;
                 Ok(json!({ "session": new }))
             }
             // may the person change it? Refused here with why, or fine

@@ -183,6 +183,17 @@ with who made it, its comment and the answers to it.
 - Undo, Save, Done and Cancel are as in the Pages view. Places are sent as on the page as shown, and turned
   back into the page's own space here.
 
+## The page's own pictures (`shifted.rs`)
+
+`pictures` says which pictures a page itself draws and `shift` moves, sizes or takes them out; the window's half is `app/web/shared/pdf/shift.js`, opened with
+Edit pictures. Tests: `tests/shifted.rs`, with poppler as the judge.
+
+- A picture is written where it stood among what is drawn, so what lies over it still does. What cuts it off, a box or a round path, moves along with it.
+- Programs often put a picture in a box that cuts off the rest. It is then written just after or before that box. If something else is drawn on both
+  sides of it there, or it is laid on through a soft mask, it is refused: it can be taken out, not moved.
+- A picture inside a drawing that the page uses as one thing is part of that drawing, and not offered.
+- After each change the page is drawn anew and compared away from the two places. Taken out, the picture's data goes too, unless another page shows it.
+
 ## The page's own text (`retype.rs`)
 
 `typed` says which lines of a page can be changed, and `retype` changes them; the window's half is
@@ -332,7 +343,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | Two versions compared | yes | yes | same, also with earlier versions the file has here (`compare.rs`) |
 | Text of the page changed | yes | yes | different: a line or a paragraph; not slanted, not in a drawing |
 | Pictures put on | yes | yes | same, JPEG and PNG |
-| Pictures of the page moved or taken out | yes | ? | missing |
+| Pictures of the page moved, sized or taken out | yes | ? | same, but for those inside a drawing (`shifted.rs`) |
 | Highlights, notes, drawing, shapes, stamps, answers | yes | yes | same |
 | Forms filled in | yes | yes | same, with sums; no other scripts are run |
 | Form fields made | yes | ? | different: no "one of several" buttons |
@@ -356,7 +367,7 @@ parts. From their help pages as a search showed them in December 2026, not from 
 | To and from Word, Excel | yes | yes | not here: belongs to the documents app |
 | Kept on the person's own devices, no server that sees it | the desktop program | the person's own server | yes |
 
-What is missing and needs no library, most used first: pictures of a page moved.
+What is missing and needs no library: a picture as a watermark, and form buttons of which only one can be picked.
 
 ## What it does not do
 
