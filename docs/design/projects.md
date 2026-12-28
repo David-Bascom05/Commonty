@@ -359,7 +359,18 @@ links         Git links, page links, attachments (Integrations)
   changed, a cycle whether it has ended, is under way or is to come, a
   project on the roadmap its icon and health. New project and New initiative
   ask as New issue does. A rate or a cost is asked for in a popup, so the
-  money page holds only what is known.
+  money page holds only what is known. One of a few (how a list is grouped, a
+  setting, what reaches you, the issue time is logged on) is a symbol that
+  opens the kit's list beside it (`choice` in `parts.js`), never the browser's;
+  so does the filter. A recurring issue, a field and a holiday are added in a
+  popup. Every line of Find has a symbol, and a related issue its
+  status.
+- In a text a web link has a symbol and stands without its `https://`, and an
+  issue's key stands with its status and title and opens it. That is only how it
+  looks: the Markdown is kept as written, the line being written in shows just
+  that, and nothing is asked of the web. What can be done to a resource is
+  behind one symbol. A project's head also says how it goes, as its last
+  update does; a press there begins the next one.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone
