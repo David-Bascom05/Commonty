@@ -122,6 +122,12 @@ fn change(action: &Value) -> Result<Value, String> {
             // the same song nearest to its place, as the app does
             if let Some(at) = (0..tracks.len()).filter(|i| tracks[*i] == action["song"]).min_by_key(|i| i.abs_diff(at)) { tracks.remove(at); }
         }
+        Some("move") => {
+            let (at, to) = (action["at"].as_u64().ok_or("no place")? as usize, action["to"].as_u64().ok_or("no place")? as usize);
+            if tracks.get(at) != Some(&action["song"]) { return Err("not the song that stood there".into()); }
+            let t = tracks.remove(at);
+            tracks.insert(to.min(tracks.len()), t);
+        }
         Some("rename") => p["name"] = action["name"].clone(),
         Some("place") => p["folder"] = action["folder"].clone(),
         _ => return Err("not something Music does".into()),
@@ -180,6 +186,7 @@ fn library() -> Value {
         json!({ "id": id, "title": title, "artist": artist, "album": album, "ms": ms, "art": (*album == "Small Hours").then_some("mr/made/r5"), "lyrics": lyrics, "added": 100 + i })).collect();
     json!({
         "token": "walk",
+        "listened": true,
         "songs": songs,
         "free": free(&LISTS.lock().unwrap_or_else(|e| e.into_inner()).0),
         "albums": [
@@ -248,6 +255,18 @@ pub fn music(action: &Value) -> Result<Value, String> {
             Ok(json!({ "songs": SONGS.iter().filter(|s| gone.iter().any(|g| g == s.0)).map(|s| json!({ "id": s.0, "title": s.1, "artist": s.2, "art": null })).collect::<Vec<_>>() }))
         }
         "playlist" => change(action),
+        // what was listened to: this month two of the library, over all a catalogue's song too
+        "timesPlayed" => Ok(json!({ "s2": 4, "s1": 2 })),
+        "listening" => {
+            let ever = action["from"].is_null();
+            let far = record_songs(0).remove(1);
+            let id = format!("made/{}/{}", record(0)["id"].as_str().unwrap_or_default(), far["id"].as_str().unwrap_or_default());
+            let named = json!({ "id": id, "title": far["title"], "artist": far["by"], "album": RECORDS[0].0, "ms": far["seconds"].as_u64().map(|s| s * 1000), "art": record(0)["art"], "song": far["id"], "record": record(0) });
+            let mut tracks = vec![json!(["s2", 4]), json!(["s1", 2])];
+            if ever { tracks.insert(0, json!([id, 9])); }
+            Ok(json!({ "plays": if ever { 15 } else { 6 }, "minutes": if ever { 61 } else { 24 }, "days": 3, "tracks": tracks, "songs": if ever { vec![named] } else { vec![] },
+                "artists": [["The Low Tide Choir", 6]], "albums": [["Night Ferry", 6]], "first": 1_700_000_000, "paused": false }))
+        }
         "status" => Ok(status()),
         "importState" => Ok(library()["import"].clone()),
         // what was picked is in the library at once

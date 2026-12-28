@@ -394,6 +394,23 @@ fn merges_are_the_same_whatever_order_devices_meet() {
     // paused: no line
     one.set_settings(&Mine(&mine), Settings { history_paused: true, changed: 200, ..Default::default() }).unwrap();
     assert!(!one.played(&Mine(&mine), "laptop", &t1, 5_000, 200).unwrap());
+    one.change_settings(&Mine(&mine), 201, &|s| s.history_paused = false).unwrap();
+    // a song of no library of the person's counts the same way, by the length it is said to have
+    let far = commonty_music_core::entry::TrackRef::new("free", &"f".repeat(32));
+    assert!(one.heard(&Mine(&mine), "laptop", far.clone(), 0, 5_500, 240).unwrap());
+    assert!(!one.heard(&Mine(&mine), "laptop", far.clone(), 200, 5_600, 90).unwrap(), "not half of it");
+    assert_eq!(one.history().last().map(|p| p.track.clone()), Some(far));
+    // cleared: gone here and from the storage, hidden on a device that still has its lines, and
+    // not brought back by that device's next one
+    one.clear_history(&Mine(&mine), 6_000).unwrap();
+    assert!(one.history().is_empty() && mine.list("music/p/h/").unwrap().is_empty());
+    two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+    assert!(two.history().is_empty());
+    assert!(!two.played(&Mine(&mine), "phone", &t2, 5_900, 200).unwrap(), "heard before it was cleared");
+    assert!(two.played(&Mine(&mine), "phone", &t2, 7_000, 200).unwrap());
+    one.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+    assert_eq!(one.history().iter().map(|p| p.at).collect::<Vec<_>>(), [7_000]);
+    one.change_settings(&Mine(&mine), 6_100, &|s| s.history_paused = true).unwrap();
     // the queue: the later word wins on both
     let q = |changed: i64, device: &str, index: usize| Queue { tracks: vec![r(&t1), r(&t2)], index, position_ms: 5, shuffle: true, repeat: Repeat::All, changed, device: device.into() };
     two.set_queue(&Mine(&mine), q(300, "phone", 1)).unwrap();

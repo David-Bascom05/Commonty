@@ -683,7 +683,19 @@ As Movies' TMDB, from the device only:
   those lines and the library.
 - Never sent anywhere: no Last.fm, no ListenBrainz (David, 2026-12-20). A
   Subsonic client's `scrobble` lands here.
-- Settings, Music can pause history and clear it.
+- Settings, Music can pause history and clear it. Cleared is a time in the
+  person's settings (`history_from`): lines before it are shown nowhere and
+  written nowhere again, whatever another device still has, and the objects
+  that hold them are deleted.
+- As built (`music_history.rs`): the player says which song is over and how
+  much of it sounded (`Player::listened`); a pause and a jump leave it one
+  play, a repeat is another. It is written behind the page the next time
+  the window asks how the player is, so what played with the window closed or the app
+  locked waits in memory and is lost if the app ends first. Of a catalogue's
+  song its name is kept beside those of playlists; one that was over before
+  a lock and not yet written is not counted. An episode is not in it.
+- Shown: Your listening (this month, a year, ever; songs, artists, how much),
+  opened from Home, and Most played on an artist's page.
 
 ## Downloads and the smart cache
 
@@ -1441,6 +1453,39 @@ pull request), **in main**.
      the queue. Without the cover: Linux takes it
      only as a file in the open. Not yet tried on a real desktop or on
      Windows. The Mac is not begun.
+
+Beside Spotify alone, looked at as a new person with no music of their own
+(2026-12-28), in the order it is built:
+
+10. **What was listened to, and an artist's page.**
+    - Does: most played this month, this year and ever; an artist's page
+      begins with the songs played most and their albums, not one long list.
+    - State: built (History).
+11. **A playlist in the person's own order.**
+    - Does: a row is dragged, or moved by the arrows on its handle; four
+      covers make a playlist's picture.
+    - State: built. In a list of more than 200 songs a row is dragged within
+      those drawn at the time.
+12. **Nothing empty at the first visit.**
+    - Does: the side offers what is popular, or what begins each kind, until
+      something is saved. Without a network at the very first opening there is
+      only "Add your music": nothing to play is on the device.
+    - State: built.
+13. **Podcasts as Spotify has them**: speed, chapters, an episode's
+    description, new episodes on Home.
+    - State: not begun. A podcast is found by its name or followed by its address, and goes on where it was left.
+14. **Finding and sorting within a playlist.** State: not begun.
+15. **A playlist several people add to.**
+    - Stands on: shared content, as the family library.
+    - State: not begun.
+16. **Following an artist**, with what is new of theirs. State: not begun; a
+    catalogue's records can be saved.
+17. **The mix learns**: Your mix goes by what was played last on this device,
+    not yet by History. State: not begun.
+18. **Going on where another device stopped.** The queue is kept for every
+    device; playing on another one from here (Spotify Connect) is not begun.
+19. **Charts and songs of the big labels.** Not to be had: Commonty plays the
+    person's own files and what is free to play.
 
 ## Built and not yet
 

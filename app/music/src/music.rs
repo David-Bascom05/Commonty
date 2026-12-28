@@ -443,7 +443,11 @@ pub fn revoked() {
     open().lock().unwrap_or_else(|e| e.into_inner()).clear();
     crate::music_server::revoked();
     crate::music_cast::Cast::lock(&mut casting().lock().unwrap_or_else(|e| e.into_inner()).cast);
-    if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { p.lock_out(); }
+    if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        p.lock_out();
+        // what they listened to is not the next person's
+        p.listened();
+    }
     #[cfg(target_os = "android")]
     crate::music_phone::look();
 }
@@ -551,28 +555,28 @@ pub(crate) fn save_playlist(m: &mut Music, mine: &Mine, name: &str, ids: &[&str]
 }
 
 /// How the window names a catalogue's song: "source/record/song". An id of the library has no "/".
-fn free_key(f: &FreeSong) -> String { format!("{}/{}/{}", f.source, f.record, f.song) }
+pub(crate) fn free_key(f: &FreeSong) -> String { format!("{}/{}/{}", f.source, f.record, f.song) }
 fn free_parts(id: &str) -> Option<(&str, &str, &str)> {
     let mut p = id.splitn(3, '/');
     Some((p.next()?, p.next()?, p.next()?))
 }
 /// Which of the songs pressed are a family's, by their ids: they are random, so an id is one song's.
-type Families = BTreeMap<String, String>;
+pub(crate) type Families = BTreeMap<String, String>;
 /// A song as a playlist names it: one of a library, or a catalogue's.
-fn listed(id: &str, shared: &Families) -> TrackRef {
+pub(crate) fn listed(id: &str, shared: &Families) -> TrackRef {
     match free_parts(id) {
         Some((source, record, song)) => TrackRef::new(FREE, &FreeSong::id(source, record, song)),
         None => TrackRef::new(shared.get(id).map_or(ME, String::as_str), id),
     }
 }
-fn free_json(f: &FreeSong) -> Value {
+pub(crate) fn free_json(f: &FreeSong) -> Value {
     let art = f.cover.then(|| format!("mr/{}/{}", f.source, f.record));
     json!({ "id": free_key(f), "title": f.title, "artist": if f.by.is_empty() { &f.maker } else { &f.by }, "album": f.album, "ms": f.seconds.map(|s| s * 1000), "art": art,
         "song": f.song, "record": { "kind": "album", "source": f.source, "id": f.record, "title": f.album, "by": f.maker, "art": art, "licence": f.licence, "link": f.link } })
 }
 
 /// The catalogues' songs among `ids` as playlists keep them, asked for before the library is held.
-fn free_songs(ids: &Value, m: &RwLock<Music>, shelf: &crate::catalogue::shelf::Shelf, now: i64) -> Result<Vec<FreeSong>, String> {
+pub(crate) fn free_songs(ids: &Value, m: &RwLock<Music>, shelf: &crate::catalogue::shelf::Shelf, now: i64) -> Result<Vec<FreeSong>, String> {
     ids.as_array().into_iter().flatten().filter_map(|v| free_parts(v.as_str()?)).filter(|(s, r, x)| !m.read().unwrap_or_else(|e| e.into_inner()).free().items.contains_key(&FreeSong::id(s, r, x))).map(|(source, record, song)| {
         let (f, s) = shelf.song(source, record, song)?;
         Ok(FreeSong { source: f.source, record: f.id, song: s.id, title: s.title, by: s.by, seconds: s.seconds, bytes: s.bytes, mime: s.mime, album: f.title, maker: f.by, cover: f.cover, licence: f.licence, link: f.link, at: now })
@@ -638,6 +642,15 @@ pub(crate) fn change_playlists(m: &mut Music, mine: &Mine, action: &Value, share
                 None => Ok(json!({ "id": id })),
             }
         }
+        // the song seen at a place to another; where the list changed meanwhile, the same song nearest to it
+        Some("move") => {
+            let (at, to, song) = (action["at"].as_u64().ok_or("no place")? as usize, action["to"].as_u64().ok_or("no place")? as usize, listed(word("song").ok_or("no song")?, shared));
+            let tracks = m.playlist(id.unwrap_or_default()).filter(|p| !p.deleted).map(|p| &p.tracks).ok_or("that playlist is not there any more")?;
+            match (0..tracks.len()).filter(|i| tracks[*i] == song).min_by_key(|i| i.abs_diff(at)) {
+                Some(at) => change(m, mine, &|p| { let t = p.tracks.remove(at); p.tracks.insert(to.min(p.tracks.len()), t); }),
+                None => Ok(json!({ "id": id })),
+            }
+        }
         Some("rename") => { let name = named()?; change(m, mine, &|p| p.name = name.into()) }
         Some("remove") => change(m, mine, &|p| p.deleted = true),
         Some("place") => { m.place_playlist(mine, id.ok_or("no playlist")?, word("folder"), now)?; Ok(json!({ "id": id })) }
@@ -689,7 +702,7 @@ pub(crate) fn shown_json(shown: &Music, lib: &Music, other: &dyn Fn(&TrackRef) -
     let mut folders: Vec<(&String, &str)> = lib.folders().active().map(|(id, f)| (id, f.name.as_str())).collect();
     folders.sort_by_key(|(id, name)| (name.to_lowercase(), *id));
     let folders: Vec<Value> = folders.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "free": named.into_values().map(free_json).chain(far.values().cloned()).collect::<Vec<_>>(), "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
+    json!({ "token": token, "listened": lib.listened_any(), "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "free": named.into_values().map(free_json).chain(far.values().cloned()).collect::<Vec<_>>(), "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
 }
 
 /// What is in Trash, the newest there first.
@@ -1216,6 +1229,7 @@ impl MusicExt for Device {
                 let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if let Some(p) = &player {
                     crate::music_times::note(&self.dir, p);
+                    crate::music_history::note(self, o.lib.clone(), shelf(self, &sitting)?, &sitting, p);
                     // the radio goes on: more songs before the last has begun
                     if let Some(r) = sitting.memory(|r: &mut Going| r.0.clone()).flatten().filter(|r| r.of.is()) {
                         let snap = p.snapshot();
@@ -1341,8 +1355,12 @@ impl MusicExt for Device {
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
                     m.change_settings(&mine, now() as i64, &|s| s.lookups = on)?;
                 }
+                if let Some(on) = action["history"].as_bool() {
+                    let store = Store(self);
+                    o.lib.write().unwrap_or_else(|e| e.into_inner()).change_settings(&Mine(&store), now() as i64, &|s| s.history_paused = !on)?;
+                }
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-                Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "originalOnData": m.settings().original_on_data, "folders": cfg!(not(target_os = "android")), "songs": m.tracks().count(), "trash": m.trash().len() }))
+                Ok(json!({ "history": !m.settings().history_paused, "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "originalOnData": m.settings().original_on_data, "folders": cfg!(not(target_os = "android")), "songs": m.tracks().count(), "trash": m.trash().len() }))
             }
             Some("lyrics") => {
                 let id = action["track"].as_str().ok_or("no track")?;
@@ -1360,6 +1378,21 @@ impl MusicExt for Device {
                 let free = free_songs(&action["tracks"], &o.lib, &*shelf(self, &sitting)?, now() as i64)?;
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).keep_free(&Mine(&store), free)?;
                 change_playlists(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action, &shared, now() as i64)
+            }
+            // what the person listened to, with `from <= at < until` in seconds, and what the most
+            Some("listening") => {
+                let (from, until) = (action["from"].as_i64().unwrap_or(0), action["until"].as_i64().unwrap_or(i64::MAX));
+                Ok(crate::music_history::listening(&o.lib.read().unwrap_or_else(|e| e.into_inner()), from, until, &|t| words_of(self, t)))
+            }
+            Some("timesPlayed") => {
+                let songs: Vec<TrackRef> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(Value::as_str).map(|id| if space == ME { listed(id, &shared) } else { TrackRef::new(&space, id) }).collect();
+                Ok(crate::music_history::times(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &songs))
+            }
+            Some("forgetListening") => {
+                let store = Store(self);
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).clear_history(&Mine(&store), now() as i64)?;
+                shelf(self, &sitting)?.forget_played()?;
+                Ok(json!({ "ok": true }))
             }
             // podcasts: followed in the person's own storage, listed and played from the web
             // speakers on this network: asked for by the person opening the picker, never in the background
@@ -2624,6 +2657,11 @@ pub(crate) mod tests {
         // the same song that goes, not the one now there, and one already gone is no error
         does(json!({ "op": "take", "id": id, "at": 2, "song": b })).unwrap();
         does(json!({ "op": "take", "id": id, "at": 1, "song": b })).unwrap();
+        // and moved: by its place, or where the list changed, the same song nearest to it
+        let order = |does: &mut dyn FnMut(Value) -> Result<Value, String>, at: usize, to: usize, song: &str| { does(json!({ "op": "move", "id": id, "at": at, "to": to, "song": song })).unwrap(); };
+        order(&mut does, 7, 0, &a);
+        order(&mut does, 0, 9, &a);
+        order(&mut does, 0, 1, "nope");
         // and a folder removed there meanwhile: the playlist is made outside it
         does(json!({ "op": "new", "name": "Outside", "folder": "none" })).unwrap();
         for bad in [json!({ "op": "new", "name": " " }), json!({ "op": "add", "id": "none", "tracks": [] }), json!({ "op": "removeFolder", "id": id }), json!({ "op": "take", "id": "none", "at": 0, "song": a }), json!({ "op": "take", "id": id, "song": a }), json!({})] { assert!(does(bad.clone()).is_err(), "{bad}"); }
@@ -2685,6 +2723,21 @@ pub(crate) mod tests {
         let look = crate::music_podcast::look(&kept.get(&refs[0].id).unwrap().0);
         assert_eq!(format!("archive/gd77/{}", look["record"]["song"].as_str().unwrap()), songs[0], "the row that plays is the one lit");
         assert!(to_play(&ids, 1, &lib, &Families::new(), &shelf, &kept).unwrap().1.is_none());
+        assert_eq!(table.asked().len(), asked, "nobody was asked for any of it");
+        // what was listened to of them, half of it or more, is the person's: a catalogue's song by its
+        // name, for a list of the most played that asks nobody. An episode is none of it
+        let heard = |at_ms: u64, r: &TrackRef, secs: u32| commonty_music_play::Listened { track: r.clone(), at_ms, secs, length_ms: None };
+        let own_ref = TrackRef::new(ME, &own);
+        let all = vec![heard(10_000, &refs[0], 40), heard(60_000, &refs[2], 20), heard(90_000, &refs[0], 61), commonty_music_play::Listened { length_ms: Some(1_500), ..heard(200_000, &own_ref, 1) }, heard(300_000, &TrackRef::new("podcast", &"e".repeat(32)), 900)];
+        crate::music_history::heard(&lib, &mine, &shelf, all, &kept).unwrap();
+        let m = lib.read().unwrap();
+        let l = crate::music_history::listening(&m, 0, i64::MAX, &|_| None);
+        assert_eq!((&l["plays"], &l["tracks"], &l["artists"], &l["albums"]), (&json!(3), &json!([[songs[0], 2], [own, 1]]), &json!([["The Low Tide Choir", 2]]), &json!([["Barton Hall", 2]])));
+        assert_eq!((l["songs"][0]["title"].as_str(), l["first"].as_i64()), (Some("One"), Some(10)));
+        assert_eq!(crate::music_history::listening(&m, 11, 90, &|_| None)["plays"], 0, "of that time alone");
+        assert_eq!(library_json(&m, "t")["listened"], true);
+        assert_eq!(crate::music_history::times(&m, &[own_ref, listed(&songs[0], &Families::new())]).as_object().unwrap().len(), 2);
+        drop(m);
         assert_eq!(table.asked().len(), asked, "nobody was asked for any of it");
         // a long list is made ready at once
         let long: Vec<&str> = (0..1000).map(|i| songs[i % 2].as_str()).collect();

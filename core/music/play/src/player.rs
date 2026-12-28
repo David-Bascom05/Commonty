@@ -154,6 +154,22 @@ pub struct Heard {
     pub ms: u64,
 }
 
+/// A song that played and is over, was left or gave way: for the person's
+/// own history. A jump inside it and a pause leave it one; a repeat is another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listened {
+    pub track: TrackRef,
+    /// when its first sound came, in milliseconds since 1970
+    pub at_ms: u64,
+    /// how much of it sounded
+    pub secs: u32,
+    /// how long it is, when its entry says
+    pub length_ms: Option<u64>,
+}
+
+/// How many of those are kept until `Player::listened` takes them
+const LISTENED_MOST: usize = 1024;
+
 /// How many waits are kept until `Player::heard` takes them
 const HEARD_MOST: usize = 32;
 
@@ -436,6 +452,10 @@ struct Inner {
     /// a press or a jump whose sound has not come yet, and those that have
     waits: Option<(bool, Instant)>,
     heard: Vec<Heard>,
+    /// the song that sounds, since when, its length and the frames of it so far; and those before it
+    sounds: Option<(TrackRef, u64, Option<u64>)>,
+    sounded: u64,
+    listened: Vec<Listened>,
     /// streams let go of, to be joined outside the lock
     dead: Vec<Stream>,
     /// as it was when whoever looks on was last told (`on_change`)
@@ -485,8 +505,33 @@ impl Inner {
         None
     }
 
+    /// The song that sounded is over or left: it is one that was listened to.
+    fn ends(&mut self) {
+        let frames = std::mem::take(&mut self.sounded);
+        let Some((track, at_ms, length_ms)) = self.sounds.take() else { return };
+        let secs = u32::try_from(frames / u64::from(self.out.rate.max(1))).unwrap_or(u32::MAX);
+        if secs > 0 && self.listened.len() < LISTENED_MOST {
+            self.listened.push(Listened { track, at_ms, secs, length_ms });
+        }
+    }
+
+    /// `n` frames of the song at hand sounded.
+    fn counts(&mut self, n: u64) {
+        if n == 0 {
+            return;
+        }
+        if self.sounds.is_none() {
+            self.sounds = self.item(self.at).map(|i| (i.track_ref.clone(), (self.clock)(), i.track.length_ms));
+        }
+        self.sounded += n;
+    }
+
     /// Start the track at `at` from `ms`, dropping what was playing.
     fn go(&mut self, at: usize, ms: u64) {
+        // a place inside the song that sounds is still that song
+        if ms == 0 || !self.item(at).is_some_and(|i| self.sounds.as_ref().is_some_and(|s| s.0 == i.track_ref)) {
+            self.ends();
+        }
         self.drop_current();
         let ahead = if ms == 0 { self.opened(at) } else { None };
         self.drop_next();
@@ -575,6 +620,7 @@ impl Inner {
     /// The song that plays begins to go, and the next one, open and ready, to come.
     fn begin_fade(&mut self, of: u64) {
         let (Some(next), Some(stream)) = (self.next.take(), self.current.take()) else { return };
+        self.ends();
         self.at = next.index;
         self.start_ms = 0;
         self.played = 0;
@@ -632,6 +678,7 @@ impl Inner {
     /// The current track has ended: on to the next, gaplessly when it was
     /// opened ahead.
     fn advance(&mut self) {
+        self.ends();
         if let Some(c) = self.current.take() {
             if let (Some(e), Some(item)) = (&c.error, self.item(c.index)) {
                 let title = item.track.tags().title.unwrap_or_else(|| "A song".into());
@@ -718,6 +765,7 @@ impl Inner {
             self.mix(&mut out[i..i + n], wait);
             i += n;
             self.played += (n / ch) as u64;
+            self.counts((n / ch) as u64);
             if let Some((jump, since)) = self.waits.take_if(|_| n > 0) {
                 if self.heard.len() < HEARD_MOST {
                     self.heard.push(Heard { jump, ms: since.elapsed().as_millis() as u64 });
@@ -773,6 +821,7 @@ impl Inner {
     }
 
     fn stop_at_end(&mut self) {
+        self.ends();
         self.drop_current();
         self.drop_next();
         self.playing = false;
@@ -814,6 +863,7 @@ impl Inner {
     }
 
     fn clear(&mut self) {
+        self.ends();
         self.alive.end();
         self.drop_current();
         self.drop_next();
@@ -1000,6 +1050,9 @@ impl Player {
             waits: None,
             // whole from the start: the output's thread only fills it
             heard: Vec::with_capacity(HEARD_MOST),
+            sounds: None,
+            sounded: 0,
+            listened: Vec::with_capacity(64),
             dead: Vec::new(),
             told: None,
         };
@@ -1167,6 +1220,12 @@ impl Player {
         g.order.insert(to, i);
         g.moved(|x| Some(if x == from { to } else if from < x && x <= to { x - 1 } else if to <= x && x < from { x + 1 } else { x }));
         Ok(())
+    }
+
+    /// The songs that were listened to since this was last asked, each once,
+    /// the first first. What still plays is not among them.
+    pub fn listened(&self) -> Vec<Listened> {
+        std::mem::take(&mut self.inner().listened)
     }
 
     /// The waits that ended since this was last asked, each once.

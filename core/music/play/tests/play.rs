@@ -796,3 +796,42 @@ fn a_player_let_go_of_by_whoever_looks_on_ends_its_output() {
     eventually("the output's thread ends", || output.is_finished());
     output.join().unwrap();
 }
+
+// for the person's history: what sounded, once each, however they went through it
+#[test]
+fn what_was_listened_to_is_told_once_with_how_long_it_sounded() {
+    let mut lib = Lib::default();
+    let refs = ["a", "b"].map(|n| steady(&mut lib, n, 6000, 8192, None));
+    let (p, clock) = player(R, 1);
+    p.set_clock(std::sync::Arc::new(|| 5_000));
+    let told = || p.listened().into_iter().map(|l| (l.track.id, l.secs)).collect::<Vec<_>>();
+    let r = R as usize;
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    clock.take(r);
+    assert!(told().is_empty(), "what still plays is not over");
+    // a pause and a jump leave it one listening, and what was jumped over did not sound
+    p.pause();
+    clock.take(3 * r);
+    p.play().unwrap();
+    p.seek(4000).unwrap();
+    clock.take(2 * r + 441);
+    assert_eq!(p.status().at, 1);
+    let first = p.listened();
+    assert_eq!(first.iter().map(|l| (l.track.clone(), l.at_ms, l.secs, l.length_ms)).collect::<Vec<_>>(), [(refs[0].clone(), 5_000, 3, Some(6000))]);
+    assert!(told().is_empty(), "each once");
+    // left for the one before, and back at the start of the same
+    clock.take(r);
+    p.previous().unwrap();
+    assert_eq!(told(), [(refs[1].id.clone(), 1)]);
+    // over again is another one
+    p.set_repeat(Repeat::One).unwrap();
+    clock.take(12 * r + 441);
+    assert_eq!(told(), [(refs[0].id.clone(), 6), (refs[0].id.clone(), 6)]);
+    // another queue, or none, ends what sounded
+    clock.take(2 * r);
+    p.set_queue(LockedQueue::build(&lib, &refs[1..]).unwrap(), 0).unwrap();
+    assert_eq!(told(), [(refs[0].id.clone(), 2)]);
+    clock.take(2 * r);
+    p.clear();
+    assert_eq!(told(), [(refs[1].id.clone(), 2)]);
+}

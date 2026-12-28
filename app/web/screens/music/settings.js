@@ -6,6 +6,7 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, fail, take, when } from "../../app.js";
+import { confirmPopup } from "../../kit/popup.js";
 import { appSettings, section, block, toggle, select } from "../appsettings.js";
 import { watched } from "../../shared/take/watched.js";
 
@@ -23,6 +24,11 @@ export const musicSettings = appSettings({ app: "music", label: "Music", load: a
     equalizerSection(sound),
     section("Look-ups", el("c-row", { icon: "globe", title: "Look up lyrics and covers", meta: "Asks LRCLIB, MusicBrainz and the Cover Art Archive with a song's or album's names; off, nothing is asked",
       end: toggle("Look up lyrics and covers", p.lookups === true, (on) => save("lookups", on)) })),
+    section("What you listen to", el("c-row", { icon: "clock", title: "Remember what you listen to", meta: "For your most played songs and your year; kept with your own things, for no one else",
+      end: toggle("Remember what you listen to", p.history !== false, (on) => save("history", on)) }),
+    el("c-row", { icon: "trash", title: "Forget what you listened to", meta: "On all your devices",
+      end: el("c-button", { size: "small", label: "Forget…", onclick: () => confirmPopup({ title: "Forget what you listened to?", text: "Your most played songs and your year begin again. Your music and playlists stay.", yes: "Forget", onyes: () => ask({ do: "forgetListening" }) }) }) })),
+
     section("In your library", el("c-row", { icon: "folder", title: "Songs", meta: `${p.songs} song${p.songs === 1 ? "" : "s"}${p.trash ? `, ${p.trash} in Trash` : ""}` })),
     serverSection(),
   ];

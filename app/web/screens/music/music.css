@@ -191,6 +191,12 @@
 .mu-qrow .mu-q, .mu-qrow .mu-q:hover { flex: 1; min-width: 0; background: none; }
 .mu-qrow:hover, .mu-qrow:focus-within, .mu-qrow.held { background: var(--mu-lift); }
 .mu-qmove { cursor: grab; touch-action: none; }
+.mu-table tr.held { background: var(--mu-lift); }
+.mu-table tr.held .mu-qmove { cursor: grabbing; }
+.mu-table .mu-qmove { margin: -8px -8px -8px 0; vertical-align: middle; }
+@media (hover: hover) { .mu-table tr:not(:hover):not(:focus-within):not(.held) .mu-qmove { opacity: 0; } }
+.mu-part { margin: 0; padding: 24px 32px 8px; font-size: 22px; font-weight: 800; }
+.mu-when { padding: 16px 32px 0; }
 .mu-qrow.held, .mu-qrow.held .mu-qmove { cursor: grabbing; }
 @media (hover: hover) { .mu-qrow:not(:hover):not(:focus-within):not(.held) > c-iconbutton { opacity: 0; } }
 .mu-q .mu-art { width: 40px; height: 40px; }

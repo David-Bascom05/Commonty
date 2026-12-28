@@ -1669,7 +1669,15 @@ impl Music {
     pub fn settings(&self) -> &Settings { &self.local.own.settings }
     /// Every line of the person's history this device knows, oldest first.
     pub fn history(&self) -> Vec<Play> {
-        self.local.own.history.values().fold(Vec::new(), |acc, v| history::merge(&acc, v))
+        let from = self.local.own.settings.history_from;
+        let mut all = self.local.own.history.values().fold(Vec::new(), |acc, v| history::merge(&acc, v));
+        all.retain(|p| p.at >= from);
+        all
+    }
+
+    /// Whether anything is in it.
+    pub fn listened_any(&self) -> bool {
+        self.local.own.history.values().flatten().any(|p| p.at >= self.local.own.settings.history_from)
     }
 
     /// A new, empty playlist (stored with `save_playlist`).
@@ -1771,20 +1779,38 @@ impl Music {
     /// counts (history::counts) and history is not paused. Whether it did.
     pub fn played(&mut self, mine: &Mine, device: &str, track: &str, at: i64, secs: u32) -> Result<bool, String> {
         let len = self.track(track).ok_or("no such track")?.length_s();
-        if self.local.own.settings.history_paused || !history::counts(len, secs) { return Ok(false); }
+        self.heard(mine, device, TrackRef::new(&self.space, track), len, at, secs)
+    }
+
+    /// The same for a song of any library, or a catalogue's, `len` seconds long (0: not known).
+    pub fn heard(&mut self, mine: &Mine, device: &str, track: TrackRef, len: u32, at: i64, secs: u32) -> Result<bool, String> {
+        let from = self.local.own.settings.history_from;
+        if self.local.own.settings.history_paused || at < from || !history::counts(len, secs) { return Ok(false); }
         let n = Personal::history(device, &history::month(at)).ok_or("not a device")?;
-        let line = Play { at, track: TrackRef::new(&self.space, track), secs, device: device.into() };
+        let line = Play { at, track, secs, device: device.into() };
         let here = self.local.own.history.get(n.as_str()).cloned().unwrap_or_default();
         let mut merged = Vec::new();
         mine.0.update(n.as_str(), join_history, &mut |now| {
             let there = match now { Some(b) => history::decode(b).ok_or_else(|| format!("{} in your storage cannot be read, so it is left as it is", n.as_str()))?, None => Vec::new() };
             merged = history::merge(&history::merge(&here, &there), std::slice::from_ref(&line));
+            merged.retain(|p| p.at >= from);
             if merged.len() > history::MAX_LINES { return Err("this month's history is full".to_string()); }
             Ok(Some(history::encode(&merged)))
         })?;
         self.local.own.history.insert(n.as_str().into(), merged);
         self.save()?;
         Ok(true)
+    }
+
+    /// What was listened to until now is forgotten, on every device: first the word that it
+    /// is, which hides what another device still has, then the lines themselves.
+    pub fn clear_history(&mut self, mine: &Mine, now: i64) -> Result<(), String> {
+        self.change_settings(mine, now, &|s| s.history_from = s.history_from.max(now.saturating_add(1)))?;
+        for n in self.local.own.history.keys().cloned().collect::<Vec<_>>() {
+            mine.0.delete(&n)?;
+            self.local.own.history.remove(&n);
+        }
+        self.save()
     }
 
     /// The queue, for another device to carry on (the later wins).

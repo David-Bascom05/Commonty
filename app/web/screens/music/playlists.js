@@ -57,6 +57,7 @@ export function playlists({ library, change, menu, show, trash, trashes, radio, 
   return {
     byName,
     fresh: () => create(),
+    move: (p, at, to) => change({ op: "move", id: p.id, at, to, song: p.tracks[at] }, edit(p.id, (x) => { const t = [...x.tracks], [one] = t.splice(at, 1); t.splice(to, 0, one); return { tracks: t }; })),
     plus: (button) => menu(button, [{ label: "New playlist", onpick: () => create() }, { label: "New folder", onpick: () => createFolder() }]),
     ofPlaylist: (button, p) => menu(button, [...(p.tracks.length ? queueing({ tracks: p.tracks }, p.name) : []),
       { label: "Rename…", onpick: () => ask("Rename playlist", "Rename", p.name, (name) => change({ op: "rename", id: p.id, name }, edit(p.id, () => ({ name })))) },

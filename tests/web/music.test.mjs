@@ -47,6 +47,7 @@ function music() {
   const m = new Function("el", "page", "ask", "songs", "play", `let status = null, panel = null, lib = {}, queued = {};
     const icon = () => el("i"), cover = () => el("i"), round = () => el("i"), dragging = false;
     ${cut("function fill(")}
+    ${cut("function mover(")}
     ${cut("function queueRow(")}
     ${cut("function drawPanel() {")}
     return { drawPanel, set: (s, p) => { status = s; panel = p; } };`)(el, page, ask, () => new Map(), () => {});
