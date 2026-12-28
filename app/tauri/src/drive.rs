@@ -473,7 +473,7 @@ pub(crate) enum SpaceChange {
 /// it is (a view-only member: `StoreError::Refused`)
 pub(crate) fn space_change_on(spaces: &dyn commonty_drive::space::Spaces, record: &str, listed: &[commonty_app_core::commands::Thing], change: &SpaceChange) -> Result<(), commonty_drive::store::StoreError> {
     use commonty_drive::store::{DriveStore, Spot, StoreError};
-    let things: HashMap<Spot, String> = listed.iter().filter_map(|t| Some((Spot::space(record, &t.name), t.namespace.clone()?))).collect();
+    let things: std::collections::BTreeMap<Spot, String> = listed.iter().filter_map(|t| Some((Spot::space(record, &t.name), t.namespace.clone()?))).collect();
     let listing = [Space {
         record: record.into(),
         name: String::new(),

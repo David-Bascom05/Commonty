@@ -21,7 +21,7 @@ use commonty_drive::space::SpaceStore;
 use commonty_drive::store::DriveStore;
 use commonty_drive::store::{Root, Spot, StageId};
 use commonty_drive::VersionId;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use commonty_drive::tree::{self, Id, Kind, Sources, Tree};
 use commonty_storage::client::Client;
 use fuser::{Errno, INodeNo};
@@ -203,7 +203,7 @@ pub(crate) fn refused_notice(at: Spot, why: String) -> Notice {
 pub(crate) struct Spaces {
     pub spaces: Vec<tree::Space>,
     pub readers: HashMap<Spot, Arc<dyn Chunked>>,
-    pub things: HashMap<Spot, String>,
+    pub things: BTreeMap<Spot, String>,
 }
 
 /// The tree as the drive shows it and each own file's plan, from the
