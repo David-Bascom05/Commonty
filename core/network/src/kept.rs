@@ -337,8 +337,8 @@ impl Of {
     }
 }
 
-/// Which hosted things a device's networks have
-pub type Joins = Box<dyn Fn(&crate::records::Hosted) -> bool + Send + Sync>;
+/// Which hosted things a device's networks have, by all the facts
+pub type Joins = Box<dyn Fn(&crate::records::Facts, &crate::records::Hosted) -> bool + Send + Sync>;
 
 /// What a node keeps: checked records only, on disk beside it.
 pub struct Keeper {
@@ -1163,7 +1163,8 @@ impl Keeper {
     pub fn networks(&self, now: u64) -> Vec<crate::rules::Network> {
         let mut f = self.facts(now);
         if let Some(joins) = self.joins.get() {
-            f.hosted.retain(joins);
+            let hosted = std::mem::take(&mut f.hosted);
+            f.hosted = hosted.into_iter().filter(|h| joins(&f, h)).collect();
         }
         crate::records::networks(&f)
     }

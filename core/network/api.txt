@@ -152,7 +152,7 @@ crate::kept: pub fn sign_invites(device: &SigningKey, list: &Invites) -> Rec
 crate::kept: pub fn sign_invites_with(public: Key, sign: impl Fn(&[u8]) -> [u8; 64], list: &Invites) -> Rec
 crate::kept: pub struct Keeper
 crate::kept: pub struct Keeper :: pub changes: std::sync::atomic::AtomicU64
-crate::kept: pub type Joins = Box<dyn Fn(&crate::records::Hosted) -> bool + Send + Sync>
+crate::kept: pub type Joins = Box<dyn Fn(&crate::records::Facts, &crate::records::Hosted) -> bool + Send + Sync>
 crate::kept: pub type Sender = Key
 crate::marks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Marks<K: Ord>(BTreeMap<K, u64>)
 crate::marks: impl<K: Ord> Default for Marks<K>

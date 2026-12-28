@@ -71,8 +71,10 @@ opened on any router.
 - Invitations from people who aren't friends (people.md) are asked about first:
   the server stands under Invitations in Games, with its name and whose it is,
   until the person presses Join (`app/device/src/privnet.rs`, `LetIn`). A yes counts on all the person's
-  devices, and for that server until its owner is blocked; lending a server
-  memory is one. A guest said yes by opening the link. When a friendship ends,
+  devices, and for that server until its owner is blocked: unblocked, they are
+  asked about anew. Lending a server memory is a yes. A guest said yes by
+  opening the link. Nobody is asked about their own servers, nor, but as its
+  guest, about those of an organisation they are in. When a friendship ends,
   the friend's servers are asked about as anybody's. Tests:
   `an_invitation_is_asked_about_first`,
   `a_strangers_server_is_joined_after_a_yes_and_a_friends_at_once`.

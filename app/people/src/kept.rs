@@ -77,7 +77,9 @@ pub struct Kept {
     /// what this person asked to join, by the id it was shown under, and when
     pub joins: BTreeMap<String, u64>,
     /// game servers of people who are no friends, that this person said yes to
-    /// being invited to (games.md), as invites name them, and when
+    /// being invited to (games.md), as invites name them, and when. Under an
+    /// account alone, in hex: when that person was last blocked, which ends
+    /// each yes to them until then, one of another device's as well
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub agreed: BTreeMap<String, u64>,
     /// the published key of each account written to, so that the users Worker
@@ -259,13 +261,32 @@ pub fn read(device: &Device) -> Result<Read, String> {
     Ok(Read { mine, all })
 }
 
-/// Whose game servers this person joins: their own, their friends', and those
-/// they said yes to; never one of somebody blocked
-pub(crate) fn let_in(me: Key, all: &Kept, now: u64) -> LetIn {
+impl Kept {
+    /// A yes to being invited to `thing`, of `owner`
+    pub(crate) fn agree(&mut self, owner: &Key, thing: &str, now: u64) {
+        // later than the block it comes after
+        let at = now.max(self.agreed.get(&hex::encode(owner)).map_or(0, |b| b + 1));
+        self.agreed.insert(thing.into(), at);
+    }
+
+    /// `them` was blocked: no yes to their servers counts any more
+    pub(crate) fn end_yes(&mut self, them: &Key, now: u64) {
+        let theirs = self.agreed.iter().filter(|(t, _)| commonty_accounts_guests::thing_owner(t) == Some(*them));
+        let at = theirs.map(|(_, at)| *at).max().unwrap_or(0).max(now);
+        self.agreed.insert(hex::encode(them), at);
+    }
+}
+
+/// Whose game servers this person joins, beside their own: their friends', and
+/// those they said yes to; never one of somebody blocked, nor by a yes from
+/// before they were
+pub(crate) fn let_in(all: &Kept, now: u64) -> LetIn {
     let of = |s: State| all.people.iter().filter(move |(_, r)| r.state_at(now) == s).filter_map(|(k, _)| commonty_accounts::users::hex32(k).ok());
     let blocked: BTreeSet<Key> = of(State::Blocked).collect();
-    let things = all.agreed.keys().filter(|t| commonty_accounts_guests::thing_owner(t).is_some_and(|o| !blocked.contains(&o)));
-    LetIn { all: false, owners: of(State::Friend).chain([me]).collect(), things: things.cloned().collect() }
+    let ended = |o: &Key| all.agreed.get(&hex::encode(o)).copied().unwrap_or(0);
+    let yes = |t: &str, at: u64| commonty_accounts_guests::thing_owner(t).is_some_and(|o| !blocked.contains(&o) && at > ended(&o));
+    let things = all.agreed.iter().filter(|(t, at)| yes(t, **at)).map(|(t, _)| t);
+    LetIn { all: false, owners: of(State::Friend).collect(), things: things.cloned().collect() }
 }
 
 pub fn write(device: &Device, mine: &mut Kept, now: u64) -> Result<(), String> {

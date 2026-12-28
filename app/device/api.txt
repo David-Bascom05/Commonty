@@ -643,6 +643,7 @@ crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub port: u16
 crate::privnet: #[derive(Default)] pub struct Privnet
 crate::privnet: impl Drop for Running
+crate::privnet: impl Gate
 crate::privnet: impl LetIn
 crate::privnet: impl Ports
 crate::privnet: impl Privnet
@@ -653,7 +654,9 @@ crate::privnet: impl Privnet :: pub fn keeper(&self, dir: &Path, signers: Option
 crate::privnet: impl Privnet :: pub fn ledger_due(&self) -> bool
 crate::privnet: impl Privnet :: pub fn ledger_tried(&self)
 crate::privnet: impl Privnet :: pub fn let_in(&self, now: LetIn)
-crate::privnet: impl Privnet :: pub fn lets(&self, owner: &[u8; 32], thing: &str) -> Option<bool>
+crate::privnet: impl Privnet :: pub fn lets(&self, orgs: &[Org], owner: &[u8; 32], thing: &str) -> Option<bool>
+crate::privnet: impl Privnet :: pub fn lets_known(&self) -> bool
+crate::privnet: impl Privnet :: pub fn mine(&self, me: [u8; 32])
 crate::privnet: impl Privnet :: pub fn offered(&self, me: &[u8; 32], log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>>
 crate::privnet: impl Privnet :: pub fn one_list(&self) -> std::sync::MutexGuard<'_, ()>
 crate::privnet: impl Privnet :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>

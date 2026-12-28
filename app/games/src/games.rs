@@ -1686,8 +1686,9 @@ impl Live {
         let Ok(d) = self.on() else { return vec![] };
         let (Ok((_, account)), Some(k)) = (self.me(), d.privnet.held()) else { return vec![] };
         let Ok(device) = d.with_client(|c| Ok(c.device_key().public())) else { return vec![] };
-        let all = invited_from(&k.facts(commonty_app_device::device::now()), &account, &device);
-        all.into_iter().filter_map(|i| d.privnet.lets(&i.owner_key, &i.thing).map(|on| (i, on))).collect()
+        let facts = k.facts(commonty_app_device::device::now());
+        let all = invited_from(&facts, &account, &device);
+        all.into_iter().filter_map(|i| d.privnet.lets(&facts.orgs, &i.owner_key, &i.thing).map(|on| (i, on))).collect()
     }
 
     // the device, while that sitting stands

@@ -139,8 +139,8 @@ pub(crate) fn reading(sitting: &Sitting) -> Result<Read, String> {
 
 // in the line of changes, so that an older list is never told after a newer
 fn tell_net(sitting: &Sitting, all: &Kept) {
-    if let Some(me) = sitting.device().account_key().ok().filter(|_| sitting.now()) {
-        sitting.device().privnet.let_in(kept::let_in(me, all, now()));
+    if sitting.now() {
+        sitting.device().privnet.let_in(kept::let_in(all, now()));
     }
 }
 
@@ -261,7 +261,13 @@ impl PeopleExt for Device {
         let choose = |them: Key, link: Option<String>, rule: &dyn Fn(&Record, Pair) -> Result<Change, String>| {
             changing(&sitting, |r| {
                 let c = rule(&r.all.of(&them), r.pair(me, them))?;
-                r.keep(&them, c, link)
+                r.keep(&them, c, link)?;
+                if r.all.of(&them).state_at(t) == State::Blocked {
+                    r.all.end_yes(&them, t);
+                    let who = hex::encode(them);
+                    r.mine.agreed.insert(who.clone(), r.all.agreed[&who]);
+                }
+                Ok(())
             })?;
             // whoever is no friend any more leaves the servers at once
             servers::settle(&sitting, &me);
@@ -400,10 +406,10 @@ impl PeopleExt for Device {
     }
 
     fn server_agreed(&self, thing: &str) -> Result<(), String> {
-        commonty_accounts_guests::thing_owner(thing).ok_or("That is no game server.")?;
+        let owner = commonty_accounts_guests::thing_owner(thing).ok_or("That is no game server.")?;
         writing(&self.this_sitting().ok_or("locked")?, |r| {
-            r.mine.agreed.insert(thing.into(), now());
-            r.all.agreed.insert(thing.into(), now());
+            r.all.agree(&owner, thing, now());
+            r.mine.agreed.insert(thing.into(), r.all.agreed[thing]);
             Ok(())
         })
     }

@@ -547,6 +547,65 @@ fn a_strangers_server_is_joined_after_a_yes_and_a_friends_at_once() {
     assert_eq!(on(), of(&["ben", "cat"]), "said on another device");
     ann.people(&Ask::Block { person: id(cat) }).unwrap();
     assert_eq!(on(), of(&["ben"]), "blocked");
+    // which ends the yes, also one of another device that this one had not
+    // heard of when it blocked; a new yes counts, within the same second too
+    ann.save_file(&format!("{}{}", crate::kept::FOLDER, "cd".repeat(32)), serde_json::json!({ "agreed": { thing(cat): now() - 1 } }).to_string().as_bytes()).unwrap();
+    ann.people(&Ask::Unblock { person: id(cat) }).unwrap();
+    assert_eq!(on(), of(&["ben"]), "asked about anew");
+    ann.server_agreed(&thing(cat)).unwrap();
+    assert_eq!(on(), of(&["ben", "cat"]), "a yes after the block");
+}
+
+// A person's own servers, and those of an organisation they are a member of,
+// wait neither for a yes nor for the Friends files; those of one they are a
+// guest of are asked about as anybody's
+#[test]
+fn ones_own_servers_and_an_organisations_are_asked_about_never() {
+    use commonty_accounts_core::access::Kind;
+    let (w, p) = World::new(&["ann", "cat"]);
+    let (ann, cat) = (&p[0], &p[1]);
+    let me = ann.with_client(|c| Ok(c.device_key().public())).unwrap();
+    let users = cat.users().unwrap();
+    let key = cat.with_client(|c| Ok(c.device_key())).unwrap();
+    let (boss, by) = (cat.account_key().unwrap(), commonty_app_device::signin::Speak(key.as_ref()));
+    let who = id(ann);
+    let founded = |name: &str, role: &str| {
+        let org = users.found(&boss, &by, name).unwrap();
+        let id = users.access_create(&boss, &by, &org, Kind::Work).unwrap();
+        let at = || users.access_read(&id, &boss, &by).unwrap().changes.len() as u64;
+        users.access_change(&id, at(), &boss, &by, &json!({ "do": "add", "key": who, "role": role })).unwrap();
+        at();
+        org
+    };
+    let orgs = [founded("acme", "member"), founded("club", "guest")];
+    let t = now();
+    let controller = SigningKey::from_bytes(&[88; 32]);
+    let place = |owner: [u8; 32], name: &str| {
+        let p = commonty_network::book::Placement {
+            owner: hex::encode(owner), name: name.into(), kind: "game-server".into(), carrier: hex::encode([31; 32]),
+            thing: commonty_accounts_guests::game_thing(&owner, name), until: t + 3600, seq: 1, gone: false,
+        };
+        commonty_network::kept::Rec::Placement(commonty_network::book::sign(&controller, &p)).encode()
+    };
+    let keeper = ann.privnet.keeper(&ann.dir, Some(signers(&w))).unwrap();
+    cat.fresh_state().unwrap();
+    cat.offer_records();
+    let chain = |d: &Device| d.with_client(|c| Ok(commonty_network::kept::chain_record(c.account()))).unwrap();
+    keeper.take(&[cat.feed.offered(), vec![chain(ann), chain(cat), place(ann.account_key().unwrap(), "home"), place(orgs[0], "work"), place(orgs[1], "play")]].concat(), t);
+    let on = || {
+        let nets = keeper.networks(t);
+        let games = nets.iter().filter(|n| n.kind == commonty_network::rules::Kind::Game && n.nodes.iter().any(|x| x.carrier.0 == me));
+        games.map(|n| n.label.clone()).collect::<BTreeSet<_>>()
+    };
+    let of = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    // the Friends files cannot be read
+    ann.save_file(&format!("{}{}", crate::kept::FOLDER, "ab".repeat(32)), b"{\"people\": 7}").unwrap();
+    assert!(ann.people_blocked().is_err() && !ann.privnet.lets_known());
+    ann.privnet.mine(ann.account_key().unwrap());
+    assert_eq!(on(), of(&["ann", "acme"]));
+    // (that it is her place on it that lets the guest wait, not the records)
+    ann.privnet.let_in(commonty_app_device::privnet::LetIn { all: true, ..Default::default() });
+    assert_eq!(on(), of(&["acme", "ann", "club"]));
 }
 
 // An app put back to an older version writes the file with what it knows, and
