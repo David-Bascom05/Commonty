@@ -340,7 +340,10 @@ links         Git links, page links, attachments (Integrations)
   the value they agree on, or the different ones' marks and "Mixed"; a label
   only some have is dashed. A change there goes to all of them, and one Undo
   takes it back. Of issues of several teams, only what teams have in common is
-  there. Under 1000 px of width the panel is a sheet at the bottom.
+  there. It covers no issue: at 860 px of width and less it stands under the
+  list, and on a phone over the page's end, with the issue the keyboard is at
+  scrolled clear of it. There the list's end goes up by the sheet's height, so
+  every issue can be scrolled above it; one pressed to pick it stays where it is.
 - New issue is a title, a text and one row of these symbols. What was typed
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.
@@ -352,6 +355,11 @@ links         Git links, page links, attachments (Integrations)
   stands. A web page is a register of the project's (`resource:<id>`: an
   http or https address, its title, a symbol and when it was added), so two added at
   once both stay; nothing is fetched from it.
+- What has a symbol is shown by it: a line of activity wears the property it
+  changed, a cycle whether it has ended, is under way or is to come, a
+  project on the roadmap its icon and health. New project and New initiative
+  ask as New issue does. A rate or a cost is asked for in a popup, so the
+  money page holds only what is known.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone
@@ -366,7 +374,9 @@ links         Git links, page links, attachments (Integrations)
   whole comes first. What was opened last is forgotten at a lock.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
   `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
-  copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,
+  copy branch name, `J`/`K` or the arrows move (left and right between a board's columns, and
+  from project to project where projects are listed), `X` select, `Shift+X` select range,
+  `Shift` and an arrow select on, `Ctrl+A` select all,
   `Enter` open, `Esc` back (to the issue's row, the list where it was), `G` then `I` inbox, `G` then `M` my issues,
   `G` then `T` triage, `/` filter, `?` the list of keys. Every one works on
   a selection of many issues.
