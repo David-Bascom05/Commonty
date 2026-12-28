@@ -193,6 +193,18 @@ pub struct Content<'a> {
 type Checked = (Key, Key, u64, u64, u64, KeyId);
 fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 fn digest(bytes: &[u8]) -> Key { *blake3::hash(bytes).as_bytes() }
+// where a deleted file of an item stands: under when, and the name it had. A
+// file of the item like any other, so an app that does not know of it (0.14)
+// shows it, and loses it no more than another
+const TRASH: &str = ".commonty/trash/";
+/// The name of the file or folder `name` in its item's Trash, deleted at `at`
+pub fn trash_name(name: &str, at: u64) -> String { format!("{TRASH}{at}/{name}") }
+/// When what stands under `name` was deleted, and the name it had; None: it
+/// is not in Trash
+pub fn trashed(name: &str) -> Option<(u64, &str)> {
+    let (at, name) = name.strip_prefix(TRASH)?.split_once('/')?;
+    Some((at.parse().ok()?, name))
+}
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 4096 && !name.contains(['\\', '\0'])
         && name.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
@@ -488,7 +500,12 @@ impl<'a> Content<'a> {
         self.check_author(name, file, entry)?;
         Ok(Some(entry.author.account))
     }
+    /// The item's files, without what is in its Trash
     pub fn entries(&self) -> Vec<Entry> {
+        self.every_entry().into_iter().filter(|e| trashed(&e.name).is_none()).collect()
+    }
+    /// With what is in its Trash too, under the names it has there (`trashed`)
+    pub fn every_entry(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
     }
     pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String> {
@@ -1120,7 +1137,7 @@ impl Content<'_> {
     /// The name the file of this mark has; None if none has it, or several
     pub fn marked(&self, mark: &Key) -> Result<Option<String>, String> {
         let mut found = None;
-        for name in self.manifest.logical.files.keys() {
+        for name in self.manifest.logical.files.keys().filter(|n| trashed(n).is_none()) {
             if self.file_fingerprint(name)?.as_ref() != Some(mark) { continue; }
             if found.is_some() { return Ok(None); }
             found = Some(name.clone());

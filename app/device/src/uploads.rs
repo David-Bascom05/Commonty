@@ -1043,6 +1043,8 @@ mod tests {
             d.queue_shared_file(&one, "b.txt", b"b"),
             d.save_locked("b.txt", b"b"),
             d.space_rename(&one, &[]).map(drop),
+            d.space_bin(&one, &[]).map(drop),
+            d.space_unbin(&one, &[]).map(drop),
         ];
         for (n, w) in ways.into_iter().enumerate() {
             assert_eq!(w, Err("Files cannot go into a shared space in this version".into()), "way {n}");

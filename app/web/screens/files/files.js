@@ -199,9 +199,10 @@ export const files = {
       f(l);
       (rowOf(from) ?? body).focus({ preventScroll: true });
     };
-    const noDelete = "No Delete in a shared space yet";
-    const remove = () => { if (names()) { fail(noDelete); return; } const l = pickedThings().filter((t) => !t.app); if (mine && l.length && view !== "trash") leaving(l, store.remove); };
-    const putBack = () => { const l = pickedThings(); if (l.length) leaving(l, store.putBack); };
+    // in a space it goes to that space's Trash, where whoever may write there finds it
+    const deletes = () => mine || Boolean(key && adds && store.list()?.bins);
+    const remove = () => { const l = pickedThings().filter((t) => !t.app && !(key && (t.up || t.fresh))); if (deletes() && l.length && view !== "trash") leaving(l, store.remove); };
+    const putBack = () => { const l = pickedThings(); if (l.length && adds) leaving(l, store.putBack); };
     const rename = (t) => { naming = { name: t.name, id: idOf(t) }; draw(); };
     const move = () => { const l = pickedThings(); if (l.length && moves(l)) { moving = { list: l, at: parent(l[0].name) }; drawPane(); } };
     const moveTo = (l, to) => {
@@ -286,14 +287,15 @@ export const files = {
         "-",
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
       ...(names() && l.every((t) => !t.up && !t.fresh) ? ["-", l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
-        moves(l) ? { label: "Move", icon: "folder", onpick: move } : null, { label: noDelete, icon: "trash", disabled: true }] : []),
+        moves(l) ? { label: "Move", icon: "folder", onpick: move } : null] : []),
       ...(key && l.every((t) => !t.up && !t.fresh) ? [...(l.length === 1 ? [names() ? "-" : null, { label: "Who has it", icon: "team", onpick: () => { look.details = true; look.set = false; drawTop(); drawPane(); } }] : []),
-        ...(adds && store.list()?.takesBack ? ["-", { label: "Take back", icon: "undo", danger: true, onpick: () => takeBack(l) }] : [])] : []),
+        ...(adds && store.list()?.takesBack ? ["-", { label: "Take back", icon: "undo", danger: true, onpick: () => takeBack(l) }] : []),
+        ...(deletes() ? ["-", { label: "Delete", icon: "trash", danger: true, onpick: remove }] : [])] : []),
     ].filter(Boolean);
     const contextMenu = (e, t) => {
       e.preventDefault();
       if (!picked.has(idOf(t))) pick(t, {});
-      const items = view === "trash" ? [{ label: "Put back", icon: "recovery", onpick: putBack }] : doing(pickedThings());
+      const items = view === "trash" ? !adds ? [] : [{ label: "Put back", icon: "recovery", onpick: putBack }] : doing(pickedThings());
       if (items.length) parts().then(([m]) => { if (page.isConnected) m.menu(rowOf(idOf(t)) ?? body, items[0] === "-" ? items.slice(1) : items, { label: base(t.name), at: { x: e.clientX, y: e.clientY } }); }).catch(fail);
     };
 
@@ -361,8 +363,8 @@ export const files = {
     const starOf = (t) => (mine && view !== "trash" && !t.app && store.starred(t) ? (() => { const i = icon("starred", 14); i.classList.add("star"); return i; })() : null);
     const markOf = (t) => { const k = keptBy(t); return k ? here.mark(k) : null; };
     const row = (t) => {
-      const where = ["recent", "starred", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name) }) : null;
-      const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
+      const where = ["recent", "starred", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name), title: parent(t.name) }) : null;
+      const end = view === "trash" ? !adds ? el("span") : small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
       return el("div", attrs(t, "fs-row"),
         el("span", { className: "face" }, face(t, false)),
         nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), where, t.app && view === "search" ? el("span", { className: "of", text: appName(t.app) }) : null, markOf(t)),
@@ -408,7 +410,7 @@ export const files = {
         ...parts.flatMap((x, i) => [el("span", { className: "sep", text: "/" }), i === parts.length - 1 ? el("h1", { text: read(x, i), title: read(x, i) }) : up(read(x, i), parts.slice(0, i + 1).join("/"))])];
       const acts = l.length ? [
         el("span", { className: "many", text: `${l.length} selected` }),
-        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [act("Download", "download", () => store.download(l)), ...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : names() && moves(l) ? [act("Move", "folder", move)] : []),
+        ...(view === "trash" ? (adds ? [act("Put back", "recovery", putBack)] : []) : mine && !l.some((t) => t.app) ? [act("Download", "download", () => store.download(l)), ...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : key && !l.some((t) => t.up || t.fresh) ? [...(moves(l) ? [act("Move", "folder", move)] : []), ...(deletes() ? [act("Delete", "trash", remove)] : [])] : []),
         act("Clear", "x", () => { picked.clear(); mark(); }),
       ] : [];
       top.replaceChildren(el("nav", { className: "path", ariaLabel: "Folder" }, ...path), el("span", { className: "grow" }), ...acts,
@@ -552,7 +554,7 @@ export const files = {
           ...spaces.map((s) => ({ key: `space:${s.id}`, label: s.title, dot: s.colour, group: "Shared" })),
           { key: "buckets", label: "Buckets", icon: "box", gap: true },
           ...(appsOn() && !key ? [{ key: "apps", label: "Apps' folders", icon: "all" }] : []),
-          ...(key ? [] : [{ key: "trash", label: "Trash", icon: "trash" }])] });
+          ...(key && !store.list()?.bins ? [] : [{ key: "trash", label: "Trash", icon: "trash" }])] });
     };
     const drawPane = () => {
       const l = pickedThings();
@@ -780,7 +782,8 @@ export const files = {
       const k = e.detail;
       if (k === "buckets") go("buckets");
       else if (k.startsWith("space:")) pickSpace(k.slice(6)).then(() => go("files"));
-      else if (key) pickSpace(null).then(() => go("files", { view: k }));
+      // a space has a Trash of its own
+      else if (key && k !== "trash") pickSpace(null).then(() => go("files", { view: k }));
       else go("files", { view: k });
     });
     parts().catch(fail);

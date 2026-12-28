@@ -239,6 +239,8 @@ fn a_save_whose_file_is_lost(now: Option<&str>, then: Held<'_>) {
         let waits = ann.uploads().unwrap()["waits"].clone();
         assert_eq!(waits.as_array().map(Vec::len), Some(1), "one, however often it was saved: {waits}");
         let w = &waits[0];
+        // in Trash is deleted, not another name
+        let now = now.filter(|n| !n.starts_with(".commonty/trash/"));
         assert_eq!((&w["space"], &w["name"], &w["now"]), (&json!(id), &json!("trip/plan.txt"), &json!(now)));
         let there = there(&ann, id);
         assert!(there.iter().any(|n| n == "after.txt"), "{there:?}");
@@ -292,6 +294,15 @@ fn there(d: &Device, id: &str) -> Vec<String> {
 fn reads(d: &Device, id: &str, name: &str) -> Option<String> {
     let t = d.shared_things(id).unwrap().into_iter().find(|t| t.name == name)?;
     d.shared_view(name, t.namespace.as_deref()).unwrap().text
+}
+
+#[test]
+fn a_save_whose_file_is_in_trash_by_now_waits_for_the_person() {
+    a_save_whose_file_is_lost(Some(".commonty/trash/1798302000/trip/plan.txt"), &|ann, id, held| {
+        place(ann, &held, "again").unwrap();
+        within("saved there again", || reads(ann, id, "trip/plan.txt").as_deref() == Some("changed twice"));
+        within("and the deleted one stays in Trash", || { let _ = ann.space_things(id); ann.space_binned(id).unwrap().as_array().map(Vec::len) == Some(1) });
+    });
 }
 
 #[test]
@@ -420,6 +431,62 @@ fn a_new_file_under_the_name_one_was_renamed_from_is_a_file_of_its_own() {
             assert_eq!(reads(&ann, id, n).as_deref(), Some(text), "{n}");
         }
         assert_eq!(ann.uploads().unwrap()["waits"], json!([]));
+    });
+}
+
+// Deleted with no connection: in the space's Trash at once, there after a
+// restart, for everyone once the boxes are reached, and back again. No byte of
+// it is gone
+#[test]
+fn what_is_deleted_in_a_space_is_in_its_trash_and_comes_back() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, start, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        for n in ["trip/a.txt", "trip/day/b.txt", "top.txt"] { ann.shared_save_file(id, n, n.as_bytes()).unwrap(); }
+        within("the list has them", || ann.space_things(id).unwrap().iter().filter(|t| !t.unsent).count() == 4);
+        let ask = |d: &Device, a: serde_json::Value| d.files(&serde_json::from_value(a).unwrap());
+        let thing = |d: &Device, n: &str| d.things().unwrap().into_iter().find(|t| t.name.starts_with(n)).unwrap().namespace;
+        let bin = |d: &Device, n: &str| ask(d, json!({ "do": "bin", "space": id, "items": [{ "thing": thing(d, n), "name": n }] })).unwrap()["undo"].clone();
+        let shown = |d: &Device| { let mut l: Vec<_> = d.things().unwrap().into_iter().map(|t| t.name).collect(); l.sort(); l };
+        let trash = |d: &Device| { let mut l: Vec<_> = ask(d, json!({ "do": "trash" })).unwrap().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect(); l.sort(); l };
+        assert!(trash(&ann).is_empty());
+
+        cut.store(true, SeqCst);
+        ann.shared_save_file(id, "trip/never.txt", b"never sent before").unwrap();
+        let undo = bin(&ann, "trip/");
+        bin(&ann, "top.txt");
+        assert_eq!((shown(&ann), trash(&ann)), (vec!["plan.txt".to_string()], vec!["top.txt".into(), "trip/a.txt".into(), "trip/day/b.txt".into(), "trip/never.txt".into()]));
+        // a new one of its name is another file
+        ann.shared_save_file(id, "top.txt", b"a new one").unwrap();
+        drop(ann);
+        let ann = start();
+        ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert_eq!((shown(&ann), trash(&ann).len()), (vec!["plan.txt".to_string(), "top.txt".into()], 4));
+
+        cut.store(false, SeqCst);
+        reached(&ann);
+        within("sent", || { let _ = ann.shared_maintenance(); there(&ann, id) == ["plan.txt", "top.txt"] && ask(&ann, json!({ "do": "trash" })).unwrap().as_array().unwrap().iter().all(|t| t["unsent"] == false) });
+        assert_eq!(trash(&ann), ["top.txt", "trip/a.txt", "trip/day/b.txt", "trip/never.txt"]);
+        assert_eq!(ann.uploads().unwrap()["waits"], json!([]), "its own delete asks nothing");
+
+        // the folder back, into one that is there again by now
+        ann.shared_save_file(id, "trip/a.txt", b"somebody's").unwrap();
+        within("there", || there(&ann, id).iter().any(|n| n == "trip/a.txt"));
+        ask(&ann, undo.clone()).unwrap();
+        let now = ["plan.txt", "top.txt", "trip/a (2).txt", "trip/a.txt", "trip/day/b.txt", "trip/never.txt"];
+        within("back", || { let _ = ann.shared_maintenance(); println!("back: {:?}", there(&ann, id)); there(&ann, id) == now });
+        within("shown", || shown(&ann) == now);
+        for (n, t) in [("trip/a.txt", "somebody's"), ("trip/a (2).txt", "trip/a.txt"), ("trip/never.txt", "never sent before"), ("top.txt", "a new one")] { assert_eq!(reads(&ann, id, n).as_deref(), Some(t), "{n}"); }
+        assert!(ask(&ann, undo).is_err(), "not twice");
+        // one file, whose name is taken by now, a number
+        let t = ask(&ann, json!({ "do": "trash" })).unwrap()[0].clone();
+        assert_eq!(ask(&ann, json!({ "do": "unbin", "space": id, "items": [{ "thing": t["thing"], "name": t["bin"] }] })).unwrap()["names"], json!(["top (2).txt"]));
+        within("back too", || { let _ = ann.shared_maintenance(); reads(&ann, id, "top (2).txt").as_deref() == Some("top.txt") });
+        assert!(trash(&ann).is_empty());
+        // only what is in Trash comes back from it, and only what is there goes
+        for bad in [json!({ "do": "unbin", "space": id, "items": [{ "thing": thing(&ann, "plan.txt"), "name": "plan.txt" }] }), json!({ "do": "bin", "space": id, "items": [{ "thing": thing(&ann, "plan.txt"), "name": "no.txt" }] }),
+            // the apps' own, and what is in Trash already
+            json!({ "do": "bin", "space": id, "items": [{ "thing": thing(&ann, "plan.txt"), "name": ".commonty/" }] }),
+            json!({ "do": "bin", "space": "00".repeat(32), "items": [] })] { assert!(ask(&ann, bad.clone()).is_err(), "{bad}"); }
     });
 }
 

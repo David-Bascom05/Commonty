@@ -10,6 +10,7 @@ import { hold, tell as tellApp } from "../../leaving.js";
 const seen = new Map(); // by space: { things, folders, apps }
 const asked = new Set(); // changes the device has not answered yet
 let gone = null; // Trash, read last
+let goneOf = ""; // and whose: a space's id, none for the person's own
 let photosAt = null; // where Photos' own pictures are, in this unlocking
 // what the apps that keep letters for names have, by names a person reads, as each says them, read last: by app
 let readable = {};
@@ -58,7 +59,7 @@ export const within = (name, folder) => name === folder || name.startsWith(`${fo
 
 export const spaceKey = () => currentSpace()?.id ?? "";
 export const list = () => seen.get(spaceKey()) ?? null;
-export const trash = () => gone;
+export const trash = () => (goneOf === spaceKey() ? gone : null);
 // the apps' files. What Photos, Movies and Music keep has letters for names:
 // their photos, films and songs stand for it, by their own names
 const NAMED = ["photos", "movies", "music"];
@@ -122,6 +123,14 @@ function after(l, a) {
     const to = goes(a.pairs), made = (n, folder) => { const m = to(n, folder); return m === n ? [] : [m]; };
     return { ...l, things: more(l.things.flatMap((t) => made(t.name).map((name) => ({ ...t, name })))), folders: l.arranges ? [...new Set([...l.folders, ...l.folders.flatMap((f) => made(f, true))])] : l.folders };
   }
+  if (a.do === "bin") {
+    const goes = (t) => a.items.some((i) => (i.name.endsWith("/") ? t.name.startsWith(i.name) && (!t.namespace || t.namespace === i.thing) : t.name === i.name && (t.namespace ?? null) === i.thing));
+    return { ...l, things: l.things.filter((t) => !goes(t)) };
+  }
+  if (a.do === "unbin") {
+    const there = new Set(l.things.map((t) => `${t.namespace}/${t.name}`));
+    return { ...l, things: [...l.things, ...a.was.filter((t) => !there.has(`${t.namespace}/${t.name}`))] };
+  }
   if (a.do === "name") {
     return { ...l, things: l.things.map((t) => a.names.reduce((t, n) => {
       const folder = n.from.endsWith("/");
@@ -146,7 +155,7 @@ export async function read(bySent) {
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
     token = r.token ?? token;
-    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, renames: r.renames === true, takesBack: r.takesBack === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []) };
+    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, renames: r.renames === true, bins: r.bins === true, takesBack: r.takesBack === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []) };
     for (const a of asked) if ((a.space ?? "") === key) l = after(l, a);
     seen.set(key, l);
     for (const t of l.things) if (t.label) labels.set(t.name, t.label);
@@ -168,12 +177,12 @@ export function readNamed(on) {
 }
 
 export async function readTrash() {
-  const mine = locks;
+  const mine = locks, key = spaceKey();
   try {
     const l = await ask({ do: "trash" });
-    if (mine !== locks) return;
-    gone = l; unread.delete("trash"); tell();
-  } catch (e) { if (mine === locks) missed("trash", Boolean(gone), e); }
+    if (mine !== locks || key !== spaceKey()) return;
+    goneOf = key; gone = l; unread.delete("trash"); tell();
+  } catch (e) { if (mine === locks && key === spaceKey()) missed("trash", Boolean(trash()), e); }
 }
 
 // what was read before still shows, and a word says it is not the newest; with
@@ -196,7 +205,7 @@ function renamed(meant, got, space) {
   for (const a of asked) {
     if (a.space !== space) continue;
     // `names` is what the device is asked too
-    if (space) { for (const n of a.names) [n.from, n.to] = [now(n.from), now(n.to)]; continue; }
+    if (space) { for (const n of a.names ?? []) [n.from, n.to] = [now(n.from), now(n.to)]; continue; }
     a.pairs = a.pairs?.map((p) => p.map(now));
     if (a.wire?.names) a.wire.names = a.wire.names.map((n) => (Array.isArray(n) ? n.map(now) : now(n)));
     if (a.wire?.name && a.do !== "newFolder") a.wire.name = now(a.wire.name);
@@ -257,10 +266,12 @@ export const download = (list) => upload({ do: "download", names: list.map((t) =
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
 export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }
+// a folder of a space may be of several shared items: each by itself
+const parts = (list) => list.flatMap((t, i) => (t.folder ? (t.of.size ? [...t.of] : [null]) : [t.namespace ?? null]).map((thing) => ({ thing, t, i })));
 // in the open space: each by its shared item's id, a folder by those it is of
 function naming(list, tos) {
   const space = spaceKey();
-  const names = list.flatMap((t, i) => (t.folder ? (t.of.size ? [...t.of] : [null]) : [t.namespace ?? null]).map((thing) => ({ thing, from: wired(t), to: wired({ ...t, name: tos[i] }) })));
+  const names = parts(list).map(({ thing, t, i }) => ({ thing, from: wired(t), to: wired({ ...t, name: tos[i] }) }));
   return [{ do: "name", space, names }, change({ do: "name", space, names }, { do: "name", space, names }, names.map((n) => n.to))];
 }
 // the name it gets: its own again, or the first one free
@@ -301,6 +312,14 @@ export function copy(list, to) {
 export const versions = (t) => ask({ do: "versions", name: t.name });
 export const restore = (t, v) => change({ do: "restore", name: t.name, size: v.size }, { do: "restore", name: t.name, version: v.version });
 export function remove(list) {
+  const space = spaceKey();
+  if (space) {
+    const l = seen.get(space), items = parts(list).map(({ thing, t }) => ({ thing, name: wired(t) }));
+    const left = after(l, { do: "bin", items }).things, stays = new Set(left);
+    const back = { do: "unbin", space, was: l.things.filter((t) => !stays.has(t)) };
+    undoableIs({ count: list.length, name: base(list[0].name), did: "deleted", back }, change({ do: "bin", space, items }, { do: "bin", space, items }));
+    return;
+  }
   const l = seen.get("");
   const pairs = list.map((t) => [wired(t)]), to = goes(pairs);
   const was = { things: l?.things.filter((t) => to(t.name) === null) ?? [], folders: l?.folders.filter((f) => to(f, true) === null) ?? [] };
@@ -321,6 +340,12 @@ export function undo() {
 export function putBack(list) {
   const back = new Set(list);
   gone = gone.filter((t) => !back.has(t));
+  const space = spaceKey();
+  if (space) {
+    const was = list.map((t) => ({ namespace: t.thing ?? undefined, name: t.name, size: t.size, time: t.time }));
+    change({ do: "unbin", space, was }, { do: "unbin", space, items: list.map((t) => ({ thing: t.thing, name: t.bin })) }).then(readTrash, readTrash);
+    return;
+  }
   const items = list.map(({ name, version }) => ({ name, version }));
   change({ do: "putBack", was: { things: list.map((t) => ({ name: t.name, size: t.size, time: t.time })), folders: [] } }, { do: "putBack", items }).then(readTrash, readTrash);
 }
