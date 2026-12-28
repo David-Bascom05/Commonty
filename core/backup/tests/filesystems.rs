@@ -18,7 +18,7 @@ use commonty_backup::usedmap::{self, FsKind, Opener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const TOOLS_HINT: &str = "nix shell nixpkgs#dosfstools nixpkgs#e2fsprogs nixpkgs#ntfs3g nixpkgs#xfsprogs nixpkgs#btrfs-progs nixpkgs#cryptsetup -c cargo test -p commonty-backup";
+const TOOLS_HINT: &str = "nix shell nixpkgs#dosfstools nixpkgs#e2fsprogs nixpkgs#ntfs3g nixpkgs#xfsprogs nixpkgs#btrfs-progs nixpkgs#cryptsetup nixpkgs#util-linux -c cargo test -p commonty-backup";
 
 fn on_path(t: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(t).is_file()))
@@ -484,7 +484,7 @@ fn btrfs() {
 struct InnerImage(PathBuf);
 
 impl Opener for InnerImage {
-    fn open_luks<'a>(&'a mut self, _uuid: &str) -> Option<Box<dyn ReadAt + 'a>> {
+    fn open_luks<'a>(&'a mut self, _at: &usedmap::Place) -> Option<Box<dyn ReadAt + 'a>> {
         Some(Box::new(FileDev::open(&self.0).unwrap()))
     }
 }
@@ -633,4 +633,103 @@ fn a_filesystem_not_shut_down_cleanly_is_copied_whole() {
         d[v + 10] |= 1;
     })
     .contains("checked"));
+}
+
+// A whole made-up computer: a disk with a table and a filesystem in each
+// partition, by their own tools, saved and put back onto a used disk of the
+// same size and onto a larger one. Then those tools look at what came back
+#[test]
+fn a_whole_disk_comes_back_with_every_filesystem_in_order() {
+    use commonty_backup::computer::{put_back, save, Computer, SourceDisk};
+    use commonty_backup::permit::{check_storage, confirm_skip, shown_size, BootSession, Candidate, DiskIdentity, Target};
+    use commonty_backup::snapshot::Source;
+    if !need(&["sfdisk", "mkfs.vfat", "fsck.fat", "mkfs.ext4", "e2fsck", "debugfs", "mkntfs", "ntfscp", "ntfsfix", "ntfscat", "mkswap"]) {
+        return;
+    }
+    const MIB: u64 = 1 << 20;
+    let dir = tmp();
+    let at = |n: &str| dir.path().join(n).to_str().unwrap().to_string();
+    let files = source(&dir.path().join("src"));
+    // one image for each kind, then copied into its partition
+    let made = [("fat", 40), ("ext4", 32), ("ntfs", 24), ("swap", 8)];
+    for (n, mib) in made {
+        empty_file(Path::new(&at(n)), mib * MIB);
+    }
+    run("mkfs.vfat", &["-F", "32", &at("fat")]);
+    fat_add_file(Path::new(&at("fat")), &noise(50_000, 3));
+    run("mkfs.ext4", &["-q", "-F", "-d", &at("src"), &at("ext4")]);
+    run("mkntfs", &["-q", "-F", "-f", &at("ntfs")]);
+    run("ntfscp", &["-f", &at("ntfs"), &at("src/big.bin"), "big.bin"]);
+    run("mkswap", &[&at("swap")]);
+
+    let tables = [
+        // unpartitioned room between and after
+        ("gpt", "label: gpt\nstart=2048, size=40MiB, type=uefi\nstart=94208, size=32MiB, type=linux\nsize=24MiB\nsize=8MiB, type=swap\n", ["1", "2", "3", "4"]),
+        // one partition of its own, the others inside an extended one
+        ("dos", "label: dos\nstart=2048, size=40MiB, type=c\nsize=80MiB, type=5\nx5 : size=32MiB, type=83\nx6 : size=24MiB, type=7\nx7 : size=8MiB, type=82\n", ["1", "5", "6", "7"]),
+    ];
+    for (label, script, numbers) in tables {
+        let disk = at(label);
+        empty_file(Path::new(&disk), 128 * MIB);
+        std::fs::write(at("script"), script).unwrap();
+        run("sh", &["-c", &format!("sfdisk -q '{disk}' < '{}'", at("script"))]);
+        // where each partition is, as sfdisk says
+        let places = |disk: &str| -> Vec<(u64, u64)> {
+            let dump = run("sfdisk", &["--dump", disk]);
+            let num = |l: &str, k: &str| l.split(k).nth(1).unwrap().trim_start().split(',').next().unwrap().trim().parse::<u64>().unwrap() * 512;
+            numbers.iter().map(|n| dump.lines().find(|l| l.starts_with(&format!("{disk}{n} "))).map(|l| (num(l, "start="), num(l, "size="))).unwrap()).collect()
+        };
+        let mut d = std::fs::read(&disk).unwrap();
+        for ((n, _), (start, len)) in made.iter().zip(places(&disk)) {
+            let fs = std::fs::read(at(n)).unwrap();
+            assert_eq!(fs.len() as u64, len);
+            d[start as usize..(start + len) as usize].copy_from_slice(&fs);
+        }
+        // and something that is in no partition
+        let stray = 125 * MIB as usize;
+        d[stray..stray + 6].copy_from_slice(b"stray!");
+        std::fs::write(&disk, &d).unwrap();
+
+        let dev = FileDev::open(Path::new(&disk)).unwrap();
+        let mut store = MemStore::new([7; 32]);
+        let from = SourceDisk { serial: "A".into(), model: "M".into(), sector: 512, dev: &dev };
+        let pc = Computer { device: "pc".into(), time: 100, about: Source::default(), disks: vec![from], not_saved: vec![] };
+        let snap = save(&mut store, "s", pc, &mut usedmap::NoOpener, &|| 1).unwrap();
+        let kinds: Vec<FsKind> = snap.volumes.iter().filter(|v| v.partition.is_some()).map(|v| v.fs).collect();
+        assert_eq!(kinds, [FsKind::Fat(32), FsKind::Ext(4), FsKind::Ntfs, FsKind::Swap], "{label}");
+        assert!(snap.volumes.iter().all(|v| v.partition.is_none() || v.note.is_empty()), "none had to be copied whole");
+        assert!(store.uploaded < 20 * MIB, "only what is used: {}", store.uploaded);
+        // the disk is all in it
+        let boot = BootSession::new();
+        let id = DiskIdentity::read("A", "M", &dev, 512).unwrap();
+        check_storage(&boot, &store, "pc", "100", &[Candidate { id, dev: &dev, sector: 512 }], &mut usedmap::NoOpener).unwrap();
+
+        for size in [128 * MIB, 200 * MIB] {
+            let out = at("out");
+            std::fs::write(&out, vec![0xee; size as usize]).unwrap();
+            let mut to = FileDev::open_rw(Path::new(&out)).unwrap();
+            let id = DiskIdentity::read("T", "N", &to, 512).unwrap();
+            let permit = confirm_skip(&boot, &[id], &[shown_size(size)]).unwrap().remove(0);
+            let mut target = Target::new(&boot, permit, "T", "N", 512, &mut to, &[]).unwrap();
+            put_back(&store, &snap, 0, &mut target, &[], true, &mut |_| unreachable!()).unwrap();
+
+            run("sfdisk", &["--verify", &out]);
+            assert_eq!(places(&out), places(&disk));
+            let same = |a: &str| run("sfdisk", &["--dump", a]).lines().filter(|l| !l.starts_with("last-lba") && !l.starts_with("device")).map(|l| l.replace(a, "")).collect::<Vec<_>>();
+            assert_eq!(same(&out), same(&disk), "every id and name");
+            let back = std::fs::read(&out).unwrap();
+            assert_eq!(&back[stray..stray + 6], b"stray!");
+            for ((n, _), (start, len)) in made.iter().zip(places(&out)) {
+                std::fs::write(at(&format!("{n}.back")), &back[start as usize..(start + len) as usize]).unwrap();
+            }
+            run("fsck.fat", &["-n", &at("fat.back")]);
+            run("e2fsck", &["-fn", &at("ext4.back")]);
+            for (p, d) in &files {
+                assert_eq!(&run_bytes("debugfs", &["-R", &format!("cat /{p}"), &at("ext4.back")]), d, "{p}");
+            }
+            run("ntfsfix", &["-n", &at("ntfs.back")]);
+            assert_eq!(run_bytes("ntfscat", &["-f", &at("ntfs.back"), "big.bin"]), files[0].1);
+            assert_eq!(std::fs::read(at("swap.back")).unwrap()[..4096], std::fs::read(at("swap")).unwrap()[..4096]);
+        }
+    }
 }

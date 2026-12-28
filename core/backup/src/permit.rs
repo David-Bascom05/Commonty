@@ -17,7 +17,7 @@ use crate::check::LocalDisk;
 use crate::image::holds_nothing_more;
 use crate::snapshot::Snapshot;
 use crate::store::{BackupStore, ChunkCheck, ChunkId, ChunkRef};
-use crate::usedmap::{map_volume, nonzero, Opener};
+use crate::usedmap::{nonzero, Opener};
 use crate::{Error, Result};
 
 const EDGE: u64 = 16 << 20;
@@ -201,16 +201,17 @@ fn no<T>(why: impl std::fmt::Display) -> Result<T> {
 // the backup's chunks by name, and a new map for what came since
 fn holds_all_of(s: &Snapshot, name: &dyn Fn(&[u8]) -> ChunkId, d: &Candidate, opener: &mut dyn Opener) -> Result<()> {
     let who = format!("{} {}", d.id.model, d.id.serial);
-    let table = crate::parttable::read_table(d.dev, d.sector).or_else(|_| no(format!("the partition table of {who} cannot be read")))?;
+    let (table, _) = crate::computer::table_of(d.dev, d.sector)?;
     let Some(at) = s.source.disks.iter().position(|x| x.serial == d.id.serial && x.model == d.id.model && x.size == d.dev.size() && x.table.hash() == table.hash()) else {
         return no(format!("the backup does not cover the disk {who}"));
     };
-    let parts: Vec<(Option<u32>, u64, u64)> = match &table.parts[..] {
-        [] => vec![(None, 0, d.dev.size())],
-        all => all.iter().map(|p| (Some(p.index), p.start, p.len)).collect(),
-    };
-    for (index, start, len) in parts {
-        let part = index.map_or("the whole disk".into(), |i| format!("partition {}", i + 1));
+    for r in crate::computer::regions(&table, d.dev.size()) {
+        let (index, start, len) = (r.partition, r.start, r.len);
+        let part = match index {
+            Some(i) => format!("partition {}", i + 1),
+            None if len == d.dev.size() => "the whole disk".into(),
+            None => "what lies outside every partition".into(),
+        };
         let dev = Slice { dev: d.dev, start, len };
         let Some(v) = s.volumes.iter().find(|v| v.disk as usize == at && v.partition == index && v.start == start && v.size == len) else {
             if nonzero(&dev, 4096)?.used.is_empty() {
@@ -218,15 +219,15 @@ fn holds_all_of(s: &Snapshot, name: &dyn Fn(&[u8]) -> ChunkId, d: &Candidate, op
             }
             return no(format!("{part} of {who} is not in the backup, and it is not empty"));
         };
-        let now = map_volume(&dev, opener)?;
+        let now = crate::computer::map_region((&d.id.serial, &d.id.model), &r, &table, &dev, opener)?;
         let mut same = holds_nothing_more(name, v, &dev, &now.map)?;
         // the content of a LUKS container, through the mapping: opened then, it
         // has to be opened now, or nobody can say that it did not change
         match (&v.inner, &now.inner) {
             (None, None) => {}
-            (Some(image), Some((_, inner))) => {
-                let uuid = String::from_utf8_lossy(&now.map.uuid).into_owned();
-                let Some(open) = opener.open_luks(&uuid) else { return no(format!("{part} of {who} was not opened")) };
+            (Some(image), Some((data_offset, inner))) => {
+                let place = crate::computer::place((&d.id.serial, &d.id.model), &r, *data_offset, &now.map.uuid);
+                let Some(open) = opener.open_luks(&place) else { return no(format!("{part} of {who} was not opened")) };
                 same &= inner.inner.is_none() && image.inner.is_none() && holds_nothing_more(name, image, &*open, &inner.map)?;
             }
             _ => return no(format!("{part} of {who} was opened for the backup and has to be opened to be checked")),
@@ -391,18 +392,23 @@ pub fn erase(s: &BootSession, layer: &mut dyn DiskLayer, disk: &str, permit: &Er
 pub struct Target<'a> {
     disk: &'a mut dyn Disk,
     id: DiskIdentity,
+    sector: u32,
 }
 
 impl<'a> Target<'a> {
     pub fn new(s: &BootSession, permit: ErasePermit, serial: &str, model: &str, sector: u32, disk: &'a mut dyn Disk, backup_targets: &[DiskIdentity]) -> Result<Target<'a>> {
         let now = DiskIdentity::read(serial, model, &AsRead(&*disk), sector)?;
         may_go(s, &permit, &now, backup_targets)?;
-        Ok(Target { disk, id: now })
+        Ok(Target { disk, id: now, sector })
     }
 
     // for the steps `restore::run` leaves to its caller
     pub fn disk(&mut self) -> &mut dyn Disk {
         &mut *self.disk
+    }
+
+    pub fn sector(&self) -> u32 {
+        self.sector
     }
 
     // as the disk was when the restore began
@@ -415,7 +421,7 @@ impl<'a> Target<'a> {
 pub trait Disk: ReadAt + WriteAt {}
 impl<T: ReadAt + WriteAt> Disk for T {}
 
-struct AsRead<'a>(&'a dyn Disk);
+pub(crate) struct AsRead<'a>(pub &'a dyn Disk);
 
 impl ReadAt for AsRead<'_> {
     fn read_at(&self, off: u64, buf: &mut [u8]) -> std::io::Result<()> {
@@ -516,8 +522,8 @@ mod tests {
         (disks, MemStore::new([5; 32]))
     }
 
-    // a committed backup of the disks named: every partition of each, but those
-    // `leaving` says
+    // a committed backup of the disks named: every partition of each and what
+    // lies outside them, but the partitions `leaving` says
     fn backed_up(store: &mut MemStore, disks: &FakeDisks, names: &[&str]) -> String {
         backed_up_leaving(store, disks, names, &|_, _| false)
     }
@@ -530,15 +536,17 @@ mod tests {
         }
         for (at, n) in names.iter().enumerate() {
             let d = &disks.disks[*n].data;
-            for p in read_table(d, 512).unwrap().parts {
-                if leaving(n, p.index) {
+            let table = read_table(d, 512).unwrap();
+            let d = &disks.disks[*n];
+            for r in crate::computer::regions(&table, d.data.len() as u64) {
+                if r.partition.is_some_and(|i| leaving(n, i)) {
                     continue;
                 }
-                let dev = Slice { dev: d, start: p.start, len: p.len };
-                let map = map_volume(&dev, &mut NoOpener).unwrap().map;
+                let dev = Slice { dev: &d.data, start: r.start, len: r.len };
+                let map = crate::computer::map_region((&d.serial, &d.model), &r, &table, &dev, &mut NoOpener).unwrap().map;
                 let st = write_streams(store, "t1", &dev, &map, &[], &[]).unwrap();
-                let mut v = VolumeImage::empty(map.fs, p.len);
-                (v.disk, v.partition, v.start) = (at as u32, Some(p.index), p.start);
+                let mut v = VolumeImage::empty(map.fs, r.len);
+                (v.disk, v.partition, v.start) = (at as u32, r.partition, r.start);
                 (v.streams, v.extents, v.dropped) = (st.streams, st.extents, st.dropped);
                 s.volumes.push(v);
             }

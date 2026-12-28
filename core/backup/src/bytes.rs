@@ -17,6 +17,12 @@ pub trait ReadAt {
 pub trait WriteAt {
     fn write_at(&mut self, off: u64, data: &[u8]) -> io::Result<()>;
     fn size(&self) -> u64;
+
+    // all that was written is on the device itself, and is read from there
+    // next, not from the system's memory of it
+    fn settle(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn past_end() -> io::Error {
@@ -133,6 +139,16 @@ impl ReadAt for FileDev {
 }
 
 impl WriteAt for FileDev {
+    fn settle(&mut self) -> io::Result<()> {
+        self.file.sync_all()?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: an open file's descriptor; a hint, which may go unheard
+            unsafe { libc::posix_fadvise(self.file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        }
+        Ok(())
+    }
     fn write_at(&mut self, off: u64, data: &[u8]) -> io::Result<()> {
         if off.checked_add(data.len() as u64).is_none_or(|e| e > self.size) {
             return Err(past_end());

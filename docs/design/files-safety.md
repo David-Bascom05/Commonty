@@ -252,6 +252,10 @@ called complete.
 - A disk goes only if the backup holds what is on it now
   (`a_disk_written_to_since_its_backup_gets_no_permit`). Between that check and
   the erase only the disk's edges and each partition's start are looked at again.
+- Of a whole disk every byte counts that is not free space, also those outside
+  every partition: they are in the backup
+  (`a_whole_disk_comes_back_the_same_on_a_used_one`), and without them there is no
+  permit to erase (`bytes_outside_every_partition_count_for_the_erase_permit`).
 - What a backup of folders never had is in its own record, with the reason
   (`a_chosen_folder_that_is_gone_is_named_in_the_backup`). A file changed within
   one tick of the clock as it was backed up is read again the next time
@@ -403,6 +407,23 @@ test that failed:
   filesystem had shrunk.
 - *(j)* A box that was away marked a backup damaged for good; saving a check
   could undo what another device had written of the backup.
+
+Of whole disks, found while joining the parts; all mended, each with a test:
+
+- *(j)* What lay outside every partition was in no backup, with nothing said, and
+  the disk could be erased all the same.
+- *(j)* After a restore the disk was not made to write out before it was read
+  back, so the system's memory could answer for it.
+- An encrypted partition was opened by its UUID alone, for the backup, the check
+  and the restore: with its clone attached, that other disk could be read, or
+  written (`another_disks_container_is_not_written_through`).
+- An encrypted partition in use was saved as if it held still
+  (`an_encrypted_partition_in_use_is_not_saved`), and bytes behind a container
+  shorter than its partition were in no backup
+  (`bytes_behind_an_encrypted_container_are_kept_and_told`).
+- A restore cut off left a good partition table over half-written partitions
+  (`a_restore_cut_off_leaves_no_disk_that_looks_whole`), and a larger disk kept the
+  marks of an old disk array (`a_larger_disk_keeps_no_mark_of_what_it_was`).
 
 Of backups of folders, all mended. Tests that failed: for all but the first; that a folder cannot be listed to its end no test provokes:
 

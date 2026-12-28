@@ -737,15 +737,20 @@ One restore for Windows and Linux, since both are block-level images:
    state) and the target disk. The screen names the disk by model and size
    and what is on it, and nothing is written until the member confirms, as
    the box installer does.
-2. The partition table is written as the source's, with the same disk and
-   partition ids, so whatever names them (Windows' boot configuration,
+2. First the old partition table goes, and what stands at the disk's ends: the
+   marks of a disk array or pool it was once part of. The new table is written
+   last, when everything on the disk was read back, so a restore that was cut
+   off leaves a disk that no system takes for a whole one. It is the source's,
+   with the same disk and partition ids, so whatever names them (Windows' boot configuration,
    `/etc/fstab`, `crypttab`, the initramfs) still points right. The source
    disk must not be attached at the same time (two disks with one id); the
    restore checks.
 3. Each partition's streams are written to their extents; unused space is
    left as it is (discarded on an SSD). LUKS: the header is written back,
    the member types the old passphrase to open it, and the content is
-   written through the mapping. Files dropped at backup (page and
+   written through the mapping. The container is opened by its place on the
+   target and never by its UUID, which a clone has too; and before anything is
+   written through it, it has to show what was written on the target. Files dropped at backup (page and
    hibernation files, swap files) come back empty, so the system starts
    cold, never resuming another machine's hibernation.
 4. Every chunk is checked before it is written; after writing, every
@@ -1131,6 +1136,22 @@ through its `BackupStore` trait, with an in-memory store for tests):
   never two files to one name (on Windows `a.txt` beside `A.txt` comes back as
   `a (2).txt`), and changes a name the system cannot hold. Owners, extended
   attributes and ACLs are recorded and not put back yet.
+- A whole computer (`computer.rs`): `save` takes disks as something that can be
+  read, and commits one backup of all of them; `put_back` writes one disk of it
+  onto one of the same size or larger, and reads all of it back. The disk is
+  covered to the last byte but for free space: the partition table, each
+  partition, and what lies outside every partition, where boot loaders and other
+  tools leave things. A table that cannot be read, or that names what is not on
+  the disk, is kept with the disk as one piece. Nothing is written before every
+  chunk is known to be there, a disk with other sectors than the table counts in
+  is refused, and the read-back is from the disk itself: it is made to write out
+  first (`WriteAt::settle`). The disks must hold still: `save` notices a change
+  only at the ends of a disk, of each partition and of what an encrypted one
+  holds, and at each LVM volume's start, and then saves nothing. What a backup
+  does not have is in its record (`Snapshot::left_out`): what was in swap, the
+  computer's disks that were not saved, and the firmware's settings.
+  Nothing takes such a still point of a running system yet, and nobody calls
+  this yet.
 - Restore planning (write order, read-back, ids kept, the boot entry from
   efibootmgr's record or the fallback path, refusal while the source disk
   is attached, shrink per filesystem with the overflow in memory, XFS, LVM,
@@ -1143,7 +1164,9 @@ through its `BackupStore` trait, with an in-memory store for tests):
   which makes each filesystem on an image file with its own mkfs and
   compares the map with `dumpe2fs`, `fsck.fat`, `ntfsinfo`, `xfs_db
   freesp`, `btrfs inspect-internal` and `cryptsetup luksDump`, then
-  restores onto a second file and runs the filesystem's own check (the Nix
+  restores onto a second file and runs the filesystem's own check; one saves a
+  whole disk with four of them, with a GPT and with an MBR that has logical
+  partitions, and looks at what came back with `sfdisk` and their tools (the Nix
   check `backup` puts the tools on PATH and fails if one is missing).
   Threat tests: `restore_never_escapes_target`, `thinning_keeps_newest_and_pinned`,
   `mass_change_holds_thinning`, `image_drops_device_key_file`,
