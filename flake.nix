@@ -15,7 +15,7 @@
     # this tree's (docs/design/addresses.md, Mixed releases); nothing that
     # ships reads it. Moved with tests/storage/released-package.nix after each
     # box release
-    released.url = "github:David-Bascom05/Commonty/v0.47";
+    released.url = "github:David-Bascom05/Commonty/v0.48";
     released.flake = false;
     # the controller that is live, which must open the state this tree's writes
     # (tests/default.nix, control-way-back). Changed on each deploy of a
