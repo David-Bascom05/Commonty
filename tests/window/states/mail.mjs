@@ -205,6 +205,12 @@ await look({
         await p.resize(1280, 720);
         // and at the size the app opens at, a search's heading is whole
         await p.resize(960, 680);
+        for (const w of [960, 800, 721]) {
+          await p.resize(w, 680);
+          await see(`(() => { const b = document.querySelector(".cmdbar"); return b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('.cmd')].filter((c) => c.checkVisibility() && c.clientWidth > 30).length >= 9; })()`, `the buttons over the mail have no room at ${w}`);
+        }
+        await p.resize(960, 680);
+        if (!await p.run(`(() => { const b = [...document.querySelectorAll(".cmdbar .cmd")].find((c) => c.textContent === "Archive"); b.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); return b.dataset.tip === "Archive"; })()`)) found.push("a button that is an icon alone does not say what it does");
         await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "boiler" }))`);
         await see(`(() => { const h = document.querySelector(".list-head h1"); return h.textContent === "Results" && h.scrollWidth <= h.clientWidth; })()`, "a search's heading is cut off in a window as it opens");
         // a day in a search is sent as the moment it began here; one there is not stays as typed
@@ -307,6 +313,7 @@ await look({
       // snoozed: out of the inbox until a time, listed with it, and back; by
       // the clock too, at the top where it came back
       {
+        const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.querySelector(".words").textContent === "${name}")?.click()`);
         const sleeps = "window.__mail.filter((a) => a.do === 'snooze')";
         await mail();
         await see(there("1"), "the first message is not listed");

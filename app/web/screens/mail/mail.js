@@ -108,7 +108,11 @@ async function atWork(ev, act) {
 }
 
 function cmd(label, name, onclick, extra = {}) {
-  return el("button", { type: "button", className: "cmd", onclick, ...extra }, icon(name), label ? el("span", { text: label }) : null);
+  // its words as its tip where the window has room for the icon alone (mail.css)
+  const tips = () => { if (!label) return; if (words.clientWidth > 1) delete b.dataset.tip; else b.dataset.tip = words.textContent; };
+  const words = label ? el("span", { text: label }) : null;
+  const b = el("button", { type: "button", className: "cmd", onclick, onpointerover: tips, onfocus: tips, ...extra }, icon(name), words);
+  return b;
 }
 
 // a sender as a person reads it: a member by name, outside mail by its
@@ -148,9 +152,11 @@ export const mail = {
     screen.reply = cmd("Reply", "reply", () => reply(), { disabled: true });
     screen.replyTip = el("span", { className: "why", tabIndex: -1 }, screen.reply);
     screen.replyAll = cmd("Reply all", "reply-all", () => reply(true), { hidden: true });
+    screen.replyAll.classList.add("brief");
     screen.forward = cmd("Forward", "forward", forward, { disabled: true });
+    screen.forward.classList.add("brief");
     const bar = el("div", { className: "cmdbar", role: "toolbar", ariaLabel: "Mail" },
-      toggle, write, el("span", { className: "rule" }), screen.archive, screen.snooze, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label,
+      toggle, write, el("span", { className: "rule" }), el("span", { className: "cmd-acts" }, screen.archive, screen.snooze, screen.moveTo, screen.trash, screen.spam, screen.read, screen.label),
       el("span", { className: "grow" }), screen.replyTip, screen.replyAll, screen.forward);
 
     screen.folders = el("nav", { className: "folders", ariaLabel: "Mail folders" });
@@ -1075,6 +1081,7 @@ function putAway(...list) {
 // out of the inbox until a time, or back in it now
 const sleeps = (...list) => [...times((until) => snooze(list, until), "Snooze until", "Snooze"),
   ...(list.some((e) => e.snoozed) ? ["-", { label: "Back to the inbox now", icon: "inbox", onpick: () => snooze(list, null) }] : [])];
+const sleepMany = () => own.opens(screen.moreMany, sleeps(...pickedOnes()), { label: "Snooze until", align: "end" });
 const snooze = (list, to) => move(list, { until: to }, to ? `${several(list, "Snoozed", "snoozed")} until ${until(to)}` : several(list, "Back in the inbox", "back in the inbox"));
 function asSpam(...list) {
   const good = list.filter((e) => !e.spam);
@@ -1135,13 +1142,13 @@ function drawPicked() {
   bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, String(list.length), el("span", { text: " selected" })), btn("All", pickAll), el("span", { className: "grow" }),
     ...(!list.every(canArchive) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
     ...(!list.every(canArchive) ? [] : [screen.moveMany ??= withMenu(act("folder", "Move"), () => own.targets(pickedOnes()), { label: "Move to" })]),
-    ...(!list.every(canSnooze) ? [] : [screen.snoozeMany ??= withMenu(act("clock", "Snooze"), () => sleeps(...pickedOnes()), { label: "Snooze until" })]),
     act(list.every(trashed) ? "undo" : "trash", list.every(trashed) ? "Put back" : "Delete", () => throwAway(...pickedOnes())),
     // the same one however often the bar is drawn: its menu may be open
     screen.labelMany ??= withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
     screen.moreMany ??= withMenu(act("more", "More"), () => {
       const now = pickedOnes();
       return [{ label: now.some((e) => !e.read) ? "Mark read" : "Mark unread", icon: "read", onpick: markPicked },
+        ...(now.every(canSnooze) ? [{ label: "Snooze", icon: "clock", onpick: sleepMany }] : []),
         ...(now.every(canSpam) ? [{ label: now.every((e) => e.spam) ? "Not spam" : "Spam", icon: "spam", onpick: () => asSpam(...now) }] : [])];
     }, { label: "More", align: "end" }));
 }
@@ -1273,7 +1280,7 @@ function onKey(ev) {
   const act = {
     j: () => step(1), k: () => step(-1), x: () => { if (listShows()) pickRow(screen.open); }, a: () => { if (listShows()) pickAll(); },
     e: on(() => { if (pickedOnes().every(canArchive)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => { if (pickedOnes().every(canSpam)) asSpam(...pickedOnes()); }, screen.spam),
-    "#": on(() => throwAway(...pickedOnes()), screen.trash), Delete: on(() => throwAway(...pickedOnes()), screen.trash), u: on(markPicked, screen.read), b: on(() => { if (screen.snoozeMany?.isConnected) press(screen.snoozeMany)(); }, screen.snooze), v: on(() => { if (screen.moveMany?.isConnected) press(screen.moveMany)(); }, screen.moveTo), l: on(() => press(screen.labelMany)(), screen.label), r: () => press(ev.shiftKey && !screen.replyAll.hidden ? screen.replyAll : screen.reply)(), f: press(screen.forward),
+    "#": on(() => throwAway(...pickedOnes()), screen.trash), Delete: on(() => throwAway(...pickedOnes()), screen.trash), u: on(markPicked, screen.read), b: on(() => { if (pickedOnes().every(canSnooze)) sleepMany(); }, screen.snooze), v: on(() => { if (screen.moveMany?.isConnected) press(screen.moveMany)(); }, screen.moveTo), l: on(() => press(screen.labelMany)(), screen.label), r: () => press(ev.shiftKey && !screen.replyAll.hidden ? screen.replyAll : screen.reply)(), f: press(screen.forward),
     c: () => go("compose"), "/": () => { const f = $("header").querySelector("input[type=search]"); f.focus(); f.select(); }, z: () => undo?.(),
     Escape: () => { if (screen.picked.size) unpick(); else if (screen.open) closeMessage(); else if (screen.query) find(""); },
     "?": () => popup({ title: "Keys", className: "mail-keys", body: el("dl", {}, ...KEYS.flatMap(([k, w]) => [el("dt", {}, el("kbd", { text: k })), el("dd", { text: w })])) }),

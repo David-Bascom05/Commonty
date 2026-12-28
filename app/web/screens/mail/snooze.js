@@ -44,6 +44,6 @@ export function times(then, title, yes) {
     today > 0 && today < 5 && ["This weekend", at(6 - today, 8)],
     today !== 0 && ["Next week", at(8 - today, 8)],
   ].filter(Boolean);
-  return [...all.map(([label, d]) => ({ label, hint: until(secs(d)), onpick: () => Promise.resolve(then(secs(d))).catch(fail) })),
+  return [...all.map(([label, d]) => ({ label, hint: `${label === "Later today" ? "" : `${d.toLocaleDateString(undefined, { weekday: "short" })}, `}${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`, onpick: () => Promise.resolve(then(secs(d))).catch(fail) })),
     "-", { label: "Pick a time", icon: "calendar", onpick: () => ask(title, yes, then) }];
 }

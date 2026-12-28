@@ -13,7 +13,12 @@
 .label-picks { display: contents; }
 .label-picks c-button { max-width: 200px; }
 .tags .label-field input { height: 32px; }
-.cmdbar .why { display: inline-flex; }
+.cmdbar .why, .cmdbar .cmd-acts { display: inline-flex; flex-shrink: 0; }
+.cmdbar .cmd-acts { gap: 4px; }
+/* the acts are icons, with their words as a tip, where all of it has no room */
+@media (max-width: 1290px) { .cmdbar .cmd-acts .cmd > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 1000px) { .cmdbar .brief > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+@media (max-width: 760px) { .cmdbar { gap: 0; padding: 0 6px; } .cmdbar .cmd-acts { gap: 0; } }
 .list-head c-select { flex: none; }
 .list .nothing { flex: 1; border: 0; }
 .items .looking { padding: 24px 16px; text-align: center; color: var(--ink-2); font-size: var(--t-sm); }
