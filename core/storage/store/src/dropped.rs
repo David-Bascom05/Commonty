@@ -58,7 +58,7 @@ pub fn parts_of(len: u64) -> u64 {
 }
 
 /// The length of part `n` of a file this long
-fn part_len(len: u64, n: u64) -> Option<usize> {
+pub(crate) fn part_len(len: u64, n: u64) -> Option<usize> {
     (n < parts_of(len)).then(|| (len - n * PART as u64).min(PART as u64) as usize)
 }
 

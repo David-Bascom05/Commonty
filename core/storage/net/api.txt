@@ -10,6 +10,7 @@ crate: pub mod compute_now
 crate: pub mod config
 crate: pub mod copies
 crate: pub mod disks
+crate: pub mod drops
 crate: pub mod feed
 crate: pub mod front
 crate: pub mod game
@@ -416,6 +417,10 @@ crate::disks: pub trait Handle: Send + Sync :: fn adds(&self, _key: &Key) -> boo
 crate::disks: pub trait Handle: Send + Sync :: fn handle(&self, frame: &[u8]) -> Vec<u8>
 crate::disks: pub trait Handle: Send + Sync :: fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>)
 crate::disks: pub type Report = Arc<dyn Fn() -> Vec<(u64, u64, u64, bool)> + Send + Sync>
+crate::drops: impl DropAt
+crate::drops: impl DropAt :: pub fn new(owner: &Key, key: Key, adder: Arc<dyn KeySigner>, mut routes: Vec<Route>, link: Option<Arc<Link>>) -> Option<DropAt>
+crate::drops: impl DropBox for DropAt
+crate::drops: pub struct DropAt
 crate::feed: impl BoxGate
 crate::feed: impl Gate for BoxGate
 crate::feed: impl Wake for WorkerWake
