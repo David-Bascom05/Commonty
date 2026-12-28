@@ -182,7 +182,7 @@ fn a_familys_pages_are_read_and_written_by_its_people() {
     write(&ann, &page, "on her own").unwrap();
     shared::reach(&ann, false);
     assert!(shared::one(&ann, &ns.thing).is_err());
-    assert_eq!(here(&ann), [page.clone()]);
+    assert_eq!(here(&ann), [page.as_str()]);
     shared::reach(&ann, true);
     shared::one(&ann, &ns.thing).unwrap();
     assert!(here(&ann).is_empty() && lines(&ann, &page).contains(&"on her own".to_string()));
