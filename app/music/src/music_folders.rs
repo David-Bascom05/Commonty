@@ -14,7 +14,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-const FILE: &str = "folders.sealed";
+const NAME: &str = "music/folders";
 
 #[derive(Default)]
 struct Folders {
@@ -28,13 +28,9 @@ impl OfSitting for Folders {
 }
 
 fn kept(device: &Device) -> Result<Watched, String> {
-    match std::fs::read(device.dir.join("music").join(FILE)) {
-        Ok(b) => {
-            let open = device.with_client(|c| c.device_key().unseal(&b).map_err(|e| e.to_string()))?;
-            serde_json::from_slice(&open).map_err(|e| format!("this device's music folders do not read: {e}"))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Watched::default()),
-        Err(e) => Err(e.to_string()),
+    match device.saves("music").read_here(NAME)? {
+        Some(b) => serde_json::from_slice(&b).map_err(|e| format!("this device's music folders do not read: {e}")),
+        None => Ok(Watched::default()),
     }
 }
 
@@ -45,10 +41,7 @@ fn change(sitting: &Sitting, how: impl FnOnce(&mut Watched)) -> Result<(), Strin
     let mut w = kept(device)?;
     how(&mut w);
     let text = serde_json::to_vec(&w).map_err(|e| e.to_string())?;
-    let sealed = device.with_client(|c| commonty_storage::keys::seal_to(&c.device_key().seal_public(), &text).map_err(|e| e.to_string()))?;
-    let dir = device.dir.join("music");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    commonty_storage::boxes::atomic_write(&dir, FILE, &sealed, None).map_err(|e| e.to_string())
+    device.saves("music").keep_here(NAME, &text).map_err(|e| format!("the watched folders were not kept: {e:?}"))
 }
 
 /// The folders, by name, and how it is going

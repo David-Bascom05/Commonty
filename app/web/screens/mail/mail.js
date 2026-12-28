@@ -61,7 +61,7 @@ const tab = () => (view.to || view.label || view.folder === "archive" ? null : v
 
 const mailDo = (action) => invoke("mail", { action });
 // the window no longer has a draft open: Mail opens on its list
-const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {}); // kept still, Mail only opens on the draft once more
+const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {});
 
 // the menu's own files are read when Mail is first drawn, after its list's
 const withMenu = (button, items, more) => {
@@ -1118,6 +1118,9 @@ function writer(p, over, under = null) {
     const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
     // the draft's files, and what of the draft this window has
     let files = [], stamp = null;
+    // how often the person changed it here, and whether to read it again once
+    // that is saved
+    let typed = 0, again = false;
 
     const text = () => ({ to: to.value, subject: subject.value, body: body.value, files });
     const blank = (t) => !t.to.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
@@ -1131,15 +1134,13 @@ function writer(p, over, under = null) {
       if (whose !== person) return;
       // nothing typed yet is no draft
       if (!stamp && blank(draft)) return;
-      const now = mine.hurry || mine.closed || writing !== mine;
-      mine.hurry = false;
       try {
-        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp, now });
+        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp });
         if (r.changed) {
           // another window saved it: this text is kept as a draft of its own
           id = newId();
           at.id = id;
-          r = await mailDo({ do: "draftSave", id, text: draft, on: null, now: true });
+          r = await mailDo({ do: "draftSave", id, text: draft, on: null });
           toast("Changed in another window: kept as its own draft");
         }
         stamp = r.stamp;
@@ -1153,13 +1154,13 @@ function writer(p, over, under = null) {
         if (!mine.closed && whose === person) keeper.changed();
       }
     };
-    const keeper = keeps(() => ({ draft: text(), at: place() }), write);
+    const idle = () => { if (again) { again = false; reload(); } };
+    const keeper = keeps(() => ({ draft: text(), at: place() }), write, { idle });
     // the screen goes: saved with no pause
     const atOnce = () => {
-      mine.hurry = true;
       return keeper.now();
     };
-    const changed = () => keeper.changed();
+    const changed = () => { typed++; keeper.changed(); };
     for (const f of [to, subject, body]) f.addEventListener("input", changed);
 
     const drawAttached = () => {
@@ -1175,13 +1176,13 @@ function writer(p, over, under = null) {
     const drawOthers = (list) => {
       others.replaceChildren(...list.map((o) => {
         const gone = () => mailDo({ do: "draftRemove", draft: { id, stamp: o.stamp } });
-        const act = (label, run) => el("c-button", { label, size: "tiny", variant: "secondary", onclick: async () => {
+        const act = (label, run) => btn(label, async () => {
           try { await run(); await reload(); } catch (e) { fail(e); }
-        } });
+        });
         return el("div", { className: "other" },
           el("div", { className: "other-head" }, el("b", { text: `Another version, ${when(o.at)}` }),
             act("Open as its own draft", async () => {
-              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null, now: true });
+              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null });
               await gone();
             }),
             act("Delete", gone)),
@@ -1194,11 +1195,17 @@ function writer(p, over, under = null) {
       stamp = d.stamp;
       drawAttached();
     };
-    // the draft as it is now: what another device did with it
+    // the draft as it is now: what another device did with it. What is typed
+    // or saved here while it is read, which can take seconds, stands: the
+    // answer is of an older text then, and it is asked again after the save
     const reload = async () => {
-      if (keeper.waiting || mine.closed) return;
+      if (mine.closed) return;
+      if (keeper.waiting) { again = true; return; }
+      const was = [typed, stamp];
+      // (the text here stands, and the next change asks again)
       const d = await mailDo({ do: "draftOpen", id }).catch((e) => { say(String(e)); return undefined; });
-      if (d === undefined || keeper.waiting || mine.closed) return;
+      if (d === undefined || mine.closed) return;
+      if (keeper.waiting || typed !== was[0] || stamp !== was[1]) { await reload(); return; }
       if (d === null) {
         if (!stamp) return;
         toast("Sent or discarded on another device");
@@ -1312,10 +1319,10 @@ function writer(p, over, under = null) {
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
         if (mine.closed || writing !== mine) return;
+        // typed before it was read: that is saved, and both are kept
+        if (typed) return;
         // sent or discarded since: nothing to come back to
         if (!d) { await done(); return; }
-        // typed before it was read: that is saved, and both are kept
-        if (keeper.waiting || stamp) return;
         show(d);
         drawOthers(d.others ?? []);
         // sent with no answer heard: the person decides, nothing is lost

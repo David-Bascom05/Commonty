@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
-const FILE: &str = "sound.sealed";
+const NAME: &str = "music/sound";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -29,13 +29,9 @@ impl commonty_app_device::sitting::OfSitting for Turn {
 }
 
 fn kept(device: &Device) -> Result<Sound, String> {
-    match std::fs::read(device.dir.join("music").join(FILE)) {
-        Ok(b) => {
-            let open = device.with_client(|c| c.device_key().unseal(&b).map_err(|e| e.to_string()))?;
-            serde_json::from_slice(&open).map_err(|e| format!("this device's sound settings do not read: {e}"))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Sound::default()),
-        Err(e) => Err(e.to_string()),
+    match device.saves("music").read_here(NAME)? {
+        Some(b) => serde_json::from_slice(&b).map_err(|e| format!("this device's sound settings do not read: {e}")),
+        None => Ok(Sound::default()),
     }
 }
 
@@ -73,10 +69,7 @@ pub(crate) fn sound(device: &Device, action: &Value, player: Option<Arc<Player>>
     }
     if changed {
         let text = serde_json::to_vec(&s).map_err(|e| e.to_string())?;
-        let sealed = device.with_client(|c| commonty_storage::keys::seal_to(&c.device_key().seal_public(), &text).map_err(|e| e.to_string()))?;
-        let dir = device.dir.join("music");
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        commonty_storage::boxes::atomic_write(&dir, FILE, &sealed, None).map_err(|e| e.to_string())?;
+        device.saves("music").keep_here(NAME, &text).map_err(|e| format!("the sound settings were not kept: {e:?}"))?;
         if let Some(p) = player { tell(&p, &s); }
     }
     Ok(json!({ "fade": s.fade, "fadeMost": FADE_MOST_MS / 1000, "on": s.on, "bands": s.bands, "hz": BANDS, "most": MOST }))
@@ -88,17 +81,29 @@ mod tests {
 
     #[test]
     fn the_sound_is_kept_sealed_on_this_device() {
+        crate::register();
         let tmp = tempfile::tempdir().unwrap();
         let d = crate::turn_test::alone(tmp.path());
         d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert_eq!(sound(&d, &json!({}), None).unwrap()["fade"], 0);
-        assert!(!d.dir.join("music").join(FILE).exists(), "asked only: nothing is written");
+        assert!(d.saves("music").read_here(NAME).unwrap().is_none(), "asked only: nothing is written");
         sound(&d, &json!({ "fade": 99, "on": true, "bands": [500, -30, 0, 0, 0, 0, 0, 0, 0, 0] }), None).unwrap();
         let s = sound(&d, &json!({}), None).unwrap();
         assert_eq!((&s["fade"], &s["on"], &s["bands"][0], &s["bands"][1]), (&json!(12), &json!(true), &json!(MOST), &json!(-30)), "no more than there is");
         assert!(sound(&d, &json!({ "bands": [1, 2] }), None).is_err());
-        let raw = std::fs::read(d.dir.join("music").join(FILE)).unwrap();
-        assert!(!raw.windows(5).any(|w| w == b"bands"), "sealed");
+        assert!(d.saves("music").read_here(NAME).unwrap().unwrap().windows(5).any(|w| w == b"bands"));
+        let (mut dirs, mut files) = (vec![d.dir.clone()], 0);
+        while let Some(at) = dirs.pop() {
+            for f in std::fs::read_dir(at).unwrap() {
+                let f = f.unwrap().path();
+                if f.is_dir() { dirs.push(f); continue; }
+                files += 1;
+                assert!(!std::fs::read(&f).unwrap_or_default().windows(7).any(|w| w == b"\"bands\""), "in the open: {}", f.display());
+            }
+        }
+        assert!(files > 0);
+        d.lock(commonty_app_core::lock::Why::Asked);
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert_eq!(sound(&d, &json!({ "on": false }), None).unwrap()["bands"][1], -30, "off, the bands stay");
     }
 }
