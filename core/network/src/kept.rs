@@ -33,7 +33,7 @@ use commonty_accounts_core::access::{self, Kind as AccessKind};
 use commonty_accounts_core::log;
 use commonty_accounts_core::signin;
 use commonty_accounts_guests::{Grant, Guest, Guests};
-use commonty_accounts_worker::orgs::{placed_by, Checker, Stored};
+use commonty_accounts_worker::orgs::{placed_by, Chain, Checker, Stored, AT_SLACK};
 use commonty_accounts_worker::service::{check_more, State};
 use commonty_accounts_worker::wire::{heads_part, Record, SignedHead};
 use commonty_storage::account::Account;
@@ -287,6 +287,10 @@ struct Held {
     chains: BTreeMap<Key, Account>,
     // by the record's id
     access: BTreeMap<Key, Checker>,
+    // records whose next change, placed by the users Worker, this keeper
+    // cannot take (a newer version made it): it may be the one that takes
+    // somebody out, so nobody has anything by these until a keeper that can
+    unread: BTreeSet<Key>,
     guests: Option<(Ledger, Guests, Rec)>,
     // by thing: the newest invite list
     invites: BTreeMap<String, (Invites, Rec)>,
@@ -461,6 +465,7 @@ impl Keeper {
                 },
                 chains: BTreeMap::new(),
                 access: BTreeMap::new(),
+                unread: BTreeSet::new(),
                 guests: None,
                 invites: BTreeMap::new(),
                 invite_marks: Marks::default(),
@@ -570,9 +575,10 @@ impl Keeper {
         let mut refused = vec![];
         let mut again = false;
         let (mut log_moved, mut placed, mut chained, mut accessed) = (false, false, false, false);
-        let evicted;
+        let (evicted, stopped);
         {
             let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
+            let unread = h.unread.len();
             for (i, r) in parsed {
                 let Some(r) = r else {
                     refused.push(Refused::Malformed);
@@ -648,6 +654,7 @@ impl Keeper {
                 }
             }
             // a list whose server is no longer placed (a tombstone, run out) goes
+            stopped = h.unread.len() > unread;
             let before = h.invites.len();
             let gone: Vec<String> = h.invites.keys().filter(|t| !placed_server(&h, t, now)).cloned().collect();
             for t in gone {
@@ -655,7 +662,7 @@ impl Keeper {
             }
             evicted = h.invites.len() != before;
         }
-        let changed = !kept.is_empty() || evicted;
+        let changed = !kept.is_empty() || evicted || stopped;
         if changed {
             self.changes.fetch_add(1, SeqCst);
         }
@@ -874,9 +881,16 @@ impl Keeper {
                     return Err(Refused::Early);
                 }
                 for s in &changes[overlap..] {
-                    c.feed(&h.log.records, s, now).map_err(|_| Refused::Forged)?;
+                    if c.feed(&h.log.records, s, now).is_err() {
+                        // not where only this machine's clock is behind
+                        if s.change.at <= now.saturating_add(AT_SLACK) && c.placed_next(s) {
+                            h.unread.insert(id);
+                        }
+                        return Err(Refused::Forged);
+                    }
                 }
                 h.access.insert(id, c);
+                h.unread.remove(&id);
                 Ok(())
             }
             Rec::Guests { body, sig } => {
@@ -950,7 +964,7 @@ impl Keeper {
         if lists(owner) {
             return true;
         }
-        h.access.values().filter_map(|c| c.chain().ok()).filter(|ch| &ch.create.whose == owner && !ch.access.closed).any(|ch| {
+        counted(h).filter(|ch| &ch.create.whose == owner && !ch.access.closed).any(|ch| {
             !log::is_removed(&h.log.st.names, owner)
                 && h.log.st.signin.accounts.iter().any(|w| {
                     access::allows(&ch.access, &w.account, &access::Where::Everything, access::Rung::Manage) && lists(&w.account)
@@ -1181,7 +1195,12 @@ fn judged(h: &Held, owner: &Key, device: &Key) -> bool {
     let listed = h.log.st.signin.accounts.iter().any(|w| h.chains.get(&w.storage).is_some_and(|a| a.root() == w.root && a.member(device).is_some()));
     let names = &h.log.st.names;
     let person = log::account_of(&names.accounts, owner).is_some_and(|i| log::is_person(&names.accounts[i]));
-    listed && (person || h.access.values().filter_map(|c| c.chain().ok()).any(|c| &c.create.whose == owner))
+    listed && (person || counted(h).any(|c| &c.create.whose == owner))
+}
+
+// the access records that say who has what: every one read to its end
+fn counted(h: &Held) -> impl Iterator<Item = Chain> + '_ {
+    h.access.iter().filter(|(id, _)| !h.unread.contains(*id)).filter_map(|(_, c)| c.chain().ok())
 }
 
 // whether the controller's placement held for this game server stands now
@@ -1283,9 +1302,7 @@ impl Records for Keeper {
 
     fn orgs(&self) -> Vec<Org> {
         let h = self.held();
-        h.access
-            .values()
-            .filter_map(|c| c.chain().ok())
+        counted(&h)
             .filter(|ch| ch.create.kind != AccessKind::Personal)
             .filter_map(|ch| {
                 let i = log::account_of(&h.log.st.names.accounts, &ch.create.whose)?;

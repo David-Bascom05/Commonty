@@ -234,6 +234,22 @@ impl Client {
         Ok(out)
     }
 
+    /// The hashes of the files whose paths `theirs` picks, whole as they are
+    /// given back, and whether each could be read: where a path says who
+    /// signed the file, all an app needs for its part of the line
+    pub fn left_files(&self, theirs: &dyn Fn(&str) -> bool) -> (BTreeSet<Hash>, bool) {
+        let (mut out, mut whole) = (BTreeSet::new(), true);
+        for f in self.list().into_iter().filter(|f| theirs(&f.path)) {
+            match self.get(&f.name) {
+                Ok(b) => {
+                    out.insert(*blake3::hash(&b).as_bytes());
+                }
+                Err(_) => whole = false,
+            }
+        }
+        (out, whole)
+    }
+
     /// `app` is through with what that device signed
     pub fn left_done(&self, device: &Key, app: &str) -> Result<(), Error> {
         let dir = self.dir().join(WAITING);
