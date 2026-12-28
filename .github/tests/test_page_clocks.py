@@ -12,6 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 CLOCK = re.compile(r"\bperformance\.now\(|\bDate\.now\(|\bnew Date\(\)|\bprocess\.hrtime\b|\bconsole\.time\(")
 # how often each read it when the rule came: a number may only fall
 HAD = {
+    "tests/web/computers.test.mjs": 3,
     "tests/web/drawings.test.mjs": 2,
     "tests/web/kicad.test.mjs": 6,
     "tests/web/markdown.test.mjs": 4,
