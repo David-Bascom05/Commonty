@@ -620,6 +620,7 @@ impl Device {
     /// Who could read each of `names` once it is given to the space, by its
     /// name there: asked before it is
     pub fn share_readers(&self, names: &[String], space: &str) -> Result<Value, String> {
+        self.may_write_space()?;
         // a file goes beside another of its name, to a place of its own
         let there: BTreeSet<String> = self.space_things(space)?.into_iter().map(|t| t.name).collect();
         let asked: BTreeSet<String> = self.going(names)?.iter().map(|(to, ..)| if to.contains('/') { top(to).to_string() } else { free(to, &there) }).collect();
@@ -631,6 +632,7 @@ impl Device {
     /// Files and folders of the person's own, given to a shared space: a copy
     /// of each as it is now
     pub fn share(&self, names: &[String], space: &str) -> Result<Value, String> {
+        self.may_write_space()?;
         let going = self.going(names)?;
         queue(self, |q| {
             q.fresh();
@@ -732,6 +734,9 @@ fn place(d: &Device, said: Option<&str>) -> Result<Option<String>, String> {
     let open = d.settings().space;
     if open.as_deref() != said {
         return Err("Another space was opened: nothing was added".into());
+    }
+    if open.is_some() {
+        d.may_write_space()?;
     }
     Ok(open)
 }
@@ -993,6 +998,7 @@ mod tests {
     fn files_go_into_the_space_the_page_names_or_nowhere() {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());
+        crate::testing::space_writing(&d, true);
         let file = tmp.path().join("a.txt");
         std::fs::write(&file, "a").unwrap();
         let (one, two) = ("11".repeat(32), "22".repeat(32));
@@ -1010,6 +1016,48 @@ mod tests {
         d.set_setting("space", &json!(null)).unwrap();
         assert_eq!(text(&d, "p1.txt").as_deref(), Some("p"));
         assert!(["a.txt", "b.txt"].iter().all(|n| text(&d, n).is_none()));
+    }
+
+    // as the app starts, for now: no way puts anything into a space, and
+    // nothing of it is kept to go later
+    #[test]
+    fn with_space_writes_off_nothing_goes_into_a_space() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        assert!(!d.space_writes());
+        d.save_file("a.txt", b"a").unwrap();
+        let (file, one) = (tmp.path().join("b.txt"), "11".repeat(32));
+        std::fs::write(&file, "b").unwrap();
+        d.set_setting("space", &json!(one)).unwrap();
+        d.upload_dropped(vec![file.clone()]);
+        let names = ["a.txt".to_string()];
+        let given = [crate::given::Given { thing: one.clone(), name: "a.txt".into(), size: 1, time: 1 }];
+        let ways = [
+            d.upload(vec![file.clone()], "", Some(&one)).map(drop),
+            d.upload_bytes(vec![("b.txt".into(), b"b".to_vec())], "", Some(&one)).map(drop),
+            d.upload_take_dropped("", Some(&one)).map(drop),
+            d.share_readers(&names, &one).map(drop),
+            d.share(&names, &one).map(drop),
+            d.take_back(&given, &one).map(drop),
+            d.shared_save_file(&one, "b.txt", b"b"),
+            d.queue_shared_file(&one, "b.txt", b"b"),
+            d.save_locked("b.txt", b"b"),
+            d.space_rename(&one, &[]).map(drop),
+            d.space_bin(&one, &[]).map(drop),
+            d.space_unbin(&one, &[]).map(drop),
+        ];
+        for (n, w) in ways.into_iter().enumerate() {
+            assert_eq!(w, Err("Files cannot go into a shared space in this version".into()), "way {n}");
+        }
+        assert_eq!(quiet(&d)["items"], json!([]));
+        for kept in ["shared/outbox", "shared/outbox-data", "shared/taken"] {
+            assert!(!tmp.path().join(kept).exists(), "{kept}");
+        }
+        // one's own files are as ever
+        d.set_setting("space", &json!(null)).unwrap();
+        d.upload(vec![file], "", None).unwrap();
+        quiet(&d);
+        assert_eq!(text(&d, "b.txt").as_deref(), Some("b"));
     }
 
     // the time left is reckoned from what went since it was let go on, never

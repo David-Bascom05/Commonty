@@ -36,16 +36,15 @@ that shows, reads or writes the person's files goes through it.
 `app/device/src/files.rs` makes them, in the names the person sees; a folder
 is named with a slash after it.
 
-- `ARRANGES` is on: a folder's own entry, a version that goes on under another
-  name and a reserved name (Names) are written. App 0.14 reads a renamed or
-  moved file under its new name alone, and can save and delete it there. It
-  shows an empty folder as an empty file it cannot open, and a reserved name
-  with its `~`. A file changed on another device under its old name before
-  it knew of the move stays there beside the moved one: neither is lost.
-- Off, none of these is written: New folder, rename and move are not offered, a
-  folder is there as long as a file is in it, a new file whose name would be
-  reserved is refused, and what another device wrote of them is read, and never
-  changed.
+- `ARRANGES` is off: earlier versions store no folder's own entry, no version
+  that goes on under another name and no reserved name (Names), so none is
+  written until a file that was changed and then moved is still there on other
+  devices while its new contents are on their way. Until then New folder, rename and move are
+  not offered, a folder is there as long as a file is in it, a new file whose
+  name would be reserved is refused, and a file put back beside one that took
+  its name is a new file. What another device wrote of them is read, and never
+  changed: such a folder or reserved file is not deleted, replaced or put back here.
+  The rest of this part is how it is with `ARRANGES` on.
 - New folder, rename, move, delete and put back are each one change in
   storage: all of it or none.
 - A change goes before the rest of a sync and is never refused for one.
@@ -121,7 +120,7 @@ file. A new viewer is one line in `kinds.js`.
 behind the window, each step by step (storage.md, Taking in a large file).
 
 - The paths come from the system's own dialog or a drop. The page names none.
-- A folder goes in whole, its empty ones too. A link inside it is left out.
+- A folder goes in whole, its empty ones too (with `ARRANGES`). A link inside it is left out.
 - A name already there asks in its own row: keep both, a new version, or skip.
   The others go on.
 - One that fails says why in its row, and can be tried again. So does one
@@ -255,6 +254,13 @@ name. A second one of the same person and minute ends in `, 2`.
 | the long number is seen before the list is read | the name itself is read without it | `files-test.js` |
 
 ## Shared spaces
+
+`SPACE_WRITES` (`app/device/src/shared.rs`) is off until large spaces keep
+their lists in parts: nothing is put into a space, renamed, moved or
+deleted there, or taken back out of it, from the window, the drive or the terminal, and the window does not offer it.
+Reading a space, and Who has it, are as they are. Off, each way in is refused
+and keeps nothing for later (`with_space_writes_off_nothing_goes_into_a_space`).
+The rest of this part is how it is once it is on.
 
 "Share with" gives a space a copy of a file or folder as it is now; uploads
 and drops go into the space that is open. Only where the person may

@@ -247,6 +247,7 @@ impl Device {
     }
 
     fn space_shown(&self, space: &str) -> Result<(), String> {
+        self.may_write_space()?;
         if self.settings().space.as_deref() == Some(space) { Ok(()) } else { Err("Another space was opened: nothing was changed".into()) }
     }
 

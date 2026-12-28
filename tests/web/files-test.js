@@ -71,7 +71,7 @@ const answers = {
     if (!f) throw `no such action: ${action.do}`;
     return f(action);
   },
-  org: ({ action }) => (action.do === "spaces" ? { current: null, spaces: [{ id: null, title: "sam", sections: ["files"] }, { id: "b1", title: "ourfamily", kind: "family", sections: ["files"], adds: true }] } : null),
+  org: ({ action }) => (action.do === "spaces" ? { current: null, spaces: [{ id: null, title: "sam", sections: ["files"] }, { id: "b1", title: "ourfamily", kind: "family", sections: ["files"], adds: true }, { id: "b2", title: "acme", kind: "work", sections: ["files"], adds: false }] } : null),
   set_setting: ({ name, value }) => ({ [name]: value }),
   movies: ({ action }) => (action.do === "named" ? device.films : { ok: true }),
   music: ({ action }) => (action.do === "named" ? device.songs : { ok: true }),
