@@ -249,7 +249,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`, `shut_since`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81, 84, 86, 89, 93, 98, 101, 103. **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does. And where a checkpoint
 settles without a device that joined just then, and that device leaves the account before
@@ -553,6 +553,7 @@ Each was red before its mend.
 | 100 | C3 | The mend of 92 took a play for counted by its time alone. Of two copies of one folder, only the second knew of a play; a checkpoint settled over what the first had sent, the second was put back, and the play was gone without a word |
 | 101 | E1 | Two boxes, and two selves of one folder had each reached another of them. The log was closed where they part, as if each were there to make its own again: what the self before the copy was put back had sent was gone for everyone |
 | 102 | C3 | A play made again in a new log no box had heard of, and then in another, kept only that one's name for where it came from. Put back from a second copy, the folder did not know it again, and it was counted twice |
+| 103 | E1 | Notes sent under new keys were shut out by a checkpoint of those who could not read them. Their writer makes such notes again; put back from a copy, it took them for someone else's, and they were shown on no other device |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

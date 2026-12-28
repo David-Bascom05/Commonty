@@ -187,6 +187,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn lacks(&self, log:
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn made_under(&self, head: &[u8]) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Option<Checkpoint>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn never_counts(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn next_checkpoint(&self) -> Option<Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn offered(&mut self, cp: Checkpoint)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
