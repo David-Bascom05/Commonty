@@ -112,7 +112,7 @@ fn an_import_does_not_try_one_file_for_ever() {
     let from = tempfile::tempdir().unwrap();
     let film = crate::e2e_no_wait::film(from.path());
     let d = that_knows(tmp.path(), KNOWN[0]);
-    crate::movies::left_by_starts(&d, &[(&film, 5), (&from.path().join("Gone Test (2020).mp4"), 1)]);
+    crate::movies::left_by_starts(&d, "me", &[(&film, 5), (&from.path().join("Gone Test (2020).mp4"), 1)]);
     assert_eq!(d.movies_import_state()["waiting"], true);
     d.movies_resume();
     let st = d.movies_import_state();
@@ -120,8 +120,24 @@ fn an_import_does_not_try_one_file_for_ever() {
     assert!(errors.len() == 2 && errors[0] == "Quiet Test (2024).mp4: not added in 5 tries; import it again", "{st}");
     assert_eq!((&st["waiting"], &st["unsaid"]), (&json!(false), &json!(true)));
     // four starts are not too many
-    crate::movies::left_by_starts(&d, &[(&film, 4)]);
+    crate::movies::left_by_starts(&d, "me", &[(&film, 4)]);
     d.movies_resume();
     assert_eq!(d.movies_import_state()["errors"], json!([]));
     assert_eq!(d.movies(&json!({ "do": "open" })).unwrap()["films"].as_array().unwrap().len(), 1);
+}
+
+// Files for a shared library that does not open now wait, with nothing said
+#[test]
+fn an_import_for_a_library_that_does_not_open_waits() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tempfile::tempdir().unwrap();
+    let film = crate::e2e_no_wait::film(from.path());
+    let d = that_knows(tmp.path(), KNOWN[0]);
+    crate::movies::left_by_starts(&d, &"ab".repeat(32), &[(&film, 1)]);
+    for _ in 0..2 {
+        d.movies_resume();
+        let st = d.movies_import_state();
+        assert_eq!((&st["errors"], &st["waiting"], &st["unsaid"], &st["running"]), (&json!([]), &json!(true), &json!(false), &json!(false)), "{st}");
+    }
 }

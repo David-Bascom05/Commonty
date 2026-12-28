@@ -157,8 +157,8 @@ fn keep_pending(o: &Opened, list: &[Job]) {
 
 // a list as that many starts of the app left it
 #[cfg(test)]
-pub(crate) fn left_by_starts(device: &Device, files: &[(&std::path::Path, u32)]) {
-    let jobs: Vec<Job> = files.iter().map(|(p, starts)| Job { space: ME.into(), kind: Kind::Film, name: "Test".into(), year: None, path: p.to_path_buf(), parsed: Default::default(), starts: *starts, begun: 1 }).collect();
+pub(crate) fn left_by_starts(device: &Device, space: &str, files: &[(&std::path::Path, u32)]) {
+    let jobs: Vec<Job> = files.iter().map(|(p, starts)| Job { space: space.into(), kind: Kind::Film, name: "Test".into(), year: None, path: p.to_path_buf(), parsed: Default::default(), starts: *starts, begun: 1 }).collect();
     keep_pending(&opened(device, ME).unwrap(), &jobs);
 }
 
@@ -786,7 +786,7 @@ impl MoviesExt for Device {
         if keeps { keep_pending(&mine, &left); }
         let now = commonty_app_device::device::now() as i64;
         let mut spaces = std::collections::BTreeSet::new();
-        // of a shared library that does not open now: they wait for the next unlock
+        // of a shared library that is not reached now: they wait for the next unlock
         let mut later: Vec<Job> = Vec::new();
         let keep = |later: &[Job], left: &[Job]| if keeps { keep_pending(&mine, &[later, left].concat()); };
         while !left.is_empty() {
@@ -802,13 +802,10 @@ impl MoviesExt for Device {
             let size = std::fs::metadata(&path).map_or(0, |m| m.len());
             note(&|st| st.current = file.clone());
             let o = if starts > MOST_STARTS { Err(format!("not added in {MOST_STARTS} tries; import it again")) } else { opened(self, &space) };
-            if o.is_err() && by_itself && starts <= MOST_STARTS && self.movies_unlocked().is_ok() {
-                later.push(left.remove(0));
-                note(&|st| st.total -= 1);
-                continue;
-            }
+            let reached = std::cell::Cell::new(starts > MOST_STARTS);
             // each file its own session of a shared library, committed when it is in
             let res = o.and_then(|o| self.with_movies(&space, true, |b, _| {
+                reached.set(true);
                 let p = path.clone();
                 // each read counted on its title's cover as it goes up
                 let (sitting, at) = (s.clone(), name.clone());
@@ -852,6 +849,11 @@ impl MoviesExt for Device {
                 Ok::<_, String>(false)
             }));
             if res.is_err() && (!s.now() || self.movies_unlocked().is_err()) { return Ok(()); }
+            if res.is_err() && by_itself && !reached.get() {
+                later.push(left.remove(0));
+                note(&|st| { st.total -= 1; st.adding.retain(|a| a.0 != name); });
+                continue;
+            }
             left.remove(0);
             keep(&later, &left);
             spaces.insert(space);
