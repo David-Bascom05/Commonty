@@ -54,7 +54,7 @@ RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 # storage.yml tests these, in both builds, and app.yml's linux job leaves them to it
 STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport"]
 # what Windows and the Macs test
-DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-loopback", "commonty-passwords"))
+DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-backup", "commonty-loopback", "commonty-passwords"))
 # core/ci's crates the Windows guest runs
 CI_WINDOWS = ["commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"]
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)

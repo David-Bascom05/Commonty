@@ -240,6 +240,10 @@ if runTests then
       path = (rust.tested pure.commonty-app-keystore).test;
     }
     {
+      name = "backup";
+      path = (rust.tested pure.commonty-app-backup).test;
+    }
+    {
       name = "window";
       path = app;
     }
