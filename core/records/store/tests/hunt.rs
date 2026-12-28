@@ -4483,3 +4483,158 @@ fn a_play_sent_to_the_second_box_is_counted_once_as_the_folder_is_put_back_again
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }
+
+/// One box. A folder is copied, syncs, is put back from the copy, writes a note
+/// that a whole sync sends and every device shows, and is put back from the same
+/// copy again. The note is there still
+#[test]
+fn what_is_sent_between_two_returns_of_one_copy_is_all_there() {
+    let mut wrong = Vec::new();
+    for way in 0..128 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (at, kept) = (d.path().join("c"), d.path().join("kept"));
+        let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&at, 13));
+        add(&mut a, "of a");
+        sync(&mut a, &boxes, days(1));
+        if on(0) {
+            add(&mut c, "one"); // in the copy, not yet sent
+        }
+        if on(1) {
+            sync(&mut c, &boxes, days(1)); // it has joined before the copy
+        }
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open(&at, 13);
+        if on(2) {
+            add(&mut c, "two");
+        }
+        sync(&mut c, &boxes, days(1));
+        let settle = |a: &mut Db, c: &mut Db| {
+            for _ in 0..2 {
+                let _ = a.checkpoint(&boxes);
+                let _ = c.syncer().unwrap().sync_at(&boxes, days(1));
+                c.refresh().unwrap();
+                a.refresh().unwrap();
+            }
+            sync(a, &boxes, days(1));
+        };
+        if on(3) {
+            settle(&mut a, &mut c);
+        }
+        let back = |c: Db| {
+            drop(c);
+            fs::remove_dir_all(&at).unwrap();
+            copy_dir(&kept, &at);
+            open(&at, 13)
+        };
+        let mut c = back(c);
+        add(&mut c, "three");
+        sync(&mut c, &boxes, days(1));
+        if on(4) {
+            settle(&mut a, &mut c);
+        }
+        sync(&mut a, &boxes, days(1));
+        let shown = |db: &Db| db.list(&T, 30).into_iter().filter_map(|id| db.text(&T, id, A)).collect::<BTreeSet<String>>();
+        let before = shown(&a).contains("three");
+        let mut c = back(c);
+        if on(5) {
+            add(&mut c, "four");
+        }
+        if on(6) {
+            let _ = a.checkpoint(&boxes);
+        }
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            for db in [&mut c, &mut a] {
+                said.extend(db.syncer().unwrap().sync_at(&boxes, days(1)).err().map(|e| e.to_string()));
+                db.refresh().unwrap();
+            }
+        }
+        let asked: BTreeSet<Vec<u8>> = c.unsent().into_iter().filter_map(|u| u.value).collect();
+        let must = [(true, "of a"), (on(0), "one"), (on(2), "two"), (true, "three"), (on(5), "four")];
+        for (name, db) in [("c", &c), ("a", &a)] {
+            let there = shown(db);
+            let lacks: Vec<&str> = must.iter().filter(|m| m.0 && !there.contains(m.1) && !asked.contains(m.1.as_bytes())).map(|m| m.1).collect();
+            if !lacks.is_empty() {
+                wrong.push(format!("way {way:07b}: {name} lacks {lacks:?}, a had shown \"three\": {before}; {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// One device has the new keys already and has joined with them; the others do
+/// not, cannot read that, and settle a checkpoint that forgets a deleted note.
+/// The one with the keys had sent notes meanwhile, and its folder is put back
+/// from a copy made before the first of them went up. Once all have the keys,
+/// every device shows them, or the person is asked
+#[test]
+fn what_was_sent_under_new_keys_shows_everywhere_though_the_folder_was_put_back() {
+    let mut wrong = Vec::new();
+    for way in 0..64 {
+        let on = |bit: u32| way >> bit & 1 == 1;
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (home, at, kept) = (d.path().join("a"), d.path().join("c"), d.path().join("kept"));
+        let mut a = open_with(&home, 11, 0);
+        if on(0) {
+            add(&mut a, "of a");
+        }
+        sync(&mut a, &boxes, days(1));
+        let mut c = open_with(&at, 13, 1);
+        sync(&mut c, &boxes, days(1));
+        if on(1) {
+            add(&mut c, "one"); // in the copy, on no box yet
+        }
+        drop(c);
+        copy_dir(&at, &kept);
+        let mut c = open_with(&at, 13, 1);
+        if on(2) {
+            sync(&mut c, &boxes, days(1));
+        }
+        add(&mut c, "two");
+        sync(&mut c, &boxes, days(1));
+        let id = add(&mut a, "forgotten");
+        let _ = a.syncer().unwrap().sync_at(&boxes, days(1));
+        a.edit(&T, |e| e.delete(id)).unwrap();
+        for _ in 0..3 {
+            let _ = a.checkpoint(&boxes);
+            a.refresh().unwrap();
+        }
+        if on(3) {
+            let _ = c.syncer().unwrap().sync_at(&boxes, days(1));
+        }
+        if !on(4) {
+            drop(c);
+            fs::remove_dir_all(&at).unwrap();
+            copy_dir(&kept, &at);
+            c = open_with(&at, 13, 1);
+        }
+        if on(5) {
+            add(&mut c, "three");
+        }
+        drop(a);
+        let mut a = open_with(&home, 11, 1);
+        let mut said = Vec::new();
+        for _ in 0..5 {
+            for db in [&mut c, &mut a] {
+                said.extend(db.syncer().unwrap().sync_at(&boxes, days(1)).err().map(|e| e.to_string()));
+                db.refresh().unwrap();
+            }
+        }
+        let asked: BTreeSet<Vec<u8>> = c.unsent().into_iter().filter_map(|u| u.value).collect();
+        let must = [(on(0), "of a"), (on(1), "one"), (true, "two"), (on(5), "three")];
+        for (name, db) in [("c", &c), ("a", &a)] {
+            let there: BTreeSet<String> = db.list(&T, 30).into_iter().filter_map(|id| db.text(&T, id, A)).collect();
+            let lacks: Vec<&str> = must.iter().filter(|m| m.0 && !there.contains(m.1) && !asked.contains(m.1.as_bytes())).map(|m| m.1).collect();
+            if !lacks.is_empty() {
+                wrong.push(format!("way {way:06b}: {name} lacks {lacks:?}; {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
