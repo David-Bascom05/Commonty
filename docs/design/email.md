@@ -279,6 +279,9 @@ it was typed, never whose it is.
   the same: sent again from here, nobody gets it twice.
 
 Forward is a new mail: the words under a short head, the files attached.
+The files come while it is written; until they are in, the draft names the message
+they are of (`filesOf`). It does not go without them: opened again it asks for them
+once more, and where they cannot be had it says so, and they can be left out.
 
 With no answer from the services, or none from the hold, the mail waits: the
 draft stays, said to wait, and `mail-waiting/<id>` in the app's folder on this

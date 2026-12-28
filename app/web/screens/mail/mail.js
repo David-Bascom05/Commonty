@@ -74,6 +74,13 @@ const withMenu = (button, items, more) => {
 
 const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "tiny", variant: "secondary", ...more });
 
+// a button that says it is at work while `act` runs
+async function atWork(ev, act) {
+  const b = ev.currentTarget;
+  b.busy = true;
+  try { await act(); } finally { b.busy = false; }
+}
+
 function cmd(label, name, onclick, extra = {}) {
   return el("button", { type: "button", className: "cmd", onclick, ...extra }, icon(name), label ? el("span", { text: label }) : null);
 }
@@ -139,14 +146,15 @@ export const mail = {
     drawFolders();
     drawReader();
     document.addEventListener("keydown", onKey);
+    $("header").addEventListener("input", onTyped);
     load().then(() => { if (p.open) open(p.open); });
     if (!p.open && !p.query) resume(screen);
     return root;
   },
   // over everything but spam, or over spam from there
-  onSearch(text) {
+  onSearch(text, typing = false) {
     if (view.folder !== "spam") Object.assign(view, { folder: "inbox", to: null, label: null });
-    find(text);
+    find(text, typing);
   },
   // another device's mail or marks: the list drawn again in place, the open
   // message left as it is
@@ -160,10 +168,12 @@ export const mail = {
   leave() {
     shutPdf();
     document.removeEventListener("keydown", onKey);
+    $("header").removeEventListener("input", onTyped);
+    clearTimeout(typed);
     leaveWriting();
     // the frame goes back where it waits, emptied
     park();
-    $("header").update({ sub: false });
+    $("header").sub = false;
     screen = null;
   },
   back() {
@@ -201,11 +211,22 @@ function pick(change) {
 }
 
 // the list of a search, or without one the folder's own
-function find(text) {
+// searched as it is typed, once the person rests a moment
+let typed = null;
+function onTyped(ev) {
+  if (ev.target.type !== "search" || ev.isComposing) return;
+  const text = ev.target.value.trim();
+  clearTimeout(typed);
+  typed = setTimeout(() => { if (screen) mail.onSearch(text, true); }, 40);
+}
+function find(text, typing = false) {
+  clearTimeout(typed);
+  // typed already, and Enter pressed after it
+  if (typing && text === screen.query) return;
   screen.query = text;
   screen.picked.clear();
   drawPicked();
-  $("header").update({ query: text });
+  if (!typing) $("header").update({ query: text });
   // a search is of no one folder but Spam
   screen.tabs.active = screen.query && view.folder !== "spam" ? null : tab();
   closeMessage();
@@ -466,19 +487,36 @@ async function open(id) {
   shutPdf();
   screen.open = id;
   markOpen();
+  // not on this device: what the list knows of it stands until it is here
+  const mine = screen, was = mine.message, e = entryFor(id);
+  const slow = setTimeout(() => {
+    if (screen !== mine || mine.open !== id || !e) return;
+    mine.message = null;
+    mine.coming = e;
+    mine.root.classList.add("reading");
+    if (phone.matches) $("header").sub = true;
+    drawReader();
+  }, 80);
   let m;
   try { m = await invoke("mail", { action: { do: "open", id, quietly: true } }); }
   catch (e) {
     fail(e);
+    clearTimeout(slow);
+    if (screen === mine && mine.open === id && mine.coming) {
+      mine.coming = null;
+      if (was) { mine.message = was; drawReader(); } else { closeMessage(); }
+    }
     // the message that stands is the one marked in the list
     if (screen?.open === id) { screen.open = screen.message?.entry.id ?? null; markOpen(); }
     return;
   }
+  clearTimeout(slow);
   if (!screen || screen.open !== id) return;
+  screen.coming = null;
   screen.message = m;
   sawIt(m, m.entry);
   screen.root.classList.add("reading");
-  if (phone.matches) $("header").update({ sub: true });
+  if (phone.matches) $("header").sub = true;
   drawReader();
 }
 
@@ -513,8 +551,9 @@ function closeMessage() {
   if (!screen) return;
   screen.open = null;
   screen.message = null;
+  screen.coming = null;
   screen.root.classList.remove("reading");
-  $("header").update({ sub: false });
+  $("header").sub = false;
   markOpen();
   drawReader();
 }
@@ -657,13 +696,13 @@ function filesOf(m) {
     // the real extension on its own: a name cannot hide it
     el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
     el("span", { className: "about" }, el("span", { className: "fname", text: a.name, title: a.mime }), el("span", { className: "fsize", text: size(a.size) })),
-    buttons.get(a) ?? ((a.ext || "").toLowerCase() === "pdf" ? el("c-button", { size: "tiny", variant: "secondary", label: "View", onclick: () => openPdf(m.entry.id, a) }) : null),
-    btn("Save", async () => {
+    buttons.get(a) ?? ((a.ext || "").toLowerCase() === "pdf" ? el("c-button", { size: "tiny", variant: "secondary", label: "View", onclick: (ev) => atWork(ev, () => openPdf(m.entry.id, a)) }) : null),
+    btn("Save", (ev) => atWork(ev, async () => {
       try {
         const done = await invoke("mail", { action: { do: "save", id: m.entry.id, index: a.index } });
         if (done?.ok) toast(`Saved ${a.name}`);
       } catch (err) { fail(err); }
-    }))), place);
+    })))), place);
 }
 
 // the messages before the open one: of a long conversation the first and the
@@ -731,6 +770,17 @@ function drawMessage() {
   if (m?.entry.sent || m?.entry.spam) screen.archive.disabled = true;
   screen.labelField.remove();
   delete screen.replyTip.dataset.tip;
+  if (!m && screen.coming) {
+    const e = screen.coming, name = e.sent ? e.to : e.from || e.fromAddress;
+    r.replaceChildren(el("div", { className: "reader-in", ariaBusy: "true" },
+      el("h2", { text: e.subject || "(no subject)" }),
+      el("div", { className: "sender" },
+        el("span", { className: "avatar", text: (name || "?").slice(0, 1).toUpperCase() }),
+        el("span", { className: "names" }, el("span", { className: "line" }, el("b", { text: e.sent ? `To ${e.to}` : name }))),
+        el("span", { className: "time", text: moment(e.received) })),
+      el("span", { className: "coming" }, el("span", { className: "c-spin" }), "Opening")));
+    return;
+  }
   if (!m) {
     r.replaceChildren(el("div", { className: "none" }, icon("mail")));
     return;
@@ -1098,8 +1148,8 @@ async function forward() {
   if (!m) return;
   const mine = screen, id = newId(), subject = m.entry.subject;
   try {
-    const files = m.attachments.length ? await mailDo({ do: "forward", id: m.entry.id }) : [];
-    await mailDo({ do: "draftSave", id, text: { to: "", subject: /^fwd?:/iu.test(subject) ? subject : `Fwd: ${subject}`, body: forwarded(m), files }, on: null, now: true });
+    await mailDo({ do: "draftSave", id, text: { to: "", subject: /^fwd?:/iu.test(subject) ? subject : `Fwd: ${subject}`, body: forwarded(m), files: [], filesOf: m.attachments.length ? m.entry.id : null }, on: null, now: true });
+    // its files come while it is written: until then the draft says whose they are
     if (screen === mine && screen.message === m) go("compose", { draft: id, title: "Forward", at: { id, field: "compose-to", start: 0, end: 0, top: 0 } });
     else toast("The mail is under Drafts");
   } catch (e) { fail(e); }
@@ -1302,10 +1352,14 @@ function writer(p, over, under = null) {
     const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
     // the draft's files, and what of the draft this window has
     let files = [], stamp = null;
+    // files on their way into it; answers false when some did not come
+    let adding = null;
+    // the message forwarded whose files are not in it yet
+    let filesOf = null;
     // kept with the draft once it began to go: who has it already
     let begun = null;
 
-    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun });
+    const text = () => ({ to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, body: body.value, files, begun, filesOf });
     const blank = (t) => !t.to.trim() && !t.cc.trim() && !t.bcc.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
     // where the person is in it, to come back to
     const place = () => {
@@ -1356,7 +1410,9 @@ function writer(p, over, under = null) {
           drawAttached();
           changed();
           keeper.now();
-        } }, icon("x")))));
+        } }, icon("x")))),
+      ...(adding ? [el("span", { className: "chip" }, el("span", { className: "c-spin" }), "Adding files")] : []));
+      missing.hidden = !filesOf || Boolean(adding);
     };
     // Cc and Bcc have their lines once they are asked for, or have a name
     const more = el("c-button", { className: "ccs", label: "Cc Bcc", size: "tiny", variant: "secondary", onclick: () => { drawCopies(true); cc.focus(); } });
@@ -1367,6 +1423,10 @@ function writer(p, over, under = null) {
       for (const l of copies) l.hidden = !both;
       whom.textContent = [to.value, cc.value.trim() && `Cc ${cc.value}`, bcc.value.trim() && `Bcc ${bcc.value}`].filter(Boolean).join(" · ");
     };
+    const missing = el("div", { className: "missing", hidden: true },
+      el("c-notice", { text: "The files of the forwarded email are not in this mail." }),
+      el("c-button", { label: "Add them", size: "tiny", variant: "secondary", onclick: () => { problem.hidden = true; addFiles("forward", filesOf); } }),
+      el("c-button", { label: "Leave them out", size: "tiny", variant: "secondary", onclick: () => { filesOf = null; problem.hidden = true; drawAttached(); changed(); keeper.now(); } }));
     // under a message: whom the reply goes to
     const whom = el("span");
     // some have it: its words stand, and it goes to the rest
@@ -1374,7 +1434,7 @@ function writer(p, over, under = null) {
     // a text for those who have it not yet
     const rest = (t) => {
       const had = (t.begun?.had ?? []).map((h) => h.name), left = (names) => namesIn(names ?? "").filter((n) => !had.includes(n.toLowerCase().replace(`@${status.mailDomain}`, ""))).join(", ");
-      return { to: left(t.to), cc: left(t.cc), bcc: left(t.bcc), subject: t.subject, body: t.body, files: t.files };
+      return { to: left(t.to), cc: left(t.cc), bcc: left(t.bcc), subject: t.subject, body: t.body, files: t.files, filesOf: t.filesOf ?? null };
     };
     const asNew = async () => {
       try {
@@ -1426,6 +1486,7 @@ function writer(p, over, under = null) {
       files = d.files;
       stamp = d.stamp;
       begun = d.begun ?? null;
+      filesOf = d.filesOf ?? null;
       drawAttached();
       drawCopies(!copies[0].hidden);
       drawBegun();
@@ -1456,7 +1517,10 @@ function writer(p, over, under = null) {
       // sent after the person went elsewhere: they stay there
       if (here && writing === mine) over();
     };
+    // files picked go with the draft; a forward's it asks for again
+    const taken = async () => Boolean(filesOf) || await adding !== false;
     const close = async () => {
+      if (!await taken()) return;
       await atOnce();
       // not saved: the screen stays, and says why
       if (!mine.failed) await done();
@@ -1470,6 +1534,8 @@ function writer(p, over, under = null) {
       const still = (on) => { send.disabled = busy = on; send.label = on ? "Sending" : "Send"; drawBegun(); };
       still(true);
       try {
+        // without them it does not go: what is wrong is said here
+        if (await adding === false || filesOf) return;
         await atOnce();
         const message = { do: "send", to: to.value.trim(), cc: cc.value.trim(), bcc: bcc.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
         // a draft that is kept goes after its Undo; what is wrong with it is said here
@@ -1515,17 +1581,32 @@ function writer(p, over, under = null) {
       ev.preventDefault();
       if (!ev.repeat && !send.disabled) send.click();
     };
-    const addFiles = async (how) => {
+    const adds = async (ask, had, from) => {
       try {
-        const had = files.length;
-        const all = await mailDo({ do: how, files });
-        if (!Array.isArray(all)) return;
+        const all = await mailDo(ask);
+        if (!Array.isArray(all)) return true;
+        // brought in, or left out, meanwhile
+        if (from && filesOf !== from) return true;
+        filesOf = from ? null : filesOf;
         // the new ones, beside those there are by now
         files = [...files, ...all.slice(had)];
-        drawAttached();
         changed();
         keeper.now();
-      } catch (e) { fail(e); }
+        return true;
+      } catch (e) {
+        if (writing !== mine) fail(e);
+        else { problem.tone = "warn"; problem.failure = e; problem.hidden = false; }
+        return false;
+      }
+    };
+    const addFiles = (how, from) => {
+      const these = adding = Promise.all([adding, adds(from ? { do: how, id: from } : { do: how, files }, from ? 0 : files.length, from)]).then((all) => {
+        if (adding === these) adding = null;
+        drawAttached();
+        return !all.includes(false);
+      });
+      drawAttached();
+      return these;
     };
     const attach = btn("Attach", () => addFiles("attach"), { icon: "clip", className: "sign" });
     const put = (text) => {
@@ -1560,6 +1641,7 @@ function writer(p, over, under = null) {
 
     // the same draft on a screen of its own
     const whole = async () => {
+      if (!await taken()) return;
       await atOnce();
       if (mine.failed) return;
       const at = place(), has = stamp;
@@ -1598,6 +1680,7 @@ function writer(p, over, under = null) {
           field.setSelectionRange(at.start, at.end);
           body.scrollTop = at.top;
         }
+        if (filesOf) addFiles("forward", filesOf);
         await mailDo({ do: "draftKeepOpen", open: place() });
       }).catch((e) => say(String(e)));
     }
@@ -1606,7 +1689,7 @@ function writer(p, over, under = null) {
       mine.el = el("section", { className: "reply", ariaLabel: `Reply to ${p.to}` },
         el("div", { className: "reply-to" }, icon("reply", 16), whom, el("span", { className: "grow" }),
           btn("Full page", whole)),
-        body, pictured, attached, went, problem, confirm, others,
+        body, pictured, attached, missing, went, problem, confirm, others,
         el("div", { className: "reply-acts" }, send, attach, emoji, quoting, el("span", { className: "grow" }), discard));
       mine.el.addEventListener("keydown", byKey);
       mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
@@ -1619,7 +1702,7 @@ function writer(p, over, under = null) {
         el("label", { className: "line" }, el("span", { text: "To" }), to, more),
         ...copies,
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
-        attached, went, problem, confirm, others, body,
+        attached, missing, went, problem, confirm, others, body,
         el("div", { className: "foot" }, emoji, pictured)));
     mine.el.addEventListener("keydown", byKey);
     return mine;
@@ -1669,12 +1752,15 @@ export const addresses = {
     const list = el("div");
     const problem = el("c-notice", { tone: "warn", hidden: true, className: "problem" });
     const name = el("c-field", { id: "alias-name", label: "New address", placeholder: "shopping", autofocus: true });
+    const own = () => el("div", { className: "addr-row" }, el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), el("c-badge", { text: "Main" }));
     const draw = async () => {
+      const coming = el("div", { className: "addr-row" }, el("span", { className: "c-spin" }));
+      list.replaceChildren(own(), coming);
       let aliases;
       try { aliases = await invoke("mail", { action: { do: "aliases" } }); }
-      catch (e) { problem.failure = e; problem.hidden = false; return; }
+      catch (e) { coming.remove(); problem.failure = e; problem.hidden = false; return; }
       list.replaceChildren(
-        el("div", { className: "addr-row" }, el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), el("c-badge", { text: "Main" })),
+        own(),
         ...aliases.map((a) => {
           const t = el("c-toggle", { label: `${a.name}@${status.mailDomain}`, checked: a.on });
           t.addEventListener("change", async (e) => {

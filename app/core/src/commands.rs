@@ -619,6 +619,9 @@ pub struct DraftText {
     pub bcc: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub begun: Option<Begun>,
+    /// the message forwarded, while its files are not in the draft yet
+    #[serde(rename = "filesOf", skip_serializing_if = "Option::is_none")]
+    pub files_of: Option<String>,
 }
 
 /// A mail that began to go: its words stand, and who has it is
