@@ -8,7 +8,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
-import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
+import { invoke, go, fail, size, when, moment, status, settingsWrite } from "../../app.js";
 import { kindOf, iconOf, isDrawn } from "./kinds.js";
 import { catalog, screenOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
@@ -27,6 +27,8 @@ let copied = []; // for Ctrl+V, in any folder
 addEventListener("commonty-locked", () => { copied = []; });
 const look = { grid: false, by: "name", down: false, details: false, set: false };
 const appName = (app) => catalog.find((a) => a.key === app)?.name ?? "Commonty";
+// what is read for a name: an app's own folder by the app's
+const called = (name, view) => (view === "apps" && catalog.find((a) => a.key === name)?.name) || base(name);
 const left = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
 // why the uploads wait for room
 const noRoom = (f) => {
@@ -107,7 +109,11 @@ export const files = {
     const list = el("div", { className: "fs-list", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } });
 
     const appsOn = () => Boolean(status?.settings?.filesApps);
-    const readPhotos = () => { if (appsOn() && !key && screenOn("Photos") && (view === "apps" || view === "search")) store.readPhotos(); };
+    const readNamed = () => { if (appsOn() && !key && (view === "apps" || view === "search")) store.readNamed((app) => screenOn(appName(app))); };
+    const showApps = (on) => settingsWrite(() => invoke("set_setting", { name: "filesApps", value: on })).then((s) => {
+      status.settings = s;
+      if (!on && view === "apps") go("files"); else { drawBar(); store.read(); readNamed(); }
+    }, (x) => { fail(x); drawPane(); });
     const listing = () => {
       const l = store.list();
       if (view === "trash") return (store.trash() ?? []).map((t) => t);
@@ -146,7 +152,10 @@ export const files = {
     const open = (t) => {
       if (view === "trash" || t.fresh) return;
       // a photo is looked at in Photos' viewer, and changed in Photos alone
-      if (t.id) { go("photo", { id: t.id, media: t.media, readOnly: true, from: { view, folder, query: p.query }, among: shown.filter((x) => x.id) }); return; }
+      if (t.app === "photos" && t.id) { go("photo", { id: t.id, media: t.media, readOnly: true, from: { view, folder, query: p.query }, among: shown.filter((x) => x.app === "photos" && x.id) }); return; }
+      // a film or a song opens where it plays
+      if (t.app === "movies" && t.id) { go("movies", { title: t.title }); return; }
+      if (t.app === "music" && t.id) { go("music", { view: t.album ? { kind: "album", id: t.album } : { kind: "songs" } }); return; }
       if (t.folder) go("files", { ...(view === "apps" ? { view } : {}), folder: t.name });
       else if (t.app) { if (view !== "apps") go("files", { view: "apps", folder: parent(t.name), sel: t.name }); }
       else go("file", { name: t.name, namespace: t.namespace, from: { view, folder, query: p.query }, among: shown.filter((x) => !x.folder && !x.app).map(({ name, namespace, size }) => ({ name, namespace, size })) });
@@ -227,7 +236,7 @@ export const files = {
     const face = (t, big) => {
       const i = icon(t.folder ? "folder" : iconOf(t.name), big ? 40 : 20);
       i.classList.add(t.folder ? "dir" : `k-${kindOf(t.name)}`);
-      const src = !t.folder && (t.id || isDrawn(t.name)) ? store.tileOf(t) : null;
+      const src = !t.folder && (t.app === "photos" || isDrawn(t.name)) ? store.tileOf(t) : null;
       const box = big ? el("span", { className: "pic" }, i) : src ? el("span", { className: "thumb" }, i) : i;
       if (src) pictures.put(box, src, i); // takes the sign's place once it is there
       return box;
@@ -290,21 +299,21 @@ export const files = {
       const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
       return el("div", attrs(t, "fs-row"),
         el("span", { className: "face" }, face(t, false)),
-        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: base(t.name), title: base(t.name) }), starOf(t), where, t.app && !folder ? el("span", { className: "of", text: appName(t.app) }) : null),
-        t.up ? said(t.up) : el("span", { className: "when", text: t.time ? when(t.time, false) : "" }),
-        el("span", { className: "sz", text: t.folder ? "" : size(t.size) }), end);
+        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), where, t.app && view === "search" ? el("span", { className: "of", text: appName(t.app) }) : null),
+        t.up ? said(t.up) : el("span", { className: "when", text: t.time ? when(t.time) : "" }),
+        el("span", { className: "sz", text: t.folder && !t.count ? "" : size(t.size) }), end);
     };
     const card = (t) => el("div", attrs(t, `fs-card${t.folder ? " dir" : ""}`),
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
-        nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), starOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
+        nameOf(t) ?? el("span", { className: "t", text: called(t.name, view), title: called(t.name, view) }), starOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
       t.up ? said(t.up) : null);
 
     // a row is made once and kept while what it says is the same: a list read
     // again, or an upload's next step, makes only what is new
     const made = new Map(); // by id: { says, e }
     let now = new Map(); // by id: what is there
-    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), (t.id || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t)]);
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), (t.app === "photos" || isDrawn(t.name)) && store.tileOf(t), naming?.id === idOf(t)]);
     const kept = (make) => (old) => {
       const t = now.get(idOf(old)) ?? old, says = saysOf(t);
       let m = made.get(idOf(t));
@@ -318,22 +327,27 @@ export const files = {
       if (p) { p.firstChild.style.width = `${pct}%`; p.ariaValueNow = String(Math.floor(pct)); }
     };
     const act = (label, ic, f, on) => el("c-iconbutton", { className: "fs-act", icon: ic, label, onclick: f, ...(on === undefined ? {} : { pressed: on }) });
+    // the names first to last, what is newest or largest first; pressed again, the other way
+    const sortBy = (k) => { look.down = look.by === k ? !look.down : k !== "name"; look.by = k; draw(); };
+    // where the columns' names are not there to press: in the grid, on a phone
+    const sortMenu = (e) => { const b = e.currentTarget; parts().then(([m]) => m.menu(b.isConnected ? b : top, Object.entries(COLUMNS).map(([k, label]) => ({ label, checked: look.by === k, hint: look.by !== k ? "" : { name: ["A to Z", "Z to A"], time: ["Oldest first", "Newest first"], size: ["Smallest first", "Largest first"] }[k][Number(look.down)], onpick: () => sortBy(k) })), { label: "Sort by" })).catch(fail); };
     const drawTop = () => {
       const l = pickedThings();
       const home = view === "apps" ? "Apps' folders" : key ? currentSpace().title : "My files";
       const title = { recent: "Recent", starred: "Starred", trash: "Trash", search: `“${p.query ?? ""}”` }[view];
-      const parts = folder ? folder.split("/") : [];
+      const parts = folder ? folder.split("/") : [], read = (x, i) => (i ? x : called(x, view));
       const to = (f) => go("files", { ...(view === "apps" ? { view } : {}), folder: f });
       const up = (text, f) => el("button", { type: "button", className: "up", title: text, dataset: mine ? { into: f } : {}, onclick: () => to(f) }, el("span", { className: "t", text })); // a part of the heading, and a place to drop on
       const path = title ? [el("h1", { text: title })] : [parts.length ? up(home, "") : el("h1", { text: home }),
-        ...parts.flatMap((x, i) => [el("span", { className: "sep", text: "/" }), i === parts.length - 1 ? el("h1", { text: x, title: x }) : up(x, parts.slice(0, i + 1).join("/"))])];
+        ...parts.flatMap((x, i) => [el("span", { className: "sep", text: "/" }), i === parts.length - 1 ? el("h1", { text: read(x, i), title: read(x, i) }) : up(read(x, i), parts.slice(0, i + 1).join("/"))])];
       const acts = l.length ? [
         el("span", { className: "many", text: `${l.length} selected` }),
         ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [act("Download", "download", () => store.download(l)), ...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : []),
         act("Clear", "x", () => { picked.clear(); mark(); }),
       ] : [];
       top.replaceChildren(el("nav", { className: "path", ariaLabel: "Folder" }, ...path), el("span", { className: "grow" }), ...acts,
-        el("span", { className: "looks" },
+        el("span", { className: `looks${look.grid ? " grid" : ""}` },
+          view === "recent" || view === "trash" ? null : el("c-iconbutton", { className: "fs-act fs-sort", icon: "sort", label: "Sort", popup: "menu", onclick: sortMenu }),
           act("List", "list", () => { look.grid = false; draw(); }, !look.grid), act("Grid", "grid", () => { look.grid = true; draw(); }, look.grid)),
         act("Details", "info", () => { look.details = look.set || !look.details; look.set = false; moving = null; drawTop(); drawPane(); }, look.details && !look.set),
         act("Files settings", "gear", () => { look.set = !look.set; moving = null; drawTop(); drawPane(); }, look.set));
@@ -370,7 +384,9 @@ export const files = {
       }
       if (!shown.length) {
         const none = { trash: "Trash is empty", search: "Nothing found", starred: "Nothing starred" }[view] ?? (folder ? "Empty folder" : "No files yet");
-        body.replaceChildren(el("c-empty", { className: "fs-none", icon: view === "trash" ? "trash" : "folder", title: none, dataset: { monty: "files.table" } }));
+        // what an app keeps, a photo of Photos, is found once the apps' folders are shown
+        const more = view === "search" && !key && !appsOn() ? el("c-button", { label: "Show apps' folders", variant: "secondary", onclick: () => showApps(true) }) : null;
+        body.replaceChildren(el("c-empty", { className: "fs-none", icon: view === "trash" ? "trash" : "folder", title: none, ...(more ? { action: more } : {}), dataset: { monty: "files.table" } }));
         return;
       }
       const make = kept(look.grid ? card : row);
@@ -405,7 +421,7 @@ export const files = {
       const head = el("div", { className: "fs-head" }, ...Object.entries(COLUMNS).map(([k, label]) =>
         // over the rows, in their columns: c-table's head goes with c-table's rows, which are not renamed or carried
         el("button", { type: "button", className: `by-${k}${look.by === k && !fixed ? " by" : ""}`, disabled: fixed, // a column's name
-          onclick: () => { look.down = look.by === k ? !look.down : k !== "name"; look.by = k; draw(); } },
+          onclick: () => sortBy(k) },
           el("span", { text: view === "trash" && k === "time" ? "Deleted" : label }), look.by === k && !fixed ? el("span", { className: look.down ? "dir down" : "dir" }, icon("down", 12)) : null)));
       if (list.parentElement === body && body.firstElementChild !== list) body.firstElementChild.replaceWith(head);
       else body.replaceChildren(head, list);
@@ -456,6 +472,7 @@ export const files = {
       coming.hidden = !lines.length;
       coming.replaceChildren(...lines);
     };
+    // from a list that is not theirs to put things in (Recent, a search, the apps' folders), into My files
     const pickFiles = (folders) => () => { if (view !== "mine") go("files"); store.upload({ do: "pick", to: view === "mine" ? folder : "", folders }); };
     const drawBar = () => {
       const newB = el("c-button", { label: "New", icon: "plus", full: true, disabled: Boolean(key), onclick: () => parts().then(([m]) => m.menu(newB.isConnected ? newB : bar.top ?? body, [...(arranges() && view === "mine" ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
@@ -490,13 +507,7 @@ export const files = {
       }
       if (look.set) {
         const toggle = el("c-toggle", { label: "Show apps' folders", checked: appsOn() });
-        toggle.addEventListener("change", (e) => {
-          const on = e.detail;
-          settingsWrite(() => invoke("set_setting", { name: "filesApps", value: on })).then((s) => {
-            status.settings = s;
-            if (!on && view === "apps") go("files"); else { drawBar(); store.read(); readPhotos(); }
-          }, (x) => { fail(x); drawPane(); });
-        });
+        toggle.addEventListener("change", (e) => showApps(e.detail));
         pane.replaceChildren(head("Files settings", () => { look.set = false; }),
           el("label", { className: "fs-set" }, el("span", { className: "grow", text: "Show apps' folders" }), toggle),
           status.filesFolder ? el("c-button", { label: "Show in the file manager", variant: "secondary", size: "small", onclick: () => { look.set = false; go("filesSettings"); } }) : "");
@@ -520,8 +531,8 @@ export const files = {
         else { const asked = history = { of, list: [] }; store.versions(t).then((list) => { asked.list = list; if (past.isConnected) show(); }, () => { if (history === asked) history = null; }); }
       }
       const fact = (k, v) => (v ? el("div", { className: "fact" }, el("span", { text: k }), el("span", { text: v })) : null);
-      pane.replaceChildren(head(base(t.name), close),
-        el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(t.id ? "Taken" : view === "trash" ? "Deleted" : "Changed", t.time ? when(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : "My files"))), past);
+      pane.replaceChildren(head(called(t.name, view), close),
+        el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(t.app === "photos" && t.id ? "Taken" : t.id ? "Added" : view === "trash" ? "Deleted" : "Changed", t.time ? moment(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : "My files"))), past);
     };
     // a press that began on something ends on it: what is drawn meanwhile
     // waits for the pointer to go up
@@ -651,7 +662,7 @@ export const files = {
       if (from) from = now(from);
     });
     this.leave = () => { this.first = null; unwatch(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
-    this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } if (services.includes("photos")) readPhotos(); };
+    this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } if (["photos", "movies", "music"].some((x) => services.includes(x))) readNamed(); };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });
       else if (view !== "mine") go("files");
@@ -690,7 +701,7 @@ export const files = {
     parts().catch(fail);
     draw();
     store.read();
-    readPhotos();
+    readNamed();
     if (!key) store.look();
     if (view === "trash") store.readTrash();
     return page;

@@ -11,8 +11,9 @@ const seen = new Map(); // by space: { things, folders, apps }
 const asked = new Set(); // changes the device has not answered yet
 let gone = null; // Trash, read last
 let photosAt = null; // where Photos' own pictures are, in this unlocking
-let photos = null; // Photos' library by names a person reads, as Photos says them, read last
-let mixed = {}; // the apps' files, made once for each list: { of, photos, all }
+// what the apps that keep letters for names have, by names a person reads, as each says them, read last: by app
+let readable = {};
+let mixed = {}; // the apps' files, made once for each list: { of, readable, all }
 const unread = new Map(); // why a list never read could not be: by space, and "trash"
 let undone = null; // the last delete or move, and what takes it back: { count, name, did, back, answer }
 let line = Promise.resolve();
@@ -28,7 +29,7 @@ export async function known(t) {
   return t.time === undefined ? list()?.things.find((x) => x.name === t.name) ?? t : t;
 }
 // a photo of the library has its small picture in Photos
-export const tileOf = (t) => (t.id ? photosAt && `${photosAt}g/${t.id}` : address("ft", t));
+export const tileOf = (t) => (t.app === "photos" ? photosAt && t.id && `${photosAt}g/${t.id}` : address("ft", t));
 export const pictureOf = (t) => address("fp", t);
 export const bytesOf = (t) => address("fv", t);
 let sending = null; // files on their way in, read last
@@ -37,7 +38,7 @@ let cut = null; // how far the uploads were that a lock ended, until it is close
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = photos = photosAt = undone = sending = token = cut = null; mixed = {}; reads++; locks++; held(); });
+addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = photosAt = undone = sending = token = cut = null; readable = {}; mixed = {}; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
 // still to come in or go out: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
@@ -54,11 +55,12 @@ export const within = (name, folder) => name === folder || name.startsWith(`${fo
 export const spaceKey = () => currentSpace()?.id ?? "";
 export const list = () => seen.get(spaceKey()) ?? null;
 export const trash = () => gone;
-// the apps' files. What Photos keeps has letters for names: its photos stand
-// for it, by their own names
+// the apps' files. What Photos, Movies and Music keep has letters for names:
+// their photos, films and songs stand for it, by their own names
+const NAMED = ["photos", "movies", "music"];
 export function apps() {
   const of = list()?.apps ?? [];
-  if (mixed.of !== of || mixed.photos !== photos) mixed = { of, photos, all: [...of.filter((t) => t.app !== "photos"), ...(photos ?? [])] };
+  if (mixed.of !== of || mixed.readable !== readable) mixed = { of, readable, all: [...of.filter((t) => !NAMED.includes(t.app)), ...Object.values(readable).flat()] };
   return mixed.all;
 }
 export const why = (inTrash) => unread.get(inTrash ? "trash" : spaceKey());
@@ -139,14 +141,16 @@ export async function read(bySent) {
   } catch (e) { if (mine === reads) missed(key, seen.has(key), e); }
 }
 
-export async function readPhotos() {
+// `on`: whether an app is there for this person. Each stands as soon as it answers
+export function readNamed(on) {
   const mine = locks;
-  try {
-    const [l, s] = await Promise.all(["named", "session"].map((d) => invoke("photos", { action: { do: d } })));
-    if (mine !== locks) return;
-    photosAt = `${scheme}${s.token}/`;
-    photos = l.map((t) => ({ ...t, app: "photos" })); tell();
-  } catch (e) { if (mine === locks) fail(e); }
+  for (const app of NAMED.filter(on)) {
+    Promise.all(["named", ...(app === "photos" ? ["session"] : [])].map((d) => invoke(app, { action: { do: d } }))).then(([l, s]) => {
+      if (mine !== locks) return;
+      if (s) photosAt = `${scheme}${s.token}/`;
+      readable = { ...readable, [app]: l.map((t) => ({ ...t, app })) }; tell();
+    }).catch((e) => { if (mine === locks) fail(e); });
+  }
 }
 
 export async function readTrash() {

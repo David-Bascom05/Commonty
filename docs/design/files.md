@@ -91,6 +91,16 @@ file. A new viewer is one line in `kinds.js`.
   are told apart by a number, the earlier taken first. Nothing stored is
   renamed. Hidden photos and Trash are left out. One opens in Photos' viewer
   with nothing there that changes it.
+- Movies and Music the same way (`movies_named.rs`, `music_named.rs`): a film
+  is `Movies/Arrival (2016)/<its file's name>`, an episode is in
+  `Movies/<show>/Season 1`, a song is `Music/<artist>/<album>/01 <title>`, by
+  its tags as last edited. The first added keeps the plain name. Trash and the
+  apps' own records are left out. One opens in Movies or Music.
+- A search that finds nothing offers to show the apps' folders: a photo added
+  in Photos is looked for in Files too. New is beside every list of the
+  person's own; from a search, Recent or Trash it puts things in My files.
+- A folder has the size of what is in it. Today's files have their hour. In
+  the grid and on a phone, where no columns are, Sort is a menu.
 - Names and lists are dropped at a lock.
 - Nothing is drawn over a name being typed or things being carried.
 
