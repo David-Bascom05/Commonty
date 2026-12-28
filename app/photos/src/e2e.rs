@@ -674,11 +674,15 @@ fn a_phones_new_photos_go_up_by_themselves_as_the_person_set_it() {
     set(serde_json::json!({ "on": true }));
     d.phone_backup_pass(&phone, now);
     assert_eq!((names(), phone.lists.load(std::sync::atomic::Ordering::SeqCst)), (0, 0));
-    // allowed: the camera's, not the screenshots
+    // allowed: the camera's, not the screenshots. The page that asked says at
+    // once that a pass is due, and once only
+    assert_eq!(d.phone_backup_view(&phone).unwrap()["anew"], false);
     phone.says(|n| n.allowed = "all".into());
+    assert_eq!(d.phone_backup_view(&phone).unwrap()["anew"], true);
     d.phone_backup_pass(&phone, now);
     assert_eq!(names(), 1);
     let v = d.phone_backup_view(&phone).unwrap();
+    assert_eq!(v["anew"], false);
     assert_eq!((&v["total"], &v["there"], &v["waits"]), (&1.into(), &1.into(), &serde_json::Value::Null), "{v}");
     assert_eq!(v["folders"], serde_json::json!([
         { "at": 0, "name": "Camera", "camera": true, "count": 1, "on": true }, { "at": 1, "name": "Screenshots", "camera": false, "count": 1, "on": false }]));

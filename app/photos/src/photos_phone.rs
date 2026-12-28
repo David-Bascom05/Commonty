@@ -102,11 +102,12 @@ fn change<T: Default + Serialize + for<'a> Deserialize<'a>>(device: &Device, nam
 }
 
 // the gallery, listed again only when something in it changed; and folders
-// not seen before: the camera's are backed up, others wait for the person
-fn gallery(device: &Device, sitting: &Sitting, phone: &dyn Phone, now: &Now) -> Result<Arc<Vec<Listed>>, String> {
-    if now.allowed == "none" { return Ok(Arc::default()); }
+// not seen before: the camera's are backed up, others wait for the person.
+// The second is whether it was listed anew
+fn gallery(device: &Device, sitting: &Sitting, phone: &dyn Phone, now: &Now) -> Result<(Arc<Vec<Listed>>, bool), String> {
+    if now.allowed == "none" { return Ok(Default::default()); }
     let kept = sitting.memory(|g: &mut Gallery| g.clone()).ok_or("locked")?;
-    if !now.mark.is_empty() && kept.mark == now.mark { return Ok(kept.listed); }
+    if !now.mark.is_empty() && kept.mark == now.mark { return Ok((kept.listed, false)); }
     let listed = Arc::new(phone.list()?);
     let sent: Watched = read(device, SENT)?;
     let folders: BTreeSet<&PathBuf> = listed.iter().map(|l| &l.folder).collect();
@@ -117,7 +118,7 @@ fn gallery(device: &Device, sitting: &Sitting, phone: &dyn Phone, now: &Now) -> 
         change(device, SENT, |w: &mut Watched| w.add(new))?;
     }
     sitting.memory(|g: &mut Gallery| *g = Gallery { mark: now.mark.clone(), listed: listed.clone() });
-    Ok(listed)
+    Ok((listed, true))
 }
 
 // why nothing goes up now, if so
@@ -132,12 +133,14 @@ pub trait PhotosPhoneExt {
 }
 
 impl PhotosPhoneExt for Device {
-    /// The settings, the gallery's folders and how far the backup is.
+    /// The settings, the gallery's folders and how far the backup is. `anew`:
+    /// the phone just let the gallery be read, or something in it changed, so
+    /// a pass is due now.
     fn phone_backup_view(&self, phone: &dyn Phone) -> Result<Value, String> {
         self.photos_unlocked()?;
         let sitting = self.this_sitting().ok_or("locked")?;
         let now = phone.now()?;
-        let listed = gallery(self, &sitting, phone, &now)?;
+        let (listed, anew) = gallery(self, &sitting, phone, &now)?;
         let (s, sent): (Settings, Watched) = (read(self, SETTINGS)?, read(self, SENT)?);
         let running = sitting.memory(|r: &mut Running| r.0.on).ok_or("locked")?;
         let (mut total, mut there) = (0, 0);
@@ -156,7 +159,7 @@ impl PhotosPhoneExt for Device {
         // the camera first, then those with the most in them
         folders.sort_by_key(|f| (!f["camera"].as_bool().unwrap_or(false), std::cmp::Reverse(f["count"].as_u64())));
         Ok(json!({ "phone": true, "allowed": now.allowed, "on": s.on, "wifi": s.wifi, "charging": s.charging, "folders": folders,
-            "running": running, "total": total, "there": there, "waits": waits(&s, &now) }))
+            "running": running, "anew": anew && s.on, "total": total, "there": there, "waits": waits(&s, &now) }))
     }
 
     /// `on`, `wifi`, `charging`, or the folder `at` with `chosen`.
@@ -190,7 +193,7 @@ impl PhotosPhoneExt for Device {
         let once = || {
             // off, nothing of the gallery is read
             if !read::<Settings>(self, SETTINGS)?.on { return Ok(true); }
-            let listed = gallery(self, &sitting, phone, &phone.now()?)?;
+            let (listed, _) = gallery(self, &sitting, phone, &phone.now()?)?;
             // read after it: the folders just seen are in both
             let (set, mut sent) = (read(self, SETTINGS)?, read::<Watched>(self, SENT)?);
             let app = Backup { device: self, sitting: &sitting, phone, set };

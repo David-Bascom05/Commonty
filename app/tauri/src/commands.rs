@@ -734,7 +734,13 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // is used once in memory
         // backup from this computer (photos_backup.rs) or this phone (photos_phone.rs)
         #[cfg(target_os = "android")]
-        Some("backupView") => device.phone_backup_view(&commonty_app_photos::photos_phone::ThisPhone),
+        Some("backupView") => {
+            use commonty_app_photos::photos_phone::{send, ThisPhone};
+            let view = device.phone_backup_view(&ThisPhone)?;
+            // the person just answered Android's question, or took a photo
+            if view["anew"] == true { send(&device); }
+            Ok(view)
+        }
         #[cfg(target_os = "android")]
         Some("backupSet") => {
             use commonty_app_photos::photos_phone::{send, ThisPhone};
