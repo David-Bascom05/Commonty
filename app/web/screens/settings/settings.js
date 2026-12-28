@@ -11,10 +11,12 @@ import { boxMeta } from "./box-meta.js";
 import { orgsTab, orgInside } from "./org.js";
 import { appsTab } from "./apps.js";
 import { networkTab } from "./network.js";
-import { keyList } from "../../shared/keys/keys.js";
+import { keyList, keysUse } from "../../shared/keys/keys.js";
 import { montyTab } from "./monty.js";
 import { mineOn, catalog, built } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
+
+keysUse({ invoke, fail, when });
 
 let lastTab = "account";
 // on a phone the sections are a list until one is opened (a tab asked for)
