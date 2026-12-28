@@ -92,12 +92,18 @@ jobs:
           exit 1
       - name: The storage guarantees, and what tests each
         run: python3 .github/storage/coverage.py | tee -a "$GITHUB_STEP_SUMMARY"
-      # the names of what passed in a run that is merged (passed.yml)
+      # the names of what passed: main's record (passed.yml), and what the green
+      # runs since then say. Without an answer, main's record alone
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/passed
           key: nix-passed-
           restore-keys: nix-passed-
+      - name: What a green run of this repository has built already
+        if: inputs.base != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/nixchecks.py record "$RUNNER_TEMP/passed/checks" || echo "::warning::the green runs were not read"
       # a complete run, which a release needs, builds all of them. Beside them
       # run the workflows', the release's, the runner's and the storage list's
       # own tests: the step is red if either is
@@ -114,7 +120,7 @@ jobs:
           cat "$RUNNER_TEMP/scripts.log"
           echo "the checks ended with $built, the scripts' own tests with $tested"
           [ "$built$tested" = 00 ]
-      # main takes it once this run is green and merged
+      # later runs take it once this run is green
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nix-passed

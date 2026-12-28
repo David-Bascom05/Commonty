@@ -1,7 +1,9 @@
-# After a merge, main takes from the merged runs the names of the flake's checks
-# that passed; every run then leaves those out (.github/nixchecks.py). Nothing
-# is built or tested. GitHub gives a run on main the caches of runs on main
-# alone; check.yml is one too, and runs the commit it is given
+# After a merge, main takes from the green runs the names of the flake's checks
+# that passed; every run then leaves those out (.github/nixchecks.py). Where no
+# run had main's very files, main builds what none of them has, once, so that
+# the changes on top of it need not, each for itself. GitHub gives a run on main
+# the caches of runs on main alone; check.yml is one too, and runs the commit it
+# is given
 name: passed
 on:
   push:
@@ -22,6 +24,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,8 +42,37 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B .github/nixchecks.py record "$RUNNER_TEMP/passed/checks"
+      - id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/nixchecks.py tested | tee -a "$GITHUB_OUTPUT"
       - if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/passed
           key: nix-passed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  missing:
+    needs: passed
+    if: github.ref == 'refs/heads/main' && needs.passed.outputs.tested == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: ./.github/actions/nix-crates
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: nix-passed-
+          restore-keys: nix-passed-
+      - run: python3 -B .github/nixchecks.py missing "$RUNNER_TEMP/passed/checks"
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: nix-passed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-built

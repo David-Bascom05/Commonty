@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # The flake's checks that are no VM test, each a derivation: one that passed,
-# in a run whose changes are on main, is not built again (docs/design/ci.md,
-# The flake's checks).
+# in a green run of this repository, merged or not, is not built again
+# (docs/design/ci.md, The flake's checks).
 #   nixchecks.py build <record> <list>   builds what the record does not name;
 #                          all green, writes what it built (os.yml, checks)
-#   nixchecks.py record <record>         on main: adds the lists of merged runs (passed.yml)
+#   nixchecks.py record <record>         adds the lists of the green runs (os.yml, passed.yml)
+#   nixchecks.py tested                  whether a green run had main's very files
+#   nixchecks.py missing <record>        on main: builds what no run has, and adds it (passed.yml)
 # A derivation's name is a hash of all it is made from, so a record stays true
 # whatever main does next. No record, or a check that does not evaluate: all
 # are built.
@@ -16,6 +18,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # test_checks_run.py holds the list complete. The last five: the Workers'
@@ -31,8 +34,10 @@ accounts-worker buckets control-worker control-way-back storage-released
 """.split()
 # how many names a record keeps, the newest, and how many runs it is made from
 KEEP, RUNS = 4000, 40
-# what decides whether a run's list is true: as on main, or the list counts for nothing
-DECIDES = [".github/workflows/os.yml", ".github/nixchecks.py", ".github/actions/nix-crates"]
+# what os.yml's checks job is made of: as on main, or the run's list counts for
+# nothing. Not the scripts' own tests, which that job runs beside the building
+DECIDES = [".github/workflows/os.yml", ".github/nixchecks.py", ".github/actions/nix-crates", ".github/no_live.py",
+           ".github/changes.py", ".github/units.py", ".github/storage/coverage.py", ".github/release/gate.py"]
 DRV = re.compile(r"/nix/store/[0-9a-z]{32}-[\w.+-]+\.drv", re.ASCII)
 
 
@@ -78,19 +83,27 @@ def git(*args):
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
 
 
-def merged(sha):
-    """Whether all a run's commit holds is on main: its commits, its merges as
-    git makes them with nothing of their own, and what decides its list"""
-    if git("cat-file", "-e", f"{sha}^{{commit}}").returncode:
-        git("fetch", "-q", "--no-tags", "--filter=blob:none", "origin", sha)
-    ahead = git("rev-list", "--parents", sha, "^HEAD")
-    if ahead.returncode:
-        return False
-    for commit, *parents in map(str.split, ahead.stdout.splitlines()):
-        plain = git("merge-tree", "--write-tree", *parents) if len(parents) == 2 else None
-        if plain is None or plain.returncode or plain.stdout.strip() != git("rev-parse", f"{commit}^{{tree}}").stdout.strip():
-            return False
-    return git("diff", "--quiet", sha, "HEAD", "--", *DECIDES).returncode == 0
+def same_rules(shas):
+    """Those of the commits whose files this job is made of are main's"""
+    # one commit deep on a runner whose clone is; never in a person's, whose history it would cut
+    shallow = ["--depth=1"] if os.environ.get("GITHUB_ACTIONS") and git("rev-parse", "--is-shallow-repository").stdout.strip() == "true" else []
+
+    def fetch(*what):
+        return git("fetch", "-q", "--no-tags", "--filter=blob:none", *shallow, "origin", *what)
+
+    def rules(commit):
+        # a name of a file and what it holds, those a commit has not left out
+        found = git("ls-tree", commit, "--", *DECIDES)
+        return found.stdout if found.returncode == 0 else ""
+
+    if fetch("+refs/heads/main:refs/remotes/origin/main").returncode:
+        return set()
+    main = rules("refs/remotes/origin/main")
+    # all at once; where GitHub has one no more, each alone
+    if shas and fetch(*shas).returncode:
+        for sha in shas:
+            fetch(sha)
+    return {s for s in shas if main and rules(s) == main}
 
 
 def counts(run):
@@ -99,23 +112,64 @@ def counts(run):
             and run["head_repository"] is not None and run["head_repository"]["id"] == run["repository"]["id"])
 
 
-def record(to):
-    repo, passed = os.environ["GITHUB_REPOSITORY"], names(to)
-    # an answer GitHub does not give ends the job: the record stays as it was
-    asked = subprocess.run(["gh", "api", f"repos/{repo}/actions/workflows/os.yml/runs?event=workflow_dispatch&status=success&per_page={RUNS}"],
+def green():
+    """The green runs whose lists count, the newest first"""
+    asked = subprocess.run(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/os.yml/runs?event=workflow_dispatch&status=success&per_page={RUNS}"],
                            check=True, stdout=subprocess.PIPE, text=True)
-    for run in reversed(json.loads(asked.stdout)["workflow_runs"]):
-        if not counts(run) or not merged(run["head_sha"]):
-            continue
-        with tempfile.TemporaryDirectory() as d:
-            got = subprocess.run(["gh", "run", "download", str(run["id"]), "-R", repo, "-n", "nix-passed", "-D", d], capture_output=True)
-            new = names(f"{d}/passed") if got.returncode == 0 else []
-        # no honest list is longer
-        new = [n for n in new if n not in passed] if len(new) <= len(CHECKS) else []
-        print(f"run {run['id']} of {run['head_sha']}: {len(new)} new", flush=True)
+    runs = [run for run in json.loads(asked.stdout)["workflow_runs"] if counts(run)]
+    same = same_rules(list(dict.fromkeys(run["head_sha"] for run in runs)))
+    return [run for run in runs if run["head_sha"] in same]
+
+
+def listed(run):
+    """What a run built, as it says; None: no list of its own came"""
+    with tempfile.TemporaryDirectory() as d:
+        got = subprocess.run(["gh", "run", "download", str(run["id"]), "-R", os.environ["GITHUB_REPOSITORY"], "-n", "nix-passed", "-D", d],
+                             capture_output=True)
+        said = names(f"{d}/passed") if got.returncode == 0 else None
+    # no honest list is longer
+    return said if said is not None and len(said) <= len(CHECKS) else None
+
+
+def record(to):
+    # an answer GitHub does not give ends this: the record stays as it was
+    passed, runs = names(to), green()
+    lists = {}
+
+    # a few at a time (no concurrent.futures: queue.py is ours here)
+    def read(mine):
+        for run in mine:
+            lists[run["id"]] = listed(run)
+    readers = [threading.Thread(target=read, args=(runs[n::8],)) for n in range(8)]
+    for t in readers:
+        t.start()
+    for t in readers:
+        t.join()
+    for run in reversed(runs):
+        said = lists.get(run["id"])
+        new = [n for n in said or [] if n not in passed]
+        print(f"run {run['id']} of {run['head_sha']}: {'no list' if said is None else f'{len(new)} new'}", flush=True)
         passed += new
     write(to, passed[-KEEP:])
 
 
+def tested():
+    """Whether a run that counts was green on the very files main holds"""
+    tree = git("rev-parse", "HEAD^{tree}").stdout.strip()
+    return any(git("rev-parse", f"{run['head_sha']}^{{tree}}").stdout.strip() == tree != "" for run in green())
+
+
+def missing(to):
+    """On main: builds once what no run has, for every later run to leave out"""
+    with tempfile.TemporaryDirectory() as d:
+        ended = build(to, f"{d}/built")
+        new = names(f"{d}/built") if ended == 0 else []
+    write(to, [*names(to), *new][-KEEP:])
+    return ended
+
+
 if __name__ == "__main__":
-    sys.exit({"build": build, "record": record}[sys.argv[1]](*sys.argv[2:]))
+    if sys.argv[1] == "tested":
+        print("tested=" + str(tested()).lower())
+        sys.exit()
+    sys.exit({"build": build, "record": record, "missing": missing}[sys.argv[1]](*sys.argv[2:]))
