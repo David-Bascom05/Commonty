@@ -1441,6 +1441,8 @@ pub(crate) mod tests {
         clock: Rc<Cell<u64>>,
     }
 
+    // a device that left, and those of its objects that count
+    type Left = (DeviceKey, HashSet<Vec<u8>>);
     // one device over it: its key, the account's chain as it knows it, and its own disk
     pub(crate) struct Mem {
         w: World,
@@ -1452,11 +1454,11 @@ pub(crate) mod tests {
         // the disk as the last put found it
         at_put: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
         // the lines of devices that left, as this one has them
-        left: Rc<RefCell<Vec<(DeviceKey, HashSet<Vec<u8>>)>>>,
+        left: Rc<RefCell<Vec<Left>>>,
     }
     impl Mem {
         // what a listed device writes down when another leaves
-        fn line_of(&self, d: DeviceKey) -> (DeviceKey, HashSet<Vec<u8>>) {
+        fn line_of(&self, d: DeviceKey) -> Left {
             let files = self.w.files.borrow();
             (d, files.iter().filter(|(p, _)| parse_object(p) == Some(d)).map(|(_, b)| b.clone()).collect())
         }
