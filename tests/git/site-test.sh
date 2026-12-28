@@ -10,7 +10,7 @@ mkdir -p "$HOME"
 # the page's files, and the Markdown, dropdown and rules tests beside them
 cp -r "$files" served
 chmod -R u+w served
-cp "$here/markdown.html" "$here/markdown-test.js" "$here/dropdowns.html" "$here/dropdowns-test.js" "$here/rules.html" "$here/rules-test.js" "$here/walk.js" served/
+cp "$here/markdown.html" "$here/markdown-test.js" "$here/dropdowns.html" "$here/dropdowns-test.js" "$here/releases.html" "$here/releases-test.js" "$here/rules.html" "$here/rules-test.js" "$here/walk.js" served/
 python3 "$here/site.py" served 8771 &
 server=$!
 trap 'kill $server' EXIT
@@ -107,6 +107,9 @@ has markdown.html 'MARKDOWN OK'
 
 show /_/dropdowns.html dropdowns.html
 has dropdowns.html 'DROPDOWNS OK'
+
+show /_/releases.html releases.html
+has releases.html 'RELEASES OK'
 
 # where each notification leads
 cp "$here/notices.html" "$here/notices-test.js" served/

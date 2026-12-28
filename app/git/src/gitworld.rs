@@ -243,6 +243,13 @@ impl World {
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
     }
 
+    /// What `push_example` pushed, tagged
+    pub fn push_tag(&self, repo: &str, tag: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["tag", tag, "main"])?;
+        self.stock_git(&work, &["push", "--quiet", &format!("commonty://{}/{repo}", self.username), tag])
+    }
+
     /// A merge of `branch` into main with `path` slipped in, forced onto `to`:
     /// the right parents, the wrong tree
     pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String> {

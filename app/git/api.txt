@@ -85,6 +85,7 @@ crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str,
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_large(&self, repo: &str, mb: usize, commits: usize, large: usize) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_part(&self, repo: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_tag(&self, repo: &str, tag: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_taller(&self, repo: &str, branch: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String>
