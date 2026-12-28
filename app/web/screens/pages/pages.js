@@ -1267,10 +1267,12 @@ async function pastTable(b) {
   const { holder, first } = databaseBox(b.page, true), d = await first();
   holder.querySelector(".dbbar").remove();
   for (const x of holder.querySelectorAll(".dburl c-iconbutton, .dbedge, .dbtick")) x.remove();
+  // (it has no field of its own before it is on the screen)
+  for (const x of holder.querySelectorAll("td c-tick")) x.replaceWith(el("span", { className: "dbval", text: x.checked ? "✓" : "" }));
   for (const x of holder.querySelectorAll("td .dbpick")) x.replaceWith(el("span", { className: "dbval" }, ...x.childNodes));
   for (const x of holder.querySelectorAll("td :is(input, textarea)")) {
-    const text = x.type === "checkbox" ? (x.checked ? "✓" : "") : x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;
-    (x.closest("c-tick") ?? x).replaceWith(el("span", { className: "dbval", text }));
+    const text = x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;
+    x.replaceWith(el("span", { className: "dbval", text }));
   }
   return el("div", { className: "blk pinset" }, el("div", { className: "pititle", text: d.title || "Untitled" }), holder);
 }
