@@ -40,6 +40,7 @@ const KIND = [
   { does: "preview", quiet: true, label: "Show preview", icon: "globe", words: "bookmark embed website card web link url youtube google maps" },
   { type: "button", label: "Button", icon: "plus", hint: "", words: "add lines repeat press action template" },
   { does: "template", label: "Template", icon: "clip", words: "ready-made boilerplate meeting notes week plan recipe trip project" },
+  { does: "show", quiet: true, label: "Show an existing table", icon: "all", words: "linked view of database source same elsewhere" },
   { group: "Photos and files", type: "attach", only: "image", label: "Photo from this device", icon: "photos", hint: "", words: "image picture pic img upload insert" },
   { type: "photo", label: "Photo from Photos", icon: "photos", hint: "", words: "image picture pic img insert" },
   { type: "attach", only: "video", quiet: true, label: "Video", icon: "film", hint: "", words: "film movie clip mp4 upload" },

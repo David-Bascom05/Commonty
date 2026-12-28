@@ -505,6 +505,25 @@ keeps Owner.
 - `/board`, `/calendar`, `/gallery`, `/list` and `/timeline` put a database
   into the page with that view first, and with the column it stands on.
 - Which view was open last is remembered on the device.
+- What a view says of one column is a part of its own too: `wide/<column>` (its
+  width), `hide/<column>` and `sum/<column>` (what is worked out under it), and
+  `order` is the columns as it has them, with those it does not name behind.
+  The name stays first and is never hidden (`layout.js`). A part that is not
+  known stays as it is.
+- An option has the colour of its place in the list, or one that was chosen:
+  `colours` in the column, by the option.
+- Several choices, people, files and a web address are columns of `text` with
+  `as` beside it (`pages_kinds.rs`), so every version shows their cells as plain
+  words. Who or which file the words stand for is in a second cell, `<column>*`,
+  with the words it was put beside. Words typed over it by an older version
+  hold, and stand for nobody. A type or an `as` that is not known is shown and
+  nothing writes into it.
+- A table shown in a second page is a line that is a link to it with the
+  property `shown`, the view it is looked at in there (`pages_shown.rs`). An
+  older version shows the link and keeps the property. The rows are the same,
+  and taking it out of the page takes nothing else.
+- Files saved by 0.14 and by main after changing such tables and pages are in
+  `app/pages/tests`, and are read in the tests.
 - Views are computed on the device from an index kept in memory: 10,000
   rows filtered and sorted within one frame (16 ms) on a laptop and four
   on a phone, the walk measuring it.

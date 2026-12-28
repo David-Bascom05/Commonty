@@ -22,7 +22,7 @@ import { MOST, along, behind, beside, border, columnAt, columns, depths, folded,
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
 // on there
-export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc", "button", "preview"];
+export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc", "button", "preview", "shown"];
 const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "code" };
 const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
 
@@ -155,7 +155,7 @@ export function editor(host) {
   function blockEl(b, mirror, index) {
     const row = rowEl(b, mirror, index);
     // (a button's words are what it says, a preview's are its title)
-    if (!CARDS.includes(b.type) || !b.text || ["button", "preview"].includes(b.type)) return row;
+    if (!CARDS.includes(b.type) || !b.text || ["button", "preview", "shown"].includes(b.type)) return row;
     delete row.dataset.id;
     return el("div", { className: "blk cardwords", dataset: { id: b.id } }, row, textEl(b, mirror));
   }

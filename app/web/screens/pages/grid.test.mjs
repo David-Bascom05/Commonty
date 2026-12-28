@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filling, goes, toneOf, valueOf } from "./grid.js";
+import { filling, goes, kindOf, namesOf, toneOf, valueOf } from "./grid.js";
 
 const columns = [{ id: "name", type: "text", name: "Name" }, { id: "n", type: "number", name: "Cost" }, { id: "s", type: "select", name: "Status", options: ["To do"] }, { id: "f", type: "formula", name: "Double" }, { id: "d", type: "date", name: "Due" }];
 const rows = [{ id: "r1", cells: { name: "Tiles", n: 3 } }, { id: "r2", cells: { name: "Paint", s: "To do" } }];
@@ -37,5 +37,20 @@ test("cells put in from one on: over what is there, on new rows, and taken back"
 });
 
 test("each option has a colour of its own", () => {
-  assert.deepEqual(["To do", "Doing", "Done", "?"].map((v) => toneOf(["To do", "Doing", "Done"], v)), ["grey", "blue", "green", "grey"]);
+  assert.deepEqual(["To do", "Doing", "Done", "?"].map((v) => toneOf({ options: ["To do", "Doing", "Done"] }, v)), ["grey", "blue", "green", "grey"]);
+});
+
+test("a later kind is told from its text, and one not known is only read", () => {
+  const tags = { type: "text", as: "choices", options: ["a"] };
+  assert.deepEqual([kindOf(tags), kindOf({ type: "text" }), kindOf({ type: "text", as: "map", unknown: true }), kindOf({ type: "number" })], ["choices", "text", "unknown", "number"]);
+  assert.deepEqual(valueOf(tags, " a, b,, a "), ["a", "b"]);
+  assert.equal(valueOf({ type: "text", as: "map", unknown: true }, "x"), undefined);
+  const { edits } = filling({ rows, columns: [{ id: "t", ...tags }] }, 0, 0, [["a, b"], ["c"]], () => "n");
+  assert.deepEqual(edits[0].def.options, ["a", "b", "c"]);
+  assert.deepEqual([namesOf([{ id: 1, name: "ann" }]), namesOf("ben"), namesOf(null), namesOf(["x"])], [["ann"], ["ben"], [], ["x"]]);
+});
+
+test("a colour that was chosen stands before the one of the place", () => {
+  const col = { options: ["a", "b"], colours: { b: "pink", a: "mud" } };
+  assert.deepEqual([toneOf(col, "a"), toneOf(col, "b"), toneOf({ options: ["constructor"], colours: {} }, "constructor")], ["grey", "pink", "grey"]);
 });
