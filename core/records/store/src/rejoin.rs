@@ -688,7 +688,7 @@ impl Store {
                 self.replica.receive(log, n, sealed);
             }
         }
-        let counted = counted || self.replica.parted_at(old, from);
+        let counted = counted || old.along(from, &self.replica).known;
         self.remake(old, from, counted)?;
         // what was only taken in, too: the new log is about to be named
         self.replica.keep().map_err(Error::Refused)

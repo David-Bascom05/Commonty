@@ -43,7 +43,7 @@ afterwards holds every change confirmed before, or opening fails and names what
 cannot be read. The same holds of what a recovery opens, less what it names.
 Rests on *Disk*, *Keys*, *One program*. Code: `replica.rs` `write`, `open`,
 `rewrite_journal`; `journal.rs`; `rejoin.rs` `switch`, `recover_locked`.
-Today: tested (`journal.rs`, `confirmed.rs`, `power.rs`, `full.rs`). **Was false**: 5, 8, 9, 74.
+Today: tested (`journal.rs`, `confirmed.rs`, `power.rs`, `full.rs`). **Was false**: 5, 8, 9, 74, 78.
 
 **A2. A change is there whole or not at all.**
 Exactly: after any stop, of each edit either all writes are held or none.
@@ -147,8 +147,8 @@ log. Where a device cannot tell whether an amount already counts, it asks.
 Only a log's own writer can write its count. **One exception**: a record put back
 while a clean-up forgets it loses what others had counted on it.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
-`own_total`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
-**Was false**: 2 (too few), 6, 28, 70, 77 (twice), 22, 41 (another's overwritten).
+`own_total`, `along`; `rejoin.rs` `remake`, `move_on`. Today: tested, in the simulator too.
+**Was false**: 2 (too few), 6, 28, 70, 77, 80, 81 (twice), 22, 41 (another's overwritten).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
@@ -241,7 +241,7 @@ counts, is made again, or waits in `unsent()`, in every case: silence, removal, 
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
 (`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
-false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70. **Known and open**: a
+false**: 2, 4, 26, 32, 37, 38, 44, 45, 46, 47, 48, 51, 52, 53, 54, 58, 60, 63, 67, 69, 70, 78, 80, 81. **Known and open**: a
 device silent for 180 days is closed while it is sending. Its next sync makes that part
 again; if its folder is lost whole before then, nobody does.
 
@@ -373,7 +373,8 @@ Exactly: on a device that belongs, `edit` ends in time that does not depend on a
 and fails only for its own disk, a change too large, a missing key or a table a newer
 app has taken over.
 Rests on *Members*. Code: `syncing.rs`, `next`, `keep_writing`. Today: tested
-(`nowait.rs`, `one_fault.rs`: each call to a box goes wrong in turn). **Was false**: 3, 5, 21, 26, 32, 71, 75.
+(`nowait.rs`, `one_fault.rs`: each call to a box goes wrong in turn; `between.rs`:
+others act at any call). **Was false**: 3, 5, 21, 26, 32, 71, 75, 79, 82.
 
 **H2. Every sync ends, and enough syncs bring everything over.**
 Exactly: with boxes that answer or fail, `sync` ends after a number of calls bounded by
@@ -434,7 +435,7 @@ false** in the app's connection: the answer unsaid was yes.
 ## The bugs mended, by what they broke
 
 1 to 11 are the hunter's numbers; from 12 on they are this page's own. The tests are
-in `hunt.rs`, `power.rs`, `killed.rs`, `threats.rs` and the simulator's `rules.rs`.
+in `hunt.rs`, `copies.rs`, `one_fault.rs`, `power.rs`, `killed.rs`, `threats.rs` and the simulator's `rules.rs`.
 Each was red before its mend.
 
 | # | Broke | In a sentence |
@@ -516,6 +517,11 @@ Each was red before its mend.
 | 75 | H1 | A device read, and wrote on, what stood on the changes of one it did not know yet. A sync broken off just after it learned of that one: its own notes were gone from the screen and it could write nothing, until the next whole sync |
 | 76 | I1 | The read copy could not be added to once, and could the next time: opened again, what was written in between was not shown until the next sync |
 | 77 | C3, E1 | Several changes made while no box answered went up joined into one. A folder put back from before that took them for another device's: the person was asked to add an amount that stood already |
+| 78 | A1, E1 | A folder put back from an early copy, and a later checkpoint settled in the middle of its first sync: of its own batches only the last was left on the box. What was written after that sync took a missing one's number, was thought sent, and was lost |
+| 79 | H1 | The same, the sync broken off there: a few writes later the device refused to write |
+| 80 | C3, E1 | A folder that had sent several changes joined into one was put back from before that. Where a checkpoint had settled over them, a play was counted twice, nobody asked |
+| 81 | C3, E1 | The same, with no checkpoint: the person was asked to add plays that stood, together with those that did not |
+| 82 | H1 | A call to a box that panicked ended the whole app, not only the sync |
 
 Two devices offering a checkpoint at once was told as an error; nothing was lost.
 

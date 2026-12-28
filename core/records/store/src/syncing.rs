@@ -73,6 +73,11 @@ impl DerefMut for Syncing<'_> {
 
 impl Drop for Syncing<'_> {
     fn drop(&mut self) {
+        // a call that panicked left it let go of: panicking here again would
+        // take the whole app down
+        if let Hold::Shared(store, held @ None) = &mut self.hold {
+            *held = Some(lock(store));
+        }
         self.syncing = false;
     }
 }
