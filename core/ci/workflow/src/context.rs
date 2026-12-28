@@ -38,6 +38,32 @@ pub struct Context {
     pub changed: Option<Vec<String>>,
 }
 
+/// What a job's `if:`, matrix and names are read with: the run's `github`,
+/// and `inputs` with a boolean or a number kept as one, as on GitHub
+/// (`github.event.inputs` holds them as text)
+pub fn roots(context: &Context, source: &[u8]) -> crate::expr::Contexts {
+    use crate::workflow::InputKind;
+    let mut c = crate::expr::Contexts::default();
+    let mut inputs = context.github["event"]["inputs"].as_object().cloned().unwrap_or_default();
+    if let Some(on) = crate::workflow::parse("run.yml", source).ok().as_ref().and_then(|w| w.trigger("workflow_dispatch")) {
+        for i in &on.inputs {
+            let Some(given) = inputs.get(&i.name).and_then(|v| v.as_str()) else { continue };
+            let typed = match i.kind {
+                InputKind::Boolean => Some(Value::Bool(given == "true")),
+                InputKind::Number => given.parse::<serde_json::Number>().ok().map(Value::Number),
+                _ => None,
+            };
+            if let Some(v) = typed {
+                inputs.insert(i.name.clone(), v);
+            }
+        }
+    }
+    c.set("github", context.github.clone());
+    c.set("inputs", Value::Object(inputs));
+    c.set("vars", serde_json::json!({}));
+    c
+}
+
 fn plain(s: &str, most: usize) -> bool {
     !s.is_empty() && s.len() <= most && !s.contains(['\0', '\n', '\r'])
 }

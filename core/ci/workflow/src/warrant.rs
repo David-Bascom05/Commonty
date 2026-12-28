@@ -180,7 +180,7 @@ impl Warrant {
             && self.ends - self.issued <= LONGEST
     }
 
-    fn job(&self, workflow: &str, job: &str) -> Option<&Job> {
+    pub fn job(&self, workflow: &str, job: &str) -> Option<&Job> {
         self.jobs.iter().find(|j| j.workflow == workflow && j.job == job)
     }
 

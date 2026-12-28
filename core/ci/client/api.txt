@@ -106,6 +106,7 @@ crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct 
 crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub sequence: u64
 crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub source: Option<Source>
 crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub standing: bool
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub waits: BTreeSet<String>
 crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub warrant: Warrant
 crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source
 crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub digest: String

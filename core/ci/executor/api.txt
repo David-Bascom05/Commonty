@@ -37,6 +37,7 @@ crate: pub mod adapter
 crate: pub mod engine
 crate: pub mod guest
 crate: pub mod runas
+crate: pub mod runner
 crate: pub mod transport
 crate: pub mod vm
 crate: pub struct AttemptStore
@@ -220,6 +221,40 @@ crate::runas: #[cfg(windows)] pub fn run(engine: &Path, arguments: &[String], re
 crate::runas: #[cfg(windows)] pub fn seal_off(tree: &Path) -> Result<(), String>
 crate::runas: pub const PASSWORD: &str
 crate::runas: pub const USER: &str
+crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At
+crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At :: Done(Conclusion, BTreeMap<String, String>)
+crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At :: Lost
+crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At :: Never
+crate::runner: #[derive(Clone, Debug, PartialEq)] pub enum At :: Running
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub environment: Option<String>
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub id: String
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub job: String
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub leg: usize
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub name: String
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub resolved: Resolved
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub runs_on: Vec<String>
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub secrets: BTreeSet<String>
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub timeout_minutes: Option<u64>
+crate::runner: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Start :: pub workflow: String
+crate::runner: impl<'a> Runner<'a>
+crate::runner: impl<'a> Runner<'a> :: pub fn conclusion(&self) -> Result<Option<Conclusion>, String>
+crate::runner: impl<'a> Runner<'a> :: pub fn follow(&mut self, order: &Order) -> Result<(), String>
+crate::runner: impl<'a> Runner<'a> :: pub fn held(&self) -> Vec<(&str, &str)>
+crate::runner: impl<'a> Runner<'a> :: pub fn open(dir: &Path, pack: &'a Pack) -> Result<Runner<'a>, String>
+crate::runner: impl<'a> Runner<'a> :: pub fn order(&self) -> u64
+crate::runner: impl<'a> Runner<'a> :: pub fn tick(&mut self, jobs: &mut dyn Jobs, here: &Here) -> Result<(), String>
+crate::runner: impl<'a> Runner<'a> :: pub fn why(&self, workflow: &str, name: &str) -> Option<&str>
+crate::runner: pub struct Here<'a>
+crate::runner: pub struct Here<'a> :: pub counts: &'a dyn Fn(&[u8; 32]) -> bool
+crate::runner: pub struct Here<'a> :: pub now: u64
+crate::runner: pub struct Here<'a> :: pub own_box: bool
+crate::runner: pub struct Here<'a> :: pub this_box: &'a str
+crate::runner: pub struct Runner<'a>
+crate::runner: pub trait Jobs
+crate::runner: pub trait Jobs :: fn at(&mut self, id: &str) -> Result<At, String>
+crate::runner: pub trait Jobs :: fn start(&mut self, s: &Start) -> Result<(), String>
+crate::runner: pub trait Jobs :: fn stop(&mut self, id: &str) -> Result<(), String>
 crate::transport: #[derive(Deserialize)] pub struct Bundle
 crate::transport: #[derive(Deserialize)] pub struct Bundle :: pub attempt: String
 crate::transport: #[derive(Deserialize)] pub struct Bundle :: pub commit: String

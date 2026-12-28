@@ -577,6 +577,40 @@ impl Graph {
         })
     }
 
+    /// Where a run that is over begins again: the jobs that did not succeed
+    /// and every job after them wait once more; what passed keeps its outputs
+    pub fn again(&self, progress: &Progress) -> Result<Progress, String> {
+        let nodes = self.nodes()?;
+        let bad = |id: &str| match progress.jobs.get(id) {
+            Some(JobState::Legs(legs)) => legs.iter().any(|l| l.done != Some(Conclusion::Success)),
+            Some(JobState::Skipped) => false,
+            _ => true,
+        };
+        let mut waits: BTreeSet<&str> = nodes.iter().map(|n| n.id.as_str()).filter(|id| bad(id)).collect();
+        loop {
+            let before = waits.len();
+            for n in nodes.iter().filter(|n| n.needs.iter().any(|d| waits.contains(d.as_str()))).collect::<Vec<_>>() {
+                waits.insert(&n.id);
+            }
+            if waits.len() == before {
+                break;
+            }
+        }
+        let mut next = Progress { cancelled: false, failed: None, ..progress.clone() };
+        for id in waits {
+            next.jobs.insert(id.into(), JobState::Waiting);
+        }
+        Ok(next)
+    }
+
+    /// Whether an earlier job's output has a say in the job's environment or
+    /// its matrix: such a job is given no secret and may write nothing
+    pub fn computed(&self, job: &str) -> bool {
+        self.nodes().ok().and_then(|n| n.into_iter().find(|n| n.id == job).map(|n| {
+            ["environment", "strategy"].iter().filter_map(|k| get(n.body, k)).any(|v| yaml_serde::to_string(v).map_or(true, |t| t.contains("needs")))
+        })).unwrap_or(true)
+    }
+
     /// The job's result as the run shows it: failed only when a job that may
     /// not fail did
     pub fn conclusion(&self, progress: &Progress) -> Result<Option<Conclusion>, String> {

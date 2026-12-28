@@ -60,8 +60,10 @@ Walls hit so far:
 Decided by David in conversation, 2026-12-26: a run has no link to the app. Once
 it is started it runs on the box, and the app is just how you see it. Built so
 far: the warrant and its rules (`core/ci/core/src/warrant.rs`,
-`core/ci/workflow/src/warrant.rs`), and the pack and the orders with all a box
-checks before it takes one (`core/ci/client/src/pack.rs`). Nothing uses them
+`core/ci/workflow/src/warrant.rs`), the pack and the orders with all a box
+checks before it takes one (`core/ci/client/src/pack.rs`), and the part of the
+box that takes one run through its jobs (`core/ci/executor/src/runner.rs`),
+without its machines, artifacts and concurrency between runs. Nothing uses them
 yet. Where another section says that a device
 sends the next job, collects a result or runs a schedule, this one replaces it
 once it is built.
@@ -114,7 +116,8 @@ Private code runs only on the owner's own boxes, public code on any box.
   works out the plan itself. Jobs with secrets run only when their device listed
   them, signed, with the push ([run-secrets.md](run-secrets.md), The job list).
 - **Attempts.** The box numbers a new attempt itself only for a job that names no
-  secret and can write nothing. Any other needs a device's order or a turn.
+  secret and can write nothing, and at most three times. Any other that was cut
+  off may have done its work already: it needs a device's order or a turn.
 - **Any device.** Today the key a box takes jobs from is on the one device that
   added it. The box instead takes the account's own devices, which it reads
   from the account's chain in the storage it already has. A removed device's
