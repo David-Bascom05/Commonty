@@ -79,6 +79,9 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
+    "app/passwords/src/passwords.rs": {
+        "a deleted entry's files: every entry, Trash and conflict copies too, was read and names them no more, still so after a sync begun since in which the boxes answered and every device's files were read": "drop_unnamed",
+    },
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
@@ -178,7 +181,7 @@ MAY = {
     "core/git/remote/src/releases.rs": {ASKED: "delete"},
     "core/git/remote/src/repo.rs": {
         OWN: "move_to_with named_in pack_reached transfer_lfs",
-        ASKED: "delete rename",
+        ASKED: "delete rename_with",
         SPENT: "send try_history try_purge",
         "everything is written and answered for in the new place": "finish_move",
         "the public copy of a repository that went private": "clean_public",
@@ -218,7 +221,7 @@ MAY = {
     "core/passwords/src/recent.rs": {ASKED: "drop_all"},
     "core/passwords/src/vault.rs": {
         CARRIES: "apply delete_version purge",
-        ASKED: "delete_folder delete_grant delete_send remove_attachment",
+        ASKED: "delete_folder delete_grant delete_send",
         OWN: "add_attachment_record",
     },
     "core/photos/store/src/library.rs": {
