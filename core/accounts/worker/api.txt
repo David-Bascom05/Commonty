@@ -797,6 +797,7 @@ crate::removed: impl Service :: pub fn roots_table(&self) -> Reply
 crate::removed: pub const POLICY_CONTEXT: &str
 crate::removed: pub const REMOVED_CONTEXT: &str
 crate::removed: pub const ROOTS_CONTEXT: &str
+crate::removed: pub fn guest_roots(st: &State) -> std::collections::BTreeMap<Key, Key>
 crate::removed: pub fn removed_roots(st: &State) -> Vec<Key>
 crate::removed: pub fn roots_by_storage(st: &State) -> std::collections::BTreeMap<Key, Key>
 crate::service: #[derive(Clone, Debug)] pub struct State

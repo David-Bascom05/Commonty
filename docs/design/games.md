@@ -224,9 +224,11 @@ What a guest's key may reach:
 - First contact, while no box knows the device: through the storage
   Worker's relay, which passes this one ask and nothing else for a key that
   is no member's. The chain in it must be at a root in force in the users
-  Worker's signed roots table and list the key that signed. At most 20 an
-  hour a device and 2,000 an hour for all guests together, counted apart
-  from members' budgets, so guests cannot spend theirs. After that the
+  Worker's signed roots table (its `guests`, apart from the members, whom
+  storage serves) and list the key that signed. At most 20 a day a device
+  and 100 a day for all guests at each box (`RELAY_GUEST`,
+  `RELAY_GUESTS_BOX`), counted apart from members' budgets, so guests cannot
+  spend theirs; a device refused at one box asks another. After that the
   device reaches the boxes through our relays.
 
 The ledger:

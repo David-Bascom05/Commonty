@@ -1422,7 +1422,7 @@ fn the_roots_table_follows_rotations_and_drops_removed_members() {
 // and the storage Worker serve, so a guest's registered root is not in it
 #[test]
 fn a_guest_is_not_in_the_roots_table() {
-    use commonty_accounts_worker::removed::roots_by_storage;
+    use commonty_accounts_worker::removed::{guest_roots, roots_by_storage};
     let mut w = World::new();
     owner_in(&mut w);
     ann_in(&mut w);
@@ -1432,6 +1432,11 @@ fn a_guest_is_not_in_the_roots_table() {
     let table = |w: &World| roots_by_storage(&check_log(fleet(), &admins(), &w.records()).unwrap());
     assert!(table(&w).contains_key(&public(60)), "a member is");
     assert!(!table(&w).contains_key(&public(70)), "a guest is not");
+    // but in the guests' own, until they are removed; no member ever is
+    let guests = |w: &World| guest_roots(&check_log(fleet(), &admins(), &w.records()).unwrap()).into_iter().collect::<Vec<_>>();
+    assert_eq!(guests(&w), vec![(public(70), public(70))]);
+    w.one(signed(&names_act(OWNER, 3, Action::Remove(public(5))), 50)).unwrap();
+    assert!(guests(&w).is_empty());
 }
 
 fn cancel_removal(account: u8, by: u8, seq: u64, key: u8) -> Signed {
