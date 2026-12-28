@@ -36,7 +36,7 @@ const APP = `(() => {
     buckets: () => ({ keys: [{ id: "K", name: "Backups", bucket: "my-backups", ends: 1.9e9, last_used: null, actions: ["get"] }] }),
     mail: (a) => (a.do === "aliases" ? [{ name: "shopping.ab2c", on: true }, { name: "bank.p4x9", on: false }] : null),
     movies: (a) => (a.do === "downloads" ? { videos: [], bytes: 0 } : { downloads: { videos: {} }, subtitles: {} }),
-    music: (a) => (a.do === "prefs" ? { songs: 1204, trash: 0 } : { supported: true, on: false }),
+    music: (a) => (a.do === "sound" ? { on: true, fade: 0, fadeMost: 12, most: 120, hz: [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], bands: Array(10).fill(0) } : a.do === "prefs" ? { songs: 1204, trash: 0 } : { supported: true, on: false }),
     pages: () => ({}), apps: () => ({ apps: {}, running: {} }),
     org: (a) => (a.do === "read" ? org : a.do === "list" ? [{ id: "o", title: "Bakery", kind: "work", role: "owner" }, { id: "p", title: "Home", kind: "family", role: "owner" }] : []),
     projects: (a) => ({ home: { me: "ann", unread: 0, mine: 0, favourites: [], teams: [{ id: "t", name: "Eng", prefix: "ENG", rung: "owner", triage: 0, views: [] }] }, team, gitFollow: { pushed: true, review: true, merged: false },
