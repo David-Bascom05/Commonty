@@ -1349,7 +1349,7 @@ export class Hold {
 const directory = (env) => env.DIRECTORY.get(env.DIRECTORY.idFromName('directory'));
 const hold = (env, account) => env.HOLD.get(env.HOLD.idFromName(account));
 
-const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD);
+const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD).toWellFormed();
 
 export async function receive(message, env) {
   const address = lower(String(message.to ?? ''));

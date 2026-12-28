@@ -916,6 +916,17 @@ test('a device leaves its push address signed; only the account\'s own devices m
   assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), undefined);
 });
 
+test('a subject cut in the middle of a character stays one the app can read', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  const m = incoming('ann@commonty.org', encoder.encode(`From: a@b.cc\r\nSubject: ${'x'.repeat(997)}\u{1F600}yy\r\n\r\nhi`));
+  await worker.email(m, env);
+  const [, [{ id }]] = await call(env, annPhone, 'list', { account: ANN });
+  const o = await messageOf(env, ANN, id);
+  const { subject } = JSON.parse(asText((await openSealed(annMail.secret, encodeSealed(o.head, o.pieces))).json));
+  assert.equal(subject, `${'x'.repeat(997)}\uFFFD`);
+});
+
 test('no message is kept whose head a box or a device would not take', async () => {
   const { env } = service();
   await publish(env, ANN_AND_BOB());
