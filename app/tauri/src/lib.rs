@@ -40,6 +40,7 @@ mod walk_computers;
 mod walk_ssh;
 mod walk_passwords;
 mod walk_emoji;
+mod walk_translate;
 mod walk_pages;
 mod walk_pdf;
 mod walk_save;
@@ -140,6 +141,7 @@ fn handler() -> Handler {
         commands::people,
         commands::explain,
         commands::files,
+        commands::translate,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
@@ -543,6 +545,9 @@ pub fn run() {
                 walk::start_android();
                 android::keystore_test();
                 android::background_test();
+                if let Ok(dir) = app.path().app_data_dir() {
+                    commonty_app_translate::phone_test(dir.join("translate"));
+                }
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());

@@ -246,7 +246,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceSwitchedHome", "__w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'david' && [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeGitAt(3)"),
 ];
 
-/// At phone width: an organisation's page, one column (before PhoneLocked)
+/// At phone width: an organisation's page, one column (after Settings, which it starts from)
 #[cfg(not(target_os = "android"))]
 pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
     "PhoneOrg",
