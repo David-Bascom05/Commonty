@@ -489,11 +489,22 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     }
     let game = |k: &Keeper| k.networks(now()).into_iter().find(|n| n.kind == Kind::Game).unwrap();
     assert!(game(&k).carries(&nk(gus.device())), "gus reaches alice's server");
-    // what a box's relay asks of a guest's key: the ledger's grant to the
-    // account whose chain lists it, for that thing only
-    assert_eq!(k.guest_reaches(&nk(gus.device()).0, &craft), Some(true));
-    assert_eq!(k.guest_reaches(&nk(gus.device()).0, &commonty_accounts_guests::game_thing(&w.alice.id(), "other")), Some(false));
-    assert_eq!(k.guest_reaches(&nk(w.alice.device()).0, &craft), Some(false));
+    // what a box's relay asks of a guest's key: on a game server's network
+    // now; a member's device is there too, and is no guest's
+    let served = |k: &Keeper| k.guest_devices(now()).into_iter().collect::<Vec<_>>();
+    assert_eq!(served(&k), [nk(gus.device()).0]);
+    // whose chain is a guest's: gus's at the root the log holds, no member's,
+    // no stranger's, and nobody's while no log is held
+    assert!(k.is_guests(&gus.chain) && !k.is_guests(&w.alice.chain) && !w.keeper().is_guests(&gus.chain));
+    assert!(!k.is_guests(&Person::new(7, &[("pc", 77)]).chain));
+    // a grant alone lets nobody through a relay: his own chain must be held
+    let without = w.keeper();
+    without.take(&w.all(), now());
+    let his = kept::chain_record(&gus.chain);
+    without.take(&recs.iter().filter(|r| **r != his).cloned().collect::<Vec<_>>(), now());
+    assert!(game(&without).carries(&nk(w.alice.device())) && served(&without).is_empty());
+    without.take(&[his], now());
+    assert_eq!(served(&without), [nk(gus.device()).0]);
     // what the Worker serves a member's device is the same record, unchanged,
     // after the whole ledger
     let read = kept::guest_records(&w.u.guests_ledger(&w.alice.id(), w.alice.device()).unwrap());
@@ -525,8 +536,7 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     let after = w.u.guest_step(&w.alice.id(), w.alice.device(), &G::Revoke { guest: hex::encode(gus.id()), thing: craft.clone() }).unwrap();
     assert!(k.take(&kept::guest_records(&after), now()).1.is_empty());
     assert!(!game(&k).carries(&nk(gus.device())));
-    assert_eq!(k.guest_reaches(&nk(gus.device()).0, &craft), Some(false));
-    assert_eq!(w.keeper().guest_reaches(&nk(gus.device()).0, &craft), None, "no ledger held, no answer");
+    assert!(served(&k).is_empty() && k.is_guests(&gus.chain), "off every server: no relay serves him, though he is a guest still");
 }
 
 // Of a server's guests the newer of the whole ledger and the server's own

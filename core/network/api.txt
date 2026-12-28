@@ -110,8 +110,9 @@ crate::kept: impl Keeper :: pub fn early_held_from(&self, from: &Sender) -> usiz
 crate::kept: impl Keeper :: pub fn facts(&self, now: u64) -> Facts
 crate::kept: impl Keeper :: pub fn for_device(&self, device: &Key, now: u64) -> Vec<Vec<u8>>
 crate::kept: impl Keeper :: pub fn forked(&self) -> Option<String>
-crate::kept: impl Keeper :: pub fn guest_reaches(&self, device: &Key, thing: &str) -> Option<bool>
+crate::kept: impl Keeper :: pub fn guest_devices(&self, now: u64) -> std::collections::HashSet<Key>
 crate::kept: impl Keeper :: pub fn invite_lists(&self) -> usize
+crate::kept: impl Keeper :: pub fn is_guests(&self, chain: &Account) -> bool
 crate::kept: impl Keeper :: pub fn log(&self) -> Vec<Record>
 crate::kept: impl Keeper :: pub fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)>
 crate::kept: impl Keeper :: pub fn networks(&self, now: u64) -> Vec<crate::rules::Network>

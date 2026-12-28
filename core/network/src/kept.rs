@@ -1174,23 +1174,22 @@ impl Keeper {
         accounts_in(&self.held(), device)
     }
 
-    /// Whether the guests ledger held grants `thing` to a guest whose newest
-    /// chain (at the log's root) lists `device`, the grant made by a member
-    /// the log still holds: what a relay asks of a guest's key. None while
-    /// no ledger is held.
-    pub fn guest_reaches(&self, device: &Key, thing: &str) -> Option<bool> {
+    /// Whether this chain is a guest's, at the root the log holds for it.
+    pub fn is_guests(&self, chain: &Account) -> bool {
         let h = self.held();
-        if h.guests.is_none() && h.guests_at.is_empty() {
-            return None;
-        }
-        let g = &h.guests_now;
         let names = &h.log.st.names;
-        let kind = |k: &Key, guest: bool| {
-            !log::is_removed(names, k)
-                && log::account_of(&names.accounts, k).is_some_and(|i| if guest { log::is_guest_account(&names.accounts[i]) } else { log::is_person(&names.accounts[i]) })
-        };
-        let accounts = accounts_in(&h, device);
-        Some(g.grants.iter().any(|x| x.thing == thing && accounts.contains(&x.guest) && kind(&x.guest, true) && kind(&x.by, false)))
+        h.log.st.signin.accounts.iter().find(|w| w.storage == chain.owner && w.root == chain.root()).is_some_and(|w| {
+            !log::is_removed(names, &w.account) && log::account_of(&names.accounts, &w.account).is_some_and(|i| log::is_guest_account(&names.accounts[i]))
+        })
+    }
+
+    /// Every guest's device that is on some game server's network now: whom
+    /// a relay serves besides members.
+    pub fn guest_devices(&self, now: u64) -> std::collections::HashSet<Key> {
+        self.networks(now)
+            .iter()
+            .flat_map(|n| n.nodes.iter().filter(|e| e.role == crate::rules::Role::Guest).map(|e| e.carrier.0))
+            .collect()
     }
 
     /// What one device may be sent: nothing unless a live member's or

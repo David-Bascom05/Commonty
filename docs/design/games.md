@@ -163,8 +163,8 @@ hack: Git's guests use it later (git.md, Who may post).
 
 ## How a guest's device reaches its server
 
-Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule and
-the ledger a server are built; the others are not yet. A guest's device gets one server's game ports
+Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule, the
+ledger a server and the relays are built; the others are not yet. A guest's device gets one server's game ports
 and what its page shows, for as long as the owner lets it, and nothing else
 of the fleet.
 
@@ -247,7 +247,8 @@ The relays:
   on some game server's network (`records::networks`: the grant, the
   inviter still a member who may invite there, the guest not removed). A
   relay with no log or no ledger serves no guest. The inviter's device need
-  not be on.
+  not be on. The box keeps the chain it is shown and passes it on, so the
+  server's own box knows the device (`relay_gate.rs`, `BoxGuests`).
 - A relay cannot hold a guest to one box (iroh forwards to any key); each
   box's own check does. What a guest gains at another box is a refused
   connection. The byte rate a key is the members'.
@@ -729,11 +730,11 @@ Built:
   out, a grant taken off), so a revoke, cancel or leave always applies and
   only an accept waits for room; a unit test pins an organisation's Read to
   joining and its Manage to settings, console and start and stop.
-- A box's relay serves a guest's key only while the guests ledger the box
-  holds grants the pass's thing to a guest whose newest chain lists the
-  key (`relay_gate.rs`, the box's network keeper as `GuestLedger`); a
-  relay with no ledger serves no guest, and a guest taken off is closed
-  at the next sweep (transport.md, Relays).
+- A box's relay serves a guest's device by its own chain, only while the
+  records the box holds have it on some game server's network
+  (`relay_gate.rs`, `Guests`); a relay with no records serves no guest, and
+  a guest taken off its last server is closed at the next sweep
+  (transport.md, Relays).
 - The Games screen (`app/web/screens/games`): the library of name tiles
   and covers with search, the ribbon (460 px, the 450 px cover standing proud, the fields
   scrolling with a fade, Start at the far right), My servers, and a
@@ -884,7 +885,8 @@ Not yet:
 
 - A guest's device reaching the fleet, and the link opening the app: designed
   (How a guest's device reaches its server), not built. Today the link is
-  pasted, and the relays still ask for a pass nothing hands to the guest.
+  pasted, and nothing tells a guest's device where its server or the relays
+  are ("My servers").
 - The whole guests ledger goes on beside the servers' records for boxes and
   apps of an earlier release, which past about 150 grants take no newer one
   (compute.md, Limits). The users Worker keeps it beside the guests' list
