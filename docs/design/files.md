@@ -107,7 +107,17 @@ file. A new viewer is one line in `kinds.js`.
 behind the window, each step by step (storage.md, Taking in a large file).
 
 - The paths come from the system's own dialog or a drop. The page names none.
-- A folder goes in whole, its empty ones too (with `ARRANGES`). A link inside it is left out.
+- The queue is also a sealed list on this device's disk
+  (`uploads_list.rs`): paths, names, answers and how far it is, never the
+  bytes. After a crash, a power cut, a lock or a restart it goes on by itself
+  at the next unlock. One that is no longer on the computer says so in its row,
+  and can be tried again when it is back.
+- The list may be behind what is in, by the quarter of a second between two
+  writes, or by what a power cut took off its end. So a file taken up again is
+  first compared with the one in storage of its name: the same bytes are in.
+- A folder goes in whole. A link inside it is never followed; an empty folder
+  is made with `ARRANGES`, and stays out without. What stays out is named at
+  the end, until the person closes the line.
 - A name already there asks in its own row: keep both, a new version, or skip.
   The others go on.
 - One that fails says why in its row, and can be tried again. So does one
@@ -117,13 +127,13 @@ behind the window, each step by step (storage.md, Taking in a large file).
   person may go on with it all the same, as some of it may be here already.
 - A sync holds nothing up: what is dropped shows at once, and goes in when the
   storage is free.
-- A lock ends the queue and forgets its names. What was in stays, and Files
-  says after the unlock how many came in: numbers, no names. Before a
-  person locks, closes or quits with files still to come in, they are asked;
-  the app locks by itself all the same.
+- A lock ends the queue in memory. Before a person locks, closes or quits
+  with files still to come in, they are asked; the app locks by itself all the
+  same.
 - The page looks at the queue by itself, and that counts as nobody's doing.
   A look changes the uploads' own rows and the line below, no other.
-- A phone's picker gives whole files in memory: 500 MB at once.
+- A phone's picker gives whole files in memory: 500 MB at once. After a lock
+  or a crash those not in yet are named, to be picked again.
 
 | What could go wrong | What holds it | Test (`uploads.rs`) |
 |---|---|---|
@@ -139,6 +149,11 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
 | a click is lost, or the page held, while many files are listed | rows stay as they are | `files-test.js` |
 | names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |
+| the app is killed in the middle of a folder: part of it is there and nothing says so | the list on the disk | `a_folder_goes_on_after_the_app_was_killed_in_the_middle`, `a_folder_not_looked_through_yet_comes_whole_after_a_crash` |
+| after a crash a file is in twice, or asked about though it is the same | it is compared with the one there | `a_list_cut_off_anywhere_puts_nothing_in_twice` |
+| what was answered or stopped is forgotten | on the disk before the page has its answer | `answers_and_a_stop_stand_after_a_crash` |
+| names of the computer's files are read off the disk | each record is sealed to the device's key | `what_a_picker_gave_is_named_after_a_crash_and_the_list_is_sealed` |
+| a link or an empty folder is left out and nobody knows | they are named at the end | `links_are_named_at_the_end_and_empty_folders_kept_or_named` |
 
 ## Opening
 
