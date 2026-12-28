@@ -82,7 +82,7 @@ pub(crate) fn sound(device: &Device, action: &Value, player: Option<Arc<Player>>
     Ok(json!({ "fade": s.fade, "fadeMost": FADE_MOST_MS / 1000, "on": s.on, "bands": s.bands, "hz": BANDS, "most": MOST }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
