@@ -665,7 +665,6 @@ pub(crate) fn refresh_library(lib: &RwLock<Music>, b: &dyn Blobs, mine: &Mine, n
 
 /// The library as the window draws it: every song, the albums and artists
 /// they group into, the person's playlists.
-#[cfg(test)]
 pub(crate) fn library_json(lib: &Music, token: &str) -> Value { shown_json(lib, lib, &|_| None, token) }
 
 /// The library `shown`, and the person's own things (`lib`): playlists hold songs of any library, and
