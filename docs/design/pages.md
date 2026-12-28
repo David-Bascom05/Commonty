@@ -1672,6 +1672,23 @@ mistake. It is no right, and refuses nothing of a device that did not know of it
 Favourites are the person's own, on any page they have. They stand in the document of the
 person's private sidebar, as a map of pages with a number for their place.
 
+### As built: how a view is drawn
+
+A view keeps each of its choices as a value of its own in the database's document, so two
+devices change two of them at once. All are optional: `by` (dates in groups by day, week,
+month or year), `lanes` (the groups' order), `shut` (those left out), `noempty`, `paint`
+(conditions, each with the `tone` its rows get; the first that holds counts), `date` and
+`until` (the columns a calendar or timeline goes from and to), `span` and `week` (a week
+in place of a month, 0 where it begins on Sunday), `scale`, `beside`, `card`, `size` and `open`.
+
+A group of filters is stored as a filter on the name: `{"prop": "name", "how": "any" or
+"all", "value": 1, "of": [filters]}`. A version that knows no groups passes over a way it
+does not know, so it shows more rows, and keeps the filter. tests/drawn-0.14.json and
+drawn-main.json, written by the code of 0.14 and of main, prove both.
+
+The app filters and sorts; the window makes the groups (groups.js), for a row may stand in
+several of them, and moving it between them changes only the value it was drawn by.
+
 ## Open
 
 - Publishing so search engines find a page (plaintext, through Sites in
