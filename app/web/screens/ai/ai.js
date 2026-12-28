@@ -9,7 +9,7 @@ import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
-import { CHATGPT, ai, answerers, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget } from "./state.js";
+import { CHATGPT, ai, answerers, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget, keyName } from "./state.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };

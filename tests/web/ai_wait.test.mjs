@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const text = readFileSync(new URL("../../app/web/screens/ai/ai.js", import.meta.url), "utf8");
-const line = (name) => text.match(new RegExp(`^const ${name} = .*;$`, "m"))[0];
+const shared = readFileSync(new URL("../../app/web/screens/ai/state.js", import.meta.url), "utf8");
+const line = (name) => (text + shared).match(new RegExp(`^(?:export )?(const ${name} = .*;)$`, "m"))[1];
 const from = text.indexOf("function waiting(");
 const code = `${["CHATGPT", "keyOf", "providerOf", "whom", "keyName"].map(line).join("\n")} ${text.slice(from, text.indexOf("\n}\n", from) + 3)}`;
 const el = (tag, props = {}, ...kids) => ({ tag, kids, isConnected: true, ...props });
