@@ -73,8 +73,10 @@ with subtest("commands, players and a backup"):
     assert "said hi" in channel({"do": "command", "line": "hi"})["ok"]["answer"]
     assert ask({"do": "players"})["ok"]["players"] == []
     saved = channel({"do": "save"})["ok"]
-    assert saved["files"] == 1, saved
-    game.succeed("test -f /home/commonty-game/saves/000000000001/world/index.html")
+    # the world and the game's settings file, and nothing its install put there
+    held = game.succeed("cd /home/commonty-game/saves/000000000001 && find . -type f ! -name .complete | sort").split()
+    assert held == ["./server.properties", "./world/index.html"], held
+    assert saved["files"] == 2, saved
     assert "error" in channel({"do": "kick", "name": "x\nstop"})
 
 with subtest("a backup out and back in a piece at a time, then rolled back to"):

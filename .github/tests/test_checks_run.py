@@ -36,7 +36,7 @@ ELSEWHERE = {
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
 BY_CARGO = {"accounts", "app-audit", "backup", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
-            "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "photos",
+            "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "people", "photos",
             "projects-monty", "provenance", "updates"}
 
 # checks no workflow runs, and why. A VM test or a name a workflow builds needs
@@ -80,6 +80,7 @@ FILES = {
     ".github/storage/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     ".github/runner/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
+    "tests/extension/details.test.mjs": (".github/tests/test_web.py", "tests/extension/details.test.mjs"),
     "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),

@@ -97,7 +97,7 @@ class Workflows(unittest.TestCase):
         vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
         self.assertNotRegex(vm, r"GH_TOKEN|github\.token|: write|cache/save")
         self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", vm), ["nix-kept-"] * 2)
-        self.assertIn("sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf", vm.split("- name: The test")[0])
+        self.assertIn("sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf", vm.split("vm-plan.py run")[0])
 
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -312,7 +312,7 @@ class Folders(unittest.TestCase):
         text = (WORKFLOWS / "app.yml").read_text()
         whole = 'python3 -B "$GITHUB_WORKSPACE/.github/test-run.py"'
         self.assertIn(whole, text)
-        self.assertEqual(self.lost(text.replace(whole, "python3 -B .github/test-run.py")), ["linux"])
+        self.assertEqual(self.lost(text.replace(whole, "python3 -B .github/test-run.py")), ["linux", "platforms"])
 
 
 if __name__ == "__main__":

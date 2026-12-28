@@ -15,6 +15,10 @@ crate-type = ["cdylib", "rlib"]
 name = "commonty-app"
 path = "src/main.rs"
 
+[features]
+# models on this device on the graphics card, through Vulkan (docs/design/ai.md): the Linux packages
+vulkan = ["commonty-app-ai/vulkan"]
+
 [build-dependencies]
 tauri-build = { version = "2.8", features = ["isolation"] }
 commonty-app-core = { path = "../core" }
@@ -36,7 +40,9 @@ commonty-app-pages = { path = "../pages" }
 commonty-shared-pdf = { path = "../shared/pdf" }
 commonty-pdf = { path = "../../core/pdf" }
 commonty-app-mail = { path = "../mail" }
+commonty-app-people = { path = "../people" }
 commonty-app-projects = { path = "../projects" }
+commonty-app-ai = { path = "../ai" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
@@ -81,6 +87,8 @@ commonty-movies-convert = { path = "../../core/movies/convert" }
 commonty-git = { path = "../../core/git/remote" }
 # Developer settings: programs on this computer use the app (docs/design/agent.md)
 commonty-agent = { path = "../agent" }
+# Commonty AI: chat, provider keys, the endpoint (docs/design/ai.md)
+commonty-ai = { path = "../../core/ai/core" }
 # the app's own connections to the boxes, straight or through the relay
 commonty-storage-net = { path = "../../core/storage/net" }
 # the one transport to the boxes (docs/design/transport.md)
@@ -128,17 +136,19 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # the page's process ending (src/webprocess.rs): the crate the window's own
 # is made of (wry's, the same version and features, nothing new in the tree)
 webkit2gtk = { version = "3.1", features = ["v2_40"] }
-# a touchpad's pinch (src/pinch.rs): the window's own toolkit, wry's version too
+# a touchpad's pinch (src/pinch.rs), a copied password (src/clipboard.rs): the window's own toolkit, wry's version too
 gtk = "0.19"
 # logind: the session locking, the computer going to sleep
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
 [target.'cfg(windows)'.dependencies]
-# the session's lock notification
+# the session's lock notification; a copied password (src/clipboard.rs)
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_RemoteDesktop",
     "Win32_UI_WindowsAndMessaging",
     # backups: the battery, and whether the network costs by the byte
@@ -156,7 +166,7 @@ objc2-foundation = { version = "0.3", features = [
     "NSOperation",
     "NSString",
 ] }
-objc2-app-kit = { version = "0.3", features = ["NSWorkspace"] }
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSWorkspace"] }
 
 [dev-dependencies]
 # tests are built given no pinned address (signin.rs)

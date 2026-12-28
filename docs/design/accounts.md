@@ -426,6 +426,19 @@ The 0.12 app, for one release:
   discovery, publishing one's own packages and rejoin requests use use.
   Clients also check pending-removal restrictions when replaying access
   history; private email holds are enforced by the users Worker.
+  The controller (computers, game servers, jobs, boxes) asks the same: from
+  the ask on, whoever asked, the device lists what the account has, stops
+  computers and game servers, pauses a box and stops or cancels jobs. It
+  starts, makes, changes, deletes, restores and grants nothing, and is told
+  why; an operation has its place by name (`authority::stays_open`), and one
+  without a place is not open. Once removed it asks nothing. What runs goes
+  on, the account's other devices ask as before, and a removal called off or
+  contested gives the device all of it back.
+  Before the controller's release of 26 December 2026, it did not look
+  whether a removal was waiting: a device asked to be removed could go on
+  making, changing and deleting computers and games, sending jobs and adding
+  boxes until its removal was finished. A device already removed could still
+  read, and cancel, the jobs it had sent itself. Both are mended since then.
 
   ```
   state of the way             use  sign-in  contest  dispute  remove  grant  redirect  witness
@@ -614,6 +627,22 @@ which lend part of a person's rung and never more (limited-keys.md).
   and no box is trusted: boxes only see ciphertext and signed records.
 - Git adds rules of its own on top of the ladder later (per-folder write
   rules, branch protection); they only ever narrow what a rung allows.
+
+Kinds of things: Files, Git, Photos and Movies have names in a record; any
+other kind has a number (`kind-4` to `kind-15`), and every version folds it the
+same way: its grants, key sets and epochs count, so all keys come out alike on
+every device, box and Worker. A version with no place for a kind does not show
+its things, and that is all: a new kind needs no step of its own before it is
+used. Versions from before this rule refuse a record that holds such a kind, so
+nobody makes the first one while any of them is in use: an app says how many
+kinds it knows when it reads a record, the users service keeps that for each
+device (written when it changes and once a week, gone with the device) and
+answers with the least among the apps of the record's people, and a box says it
+in what it tells of itself. A screen offers a new kind once all of them know it
+(`Device::takes_kind`), by itself. A change nobody here can read at all is another matter, as it may be the
+one that takes somebody out: a device leaves that record alone and goes on with
+the others, and a box gives nobody anything by it, rather than by the record as
+it was before.
 
 ### Keys follow grants
 

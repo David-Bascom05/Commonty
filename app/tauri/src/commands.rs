@@ -460,6 +460,11 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
 /// their state and their running are games.rs
 #[tauri::command(async)]
 pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    // the page a player installs a mod from
+    if action["do"] == "modPage" {
+        device.unlocked_here()?;
+        return if action["url"].as_str().is_some_and(|u| ["https://ficsit.app/mod/", "https://steamcommunity.com/sharedfiles/filedetails/?id=", "https://reforger.armaplatform.com/workshop/"].iter().any(|p| u.starts_with(p))) { open_site(&app, &action) } else { Err("not a mod's page".into()) };
+    }
     // a kept world saved where the person picks
     #[cfg(not(target_os = "android"))]
     if action["do"] == "download" {
@@ -471,6 +476,16 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
         let id = action["id"].as_str().unwrap_or_default();
         return crate::games::live().download(&crate::games::Live::new(&device), id, &action, &path);
+    }
+    // mods the person picks for a server
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "modPick" {
+        device.unlocked_here()?;
+        use tauri_plugin_dialog::DialogExt;
+        let d = app.dialog().file();
+        let picked = if action["folder"] == true { d.set_title("Add mod folders").blocking_pick_folders() } else { d.set_title("Add mods").blocking_pick_files() };
+        let paths = picked.unwrap_or_default().into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths);
     }
     // a world from another host, the zip the person picks
     #[cfg(not(target_os = "android"))]
@@ -486,7 +501,28 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     #[cfg(target_os = "android")]
     let _ = app;
-    crate::games::live().handle(std::sync::Arc::new(crate::games::Live::new(&device)), &action)
+    // the list goes without what blocked people invite this person to
+    let blocked = if action["do"] == "servers" { device.people_blocked().unwrap_or_else(|e| { eprintln!("games: whom this person blocked: {e}"); vec![] }) } else { vec![] };
+    let src: std::sync::Arc<dyn crate::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device).without(blocked));
+    // shown to friends (games.md, Friends' servers): whom the owner takes off
+    // is not let in as a friend again, which is noted first; a deleted server
+    // is shown to nobody, nor is a new one of its name
+    let own = matches!(action["do"].as_str(), Some("revoke" | "delete" | "purge"))
+        .then(|| crate::games::live().own_name(&*src, action["id"].as_str().unwrap_or_default())).flatten();
+    let list = matches!(action["do"].as_str(), Some("invite" | "revoke" | "manager")).then(|| device.privnet.one_list());
+    if let (Some(name), Some("revoke")) = (&own, action["do"].as_str()) {
+        // they are taken off whatever becomes of the note: without it they
+        // still see the server, and are not let in, for they were let in once
+        if let Err(e) = device.server_kept_from(name, action["who"].as_str().unwrap_or_default()) {
+            eprintln!("games: a person taken off is still shown the server: {e}");
+        }
+    }
+    let out = crate::games::live().handle(src, &action)?;
+    drop(list);
+    if let Some(name) = own.filter(|_| action["do"] != "revoke" && out["unsaved"] != true) {
+        device.server_deleted(&name).map_err(|e| format!("The server is deleted, but friends are still shown it: {e}"))?;
+    }
+    Ok(out)
 })}
 
 /// Guests at game servers (docs/design/games.md, Guests): a link made,
@@ -544,6 +580,14 @@ pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_
 pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.computers(&action)
 })}
+
+/// Commonty AI (docs/design/ai.md): chats, answers streamed as events,
+/// its settings. No key ever comes back to the window
+#[tauri::command(async)]
+pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    // words typed are saved even as it locks (`draft`): what was done stays done
+    device.in_one_sitting(|| commonty_app_ai::handle(&device, &action))
+}
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that
 /// used Commonty, the question showing and its answer, Stop. Turning it on
@@ -1107,11 +1151,23 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     if action["do"].as_str() == Some("openSite") {
         return open_site(&app, &action);
     }
+    // a secret copied, gone from the clipboard after a while; on a phone the page copies
+    #[cfg(desktop)]
+    if action["do"].as_str() == Some("copy") {
+        let text = zeroize::Zeroizing::new(action["text"].as_str().ok_or("copy what")?.to_string());
+        return crate::copying::copy(&app, text, crate::copying::STAYS).map(|()| serde_json::json!({ "copied": true }));
+    }
     // an export or an attachment goes where the person says, not to the window
     if let Some(name) = crate::save::of_passwords(&action) {
         return crate::save::save(&app, name, |f| crate::save::all(f, &crate::save::bytes_of(&device.passwords(&action)?)?));
     }
     device.passwords(&action)
+})}
+
+/// Friends (docs/design/people.md): asking, answering, links and who may ask
+#[tauri::command(async)]
+pub fn people(device: State<'_, Device>, action: commonty_app_people::Ask) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.people(&action)
 })}
 
 /// The private networks (docs/design/compute.md, Networking): what this
@@ -1155,6 +1211,7 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
             let (invited, managers) = (keys(&action["invited"])?, keys(&action["managers"])?);
             let account = device.account_key()?;
             let me = device.with_client(|c| Ok(c.device_key()))?;
+            let _one = p.one_list();
             p.sign_invites(&account, name, &invited, &managers, me.as_ref())?;
             Ok(serde_json::json!({ "ok": true }))
         }

@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import tomllib
 
 import units
@@ -28,6 +29,9 @@ ROOT = units.ROOT
 # how far back a pass counts: the toolchains and the runners move on
 DAYS, RUNS = 7, 100
 COMMIT = re.compile(r"[0-9a-f]{40}")
+# the step that ran a VM test, as vm-plan.py names it: the test, its part, the
+# hash of its machines
+STEP = re.compile(r"([a-z0-9-]+(?: \([\w-]+\))?) ([a-z0-9]{32})")
 
 # what decides what runs: a pass from before a change here counts for nothing,
 # but a VM test's, which its machines' hash decides
@@ -48,13 +52,15 @@ def closure(names):
 
 RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 # storage.yml tests these, in both builds, and app.yml's linux job leaves them to it
-STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport"]
+STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport",
+           "commonty-records", "commonty-records-rules", "commonty-records-store", "commonty-records-sim"]
 # what Windows and the Macs test
 DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-backup", "commonty-loopback", "commonty-passwords"))
 # core/ci's crates the Windows guest runs
 CI_WINDOWS = ["commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"]
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
-EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control", "core/updates/core", "core/ci/core"]
+EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control", "core/updates/core", "core/ci/core",
+             "core/records/rules"]
 
 # what each job that runs whole or not at all reads, by workflow and job name
 JOBS = {
@@ -112,10 +118,8 @@ AREAS = {
 IMAGE = "ci-vm-ubuntu-full"
 IMAGE_READS = ["core/ci/images/ubuntu-full", "core/ci/images/ubuntu-fetch.nix", "tests/ci/ci-vm-ubuntu-full.nix"]
 # half an hour and more each: the queue starts one only when its own files
-# change, the complete run always. Longest first, as every run starts them
+# change, the complete run always
 LONG = ["storage-mixed", "releases-restart", "releases-switch"]
-NEXT = ["public-ci-vm", "releases-now", "rollout", "ci-vm-ubuntu", "ci-ubuntu-root", "memory-vm", "watchdog-vm", "unlock", "alerts",
-        "storage-boxes"]
 # code for one desktop system: Windows and a Mac test a queued change that
 # touches a file with some, or what every system's build is made from. The
 # complete run tests every change on all of them
@@ -193,15 +197,17 @@ class Run:
     def jobs(self):
         return gh(f"actions/runs/{self.id}/jobs?per_page=100", "jobs")
 
+    @functools.cached_property
+    def vm_tests(self):
+        """What its VM tests' steps say: name -> (the hash of its machines, whether it passed)"""
+        steps = [(STEP.fullmatch(s["name"]), s["conclusion"]) for j in self.jobs for s in j.get("steps") or []]
+        return {m[1]: (m[2], ended == "success") for m, ended in steps if m and ended in ("success", "failure")}
+
     def said(self, job):
         """True, False, or None when it did not run: a matrix by its id, or one of its jobs by its name"""
         ran = [j for j in self.jobs if (j["name"] == job or j["name"].startswith(f"{job} (")) and j["conclusion"] != "skipped"]
         ended = {j["conclusion"] for j in ran}
-        if ended & {"failure", "timed_out"}:
-            return False
-        # a VM test left out for its machines ends well without its step
-        left_out = any(s["name"] == "The test" and s["conclusion"] == "skipped" for j in ran for s in j.get("steps") or [])
-        return True if ended == {"success"} and not left_out else None
+        return False if ended & {"failure", "timed_out"} else True if ended == {"success"} else None
 
 
 class History:
@@ -219,8 +225,6 @@ class History:
     def last(self, job, reads, tested=lambda run: True, decides=PLAN):
         """The newest run that says how this job ends on what it reads now, and what it said"""
         for run in self.runs:
-            if run.only and job != f"vm ({run.only})":
-                continue
             # git's answer first: it costs nothing, GitHub's a call a run
             differ = between(run.sha, self.head)
             if differ is None or needs(differ, [*reads, *decides]):
@@ -229,6 +233,20 @@ class History:
             if said is not None and tested(run):
                 return run, said
         return None, False
+
+    def vm_tests(self):
+        """The runs whose VM tests ran as they would now, the newest first"""
+        some = [r for r in self.runs if (d := between(r.sha, self.head)) is not None and not needs(d, VM_JOB)]
+        # a call a run, a few at a time (no concurrent.futures: queue.py is ours here)
+        def read(mine):
+            for r in mine:
+                r.vm_tests
+        readers = [threading.Thread(target=read, args=(some[n::8],)) for n in range(8)]
+        for t in readers:
+            t.start()
+        for t in readers:
+            t.join()
+        return some
 
     def passed(self, job, reads, tested=lambda run: True):
         return self.last(job, reads, tested)[1]
@@ -409,28 +427,33 @@ def boxes():
     """The crates a box or a VM test's machine is built from, and what their Nix files read"""
     def under(d):
         return [os.path.relpath(os.path.join(at, f), ROOT) for at, _, fs in os.walk(os.path.join(ROOT, d)) for f in fs]
-    todo = [f for d in ["os", "tests/lib"] + [f"tests/{t}" for t in {*tests().values()}] for f in under(d)]
-    read, text = set(), []
-    while todo:
-        f = os.path.normpath(todo.pop())
+    names, deps = units.graph(("dependencies", "build-dependencies"))
+    read, crates = set(), set()
+    # a package of the flake's, asked for by its name there, may hold more
+    # crates than are named where it is used
+    with open(os.path.join(ROOT, "flake.nix")) as t:
+        packages = re.findall(r"(?m)^ *([\w-]+) = [^\n]*callPackage (\./[\w./-]+)", t.read())
+    files = [f for d in ["os", "tests/lib"] + [f"tests/{t}" for t in {*tests().values()}] for f in under(d)]
+    while files:
+        f = os.path.normpath(files.pop())
         f = os.path.join(f, "default.nix") if os.path.isfile(os.path.join(ROOT, f, "default.nix")) else f
         # Cargo.nix names every crate there is
         if f in read or f in SHARED or f.startswith(".."):
             continue
         read.add(f)
-        if f.endswith(".nix") and os.path.isfile(os.path.join(ROOT, f)):
-            with open(os.path.join(ROOT, f)) as t:
-                nix = re.sub(r"(?m)#.*$", "", t.read())
-            text.append(nix)
-            todo += [os.path.join(os.path.dirname(f), p) for p in re.findall(r"(?<![\w$}])(\.\.?/[\w./-]+)", nix)]
-    names, deps = units.graph(("dependencies", "build-dependencies"))
-    named = {n for t in text for n in re.findall(r"(?<![\w-])commonty(?:-[a-z0-9]+)*(?![\w-])", t)}
-    todo, crates = [d for d, n in names.items() if n in named], set()
-    while todo:
-        d = todo.pop()
-        if d not in crates:
-            crates.add(d)
-            todo += deps[d]
+        if not f.endswith(".nix") or not os.path.isfile(os.path.join(ROOT, f)):
+            continue
+        with open(os.path.join(ROOT, f)) as t:
+            nix = re.sub(r"(?m)#.*$", "", t.read())
+        files += [os.path.join(os.path.dirname(f), p) for p in re.findall(r"(?<![\w$}])(\.\.?/[\w./-]+)", nix)]
+        files += [p for name, p in packages if re.search(rf"\.{name}(?![\w-])", nix)]
+        named = {*re.findall(r"(?<![\w-])commonty(?:-[a-z0-9]+)*(?![\w-])", nix)}
+        todo = [d for d, n in names.items() if n in named]
+        while todo:
+            d = todo.pop()
+            if d not in crates:
+                crates.add(d)
+                todo += deps[d]
     return crates, read, deps
 
 
@@ -479,6 +502,25 @@ def shared(base, head, crates, own=False):
     return out
 
 
+def repinned(base, head):
+    """The Nix files that name a plain source (flake = false) whose pin a change moves; None: it changes more"""
+    lock, text = [json.loads(git("show", f"{c}:flake.lock") or "{}") for c in (base, head)], [git("show", f"{c}:flake.nix") or "" for c in (base, head)]
+    was, now = (x.pop("nodes", {}) for x in lock)
+    moved = {n for n in {*was, *now} if was.get(n) != now.get(n)}
+    if not moved or lock[0] != lock[1] or not all(was.get(n, {}).get("flake") is now.get(n, {}).get("flake") is False for n in moved):
+        return None
+    for n in moved:
+        # every reader is found by the name, so the lock's has to be the flake's
+        if now["root"]["inputs"].get(n) != n:
+            return None
+        text = [re.sub(rf"(?m)^    {n}\.url = .*\n", "", t) for t in text]
+    if text[0] != text[1]:
+        return None
+    names = "|".join(moved)
+    named = re.compile(rf"\binputs\.({names})\b|\(inputs\)[^;]*\b({names})\b")
+    return {f for f in (git("ls-tree", "-r", "--name-only", head) or "").splitlines() if f.endswith(".nix") and named.search(git("show", f"{head}:{f}") or "")} or None
+
+
 def areas(files):
     """The folders of VM tests a change starts; None: all of them"""
     files = [f for f in files if not needs([f], NOTES)]
@@ -516,45 +558,68 @@ def unplaced(f):
     return {a for p in hits if p for a in AREAS[p]} or None
 
 
+def unread(files):
+    """Those no VM test's machine is made from. A test is worked out in a tree
+    without them (vm-plan.py), so one that is read after all fails there"""
+    crates, read, _ = boxes()
+    site = [f"app/{p}" for p in re.findall(r"\$\{\./([^}]+)\}", open(os.path.join(ROOT, "app/git-site.nix")).read())]
+
+    def out(f):
+        if needs([f], VM_JOB + ["*Cargo.toml", "*.nix"]):
+            return False
+        if needs([f], ["docs", "proofs", ".github"]):
+            return True
+        if needs([f], [*site, *read]):
+            return False
+        unit = units.unit_of(f, DIRS.values())
+        return unit not in crates if unit else f.startswith("app/")
+    return [f for f in files if out(f)]
+
+
 def vm(base, head):
     if os.environ.get("ONLY"):
-        return {"vm": json.dumps(jobs_of([{"check": os.environ["ONLY"], "same": []}], tests()))}
+        return {"vm": json.dumps([{**t, "same": [], "passed": []} for t in parts_of([os.environ["ONLY"]], tests())])}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
         changed = redefined(base, head) if "tests/default.nix" in files else set()
+        readers = repinned(base, head) if {*files} & {"flake.nix", "flake.lock"} else set()
+        if readers is not None:
+            files = [f for f in files if f not in ("flake.nix", "flake.lock")]
         rest = [f for f in files if f not in ["tests/default.nix"] + SHARED]
+        if readers:
+            rest += sorted(readers - {"tests/default.nix"})
         # Cargo.nix is made from the lock and the manifests; alone, by another crate2nix
         reached = shared(base, head, boxes()[0]) if {*files} & {*SHARED[:2]} else None if "Cargo.nix" in files and not needs(files, ["*Cargo.toml"]) else set()
         some = None if changed is None or reached is None else areas(rest + [f"{d}/Cargo.lock" for d in reached])
         own = (changed or set()) | {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
         names = [n for n in names if n in own or n not in LONG and (some is None or all_tests[n] in some)]
         names += [IMAGE] if needs(files, IMAGE_READS) else []
-    first = [IMAGE] + LONG + NEXT
-    out = []
-    for n in sorted(names, key=lambda n: first.index(n) if n in first else len(first)):
-        # the plan does not decide whether an earlier pass is this test's: that
-        # its machines have the same hash does, evaluated in its job
-        run, said = past.last(f"vm ({n})", VM_JOB, decides=[])
-        since = between(run.sha, head) if said else []
-        if said and not needs(since, PLAN) and not [f for f in since if not needs([f], NOTES + [".github"])]:
-            continue
-        # not run where the test's machines are the same (vm-plan.py): before
-        # the change, and where it passed
-        same = [base] if base and not needs(files, VM_JOB) else []
-        out.append({"check": n, "same": same + ([run.sha] if said else [])})
-    return {"vm": json.dumps(jobs_of(out, all_tests))}
+    runs, out = past.vm_tests(), []
+    for t in parts_of(sorted(names), all_tests):
+        said = [(r, *r.vm_tests[t["name"]]) for r in runs if r.only in (None, t["check"]) and t["name"] in r.vm_tests]
+        if said and said[0][2]:
+            since = between(said[0][0].sha, head)
+            if not {f for f in since if not needs([f], NOTES)} - {*unread(since)}:
+                continue
+        # else its machines decide (vm-plan.py): where they have a hash whose
+        # newest result is a pass, or are those from before the change
+        newest = {}
+        for _, machines, passed in said:
+            newest.setdefault(machines, passed)
+        out.append({**t, "same": [base] if base and not needs(files, VM_JOB) else [], "passed": [m for m, passed in newest.items() if passed]})
+    return {"vm": json.dumps(out)}
 
 
-def jobs_of(asked, folders):
-    """A job a test, or one a part where its .nix lists `parts`"""
+def parts_of(names, folders):
+    """What runs by itself: a test, or a part of one whose .nix lists `parts`"""
     out = []
-    for t in asked:
-        name, text = t["check"], ""
+    for name in names:
+        text = ""
         with contextlib.suppress(OSError, KeyError), open(os.path.join(ROOT, f"tests/{folders[name]}/{name}.nix")) as f:
             text = f.read()
         parts = re.search(r"(?m)^  parts = \[([^\]]*)\];", text)
-        out += [{**t, "part": p} for p in (re.findall(r'"([\w-]+)"', parts[1]) if parts else [""])]
+        out += [{"name": f"{name} ({p})" if p else name, "check": name, "part": p} for p in (re.findall(r'"([\w-]+)"', parts[1]) if parts else [""])]
     return out
 
 

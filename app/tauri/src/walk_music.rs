@@ -50,6 +50,12 @@ pub fn set(value: &Value) {
         lists.0.push(json!({ "id": "long", "name": "Long evening", "tracks": (0..60).map(|i| SONGS[i % SONGS.len()].0).collect::<Vec<_>>(), "folder": null }));
         *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = vec![0, 1];
     }
+    // a playlist of as many songs as said, none with 0
+    if let Some(n) = value["musicMany"].as_u64() {
+        let mut lists = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+        lists.0.retain(|p| p["id"] != "many");
+        if n > 0 { lists.0.push(json!({ "id": "many", "name": "Everything", "tracks": (0..n as usize).map(|i| SONGS[i % SONGS.len()].0).collect::<Vec<_>>(), "folder": null })); }
+    }
     // a record saved on another device
     if let Some(i) = value["musicElsewhere"].as_u64() {
         SAVED.lock().unwrap_or_else(|e| e.into_inner()).push(i as usize);

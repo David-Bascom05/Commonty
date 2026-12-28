@@ -38,16 +38,34 @@ pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, Str
             return Ok(v);
         }
         let word = |k: &str| ask[k].as_str().unwrap_or_default().chars().filter(|c| !c.is_control() && !proto::hidden(*c)).take(80).collect::<String>();
+        // of a site's name every letter is shown: its end says whose it is. In
+        // ASCII, as browsers hand it, so another script's is `xn--…`
+        let site = || proto::site_name(ask["site"].as_str().unwrap_or_default()).ok_or("not a site");
         let most = ask["most"].as_u64().unwrap_or(0);
         let risk = match ask["what"].as_str() {
             Some("sites") => Risk::ManySites { most },
             Some("logins") => Risk::ManyLogins { most },
             Some("found") => Risk::ManyFound { most },
-            Some("pin") => Risk::PinLogin { login: word("name"), site: word("site") },
+            Some("details") => Risk::GiveDetails { name: word("name"), site: site()?, card: ask["card"] == true, pin: ask["pin"] == true,
+                inside: ask["inside"].as_str().map(|s| proto::site_name(s).ok_or("not a site")).transpose()?,
+                gives: ask["gives"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|g| !g.is_empty() && g.len() <= 20 && g.bytes().all(|b| b.is_ascii_lowercase() || b" -".contains(&b))).map(String::from).collect() },
+            Some("passkey") => Risk::PinPasskey { login: word("name"), site: site()? },
+            Some("newPasskey") => Risk::PinNewPasskey { login: word("name"), site: site()? },
+            Some("pin") => Risk::PinLogin { login: word("name"), site: site()? },
             _ => return Err("not a question".into()),
         };
         let yes = confirm(risk)?;
-        serve(&json!({ "do": "answered", "what": ask["what"], "yes": yes, "origin": action["origin"], "id": action["id"] }))?;
+        let mut answered = json!({ "do": "answered", "what": ask["what"], "yes": yes, "origin": action["origin"], "id": action["id"] });
+        // a passkey's PIN is for that one request
+        if !action["challenge"].is_null() {
+            answered["challenge"] = action["challenge"].clone();
+        }
+        // a card's yes for the parts that were named
+        if !action["parts"].is_null() {
+            answered["parts"] = action["parts"].clone();
+            answered["inside"] = action["inside"].clone();
+        }
+        serve(&answered)?;
         if !yes {
             return Err("not done: you said no in the Commonty app".into());
         }
@@ -94,7 +112,7 @@ pub fn host(r: &mut dyn Read, w: &mut dyn Write, address: &Path) -> io::Result<(
             Ok(v) => json!({ "n": m["n"], "ok": v }),
             // what the extension draws differently, by a word of its own
             Err(e) => {
-                let why = if e == LOCKED { "locked" } else if e == client::NOT_RUNNING { "away" } else if e == proto::PASSWORDS_CLOSED { "closed" } else { "no" };
+                let why = if e == LOCKED { "locked" } else if e == client::NOT_RUNNING { "away" } else if e == proto::PASSWORDS_CLOSED { "closed" } else if e == proto::COPY_IN_FRONT { "front" } else { "no" };
                 json!({ "n": m["n"], "error": e, "why": why })
             }
         };
@@ -181,6 +199,54 @@ mod tests {
             assert_eq!(heard[1], json!({ "do": "answered", "what": "pin", "yes": yes, "origin": "https://bank.example", "id": "a" }));
             assert_eq!((r.is_ok(), heard.len()), (yes, if yes { 3 } else { 2 }));
         }
+        // a card: always asked, with the PIN only for one that asks for it
+        for pin in [true, false] {
+            let mut n = 0;
+            let give = json!({ "do": "detail", "origin": "https://shop.example", "id": "c", "parts": ["cardNumber"] });
+            let r = asking(&give, &mut |_| {
+                n += 1;
+                Ok(if n == 1 { json!({ "ask": { "what": "details", "name": "Visa", "site": "shop.example", "card": true, "pin": pin, "gives": ["number", "expiry date", "security code"] } }) } else { json!({}) })
+            }, &mut |risk| {
+                assert_eq!((risk.always(), risk.proof(), risk.words()), (true, pin, "give shop.example your card \u{201c}Visa\u{201d}: number, expiry date and security code".into()));
+                Ok(true)
+            });
+            assert!(r.is_ok());
+        }
+        // a passkey's: for the request it was given for
+        let (sign, mut heard) = (json!({ "do": "passkey", "origin": "https://bank.example", "id": "a", "challenge": "c1" }), Vec::new());
+        let r = asking(&sign, &mut |a| {
+            heard.push(a.clone());
+            Ok(if heard.len() == 1 { json!({ "ask": { "what": "passkey", "name": "Bank", "site": "bank.example" } }) } else { json!({}) })
+        }, &mut |risk| Ok(risk == Risk::PinPasskey { login: "Bank".into(), site: "bank.example".into() }));
+        assert!(r.is_ok());
+        assert_eq!(heard[1]["challenge"], "c1");
+        // a long name is asked about whole; one that is no name, not at all
+        let long = format!("www.known-shop.com.{}xn--pypal-4ve.example", "a.".repeat(100));
+        let ask = |site: &str, risks: &mut Vec<Risk>| {
+            let site = site.to_string();
+            asking(&fill, &mut |_| Ok(json!({ "ask": { "what": "details", "name": "Visa", "site": site, "card": true, "gives": ["number"] } })), &mut |r| {
+                risks.push(r);
+                Ok(false)
+            })
+        };
+        let mut risks = Vec::new();
+        assert!(ask(&long, &mut risks).is_err());
+        assert_eq!(risks[0].words(), format!("give {long} your card \u{201c}Visa\u{201d}: number"));
+        assert_eq!(risks[0].site(), Some(("www.known-shop.com.".to_string() + &"a.".repeat(100), "xn--pypal-4ve.example".to_string())));
+        for bad in ["", "p\u{430}ypal.example", "shop.example evil", "a..b", &format!("{long}{}", ".a".repeat(40))] {
+            assert_eq!((ask(bad, &mut risks), risks.len()), (Err("not a site".into()), 1), "{bad}");
+        }
+        // a frame's: the site that gets it first, then the one it is shown on
+        let framed = json!({ "do": "detail", "origin": "https://pay.example", "inside": "https://shop.example", "id": "c", "parts": ["cardNumber"] });
+        let mut heard = Vec::new();
+        let _ = asking(&framed, &mut |a| {
+            heard.push(a.clone());
+            Ok(if heard.len() == 1 { json!({ "ask": { "what": "details", "name": "Visa", "site": "pay.example", "inside": "shop.example", "card": true, "gives": ["number"] } }) } else { json!({}) })
+        }, &mut |r| {
+            assert_eq!((r.words(), r.site().unwrap().1), ("give pay.example, shown on shop.example, your card \u{201c}Visa\u{201d}: number".into(), "pay.example".into()));
+            Ok(true)
+        });
+        assert_eq!(heard[1]["inside"], "https://shop.example");
         // one that asks for ever is given up, never served
         assert!(asking(&fill, &mut |_| Ok(json!({ "ask": { "what": "sites", "most": 30 } })), &mut |_| Ok(true)).is_err());
     }

@@ -306,7 +306,7 @@ function jobPanel() {
   const j = V.job;
   if (j.failed) {
     return el("div", { className: "panel" }, notice("warn", j.failed === "Stopped" ? "Stopped. What was uploaded is kept: the next backup skips it." : `Stopped: ${j.failed}. What was uploaded is kept.`),
-      el("div", { className: "row" }, el("span", { className: "grow" }), btn("Close", dismiss, { variant: "secondary" }), btn("Try again", () => { dismiss(); sizeFirst(); }, { icon: "retry" })));
+      el("div", { className: "row" }, el("span", { className: "grow" }), btn("Close", dismiss, { variant: "secondary" }), btn("Try again", () => { dismiss(); sizeFirst(); }, { icon: "again" })));
   }
   if (j.done) {
     const n = j.leftOutCount ?? 0;

@@ -58,6 +58,12 @@
   .mu-main { padding-bottom: max(24px, var(--corner-w) / 2); }
 }
 
+/* AI's text field, under an open chat, ends beside him; in the middle of a
+   wide window it is clear of him already, and gives way only by what lacks */
+.ai-main:not(.middle) > .ai-foot-bar { --edge-by: var(--s6); --give: clamp(0px, 2 * (var(--corner-w) - var(--edge-by)) - (100% - 760px), var(--corner-w) - var(--edge-by));
+  width: calc(100% - var(--give)); margin-right: var(--give); }
+@media (max-width: 720px) { .ai-main:not(.middle) > .ai-foot-bar { --edge-by: var(--s3); } }
+
 /* The way there, once each time he comes out; the whole scene (corner-scene)
    the first time in an app. It is in its place at once: the ::after of each
    button stays there and takes the press, under what is still on its way */
