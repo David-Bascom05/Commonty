@@ -53,8 +53,13 @@ is named with a slash after it.
   both show, and each is renamed, moved and deleted by itself.
 - A folder whose last file is moved out or deleted stays.
 - Delete answers with what brings it all back, folders too: Undo hands it in
-  again as it is; a move does too. Trash is storage's own history: a file whose newest version
-  is a deletion, until the history rules let it go.
+  again as it is; a move does too.
+- Trash is storage's own history (`Client::deleted`): each version somebody
+  deleted that nothing was made from since, until the history rules let it go. Two
+  conflict copies are two rows. Put back, each is what it was: a copy stands
+  beside the file that has its name.
+- A file changed and then renamed is shown as it was, under its old name,
+  until its new contents are on the boxes (storage's `arrival.rs`).
 - Only the person's own files, for now; not those in a shared space.
 
 | What could go wrong | What holds it | Test (`files.rs`) |
@@ -63,6 +68,8 @@ is named with a slash after it.
 | a device with it off spoils what one with it on wrote | such an entry is only read | `with_arranging_off_another_devices_new_form_is_read_and_left_as_it_is` |
 | a folder shares its place with an app's files, which move or go with it | exactly the person's files are named to storage | `an_apps_files_stay_when_the_persons_folder_of_its_name_moves` |
 | a move or a put back writes over another file | a free name is found first | `nothing_is_written_over_by_a_move_or_a_rename`, `what_was_deleted_is_in_trash_and_comes_back` |
+| something deleted is neither in the list nor in Trash: a conflict copy, or a file two devices deleted, one of which had changed it | Trash asks of each version, not of each name | storage's `tests/trash.rs`, every order on two and three devices; `a_deleted_copy_is_in_trash_by_itself_and_comes_back_as_it_was` |
+| a file is changed and renamed, and the device is lost before the contents are there | the old name's deletion waits for the new version | `a_file_changed_and_renamed_stays_until_its_contents_are_there` (storage) |
 | half of a change is done | one log record | `a_folder_is_made_renamed_moved_and_keeps_its_files`; `exactly_the_files_named_move_and_go` (storage) |
 | a name that climbs out of a folder | storage refuses it | the same |
 | a file and a folder of one name meet, from two devices | both are kept, each whole, under that name; a picked one is told apart by its slash | `a_file_and_a_folder_of_one_name_from_two_devices_are_both_kept_whole` |
