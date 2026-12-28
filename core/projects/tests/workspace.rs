@@ -223,6 +223,15 @@ fn triage_projects_cycles_and_views() {
     let cycles = c["cycles"].as_array().unwrap();
     assert_eq!(cycles.len(), 4);
     assert_eq!(cycles.iter().filter(|c| c["current"] == true).count(), 1);
+    // what one says of how it goes: under way, done, and who has what
+    let now = cycles.iter().find(|c| c["current"] == true).unwrap()["id"].clone();
+    for (title, status, who) in [("One", "done", Some("dana")), ("Two", "doing", Some("dana")), ("Three", "todo", None)] {
+        ask(&mut w, json!({ "do": "create", "team": t, "title": title, "status": status, "cycle": now, "assignee": who }));
+    }
+    let c = ask(&mut w, json!({ "do": "cycles", "team": t }));
+    let c = c["cycles"].as_array().unwrap().iter().find(|c| c["id"] == now).unwrap().clone();
+    assert_eq!((&c["issues"], &c["started"], &c["done"]), (&json!(3), &json!(1), &json!(1)));
+    assert_eq!(c["people"], json!([["dana", 1, 2], [null, 0, 1]]));
     // a view saved for the team
     ask(&mut w, json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "assignee:me", "group": "priority", "layout": "list" }));
     assert_eq!(ask(&mut w, json!({ "do": "home" }))["teams"][0]["views"][0]["name"], "Mine");
@@ -406,4 +415,25 @@ fn a_list_says_what_an_open_issue_blocks() {
     assert_eq!(blocked(&mut w), (json!(false), json!(true)));
     ask(&mut w, json!({ "do": "set", "ids": [a], "field": "status", "value": "done" }));
     assert_eq!(blocked(&mut w), (json!(false), json!(false)), "what is done blocks nothing");
+}
+
+#[test]
+fn a_teams_issues_in_parts() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let ids: Vec<String> = ["backlog", "todo", "doing", "done"]
+        .iter()
+        .map(|st| {
+            let i = ask(&mut w, json!({ "do": "create", "team": t, "title": st, "status": st }));
+            i["id"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let mut part = |scope: &str| -> Vec<String> {
+        let l = ask(&mut w, json!({ "do": "list", "team": t, "scope": scope }));
+        ids.iter().filter(|i| l["rows"].get(i.as_str()).is_some()).cloned().collect()
+    };
+    assert_eq!(part(""), ids);
+    assert_eq!(part("backlog"), ids[..1]);
+    assert_eq!(part("planned"), ids[1..3], "to do and under way");
+    assert_eq!(part("active"), ids[..3], "all that is open");
 }
