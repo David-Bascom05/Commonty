@@ -548,6 +548,11 @@ impl MailExt for Device {
         })?;
         let shown: Vec<String> = first.iter().map(|o| o.entry.id.clone()).collect();
         arrived::show(self, first);
+        // asked before the client is lent, so that no change waits for the
+        // users service
+        if !waiting.is_empty() && arrived::any_waits(self) {
+            let _ = newer.set(read_again());
+        }
         // lent, not held: the boxes and the mail service are asked over the
         // network, and nothing that only reads waits for that
         let done = self.by("mail").with_client_lent(|c| {

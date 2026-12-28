@@ -59,6 +59,10 @@ pub(crate) fn waits(d: &Device, id: &str) -> bool {
     with(d, |a| a.0.iter().any(|o| o.unchecked && o.entry.id == id))
 }
 
+pub(crate) fn any_waits(d: &Device) -> bool {
+    with(d, |a| a.0.iter().any(|o| o.unchecked))
+}
+
 /// One more whose sender cannot be checked now, unless `most` bytes of such
 /// are held already: it is on the boxes, and shown when it is checked
 pub(crate) fn wait(d: &Device, one: Option<One>, most: usize) {
