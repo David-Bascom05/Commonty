@@ -8,6 +8,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
+mod alone;
+pub use alone::{alone, Alone, LONGEST};
 mod file;
 #[cfg(any(target_os = "linux", windows, test))]
 mod long;
