@@ -2,7 +2,12 @@
 # member's laptop and two boxes of theirs in one home, with the storage and
 # users services of tests/storage/storage.nix. Sites are switched on here only;
 # no domain, tunnel or service outside is reached.
-{ inputs, self }:
+{
+  inputs,
+  self,
+  # the boxes start on the release before, which knows no sites (back.nix)
+  older ? false,
+}:
 { pkgs, lib, ... }:
 let
   boxes = [
@@ -18,14 +23,26 @@ in
     (import ../storage/storage.nix {
       inherit inputs self;
       only = boxes;
+      older = lib.optionals older boxes;
     })
   ];
   nodes =
-    lib.genAttrs boxes (
-      _:
+    lib.genAttrs (boxes ++ lib.optionals older (map (n: "${n}next") boxes)) (
+      n:
       { config, nodes, ... }:
+      let
+        new = !older || lib.hasSuffix "next" n;
+      in
       {
-        imports = [ ../../os/services/sites ];
+        imports = lib.optionals new [
+          ../../os/services/sites
+          {
+            commonty.sites = {
+              enable = true;
+              domain = "sites.example";
+            };
+          }
+        ];
         # what os/base/options.nix gives a box from the fleet's file
         options.commonty.fleet = lib.mkOption { type = lib.types.attrs; };
         config = {
@@ -36,10 +53,6 @@ in
             inherit (config.commonty.storage) usersOwner adminKeys;
             usersUrl = "http://127.0.0.1:8788";
             usersNamesKey = nodes.cloud.systemd.services.storage-worker.environment.NAMES_KEY;
-          };
-          commonty.sites = {
-            enable = true;
-            domain = "sites.example";
           };
           commonty.storage.adminKeys = [ keys.snakeOilEd25519PublicKey ];
           # the member's own boxes: no allowance is asked for
