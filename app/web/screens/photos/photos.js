@@ -1162,8 +1162,8 @@ export const photoShared = {
       };
       const invite = () => {
         if (!m.canManage || !m.others.length) return null;
-        const who = el("select", { className: "ph-select", ariaLabel: "Person" }, ...m.others.map((o) => el("option", { value: o.key, text: o.username })));
-        const rung = el("select", { className: "ph-select", ariaLabel: "What they may do" }, el("option", { value: "read", text: "Can view" }), el("option", { value: "write", text: "Can add photos" }));
+        const who = el("c-select", { bare: true, size: "small", label: "Person", options: m.others.map((o) => ({ value: o.key, label: o.username })) });
+        const rung = el("c-select", { bare: true, size: "small", label: "What they may do", options: [{ value: "read", label: "Can view" }, { value: "write", label: "Can add photos" }] });
         return el("div", { className: "ph-invite" }, el("h2", { text: "Add someone" }), el("div", { className: "ph-line" }, who, rung,
           ...(status.needsPin ? [el("c-pin", { id: "album-pin", label: "Device PIN" })] : []),
           act("Add", async () => {
@@ -1248,12 +1248,12 @@ export const photoSettings = {
   render() {
     // nothing is chosen until this device has said what is set
     let kept = 0;
-    const days = el("select", { id: "trash-days", disabled: true, onchange: async () => {
+    const days = el("c-select", { id: "trash-days", bare: true, size: "small", label: "Keep photos in Trash for", disabled: true, onchange: async () => {
       try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); kept = Number(days.value); toast("Saved"); } catch (e) { days.value = kept; fail(e); }
     } });
     ready().then(() => invoke("photos", { action: { do: "trashKept" } })).then((k) => {
       kept = k.days;
-      days.append(...[...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => el("option", { value: d, text: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days`, selected: d === kept })));
+      days.update({ value: kept, options: [...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => ({ value: d, label: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days` })) });
       days.disabled = false;
     }).catch(fail);
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
@@ -1286,7 +1286,7 @@ export const photoSettings = {
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,
         onDevice,
-        card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
+        card("Trash", el("div", { className: "ph-line" }, el("span", { text: "Keep photos in Trash for" }), days),
           el("p", { text: "Photos in Trash count against your storage until they leave it." })),
         card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
   },
