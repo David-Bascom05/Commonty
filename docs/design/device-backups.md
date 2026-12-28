@@ -358,6 +358,13 @@ freeze a moment.
   image is encrypted by Commonty like everything else. The restored volume
   comes back unencrypted, and the app on the restored machine says so at
   once and offers to turn BitLocker on there (with that machine's TPM).
+- In the code (`shadow.rs`, `pieced.rs`): a disk is put together from the
+  snapshots of its volumes and, for what is in none (the partition table, the boot
+  partition, gaps), the disk itself, read twice before and the same ever after.
+  What NTFS says is free, both in the snapshot and on the volume right after it,
+  reads as zeros, and so do the page, swap and hibernation files: they come back
+  as long as they were, and empty. The helper that has the rights is not there
+  yet, nor is Commonty's own disk writing on Windows.
 - Not in version one: dynamic disks and Storage Spaces; the app says so and
   offers a folder backup instead.
 
