@@ -69,7 +69,7 @@ impl Pages {
             let prop = a["prop"].as_str().ok_or("no prop")?;
             if prop == "name" { return Err("a template's name is its title".into()); }
             let def = self.page_doc(&db)?.schema().remove(prop).ok_or("no such column")?;
-            if def["type"] == "formula" || def["type"] == "rollup" { return Err("that column is worked out, not typed".into()); }
+            if !kinds::typed(&def) { return Err("that column is worked out, not typed".into()); }
             if !kinds::known(&def) { return Err("made by a later version of the app".into()); }
             let new = if def["type"] == "relation" { vec![(prop.to_string(), both::cell(&both::asked(&a["value"])?))] }
                 else { match kinds::cells(prop, &def, &a["value"])? { Some(l) => l, None => vec![(prop.to_string(), db::to_cell(&a["value"])?)] } };
@@ -97,7 +97,7 @@ impl Pages {
             let with = kinds::read(&mut cells, &schema);
             for (prop, c) in &cells {
                 let v = with.get(prop).cloned().unwrap_or_else(|| db::from_cell(c));
-                let typed = schema.get(prop).is_some_and(|d| kinds::known(d) && d["type"] != "formula" && d["type"] != "rollup");
+                let typed = schema.get(prop).is_some_and(|d| kinds::known(d) && kinds::typed(d));
                 if typed && !v.is_null() && v != "" { out.push(json!({ "do": "set_cell", "row": row, "prop": prop, "value": v })); }
             }
             made.push((row.to_string(), form.to_string()));

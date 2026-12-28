@@ -24,7 +24,7 @@ export const whole = (col) => (typeof col.whole === "number" && col.whole > 0 ? 
 // how much of the bar is full, 0 to 100; null where there is none to draw
 export const part = (col, n) => (["bar", "ring"].includes(col.show) && typeof n === "number" && Number.isFinite(n) ? Math.min(100, Math.max(0, (100 * n) / whole(col))) : null);
 // whether a cell shows more than the number itself
-export const dressed = (col) => col.type === "number" && Boolean(col.format || col.show);
+export const dressed = (col) => col.type === "number" && !col.as && Boolean(col.format || col.show);
 
 // the address of a mail or a telephone number in a cell, or null
 export function mailIn(text) { const t = String(text ?? "").trim(); return /^[^\s@,;<>"]+@[^\s@,;<>"]+$/.test(t) && t.length <= 320 ? t : null; }

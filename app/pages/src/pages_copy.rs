@@ -72,7 +72,8 @@ impl Pages {
         if self.find(&page).is_some() { self.copy_of(&page, Some(&rows::page_of(db, &new)))?; }
         let d = self.page_doc(db)?;
         d.add_row(&new, usize::MAX).map_err(err)?;
-        for (prop, v) in &cells { d.set_cell(&new, prop, v).map_err(err)?; }
+        for (prop, v) in cells.iter().filter(|(p, _)| linking.get(*p).is_none_or(|s| s["as"] != kinds::ID)) { d.set_cell(&new, prop, v).map_err(err)?; }
+        kinds::number(d)?;
         d.place_row(&new, Some(row)).map_err(err)?;
         // the rows it links know the copy too
         for (col, def) in linking.iter().filter(|(_, d)| d["type"] == "relation") {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filling, goes, kindOf, namesOf, toneOf, valueOf } from "./grid.js";
+import { filling, goes, kindOf, namesOf, numbered, toneOf, typed, valueOf } from "./grid.js";
 
 const columns = [{ id: "name", type: "text", name: "Name" }, { id: "n", type: "number", name: "Cost" }, { id: "s", type: "select", name: "Status", options: ["To do"] }, { id: "f", type: "formula", name: "Double" }, { id: "d", type: "date", name: "Due" }];
 const rows = [{ id: "r1", cells: { name: "Tiles", n: 3 } }, { id: "r2", cells: { name: "Paint", s: "To do" } }];
@@ -53,4 +53,11 @@ test("a later kind is told from its text, and one not known is only read", () =>
 test("a colour that was chosen stands before the one of the place", () => {
   const col = { options: ["a", "b"], colours: { b: "pink", a: "mud" } };
   assert.deepEqual([toneOf(col, "a"), toneOf(col, "b"), toneOf({ options: ["constructor"], colours: {} }, "constructor")], ["grey", "pink", "grey"]);
+});
+
+test("an ID and a button are not typed", () => {
+  const id = { id: "k", type: "number", as: "id", prefix: "T" }, b = { id: "b", type: "text", as: "button" };
+  assert.deepEqual([kindOf(id), kindOf(b), typed(id), typed(b), typed({ type: "text" }), typed({ type: "text", as: "x", unknown: true })], ["id", "button", false, false, true, false]);
+  assert.deepEqual([numbered(id, 12), numbered({ ...id, prefix: undefined }, 3), numbered(id, null)], ["T-12", "3", ""]);
+  assert.equal(valueOf(id, "5"), undefined);
 });

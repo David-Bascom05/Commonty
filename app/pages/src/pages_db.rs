@@ -86,6 +86,7 @@ pub(super) fn column_ok(def: &Value) -> Result<(), String> {
     }
     if !kinds::known(def) { return Err("not a column type".into()); }
     kinds::shown_ok(def)?;
+    kinds::own_ok(def)?;
     kinds::options_ok(def)
 }
 
@@ -345,7 +346,7 @@ impl Pages {
                 Some("set_cell") => {
                     let prop = s("prop")?;
                     let def = d.schema().get(prop).cloned().ok_or("no such column")?;
-                    if def["type"] == "formula" || def["type"] == "rollup" { return Err("that column is worked out, not typed".into()); }
+                    if !kinds::typed(&def) { return Err("that column is worked out, not typed".into()); }
                     if !kinds::known(&def) { return Err(LATER.into()); }
                     if def["type"] == "relation" {
                         let (row, l) = (s("row")?, both::asked(&e["value"])?);
@@ -391,6 +392,7 @@ impl Pages {
             }
         }
         self.touched.push(id);
+        if edits.iter().any(|e| e["do"] != "set_cell") { kinds::number(self.database(&page)?)?; }
         for (row, form) in made { self.form_page(&page, &row, &form)?; }
         self.rows_changed(&page, edits)?;
         Ok(json!({ "ok": true, "lost": lost }))

@@ -565,3 +565,5 @@
   .pages-screen .pthen { padding-bottom: 50vh; }
   .pages-screen .hitem { min-height: 44px; }
 }
+.pages-pop .dbsets { display: flex; flex-direction: column; gap: 10px; }
+.pages-pop .dbset { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); }

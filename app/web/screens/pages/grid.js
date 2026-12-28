@@ -4,7 +4,10 @@
 
 // what a column is. The later kinds are text to a version without them (`as`); one
 // that is not known here is only read
-export const kindOf = (col) => (col.unknown ? "unknown" : col.type === "text" && col.as ? col.as : col.type);
+export const kindOf = (col) => (col.unknown ? "unknown" : ["text", "number"].includes(col.type) && col.as ? col.as : col.type);
+// whether a person writes its cells
+export const typed = (col) => !["formula", "rollup", "id", "button", "unknown"].includes(kindOf(col));
+export const numbered = (col, n) => (typeof n === "number" ? `${col.prefix ? `${col.prefix}-` : ""}${n}` : "");
 // A status is a select whose options stand in three groups (`groups`: of an option, "doing" or
 // "done"). One that is in none, or in one of a later version, is still to do
 export const STAGES = [["todo", "To do"], ["doing", "In progress"], ["done", "Complete"]];
@@ -40,7 +43,7 @@ const pad = (n) => String(n).padStart(2, "0");
 // words as a column's value; undefined where they are none
 export function valueOf(col, words, linked = []) {
   const w = words.trim();
-  if (["formula", "rollup", "unknown"].includes(kindOf(col))) return undefined;
+  if (!typed(col)) return undefined;
   if (!w) return null;
   if (col.type === "number") { const n = Number(w.replace(/[\s,$€£%]/g, "")); return Number.isFinite(n) ? n : undefined; }
   if (col.type === "checkbox") return /^(true|yes|x|✓|1|on)$/i.test(w) ? true : /^(false|no|0|off)$/i.test(w) ? false : undefined;

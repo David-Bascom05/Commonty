@@ -2,7 +2,7 @@
 // any is, a bar with that stands over the table's own
 "use strict";
 
-import { kindOf } from "./grid.js";
+import { kindOf, typed } from "./grid.js";
 
 // the ticked ones once `id` is pressed: with Shift all from the one pressed last on
 export function ticks(was, ids, id, { last = null, range = false } = {}) {
@@ -22,7 +22,7 @@ export function changing(rows, col, value) {
   const to = (r, v) => ({ do: "set_cell", row: r.id, prop: col.id, value: v ?? (col.type === "relation" ? [] : null) });
   return { edits: other.map((r) => to(r, value)), back: other.map((r) => to(r, r.cells[col.id])) };
 }
-export const writeable = (columns) => columns.filter((c) => c.id !== "name" && !["formula", "rollup", "unknown"].includes(kindOf(c)));
+export const writeable = (columns) => columns.filter((c) => c.id !== "name" && typed(c));
 
 const many = (n) => (n === 1 ? "1 row" : `${n} rows`);
 

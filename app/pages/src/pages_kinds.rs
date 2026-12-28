@@ -8,13 +8,47 @@ use super::*;
 use commonty_pages_core::formula::Value as Cell;
 
 pub(super) const CHOICES: &str = "choices";
-const AS: &[&str] = &[CHOICES, "people", "url", "files", "email", "phone"];
+const AS: &[&str] = &[CHOICES, "people", "url", "files", "email", "phone", BUTTON];
+/// A row's own number, given by the table: a column of numbers to a version before it
+pub(super) const ID: &str = "id";
+/// Pressed, it sets other cells of its row (`sets`: `[{ prop, value }]`); its own cells are empty
+pub(super) const BUTTON: &str = "button";
 const MOST: usize = 50;
 
 /// Whether this version knows what the column is: it writes nothing into one it does not
 pub(super) fn known(def: &Value) -> bool {
     let kind = def["type"].as_str().unwrap_or_default();
-    db::TYPES.contains(&kind) && (def["as"].is_null() || (kind == "text" && def["as"].as_str().is_some_and(|a| AS.contains(&a))))
+    db::TYPES.contains(&kind) && (def["as"].is_null() || (kind == "number" && def["as"] == ID) || (kind == "text" && def["as"].as_str().is_some_and(|a| AS.contains(&a))))
+}
+
+/// Whether a person writes its cells
+pub(super) fn typed(def: &Value) -> bool { !matches!(def["type"].as_str(), Some("formula" | "rollup")) && def["as"] != ID && def["as"] != BUTTON }
+
+/// What an ID begins with, and what a button sets
+pub(super) fn own_ok(def: &Value) -> Result<(), String> {
+    if !(def["prefix"].is_null() || def["prefix"].as_str().is_some_and(|p| p.chars().count() <= 10 && !p.chars().any(char::is_control))) { return Err("what an ID begins with has up to 10 characters".into()); }
+    if !(def["sets"].is_null() || def["sets"].as_array().is_some_and(|l| l.len() <= 10 && l.iter().all(|x| x["prop"].as_str().is_some_and(|p| db::id_ok(p).is_ok())) && def["sets"].to_string().len() <= 20_000)) { return Err("a button sets up to 10 cells".into()); }
+    Ok(())
+}
+
+/// Each row its number: the next one for a row without, and where two devices gave the same
+/// one, the row with the first id keeps it. A deleted row's is not given again
+pub(super) fn number(d: &mut Doc) -> Result<(), String> {
+    let cols: Vec<String> = d.schema().into_iter().filter(|(_, s)| s["type"] == "number" && s["as"] == ID).map(|(k, _)| k).collect();
+    if cols.is_empty() { return Ok(()); }
+    let (order, rows, gone) = (d.order(), d.rows(), d.gone_rows());
+    for col in cols {
+        let of = |c: &BTreeMap<String, Cell>| match c.get(&col) { Some(Cell::Num(n)) if *n >= 1.0 && *n < 1e15 && n.fract() == 0.0 => Some(*n as u64), _ => None };
+        let mut next = rows.values().chain(gone.values()).filter_map(&of).max().unwrap_or(0);
+        let mut had = std::collections::BTreeSet::new();
+        // (`rows` is in the order of the ids)
+        let twice: Vec<&String> = rows.iter().filter(|(_, c)| of(c).is_some_and(|n| !had.insert(n))).map(|(r, _)| r).collect();
+        for row in twice.into_iter().chain(order.iter().filter(|r| rows.get(*r).is_some_and(|c| of(c).is_none()))) {
+            next += 1;
+            d.set_cell(row, &col, &Cell::Num(next as f64)).map_err(err)?;
+        }
+    }
+    Ok(())
 }
 
 /// What a column says of itself besides its kind: how its numbers are shown (numbers.js has the
@@ -162,6 +196,59 @@ mod tests {
     fn filled(db: &str) -> Value {
         json!([set("r1", "name", json!("Tiles")), set("r1", "c1", json!(["blue", "red"])), set("r1", "c2", people()), set("r1", "c3", json!("https://example.org/a")), set("r1", "c4", json!([{ "id": paper(db), "name": "plan, one.pdf" }])), set("r1", "c5", json!("done")),
             set("r2", "name", json!("Paint")), set("r2", "c1", json!(["red"])), set("r2", "c2", people())])
+    }
+
+    // `two`: each device sees what the other wrote only once they met
+    #[test]
+    fn every_row_has_a_number_of_its_own() {
+        let (mut ma, mut mb, _files) = crate::pages::tests::two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let db = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        let ed = |p: &mut Pages, e: Value| p.handle(&json!({ "do": "db_edit", "page": db, "edits": e }));
+        let has = |p: &mut Pages| -> BTreeMap<String, i64> { p.handle(&json!({ "do": "db_read", "page": db })).unwrap()["rows"].as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap().to_string(), r["cells"]["k"].as_f64().unwrap_or(-1.0) as i64)).collect() };
+        let is = |l: &[(&str, i64)]| -> BTreeMap<String, i64> { l.iter().map(|(r, n)| (r.to_string(), *n)).collect() };
+        // the rows there are, in their order; then each new one; a deleted one's is not given again
+        ed(&mut a, json!([{ "do": "add_row", "row": "z" }, { "do": "add_row", "row": "c" }, { "do": "add_column", "column": "k", "def": { "name": "ID", "type": "number", "as": "id", "prefix": "T" } }])).unwrap();
+        assert_eq!(has(&mut a), is(&[("z", 1), ("c", 2)]));
+        ed(&mut a, json!([{ "do": "add_row", "row": "d" }])).unwrap();
+        ed(&mut a, json!([{ "do": "delete_row", "row": "d" }])).unwrap();
+        ed(&mut a, json!([{ "do": "add_row", "row": "e" }])).unwrap();
+        assert_eq!(has(&mut a), is(&[("z", 1), ("c", 2), ("e", 4)]));
+        assert!(ed(&mut a, json!([{ "do": "set_cell", "row": "e", "prop": "k", "value": 9 }])).is_err());
+        let copy = a.handle(&json!({ "do": "duplicate", "page": db, "row": "e" })).unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(has(&mut a)[&copy], 5);
+        ed(&mut a, json!([{ "do": "delete_row", "row": copy }])).unwrap();
+        // two devices apart give the same one: once they have met, the next row made mends it, on either
+        let mut meet = |a: &mut Pages, b: &mut Pages| for _ in 0..2 { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); };
+        meet(&mut a, &mut b);
+        ed(&mut a, json!([{ "do": "add_row", "row": "g" }])).unwrap();
+        ed(&mut b, json!([{ "do": "add_row", "row": "f" }])).unwrap();
+        meet(&mut a, &mut b);
+        assert_eq!((has(&mut a)["f"], has(&mut a)["g"]), (6, 6));
+        ed(&mut a, json!([{ "do": "add_row", "row": "h" }])).unwrap();
+        ed(&mut b, json!([{ "do": "add_row", "row": "i" }])).unwrap();
+        meet(&mut a, &mut b);
+        for p in [&mut a, &mut b] { ed(p, json!([{ "do": "set_view", "view": "first", "set": { "name": "All" } }])).unwrap(); }
+        meet(&mut a, &mut b);
+        let (l, r) = (has(&mut a), has(&mut b));
+        assert_eq!(l, r);
+        assert_eq!((l["f"], l["z"], l["c"], l["e"]), (6, 1, 2, 4));
+        assert_eq!(l.values().collect::<std::collections::BTreeSet<_>>().len(), l.len(), "{l:?}");
+    }
+
+    #[test]
+    fn a_button_keeps_what_it_sets_and_holds_nothing() {
+        let mut p = crate::pages::tests::pages();
+        let db = p.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        let mut ed = |e: Value| p.handle(&json!({ "do": "db_edit", "page": db, "edits": e }));
+        let def = |sets: Value| json!([{ "do": "add_column", "column": "b", "def": { "name": "Finish", "type": "text", "as": "button", "sets": sets } }]);
+        assert!(ed(def(json!("x"))).is_err());
+        assert!(ed(def(json!([{ "prop": "../x" }]))).is_err());
+        ed(def(json!([{ "prop": "s", "value": "Done" }, { "prop": "d", "value": { "today": true } }]))).unwrap();
+        ed(json!([{ "do": "add_row", "row": "r" }])).unwrap();
+        assert!(ed(json!([{ "do": "set_cell", "row": "r", "prop": "b", "value": "x" }])).is_err());
+        let r = p.handle(&json!({ "do": "db_read", "page": db })).unwrap();
+        assert_eq!((&r["columns"][1]["sets"][1]["value"], r["columns"][1].get("unknown")), (&json!({ "today": true }), None));
     }
 
     #[test]

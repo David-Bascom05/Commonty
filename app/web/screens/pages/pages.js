@@ -23,7 +23,7 @@ import { filterBody, given, inForce, many as manyOf, paintBody, sortBody, start 
 import { ticked } from "./ticked.js";
 import { columnId, fields } from "./fields.js";
 import { base64, files, isOwn, ownName } from "./files.js";
-import { addressIn, filling, goes, isStatus, joined, kindOf, namesOf, STAGES, stageOf, toneOf } from "./grid.js";
+import { addressIn, filling, goes, isStatus, joined, kindOf, namesOf, numbered, stageOf, STAGES, toneOf, typed } from "./grid.js";
 import { dressed, mailIn, part, phoneIn, words as inWords } from "./numbers.js";
 import { turned } from "./turned.js";
 import { besideOf, heldOf, hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, wideOf } from "./layout.js";
@@ -310,10 +310,26 @@ function cellSeen(col, v, state) {
   if (kindOf(col) === "choices") return v.length ? el("span", { className: "dbtags" }, ...v.map((o) => tag(col, o))) : null;
   if (col.type === "relation") return linkedTo(state, col, v).join(", ") || null;
   if (col.type === "checkbox") return v ? `✓ ${col.name}` : null;
+  if (kindOf(col) === "id") return numbered(col, v);
   if (dressed(col)) return inWords(col, v);
   if (v.at) return whenSeen(v);
   if (v.date != null) return new Date(v.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return namesOf(v).join(", ") || null;
+}
+
+// a button of a row: the cells it sets, and Undo
+async function pressCell(page, col, row) {
+  await saveCell();
+  const d = joined(await ask({ do: "db_read", page, row: row.id, inside: true })), now = d.rows[0]?.cells;
+  if (!now) return;
+  const sets = (col.sets ?? []).filter((x) => d.columns.some((c) => c.id === x.prop && typed(c)));
+  if (!sets.length) { toast(`${col.name} sets nothing yet: choose it with Change, on the column`); return; }
+  const day = new Date(), today = { date: Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) };
+  const to = (of) => sets.map((x) => ({ do: "set_cell", row: row.id, prop: x.prop, value: of(x) ?? null }));
+  const drawn = () => { drawTables(page); beside?.fields?.draw(); view?.fields?.draw(); };
+  await ask({ do: "db_edit", page, edits: to((x) => (x.value?.today ? today : x.value)) });
+  drawn();
+  toast(`${col.name}: done`, "", () => dbEdit(page, to((x) => now[x.prop])).then(drawn, () => null)); // `dbEdit` said why
 }
 
 // a select's new option
@@ -369,6 +385,8 @@ function cellInput(page, col, row, state) {
     put = (v) => b.draw(v);
     return b;
   }
+  if (kind === "id") return el("span", { className: "dbval", text: numbered(col, cell) });
+  if (kind === "button") return el("c-button", { className: "dbdo", variant: "quiet", size: "small", label: col.name, disabled: Boolean(state.put), onclick: () => pressCell(page, col, row).catch(fail) });
   if (col.type === "rollup") return el("span", { className: "dbval", text: summedUp(col, cell) });
   if (col.type === "relation") {
     // the other database's rows, any number of them chosen
@@ -792,8 +810,8 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     try {
       await saveCell();
       const { rows } = joined(await ask({ do: "db_read", page, inside: true }));
-      const typed = !["formula", "rollup"].includes(c.type);
-      await send([{ do: "add_column", column: id, def: { ...def, name: `${c.name} (copy)`.slice(0, 80) } }, ...(typed ? rows.filter((r) => r.cells[c.id] != null).map((r) => ({ do: "set_cell", row: r.id, prop: id, value: r.cells[c.id] })) : []),
+      const has = typed(c);
+      await send([{ do: "add_column", column: id, def: { ...def, name: `${c.name} (copy)`.slice(0, 80) } }, ...(has ? rows.filter((r) => r.cells[c.id] != null).map((r) => ({ do: "set_cell", row: r.id, prop: id, value: r.cells[c.id] })) : []),
         { do: "set_view", view: state.view, set: { order: besideOf(state.columns, now(), id, c.id) } }]);
     } catch { draw(); return; } // `dbEdit` said why
     draw();
@@ -1131,7 +1149,7 @@ function linkable(page) {
   const at = tree.find((n) => n.id === page), root = rootOf(at);
   return tree.filter((n) => n.kind === "database" && (!at || (n.section === at.section && (at.section !== "shared" || rootOf(n) === root))));
 }
-const columnsOf = fields({ choice: changeOption, ask, fail, el, menu: openMenu, edit: dbEdit, toast, turn: turnColumn, tables: linkable,
+const columnsOf = fields({ choice: changeOption, valueField: (page, c, value, put) => cellInput(page, c, { id: "all", cells: { [c.id]: value } }, { put: async (v) => { put(v); } }), ask, fail, el, menu: openMenu, edit: dbEdit, toast, turn: turnColumn, tables: linkable,
   popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)), picker: () => import("../../kit/picker.js").then((m) => m.picker) });
 
 const PRIVATE_SECTION = "private";

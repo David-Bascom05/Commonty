@@ -3,13 +3,13 @@
 // names of columns and kept with their ids, so a new name breaks none
 "use strict";
 
-import { isStatus, kindOf, madeAs, STAGES, stageOf, toneOf } from "./grid.js";
+import { isStatus, kindOf, typed, madeAs, STAGES, stageOf, toneOf } from "./grid.js";
 import { FORMATS, SHOWN } from "./numbers.js";
 import { becomes } from "./turned.js";
 
 export const KINDS = [["text", "Text", "menu"], ["number", "Number", "all"], ["select", "Select", "label"], ["status", "Status", "ok"], ["choices", "Several choices", "label"], ["date", "Date", "clock"], ["checkbox", "Checkbox", "ok"],
   ["people", "Person", "person"], ["files", "Files", "file"], ["url", "Web address", "globe"], ["email", "Email", "mail"], ["phone", "Phone", "phone"],
-  ["formula", "Formula", "code"], ["relation", "Link to another table", "link"], ["rollup", "Sum of linked rows", "team"]];
+  ["button", "Button", "ok"], ["id", "ID", "all"], ["formula", "Formula", "code"], ["relation", "Link to another table", "link"], ["rollup", "Sum of linked rows", "team"]];
 const WAYS = [["count", "How many"], ["sum", "Sum"], ["min", "Smallest"], ["max", "Largest"], ["average", "Average"], ["median", "Median"], ["range", "From smallest to largest"],
   ["list", "List them"], ["unique", "List each once"], ["filled", "How many are filled in"], ["empty", "How many are empty"], ["kinds", "How many different ones"],
   ["full", "Filled in, in percent"], ["bare", "Empty, in percent"], ["ticked", "How many are ticked"], ["share", "Ticked, in percent"]];
@@ -32,12 +32,12 @@ export const columnId = (now = Date.now(), more = crypto.randomUUID().slice(0, 4
 
 export const optionsOf = (text) => [...new Set(text.split(/[\n,]/).map((o) => o.trim()).filter(Boolean))];
 
-const LATER = ["choices", "people", "files", "url", "email", "phone"];
+const LATER = ["choices", "people", "files", "url", "email", "phone", "button"];
 // a new column of a kind
-export const startOf = (kind) => (kind === "status" ? { type: "select", options: ["Not started", "In progress", "Done"], groups: { "In progress": "doing", Done: "done" } } : LATER.includes(kind) ? { type: "text", as: kind } : { type: kind });
+export const startOf = (kind) => (kind === "status" ? { type: "select", options: ["Not started", "In progress", "Done"], groups: { "In progress": "doing", Done: "done" } } : LATER.includes(kind) ? { type: "text", as: kind } : kind === "id" ? { type: "number", as: "id" } : { type: kind });
 
 // turn(page, col, start, done): one that becomes another kind. choice(page, col, how, option, ...): one of options.js, whether it is done. ask: the `pages` command; tables(): [{ id, title }] there are; edit(page, edits)
-export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toast, turn, choice }) {
+export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toast, turn, choice, valueField }) {
   // the panel of a new column (`col` without an id) or of one that is there
   async function panel(anchor, page, col, columns, done) { // done(id): it is there
     const name = el("c-field", { label: "Name", value: col.name ?? "", maxlength: 80 });
@@ -65,7 +65,27 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
         return { options, ...(col.colours ? { colours: Object.fromEntries(colours) } : {}) };
       };
     }
-    if (col.type === "number") {
+    if (kindOf(col) === "id") {
+      const prefix = el("c-field", { label: "Begins with", value: col.prefix ?? "", maxlength: 10, placeholder: "TASK" });
+      more.push(prefix);
+      read = () => ({ prefix: prefix.value.trim() || undefined });
+    }
+    if (kindOf(col) === "button") {
+      const can = columns.filter((c) => typed(c) && !["relation"].includes(c.type) && kindOf(c) !== "files");
+      const sets = (col.sets ?? []).map((x) => ({ ...x })), list = el("div", { className: "dbsets" });
+      if (!sets.length) sets.push({ prop: (can.find((c) => isStatus(c)) ?? can.find((c) => c.type === "checkbox") ?? can.at(-1)).id, value: null });
+      const draw = () => list.replaceChildren(el("span", { className: "label", text: "When it is pressed, set" }), ...sets.map((x, i) => {
+        const c = can.find((k) => k.id === x.prop);
+        const which = pick("Column", [...(c ? [] : [[x.prop, "A deleted column"]]), ...can.map((k) => [k.id, k.name])], x.prop, () => { Object.assign(x, { prop: which.value, value: null }); draw(); });
+        const day = c?.type === "date" && el("label", { className: "dbboth" }, el("c-tick", { checked: Boolean(x.value?.today), label: "The day it is pressed", onchange: (e) => { x.value = e.currentTarget.checked ? { today: true } : null; draw(); } }), el("span", { text: "The day it is pressed" }));
+        return el("div", { className: "dbset" }, which, day || null, c && !x.value?.today ? valueField(page, c, x.value ?? null, (v) => { x.value = v; }) : null,
+          sets.length > 1 ? el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => { sets.splice(i, 1); draw(); } }) : null);
+      }), el("c-button", { variant: "quiet", size: "small", icon: "plus", label: "Set another", disabled: sets.length >= 10, onclick: () => { sets.push({ prop: can[0].id, value: null }); draw(); } }));
+      draw();
+      more.push(list);
+      read = () => ({ sets });
+    }
+    if (kindOf(col) === "number") {
       const format = pick("Format", FORMATS, col.format ?? ""), of = el("c-field", { label: "Full at", type: "number", value: String(col.whole ?? ""), placeholder: "100", hidden: !col.show });
       const show = pick("Show as", SHOWN, col.show ?? "", () => { of.hidden = !show.value; });
       more.push(format, show, of);

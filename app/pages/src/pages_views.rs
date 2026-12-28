@@ -309,6 +309,7 @@ mod tests {
             assert_eq!((of("n"), &of("ze")["as"], &of("zp")["as"]), (n, &json!("email"), &json!("phone")));
             assert_eq!((&r["rows"][0]["cells"]["ze"], &r["rows"][0]["cells"]["zp"]), (&json!("ann@example.org"), &json!("+45 12 34 56 78")));
             assert_eq!((&of("zu")["back"], &of("zv")["back"], &of("zv")["target"]), (&json!("zv"), &json!("zu"), &json!(db)));
+            assert_eq!((&of("zi")["as"], &of("zi")["prefix"], &r["rows"][0]["cells"]["zi"], &of("zb")["sets"]), (&json!("id"), &json!("T"), &json!(1.0), &json!([{ "prop": "zs", "value": "Done" }])));
             let form = &r["forms"][0];
             assert_eq!((&form["title"], &form["first"]), (&json!("Bug"), &json!(true)));
             edit(&mut p, &db, json!([{ "do": "add_row", "row": "rf", "form": form["id"] }])).unwrap();
@@ -327,6 +328,8 @@ mod tests {
         let db = costs(&mut p);
         edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": drawn() }])).unwrap();
         edit(&mut p, &db, more()).unwrap();
+        // a number for each row and a button
+        edit(&mut p, &db, json!([{ "do": "add_column", "column": "zi", "def": { "name": "No", "type": "number", "as": "id", "prefix": "T" } }, { "do": "add_column", "column": "zb", "def": { "name": "Finish", "type": "text", "as": "button", "sets": [{ "prop": "zs", "value": "Done" }] } }])).unwrap();
         // rows linked both ways, and a template
         edit(&mut p, &db, json!([{ "do": "add_column", "column": "zu", "def": { "name": "Before", "type": "relation", "target": db }, "there": "After", "back": "zv" }, { "do": "set_cell", "row": "r1", "prop": "zu", "value": ["r2"] }])).unwrap();
         let form = p.handle(&json!({ "do": "form_add", "page": db })).unwrap()["id"].clone();

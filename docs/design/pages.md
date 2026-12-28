@@ -594,6 +594,14 @@ keeps Owner.
   with the words it was put beside. Words typed over it by an older version
   hold, and stand for nobody. Email and phone are such columns too. A type or an
   `as` that is not known is shown and nothing writes into it.
+- An ID is a column of `number` with `as` "id" and optionally `prefix`. The table
+  writes each row's number when the row is made; nobody types one and a deleted
+  row's is not given again. Two devices apart can give the same number: the next
+  change of rows or columns gives all but one of them a new one, on every device
+  the same.
+- A button is a column of `text` with `as` "button" and `sets`, up to 10
+  `{ prop, value }`; its own cells stay empty. A press writes those cells of its row
+  as if they were typed, `{ "today": true }` as the day it is pressed.
 - A column of numbers keeps the plain number. How it is shown is optional in the
   column (`numbers.js`): `format`, `show` (a bar or a ring) and `whole`, what fills
   it. `about` is any column's description. A way that is not known is kept, and
@@ -1372,7 +1380,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 160 are the same, 37 differ, 100 are missing. A pull request that closes
+297 lines: 161 are the same, 38 differ, 98 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1752,8 +1760,8 @@ then the rest from the top.
 | Link to another table | differs | no limit to a single row |
 | Sum of linked rows | same |  |
 | Made at, made by, changed at, changed by | missing |  |
-| Button | missing |  |
-| ID | missing |  |
+| Button | differs | sets cells of its row; adds no pages and opens none |
+| ID | same |  |
 | Place | missing |  |
 | Change of a column's kind | same |  |
 | Description of a column | same |  |

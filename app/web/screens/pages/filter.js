@@ -20,6 +20,7 @@ const HOWS = {
 };
 HOWS.rollup = HOWS.formula;
 HOWS.choices = HOWS.relation;
+HOWS.id = HOWS.number;
 export const howsOf = (type) => HOWS[type] ?? HOWS.text;
 export const asks = (how) => !["empty", "filled", "on", "off"].includes(how);
 

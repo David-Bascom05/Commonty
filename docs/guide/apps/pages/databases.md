@@ -24,6 +24,14 @@ To move a row, draw it by the handle at its left end. Click the handle for more:
 
 Esc unticks them.
 
+## Number the rows
+
+Add a column of the kind **ID**: every row gets a number, and each new one the next. **Begins with** puts letters in front, as in `TASK-12`. Two people who each add a row while offline can get the same number. The app gives one of the rows a new number afterwards.
+
+## Change a row with one press
+
+Add a column of the kind **Button** and choose what it sets, for example the status to **Done** and a date to the day it is pressed. Each row then has the button. **Undo** takes a press back.
+
 ## Start rows from a template
 
 Press the arrow beside **New row** and choose **New template**. Give it a name, fill in the cells every such row starts with, and write what its page begins with. It is then in that list: click it for a new row like it.

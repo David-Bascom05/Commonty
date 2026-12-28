@@ -7,7 +7,7 @@ import { isStatus, kindOf, STAGES, stageOf } from "./grid.js";
 
 export const DAY = 86_400_000;
 export const BY = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]];
-const NOT = ["files", "unknown"];
+const NOT = ["files", "unknown", "id", "button"];
 export const canGroup = (col) => col.id !== "name" && !NOT.includes(kindOf(col));
 
 // the first day of the week, month or year a day is in; first: 1 where weeks begin on Monday
