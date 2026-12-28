@@ -294,7 +294,9 @@ fn what_listed_devices_wrote_is_read_by_all_of_them() {
     // what was sent of it (406), a restored folder left out of the box (98), a
     // log found closed in the middle of a sync (8500315), one closed on other
     // batches than a restored folder held (9500978), an older folder recovered (20301687)
-    for seed in (from..from + n).chain([98, 406, 8500315, 9500978, 20301687]) {
+    // or put back (30301924), a closed batch lost to damage (30205592), a fork
+    // noted lower than it was (30003087)
+    for seed in (from..from + n).chain([98, 406, 8500315, 9500978, 20301687, 30003087, 30205592, 30301924]) {
         history(seed);
     }
 }

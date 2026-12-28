@@ -201,7 +201,7 @@ pub(crate) fn own(chain: &Chain, log: LogId) -> Access {
     access
 }
 
-fn get(b: &dyn PieceStore, name: &str) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn get(b: &dyn PieceStore, name: &str) -> io::Result<Option<Vec<u8>>> {
     match b.get(name) {
         Ok(v) => Ok(Some(v)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -696,11 +696,13 @@ impl Syncing<'_> {
                 self.parted()?;
             }
         }
-        // begun by a recovery and on no box yet: the log before it may have gone
-        // on further than was held here, so what was written since is made
-        // again beside that, not passed over for it
+        // on no box yet, where this device had another log before it: a folder
+        // recovered or put back, and the other may have gone on further than
+        // is held here. What was written since is made again beside that, not
+        // passed over for it
+        let me = self.keys.device.public();
         let own = self.replica.batches().any(|x| x.0 == self.replica.log);
-        if first.is_some() && own && self.tried() == 0 && !self.chain.signers.contains_key(&self.replica.log) && !self.read_local("close").is_empty() {
+        if first.is_some() && own && self.tried() == 0 && !self.chain.signers.contains_key(&self.replica.log) && self.chain.signers.values().any(|s| *s == me) {
             self.note_fork(0)?;
         }
         let listed = self.listed();
@@ -1125,7 +1127,8 @@ impl Syncing<'_> {
     /// here changed by it: the app writes on meanwhile
     fn fetch(&mut self, able: &[&dyn PieceStore]) -> Result<There, Error> {
         let mut there = There::default();
-        let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
+        // but for its own: which of them a box has says where the log parted
+        let held: BTreeSet<String> = self.replica.batches().filter(|x| x.0 != self.replica.log).map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
         for &b in able {
             let mut settled = self.settled(b)?;
             while let Some((_, log, name)) = settled.pop() {

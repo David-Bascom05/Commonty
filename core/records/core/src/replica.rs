@@ -433,6 +433,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         Some(out)
     }
 
+    /// Holds a batch of this log's own again that its journal lost, for one that
+    /// reads a log only to make its changes again: nothing goes to the disk
+    pub fn take_back(&mut self, n: u64, sealed: &[u8]) {
+        if self.hold(self.log, n, sealed, true) {
+            self.refold();
+        }
+    }
+
     /// Lets go of this log's batches from `n` on, for one that reads a log
     /// only to make its changes again
     pub fn drop_own_from(&mut self, n: u64) {
