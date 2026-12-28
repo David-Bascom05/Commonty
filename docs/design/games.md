@@ -164,7 +164,8 @@ hack: Git's guests use it later (git.md, Who may post).
 ## How a guest's device reaches its server
 
 Agreed 2026-12-26. Of the parts, in the order at the end, the ports rule, the
-ledger a server and the relays are built; the others are not yet. A guest's device gets one server's game ports
+ledger a server, the relays and "my servers" are built, in the boxes, the
+Workers and the app; the others are not yet. A guest's device gets one server's game ports
 and what its page shows, for as long as the owner lets it, and nothing else
 of the fleet.
 
