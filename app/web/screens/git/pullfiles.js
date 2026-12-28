@@ -29,7 +29,7 @@ export function pullFiles({ p, host, t, d, comment, act, at, bytes }) {
   const talks = conversations(t);
   // what is shown is the newest revision, or a line would be another line
   const newest = d.rev ? d.rev === rev : d.head === t.revisions?.at(-1)?.head;
-  const canTalk = newest && t.verified !== false && t.state !== "merged" && (!t.locked || t.canManage);
+  const canTalk = newest && t.verified !== false && t.state !== "merged" && t.canTalk !== false && (!t.locked || t.canManage);
 
   // one form at a time, words kept while the page is not left
   const form = (label, send, close) => {
@@ -47,7 +47,7 @@ export function pullFiles({ p, host, t, d, comment, act, at, bytes }) {
   const conversation = (c) => {
     const box = el("div", { className: "line-talk" }, comment(c.first, false), ...c.answers.map((a) => comment(a, false)));
     const tools = el("div", { className: "buttons" });
-    const mayResolve = t.canManage || t.mine || c.first.author === host.me();
+    const mayResolve = t.canManage || t.mine || c.first.author === (host.person ?? host.me)();
     if (canTalk) tools.append(el("c-button", { label: "Reply", variant: "quiet", size: "small", onclick: () => {
       const f = form("Reply", (text) => host.data.lineComment(p.owner, p.repo, p.number, { reply: c.first.id, text }), () => f.replaceWith(tools));
       tools.replaceWith(f);

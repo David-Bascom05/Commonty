@@ -29,8 +29,8 @@ pub enum Watch {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Kept {
     // "owner/repo" (the repository's key) and how it is watched; a member's
-    // own repositories are watched All unless said otherwise, others'
-    // Participating
+    // own repositories are watched All unless said otherwise, others' and an
+    // organisation's Participating
     #[serde(default)]
     pub watch: BTreeMap<String, Watch>,
     // others' repositories the member wrote in: where to look for replies
@@ -179,12 +179,17 @@ pub fn events_of(owner: &str, repo: &str, fold: &collab::Fold, me: &Key, usernam
     out
 }
 
+// how a repository is watched with nothing said: a member's own, All
+fn usual(local: &Local, owner: &str) -> Watch {
+    if owner == local.username && owner == local.writer() { Watch::All } else { Watch::Participating }
+}
+
 // the repositories to look in, with how each is watched: the member's own,
 // and others' they watch or took part in
 fn followed(c: &mut dyn Storage, local: &Local, kept: &Kept) -> Vec<(String, String, Watch)> {
     let mut out = Vec::new();
     for m in crate::repo::list(c) {
-        let w = kept.watch.get(&key_of(&local.username, &m.repo)).copied().unwrap_or(Watch::All);
+        let w = kept.watch.get(&key_of(&local.username, &m.repo)).copied().unwrap_or(usual(local, &local.username));
         out.push((local.username.clone(), m.repo.clone(), w));
     }
     let mut others: BTreeMap<String, Watch> = kept.took_part.iter().map(|k| (k.clone(), Watch::Participating)).collect();
@@ -205,7 +210,7 @@ fn followed(c: &mut dyn Storage, local: &Local, kept: &Kept) -> Vec<(String, Str
 /// many are unread, and each repository's watch
 pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value {
     let kept = Kept::load(local);
-    let me = c.owner();
+    let me = c.me();
     let mut all = Vec::new();
     let mut by_names: BTreeMap<Key, String> = BTreeMap::new();
     for (owner, repo, watch) in followed(c, local, &kept) {
@@ -228,7 +233,7 @@ pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value {
                 all.push(Event { owner: owner.clone(), repo: shown.clone(), number: 0, pull: false, title: shown.clone(), what: "starred", by: s.who, time: s.time, text: String::new(), why: "yours" });
             }
         }
-        all.extend(events_of(&owner, &shown, &h.fold, &me, &local.username, watch));
+        all.extend(events_of(&owner, &shown, &h.fold, &me, local.writer(), watch));
     }
     all.sort_by_key(|e| std::cmp::Reverse(e.time));
     // the runs that failed, the moment they did (this device sends the jobs)
@@ -262,6 +267,15 @@ pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value {
     out
 }
 
+/// The answers of `list` in several places as one, newest first
+pub fn together(answers: Vec<Value>, most: usize) -> Value {
+    let unread: u64 = answers.iter().filter_map(|a| a["unread"].as_u64()).sum();
+    let mut items: Vec<Value> = answers.into_iter().flat_map(|mut a| a["items"].as_array_mut().map(std::mem::take).unwrap_or_default()).collect();
+    items.sort_by_key(|i| std::cmp::Reverse(i["time"].as_u64()));
+    items.truncate(most);
+    json!({ "unread": unread, "items": items })
+}
+
 /// Everything up to `upto` read
 pub fn read_up_to(local: &Local, upto: u64) -> Result<(), String> {
     change(local, |k| {
@@ -274,7 +288,7 @@ pub fn read_up_to(local: &Local, upto: u64) -> Result<(), String> {
 /// How a repository is watched, as the member set it or by default
 pub fn watch_of(local: &Local, owner: &str, repo: &str) -> Watch {
     let k = Kept::load(local);
-    k.watch.get(&key_of(owner, repo)).copied().unwrap_or(if owner == local.username { Watch::All } else { Watch::Participating })
+    k.watch.get(&key_of(owner, repo)).copied().unwrap_or(usual(local, owner))
 }
 
 pub fn stars_told(local: &Local) -> bool {

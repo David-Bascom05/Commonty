@@ -33,6 +33,11 @@ pub struct Held {
 }
 
 impl Held {
+    // whether `k` looks after others' things here: labels, locking, merging
+    pub fn manages(&self, k: &Key) -> bool {
+        self.mine && self.acc.rung(k) >= Rung::Write
+    }
+
     pub fn writable(&self) -> Result<(), String> {
         if self.mine || self.verified {
             Ok(())
@@ -98,9 +103,7 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
             _ => vec![],
         };
         let me = c.owner();
-        let signers = c.signers();
-        let recs = talk::load(repo::area(c, repo, public).as_mut(), &me, &rid, &signers, &served, local.names_key.as_ref());
-        let acc = talk::access(&me, public);
+        let (recs, acc) = talk::held(c, repo, public, &rid, &served, local.names_key.as_ref());
         let fold = collab::fold(&acc, &recs);
         return Ok(Some(Held { mine, owner: me, rid, public, recs, fold, acc, served, verified: true }));
     }
@@ -204,6 +207,11 @@ pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) ->
     v
 }
 
+/// Whether `me` may open an issue or pull request here
+pub fn may_open(h: &Held, me: &Key) -> bool {
+    !h.mine || h.manages(me)
+}
+
 // the same for anyone's threads (a box shows them so): `most` of them from `skip`
 pub fn list_of(threads: &[collab::Thread], kind: &str, state: &str, names: &BTreeMap<Key, String>, skip: usize, most: usize) -> Value {
     let mut ts: Vec<&collab::Thread> = threads
@@ -248,15 +256,17 @@ pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
         return Err("deleted".into());
     }
     let mut v = thread_json(t, names);
-    v["mine"] = json!(t.author == c.owner());
-    v["canManage"] = json!(h.mine);
+    v["mine"] = json!(t.author == c.me());
+    v["canManage"] = json!(h.manages(&c.me()));
+    v["canTalk"] = json!(!h.mine || h.manages(&c.me()));
+    v["canDelete"] = json!(h.mine && h.acc.rung(&c.me()) >= Rung::Manage);
     v["verified"] = json!(h.verified);
     if t.kind == Kind::Pull {
         if let Some(l) = t.revisions.last() {
             v["checks"] = json!(checks_for(c, h, repo, &hex(&l.head)));
         }
         // what merging needs, judged as the push will be
-        if h.mine && t.merged.is_none() && t.state == 0 {
+        if h.manages(&c.me()) && t.merged.is_none() && t.state == 0 {
             v["merge"] = merge_needs(c, local, h, repo, t).unwrap_or_else(|e| json!({ "ready": false, "why": [e] }));
         }
         let prs = stack_prs(c, local, h, repo);
@@ -352,7 +362,7 @@ fn merge_needs(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, t: &col
     if head.fork.is_some() && t.revisions.last().is_none_or(|r| hex(&r.head) != head_tip) {
         return Ok(json!({ "ready": false, "why": ["The fork's branch moved since its last revision: its author's app records the new one"] }));
     }
-    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, Method::Merge, "probe", &local.username)?;
+    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, Method::Merge, "probe", local.writer())?;
     let mut why = Vec::new();
     if conflict {
         why.push("This branch has conflicts with its base".to_string());
@@ -480,10 +490,10 @@ fn oid_bytes(s: &str) -> Vec<u8> {
 // a batch of the member's records, sealed and stored where it belongs
 pub fn write(c: &mut dyn Storage, h: &Held, repo: &str, records: &[Body]) -> Result<(), String> {
     h.writable()?;
-    let me = c.owner();
+    let me = c.me();
     let key = c.device_key();
     let place = if h.mine { Place::Own { public: h.public } } else { Place::Theirs { owner: h.owner } };
-    let b = talk::seal(&h.rid, &me, h.mine, key.as_ref(), repo::now(), None, records)?;
+    let b = talk::seal(&h.rid, &me, h.mine && me == h.owner, key.as_ref(), repo::now(), None, records)?;
     talk::store(c, repo, &place, &b)?;
     Ok(())
 }
@@ -537,7 +547,7 @@ pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     if head.fork.is_some() {
         return revise_fork(c, local, h, repo, number);
     }
-    if !(h.mine || t.author == c.owner()) {
+    if !(h.manages(&c.me()) || h.mine && t.author == c.me()) {
         return Ok(false);
     }
     let (l, _) = local.fill(c, repo)?;
@@ -551,6 +561,16 @@ pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     let patch = patch_id(&git, &base, &tip)?;
     write(c, h, repo, &[Body::Revision { thread: number, n, head: oid_bytes(&tip), base: oid_bytes(&base), patch }])?;
     Ok(true)
+}
+
+/// Whether a pull request's branch went on past its last revision
+pub fn went_on(c: &mut dyn Storage, local: &Local, repo: &str, number: u64) -> Result<bool, String> {
+    let Some(h) = held(c, local, &local.username.clone(), repo, false)? else { return Ok(false) };
+    let Some(t) = h.fold.threads.iter().find(|t| t.number == number && t.state == 0 && t.merged.is_none()) else { return Ok(false) };
+    let Some(head) = t.head.as_ref().filter(|x| x.fork.is_none()) else { return Ok(false) };
+    let (l, _) = local.fill(c, repo)?;
+    let tip = l.target(&format!("refs/heads/{}", text(&head.branch)));
+    Ok(tip.is_some_and(|tip| t.revisions.last().is_none_or(|r| hex(&r.head) != tip)))
 }
 
 // A fork's pull request whose branch moved, revised by its author: the
@@ -581,8 +601,8 @@ fn revise_fork(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number:
 // as any push is (judged by branch protection with the pull request's facts),
 // then the merge recorded; pull requests stacked on it move to its base
 pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, method: Method) -> Result<Value, String> {
-    if !h.mine {
-        return Err("only the repository's owner merges, for now".into());
+    if !h.manages(&c.me()) {
+        return Err(if h.mine { "you may only read this repository" } else { "only the repository's owner merges, for now" }.into());
     }
     let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?.clone();
     if t.kind != Kind::Pull || t.merged.is_some() || t.state != 0 {
@@ -613,7 +633,7 @@ pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u
         Method::Merge => format!("Merge pull request #{number} from {}\n\n{}", text(&head.branch), text(&t.title)),
         _ => format!("{} (#{number})", text(&t.title)),
     };
-    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, method, &title, &local.username)?;
+    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, method, &title, local.writer())?;
     let merged = match (merged, conflict) {
         (Some(m), false) => m,
         _ => return Err("this branch has conflicts with its base: merge the base into it and push".into()),
@@ -634,16 +654,28 @@ pub(crate) fn land(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, num
     let base_ref = format!("refs/heads/{}", text(&t.base));
     let listed: BTreeMap<String, String> = l.listing().into_iter().collect();
     let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo)?);
+    let rev = t.revisions.len() as u64;
+    let mut records = vec![Body::Merged { thread: number, rev, method, commit: oid_bytes(merged) }];
+    // those stacked on it move to its base, as GitHub retargets them
+    for (n, base) in commonty_git_core::stack::retarget(&prs, number) {
+        records.push(set(h, n, Field::Base, vec![], base, &c.me())?);
+    }
+    // in a shared space the branch and the merge's record go out as one
+    // change: another member sees both or neither
+    let one = c.people().is_some();
+    if one {
+        h.writable()?;
+        let b = talk::seal(&h.rid, &c.me(), false, c.device_key().as_ref(), repo::now(), None, &records)?;
+        c.with_next(&talk::private_name(repo, &b), &b);
+    }
     let updates = [repo::Update { src: Some(merged.to_string()), dst: base_ref, force: false }];
     let (answers, _): (repo::Answers, Loaded) = repo::push_with(c, &git, repo, &local.username, &updates, &listed, &fresh, &kept, &|_, _| false, Some((number, method, &h.served, local.names_key.as_ref())));
     for (_, a) in answers {
         a?;
     }
-    let rev = t.revisions.len() as u64;
-    let mut records = vec![Body::Merged { thread: number, rev, method, commit: oid_bytes(merged) }];
-    // those stacked on it move to its base, as GitHub retargets them
-    for (n, base) in commonty_git_core::stack::retarget(&prs, number) {
-        records.push(set(h, n, Field::Base, vec![], base, &c.owner())?);
+    if one {
+        crate::changes::tell();
+        return Ok(());
     }
     write(c, h, repo, &records)
 }
@@ -662,7 +694,12 @@ pub fn names(c: &dyn Storage, local: &Local, h: Option<&Held>) -> BTreeMap<Key, 
             }
         }
     }
-    m.insert(c.owner(), local.username.clone());
+    match c.people() {
+        Some(p) => m.extend(p.names.iter().map(|(k, n)| (*k, n.clone()))),
+        None => {
+            m.insert(c.owner(), local.username.clone());
+        }
+    }
     m
 }
 

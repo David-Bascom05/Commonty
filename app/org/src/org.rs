@@ -224,6 +224,8 @@ pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
         "grantsOnly": role_of(a, me).is_none(),
         "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
         "manage": allows(a, me, &Where::Everything, Rung::Manage),
+        // where they may make something new: Write on the whole service
+        "makes": SERVICES.iter().filter(|s| allows(a, me, &Where::Service(**s), Rung::Write)).map(|s| service_name(*s)).collect::<Vec<_>>(),
         // the apps hidden in its space, and whether this person may change them
         "hidden": hidden_names(a.org.settings.hidden),
         "canHide": may(a, me, &Op::Hide(a.org.settings.hidden)),
@@ -240,7 +242,7 @@ pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value {
         "sections": SERVICES.iter().map(|s| service_name(*s)).collect::<Vec<_>>(),
     });
     let list: Vec<Value> = std::iter::once(own)
-        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "hidden": o["hidden"], "canHide": o["canHide"] })))
+        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "makes": o["makes"], "hidden": o["hidden"], "canHide": o["canHide"] })))
         .collect();
     let current = current.filter(|c| orgs.iter().any(|o| o["id"] == *c));
     json!({ "current": current, "spaces": list })
@@ -1067,6 +1069,7 @@ mod tests {
         assert_eq!(s["spaces"][0]["kind"], "person");
         assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos", "movies"]));
         assert_eq!(s["spaces"][1]["title"], "acme");
+        assert_eq!(s["spaces"][1]["makes"], json!(["files", "git", "photos", "movies"]));
         // a remembered space one no longer belongs to: one's own
         assert_eq!(spaces("david", &[], Some(&id))["current"], Value::Null);
         // families before the rest

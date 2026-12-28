@@ -184,10 +184,12 @@ crate::app: impl Local :: pub fn wants_whole(&self, owner: &[u8; 32]) -> bool
 crate::app: impl Local :: pub fn with_counter(mut self, counter: std::sync::Arc<dyn crate::talk::Counter + Send + Sync>, names_key: Option<crate::record::Key>) -> Local
 crate::app: impl Local :: pub fn with_github(mut self, url: &str, api: &str) -> Local
 crate::app: impl Local :: pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local
+crate::app: impl Local :: pub fn with_person(mut self, name: &str) -> Local
 crate::app: impl Local :: pub fn with_pieces(mut self, pieces: std::sync::Arc<dyn Pieces>) -> Local
 crate::app: impl Local :: pub fn with_shapes(mut self, draw: impl Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local
 crate::app: impl Local :: pub fn with_site(mut self, url: &str) -> Local
 crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local
+crate::app: impl Local :: pub fn writer(&self) -> &str
 crate::app: impl Ops
 crate::app: pub fn changed_here(repo: &str)
 crate::app: pub fn forget_all(ended: u64)
@@ -336,6 +338,7 @@ crate::ci: pub struct File :: pub kind: OutputKind
 crate::ci: pub struct File :: pub name: String
 crate::ci: pub struct File :: pub path: PathBuf
 crate::collabapp: impl Held
+crate::collabapp: impl Held :: pub fn manages(&self, k: &Key) -> bool
 crate::collabapp: impl Held :: pub fn writable(&self) -> Result<(), String>
 crate::collabapp: pub const MOST_ANSWER: usize
 crate::collabapp: pub fn checks_json(all: &[commonty_ci_workflow::checks::Check], commit: &str) -> Value
@@ -344,6 +347,7 @@ crate::collabapp: pub fn gone(site: &str, owner: &str, repo: &str) -> bool
 crate::collabapp: pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: bool) -> Result<Option<Held>, String>
 crate::collabapp: pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) -> Value
 crate::collabapp: pub fn list_of(threads: &[collab::Thread], kind: &str, state: &str, names: &BTreeMap<Key, String>, skip: usize, most: usize) -> Value
+crate::collabapp: pub fn may_open(h: &Held, me: &Key) -> bool
 crate::collabapp: pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, method: Method) -> Result<Value, String>
 crate::collabapp: pub fn merge_commit(git: &Git, base: &str, head: &str, method: Method, title: &str, username: &str) -> Result<(Option<String>, bool), String>
 crate::collabapp: pub fn method(s: &str) -> Result<Method, String>
@@ -358,6 +362,7 @@ crate::collabapp: pub fn summary(t: &collab::Thread, names: &BTreeMap<Key, Strin
 crate::collabapp: pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, names: &BTreeMap<Key, String>) -> Result<Value, String>
 crate::collabapp: pub fn thread_json(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value
 crate::collabapp: pub fn verdict(s: &str) -> Result<Verdict, String>
+crate::collabapp: pub fn went_on(c: &mut dyn Storage, local: &Local, repo: &str, number: u64) -> Result<bool, String>
 crate::collabapp: pub fn write(c: &mut dyn Storage, h: &Held, repo: &str, records: &[Body]) -> Result<(), String>
 crate::collabapp: pub struct Held
 crate::collabapp: pub struct Held :: pub acc: collab::Access
@@ -599,6 +604,7 @@ crate::notify: pub fn read_up_to(local: &Local, upto: u64) -> Result<(), String>
 crate::notify: pub fn set_stars(local: &Local, on: bool) -> Result<(), String>
 crate::notify: pub fn set_watch(local: &Local, owner: &str, repo: &str, w: Watch) -> Result<(), String>
 crate::notify: pub fn stars_told(local: &Local) -> bool
+crate::notify: pub fn together(answers: Vec<Value>, most: usize) -> Value
 crate::notify: pub fn took_part(local: &Local, owner: &str, repo: &str)
 crate::notify: pub fn watch_of(local: &Local, owner: &str, repo: &str) -> Watch
 crate::order: impl Order for NotThere
@@ -907,6 +913,7 @@ crate::repo: pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fr
 crate::repo: pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String>
 crate::repo: pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String>
 crate::repo: pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>)
+crate::repo: pub fn take_in_talk(c: &mut dyn Storage, m: &Meta) -> Result<usize, String>
 crate::repo: pub fn wants_newer(e: &str) -> bool
 crate::repo: pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), String>
 crate::repo: pub struct Deleted
@@ -1023,6 +1030,7 @@ crate::secrets: pub const MOST: usize
 crate::secrets: pub fn choice(word: &str) -> Option<OnFailure>
 crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
 crate::secrets: pub fn delete_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str) -> Result<(), String>
+crate::secrets: pub fn differ(a: &[Held], b: &[Held]) -> bool
 crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool, environment: Option<&str>) -> Result<Vec<Given>, String>
 crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String>
 crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Named>, String>
@@ -1042,12 +1050,24 @@ crate::serve: impl Drop for Scratch
 crate::serve: impl Read for Scratch
 crate::serve: pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
 crate::serve: pub type With<'a> = &'a dyn Fn(&mut dyn FnMut(&mut dyn Storage)) -> Result<(), String>
+crate::shared: impl People
+crate::shared: impl People :: pub fn signers(&self, k: &Key) -> Signers
+crate::shared: impl crate::collabapp::Names for People
 crate::shared: impl crate::storage::Storage for SharedStorage<'_, '_>
 crate::shared: impl<'a, 'b> SharedStorage<'a, 'b>
 crate::shared: impl<'a, 'b> SharedStorage<'a, 'b> :: pub fn new(content: &'a mut Content<'b>, device: Arc<dyn DeviceKey>, dir: std::path::PathBuf) -> Result<Self, String>
+crate::shared: impl<'a, 'b> SharedStorage<'a, 'b> :: pub fn reading(mut self) -> Self
+crate::shared: impl<'a, 'b> SharedStorage<'a, 'b> :: pub fn with_people(mut self, people: Arc<People>) -> Self
 crate::shared: pub fn search(roots: &[(std::path::PathBuf, String, String)], action: crate::app::Action) -> Result<serde_json::Value, String>
+crate::shared: pub struct People
+crate::shared: pub struct People :: pub access: collab::Access
+crate::shared: pub struct People :: pub devices: BTreeMap<Key, Vec<Key>>
+crate::shared: pub struct People :: pub me: Key
+crate::shared: pub struct People :: pub names: BTreeMap<Key, String>
 crate::shared: pub struct SharedStorage<'a, 'b>
+crate::shared: pub use commonty_git_core::collab
 crate::signed: pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signers) -> Option<R>
+crate::signed: pub fn differ<R: Record>(c: &mut dyn crate::storage::Storage, repo: &str, to: &str, public: bool) -> bool
 crate::signed: pub fn encode<R: Record>(r: &R, key: &dyn KeySigner) -> Result<Vec<u8>, String>
 crate::signed: pub fn for_move<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, to: &str, key: &dyn KeySigner) -> Result<Moved, String>
 crate::signed: pub fn newest<R: Record>(a: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> BTreeMap<String, R>
@@ -1071,6 +1091,7 @@ crate::stars: pub fn hidden(c: &dyn Storage) -> bool
 crate::stars: pub fn is_star(r: &Body) -> bool
 crate::stars: pub fn left(local: &Local) -> Result<Vec<(String, String)>, String>
 crate::stars: pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) -> Result<(), String>
+crate::stars: pub fn listed(c: &mut dyn Storage, owner: &str, repo: &str, on: bool) -> Result<(), String>
 crate::stars: pub fn mine(c: &dyn Storage) -> Vec<(String, String)>
 crate::stars: pub fn only(records: &[Body]) -> Option<bool>
 crate::stars: pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Option<bool>) -> Result<Value, String>
@@ -1086,8 +1107,11 @@ crate::storage: pub trait Storage :: fn get(&self, name: &str) -> Result<Vec<u8>
 crate::storage: pub trait Storage :: fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String>
 crate::storage: pub trait Storage :: fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>>
 crate::storage: pub trait Storage :: fn list(&self) -> Vec<Listed>
+crate::storage: pub trait Storage :: fn me(&self) -> Key
 crate::storage: pub trait Storage :: fn on_boxes(&self, _prefix: &str) -> bool
+crate::storage: pub trait Storage :: fn order(&self) -> Option<Arc<dyn crate::order::Order>>
 crate::storage: pub trait Storage :: fn owner(&self) -> Key
+crate::storage: pub trait Storage :: fn people(&self) -> Option<Arc<crate::shared::People>>
 crate::storage: pub trait Storage :: fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>
 crate::storage: pub trait Storage :: fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>
 crate::storage: pub trait Storage :: fn reader(&self, name: &str) -> Result<Box<dyn Read + '_>, String>
@@ -1097,6 +1121,7 @@ crate::storage: pub trait Storage :: fn renews(&self) -> bool
 crate::storage: pub trait Storage :: fn signers(&self) -> Signers
 crate::storage: pub trait Storage :: fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>>
 crate::storage: pub trait Storage :: fn sync(&mut self) -> Result<(), String>
+crate::storage: pub trait Storage :: fn with_next(&mut self, _name: &str, _data: &[u8]) -> bool
 crate::talk: #[derive(Clone, Debug)] pub struct Opened
 crate::talk: #[derive(Clone, Debug)] pub struct Opened :: pub author: Key
 crate::talk: #[derive(Clone, Debug)] pub struct Opened :: pub header: Header
@@ -1115,10 +1140,12 @@ crate::talk: pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, 
 crate::talk: pub fn fetch(site: &str, username: &str, repo: &str) -> Result<Vec<(Vec<u8>, Signers)>, String>
 crate::talk: pub fn fetch_with_owner(site: &str, username: &str, repo: &str, owner: &Key) -> Result<Vec<(Vec<u8>, Signers)>, String>
 crate::talk: pub fn for_move(area: &mut dyn Area, rid: Option<[u8; 16]>, lose_missing: bool, had: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::talk: pub fn held(c: &mut dyn crate::storage::Storage, repo: &str, public: bool, rid: &[u8; 16], served: &[(Vec<u8>, Signers)], names_key: Option<&Key>) -> (Vec<Rec>, commonty_git_core::collab::Access)
 crate::talk: pub fn load(area: &mut dyn Area, owner: &Key, rid: &[u8; 16], owner_signers: &Signers, served: &[(Vec<u8>, Signers)], names_key: Option<&Key>) -> Vec<Rec>
 crate::talk: pub fn new_rid() -> Result<[u8; 16], String>
 crate::talk: pub fn numbered(counter: &dyn Counter, rid: &[u8; 16], author: &Key, kind: collab::Kind, title: &str, body: &str, head: Option<collab::Head>) -> Result<Open, String>
 crate::talk: pub fn open(bytes: &[u8], rid: &[u8; 16], space: &Key, author_signers: &dyn Fn(&Key) -> Signers) -> Result<Opened, String>
+crate::talk: pub fn private_name(repo: &str, bytes: &[u8]) -> String
 crate::talk: pub fn put(area: &mut dyn Area, bytes: &[u8]) -> Result<[u8; 32], String>
 crate::talk: pub fn recs(o: &Opened, rid: &[u8; 16], bytes: &[u8], names_key: Option<&Key>, record: Option<&Key>) -> Vec<Rec>
 crate::talk: pub fn rid_of(m: &Meta) -> Option<[u8; 16]>

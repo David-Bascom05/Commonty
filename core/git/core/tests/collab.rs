@@ -186,6 +186,21 @@ fn a_write_is_judged_where_the_worker_stamped_it() {
 }
 
 #[test]
+fn a_post_stays_after_its_writer_left() {
+    // key 2 might write until 5; nobody else posts here
+    let acc = Access { rungs: vec![(key(1), Rung::Owner)], history: vec![(key(1), Rung::Owner, 0, u64::MAX), (key(2), Rung::Write, 1, 5)], newest: 6, ..Default::default() };
+    let written = |stamp: u64, a: Ref, body: Body| Rec { at: a, author: key(2), time: stamp, stamp: Some(stamp), body };
+    let f = fold(&acc, &[
+        written(2, at(1, 0), open(1, "x")),
+        written(3, at(2, 0), Body::Comment { thread: 1, text: b"in time".to_vec() }),
+        written(6, at(3, 0), Body::Comment { thread: 1, text: b"too late".to_vec() }),
+        written(6, at(4, 0), open(2, "too late")),
+    ]);
+    assert_eq!(f.threads.len(), 1);
+    assert_eq!(f.threads[0].comments.iter().map(|c| c.text.as_slice()).collect::<Vec<_>>(), [b"in time"]);
+}
+
+#[test]
 fn nobody_pins_a_register() {
     let recs = vec![
         rec(5, at(1, 0), 10, open(1, "x")),

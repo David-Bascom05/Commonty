@@ -191,15 +191,13 @@ pub fn queue(
     let (meta, public) = crate::repo::locate(c, repo);
     let Some((_, meta)) = meta else { return Err("no such repository".into()) };
     let Some(rid) = meta.rid else { return Ok(vec![]) };
-    let owner = c.owner();
-    let signers = c.signers();
     let served = match (&local.site, public) {
         (Some(site), true) => crate::talk::fetch(site, &local.username, repo).unwrap_or_default(),
         _ => vec![],
     };
     // without the names key every opening is left out (talk::load)
-    let recs = crate::talk::load(crate::repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, local.names_key.as_ref());
-    let acc = crate::talk::access(&owner, public);
+    let signers = c.signers();
+    let (recs, acc) = crate::talk::held(c, repo, public, &rid, &served, local.names_key.as_ref());
     let fold = commonty_git_core::collab::fold(&acc, &recs);
     let mut seen = Seen::load(local, repo);
     let due = seen.due(&open_pulls(&acc, &fold, &recs, &seen));

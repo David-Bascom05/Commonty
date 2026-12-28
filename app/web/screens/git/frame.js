@@ -9,6 +9,11 @@ import { popup } from "../../kit/popup.js";
 
 const MOST_HITS = 12;
 
+// what the person hears of, shown as it comes
+export function hear(host, show, failed) {
+  if (host.heard) host.heard(show, failed); else host.data.notifications().then(show, failed);
+}
+
 // `places` is git.js's `to`, and `view` the page's parsed address
 export function frameRow(view, host, places, parent) {
   const own = !host.web && !host.readOnly;
@@ -17,17 +22,19 @@ export function frameRow(view, host, places, parent) {
   const listed = host.web ? view.view === "search" && !view.q : view.view === "home";
   const at = (name) => (view.view === name ? "page" : null);
   const unread = el("span", { className: "count", hidden: true });
+  const self = host.web ? "" : host.self?.() ?? host.me();
   const back = host.back && (host.canBack?.() || parent) ? el("c-button", { label: "Back", icon: "back", variant: "quiet", size: "small", className: "back", onclick: () => host.back() }) : null;
   const row = el("nav", { className: "git-row", ariaLabel: "Git" }, back,
     link(list, { ariaLabel: "Repositories", title: "Repositories", className: "place", ariaCurrent: listed ? "page" : null }, icon("repo", 16), el("span", { text: "Repositories" })),
-    host.web ? null : link(places.profile(host.me()), { ariaLabel: "Profile", title: "Profile", className: "place", ariaCurrent: view.view === "profile" && view.owner === host.me() ? "page" : null }, icon("person", 16), el("span", { text: "Profile" })),
+    host.web ? null : link(places.profile(self), { ariaLabel: "Profile", title: "Profile", className: "place", ariaCurrent: view.view === "profile" && view.owner === self ? "page" : null }, icon("person", 16), el("span", { text: "Profile" })),
     host.web ? null : link(places.notifications(), { ariaLabel: "Notifications", title: "Notifications", className: "place bell", ariaCurrent: at("notifications") }, icon("bell", 16), el("span", { text: "Notifications" }), unread),
     own ? link(places.keys(), { ariaLabel: "Settings", title: "Settings", className: "place", ariaCurrent: at("keys") }, icon("gear", 16), el("span", { text: "Settings" })) : null,
     el("span", { className: "grow" }),
     el("button", { type: "button", className: "gbtn quiet jump", ariaLabel: "Jump to", ariaHasPopup: "dialog", onclick: () => jump(view, host, places) }, // the kit has no button that shows its shortcut
       icon("search", 14), el("span", { text: "Jump to" }), el("kbd", { text: "Ctrl K" })));
   if (!host.web) {
-    const look = () => host.data.notifications().then((n) => { unread.textContent = n.unread > 99 ? "99+" : String(n.unread); unread.hidden = !n.unread; }).catch(() => {}); // only a count; the Notifications page says what failed
+    const count = (n) => { unread.textContent = n.unread > 99 ? "99+" : String(n.unread); unread.hidden = !n.unread; };
+    const look = () => hear(host, count, () => {}); // only a count; the Notifications page says what failed
     look();
     // the app's live change feed rings it again (app.js, commonty-bell)
     const again = () => (unread.isConnected ? look() : window.removeEventListener("commonty-bell", again));
@@ -40,7 +47,7 @@ export function frameRow(view, host, places, parent) {
 function pages(view, host, places) {
   const own = !host.web && !host.readOnly;
   const all = [["Repositories", host.web ? places.search("") : places.home()]];
-  if (!host.web) all.push(["Profile", places.profile(host.me())], ["Notifications", places.notifications()]);
+  if (!host.web) all.push(["Profile", places.profile(host.self?.() ?? host.me())], ["Notifications", places.notifications()]);
   if (own) all.push(["Keys", places.keys()], ["Git settings: Notifications", places.account("notifications")], ["New repository", places.newRepo()]);
   const { owner: o, repo: r } = view;
   if (!r) return all;

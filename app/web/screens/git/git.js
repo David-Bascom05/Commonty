@@ -21,7 +21,7 @@ import "../../kit/button.js";
 import "../../kit/field.js";
 import "../../kit/tabs.js";
 import { approvals, ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
-import { frameRow } from "./frame.js";
+import { frameRow, hear } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
 import { pullFiles } from "./pullfiles.js";
@@ -364,6 +364,9 @@ async function withStars(host, list) {
 
 function home(p, host, root) {
   let list = [];
+  // each organisation's own beside them, as each answers
+  const orgs = new Map();
+  const missing = new Map();
   const [find, input] = findField("Find a repository", () => redraw(), 240);
   const section = el("section", { className: "main-col" },
     el("div", { className: "head" }, el("h1", { text: "Your repositories" }), find,
@@ -372,8 +375,11 @@ function home(p, host, root) {
   // the list redraws in place
   const redraw = () => {
     const q = input.value.trim().toLowerCase();
-    const shown = list.filter((r) => !q || `${r.owner}/${r.name} ${r.description ?? ""}`.toLowerCase().includes(q));
-    section.lastChild.replaceWith(repoList(shown, false, q ? "No repository matches" : "No repositories yet"));
+    const both = orgs.size ? [...list, ...orgs.values()].flat().sort(byUpdated) : list;
+    const shown = both.filter((r) => !q || `${r.owner}/${r.name} ${r.description ?? ""}`.toLowerCase().includes(q));
+    const card = repoList(shown, orgs.size > 0, q ? "No repository matches" : "No repositories yet");
+    for (const [name, e] of missing) card.append(el("div", { className: "org-missing" }, el("b", { text: name }), wrong(e)));
+    section.lastChild.replaceWith(card);
   };
   const members = el("div", { className: "card members" }, loading());
   root.append(el("main", { className: "git-page git-home" }, section,
@@ -383,6 +389,9 @@ function home(p, host, root) {
     redraw();
     withStars(host, list).then((s) => { list = s; redraw(); }).catch(() => {}); // the site is out of reach: the list stands without its stars
   }).catch((e) => { section.lastChild.replaceWith(el("div", { className: "card" }, wrong(e))); });
+  for (const o of host.others?.() ?? []) {
+    o.list().then((l) => { if (l.length) { orgs.set(o.name, l); redraw(); } }, (e) => { missing.set(o.name, e); redraw(); });
+  }
   host.data.recent().then((hits) => {
     const theirs = (hits.hits ?? []).filter((r) => r.owner !== host.me()).slice(0, 8);
     members.replaceChildren(...(theirs.length ? theirs.map((r) => link(to.repo(r.owner, r.name), { className: "member-row" },
@@ -532,7 +541,8 @@ export function nameProblem(name) {
 }
 
 function newRepo(p, host, root) {
-  const me = host.me();
+  const owners = host.owners?.() ?? [{ name: host.me(), create: (...a) => host.data.create(...a) }];
+  let owner = owners[0];
   const name = el("input", { id: "repo-name", autocomplete: "off", spellcheck: false, autofocus: true });
   const about = el("input", { id: "repo-about", autocomplete: "off" });
   const said = el("span", { className: "said", role: "alert" });
@@ -544,8 +554,8 @@ function newRepo(p, host, root) {
   };
   const choices = el("fieldset", { className: "choices" });
   const drawChoices = () => choices.replaceChildren(el("legend", { text: "Who can see it" }),
-    choice(false, "Private", "Only you. Opens in the Commonty app.", "lock"),
-    choice(true, "Public", "Anyone on the internet can browse and clone it.", "globe"));
+    choice(false, "Private", owner.org ? `Those with access to Git in ${owner.name}.` : "Only you. Opens in the Commonty app.", "lock"),
+    ...(owner.org ? [] : [choice(true, "Public", "Anyone on the internet can browse and clone it.", "globe")]));
   drawChoices();
   const create = el("button", { type: "submit", className: "gbtn primary big", text: "Create repository" });
   const form = el("form", { className: "new-form", onsubmit: async (e) => {
@@ -557,7 +567,8 @@ function newRepo(p, host, root) {
     create.disabled = true;
     // the repository shows at once, saving; a refusal brings this form back
     // with the reason
-    const made = host.data.create(n, about.value.trim(), pub);
+    const me = owner.name;
+    const made = owner.create(n, about.value.trim(), pub);
     host.go(to.repo(me, n));
     made.then(() => host.toast(`Created ${me}/${n}`), (err) => {
       host.fail(`${me}/${n} was not created: ${err}`);
@@ -566,7 +577,9 @@ function newRepo(p, host, root) {
   } },
     el("h1", { text: "New repository" }),
     el("div", { className: "owner-name" },
-      el("label", {}, el("span", { className: "label", text: "Owner" }), el("span", { className: "owner-box" }, avatar(me, 22), me)),
+      owners.length > 1
+        ? el("c-select", { label: "Owner", options: owners.map((o) => ({ value: o.name })), value: owner.name, onchange: (e) => { owner = owners.find((o) => o.name === e.detail) ?? owner; if (owner.org) pub = false; drawChoices(); } })
+        : el("label", {}, el("span", { className: "label", text: "Owner" }), el("span", { className: "owner-box" }, avatar(owner.name, 22), owner.name)),
       el("span", { className: "slash", text: "/" }),
       el("label", {}, el("span", { className: "label", text: "Name" }), name)),
     said,
@@ -593,8 +606,8 @@ function repoPage(p, host, root, active, fill) {
     links: { owner: to.profile(p.owner), repo: to.repo(p.owner, p.repo) },
     tabs: [
       { key: "code", label: "Code", href: to.repo(p.owner, p.repo) },
-      { key: "issues", label: "Issues", href: to.issues(p.owner, p.repo) },
-      { key: "pulls", label: "Pull requests", href: to.pulls(p.owner, p.repo) },
+      ...[{ key: "issues", label: "Issues", href: to.issues(p.owner, p.repo) },
+        { key: "pulls", label: "Pull requests", href: to.pulls(p.owner, p.repo) }],
       { key: "commits", label: "Commits", href: to.commits(p.owner, p.repo, p.ref) },
       { key: "branches", label: "Branches", href: to.branches(p.owner, p.repo) },
       { key: "tags", label: "Tags", href: to.tags(p.owner, p.repo) },
@@ -603,7 +616,7 @@ function repoPage(p, host, root, active, fill) {
       { key: "actions", label: "Actions", href: to.actions(p.owner, p.repo) },
       ...(host.web ? [] : [{ key: "activity", label: "Activity", href: to.activity(p.owner, p.repo) }]),
       ...(host.web ? [{ key: "contributors", label: "Contributors", href: to.contributors(p.owner, p.repo) }] : []),
-      ...(host.web || p.owner !== host.me() ? [] : [{ key: "images", label: "Images", href: to.images(p.owner, p.repo, p.ref) }]),
+      ...(host.web || host.org || p.owner !== host.me() ? [] : [{ key: "images", label: "Images", href: to.images(p.owner, p.repo, p.ref) }]),
       ...(host.web || host.readOnly || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
@@ -726,20 +739,19 @@ function starBox(p, host, repo) {
     button.title = repo.public ? "Stars are public" : "Only those who can read this repository see its stars";
   };
   // the others' stars were not read this time: the count shown stays
-  const take = (s) => { on = s.starred; if (s.whole !== false) count = s.stars; draw(); };
+  const take = (s) => { on = s.starred; button.disabled = s.may === false; if (s.whole !== false) count = s.stars; draw(); };
   draw();
   // not to be had here (a shared space's): no button
   host.data.star(p.owner, p.repo).then(take).catch(() => button.remove());
   const flip = async () => {
     const was = { starred: on, stars: count };
     const next = !on;
-    button.disabled = true;
     take({ starred: next, stars: Math.max(0, count + (next ? 1 : -1)) });
+    button.disabled = true;
     try {
       take(await host.data.star(p.owner, p.repo, next));
       if (next) host.toast(repo.public ? "Starred. Stars are public." : "Starred");
     } catch (e) { take(was); host.fail(e); }
-    button.disabled = false;
   };
   return button;
 }
@@ -761,14 +773,15 @@ function watchBox(p, host) {
 function notifications(p, host, root) {
   const list = el("div", { className: "card nrows" }, loading());
   const read = btn("Mark all as read", "check", async () => {
-    try { await host.data.readNotifications(Math.floor(Date.now() / 1000)); host.toast("All read"); host.go(to.notifications()); } catch (e) { host.fail(e); }
+    const now = Math.floor(Date.now() / 1000);
+    try { await (host.readAll?.(now) ?? host.data.readNotifications(now)); host.toast("All read"); host.go(to.notifications()); } catch (e) { host.fail(e); }
   });
   const tell = el("c-check", { disabled: true, label: "Tell me about new stars" });
   host.data.stars().then((s) => { tell.checked = s.tell; tell.disabled = false; }).catch(() => { tell.hidden = true; });
   tell.addEventListener("change", () => host.data.stars({ tell: tell.checked }).then(() => host.go(to.notifications()), (e) => { tell.checked = !tell.checked; host.fail(e); }));
   root.append(el("main", { className: "git-page notif-page" }, el("div", { className: "tools" }, el("h1", { text: "Notifications" }), el("span", { className: "grow" }), tell, read), list));
   const WHY = { yours: "Yours", mention: "Mentioned", participating: "Participating", watching: "Watching" };
-  host.data.notifications().then((n) => {
+  hear(host, (n) => {
     read.hidden = !n.unread;
     list.replaceChildren(...(n.items.length ? n.items.map((i) => link(noticeOf(i), { className: `nrow${i.unread ? " unread" : ""}` },
       el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.what === "starred" ? "star" : !i.number ? "warn" : i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
@@ -777,8 +790,9 @@ function notifications(p, host, root) {
         i.text ? el("span", { className: "snip", text: i.text, title: i.text }) : null,
         el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
       i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
-      : [nothing("Nothing yet")]));
-  }).catch((e) => list.replaceChildren(wrong(e)));
+      : [nothing("Nothing yet")]),
+    ...(n.missing ?? []).map(([name, e]) => el("div", { className: "org-missing" }, el("b", { text: name }), wrong(e))));
+  }, (e) => list.replaceChildren(wrong(e)));
 }
 
 // where a notice leads: its thread; a star, its repository; a failed run, its runs
@@ -1930,6 +1944,8 @@ function danger(p, host, repo) {
 
 function settings(p, host, root) {
   if (p.owner !== host.me()) { problem("Not found", root); return; }
+  const sections = SECTIONS.filter(([key]) => !host.org || ["general", "notifications", "danger"].includes(key));
+  const section = sections.some(([key]) => key === p.section) ? p.section : "general";
   repoPage(p, host, root, "settings", (main, repo) => {
     main.classList.add("settings-main");
     const bodies = {
@@ -1942,8 +1958,8 @@ function settings(p, host, root) {
       danger: () => danger(p, host, repo),
     };
     main.append(
-      sideNav(SECTIONS, p.section, (key) => to.settings(p.owner, p.repo, key)),
-      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
+      sideNav(sections, section, (key) => to.settings(p.owner, p.repo, key)),
+      el("div", { className: "settings-page" }, el("h1", { text: sections.find(([key]) => key === section)[1] }), bodies[section]()));
   });
 }
 
@@ -2000,6 +2016,7 @@ function threads(p, host, root) {
     };
     host.data.issues(p.owner, p.repo, p.kind, p.state).then((r) => {
       got = r;
+      if (r.canOpen === false) newOne?.remove();
       if (r.verified === false) { newOne?.remove(); tools.append(unverified()); }
       draw();
       // the site answers a page at a time
@@ -2129,9 +2146,9 @@ function thread(p, host, root) {
       ...((t.revisions ?? []).length ? [{ key: "files", label: "Files", href: to.pullFiles(p.owner, p.repo, p.number) }] : [])] });
 
     const draw = (t) => {
-      const me = host.me();
-      const canTalk = t.verified !== false && (!t.locked || t.canManage);
-      const canEdit = t.mine || t.canManage;
+      const me = (host.person ?? host.me)();
+      const canTalk = t.verified !== false && t.canTalk !== false && (!t.locked || t.canManage);
+      const canEdit = t.canTalk !== false && (t.mine || t.canManage);
       const [word, tone] = STATE[t.state] ?? STATE.open;
 
       const heading = el("h1", {}, el("span", { className: "ttl", text: t.title }), el("span", { className: "num", text: ` #${t.number}` }));
@@ -2142,7 +2159,7 @@ function thread(p, host, root) {
             input, el("button", { type: "submit", className: "gbtn primary", text: "Save" }), el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => draw(t) })));
           input.focus();
         }, "edit-title") : null,
-        pull || t.verified === false ? null : linkBtn(to.newIssue(p.owner, p.repo), "New issue", "", ""));
+        pull || t.verified === false || t.canTalk === false ? null : linkBtn(to.newIssue(p.owner, p.repo), "New issue", "", ""));
 
       const status = el("div", { className: "tstatus" },
         el("c-badge", { text: word, tone }), t.draft ? el("c-badge", { text: "Draft", tone: "grey" }) : null,
@@ -2196,7 +2213,7 @@ function thread(p, host, root) {
         }, "small"));
         if (!first && t.canManage && c.hidden === 0) {
           top.append(btn("Hide", "", () => set("hide", "", c.id, "Hidden"), "small"),
-            askDelete("Delete", "comment", () => set("delete", "", c.id, "Comment deleted")));
+            ...(!mine && t.canDelete === false ? [] : [askDelete("Delete", "comment", () => set("delete", "", c.id, "Comment deleted"))]));
         }
         card.append(top, text);
         return card;
@@ -2265,7 +2282,7 @@ function thread(p, host, root) {
       // what can be said and done next
       const ends = [];
       if (host.threadEnd) ends.push(...host.threadEnd(p, t));
-      else if (t.state !== "merged" && t.verified !== false) {
+      else if (t.state !== "merged" && t.verified !== false && t.canTalk !== false) {
         const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: canTalk ? "Leave a comment (Markdown)" : "This conversation is locked", rows: 5, disabled: !canTalk });
         const said = el("span", { className: "said", role: "alert" });
         const buttons = el("div", { className: "buttons" });
@@ -2284,7 +2301,7 @@ function thread(p, host, root) {
           act(() => host.data.comment(p.owner, p.repo, p.number, area.value), "Commented");
         } }, avatar(me, 28), el("div", { className: "talk-col" }, area, said, buttons)));
       }
-      if (!host.threadEnd && pull && t.state === "open" && !t.mine && t.verified !== false && (t.revisions ?? []).length) {
+      if (!host.threadEnd && pull && t.state === "open" && !t.mine && t.verified !== false && t.canTalk !== false && (t.revisions ?? []).length) {
         const text = el("textarea", { ariaLabel: "Review", placeholder: "What you think (Markdown)", rows: 4 });
         let verdict = "comment";
         const choices = el("div", { className: "verdicts" }, ...[["approve", "Approve"], ["changes", "Request changes"], ["comment", "Comment"]].map(([v, label]) =>

@@ -101,7 +101,7 @@ struct Counted {
 // is enough; the others' may be missing then
 fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: bool, writes: bool) -> Result<Option<Counted>, String> {
     let Some(mut h) = collabapp::held(c, local, owner, repo, create)? else { return Ok(None) };
-    let me = c.owner();
+    let me = c.me();
     let none = Signers { owner: [0; 32], root: None, devices: vec![] };
     let mut whole = true;
     let mut add = Vec::new();
@@ -157,10 +157,13 @@ fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: 
 }
 
 fn out(k: &Counted, me: &Key) -> Value {
+    let may = collabapp::may_open(&k.held, me);
     json!({
         "stars": k.held.fold.stars.len(),
         "starred": k.held.fold.stars.iter().any(|s| s.who == *me),
         "public": k.held.public,
+        // whether this member may give one
+        "may": may,
         // the site serves this member's star as they left it: a while after a
         // change, and never by a box that hides it
         "seen": k.seen,
@@ -178,7 +181,7 @@ pub fn hidden(c: &dyn Storage) -> bool {
 
 // the repository's stars; `on` gives or takes back this member's
 pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Option<bool>) -> Result<Value, String> {
-    let me = c.owner();
+    let me = c.me();
     let Some(mut k) = counted(c, local, owner, repo, on == Some(true) && owner == local.username, on.is_some())? else {
         return match on {
             Some(true) => Err("this repository takes no stars until its owner opens it in the app once more".into()),
@@ -186,17 +189,28 @@ pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Opt
         };
     };
     if let Some(on) = on {
-        let listed = !hidden(c);
-        set(c, &mut k, repo, &me, if !on { 0 } else if listed { 1 } else { 2 })?;
-        let name = entry(owner, repo);
-        if on {
-            c.put(&name, b"")?;
-        } else if c.list().iter().any(|l| l.path == name) {
-            c.delete(&name)?;
+        // in an organisation's space, whose files are not this member's: the
+        // app keeps their list (`listed`)
+        if c.people().is_some() {
+            set(c, &mut k, repo, &me, u8::from(on))?;
+            c.sync()?;
+            return Ok(out(&k, &me));
         }
+        let shown = !hidden(c);
+        set(c, &mut k, repo, &me, if !on { 0 } else if shown { 1 } else { 2 })?;
+        listed(c, owner, repo, on)?;
         c.sync()?;
     }
     Ok(out(&k, &me))
+}
+
+/// A repository put on the member's own list of stars, or taken off
+pub fn listed(c: &mut dyn Storage, owner: &str, repo: &str, on: bool) -> Result<(), String> {
+    let name = entry(owner, repo);
+    if on {
+        return c.put(&name, b"");
+    }
+    if c.list().iter().any(|l| l.path == name) { c.delete(&name) } else { Ok(()) }
 }
 
 fn set(c: &mut dyn Storage, k: &mut Counted, repo: &str, me: &Key, value: u8) -> Result<(), String> {
