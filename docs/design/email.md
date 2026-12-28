@@ -15,7 +15,9 @@ later. What is and is not yet is listed at the end.
 - Mail to an address no one holds, or to a switched-off alias, is refused with
   an ordinary bounce. So is `name+tag@`: there is no plus addressing, aliases
   do that job. Reserved names (`postmaster`, `abuse`) are held by nobody and
-  bounce too.
+  bounce too, but for mail to `abuse@`: the mail Worker's setting `ABUSE_TO`
+  names the members who each get it, sealed to them as their own mail is.
+  With no member named, it bounces.
 
 ## Receiving
 
