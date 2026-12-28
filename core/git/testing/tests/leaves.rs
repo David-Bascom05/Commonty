@@ -287,3 +287,137 @@ fn nothing_is_deleted_while_a_record_does_not_count() {
         assert!(!ci::runs(&mut c, "garden").unwrap()["run-b"].deleted);
     }
 }
+
+impl World {
+    fn away(&self, b: &str) {
+        std::fs::rename(self.p(b), self.p(&format!("{b}.away"))).unwrap();
+    }
+    fn back(&self, b: &str) {
+        std::fs::rename(self.p(&format!("{b}.away")), self.p(b)).unwrap();
+    }
+    fn everywhere(&self, name: &str, bytes: &[u8]) {
+        for b in ["box1", "box2"] {
+            let p = self.p(b).join("git/pub/garden").join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        }
+    }
+}
+
+// A box that does not say what it holds stops it like a record nobody gives
+// back: a push that box alone took would be cleared unread when it is back
+#[test]
+fn a_box_that_is_away_is_not_taken_for_an_empty_one() {
+    let w = World::public();
+    w.makes("laptop", "b", None);
+    let before = w.on_boxes();
+    let only = w.push("laptop", "seeds", "on one box");
+    for f in w.on_boxes() {
+        if !before.contains(&f) && f.starts_with(w.p("box1")) { std::fs::remove_file(f).unwrap() }
+    }
+    w.away("box2");
+    let mut c = w.open("laptop");
+    let order = Arc::new(commonty_git_testing::MemoryOrder::default());
+    let f = repo::Fresh::with(true, 0, Some(order.clone()));
+    // (ordered, as the app has it: a box away stops no change by itself)
+    {
+        use commonty_git::order::Order;
+        let id = repo::locate(&mut c, "garden").0.unwrap();
+        order.order(&commonty_git::order::repo_hash(&c.owner(), "garden"), id.1.seq, &id.0, true).unwrap();
+        order.migrated().unwrap();
+    }
+    let said = [
+        repo::move_to(&mut c, "garden", false, &f).map(|_| ()),
+        repo::rename(&mut c, "garden", "yard", &f).map(|_| ()),
+        releases::delete(&mut c, "garden", "b", &f),
+        caches::delete(&mut c, "garden", &|_| true, &f).map(|_| ()),
+        packages::delete(&mut c, "garden", "pypi", "seed-b", "1.0", &f),
+        ci::delete(&mut c, "garden", "run-b", &f),
+    ];
+    for s in said {
+        let e = s.expect_err("a box is away");
+        assert!(e.contains("nothing was changed") && e.contains("1 of your boxes does not answer"), "{e}");
+    }
+    drop(c);
+    w.back("box2");
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    repo::move_to(&mut c, "garden", false, &f).unwrap();
+    let (owner, signers) = (c.owner(), c.signers());
+    let l = repo::Loaded::load(repo::area(&mut c, "garden", false).as_mut(), &owner, "garden", &signers);
+    assert!(l.refs.contains_key("refs/heads/seeds"), "{:?}", l.refs.keys());
+    repo::area(&mut c, "garden", false).lfs_get(&only, 10, &w.p("back")).unwrap();
+}
+
+// what happens on the boxes once going private is ordered
+struct Meanwhile(commonty_git_testing::MemoryOrder, Box<dyn Fn() + Send + Sync>);
+impl commonty_git::order::Order for Meanwhile {
+    fn current(&self, repo: &[u8; 32]) -> Result<(Option<commonty_git::order::Head>, bool), String> { self.0.current(repo) }
+    fn order(&self, repo: &[u8; 32], seq: u64, meta: &[u8; 32], public: bool) -> Result<commonty_git::order::Head, String> {
+        let h = self.0.order(repo, seq, meta, public);
+        (self.1)();
+        h
+    }
+    fn migrated(&self) -> Result<(), String> { self.0.migrated() }
+}
+
+// What was read once goes along though no box gives it back a second time;
+// what came since and cannot be read stops it before anything is cleared
+#[test]
+fn what_is_moved_is_what_was_read() {
+    let w = World::public();
+    w.push("laptop", "seeds", "two");
+    w.makes("laptop", "b", None);
+    let at: Vec<PathBuf> = ["box1", "box2"].iter().map(|b| w.p(b).join("git/pub/garden")).collect();
+    let lost = at.clone();
+    let order = Meanwhile(Default::default(), Box::new(move || {
+        for b in &lost {
+            for d in ["tips", "releases", "packages", "caches", "ci"] {
+                std::fs::remove_dir_all(b.join(d)).unwrap();
+            }
+        }
+    }));
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::with(true, 0, Some(Arc::new(order)));
+    repo::move_to(&mut c, "garden", false, &f).unwrap();
+    let (owner, signers) = (c.owner(), c.signers());
+    let l = repo::Loaded::load(repo::area(&mut c, "garden", false).as_mut(), &owner, "garden", &signers);
+    assert_eq!(l.refs.keys().collect::<Vec<_>>(), ["refs/heads/main", "refs/heads/seeds"]);
+    releases::asset(&mut c, "garden", "b", "tool.bin", &w.p("back")).unwrap();
+    assert_eq!((packages::list(&mut c, "garden").unwrap().len(), caches::list(&mut c, "garden").unwrap().len(), ci::runs(&mut c, "garden").unwrap().len()), (1, 1, 1));
+
+    let w = World::public();
+    w.makes("laptop", "b", Some("release"));
+    let to: Vec<PathBuf> = ["box1", "box2"].iter().map(|b| w.p(b).join("git/pub/garden/releases").join("a".repeat(64))).collect();
+    let order = Meanwhile(Default::default(), Box::new(move || to.iter().for_each(|p| std::fs::write(p, b"damaged").unwrap())));
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::with(true, 0, Some(Arc::new(order)));
+    let e = repo::move_to(&mut c, "garden", false, &f).unwrap_err();
+    assert!(e.contains("before anything was cleared") && e.contains("came meanwhile"), "{e}");
+    releases::asset(&mut c, "garden", "b", "tool.bin", &w.p("back")).unwrap();
+    repo::move_to_with(&mut c, "garden", false, &f, true).unwrap();
+    releases::asset(&mut c, "garden", "b", "tool.bin", &w.p("back")).unwrap();
+}
+
+// Issues, pull requests and comments are not carried yet: a repository with
+// some is not made private or renamed. Going public they stay, private
+#[test]
+fn a_repository_with_issues_stays_where_it_is() {
+    let w = World::public();
+    w.everywhere(&format!("talk/{}", "b".repeat(64)), b"an issue");
+    let before = w.on_boxes();
+    let mut c = w.open("laptop");
+    let f = repo::Fresh::sync(&mut c, 0);
+    for e in [repo::move_to_with(&mut c, "garden", false, &f, true).unwrap_err(), repo::rename(&mut c, "garden", "yard", &f).unwrap_err()] {
+        assert!(e.contains("nothing was changed") && e.contains("issues, pull requests and comments"), "{e}");
+    }
+    assert_eq!(w.on_boxes(), before);
+    let w = World::new();
+    w.push("laptop", "main", "one");
+    let mut c = w.open("laptop");
+    c.put("git/garden/talk/x", b"an issue").unwrap();
+    let f = repo::Fresh::sync(&mut c, 0);
+    assert!(repo::rename(&mut c, "garden", "yard", &f).unwrap_err().contains("issues, pull requests and comments"));
+    repo::move_to(&mut c, "garden", true, &f).unwrap();
+    assert_eq!(c.get("git/garden/talk/x").unwrap(), b"an issue");
+}

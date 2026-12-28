@@ -10,7 +10,9 @@ use crate::signed::{self, Record};
 use crate::storage::Storage;
 use commonty_git_core::tips::Id;
 use commonty_storage::keys::Signers;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::Path;
 
 #[derive(Default)]
 struct Out {
@@ -18,18 +20,136 @@ struct Out {
     left: Vec<String>,
     // not given back, or not what its name says
     unread: Vec<String>,
+    // boxes that did not say what they hold
+    silent: usize,
+    held: Held,
+}
+
+/// What was read, by name ("tips/<id>"). What is moved, and which files stay,
+/// is worked out from these same bytes, so a box that stops answering in
+/// between leaves nothing out
+#[derive(Default)]
+pub struct Held {
+    records: BTreeMap<String, Vec<u8>>,
+    // those no box gave back, gone on without
+    without: BTreeSet<String>,
+    packs: Vec<String>,
+}
+
+impl Held {
+    /// The place `a` with what was read of it
+    pub fn over<'a>(&'a self, a: Box<dyn Area + 'a>) -> Over<'a> {
+        Over { held: self, a, missed: Vec::new() }
+    }
+
+    /// Every object something of the repository names, but for the records
+    /// `gone` picks by directory and name
+    pub fn named(&self, c: &mut dyn Storage, repo: &str, public: bool, gone: &dyn Fn(&str, &str) -> bool) -> Result<BTreeSet<String>, String> {
+        let (owner, signers) = (c.owner(), c.signers());
+        let mut out = BTreeSet::new();
+        let (l, packs) = {
+            let mut a = self.over(area(c, repo, public));
+            for (run, r) in crate::ci::newest(&mut a, &owner, repo, &signers) {
+                if !r.deleted && !gone("ci", &run) {
+                    out.extend(r.outputs.into_iter().map(|o| o.oid));
+                }
+            }
+            fn of<R: Record>(a: &mut Over, owner: &Key, repo: &str, signers: &Signers, gone: &dyn Fn(&str, &str) -> bool, out: &mut BTreeSet<String>) {
+                for (name, r) in signed::newest::<R>(a, owner, repo, signers) {
+                    if !gone(R::DIR, &name) {
+                        out.extend(r.objects().into_iter().map(|(oid, _)| oid));
+                    }
+                }
+            }
+            of::<crate::releases::Release>(&mut a, &owner, repo, &signers, gone, &mut out);
+            of::<crate::packages::Package>(&mut a, &owner, repo, &signers, gone, &mut out);
+            of::<crate::caches::Cache>(&mut a, &owner, repo, &signers, gone, &mut out);
+            let l = crate::repo::Loaded::load(&mut a, &owner, repo, &signers);
+            let packs = a.all_packs()?;
+            a.whole()?;
+            (l, packs)
+        };
+        out.extend(crate::repo::objects_in(c, &l, &packs)?);
+        Ok(out)
+    }
+}
+
+/// A place of the repository, its records as they were read before; one that
+/// came since is read there
+pub struct Over<'a> {
+    held: &'a Held,
+    a: Box<dyn Area + 'a>,
+    missed: Vec<String>,
+}
+
+impl Over<'_> {
+    /// Refuses where something that came since could not be read
+    pub fn whole(&self) -> Result<(), String> {
+        match self.missed.len() {
+            0 => Ok(()),
+            n => Err(format!("stopped before anything was cleared: {n} of this repository's records came meanwhile and cannot be read now ({})", some(self.missed.clone()))),
+        }
+    }
+
+    pub fn all_packs(&mut self) -> Result<Vec<(String, Vec<u8>)>, String> {
+        self.packs().into_iter().map(|p| self.a.get_pack(&p).map(|b| (p, b))).collect()
+    }
+}
+
+impl Area for Over<'_> {
+    fn names(&mut self, dir: &str) -> Vec<String> {
+        let under = format!("{dir}/");
+        let mut all: BTreeSet<String> = self.a.names(dir).into_iter().filter(|n| !self.held.without.contains(&format!("{under}{n}"))).collect();
+        all.extend(self.held.records.range(under.clone()..).map_while(|(n, _)| n.strip_prefix(&under)).map(str::to_string));
+        all.into_iter().collect()
+    }
+    fn get(&mut self, name: &str) -> Result<Vec<u8>, String> {
+        if let Some(b) = self.held.records.get(name) {
+            return Ok(b.clone());
+        }
+        let b = self.a.get(name);
+        if b.is_err() && !self.missed.iter().any(|m| m == name) {
+            self.missed.push(name.to_string());
+        }
+        b
+    }
+    // one listed before and not now is still asked for, and its absence stops
+    fn packs(&mut self) -> Vec<String> {
+        let mut all: BTreeSet<String> = self.a.packs().into_iter().collect();
+        all.extend(self.held.packs.iter().cloned());
+        all.into_iter().collect()
+    }
+    fn get_pack(&mut self, id: &str) -> Result<Vec<u8>, String> { self.a.get_pack(id) }
+    fn pack_in_order(&mut self, id: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String> { self.a.pack_in_order(id, each) }
+    fn pack_start<'b>(&'b self, id: &str) -> Result<Box<dyn Read + 'b>, String> { self.a.pack_start(id) }
+    fn pack_sizes(&mut self) -> BTreeMap<String, (u64, u64)> { self.a.pack_sizes() }
+    fn put_all(&mut self, pack: Option<(&str, &[u8])>, records: &[(String, Vec<u8>)]) -> Result<(), String> { self.a.put_all(pack, records) }
+    fn delete(&mut self, name: &str) -> Result<(), String> { self.a.delete(name) }
+    fn done(&mut self) -> Result<(), String> { self.a.done() }
+    fn lfs_objects(&mut self) -> Vec<String> { self.a.lfs_objects() }
+    fn lfs_put(&mut self, oid: &str, file: &Path) -> Result<(), String> { self.a.lfs_put(oid, file) }
+    fn lfs_get(&mut self, oid: &str, size: u64, dest: &Path) -> Result<u64, String> { self.a.lfs_get(oid, size, dest) }
+    fn lfs_delete(&mut self, oid: &str) -> Result<(), String> { self.a.lfs_delete(oid) }
 }
 
 impl Out {
     // a directory's records, each under its hash
     fn read(&mut self, a: &mut dyn Area, dir: &str) -> Vec<(Id, Vec<u8>)> {
-        let names: Vec<(String, Id)> = a.names(dir).into_iter().filter_map(|n| unhex32(&n).map(|id| (format!("{dir}/{n}"), id))).collect();
+        let (names, silent) = a.names_and_silent(dir);
+        self.silent = self.silent.max(silent);
+        let names: Vec<(String, Id)> = names.into_iter().filter_map(|n| unhex32(&n).map(|id| (format!("{dir}/{n}"), id))).collect();
         let bytes = a.get_many(&names.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());
         let mut out = Vec::new();
         for ((name, id), b) in names.into_iter().zip(bytes) {
             match b {
-                Ok(b) if id_of(&b) == id => out.push((id, b)),
-                _ => self.unread.push(name[..name.len() - 52].into()),
+                Ok(b) if id_of(&b) == id => {
+                    self.held.records.insert(name, b.clone());
+                    out.push((id, b));
+                }
+                _ => {
+                    self.unread.push(name[..name.len() - 52].into());
+                    self.held.without.insert(name);
+                }
             }
         }
         out
@@ -83,8 +203,8 @@ impl At<'_> {
 /// Refuses, with nothing changed, while a record in the repository's place
 /// does not count here. `doing`: what is refused, as "Going private".
 /// `without`: whether to go on without those no box gives back, where that
-/// may be chosen
-pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without: Option<bool>) -> Result<(), String> {
+/// may be chosen. Gives what was read
+pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without: Option<bool>) -> Result<Held, String> {
     let mut out = Out::default();
     let mut older = Vec::new();
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
@@ -137,6 +257,9 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
         out.signed::<crate::caches::Cache>(a, &at, &|k| format!("cache {}", k.key));
         out.signed::<crate::actions::ActionLock>(a, &at, &|_| "its actions".into());
         out.read(a, "checks");
+        let (_, silent) = a.names_and_silent("packs");
+        out.silent = out.silent.max(silent);
+        out.held.packs = a.packs();
     }
     // an older push of a branch whose newest one holds its commits is held
     let (held, lost): (Vec<_>, Vec<_>) = older.into_iter().partition(|t| counts.get(&t.refname).is_some_and(|s| *s > t.seq));
@@ -152,15 +275,27 @@ pub fn none(c: &mut dyn Storage, repo: &str, public: bool, doing: &str, without:
             some(out.left)
         ));
     }
-    if !out.unread.is_empty() && without != Some(true) {
+    if (!out.unread.is_empty() || out.silent > 0) && without != Some(true) {
+        let mut why = Vec::new();
+        if out.silent > 0 {
+            why.push(format!("{} of your boxes {} not answer and may hold what no other box has", out.silent, if out.silent == 1 { "does" } else { "do" }));
+        }
+        if !out.unread.is_empty() {
+            why.push(format!("{} of this repository's records cannot be read now ({})", out.unread.len(), some(out.unread)));
+        }
         let or = if without.is_some() { ", or go on without what is missing" } else { "" };
-        return Err(format!(
-            "{doing} was stopped and nothing was changed: {} of this repository's records cannot be read now ({}). Try again when every box is back{or}.",
-            out.unread.len(),
-            some(out.unread)
-        ));
+        return Err(format!("{doing} was stopped and nothing was changed: {}. Try again when every box is back{or}.", why.join(", and ")));
     }
-    Ok(())
+    Ok(out.held)
+}
+
+/// Refuses while there are issues, pull requests or comments in the place:
+/// they are not carried to another place or name yet
+pub fn no_talk(c: &mut dyn Storage, repo: &str, public: bool, doing: &str) -> Result<(), String> {
+    if area(c, repo, public).names(crate::talk::DIR).is_empty() {
+        return Ok(());
+    }
+    Err(format!("{doing} was stopped and nothing was changed: its issues, pull requests and comments cannot come along yet, and would be lost."))
 }
 
 // of the kind `kind`, in a form that is none of those this version writes

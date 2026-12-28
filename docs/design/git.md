@@ -274,8 +274,10 @@ Decided 2026-12-05 (David approved the direction).
   in the clear to get there. Changing who sees a repository, renaming it, and
   deleting a run, release, package or cache first read every record of it
   (`left_out.rs`): while one signed by a device that has left the account names
-  what nothing else holds, or one cannot be read, nothing is changed, and what
-  it is about is named. Going public that fails part
+  what nothing else holds, or one cannot be read, or a box does not say what it
+  holds, nothing is changed, and what it is about is named. The records read
+  then are the ones moved. Issues and pull requests are not carried yet:
+  while there are some, it is not made private or renamed. Going public that fails part
   way takes back the parts it wrote. Going public deletes from storage
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository

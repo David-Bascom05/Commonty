@@ -1136,7 +1136,11 @@ pub fn move_to_with(
         return Ok(m);
     }
     let doing = if public { "Making this repository public" } else { "Making this repository private" };
-    crate::left_out::none(c, repo, was_public, doing, (!public).then_some(lose_missing))?;
+    let held = crate::left_out::none(c, repo, was_public, doing, (!public).then_some(lose_missing))?;
+    // going public, issues and pull requests stay where they are, private
+    if !public {
+        crate::left_out::no_talk(c, repo, true, doing)?;
+    }
     // the new record, ordered before anything moves: once going private is
     // ordered, no device that asks the users service publishes again
     let mut next = m.clone();
@@ -1147,12 +1151,9 @@ pub fn move_to_with(
     let proof = fresh.ordered_newest(&next);
     let key = c.device_key();
     // what the old place holds, checked
-    let mut from = area(c, repo, was_public);
-    let l = Loaded::load(from.as_mut(), &owner, repo, &signers);
-    let mut packs = Vec::new();
-    for p in from.packs() {
-        packs.push((p.clone(), from.get_pack(&p)?));
-    }
+    let mut from = held.over(area(c, repo, was_public));
+    let l = Loaded::load(&mut from, &owner, repo, &signers);
+    let packs = from.all_packs()?;
     let mut tips = Vec::new();
     for v in l.refs.values() {
         for (id, t) in v {
@@ -1163,18 +1164,18 @@ pub fn move_to_with(
     // like the rest; going public they stay private where they are (their
     // artifacts were made for the repository's readers then)
     let (mut runs, mut run_objects) = if was_public && !public {
-        crate::ci::for_move(from.as_mut(), &owner, repo, &signers)
+        crate::ci::for_move(&mut from, &owner, repo, &signers)
     } else {
         (Vec::new(), BTreeMap::new())
     };
     // releases and caches go with it both ways: a release is the repository's
     // to publish, a cache its builds'
     {
-        let (r, ro) = crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
-        let (k, ko) = crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
-        let (a, _) = crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        let (r, ro) = crate::signed::for_move::<crate::releases::Release>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
+        let (k, ko) = crate::signed::for_move::<crate::caches::Cache>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
+        let (a, _) = crate::signed::for_move::<crate::actions::ActionLock>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
         // packages too: they are read by the repository's readers
-        let (p, po) = crate::signed::for_move::<crate::packages::Package>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        let (p, po) = crate::signed::for_move::<crate::packages::Package>(&mut from, &owner, repo, &signers, repo, key.as_ref())?;
         runs.extend(r);
         runs.extend(k);
         runs.extend(a);
@@ -1191,6 +1192,9 @@ pub fn move_to_with(
         run_objects.extend(ko);
     }
     tips.extend(runs);
+    if !lose_missing {
+        from.whole()?;
+    }
     drop(from);
     // Git LFS objects first, one at a time, never whole in memory
     let mut named = named_lfs(c, &packs, &targets(&l))?;
@@ -1563,19 +1567,10 @@ fn in_packs<T>(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String], look: i
     r
 }
 
-// The Git LFS objects a repository's commits name, wherever it is kept
-pub fn named_objects(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, String> {
-    let owner = c.owner();
-    let signers = c.signers();
-    let (_, public) = locate(c, repo);
-    let mut a = area(c, repo, public);
-    let l = Loaded::load(a.as_mut(), &owner, repo, &signers);
-    let mut packs = Vec::new();
-    for p in a.packs() {
-        packs.push((p.clone(), a.get_pack(&p)?));
-    }
-    drop(a);
-    Ok(named_lfs(c, &packs, &targets(&l))?.into_keys().collect())
+// Every Git LFS object a pointer in the repository's commits names, for the
+// deletes of what is kept beside them
+pub(crate) fn objects_in(c: &dyn Storage, l: &Loaded, packs: &[(String, Vec<u8>)]) -> Result<BTreeSet<String>, String> {
+    Ok(named_lfs(c, packs, &targets(l))?.into_keys().collect())
 }
 
 // Which of `commits` the records that count here do not lead to
@@ -2012,6 +2007,12 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
 // name, in order, each following the new ids of the ones it followed, its
 // packs copied, and the old name's files deleted.
 pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String> {
+    rename_with(c, repo, to, fresh, false)
+}
+
+// `lose_missing`: without what no box gives back, or a box that is away may
+// hold alone
+pub fn rename_with(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh, lose_missing: bool) -> Result<Meta, String> {
     if !repo_ok(to.as_bytes()) {
         return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
     }
@@ -2040,8 +2041,13 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     }
     fresh.none_unseen(c, to)?;
     // what stayed private when it went public is cleared under the old name too
-    for place in if locate(c, repo).1 { &[true, false][..] } else { &[false] } {
-        crate::left_out::none(c, repo, *place, "Renaming this repository", None)?;
+    let doing = "Renaming this repository";
+    let was_public = locate(c, repo).1;
+    let without = lose_missing.then_some(true);
+    let held = crate::left_out::none(c, repo, was_public, doing, without)?;
+    let held_private = if was_public { crate::left_out::none(c, repo, false, doing, without)? } else { Default::default() };
+    for place in if was_public { &[true, false][..] } else { &[false] } {
+        crate::left_out::no_talk(c, repo, *place, doing)?;
     }
     // read while the old name still has its record
     let secrets = crate::secrets::held(c, repo)?;
@@ -2051,30 +2057,34 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     if public {
         fresh.may_publish(c, Some(&m))?;
     }
-    let mut from = area(c, repo, public);
-    let l = Loaded::load(from.as_mut(), &owner, repo, &signers);
-    let mut packs = Vec::new();
-    for p in from.packs() {
-        packs.push((p.clone(), from.get_pack(&p)?));
-    }
+    let mut from = held.over(area(c, repo, public));
+    let l = Loaded::load(&mut from, &owner, repo, &signers);
+    let packs = from.all_packs()?;
     // CI runs where the repository is, signed again for the new name
-    let (runs, mut run_objects) = crate::ci::for_move(from.as_mut(), &owner, repo, &signers);
+    let (runs, mut run_objects) = crate::ci::for_move(&mut from, &owner, repo, &signers);
     // releases and caches, signed again for the new name as they are read
     let mut renamed_records = Vec::new();
     for (files, objects) in [
-        crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
-        crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
-        crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
-        crate::signed::for_move::<crate::packages::Package>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::releases::Release>(&mut from, &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::caches::Cache>(&mut from, &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::actions::ActionLock>(&mut from, &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::packages::Package>(&mut from, &owner, repo, &signers, to, signer.as_ref())?,
     ] {
         renamed_records.extend(files);
         run_objects.extend(objects);
     }
+    if !lose_missing {
+        from.whole()?;
+    }
     // and those left private when it went public, which stay private
     let (old_private, private_objects) = if public {
         drop(from);
-        let mut p = area(c, repo, false);
-        crate::ci::for_move(p.as_mut(), &owner, repo, &signers)
+        let mut p = held_private.over(area(c, repo, false));
+        let moved = crate::ci::for_move(&mut p, &owner, repo, &signers);
+        if !lose_missing {
+            p.whole()?;
+        }
+        moved
     } else {
         drop(from);
         (Vec::new(), BTreeMap::new())
