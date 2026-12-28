@@ -4,6 +4,7 @@
 //! at once never write over each other. The file also holds what this device
 //! has still to send.
 use commonty_app_device::device::Device;
+use commonty_app_device::privnet::LetIn;
 use commonty_people::link::{Link, LIFE};
 use commonty_people::list::{Record, Send, Settings, State, With, ASK_LIFE, QUIET};
 use commonty_people::servers::{Mine, Shown};
@@ -75,10 +76,22 @@ pub struct Kept {
     pub theirs: BTreeMap<String, Told>,
     /// what this person asked to join, by the id it was shown under, and when
     pub joins: BTreeMap<String, u64>,
+    /// game servers of people who are no friends, that this person said yes to
+    /// being invited to (games.md), as invites name them, and when. Under an
+    /// account alone, in hex: when that person was last blocked, which ends
+    /// each yes to them until then, one of another device's as well. Under
+    /// `org:` and an access record's id: a yes to that organisation, which
+    /// `left:` and the id ends in the same way
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub agreed: BTreeMap<String, u64>,
     /// the published key of each account written to, so that the users Worker
     /// is not asked for it, and told who writes to whom, at every message
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, Theirs>,
+    /// what a newer app wrote in this device's file, which this one does not
+    /// know: written back as it was
+    #[serde(flatten)]
+    pub newer: BTreeMap<String, serde_json::Value>,
 }
 
 /// Another account's published mail key, as this person's devices last read it
@@ -138,6 +151,10 @@ impl Kept {
         later(&mut self.theirs, &other.theirs);
         for (id, at) in &other.joins {
             let mine = self.joins.entry(id.clone()).or_default();
+            *mine = (*mine).max(*at);
+        }
+        for (thing, at) in &other.agreed {
+            let mine = self.agreed.entry(thing.clone()).or_default();
             *mine = (*mine).max(*at);
         }
         for (k, t) in &other.keys {
@@ -244,6 +261,53 @@ pub fn read(device: &Device) -> Result<Read, String> {
         }
     }
     Ok(Read { mine, all })
+}
+
+impl Kept {
+    /// A yes to being invited to `thing`, of `owner`
+    pub(crate) fn agree(&mut self, owner: &Key, thing: &str, now: u64) {
+        // later than the block it comes after
+        let at = now.max(self.agreed.get(&hex::encode(owner)).map_or(0, |b| b + 1));
+        self.agreed.insert(thing.into(), at);
+    }
+
+    /// `them` was blocked: no yes to their servers counts any more
+    pub(crate) fn end_yes(&mut self, them: &Key, now: u64) {
+        let theirs = self.agreed.iter().filter(|(t, _)| commonty_accounts_guests::thing_owner(t) == Some(*them));
+        let at = theirs.map(|(_, at)| *at).max().unwrap_or(0).max(now);
+        self.agreed.insert(hex::encode(them), at);
+    }
+}
+
+const YES: &str = "org:";
+const LEFT: &str = "left:";
+
+impl Kept {
+    /// The organisations this person said yes to, by their access records' ids
+    pub(crate) fn orgs(&self) -> BTreeSet<Key> {
+        let left = |id: &str| self.agreed.get(&format!("{LEFT}{id}")).copied().unwrap_or(0);
+        let yes = self.agreed.iter().filter_map(|(k, at)| Some((k.strip_prefix(YES)?, *at)));
+        yes.filter(|(id, at)| *at > left(id)).filter_map(|(id, _)| commonty_accounts::users::hex32(id).ok()).collect()
+    }
+
+    /// A yes to the organisation `id`, or its end: what is new in `agreed`
+    pub(crate) fn org(&self, id: &Key, yes: bool, now: u64) -> (String, u64) {
+        let id = hex::encode(id);
+        let at = |p: &str| self.agreed.get(&format!("{p}{id}")).copied().unwrap_or(0);
+        if yes { (format!("{YES}{id}"), now.max(at(LEFT) + 1)) } else { (format!("{LEFT}{id}"), now.max(at(YES))) }
+    }
+}
+
+/// Whose game servers this person joins, beside their own: their friends', and
+/// those they said yes to; never one of somebody blocked, nor by a yes from
+/// before they were
+pub(crate) fn let_in(all: &Kept, now: u64) -> LetIn {
+    let of = |s: State| all.people.iter().filter(move |(_, r)| r.state_at(now) == s).filter_map(|(k, _)| commonty_accounts::users::hex32(k).ok());
+    let blocked: BTreeSet<Key> = of(State::Blocked).collect();
+    let ended = |o: &Key| all.agreed.get(&hex::encode(o)).copied().unwrap_or(0);
+    let yes = |t: &str, at: u64| commonty_accounts_guests::thing_owner(t).is_some_and(|o| !blocked.contains(&o) && at > ended(&o));
+    let things = all.agreed.iter().filter(|(t, at)| yes(t, **at)).map(|(t, _)| t);
+    LetIn { all: false, owners: of(State::Friend).collect(), things: things.cloned().collect(), orgs: all.orgs() }
 }
 
 pub fn write(device: &Device, mine: &mut Kept, now: u64) -> Result<(), String> {

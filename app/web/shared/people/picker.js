@@ -39,7 +39,7 @@ export function picker({ people, id, label = "Person", known = [], without = [],
       type: "button", ariaPressed: String(picked?.id === p.id), dataset: { id: p.id },
       onclick: () => { picked = p; field.value = p.name; onType(p.name); draw(); },
     }, avatar(p),
-    el("span", { className: "pname", text: p.name }), p.friend ? el("span", { className: "tag", text: p.face?.name || "Friend" }) : null)));
+    el("span", { className: "names" }, el("span", { className: "pname", text: p.name }), p.friend ? el("span", { className: "aka", text: p.face?.name || "Friend" }) : null))));
   };
   field.addEventListener("input", () => { picked = null; onType(field.value); draw(); });
   draw();

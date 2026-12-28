@@ -137,6 +137,12 @@ function serverCard(s) {
       s.owner ? el("span", { className: "game", text: `${s.owner}'s` }) : null));
 }
 
+// an invitation from somebody who is no friend (games.md): asked about first
+function offerRow(s, done) {
+  return el("c-row", { icon: "game", title: s.name, meta: `${s.owner} invited you`, action: "Join",
+    onaction: async () => { try { done(await ask({ do: "agree", id: s.id })); } catch (e) { fail(e); } } });
+}
+
 // a friend's server (games.md, Friends' servers): its name and game are all
 // that is known until one is let in, and then it is among My servers
 function friendCard(s, done) {
@@ -380,7 +386,13 @@ export const games = {
     });
     const trash = el("details", { className: "trash", hidden: true });
     let again = null;
+    const offers = el("section", { className: "offers", hidden: true });
+    const drawOffers = (l) => {
+      offers.hidden = !l.length;
+      offers.replaceChildren(el("h2", { text: "Invitations" }), el("div", { className: "card" }, ...l.map((s) => offerRow(s, (now) => { servers = now; go("gameServer", { id: s.id }); }))));
+    };
     const drawServers = (list) => {
+      drawOffers(list.offers ?? []);
       const all = [...list.mine, ...list.invited];
       const gone = list.trash ?? [];
       mine.hidden = all.length + gone.length === 0;
@@ -429,7 +441,7 @@ export const games = {
     };
     again();
     page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" }), q),
-      mine, friends, el("section", {}, grid, none));
+      offers, mine, friends, el("section", {}, grid, none));
     return page;
   },
   leave() { document.querySelectorAll(".games-page .veil, .games-page .ribbon").forEach((n) => n.remove()); },
@@ -925,7 +937,7 @@ function head(s, again) {
   return el("div", { className: "spanel", dataset: { id: s.id } }, cover(g),
     el("div", { className: "body" },
       el("h2", { text: s.name }),
-      el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
+      el("p", { className: "desc" }, stateWord(s.state), ...[g?.name ?? s.game, s.owner && `${s.owner}'s`].filter(Boolean).map((x) => ` · ${x}`)),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
       copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
@@ -1030,7 +1042,7 @@ export const guestServer = {
         el("div", { className: "spanel" }, cover(null),
           el("div", { className: "body" },
             el("h2", { text: s.name }),
-            el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", ` · ${s.owner}'s`),
+            el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", `${s.state ? " · " : ""}${s.owner}'s`),
             copyable(s.address, "Address"),
             s.state?.state === "stopped" ? stopped(s.owner, s.up) : null,
             el("p", { className: "spec", text: "Needs this device on the server's network." }),
