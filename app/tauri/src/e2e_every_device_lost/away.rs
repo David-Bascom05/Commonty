@@ -194,6 +194,10 @@ fn unsent(d: &Arc<Device>) {
         },
         &|| {
             projects(d, json!({ "do": "comment", "id": t.door, "text": "Said on the laptop" }));
+            // changed more often than the other device will
+            for title in ["Paint it", "Paint the door green", "Paint the door, laptop"] {
+                projects(d, json!({ "do": "set", "id": t.door, "field": "title", "value": title }));
+            }
             let team = projects(d, json!({ "do": "home" }))["teams"][0]["id"].clone();
             projects(d, json!({ "do": "create", "team": team, "title": "Found on the laptop" }));
         },
@@ -341,7 +345,18 @@ fn pages_keep_both() { shows("Pages", &["Line from the laptop", "Line from later
 #[test]
 fn passwords_keep_both() { shows("Passwords", &["made-up-later", "made-up-laptop", "only here"]) }
 #[test]
-fn projects_keep_both() { shows("Projects", &["Said on the laptop", "Said later", "Paint the door, later", "Found on the laptop"]) }
+fn projects_keep_both() { shows("Projects", &["Said on the laptop", "Said later", "Found on the laptop"]) }
+/// A title is the one written last, however often the device that was away
+/// had changed it before
+#[test]
+fn an_issue_keeps_the_later_title() {
+    let (laptop, home) = back();
+    for all in [laptop, home] {
+        let titles: Vec<_> = all["Projects"].as_object().unwrap().iter().filter(|(k, _)| k.starts_with("list ")).flat_map(|(_, rows)| rows.as_object().unwrap().values())
+            .map(|r| r["title"].as_str().unwrap_or_else(|| panic!("{r}"))).filter(|t| t.starts_with("Paint")).collect();
+        assert_eq!(titles, ["Paint the door, later"]);
+    }
+}
 #[test]
 fn mail_keeps_both() { shows("Mail", &["Laptop's draft", "never sent", "Laptop"]) }
 #[test]
