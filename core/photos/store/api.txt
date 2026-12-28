@@ -283,6 +283,7 @@ crate::shared: impl Read<'_>
 crate::shared: impl Shared
 crate::shared: impl Shared :: pub fn add_frame(&self, b: &dyn Blobs, id: &[u8; 32], jpeg: &[u8]) -> Result<(), String>
 crate::shared: impl Shared :: pub fn add_raw(&self, b: &dyn Blobs, id: &[u8; 32], p: &RawPicture, r: &commonty_photos_render::Renditions, now: i64) -> Result<(), String>
+crate::shared: impl Shared :: pub fn draw_again(&self, b: &dyn Blobs, id: &[u8; 32], r: &commonty_photos_render::Renditions) -> Result<(), String>
 crate::shared: impl Shared :: pub fn finish(&self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::shared: impl Shared :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::shared: impl Shared :: pub fn new(p: Photos) -> Shared

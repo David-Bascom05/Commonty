@@ -104,7 +104,7 @@ impl Shared {
         if ready.is_empty() { return Ok(Vec::new()); }
         if let Err(e) = b.sources_done() { return Ok(Photos::not_sent(&ready, &e)); }
         let months = Photos::commit_months(&ready);
-        self.made_of(b, MADE_TRIES, |p, _| Ok(p.months_read(&months)), |p, b| p.commit(b, ready, now))
+        self.made_of(b, MADE_TRIES, |_, b| Photos::months_read(b, &months), |p, b| p.commit(b, ready, now))
     }
 
     /// `Photos::purge` the same way: a photo leaves only if all that takes is
@@ -150,7 +150,12 @@ impl Shared {
     }
 
     fn tiled(&self, b: &dyn Blobs, id: &[u8; 32], r: &commonty_photos_render::Renditions) -> Result<(), String> {
-        self.made_of(b, MADE_TRIES, |p, _| Ok(p.month_now(id).map(|m| p.months_read(&[m])).unwrap_or_default()), |p, b| p.framed(b, id, r))
+        self.made_of(b, MADE_TRIES, |p, b| p.month_now(id).map_or(Ok(Vec::new()), |m| Photos::months_read(b, &[m])), |p, b| p.framed(b, id, r))
+    }
+
+    /// `Photos::draw_again` the same way.
+    pub fn draw_again(&self, b: &dyn Blobs, id: &[u8; 32], r: &commonty_photos_render::Renditions) -> Result<(), String> {
+        self.made_of(b, MADE_TRIES, |p, b| p.month_now(id).map_or(Ok(Vec::new()), |m| Photos::months_read(b, &[m])), |p, b| p.draw_again(b, id, r))
     }
 }
 

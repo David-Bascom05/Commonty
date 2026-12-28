@@ -937,9 +937,14 @@ impl Photos {
     // what these changes read of storage, read before they are made (shared.rs):
     // the packs new tiles go into,
     pub(crate) fn commit_months(ready: &[Ready]) -> Vec<u32> { ready.iter().filter(|r| r.grid.is_some()).map(|r| month_of(&r.item)).collect::<BTreeSet<_>>().into_iter().collect() }
-    pub(crate) fn months_read(&self, months: &[u32]) -> Vec<String> {
-        let last = |size: Size, m: &u32| self.packs.names.get(&format!("{}/{m}", size.name()))?.last().cloned();
-        months.iter().flat_map(|m| [last(Size::Grid, m), last(Size::Grid2x, m)]).flatten().collect()
+    pub(crate) fn months_read(b: &dyn Blobs, months: &[u32]) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        for (size, m) in [Size::Grid, Size::Grid2x].into_iter().flat_map(|s| months.iter().map(move |m| (s, m))) {
+            let prefix = format!("photos/p/{}/{m}-", size.name());
+            let last = b.list(&prefix)?.into_iter().filter_map(|(n, _)| Some((n[prefix.len()..].parse::<u64>().ok()?, n))).max();
+            out.extend(last.map(|(_, n)| n));
+        }
+        Ok(out)
     }
     // the entries that leave Trash and every pack of a month with a tile of theirs,
     pub(crate) fn purge_reads(&self, now: i64, all: bool, open: bool) -> Vec<String> {
@@ -1090,26 +1095,34 @@ impl Photos {
         let prefix = format!("photos/p/{key}-");
         // the last pack in storage now, not at this device's last look:
         // another device may have added to it, or started the next
-        let last = b.list(&prefix)?.iter().filter_map(|(n, _)| n[prefix.len()..].parse::<u64>().ok()).max();
-        let mut at = last.unwrap_or(0);
+        let listed: BTreeMap<u64, String> = b.list(&prefix)?.into_iter().filter_map(|(n, stamp)| Some((n[prefix.len()..].parse().ok()?, stamp))).collect();
+        let mut at = listed.keys().next_back().copied().unwrap_or(0);
         let mut left = new;
         while !left.is_empty() {
-            let there = last.is_some_and(|l| at <= l);
             let name = format!("{prefix}{at}");
+            let seen = listed.get(&at);
+            at += 1;
             let mut fits = 0;
-            let wrote = b.update(&name, joined::pack, &mut |now| {
-                // one emptied from Trash is not taken up again
-                let mut all = match now.filter(|_| there) { Some(p) => pack::tiles(p)?, None => Vec::new() };
+            let mut with = |mut all: Tiles| {
                 fits = pack::room(size, &all, &left);
                 all.retain(|(id, _)| !left[..fits].iter().any(|(new, _)| new == id));
                 all.extend(left[..fits].iter().cloned());
-                Ok((fits > 0).then(|| pack::build(&all.iter().map(|(id, t)| (*id, t.as_slice())).collect::<Vec<_>>())))
-            });
-            at += 1;
+                (fits > 0).then(|| pack::build(&all.iter().map(|(id, t)| (*id, t.as_slice())).collect::<Vec<_>>()))
+            };
+            // written on what was read, joined with what another device put
+            // there since; no box is asked, for the library is held
+            let wrote = match seen {
+                Some(stamp) => b.get(&name).and_then(|before| match with(pack::tiles(&before)?) {
+                    Some(mine) => b.change(&name, joined::pack, Some(stamp), &before, &mine).map(|(_, now)| now),
+                    None => Ok(before),
+                }),
+                // what is told of a new one was emptied from Trash: not taken up again
+                None => b.update_here(&name, joined::pack, &mut |_| Ok(with(Vec::new()))).and_then(|now| now.ok_or("a pack of grid pictures was not written".into())),
+            };
             let now = match wrote {
-                Ok(now) => now.ok_or("a pack of grid pictures was not written")?,
+                Ok(now) => now,
                 // one that cannot be read now is left as it is: the next one
-                Err(e) if there => { eprintln!("photos: {name} left as it is: {e}"); continue; }
+                Err(e) if seen.is_some() => { eprintln!("photos: {name} left as it is: {e}"); continue; }
                 Err(e) => return Err(e),
             };
             left.drain(..fits);
