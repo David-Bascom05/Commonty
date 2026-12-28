@@ -175,7 +175,7 @@ fn hidden_photos_show_nowhere_until_hidden_is_open() {
     p.change(&b, &a[1], T, |l| l.hide(&a[1], true)).unwrap();
     p.album(&b, "aa", |l| { l.album_new("aa", "Mixed", T)?; l.album_add("aa", &a) }).unwrap();
     p.change(&b, &a[1], T, |l| l.trash(&a[1], T)).unwrap();
-    for view in [View::Timeline, View::Favourites, View::Hidden, View::Trash] {
+    for view in [View::Timeline, View::Favourites, View::Hidden, View::HiddenTrash, View::Trash] {
         assert!(p.summary(view, false).iter().all(|m| m.count == 0 || view == View::Timeline));
         for m in p.summary(View::Timeline, true) { assert!(p.month(view, m.month, false).iter().all(|e| e.id != a[1])); }
     }
@@ -189,7 +189,7 @@ fn hidden_photos_show_nowhere_until_hidden_is_open() {
     assert_eq!(p.purge(&b, T, true, false).unwrap(), 0);
     assert!(p.get(&a[1], true).is_some());
     // open: all of it
-    assert_eq!(p.summary(View::Trash, true).iter().map(|m| m.count).sum::<u32>(), 1);
+    for bin in [View::Trash, View::HiddenTrash] { assert_eq!(p.summary(bin, true).iter().map(|m| m.count).sum::<u32>(), 1); }
     assert!(p.image(&b, Size::Grid, &a[1], true).is_ok());
     assert_eq!(p.purge(&b, T, true, true).unwrap(), 1);
 }

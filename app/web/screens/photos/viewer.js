@@ -10,7 +10,7 @@ import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { exposure, lens, measure, place } from "./facts.js";
 import { presses } from "./steps.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, editOf, noted, month, forgetMonths, nowIn, hiddenView, leftHidden } from "./photos.js";
 
 // A stored video played in `stage` (the viewer's, or a shared album's):
 // the player readied from the grid when there is one, else made now; one
@@ -96,7 +96,7 @@ export const photo = {
     // the stop of the video playing now, if one is
     let stopVideo = null;
     let looked = null; // waits for the details to be looked at
-    nowIn(view === "hidden");
+    nowIn(hiddenView(view));
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
     };
@@ -124,8 +124,8 @@ export const photo = {
         act("Favourite", "check", favourite),
         act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from })),
         act("Download", "download", (e) => save(e.currentTarget)),
-        act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => back({ view }))),
-        view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => back({ view })))
+        act(hiddenView(view) ? "Unhide" : "Hide", "lock", () => change("hide", { on: !hiddenView(view) }).then(() => back({ view }))),
+        view === "trash" || view === "hiddenTrash" ? act("Restore", "recovery", () => change("restore").then(() => back({ view })))
           : act("Move to Trash", "trash", () => change("trash").then(() => back({ view }))),
       ],
       step: (way) => { if (list[at + way]) show(at + way); },
