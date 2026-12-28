@@ -37,6 +37,7 @@ pub enum News {
 pub struct Watching {
     owner: Key,
     dir: String,
+    note: String,
     key: ShelfKey,
     boxes: Vec<Arc<dyn PieceStore>>,
     stores: Stores,
@@ -48,7 +49,7 @@ impl Watching {
     /// `owner`: the space the shelf is in; `tv`: this TV's own key; `stores`:
     /// the boxes by their place, each in that space.
     pub fn new(owner: Key, tv: &Key, key: ShelfKey, stores: Stores) -> Watching {
-        Watching { owner, dir: format!("tv/{}/shelf/", hex(tv)), key, boxes: stores.values().cloned().collect(), stores, first: AtomicUsize::new(0) }
+        Watching { owner, dir: format!("tv/{}/shelf/", hex(tv)), note: format!("tv/{}/note", hex(tv)), key, boxes: stores.values().cloned().collect(), stores, first: AtomicUsize::new(0) }
     }
 
     /// The list now. `seen`: the highest number this TV has met. An error: no
@@ -120,6 +121,27 @@ impl Watching {
             }
         }
         Err(said)
+    }
+
+    /// The one thing a TV writes: its note (`ShelfKey::seal_note`), over the
+    /// one before, on every box that answers. Ok: at least one has it.
+    pub fn leave(&self, sealed: &[u8]) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        let sealed = Arc::new(sealed.to_vec());
+        for store in &self.boxes {
+            let (tx, store, name, sealed) = (tx.clone(), store.clone(), self.note.clone(), sealed.clone());
+            std::thread::spawn(move || tx.send(store.put(&name, &sealed).map_err(|e| e.to_string())));
+        }
+        drop(tx);
+        let (mut left, mut said) = (false, "this TV knows no box".to_string());
+        // each is waited for: two notes on their way at once could change places
+        for r in rx {
+            match r {
+                Ok(()) => left = true,
+                Err(e) => said = e,
+            }
+        }
+        if left { Ok(()) } else { Err(said) }
     }
 
     pub fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String> {

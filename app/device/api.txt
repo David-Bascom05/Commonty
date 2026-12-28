@@ -606,11 +606,14 @@ crate::on_tv: impl OnTv :: pub fn clear(&self) -> Result<(), String>
 crate::on_tv: impl OnTv :: pub fn item(&self, name: &str, keep: bool) -> Result<Vec<u8>, String>
 crate::on_tv: impl OnTv :: pub fn keep_only(&self, names: &BTreeSet<String>)
 crate::on_tv: impl OnTv :: pub fn new(dir: PathBuf, store: Box<dyn KeyStore>, users: FindUsers) -> OnTv
+crate::on_tv: impl OnTv :: pub fn note(&self, app: &str) -> Option<Value>
 crate::on_tv: impl OnTv :: pub fn pause(&self) -> Duration
+crate::on_tv: impl OnTv :: pub fn send_note(&self) -> Result<(), String>
 crate::on_tv: impl OnTv :: pub fn shelf(&self) -> Option<Shelf>
 crate::on_tv: impl OnTv :: pub fn shows(&self) -> Shows
 crate::on_tv: impl OnTv :: pub fn step(&self) -> Result<(), String>
 crate::on_tv: impl OnTv :: pub fn watching(&self) -> Option<Arc<Watching>>
+crate::on_tv: impl OnTv :: pub fn write_note(&self, app: &str, change: impl FnOnce(Option<Value>) -> Value) -> Result<(), String>
 crate::on_tv: pub struct OnTv
 crate::online: #[derive(Default)] pub struct Online
 crate::online: impl Online
@@ -949,6 +952,7 @@ crate::tvs: #[derive(Clone, Serialize, Deserialize)] pub struct Record :: pub na
 crate::tvs: #[derive(Clone, Serialize, Deserialize)] pub struct Record :: pub tv: Tv
 crate::tvs: impl Device
 crate::tvs: impl Device :: pub fn give_tv(&self, record: &Record, make: impl FnOnce(&mut Giving) -> Result<(Vec<u8>, BTreeSet<String>, BTreeSet<Key>), String>) -> Result<Option<Brought>, String>
+crate::tvs: impl Device :: pub fn tv_notes(&self, record: &Record, app: &str) -> Result<Vec<Value>, String>
 crate::tvs: impl Device :: pub fn tvs(&self) -> Result<Vec<Record>, String>
 crate::tvs: impl From<&BoxRec> for LetterBox
 crate::uploads: #[derive(Clone)] pub enum Source

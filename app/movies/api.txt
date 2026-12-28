@@ -146,6 +146,7 @@ crate::movies_on_tv: impl TvMovies :: pub fn answer(&self, action: &Value) -> Re
 crate::movies_on_tv: impl TvMovies :: pub fn bytes(&self, file: &str, start: u64, len: u64) -> Result<Played, String>
 crate::movies_on_tv: impl TvMovies :: pub fn new(tv: OnTv) -> TvMovies
 crate::movies_on_tv: impl TvMovies :: pub fn picture(&self, item: &str) -> Result<Vec<u8>, String>
+crate::movies_on_tv: impl TvMovies :: pub fn playing(&self) -> bool
 crate::movies_on_tv: pub struct TvMovies
 crate::movies_tv: impl Blobs for Read
 crate::prelude: pub use crate::movies::MoviesExt

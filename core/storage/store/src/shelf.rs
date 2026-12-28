@@ -18,6 +18,8 @@ use zeroize::Zeroizing;
 
 /// The list's name on the shelf. No item has it: theirs are 64 hex digits.
 pub const LIST: &str = "list";
+/// What a TV leaves, sealed like a file of its shelf: no item has this name.
+const NOTE: &str = "note";
 /// The most one file of a shelf holds, sealed.
 pub const MOST: usize = 64 << 20;
 
@@ -95,6 +97,15 @@ impl ShelfKey {
             return Err(Error::Tampered("an older list than one seen before"));
         }
         Ok((number, r.rest().to_vec()))
+    }
+
+    /// What a TV leaves for the person's devices.
+    pub fn seal_note(&self, plain: &[u8]) -> Result<Vec<u8>, Error> {
+        self.seal(NOTE, plain)
+    }
+
+    pub fn open_note(&self, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+        self.open(NOTE, bytes)
     }
 
     // padded, so a box learns only the top bits of a size

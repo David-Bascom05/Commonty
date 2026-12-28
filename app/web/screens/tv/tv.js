@@ -15,11 +15,11 @@ const base = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
 })();
 const view = document.getElementById("view");
+// not answered: what is shown stays, and it is asked again
+const logged = (e) => console.info(String(e));
 
 // what the app last said, the films, and the title open over them
 let shows = null, films = [], open = null;
-// where a film was stopped on this TV since the app started
-const stopped = new Map();
 // the app's own rule (progress.rs): less is barely begun, and so near its end
 // it was seen
 const STARTED = 30;
@@ -34,9 +34,8 @@ const clock = (t) => {
   return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
 };
 
-// where `f` was stopped: here, else on the person's other devices
+// where `f` was stopped, on this TV or another device
 function placeOf(f) {
-  if (stopped.has(f.id)) return stopped.get(f.id);
   return f.place?.started ? { at: f.place.at, of: f.place.of, when: f.place.when } : null;
 }
 const image = (item) => (item ? el("img", { src: `${base}p/${item}`, alt: "", loading: "lazy", decoding: "async", onerror: (e) => e.target.remove() }) : null);
@@ -108,7 +107,7 @@ function card(t, f, line) {
 function nextOf(t) {
   const part = t.files.find((f) => placeOf(f));
   if (part) return part;
-  const last = t.files.findLastIndex((f) => f.place?.done || stopped.get(f.id) === null);
+  const last = t.files.findLastIndex((f) => f.place?.done);
   return t.files[last + 1] ?? t.files[0];
 }
 
@@ -197,8 +196,13 @@ function start(t, f, at) {
   const pressed = document.activeElement;
   const again = pressed?.dataset?.file ? `[data-file="${CSS.escape(f.id)}"]` : ".tv-acts button";
   playFilm({ t, f, at, ask, url: `${base}v/${encodeURIComponent(f.id)}`, name: [t.name, t.kind === "show" ? label(f) : ""].filter(Boolean).join(" · "),
-    closed: (secs, of) => {
-      if (secs > STARTED && seen(secs, of)) stopped.set(f.id, null); else if (secs > STARTED) stopped.set(f.id, { at: Math.floor(secs), of: Math.floor(of) || null, when: Date.now() / 1000 });
+    // kept by the app, for this TV and the person's other devices
+    place: (secs, of) => {
+      const at = Math.floor(secs), done = seen(secs, of);
+      f.place = { at, of: Math.floor(of) || null, when: Math.floor(Date.now() / 1000), done, started: !done && at > STARTED };
+      ask({ do: "place", file: f.id, at }).catch(logged);
+    },
+    closed: () => {
       ask({ do: "stop" }).catch(() => {}); // it only lets memory go
       if (!open) return;
       drawTitle();
@@ -249,14 +253,11 @@ async function look() {
     // removed: what it showed goes at once
     closePlayer(false);
     [films, open, shows] = [[], null, s];
-    stopped.clear();
     view.replaceChildren(letIn(s));
   }
   drawn = same;
 }
 const rest = (ms) => new Promise((done) => setTimeout(done, ms));
-// not answered: what is shown stays, and it is asked again
-const logged = (e) => console.info(String(e));
 (async () => { for (;;) { await look().catch(logged); await rest(1000); } })();
 // the TV's own work, a step at a time while the page is there: its code, its
 // letter, a newer list

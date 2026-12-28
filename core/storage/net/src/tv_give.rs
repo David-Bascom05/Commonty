@@ -11,14 +11,13 @@ use crate::wire::Key;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_limited::ordered::Order;
 use commonty_accounts_limited::token::new_id;
-use commonty_accounts_limited::tv::Pass;
+use commonty_accounts_limited::tv::{Pass, NOTE_MOST};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::crypto::random_bytes;
 use commonty_storage::shelf::{Item, ShelfKey, LIST};
 use commonty_storage::stripe::hex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io;
 use std::sync::Arc;
 
 /// Boxes by their place, each in the person's own space.
@@ -272,7 +271,10 @@ fn clear_shelf(tv: &Tv, store: &dyn PieceStore) {
     let _ = store.delete(&format!("{}note", tv.dir()));
 }
 
-/// The TV's note, the newest first. Anything may be in one: a TV wrote it.
-pub fn notes(tv: &Tv, stores: &Stores) -> Vec<io::Result<Vec<u8>>> {
-    stores.values().map(|s| s.get(&format!("{}note", tv.dir()))).collect()
+/// What the TV left, as each box that answers has it, opened; one that does
+/// not open is passed by. A TV wrote it, so anything may be in it.
+pub fn notes(tv: &Tv, stores: &Stores) -> Vec<Vec<u8>> {
+    let (key, name) = (tv.shelf_key(), format!("{}note", tv.dir()));
+    let small = |b: &Vec<u8>| b.len() as u64 <= NOTE_MOST;
+    stores.values().filter_map(|s| s.get(&name).ok().filter(small).and_then(|b| key.open_note(&b).ok())).collect()
 }

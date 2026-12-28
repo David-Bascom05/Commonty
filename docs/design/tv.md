@@ -20,7 +20,7 @@ Status: this page is the design. What is built is said at its end.
   was stopped, which the person's own devices take in. It cannot add, delete,
   share, invite, or approve another device.
 - **It keeps** its own key, in the TV's keystore, and its list of titles with
-  their pictures, sealed under that key. Videos are held in memory while they
+  their pictures and where each was stopped on it, sealed under that key. Videos are held in memory while they
   play and never saved. There are no downloads on a TV.
 - **Letting it in:** the TV shows a code; a signed-in phone or computer scans
   it, both show the same six digits, and the person presses Approve. No name,
@@ -178,6 +178,22 @@ A TV plays the films its engine can play as they are stored (MP4 in H.264 and
 what else that TV has). It is let into no converting, so for any other film it
 says so, and the person casts that one from a phone or computer (casting.md).
 
+Where a film was stopped is the one thing a TV leaves (`OnTv::write_note`):
+which file, how far, and when, for the 300 last played, sealed under the
+shelf's key. It is kept on the TV at once, and brought to every box that
+answers as a film is paused or closed, every two minutes while it plays, and as
+the TV goes to its home screen; one that reached no box goes with a later step.
+After a sync a person's device takes it in (`app/movies/src/movies_tv.rs`), and
+their other devices have it from there. The TV is not believed further than it
+must be: a title it was not given is passed by, as is a time still to come,
+which would win over every later place; the film's length, whether it was seen
+and the TV's name are the person's own record of them; and an older place never
+moves a later one.
+
+The app updates itself on a TV as on a phone (app.md, Getting it and updating):
+the same signed release, checked in the same way, and the system's installer
+asks. It is not asked while a film is open.
+
 A box says that a TV was removed only when the pass the users Worker names is
 one that lets nothing in, and in no other case: not when the Worker is silent,
 nor when the box lacks the newest pass. On that word, and while no other box
@@ -223,10 +239,12 @@ an Android TV emulator in `android-tv-vm` (`tests/android/tv.sh`), a run started
   and what it keeps.
 - The TV's screens: the code and the digits, the films and series, a title, the
   player with subtitles; and its place among a TV's apps.
+- Where a film was stopped, kept on the TV and known on the other devices.
+- The app updating itself.
 
-Not yet, each needed before it is offered to people: a run on a real TV, and
-the app updating itself there. And later: films a TV cannot play as they are
-stored; where a film was stopped on the TV, known elsewhere (the TV itself
-forgets it once the app is closed); choosing single
+Not yet, and needed before it is offered to people: a run on a real TV, an
+update on one with it. The app is built for 64-bit ARM alone, and a TV whose
+Android is 32-bit cannot install it. And later: films a TV cannot play as they
+are stored; choosing single
 titles for a TV (it gets all); telling a TV of a box added later; a film stored
 before files had chunk keys of their own, which waits; the PIN; reaching a box through a relay.

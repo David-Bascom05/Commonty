@@ -32,6 +32,10 @@ fn nothing_stands_in_anothers_place() {
     assert!(k.open_item(LIST, &list).is_err(), "the list as an item");
     assert!(k.open_list(&a.bytes, 0).is_err(), "an item as the list");
     assert!(ShelfKey::from_bytes([8; 32]).open_item(&a.name, &a.bytes).is_err(), "another TV's");
+    let note = k.seal_note(b"a").unwrap();
+    assert_eq!(k.open_note(&note).unwrap(), b"a");
+    assert!(k.open_list(&note, 0).is_err() && k.open_note(&list).is_err() && k.open_note(&a.bytes).is_err(), "a note is only a note");
+    assert!(ShelfKey::from_bytes([8; 32]).open_note(&note).is_err(), "another TV's note");
     for at in 0..a.bytes.len() {
         let mut bent = a.bytes.clone();
         bent[at] ^= 1;

@@ -8,13 +8,13 @@
 use crate::{art_name, original, Blobs, Movies};
 use commonty_movies_core::library::{Kind, Track, Video};
 use commonty_movies_core::meta::Found;
-use commonty_movies_core::progress::Place;
+use commonty_movies_core::progress::{later, Place};
 use commonty_storage::shared::{self, SharedFile};
 use commonty_storage::shelf::{self, Item, ShelfKey};
 use commonty_storage::Error;
 use commonty_storage_media::kept;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The titles a TV was given.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +93,79 @@ impl List {
     }
     pub fn decode(bytes: &[u8]) -> Result<List, String> {
         serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    }
+}
+
+/// How many places a TV's note holds, the newest: well under what a box takes.
+const PLACES: usize = 300;
+/// How far a TV's clock may be ahead, in seconds. A place from later than this
+/// would win over every later one of the person's.
+const AHEAD: i64 = 300;
+
+/// Movies' part of what a TV leaves: where each file was stopped on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stopped {
+    pub places: BTreeMap<String, StoppedAt>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoppedAt {
+    pub at: u32,
+    pub when: i64,
+}
+
+impl Stopped {
+    /// `file` was stopped now. Files the list no longer has go, and the
+    /// oldest of too many.
+    pub fn stop(&mut self, list: &List, file: &str, at: u32, when: i64) {
+        self.places.insert(file.to_string(), StoppedAt { at, when });
+        let there: BTreeSet<&str> = list.titles.iter().flat_map(|t| &t.files).map(|f| f.id.as_str()).collect();
+        self.places.retain(|f, _| there.contains(f.as_str()));
+        while self.places.len() > PLACES {
+            let Some(oldest) = self.places.iter().min_by_key(|(_, p)| p.when).map(|(f, _)| f.clone()) else { break };
+            self.places.remove(&oldest);
+        }
+    }
+
+    /// Where a file of the list was stopped: here or on another device,
+    /// whichever is later.
+    pub fn place(&self, f: &File) -> Option<Place> {
+        let here = self.places.get(&f.id).map(|p| p.of(f.duration_ms, ""));
+        match (&here, &f.place) {
+            (Some(a), Some(b)) => Some(later(a, b).clone()),
+            _ => here.or_else(|| f.place.clone()),
+        }
+    }
+}
+
+impl StoppedAt {
+    // its length and whether it was seen are never the TV's word
+    fn of(&self, ms: u64, device: &str) -> Place {
+        let of = u32::try_from(ms / 1000).ok().filter(|of| *of > 0);
+        Place::new(of.map_or(self.at, |of| self.at.min(of)), of, self.when, device)
+    }
+}
+
+impl Movies {
+    /// Takes in where a TV says films were stopped, kept here and marked to be
+    /// sent; whether any was new. A TV is believed for the titles it was given
+    /// alone, and never over a later place.
+    pub fn stopped_on_tv(&mut self, given: &Given, tv: &str, said: &Stopped, now: i64) -> Result<bool, String> {
+        let mut any = false;
+        for (video, s) in &said.places {
+            let Some(v) = self.library().videos.get(video).filter(|v| given.has(&v.title)) else { continue };
+            if s.when > now + AHEAD {
+                continue;
+            }
+            let p = s.of(v.duration_ms, tv);
+            let had = self.records().get(&v.title).and_then(|r| r.places.get(video));
+            if had.is_some_and(|had| later(had, &p) == had) {
+                continue;
+            }
+            self.place_here(video, p, true)?;
+            any = true;
+        }
+        Ok(any)
     }
 }
 

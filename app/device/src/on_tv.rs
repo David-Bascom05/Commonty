@@ -15,7 +15,8 @@ use commonty_storage::kept;
 use commonty_storage::shelf::{ShelfKey, LIST};
 use commonty_storage_net::tv_watch::{News, Watching};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -23,6 +24,7 @@ use std::time::{Duration, Instant};
 const KEY: &str = "tv-key";
 const LETTER: &str = "letter";
 const ITEMS: &str = "items";
+const NOTE: &str = "note";
 /// The users service's mailbox forgets what is in it after 15 minutes: a code
 /// is changed before that
 const CODE_FOR: Duration = Duration::from_secs(12 * 60);
@@ -64,6 +66,10 @@ struct Let {
     key: ShelfKey,
     watching: Arc<Watching>,
     shelf: Option<Shelf>,
+    /// what this TV leaves for the person's devices, by app
+    note: BTreeMap<String, Value>,
+    /// no box has it as it is now
+    unsent: bool,
 }
 
 #[derive(Default)]
@@ -83,6 +89,8 @@ pub struct OnTv {
     now: Mutex<Now>,
     // one step at a time; the screen never waits for it
     stepping: Mutex<()>,
+    // one note on its way at a time, so that an older one never lands last
+    leaving: Mutex<()>,
 }
 
 fn plain(e: impl std::fmt::Display) -> String {
@@ -93,7 +101,7 @@ impl OnTv {
     /// `dir`: the TV's own folder; `store`: where its key is kept, which must
     /// open with no person there
     pub fn new(dir: PathBuf, store: Box<dyn KeyStore>, users: FindUsers) -> OnTv {
-        OnTv { dir, store, users, now: Mutex::default(), stepping: Mutex::default() }
+        OnTv { dir, store, users, now: Mutex::default(), stepping: Mutex::default(), leaving: Mutex::default() }
     }
 
     fn now(&self) -> MutexGuard<'_, Now> {
@@ -151,7 +159,8 @@ impl OnTv {
             self.open(&key)?;
         }
         if self.now().let_in.is_some() {
-            return self.refresh();
+            self.refresh()?;
+            return self.send_note();
         }
         let users = (self.users)()?;
         self.ask(&key, &Mailbox(users))
@@ -192,10 +201,14 @@ impl OnTv {
         let watching = Arc::new(Watching::new(letter.owner, &key.public(), shelf.clone(), stores.collect()));
         // its number keeps an older list out: a disk that fails is no empty one
         let list = kept::read(&self.dir.join(LIST)).map_err(plain)?.and_then(|b| shelf.open_list(&b, 0).ok());
+        // not known to have reached a box: sent once more. One that does not
+        // open was another letter's
+        let note = kept::read(&self.dir.join(NOTE)).map_err(plain)?.and_then(|b| serde_json::from_slice(&shelf.open_note(&b).ok()?).ok());
+        let (unsent, note) = (note.is_some(), note.unwrap_or_default());
         let mut now = self.now();
         now.asking = None;
         now.said.clear();
-        now.let_in = Some(Let { name: letter.name, key: shelf, watching, shelf: list.map(|(number, l)| Shelf { number, list: Arc::new(l) }) });
+        now.let_in = Some(Let { note, unsent, name: letter.name, key: shelf, watching, shelf: list.map(|(number, l)| Shelf { number, list: Arc::new(l) }) });
         Ok(())
     }
 
@@ -288,6 +301,41 @@ impl OnTv {
         }
     }
 
+    /// What this TV has left for `app`
+    pub fn note(&self, app: &str) -> Option<Value> {
+        self.now().let_in.as_ref()?.note.get(app).cloned()
+    }
+
+    /// Changes what this TV leaves for `app`: kept here at once, sealed, and
+    /// brought to the boxes with `send_note` or the next step
+    pub fn write_note(&self, app: &str, change: impl FnOnce(Option<Value>) -> Value) -> Result<(), String> {
+        let mut now = self.now();
+        let l = now.let_in.as_mut().ok_or("this TV is not let in")?;
+        let left = change(l.note.remove(app));
+        l.note.insert(app.to_string(), left);
+        l.unsent = true;
+        let sealed = l.key.seal_note(&serde_json::to_vec(&l.note).map_err(plain)?).map_err(plain)?;
+        // under the lock: a TV cleared meanwhile has nothing put back
+        kept::write(&self.dir.join(NOTE), &sealed).map_err(plain)
+    }
+
+    /// The note to the boxes, where none has it yet. It asks over the network
+    pub fn send_note(&self) -> Result<(), String> {
+        let _one = self.leaving.lock().unwrap_or_else(|e| e.into_inner());
+        let (watching, sealed) = {
+            let mut now = self.now();
+            let Some(l) = now.let_in.as_mut().filter(|l| l.unsent) else { return Ok(()) };
+            // a change from here on is another to send
+            l.unsent = false;
+            (l.watching.clone(), l.key.seal_note(&serde_json::to_vec(&l.note).map_err(plain)?).map_err(plain)?)
+        };
+        watching.leave(&sealed).inspect_err(|_| {
+            if let Some(l) = &mut self.now().let_in {
+                l.unsent = true;
+            }
+        })
+    }
+
     /// Everything of the person's goes, and the key with it: a TV let in again
     /// is a new one to the boxes
     pub fn clear(&self) -> Result<(), String> {
@@ -308,6 +356,7 @@ impl OnTv {
             gone(std::fs::remove_file(f))?;
         }
         gone(std::fs::remove_file(self.dir.join(LIST)))?;
+        gone(std::fs::remove_file(self.dir.join(NOTE)))?;
         // the last code shown (adding::ask leaves it for a device's join)
         gone(std::fs::remove_file(self.dir.join("joining")))?;
         gone(std::fs::remove_dir_all(self.dir.join(ITEMS)))

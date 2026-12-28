@@ -1031,7 +1031,7 @@ pub(crate) fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), Stri
 
 // A place kept here whose save to the person's own storage failed is sent with
 // the next save or sync, with the library free
-fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
+pub(crate) fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
     let titles = o.lib.read().unwrap_or_else(|e| e.into_inner()).unsent();
     for title in titles {
         let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;

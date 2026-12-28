@@ -2,10 +2,10 @@
 //! behind it, each TV gets the films it was given. Nothing a person does waits
 //! for this: the library is held a title at a time, and never while a box is
 //! asked.
-use crate::movies::{fetch_art, opened, refresh, mem, MoviesExt, ME};
+use crate::movies::{fetch_art, opened, refresh, mem, send_unsent, MoviesExt, ME};
 use commonty_app_device::device::Device;
 use commonty_app_device::tvs::Record;
-use commonty_movies_store::tv::{Given, List, Making, Shelf};
+use commonty_movies_store::tv::{Given, List, Making, Shelf, Stopped};
 use commonty_movies_store::Blobs;
 use commonty_storage::client::Client;
 use commonty_storage::shelf::ShelfKey;
@@ -65,11 +65,33 @@ pub(crate) fn give(device: &Device) {
         Err(_) => return,
     };
     for record in tvs {
+        if let Err(e) = take_places(device, &record) {
+            eprintln!("movies: where films were stopped on a TV not taken in: {e}");
+        }
         if let Err(e) = give_one(device, &record) {
             // the next sync brings it again
             eprintln!("movies: a TV's films not brought: {e}");
         }
     }
+}
+
+// where films were stopped on this TV, into the person's own places
+fn take_places(device: &Device, record: &Record) -> Result<(), String> {
+    let Some(given) = record.given.get("movies") else { return Ok(()) };
+    let given: Given = serde_json::from_value(given.clone()).map_err(|e| e.to_string())?;
+    let said: Vec<Stopped> = device.tv_notes(record, "movies")?.into_iter().filter_map(|n| serde_json::from_value(n).ok()).collect();
+    if said.is_empty() {
+        return Ok(());
+    }
+    let o = opened(device, ME)?;
+    let mut any = false;
+    for s in &said {
+        any |= o.lib.write().unwrap_or_else(|e| e.into_inner()).stopped_on_tv(&given, &record.name, s, commonty_app_device::device::now() as i64)?;
+    }
+    if any {
+        device.with_movies(ME, false, |_, mine| send_unsent(&o, mine))?;
+    }
+    Ok(())
 }
 
 fn give_one(device: &Device, record: &Record) -> Result<(), String> {

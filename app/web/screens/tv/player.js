@@ -11,6 +11,9 @@ import { focus, focused, move } from "./remote.js";
 // how long the bar stays once nothing is pressed, and how long after the last
 // press of an arrow the film goes there
 const IDLE_MS = 3500, SETTLE_MS = 450;
+// a place is worth keeping from here on, in seconds in, and is kept as often
+// as on the other devices (progress.rs) while the film plays
+const STARTED = 30, SAVE_EVERY = 120000;
 let now = null;
 // the subtitles last chosen: the next episode has them too
 let language = null;
@@ -21,7 +24,7 @@ const clock = (t) => {
   return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
 };
 
-export function playFilm({ f, at, ask, url, name, closed }) {
+export function playFilm({ f, at, ask, url, name, place, closed }) {
   closePlayer(false);
   const plays = ["mp4", "m4v", "mov"].includes(f.container) && window.MediaSource;
   const source = plays ? new MediaSource() : null;
@@ -33,7 +36,7 @@ export function playFilm({ f, at, ask, url, name, closed }) {
     el("div", { className: "tv-seek" }, mark, el("span", { className: "tv-bar" }, gone), time), subs);
   const wait = el("p", { className: "tv-wait", role: "status", text: "Loading", hidden: true });
   const page = el("section", { className: "tv-player" }, video, words, wait, over);
-  const p = now = { page, video, ask, f, closed, menu: null, stop: () => {}, cues: [], chosen: -1, target: null, held: 0, refused: false, of: () => (Number.isFinite(video.duration) && video.duration) || f.ms / 1000 };
+  const p = now = { page, video, ask, f, place, closed, menu: null, stop: () => {}, cues: [], chosen: -1, target: null, held: 0, refused: false, of: () => (Number.isFinite(video.duration) && video.duration) || f.ms / 1000 };
   document.body.append(page);
   document.getElementById("view").inert = true;
 
@@ -68,7 +71,8 @@ export function playFilm({ f, at, ask, url, name, closed }) {
   const waits = () => { clearTimeout(slow); slow = setTimeout(() => { if (now === p && !p.refused && video.readyState < 3) wait.hidden = false; }, 600); };
   for (const k of ["waiting", "seeking"]) video.addEventListener(k, waits);
   for (const k of ["playing", "canplay", "seeked"]) video.addEventListener(k, () => { clearTimeout(slow); wait.hidden = true; });
-  video.addEventListener("pause", () => p.wake());
+  video.addEventListener("pause", () => { p.wake(); keep(p); });
+  p.saving = setInterval(() => { if (!video.paused) keep(p); }, SAVE_EVERY);
   // the last of it is shown, and nothing comes after: the engine waits there
   // for more, as nobody tells it that this was all
   const ended = () => { if (now === p && !p.refused && !video.paused && p.target === null && p.of() - video.currentTime < 0.5) closePlayer(true); };
@@ -78,22 +82,38 @@ export function playFilm({ f, at, ask, url, name, closed }) {
   p.stop = playVideo(video, source, url, refused);
   const same = language === null ? -1 : f.subtitles.findIndex(([l]) => l === language);
   if (same >= 0) choose(p, same);
-  if (at) video.addEventListener("loadedmetadata", () => { video.currentTime = at; }, { once: true });
+  // where it starts. A pause pressed while the engine goes there can leave it
+  // at 0:00 instead, so once there it is looked at again
+  p.from = at;
+  const go = () => { if (p.from && video.currentTime < p.from - 1) video.currentTime = p.from; };
+  video.addEventListener("loadedmetadata", go, { once: true });
+  video.addEventListener("seeked", () => { go(); if (video.currentTime >= p.from - 1) p.from = 0; });
   p.wake();
 }
+
+// where the film is now, told; not twice the same, and not where it barely began
+function keep(p) {
+  const at = p.target ?? p.video.currentTime;
+  if (now !== p || p.refused || Math.floor(at) <= STARTED || Math.floor(at) === p.kept) return;
+  p.kept = Math.floor(at);
+  p.place(at, p.of());
+}
+// the remote's Home, or the TV switched off: nobody watches any more
+document.addEventListener("visibilitychange", () => { if (document.hidden) now?.video.pause(); });
 
 // `tell`: whoever opened it hears where it was
 export function closePlayer(tell = true) {
   const p = now;
   if (!p) return;
+  if (tell) keep(p);
   now = null;
   clearTimeout(p.idle);
+  clearInterval(p.saving);
   clearTimeout(p.settle);
-  const at = p.target ?? p.video.currentTime, of = p.of();
   p.stop();
   p.page.remove();
   document.getElementById("view").inert = false;
-  if (tell) p.closed(p.refused ? 0 : at, of);
+  if (tell) p.closed();
 }
 
 // one step back or on; held down, or pressed again and again, larger ones
@@ -102,7 +122,7 @@ function step(p, way, held) {
   const by = p.held > 20 ? 60 : p.held > 6 ? 30 : 10;
   p.target = Math.min(Math.max(0, (p.target ?? p.video.currentTime) + way * by), Math.max(0, p.of() - 1));
   clearTimeout(p.settle);
-  p.settle = setTimeout(() => { p.video.currentTime = p.target; p.target = null; p.wake(); }, SETTLE_MS);
+  p.settle = setTimeout(() => { p.from = 0; p.video.currentTime = p.target; p.target = null; p.wake(); if (p.video.paused) keep(p); }, SETTLE_MS);
   p.wake();
 }
 

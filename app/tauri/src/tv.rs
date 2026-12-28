@@ -43,6 +43,12 @@ pub fn start(app: &tauri::App, dir: &Path) -> Result<(), Box<dyn std::error::Err
         url.set_path("/tv.html");
         w.navigate(url)?;
     }
+    // as on a phone, but never over a film (updater.rs)
+    #[cfg(target_os = "android")]
+    {
+        let handle = app.handle().clone();
+        crate::updater::start_when(app.handle().clone(), move || !handle.state::<TvMovies>().playing());
+    }
     crate::testexit::set(app.handle());
     crate::tvtest::run(app.handle().clone());
     Ok(())

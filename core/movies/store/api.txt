@@ -124,6 +124,8 @@ crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: p
 crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Shelf :: pub waiting: Vec<(String, String)>
 crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct List
 crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct List :: pub titles: Vec<OnTv>
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Stopped
+crate::tv: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Stopped :: pub places: BTreeMap<String, StoppedAt>
 crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Given
 crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Given :: All
 crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Given :: Titles(BTreeSet<String>)
@@ -151,6 +153,9 @@ crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub st
 crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub overview: String
 crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub poster: Option<String>
 crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct OnTv :: pub year: Option<u32>
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct StoppedAt
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct StoppedAt :: pub at: u32
+crate::tv: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct StoppedAt :: pub when: i64
 crate::tv: impl Given
 crate::tv: impl Given :: pub fn has(&self, title: &str) -> bool
 crate::tv: impl List
@@ -158,7 +163,12 @@ crate::tv: impl List :: pub fn decode(bytes: &[u8]) -> Result<List, String>
 crate::tv: impl List :: pub fn encode(&self) -> Result<Vec<u8>, String>
 crate::tv: impl Making<'_>
 crate::tv: impl Movies
+crate::tv: impl Movies :: pub fn stopped_on_tv(&mut self, given: &Given, tv: &str, said: &Stopped, now: i64) -> Result<bool, String>
 crate::tv: impl Movies :: pub fn tv_shelf(&self, given: &Given, make: &mut Making) -> Result<Shelf, String>
+crate::tv: impl Stopped
+crate::tv: impl Stopped :: pub fn place(&self, f: &File) -> Option<Place>
+crate::tv: impl Stopped :: pub fn stop(&mut self, list: &List, file: &str, at: u32, when: i64)
+crate::tv: impl StoppedAt
 crate::tv: pub fn stored_at(at: u64) -> u64
 crate::tv: pub struct Making<'a>
 crate::tv: pub struct Making<'a> :: pub from: &'a dyn Blobs

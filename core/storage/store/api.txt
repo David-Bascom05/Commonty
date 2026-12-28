@@ -2326,8 +2326,10 @@ crate::shelf: impl ShelfKey :: pub fn item(&self, plain: &[u8]) -> Result<Item, 
 crate::shelf: impl ShelfKey :: pub fn name(&self, plain: &[u8]) -> String
 crate::shelf: impl ShelfKey :: pub fn open_item(&self, name: &str, bytes: &[u8]) -> Result<Vec<u8>, Error>
 crate::shelf: impl ShelfKey :: pub fn open_list(&self, bytes: &[u8], seen: u64) -> Result<(u64, Vec<u8>), Error>
+crate::shelf: impl ShelfKey :: pub fn open_note(&self, bytes: &[u8]) -> Result<Vec<u8>, Error>
 crate::shelf: impl ShelfKey :: pub fn random() -> Result<ShelfKey, Error>
 crate::shelf: impl ShelfKey :: pub fn seal_list(&self, number: u64, plain: &[u8]) -> Result<Vec<u8>, Error>
+crate::shelf: impl ShelfKey :: pub fn seal_note(&self, plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::shelf: impl ShelfKey :: pub fn to_bytes(&self) -> Zeroizing<Key>
 crate::shelf: pub const LIST: &str
 crate::shelf: pub const MOST: usize

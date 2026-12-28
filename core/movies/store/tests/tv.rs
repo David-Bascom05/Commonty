@@ -4,7 +4,7 @@ use commonty_movies_core::library::Kind;
 use commonty_movies_core::meta::{Details, Episode, Found};
 use commonty_movies_core::name::parse;
 use commonty_movies_core::progress::Place;
-use commonty_movies_store::tv::{stored_at, Given, List, Making, Shelf};
+use commonty_movies_store::tv::{stored_at, Given, List, Making, Shelf, Stopped, StoppedAt};
 use commonty_movies_store::{Adding, Blobs, Mine, Movies};
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::shared::{self, RefReader};
@@ -157,4 +157,50 @@ fn a_series_comes_in_order_with_what_is_known_of_each_episode() {
     let files = &s.list.titles[0].files;
     assert_eq!(files.iter().map(|f| (f.season, f.episode, f.name.as_str())).collect::<Vec<_>>(), [(Some(1), Some(1), "Pilot"), (Some(1), Some(2), "")]);
     assert_eq!(w.plays(&s, &files[1].keys, 7, 100), &bytes(1_500_000, 2)[7..107]);
+}
+
+#[test]
+fn a_tv_says_where_a_film_given_to_it_was_stopped_and_nothing_more() {
+    let mut w = world();
+    let (v, t) = w.add("Zabriskie Point (1970).mp4", Kind::Film, &bytes(2_000_000, 1));
+    let (secret, other) = w.add("Secret (2001).mp4", Kind::Film, &bytes(2_000_000, 2));
+    let given = Given::Titles([t.clone()].into());
+    let says = |at, when| Stopped { places: [(v.clone(), StoppedAt { at, when }), (secret.clone(), StoppedAt { at, when })].into() };
+    assert!(w.movies.stopped_on_tv(&given, "Living room", &says(20, 1000), 1000).unwrap());
+    assert!(!w.movies.records().contains_key(&other), "a title it was not given");
+    let place = |w: &World| w.movies.records()[&t].places[&v].clone();
+    assert_eq!(place(&w), Place::new(20, Some(60), 1000, "Living room"));
+    assert_eq!(w.movies.unsent(), std::slice::from_ref(&t), "for the person's other devices");
+    assert!(!w.movies.stopped_on_tv(&given, "Living room", &says(20, 1000), 2000).unwrap(), "the same note again");
+    assert!(!w.movies.stopped_on_tv(&given, "Living room", &says(50, 999), 2000).unwrap(), "an older place");
+    assert!(!w.movies.stopped_on_tv(&given, "Living room", &says(50, 2301), 2000).unwrap(), "one that is still to come");
+    assert_eq!(place(&w).at, 20);
+    // no further than the film is long
+    assert!(w.movies.stopped_on_tv(&given, "Living room", &says(u32::MAX, 2300), 2000).unwrap());
+    assert_eq!((place(&w).at, place(&w).done), (60, true));
+}
+
+#[test]
+fn a_tvs_places_are_of_its_list_and_the_later_one_counts() {
+    let mut w = world();
+    let (v, _) = w.add("Zabriskie Point (1970).mp4", Kind::Film, &bytes(2_000_000, 1));
+    w.movies.set_place(&Mine(&w.files), &v, Place::new(40, Some(60), 500, "laptop"), true).unwrap();
+    w.sync();
+    let mut list = w.shelve(&Given::All).list;
+    let mut s = Stopped { places: [("gone".to_string(), StoppedAt { at: 1, when: 1 })].into() };
+    let at = |s: &Stopped, l: &List| s.place(&l.titles[0].files[0]).unwrap().at;
+    assert_eq!(at(&s, &list), 40, "stopped on the laptop");
+    s.stop(&list, &v, 9, 499);
+    assert_eq!((at(&s, &list), s.places.len()), (40, 1), "the laptop's is later, and a file that went is let go");
+    s.stop(&list, &v, 9, 501);
+    assert_eq!(at(&s, &list), 9);
+    // a note stays small however much is watched: the box takes 64 KiB
+    let one = list.titles[0].files[0].clone();
+    list.titles[0].files = (0..400).map(|i| commonty_movies_store::tv::File { id: format!("{i:064}"), ..one.clone() }).collect();
+    for i in 0..400u32 {
+        s.stop(&list, &format!("{i:064}"), u32::MAX, 1_800_000_000 + i64::from(i));
+    }
+    assert!(!s.places.contains_key(&format!("{:064}", 99)) && s.places.contains_key(&format!("{:064}", 100)), "the oldest go");
+    let sealed = w.key.seal_note(&serde_json::to_vec(&serde_json::json!({ "movies": s })).unwrap()).unwrap();
+    assert!(sealed.len() < 64 * 1024, "{}", sealed.len());
 }

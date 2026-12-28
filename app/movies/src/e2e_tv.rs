@@ -448,3 +448,72 @@ fn what_a_tv_keeps_of_a_title_goes_when_the_title_does() {
     });
     assert!(!kept.exists());
 }
+
+/// Where the laptop has the film stopped: seconds in, seen, and on what
+fn laptop_place(l: &Living) -> Option<(u32, bool, String)> {
+    let o = crate::movies::opened(&l.laptop, crate::movies::ME).unwrap();
+    let lib = o.lib.read().unwrap();
+    let place = lib.records().values().flat_map(|r| r.places.values()).next().cloned();
+    place.map(|p| (p.at, p.done, p.device))
+}
+
+#[test]
+fn where_a_film_was_stopped_on_a_tv_is_kept_and_known_elsewhere() {
+    let r = Room::new();
+    let page = TvMovies::new(r.tv());
+    r.lets_in(page.tv());
+    let film = |p: &TvMovies| p.answer(&json!({ "do": "films" })).unwrap()["titles"][0]["files"][0].clone();
+    let id = film(&page)["id"].clone();
+    let stop = |at: u32| page.answer(&json!({ "do": "place", "file": id, "at": at })).unwrap();
+    stop(1);
+    assert_eq!(film(&page)["place"]["at"], 1);
+    // the app closed and opened again, with no network
+    drop(page);
+    r.offline.store(true, SeqCst);
+    let page = TvMovies::new(r.tv());
+    page.tv().step().ok();
+    assert_eq!(film(&page)["place"]["at"], 1);
+    r.offline.store(false, SeqCst);
+
+    let laptop = || laptop_place(&r.l);
+    r.l.until("the laptop knows", || laptop().is_some());
+    assert_eq!(laptop().unwrap().0, 1);
+    assert_eq!(laptop().unwrap().2, r.l.laptop.tvs().unwrap()[0].name);
+    // nothing on the TV's disk or on a box says it in the open
+    assert!(r.kept().iter().all(|b| !b.windows(7).any(|w| w == b"\"places")));
+    page.answer(&json!({ "do": "place", "file": id, "at": 700 })).unwrap();
+    r.l.until("the next", || laptop().is_some_and(|p| p.0 == 700));
+    assert!(page.answer(&json!({ "do": "place", "file": "another", "at": 5 })).is_err());
+
+    // removed: nothing of it stays, and nothing more is written
+    page.tv().clear().unwrap();
+    assert!(!r.dir().join("note").exists());
+    assert!(page.answer(&json!({ "do": "place", "file": id, "at": 5 })).is_err());
+    assert!(!r.dir().join("note").exists());
+}
+
+#[test]
+fn a_tvs_word_moves_no_place_it_may_not() {
+    let r = Room::new();
+    let tv = r.tv();
+    r.lets_in(&tv);
+    let id = List::decode(&tv.shelf().unwrap().list).unwrap().titles[0].files[0].id.clone();
+    let now = commonty_app_device::device::now() as i64;
+    let says = |places: serde_json::Value| {
+        tv.write_note("movies", |_| json!({ "places": places })).unwrap();
+        tv.send_note().unwrap();
+        crate::movies_tv::give(&r.l.laptop);
+    };
+    r.l.laptop.movies(&json!({ "do": "place", "video": id, "at": 2, "of": 8, "store": true })).unwrap();
+    let mine = laptop_place(&r.l);
+    says(json!({ &id: { "at": 1, "when": now - 60 } }));
+    assert_eq!(laptop_place(&r.l), mine, "an older place");
+    says(json!({ &id: { "at": 1, "when": now + 86_400 } }));
+    assert_eq!(laptop_place(&r.l), mine, "one from tomorrow, which nothing would ever pass");
+    says(json!({ "nothing": { "at": 1, "when": now } }));
+    assert_eq!(laptop_place(&r.l), mine, "no film of the person's");
+    says(json!("places"));
+    assert_eq!(laptop_place(&r.l), mine, "no note at all");
+    says(json!({ &id: { "at": 1, "when": now + 2 } }));
+    assert_eq!(laptop_place(&r.l).unwrap().0, 1, "and a true one counts");
+}

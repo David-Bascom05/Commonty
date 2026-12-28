@@ -4,7 +4,7 @@
 //! the list holds now, and for nothing else.
 use commonty_app_device::on_tv::{OnTv, Shelf};
 use commonty_app_device::played::Played;
-use commonty_movies_store::tv::{stored_at, File, List, OnTv as Title};
+use commonty_movies_store::tv::{stored_at, File, List, OnTv as Title, Stopped};
 use commonty_storage_net::film::Film;
 use commonty_storage_net::tv_watch::Watching;
 use serde_json::{json, Value};
@@ -14,6 +14,8 @@ use std::time::Duration;
 
 /// The most of a film handed to the page at once
 const MOST: u64 = 4 << 20;
+/// Its part of what the TV leaves for the person's devices
+const APP: &str = "movies";
 
 struct Playing {
     file: String,
@@ -81,6 +83,15 @@ impl TvMovies {
         Ok(l)
     }
 
+    /// Whether a film is open in the player
+    pub fn playing(&self) -> bool {
+        held(&self.playing).is_some()
+    }
+
+    fn stopped(&self) -> Stopped {
+        self.tv.note(APP).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    }
+
     /// The page's one question. All but "shows" and "films" may wait for the
     /// network: never on the window's thread
     pub fn answer(&self, action: &Value) -> Result<Value, String> {
@@ -93,7 +104,28 @@ impl TvMovies {
             }
             // the page asks again after `ms`; one that is under way goes on
             "step" => Ok(json!({ "ms": self.step().as_millis() as u64 })),
-            "films" => Ok(json!({ "titles": self.list()?.titles.iter().map(title).collect::<Vec<_>>() })),
+            "films" => {
+                let (list, stopped) = (self.list()?, self.stopped());
+                Ok(json!({ "titles": list.titles.iter().map(|t| title(t, &stopped)).collect::<Vec<_>>() }))
+            }
+            // where a film is now: kept at once, then brought to the boxes. One
+            // that does not get there goes with a later step
+            "place" => {
+                let (l, file) = (self.list()?, action["file"].as_str().unwrap_or_default());
+                let at = action["at"].as_u64().and_then(|a| u32::try_from(a).ok()).ok_or("say where")?;
+                if !l.titles.iter().flat_map(|t| &t.files).any(|f| f.id == file) {
+                    return Err("no such film".into());
+                }
+                self.tv.write_note(APP, |had| {
+                    let mut stopped: Stopped = had.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+                    stopped.stop(&l, file, at, commonty_app_device::device::now() as i64);
+                    json!(stopped)
+                })?;
+                if let Err(e) = self.tv.send_note() {
+                    eprintln!("tv: where a film was stopped goes later: {e}");
+                }
+                Ok(json!({ "ok": true }))
+            }
             "subtitles" => {
                 let (l, want) = (self.list()?, action["item"].as_str().unwrap_or_default());
                 if !l.titles.iter().flat_map(|t| &t.files).any(|f| f.subtitles.iter().any(|(_, i)| i == want)) {
@@ -149,9 +181,9 @@ impl TvMovies {
 }
 
 // no item of keys: the page has no use for its name
-fn title(t: &Title) -> Value {
+fn title(t: &Title, stopped: &Stopped) -> Value {
     json!({ "id": t.id, "kind": t.kind, "name": t.name, "year": t.year, "added": t.added, "overview": t.overview, "poster": t.poster, "backdrop": t.backdrop,
         "files": t.files.iter().map(|f| json!({ "id": f.id, "name": f.name, "overview": f.overview, "season": f.season, "episode": f.episode, "still": f.still,
             "ms": f.duration_ms, "container": f.container, "subtitles": f.subtitles,
-            "place": f.place.as_ref().map(|p| json!({ "at": p.at, "of": p.of, "when": p.when, "done": p.done, "started": p.started() })) })).collect::<Vec<_>>() })
+            "place": stopped.place(f).map(|p| json!({ "at": p.at, "of": p.of, "when": p.when, "done": p.done, "started": p.started() })) })).collect::<Vec<_>>() })
 }

@@ -126,6 +126,14 @@ impl Device {
         self.forget_tv(key)
     }
 
+    /// What a TV left for `app`, as each box has it. The TV wrote it: what it
+    /// says is held to what the TV was given, by the app
+    pub fn tv_notes(&self, record: &Record, app: &str) -> Result<Vec<Value>, String> {
+        let stores = self.with_client(|c| Ok(c.stores()))?;
+        let read = |b: &Vec<u8>| serde_json::from_slice::<BTreeMap<String, Value>>(b).ok()?.remove(app);
+        Ok(tv_give::notes(&record.tv, &stores).iter().filter_map(read).collect())
+    }
+
     /// Gives a TV what `make` puts on its shelf: the list, the items it names
     /// and the stored objects it needs. Only after a sync that took everything
     /// in, and once the TV's record is on the boxes; None before that

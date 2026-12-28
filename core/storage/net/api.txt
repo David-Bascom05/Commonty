@@ -1100,7 +1100,7 @@ crate::tv_give: impl<'a> Giving<'a> :: pub fn bring(self, list: &[u8], items: &B
 crate::tv_give: impl<'a> Giving<'a> :: pub fn key(&self) -> ShelfKey
 crate::tv_give: impl<'a> Giving<'a> :: pub fn put(&mut self, item: Item) -> Result<(), String>
 crate::tv_give: impl<'a> Giving<'a> :: pub fn start(tv: &'a Tv, orders: &'a dyn Orders, stores: &Stores) -> Giving<'a>
-crate::tv_give: pub fn notes(tv: &Tv, stores: &Stores) -> Vec<io::Result<Vec<u8>>>
+crate::tv_give: pub fn notes(tv: &Tv, stores: &Stores) -> Vec<Vec<u8>>
 crate::tv_give: pub fn remove(tv: &Tv, orders: &dyn Orders, stores: &Stores, now: u64) -> Result<(), String>
 crate::tv_give: pub struct Giving<'a>
 crate::tv_give: pub struct Signed<'a>(pub &'a Users, pub &'a(dyn Speaker + Send + Sync))
@@ -1114,6 +1114,7 @@ crate::tv_watch: #[derive(Clone, Debug, PartialEq, Eq)] pub enum News :: Removed
 crate::tv_watch: impl Watching
 crate::tv_watch: impl Watching :: pub fn film(&self, keys: &[u8]) -> Result<Film, String>
 crate::tv_watch: impl Watching :: pub fn item(&self, name: &str) -> Result<Vec<u8>, String>
+crate::tv_watch: impl Watching :: pub fn leave(&self, sealed: &[u8]) -> Result<(), String>
 crate::tv_watch: impl Watching :: pub fn list(&self, seen: u64) -> Result<News, String>
 crate::tv_watch: impl Watching :: pub fn new(owner: Key, tv: &Key, key: ShelfKey, stores: Stores) -> Watching
 crate::tv_watch: impl Watching :: pub fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String>

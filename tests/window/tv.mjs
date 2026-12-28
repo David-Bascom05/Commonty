@@ -65,6 +65,7 @@ const APP = `(() => {
     if (action.do === "films") return { titles: window.__titles };
     if (action.do === "subtitles") return { vtt: "WEBVTT\\n\\n00:00.000 --> 06:40.000\\nHallo, " + action.item + "\\n" };
     if (action.do === "step") return { ms: 2000 };
+    if (action.do === "place") (window.__places ??= []).push([action.file, action.at]);
     return { ok: true };
   } } };
 })();`;
@@ -194,15 +195,33 @@ for (const [width, height] of [[960, 540], [1280, 720]]) {
   await back();
   await has("where it was stopped", ".tv-acts button", "Resume at 1:");
   await good("resume");
+  hold(await p.run("window.__places.at(-1)[1] > 74"), `${at}: closed, its place is told`);
   hold((await focus()).startsWith("Resume"), `${at}: after the film the focus is on Resume`);
   await press("ok");
   await p.until("document.querySelector('.tv-video')?.currentTime > 70", `${at}: it resumes there`);
   await has("the same subtitles", ".tv-cue", "Hallo, sub-de");
+  await press("ok");
+  await p.until("document.querySelector('.tv-video').paused", `${at}: paused`);
+  // paused: where it stands is told at once, for the TV may be switched off
+  const told = await p.run("[window.__places.at(-1), Math.floor(document.querySelector('.tv-video').currentTime)].flat()");
+  hold(told[0] === "v0" && Math.abs(told[1] - told[2]) <= 1, `${at}: a paused film's place is told: ${told}`);
+  await press("right");
+  await p.until(`window.__places.at(-1)[1] > ${told[2] + 8} && document.querySelector('.tv-video').currentTime > ${told[2] + 8}`, `${at}: and where it is moved to while paused`);
+  await press("ok");
+  // paused while it is still on its way to where it was stopped, the engine
+  // may land at 0:00: it is brought there again
+  await back();
+  await has("closed", ".tv-acts button", "Resume at 1:");
+  await p.run(`(() => { const t = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime"); let once = true;
+    document.addEventListener("seeking", (e) => { if (once) { once = false; window.__dropped = true; t.set.call(e.target, 0); } }, { capture: true, once: true }); })()`);
+  await press("ok");
+  await p.until("window.__dropped && document.querySelector('.tv-video')?.currentTime > 70 && !document.querySelector('.tv-video').seeking", `${at}: it still resumes there`);
   // to its end: seen, so nothing to resume
   await p.run("document.querySelector('.tv-video').currentTime = 398");
   await p.until("!document.querySelector('.tv-player')", `${at}: a film that ended closes`);
   await has("seen", ".tv-acts button", "Play");
   hold(!(await p.run("document.querySelector('.tv-acts').textContent")).includes("Resume"), `${at}: a film seen to its end does not resume`);
+  hold(await p.run("window.__places.at(-1)[1] > 398"), `${at}: that it was seen is told`);
   await back();
 
   // ---- a film this TV cannot play says so, and Back is there
@@ -225,7 +244,7 @@ for (const [width, height] of [[960, 540], [1280, 720]]) {
   hold(!/Film|Series|ann/.test(await p.run("document.body.innerText")) && !(await p.run("Boolean(document.querySelector('video, img'))")), `${at}: nothing is left of the films`);
   await good("removed");
   const asked = await p.run("[...new Set(window.__asked)].sort().join()");
-  hold(asked === "tv films,tv shows,tv step,tv stop,tv subtitles", `${at}: the page asks one command: ${asked}`);
+  hold(asked === "tv films,tv place,tv shows,tv step,tv stop,tv subtitles", `${at}: the page asks one command: ${asked}`);
   await p.close();
 }
 hold(!ranges.includes("v1"), "a film that cannot play is not asked for");
