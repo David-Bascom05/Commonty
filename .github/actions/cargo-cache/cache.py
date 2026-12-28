@@ -48,10 +48,13 @@ BUDGET = {
     "cargo-macOS-X64-platforms": 1.4 * GB,
     "v0-rust-storage-feedback": 0.7 * GB,
     "nix-crates": 0.6 * GB,
+    "shapes": 0.3 * GB,
 }
 ROOM = 9 * GB
 # storage.yml's own cache (Swatinem/rust-cache), kept like the others
 STORAGE = "v0-rust-storage-feedback-"
+# the program that draws a STEP file (app.yml, linux)
+SHAPES = "shapes-"
 # kept.yml's, and passed.yml's
 NIX = ("nix-crates-", "nix-kept-", "nix-passed-")
 
@@ -248,6 +251,7 @@ def stale(caches):
     storage = max((c for c in caches if c["key"].startswith(STORAGE)), key=lambda c: c["created_at"], default=None)
     nix = {f: max((c for c in caches if c["key"].startswith(f)), key=lambda c: c["created_at"], default=None) for f in NIX}
     debs = max((c for c in caches if c["key"].startswith("apt-")), key=lambda c: c["created_at"], default=None)
+    shapes = max((c for c in caches if c["key"].startswith(SHAPES)), key=lambda c: c["created_at"], default=None)
     out = []
     for c in caches:
         k = c["key"]
@@ -260,6 +264,9 @@ def stale(caches):
             out.append(c)
         elif k.startswith("apt-"):
             if c is not debs:
+                out.append(c)
+        elif k.startswith(SHAPES):
+            if c is not shapes:
                 out.append(c)
         elif k.startswith(STORAGE):
             if c is not storage:
@@ -278,6 +285,8 @@ def line_of(key):
         return STORAGE[:-1]
     if key.startswith("nix-crates-"):
         return "nix-crates"
+    if key.startswith(SHAPES):
+        return "shapes"
     return re.sub(r"^cargo-macOS\d*-", "cargo-macOS-", family(key)) if key.startswith("cargo-") else key
 
 
