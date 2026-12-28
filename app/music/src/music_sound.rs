@@ -89,8 +89,8 @@ mod tests {
     #[test]
     fn the_sound_is_kept_sealed_on_this_device() {
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert_eq!(sound(&d, &json!({}), None).unwrap()["fade"], 0);
         assert!(!d.dir.join("music").join(FILE).exists(), "asked only: nothing is written");
         sound(&d, &json!({ "fade": 99, "on": true, "bands": [500, -30, 0, 0, 0, 0, 0, 0, 0, 0] }), None).unwrap();

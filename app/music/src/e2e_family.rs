@@ -2,6 +2,7 @@
 //! devices, and songs that are real files.
 use crate::music::{opened_in, tests::wav};
 use crate::music_family::{add, change, family, refresh, rights, start, Lazy};
+use crate::turn_test::*;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
@@ -11,7 +12,6 @@ use commonty_app_core::commands::SignIn;
 use commonty_app_core::org::Org;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::signin::Config;
-use commonty_app_device::testing::*;
 use commonty_app_keystore::FileStore;
 use commonty_app_org::prelude::*;
 use commonty_music_store::{Music, Quality};
@@ -25,7 +25,6 @@ use zeroize::Zeroizing;
 #[test]
 fn a_family_adds_plays_and_trashes_songs_and_only_an_owner_empties_trash() {
     crate::register();
-    let _one = crate::music::tests::one_at_a_time();
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
@@ -44,11 +43,11 @@ fn a_family_adds_plays_and_trashes_songs_and_only_an_owner_empties_trash() {
     let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
     let device = |name: &str, boxes: &[BoxRec]| {
         let dir = tmp.path().join(name);
-        Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
+        with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
             transport: Arc::new(Http::new(&url)), owner: Some(owner_key), admins: vec![admin_public.clone()], boxes: boxes.to_vec(),
             mail_url: None, mail_keys: vec![], names_key: Some(names_key), users_url: None, storage_url: None, storage_key: None,
             transport_relays: Vec::new(), domain: "commonty.org".into(),
-        }, None, None)
+        })
     };
     let signed_up = |name: &str| {
         let d = device(name, &[]);

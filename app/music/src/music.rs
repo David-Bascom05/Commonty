@@ -1811,15 +1811,9 @@ pub(crate) mod tests {
     use commonty_music_play::{NullOutput, OutFormat};
     use std::collections::BTreeMap;
 
-    /// The player is one for the process, and a lock of any device empties it: a
-    /// test that puts one in, or locks a device, is alone with it
-    #[cfg(all(test, unix))]
-    pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-        static SLOT: Mutex<()> = Mutex::new(());
-        let one = SLOT.lock().unwrap_or_else(|e| e.into_inner());
-        *player_slot().lock().unwrap_or_else(|e| e.into_inner()) = None;
-        one
-    }
+    /// None is in the slot at the start of a turn (turn_test.rs)
+    #[cfg(unix)]
+    pub(crate) fn no_player() { *player_slot().lock().unwrap_or_else(|e| e.into_inner()) = None; }
 
     #[derive(Default)]
     pub(crate) struct Mem(Mutex<BTreeMap<String, Vec<u8>>>);
@@ -1884,8 +1878,8 @@ pub(crate) mod tests {
     fn a_radio_is_given_more_songs_behind_and_a_queue_chosen_since_is_left_alone() {
         use crate::catalogue::mix::{near, Dice, Pick, Pool};
         let (tmp, src, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let sitting = d.this_sitting().unwrap();
         for i in 0..8u32 { std::fs::write(src.path().join(format!("{i}.wav")), wav(8000, 1, 0.1 + f64::from(i) / 50.0)).unwrap(); }
         let mem = Arc::new(Mem::default());
@@ -2014,11 +2008,10 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_lock_lets_the_library_and_its_token_go_and_an_unlock_opens_a_fresh_one() {
-        let _one = one_at_a_time();
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let first = opened(&d).unwrap();
         let cover = format!("/{}/mu/{}", first.token, "0".repeat(24));
         assert_ne!(d.music_art(&cover).err().as_deref(), Some("not open"), "open, the token is this library's");
@@ -2029,7 +2022,7 @@ pub(crate) mod tests {
         assert!(!open().lock().unwrap().contains_key(&(d.dir.clone(), ME.into())), "the lock let the library go");
         assert!(d.music_art(&cover).is_err() && d.unlocked_here().is_err(), "nothing of it is answered while locked");
         assert!(d.music_art(&record).is_err());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         assert_eq!(d.music_art(&cover).err().as_deref(), Some("not open"), "the old token opens nothing");
         let again = opened(&d).unwrap();
         assert_ne!(again.token, first.token);
@@ -2044,8 +2037,8 @@ pub(crate) mod tests {
     #[test]
     fn a_persons_own_music_folder_is_left_to_them() {
         let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let theirs = ["music/gone/list", "music/p/party.mp3", "music/p/pl/party", "music/song.mp3", "music/t/notes", "music/t/notes.txt", "projects/house/plan.pdf"];
         let put = |n: &str| d.with_client_mut(|c| { c.put(n, n.as_bytes()).map_err(|e| e.to_string())?; c.save().map_err(|e| e.to_string()) }).unwrap();
         // one is made only once the app has been used
@@ -2307,11 +2300,10 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn the_queue_at_a_computers_lock_is_there_after_the_unlock() {
-        let _one = one_at_a_time();
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let (_dir, lib, backend, refs) = two_songs();
         *player_slot().lock().unwrap() = None;
         let p = null_player(&d);
@@ -2322,7 +2314,7 @@ pub(crate) mod tests {
         let began = std::time::Instant::now();
         d.lock_after(sitting, commonty_app_core::lock::Why::SystemLocked, || true);
         assert!(began.elapsed() < commonty_app_device::hooks::LOCK_WAIT, "the lock took {:?}", began.elapsed());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let kept = crate::music_queue::read(&d).expect("kept at the lock");
         assert_eq!((kept.tracks, kept.index, kept.position_ms), (before.tracks, before.index, before.position_ms));
         *player_slot().lock().unwrap() = None;
@@ -2333,11 +2325,10 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_player_that_plays_keeps_its_own_queue() {
-        let _one = one_at_a_time();
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let (_dir, lib, backend, refs) = two_songs();
         let elsewhere = commonty_music_store::mine::Queue { tracks: vec![refs[1].clone()], index: 0, position_ms: 0, shuffle: false, repeat: Default::default(), changed: 99, device: String::new() };
         crate::music_queue::write(&d, &elsewhere, false).unwrap();
@@ -2353,12 +2344,12 @@ pub(crate) mod tests {
     // a device unlocked in `dir` and a player in the slot, its first song
     // playing as time passes until the clock's thread is told to stop
     #[cfg(unix)]
-    struct Playing { d: Device, sitting: commonty_app_device::sitting::Sitting, p: Arc<Player>, clock: Arc<commonty_music_play::NullClock>, refs: Vec<TrackRef>, _dir: tempfile::TempDir }
+    struct Playing { d: crate::turn_test::Alone<Device>, sitting: commonty_app_device::sitting::Sitting, p: Arc<Player>, clock: Arc<commonty_music_play::NullClock>, refs: Vec<TrackRef>, _dir: tempfile::TempDir }
     #[cfg(unix)]
     fn plays_in(dir: &std::path::Path) -> Playing {
         crate::register();
-        let d = commonty_app_device::testing::alone(dir);
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(dir);
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let (lib_dir, lib, backend, refs) = two_songs();
         *player_slot().lock().unwrap() = None;
         let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
@@ -2414,8 +2405,8 @@ pub(crate) mod tests {
         app.kill().unwrap();
         app.wait().unwrap();
         let ended = at();
-        let d = commonty_app_device::testing::again(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::again(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let q = crate::music_queue::read(&d).expect("the queue is there");
         assert_eq!((q.tracks.len(), q.index), (2, 0));
         // a second more for a machine that is busy with others
@@ -2428,7 +2419,6 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_song_that_plays_sends_nothing_a_song_change_and_a_pause_do() {
-        let _one = one_at_a_time();
         let tmp = tempfile::tempdir().unwrap();
         let w = plays_in(tmp.path());
         let saves = || w.d.saves("music");
@@ -2457,7 +2447,6 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn as_the_app_closes_the_place_is_saved_to_go_up() {
-        let _one = one_at_a_time();
         let tmp = tempfile::tempdir().unwrap();
         let w = plays_in(tmp.path());
         w.clock.run_ms(700);
@@ -2475,11 +2464,10 @@ pub(crate) mod tests {
     #[test]
     fn a_lock_while_the_queue_comes_back_leaves_nothing_in_the_player() {
         use commonty_music_store::CacheAsk;
-        let _one = one_at_a_time();
         crate::register();
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let lib_dir = tempfile::tempdir().unwrap();
         let src = tempfile::tempdir().unwrap();
         std::fs::write(src.path().join("a.wav"), wav(8000, 8, 0.05)).unwrap();
@@ -2513,7 +2501,7 @@ pub(crate) mod tests {
         let p = player_slot().lock().unwrap().clone();
         assert!(p.as_ref().is_none_or(|p| p.snapshot().queue.is_empty() && p.status().locked), "the player holds nothing after the lock");
         // unlocked again: the queue comes back as it was kept
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         if let Some(p) = &p { p.unlock(&Maker { lib: lib.clone(), backend: Arc::new(NoStorage), offline_only: true, ready: None }); }
         let sitting = d.this_sitting().unwrap();
         restore_queue(&d, &sitting, &lib, backend.clone(), &make, &|| {});

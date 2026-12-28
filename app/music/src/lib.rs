@@ -22,6 +22,8 @@ mod music_queue;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_family;
+#[cfg(all(test, unix))]
+mod turn_test;
 mod music_servers;
 mod music_remote;
 mod music_server;

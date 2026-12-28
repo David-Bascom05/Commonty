@@ -815,8 +815,8 @@ pub(crate) mod tests {
     #[test]
     fn a_lock_ends_what_is_fetched_behind_the_player_and_none_begins_while_locked() {
         let tmp = tempfile::tempdir().unwrap();
-        let d = commonty_app_device::testing::alone(tmp.path());
-        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let d = crate::turn_test::alone(tmp.path());
+        d.unlock(Some(crate::turn_test::PIN)).unwrap();
         let file = data(BLOCK as usize * 40);
         let (url, sent) = drips(file.clone());
         let net = Net { up: Arc::new(|| true), ..net_of(&d) };
