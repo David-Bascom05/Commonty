@@ -12,6 +12,7 @@ import "../../kit/pin.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
 import { settleEdits } from "./passwords.js";
+import { notHere } from "./views.js";
 import { lockCard } from "../signin/signin.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -57,6 +58,14 @@ const trustWords = (t) => ({
 const STAY = [[60, "1 hour"], [15, "15 minutes"], [240, "4 hours"], [0, "Until Commonty locks"]];
 
 // a lock card's way out: its Cancel, and Esc
+// this device's keys for the Bitwarden apps were made anew at an unlock: every entry is there, and what
+// was kept under the old ones is said. It stays until it is read
+export function sayRenewed(s) {
+  if (!s?.renewed) return;
+  const n = s.renewed.unfinished;
+  const lost = n ? ` ${n === 1 ? "One unfinished entry" : `${n} unfinished entries`} on this device could not be opened and ${n === 1 ? "is" : "are"} gone.` : "";
+  toast(`Your passwords were opened anew on this device. Sign in again in the Bitwarden apps here.${lost}`, { ms: 30000 });
+}
 export const lockCancel = (onclick) => el("c-button", { label: "Cancel", variant: "secondary", full: true, onclick });
 export function escCancels(veil, cancel) {
   const esc = (e) => {
@@ -82,8 +91,9 @@ function pinStep({ id, app }) {
     state: `Passwords · Bitwarden ${app}`,
     below: [cancel],
     unlock: async (pin) => {
-      await ask({ do: "approve", id, pin });
+      const s = await ask({ do: "approve", id, pin });
       veil.remove();
+      sayRenewed(s);
       toast(`Bitwarden ${app} signed in`);
     },
   }));
@@ -267,19 +277,27 @@ export const passwordsSettings = {
           } }));
       };
       const show = (p) => {
+        const wrong = el("div");
         columns.hidden = true;
         const bits = [`${p.count} to add`, p.duplicates ? `${p.duplicates} already here` : null, p.logins ? `${p.logins} logins` : null, p.notes ? `${p.notes} notes` : null, p.cards ? `${p.cards} cards` : null, p.identities ? `${p.identities} identities` : null, p.passkeys ? `${p.passkeys} passkeys` : null, p.files ? `${p.files} attachments` : null].filter(Boolean);
         const parts = [el("c-row", { icon: "check", title: p.format, meta: bits.join(" · ") })];
         if (p.names.length) parts.push(el("p", { className: "meta", text: p.names.join(", ") + (p.count > p.names.length ? ", …" : "") }));
         if (p.folders.length) parts.push(el("p", { className: "meta", text: `Folders: ${p.folders.join(", ")}` }));
         if (p.skippedCount) parts.push(el("details", {}, el("summary", { text: `${p.skippedCount} could not be read` }), el("ul", {}, ...p.skipped.map((t) => el("li", { text: t })))));
-        parts.push(el("c-button", { label: p.count ? `Add ${p.count} items` : "Nothing to add", disabled: !p.count, onclick: async () => {
+        parts.push(el("c-button", { label: p.count ? `Add ${p.count} items` : "Nothing to add", disabled: !p.count, onclick: async (e) => {
+          const button = e.currentTarget;
+          wrong.replaceChildren();
+          button.disabled = true;
           try {
             const r = await ask({ do: "importRun", token: p.token, into: into.value || null });
             result.replaceChildren(el("c-row", { icon: "check", title: `Added ${r.added} items`, meta: r.failedCount ? `${r.failedCount} could not be added` : r.files ? `${r.files} attachments` : "" }));
             toast(`Added ${r.added} items`);
-          } catch (e) { fail(e); }
-        } }));
+          } catch (e) {
+            // stays there until it is pressed again or the page is left: nothing was added, and it can be tried again
+            wrong.replaceChildren(el("c-notice", { failure: e }));
+            button.disabled = false;
+          }
+        } }), wrong);
         result.replaceChildren(...parts);
       };
       const exportPass = el("c-field", { id: "export-password", label: "Protect the file with a password (8 or more characters, optional)", type: "password" });
@@ -289,7 +307,8 @@ export const passwordsSettings = {
           const r = await ask(action);
           if (!r.saved) return;
           exportPass.value = "";
-          toast(`Saved ${r.name}`);
+          const away = notHere((await ask({ do: "items" }).catch(() => null /* it is saved: only this word about it is missing */))?.away, (at) => new Date(at).toLocaleDateString());
+          toast(`Saved ${r.name}${away ? `. It does not hold what is missing here. ${away}` : ""}`, away ? { ms: 30000 } : {});
         } catch (e) { fail(e); }
       };
       const save = () => saved({ do: "export", password: exportPass.value || null });

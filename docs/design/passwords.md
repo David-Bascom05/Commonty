@@ -108,6 +108,22 @@ By David, later on 2026-12-20, answering the open questions:
   this device's Bitwarden apps; app.md is changed to say so in the first
   milestone's pull request.
 
+## Records written on another device
+
+Every record read once stays on this device, sealed as the boxes hold it
+(storage.md, Reading on the device), so Passwords opens with no box in
+reach. A record whose newest version has not come yet does not keep the rest
+shut:
+
+- It is asked for as Passwords opens, for two seconds at most; what comes
+  later goes into the open list by itself, and every sync asks again.
+- Until then the list names it, by the name an earlier version here gives it
+  or by the day it was written, and never shows it as deleted. One that was
+  already in the open list stays there as it was; a change made to it lands
+  beside the newer version, never over it.
+- An import waits, as it could add twice what is not here. An export says
+  what it does not hold.
+
 ## The in-app server
 
 - Listens on `127.0.0.1` only (and `::1` where the system has it), on a
@@ -297,8 +313,20 @@ passwords/vault/                     (and the same in each shared folder)
   folder, the change that lost the head's compare-and-swap rebases and
   keeps both). The server shows the second version as its own item, named
   "<name> (conflict, <device>, <date>)", in the same folder, so autofill
-  still offers both; the Passwords screen offers keep this, keep that or
-  keep both. Nothing is merged field by field and nothing is dropped.
+  still offers both. The Passwords screen puts the two beside each other: a
+  person chooses for each part that differs, passkeys and attachments of both
+  stay unless unticked, and the one entry made of it takes the place of both
+  in one step. Nothing is chosen for them and nothing is dropped: a password
+  not chosen goes among the entry's older ones, and the whole version stays in
+  storage's history (storage.md), as long as that keeps versions. "Earlier
+  versions" on an entry lists the last 20 that can be read and puts parts of
+  one back the same way.
+- A form is saved on the version of the entry it was opened from, which the
+  screen sends back with it; clocks are not asked. If a sync brought another
+  version since, the save lands beside that one, never over it, and the two
+  are shown to choose from.
+- An entry whose folder was deleted meanwhile is in no folder: every save of
+  it goes through, from the screen, a browser or a Bitwarden app.
 - Unknown fields from a newer app version ride along untouched, so an older
   device does not strip them.
 - The device keeps every Passwords record offline (as files it has used;
@@ -384,6 +412,13 @@ The PIN step:
   Argon2id, as the Linux fallback does, since the Mac app has no Secure
   Enclave). With
   no PIN step, the server cannot make the token answer.
+- Where the device's PIN is right and does not open them, they are made anew
+  and kept under it, and the window says so: the entries are in the member's
+  storage and need none of them, the Bitwarden apps here sign in again, and
+  unfinished entries sealed under the old ones are gone. The key store is
+  never asked for the old ones again, as it would count each time as a wrong
+  PIN. While Passwords is open, the keys it is open with are kept again
+  instead, and nothing is lost.
 - The Passwords screen asks the same way when first opened: Commonty's own
   lock card (the person, a lock marked "Passwords", the device PIN, Unlock,
   Cancel) as a popup over the page, never a lock page of its own (David's
@@ -661,6 +696,9 @@ Two ways in, both writing ordinary records:
   Vaultwarden: export from any Bitwarden app there as JSON and import it
   here, organisations' items included, each going to a folder the member
   picks.
+- An import is stored in one step and is in the list only then. One that could
+  not be stored leaves nothing there, says so until it is run again, and the
+  file that was read waits for that.
 - Bitwarden's own importers, through `/api/ciphers/import`: the desktop app
   and extension parse dozens of formats themselves and send the result.
 - Both show what will be added before writing it, skip exact duplicates of

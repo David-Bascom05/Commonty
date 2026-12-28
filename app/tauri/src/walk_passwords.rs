@@ -23,9 +23,25 @@ static HAS: AtomicBool = AtomicBool::new(false);
 static MORE: AtomicBool = AtomicBool::new(false);
 
 // a vault of fifty entries and a shared link, as a person has after a while: the walk asks for it
+// two devices changed Bank
+static TWO: AtomicBool = AtomicBool::new(false);
 static FIFTY: AtomicBool = AtomicBool::new(false);
 
 /// Fifty entries (38 logins, 5 cards, 5 notes, 2 identities) in two folders, and one in Trash
+fn bank() -> Value {
+    json!({ "id": "11111111-1111-4111-8111-111111111111", "type": 1, "name": "Bank", "editable": true, "favorite": false, "folderId": null,
+        "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null, "commontyAttachments": [{ "id": "a1", "fileName": "key.txt", "size": 13 }],
+        "login": { "username": "ana", "password": "correct horse battery", "totp": "JBSWY3DPEHPK3PXP", "uris": [{ "uri": "https://bank.example", "match": null }] } })
+}
+
+// what the phone made of it meanwhile
+fn phones_bank() -> Value {
+    json!({ "id": "66666666-6666-4666-8666-666666666666", "type": 1, "name": "Bank (conflict, phone, 2026-12-20)", "editable": false, "favorite": false, "folderId": null,
+        "notes": null, "revisionDate": "2026-12-20T10:00:00.000Z", "deletedDate": null,
+        "login": { "username": "ana@new.example", "password": "made up on the phone", "totp": "JBSWY3DPEHPK3PXP", "uris": [{ "uri": "https://bank.example", "match": null }],
+            "fido2Credentials": [{ "credentialId": "k1", "rpId": "bank.example", "userName": "ana" }] } })
+}
+
 fn fifty() -> Value {
     const LOGINS: &str = "Airline,Bakery,Bank,Bike shop,Bookshop,Broadband,Cafe,Car hire,Cinema,City library,Cloud disk,Council,Dentist,Electricity,Films,Florist,Forum,Games shop,Gas,Gym,Holiday flat,Insurance,Job board,Mobile phone,Museum,News,Online shop,Parking,Pharmacy,Photo prints,Radio,School,Swimming pool,Tax office,Train tickets,Water,Weather,Work mail";
     let mut items = Vec::new();
@@ -125,14 +141,28 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             FIFTY.store(action["on"].as_bool().unwrap_or(false), Ordering::SeqCst);
             Ok(json!({}))
         }
+        "two" => {
+            TWO.store(true, Ordering::SeqCst);
+            Ok(json!({}))
+        }
+        "compare" if TWO.load(Ordering::SeqCst) => {
+            let (now, other) = (bank(), phones_bank());
+            Ok(json!({ "id": now["id"], "version": "v2", "device": "phone", "at": "2026-12-20T10:00:00.000Z", "differs": ["login.password", "login.username"],
+                "passkeys": other["login"]["fido2Credentials"], "attachments": now["commontyAttachments"], "now": now, "other": other }))
+        }
+        "settle" if action["take"] == json!(["login.username"]) && action["passkeys"] == json!(["k1"]) && action["attachments"] == json!(["a1"]) => {
+            TWO.store(false, Ordering::SeqCst);
+            Ok(bank())
+        }
         "more" => {
             MORE.store(true, Ordering::SeqCst);
             Ok(json!({}))
         }
         "items" if OPEN.load(Ordering::SeqCst) => {
-            let mut items = vec![json!({ "id": "11111111-1111-4111-8111-111111111111", "type": 1, "name": "Bank", "editable": true, "favorite": false, "folderId": null,
-                "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null, "commontyAttachments": [{ "id": "a1", "fileName": "key.txt", "size": 13 }],
-                "login": { "username": "ana", "password": "correct horse battery", "totp": "JBSWY3DPEHPK3PXP", "uris": [{ "uri": "https://bank.example", "match": null }] } })];
+            let mut items = vec![bank()];
+            if TWO.load(Ordering::SeqCst) {
+                items.push(phones_bank());
+            }
             if MORE.load(Ordering::SeqCst) {
                 items.push(json!({ "id": "33333333-3333-4333-8333-333333333333", "type": 1, "name": "Cafe", "editable": true, "favorite": false, "folderId": null,
                     "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
