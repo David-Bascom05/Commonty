@@ -115,4 +115,14 @@ fn keys_that_cannot_be_opened_are_made_anew_once_and_said() {
     assert_eq!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["renewed"], json!({ "unfinished": 1 }));
     act(&d, json!({ "do": "close" })).unwrap();
     assert!(act(&d, json!({ "do": "unlock", "pin": "123456" })).unwrap()["renewed"].is_null());
+    // the device's PIN changed: its keys follow in the same step, and what is unfinished with them
+    act(&d, json!({ "do": "draftKeep", "name": "new-3", "item": { "name": "half" } })).unwrap();
+    act(&d, json!({ "do": "madeKeep", "password": "made-up" })).unwrap();
+    act(&d, json!({ "do": "close" })).unwrap();
+    let before = wrong.load(Ordering::SeqCst);
+    d.change_pin("123456", "654321").unwrap();
+    assert!(act(&d, json!({ "do": "unlock", "pin": "654321" })).unwrap()["renewed"].is_null(), "the same keys");
+    assert_eq!(act(&d, json!({ "do": "draftRead" })).unwrap()["drafts"].as_array().unwrap().len(), 1);
+    assert_eq!(act(&d, json!({ "do": "madeRead" })).unwrap()["made"].as_array().unwrap().len(), 1);
+    assert_eq!(wrong.load(Ordering::SeqCst), before, "no wrong PIN on the way");
 }
