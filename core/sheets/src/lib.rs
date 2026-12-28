@@ -13,7 +13,9 @@ mod graph;
 mod load;
 mod package;
 mod save;
+mod shift;
 mod styles;
+mod tree;
 mod typed;
 mod work;
 mod written;
@@ -21,6 +23,7 @@ mod xml;
 
 pub use book::{Book, Changed, Said, Shown};
 pub use formula::Area;
+pub use shift::Lines;
 pub use styles::{Across, Colour, Look, Made, Numbers};
 use std::sync::Arc;
 
@@ -66,3 +69,5 @@ pub enum Order {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod shift_tests;

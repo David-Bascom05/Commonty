@@ -6,7 +6,8 @@ use crate::APP;
 use commonty_app_device::device::Device;
 use commonty_app_device::files::{Dress, Sheet};
 use commonty_app_device::sitting::OfSitting;
-use commonty_sheets::{Across, Area, Book, Changed, Colour, Look, Made, Numbers, Order, Value as Holds};
+use base64::Engine;
+use commonty_sheets::{Across, Area, Book, Changed, Colour, Lines, Look, Made, Numbers, Order, Value as Holds};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -44,7 +45,7 @@ pub fn sheet(d: &Device, ask: &Sheet) -> Result<Value, String> {
         Sheet::Open { name, sum } => open(d, name, *sum),
         Sheet::Close { session } => memory(d, |o| o.books.remove(session)).map(|_| Value::Null),
         Sheet::Save { session } => with(d, *session, |one| save(d, one)),
-        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Dress { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
+        Sheet::Look { session, .. } | Sheet::Set { session, .. } | Sheet::Copy { session, .. } | Sheet::Paste { session, .. } | Sheet::Fill { session, .. } | Sheet::Dress { session, .. } | Sheet::Lines { session, .. } | Sheet::Undo { session } | Sheet::Redo { session } => with(d, *session, |one| of_book(&mut one.book, ask)),
     }
 }
 
@@ -66,6 +67,7 @@ pub fn of_book(book: &mut Book, ask: &Sheet) -> Result<Value, String> {
             let (look, numbers) = look_of(look)?;
             book.dress(place(book, sheet)?, area_of(area), look, numbers).map_err(|e| e.0)?
         }
+        Sheet::Lines { sheet, columns, at, count, gone, now, .. } => book.lines(Lines { sheet: place(book, sheet)?, columns: *columns, at: *at, count: *count, gone: *gone }, *now).map_err(|e| e.0)?,
         Sheet::Undo { .. } => book.undo(),
         Sheet::Redo { .. } => book.redo(),
         Sheet::Open { .. } | Sheet::Save { .. } | Sheet::Close { .. } => return Err("not of a book".into()),
@@ -183,7 +185,9 @@ fn told(book: &Book, c: &Changed) -> Value {
         };
         sheets.entry(book.sheet_name(x.sheet)).or_default().push(json!([x.row, x.column, holds, x.style, u8::from(x.stale) + u8::from(x.kept)]));
     }
-    json!({ "at": c.at.map(|(s, r, k)| json!([book.sheet_name(s), r, k])), "sheets": sheets, "styles": c.styles.iter().map(made).collect::<Vec<_>>(), "undo": c.undo, "redo": c.redo, "unsaved": c.unsaved, "stale": c.stale, "kept": c.kept })
+    // (the file to be shown anew, once rows or columns came or went)
+    let file = c.file.as_ref().map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+    json!({ "file": file, "at": c.at.map(|(s, r, k)| json!([book.sheet_name(s), r, k])), "sheets": sheets, "styles": c.styles.iter().map(made).collect::<Vec<_>>(), "undo": c.undo, "redo": c.redo, "unsaved": c.unsaved, "stale": c.stale, "kept": c.kept })
 }
 
 /// The file as its next version: made and read back first, then given to

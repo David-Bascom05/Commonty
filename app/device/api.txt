@@ -484,6 +484,7 @@ crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Close { ses
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Copy { session: u64, sheet: String, area: [u32; 4], cut: bool }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Dress { session: u64, sheet: String, area: [u32; 4], look: Dress }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 }
+crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Look { session: u64, sheet: String, row: u32, column: u32, order: String, now: f64 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Open { name: String, sum: u32 }
 crate::files: #[derive(Clone, Debug, Deserialize)] pub enum Sheet :: Paste { session: u64, sheet: String, area: [u32; 4], now: f64 }

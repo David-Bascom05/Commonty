@@ -28,6 +28,7 @@ adopt("preview-sheets", `
 /* each from the pane's corner, by its left and top: part of the sheet that scrolls, not something laid over the page */
 .pv-sheet .pane > * { grid-area: 1 / 1; place-self: start; position: relative; box-sizing: border-box; min-width: 0; }
 .pv-sheet .h { display: grid; place-items: center; background: var(--bar); color: var(--ink-4); font: 12px var(--sans); border: 0 solid var(--line); border-width: 0 1px 1px 0; overflow: hidden; user-select: none; }
+.pv-sheet.may .h { cursor: pointer; }
 .pv-sheet .l { background: var(--line-soft); }
 .pv-sheet .found { background: var(--mark); }
 .pv-sheet .c { display: flex; align-items: flex-end; padding: 0 ${CELL}px 1px; line-height: 1.25; }
@@ -45,7 +46,7 @@ function letters(c) { let s = ""; for (let n = c + 1; n > 0; n = Math.floor((n -
 function find(a, x) { let lo = 0, hi = a.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a[mid] <= x) lo = mid; else hi = mid - 1; } return lo; }
 
 export function make({ of, root, body, size, tools, offer, ask, plainly }) {
-  let books = null, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null;
+  let books = null, files = 0, side = "now", at = null, wants = "", lefts = null, first = 0, frozen = [0, 0], soon = 0, asked = 0, late = 0, sized = null, drawnAs = "", found = null;
   const looks = { old: new Map(), now: new Map() }, kept = new Map(), used = new Set(), chosen = {}, places = new Map();
   const pane = (name) => el("div", { className: `pane ${name}` });
   const panes = [[pane("up side"), pane("up")], [pane("side"), pane("")]]; // [above or below][beside or not]
@@ -58,6 +59,15 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     rect(r, c, r2, c2) {
       const [fr, fc] = frozen, x = first + lefts[c] - (c < fc ? 0 : over.scrollLeft), y = HEAD + at.tops[r] - (r < fr ? 0 : over.scrollTop);
       return { x, y, w: lefts[c2 + 1] - lefts[c], h: at.tops[r2 + 1] - at.tops[r] };
+    },
+    // the row whose number is pressed, or the column whose letter: [which, whether it is a column]
+    head(e) {
+      const b = over.getBoundingClientRect(), { tops, shown } = at, [fr, fc] = frozen;
+      let x = e.clientX - b.left - first, y = e.clientY - b.top - HEAD;
+      if (x >= over.clientWidth - first || y >= over.clientHeight - HEAD || (x < 0) === (y < 0)) return null;
+      if (y < 0) { if (x >= lefts[fc]) x += over.scrollLeft; return x < lefts[at.lefts.length - 1] ? [find(lefts, x), true] : null; }
+      if (y >= tops[fr]) y += over.scrollTop;
+      return y < tops[shown] ? [find(tops, y), false] : null;
     },
     hit(e) {
       const b = over.getBoundingClientRect(), { tops, shown } = at, columns = at.lefts.length - 1, [fr, fc] = frozen;
@@ -134,7 +144,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     // the row a search found, a third down
     if (found?.no === sheet.no && !found.been) { found.been = true; over.scrollTop = tops[Math.min(found.r, sheet.shown)] - tops[frozen[0]] - over.clientHeight / 3; }
     root.view = { box: over, sheet: sheet.no, get still() { return !asked && !soon; } };
-    edit?.laid();
+    edit?.laid(sheet.files);
     draw();
   }
 
@@ -276,6 +286,14 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         told(at);
         for (const key of kept.keys()) again(...key.split(" ").map(Number));
         return false;
+      }
+      // the file read anew: no look of the one before is one of its
+      if (data.is === "sheet" && data.sheet.files > files) {
+        ({ files } = data.sheet);
+        looks.now.clear();
+        due(1);
+        if (at?.no === data.sheet.no) places.set(`${at.side} ${at.no}`, [over.scrollLeft, over.scrollTop]);
+        if (wants !== `now ${data.sheet.no}`) { due(1); ask({ side, no: chosen[side] }); }
       }
       if (data.is === "sheet") { due(-1); if (wants === `${data.sheet.side} ${data.sheet.no}`) lay(data.sheet); return false; }
       books = data;

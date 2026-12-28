@@ -105,6 +105,26 @@ fn a_formula_is_typed_copied_and_saved_with_its_result() {
 }
 
 #[test]
+fn rows_put_in_are_shown_from_the_file_anew_and_saved() {
+    use base64::Engine;
+    let tmp = tempfile::tempdir().unwrap();
+    let d = device(tmp.path());
+    let s = opened(&d);
+    let lines = |at: u32, count: u32, gone: bool| ask(&d, json!({ "do": "lines", "session": s, "sheet": "Budget", "columns": false, "at": at, "count": count, "gone": gone, "now": 46382.5 }));
+    let was = holds(&d, 2, 1);
+    let out = lines(1, 2, false).unwrap();
+    // what the page is to show is what is saved
+    let file = base64::engine::general_purpose::STANDARD.decode(out["file"].as_str().unwrap()).unwrap();
+    assert_eq!((commonty_sheets::Book::open(file).unwrap().value(0, 4, 1).clone(), &out["at"], &out["unsaved"]), (was.clone(), &json!(["Budget", 1, 0]), &json!(true)));
+    assert!(lines(0, 0, true).is_err() && lines(u32::MAX, 5, true).is_err());
+    ask(&d, json!({ "do": "save", "session": s })).unwrap();
+    assert_eq!(holds(&d, 4, 1), was);
+    let back = ask(&d, json!({ "do": "undo", "session": s })).unwrap();
+    assert!(back["file"].is_string() && back["unsaved"] == true);
+    assert!(ask(&d, json!({ "do": "undo", "session": s })).unwrap()["file"].is_null());
+}
+
+#[test]
 fn a_look_is_given_told_to_the_page_and_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = device(tmp.path());

@@ -1,6 +1,6 @@
 ---
 title: Change an Excel file
-description: Type values and formulas into an Excel file in Files, change how cells look, undo, and save it as a new version.
+description: Type values and formulas into an Excel file in Files, change how cells look, insert and delete rows and columns, and save it as a new version.
 ---
 
 You can change the cells of your own Excel files (.xlsx, .xlsm) in Files. What you save is still an Excel file, with its charts, formats and macros as they were.
@@ -34,6 +34,14 @@ Choose the cells, then use the tools above the sheet: bold, italic, underline, t
 
 **Format** sets how numbers are written: as money, percent, a date or a time, and with one decimal more or fewer. The number itself stays the same.
 
+## Insert or delete rows and columns
+
+1. Choose a cell in the row or column, or several to add as many. Click a row's number or a column's letter to choose all of it.
+2. Choose **Rows and columns** above the sheet, or right-click.
+3. Pick where the new ones go, or delete those you chose.
+
+Formulas, charts, notes and pictures move along. A formula that used only deleted cells shows `#REF!`. If something in the sheet can't move along, Commonty says why and changes nothing.
+
 ## When a cell shows ?
 
 Commonty can't work out that result. Excel works it out when it opens the file.
@@ -42,7 +50,7 @@ If a formula uses a function Commonty doesn't know, the cell keeps the result th
 
 ## What can't be changed here
 
-Commonty says why when you try: the sheet is protected, or the cell belongs to a pivot table, to a table's headings or to a formula over several cells. Rows, columns, borders, fonts and charts can't be changed here yet, and OpenDocument spreadsheets (.ods) open only to read.
+Commonty says why when you try: the sheet is protected, or the cell belongs to a pivot table, to a table's headings or to a formula over several cells. Borders, fonts and charts can't be changed here yet, and OpenDocument spreadsheets (.ods) open only to read.
 
 ## Go back to an earlier version
 

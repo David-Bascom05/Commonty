@@ -137,6 +137,12 @@ const APP = `() => {
       steps.length = done; steps.push({ at: [ask.sheet, ask.area[0], ask.area[1]], to, from: [[k, was]] }); done++;
       return said(change(to), steps[done - 1].at);
     }
+    // rows and columns: another file, and what was typed since in it
+    if (ask.do === "lines") {
+      steps.length = done; steps.push({ at: ask.columns ? [ask.sheet, 0, ask.at] : [ask.sheet, ask.at, 0], file: "budget2.xlsx", was: "budget.xlsx" }); done++;
+      return { ...said({}, steps[done - 1].at), file: window.made["budget2.xlsx"] };
+    }
+    if (ask.do === "undo" && steps[done - 1]?.file) { const s = steps[--done]; return { ...said(change([...cells]), s.at), file: window.made[s.was] }; }
     if (ask.do === "undo") { if (!done) return said({}, null); const s = steps[--done]; return said(change(s.from), s.at); }
     if (ask.do === "redo") { if (done === steps.length) return said({}, null); const s = steps[done++]; return said(change(s.to), s.at); }
     if (ask.do === "save") { kept = done; return { beside: Boolean(window.other) }; }
@@ -428,6 +434,44 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.until("!p.holds() && p.view.still", "looks taken back");
   await p.rest();
   hold(await cell(3, "B") === "77" && Number(await look("font-weight")) < 700, `without them it says the same ${at}`);
+  // a row put in: the file is read anew, and what is there now is drawn
+  const lines = "[...p.querySelectorAll('.pv-looks button')].find((b) => b.textContent === 'Rows and columns')", items = () => p.run("[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join()"), name = () => p.run("p.querySelector('.pv-line .name').textContent");
+  const pick = (l) => p.run(`[...document.querySelectorAll('.c-menu button')].find((b) => b.textContent === '${l}').click()`);
+  await press(3, "B"); await known();
+  await p.run(`${lines}.click()`);
+  await p.until("document.querySelector('.c-menu')", "what rows and columns offer");
+  await p.rest();
+  await p.keep(`cell-lines-${width}`);
+  hold(await items() === "Insert row above,Insert row below,Delete row,Insert column left,Insert column right,Delete column", `rows and columns come and go ${at}: ${await items()}`);
+  await pick("Insert row below");
+  await p.until("p.holds() && p.view.still && p.querySelector('.pv-line .name').textContent === 'B4'", `the row put in is chosen ${at}`);
+  await p.rest();
+  hold(await cell(2, "C") === "$1,300.00" && await asked("lines") === '[{"sheet":"Budget","columns":false,"at":3,"count":1,"gone":false}]', `the file is shown as it is now ${at}: ${await cell(2, "C")} ${await asked("lines")}`);
+  hold(await p.run("window.asked.filter((a) => a.do === 'lines').every((a) => Object.keys(a).sort().join() === 'at,columns,count,do,gone,now,session,sheet')"), `with nothing the app does not take ${at}`);
+  await known();
+  // typed before the rows are back: it could go into another cell, and is not taken
+  const sets = JSON.parse(await asked("set")).length;
+  await p.run("(() => { p.querySelector('[aria-label=Undo]').click(); const o = p.querySelector('.over'); o.focus(); o.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true })); window.early = !p.querySelector('.room > textarea').hidden; o.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })); })()");
+  await p.until("!p.holds() && p.view.still && p.querySelector('.pv-line .name').textContent === 'A4'", `the row is taken out again ${at}`);
+  await p.rest();
+  hold(await cell(3, "B") === "77" && !(await p.run("window.early")) && JSON.parse(await asked("set")).length === sets, `undo brings back the file before, with what was typed in it ${at}: ${await cell(3, "B")}`);
+  if (!coarse) {
+    // by its number a row is chosen whole, by its letter a column
+    const head = (t, side) => p.run(`(() => { const b = [...p.querySelectorAll('.pane${side} > .h')].find((h) => h.textContent === '${t}').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
+    await p.click(...await head("8", ".side"));
+    await p.until("p.querySelector('.pv-line .name').textContent.startsWith('A8:')", "a row chosen whole");
+    await p.run(`${lines}.click()`);
+    await p.until("document.querySelector('.c-menu')", "what a row offers");
+    hold(await items() === "Insert row above,Insert row below,Delete row", `a whole row is about rows: ${await items()}`);
+    await p.key("Escape", 27);
+    await p.click(...await head("D", ".up"));
+    await p.until("p.querySelector('.pv-line .name').textContent.startsWith('D1:')", "a column chosen whole");
+    const [x, y] = await head("D", ".up");
+    await p.run(`document.elementFromPoint(${x}, ${y}).dispatchEvent(new MouseEvent('contextmenu', { clientX: ${x}, clientY: ${y}, button: 2, bubbles: true, cancelable: true }))`);
+    await p.until("document.querySelector('.c-menu')", "the menu under the pointer");
+    hold(await items() === "Insert column left,Insert column right,Delete column" && (await name()).startsWith("D1:"), `a right click offers the same: ${await items()}`);
+    await p.key("Escape", 27);
+  }
   await press(1, "A");
   await p.until("p.querySelector('.pv-line textarea').title", "why it can't be changed");
   if (!coarse) { await type("q"); hold((await p.run("p.querySelector('.pv-line-said').textContent")).includes("headings of a table") && JSON.parse(await asked("set")).length === 1, `a cell that can't be changed says why ${at}`); }
@@ -482,6 +526,11 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await press(15, "B"); await known(); await type("=1+"); await p.key("Enter", 13);
     await p.until("p.view.still && !p.querySelector('.room > textarea').hidden && p.querySelector('.pv-line-said').textContent.includes(\"can't be read\")", "a formula refused");
     hold(await line() === "=1+" && await p.run("p.querySelector('.pv-line .name').textContent") === "B15", "what was typed is still there");
+    // the same with a row asked for meanwhile: it stays where it is, and no row is put in under it
+    const rows = JSON.parse(await asked("lines")).length;
+    await p.run(`${lines}.click()`); await p.until("document.querySelector('.c-menu')", "the menu"); await pick("Insert row above");
+    await p.until("p.view.still && !p.querySelector('.room > textarea').hidden && p.querySelector('.pv-line-said').textContent.includes(\"can't be read\")", "the formula refused again");
+    hold(await line() === "=1+" && JSON.parse(await asked("lines")).length === rows, "no row is put in under a formula that was refused");
     await p.key("Escape", 27);
     await press(8, "C");
     await p.run(`p.querySelector('.over').dispatchEvent(new PointerEvent('pointerdown', { clientX: ${x}, clientY: ${y}, shiftKey: true, bubbles: true, pointerType: 'pen' }))`);

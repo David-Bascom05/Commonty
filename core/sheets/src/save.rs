@@ -7,6 +7,7 @@
 use crate::book::{Book, Cell, Column};
 use crate::formula::{letters, Area};
 use crate::load::{links, of_kind};
+use crate::package::Package;
 use crate::xml::{cell_text, escaped, Tag, Tags};
 use crate::{Refused, Value, DAMAGED};
 use std::collections::{BTreeMap, HashSet};
@@ -32,6 +33,18 @@ struct Edit {
 impl Book {
     /// The file as it is now
     pub fn save(&self) -> Result<Vec<u8>, Refused> {
+        let out = self.bytes()?;
+        let new = Book::open(out.clone()).map_err(|_| LOST)?;
+        if !self.same(&new) || (self.has_new_looks() && !self.styles.same(&new.styles)) {
+            return Err(LOST);
+        }
+        Ok(out)
+    }
+    fn has_new_looks(&self) -> bool {
+        self.first.iter().any(|((s, r, c), was)| self.sheets[*s].get(*r, *c).is_some_and(|x| Some(x) != was.as_ref() && self.styles.is_new(x.style)))
+    }
+
+    pub(crate) fn bytes(&self) -> Result<Vec<u8>, Refused> {
         let mut edits: Vec<BTreeMap<(u32, u32), Edit>> = self.sheets.iter().map(|_| BTreeMap::new()).collect();
         // formulas other cells share, whose own cell has lost it
         let (mut lost, mut chain, mut looks) = (HashSet::new(), false, false);
@@ -79,22 +92,10 @@ impl Book {
         if self.is_stale() {
             files.insert(self.main.clone(), Some(worked_out_on_opening(&self.package.text(&self.main)?)?));
         }
-        // the order Excel last worked them out in names a cell without a
-        // formula: Excel calls such a file broken, and makes the list anew
-        if let Some(list) = of_kind(&links(&self.package, &self.main)?, "calcChain").filter(|f| chain && self.package.has(f)) {
-            let (dir, file) = self.main.rsplit_once('/').unwrap_or(("", &self.main));
-            let rels = format!("{dir}/_rels/{file}.rels");
-            let last = list.rsplit('/').next().unwrap_or_default();
-            files.insert(rels.clone(), Some(without(&self.package.text(&rels)?, "Relationship", &|t| t.attr("Type").is_some_and(|k| k.ends_with("/calcChain")))?));
-            files.insert(TYPES.into(), Some(without(&self.package.text(TYPES)?, "Override", &|t| t.attr("PartName").is_some_and(|p| p.ends_with(&format!("/{last}"))))?));
-            files.insert(list, None);
+        if chain {
+            without_chain(&self.package, &self.main, &mut files)?;
         }
-        let out = self.package.with(&files)?;
-        let new = Book::open(out.clone()).map_err(|_| LOST)?;
-        if !self.same(&new) || (looks && !self.styles.same(&new.styles)) {
-            return Err(LOST);
-        }
-        Ok(out)
+        self.package.with(&files)
     }
 
     fn same(&self, new: &Book) -> bool {
@@ -106,6 +107,19 @@ impl Book {
         let all = |book: &Book| book.sheets.iter().enumerate().all(|(s, x)| x.columns.iter().enumerate().all(|(c, Column { rows, .. })| rows.iter().all(|r| one(s, *r, c as u32))));
         self.sheets.len() == new.sheets.len() && all(self) && all(new)
     }
+}
+
+// the order Excel last worked them out in names a cell without a formula:
+// Excel calls such a file broken, and makes the list anew
+pub(crate) fn without_chain(package: &Package, main: &str, files: &mut BTreeMap<String, Option<String>>) -> Result<(), Refused> {
+    let Some(list) = of_kind(&links(package, main)?, "calcChain").filter(|f| package.has(f)) else { return Ok(()) };
+    let (dir, file) = main.rsplit_once('/').unwrap_or(("", main));
+    let rels = format!("{dir}/_rels/{file}.rels");
+    let last = list.rsplit('/').next().unwrap_or_default();
+    files.insert(rels.clone(), Some(without(&package.text(&rels)?, "Relationship", &|t| t.attr("Type").is_some_and(|k| k.ends_with("/calcChain")))?));
+    files.insert(TYPES.into(), Some(without(&package.text(TYPES)?, "Override", &|t| t.attr("PartName").is_some_and(|p| p.ends_with(&format!("/{last}"))))?));
+    files.insert(list, None);
+    Ok(())
 }
 
 fn name((r, c): (u32, u32)) -> String {

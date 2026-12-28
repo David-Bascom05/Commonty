@@ -35,6 +35,11 @@ a file is shown is previews.md's.
   them has is down. A look changes no value and works nothing out. Money is
   dollars, euros or pounds by name: Excel's own formats for money take the sign of
   the computer they are opened on.
+- Whole rows and columns are put in beside those chosen, or taken out: from
+  **Rows and columns** over the sheet, or a right click. A press on a row's number
+  or a column's letter chooses it whole. New rows look like the one above them,
+  new columns like the one to their left, as in Excel. What stood in what is taken
+  out is gone from the sheet; Undo brings it back.
 - Undo and Redo, as far back as it was opened, over a save too.
 - Nothing is written before Save. Leaving with changes asks first.
 - A cell that can't be changed says why: the sheet is protected, it belongs to
@@ -59,6 +64,35 @@ a file is shown is previews.md's.
   in gray and counted above the sheet; what is worked out of it shows "?". The 0 of
   a program that works nothing out is no such result.
 - Undo puts back the results that were there; it works nothing out.
+
+## Rows and columns
+
+`core/sheets/src/shift.rs` writes every file of the package that says where a
+cell is, and opens the result as the workbook gone on with. The one before is
+held whole: undo goes back to it (of those held, the oldest go once they come to
+more than four million cells).
+
+- What moves along: cells, formulas on every sheet, names that say a fixed
+  place, joined cells, rules for looks and for what may be typed, links, filters,
+  page breaks, widths, small charts in cells, notes, tables, pivot tables and what
+  they are made from, pictures, and the cells a chart draws.
+- An area grows with what is put in between its first and last, and shrinks with
+  what is taken out. Of a formula that meant only cells taken out `#REF!` is left.
+  A rule whose first cell goes is said anew from the first that is left. A rule
+  for looks right above new rows, or left of new columns, is for them too.
+- Refused, with the reason: a protected sheet; columns within a table, its
+  headings, totals or last row; part of a pivot table or of a formula over several
+  cells; columns under a filter that is on; cells that would go off the sheet's
+  end; more than 10,000 put in at once. Also a formula over several sheets
+  (`Jan:Dec!A1`), buttons and other files within the sheet, and anything that
+  names cells in a way not known here: it is never left to mean another cell.
+- Results that gained or lost cells, or that say where they are, are worked out
+  again; the others stay. What was not trusted before is not after.
+- Read again, every cell must be the one it was, at its new place; else nothing
+  is changed. The page is given the file and reads it anew, and takes nothing
+  typed until it has: it could go into another cell.
+- As they were: what stands still on the screen, and names that say a cell from
+  where they are used.
 
 ## What is saved
 
@@ -104,6 +138,10 @@ as any other.
 | other programs can't open it, or read other values in it | the order and names of the format are kept, and LibreOffice opens what the test saved | `libreoffice_reads_what_was_saved` (core/sheets) |
 | a number that is no longer true is believed | what depends on a change is found, and is worked out again or left out; what stays from before is gray and counted | `what_a_formula_reaches_is_found_in_every_way_it_can_name_a_cell`, `a_result_out_of_date_is_never_left_in_the_file`, `a_function_not_known_here_keeps_what_was_last_saved` |
 | cells moved leave formulas that mean other cells | every formula is looked through, and follows by one rule; what can't follow refuses the move | `formulas_follow_cells_that_were_cut`, `an_area_follows_the_end_that_was_cut_as_in_excel`, `real_workbooks_come_to_the_same_once_cells_were_moved` |
+| rows put in or taken out leave a formula, rule, note, picture or chart at other cells | all that names cells moves by one rule, on every sheet; what is not known refuses; every cell compared | `everything_moves_along_with_rows_put_in`, `what_meant_rows_taken_out_says_so_and_the_rest_goes_up`, `a_change_that_can_t_be_followed_is_refused_and_changes_nothing`, `real_workbooks_are_the_same_once_rows_came_and_went` |
+| other programs can't open it then | LibreOffice opens what the test saved | `libreoffice_reads_a_file_whose_rows_and_columns_moved` |
+| rows are deleted by mistake | undo, over a save too; the version before stays | `undo_goes_back_over_rows_put_in_and_forward_again` |
+| what is typed goes into another cell, rows having moved meanwhile | nothing is taken until they are drawn | tests/window/previews.mjs |
 | a result is worked out otherwise than Excel does | each function against LibreOffice and Excel's own words; a file's formula only once it comes to the file's result; else "?" | `every_function_comes_to_what_libreoffice_says`, `where_libreoffice_does_otherwise_excels_way_is_taken`, `a_formula_that_does_not_come_to_the_files_own_result_is_never_trusted` |
 | a formula typed makes a file that Excel calls broken | what Excel would not take is refused, with all that was typed with it | `a_formula_excel_would_not_take_is_refused_and_changes_nothing` |
 | a formula that never ends, or fills the memory | cells looked at, parts within parts, names within names and texts have an end; circles are found | `a_hostile_formula_ends_and_takes_no_room` |

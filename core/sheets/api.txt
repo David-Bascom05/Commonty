@@ -15,10 +15,12 @@ crate: impl std::fmt::Display for Refused
 crate: pub fn sum(bytes: &[u8]) -> u32
 crate: pub use book::
 crate: pub use formula::Area
+crate: pub use shift::Lines
 crate: pub use styles::
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub at: Option<(usize, u32, u32)>
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub cells: Vec<Shown>
+crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub file: Option<Vec<u8>>
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub kept: usize
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub redo: bool
 crate::book: #[derive(Clone, Debug, Default, PartialEq)] pub struct Changed :: pub stale: usize
@@ -81,6 +83,16 @@ crate::load: impl Column
 crate::package: impl Package
 crate::save: impl Book
 crate::save: impl Book :: pub fn save(&self) -> Result<Vec<u8>, Refused>
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub at: u32
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub columns: bool
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub count: u32
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub gone: bool
+crate::shift: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Lines :: pub sheet: usize
+crate::shift: impl Book
+crate::shift: impl Book :: pub fn lines(&mut self, by: Lines, now: f64) -> Result<Changed, Refused>
+crate::shift: impl Lines
+crate::shift: impl Mover<'_>
 crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look
 crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub across: Option<Option<Across>>
 crate::styles: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Look :: pub bold: Option<bool>
@@ -116,6 +128,7 @@ crate::styles: impl Look
 crate::styles: impl Styles
 crate::styles: impl<'a> List<'a>
 crate::styles: pub type Colour = [u8; 3]
+crate::tree: impl<'a> Node<'a>
 crate::work: impl Book
 crate::work: impl Run
 crate::xml: impl<'a> Tag<'a>

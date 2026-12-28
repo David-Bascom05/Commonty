@@ -490,7 +490,7 @@ fn libreoffice_shows_the_looks_that_were_saved() {
 
 /// Each sheet as LibreOffice reads it, in lines of cells: the file opened in
 /// it, worked out anew and written as text. None where it is not installed
-fn libreoffice(file: &[u8], sheets: usize) -> Option<Vec<String>> {
+pub(crate) fn libreoffice(file: &[u8], sheets: usize) -> Option<Vec<String>> {
     let all = converted(file, "csv:Text - txt - csv (StarCalc):124,34,76,1,,0,false,false,false,false,false,-1", "csv")?;
     assert_eq!(all.len(), sheets);
     Some(all)

@@ -8,6 +8,7 @@ import { ods } from "./read/ods.js";
 import { xlsx } from "./read/xlsx.js";
 
 const books = {}, told = {};
+let last = Promise.resolve();
 let may = false; // whether cells may be changed (sheets-edit.js)
 const later = new Map(); // changed on sheets not read yet, by their number
 const date = regional();
@@ -19,7 +20,7 @@ async function look(side, no) {
   if (may && !read.has(no)) { had.grid.edit = true; had.grid.put(later.get(no) ?? []); later.delete(no); Object.assign(had, had.grid.measured()); }
   read.set(no, had);
   const { rows, columns, shown, lefts, tops, frozen, lines, left, merged } = had;
-  return { side, no, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [] };
+  return { side, no, rows, columns, shown, lefts, tops, frozen, lines, left: [...book.left, ...left], merged: may ? merged : [], files };
 }
 
 // of the bytes shown: those changed must be the same (core/sheets, sum)
@@ -30,9 +31,21 @@ function sumOf(b) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+// rows or columns came or went: the file as it is now, in place of the one read
+let files = 0;
+async function anew(file, no) {
+  const text = atob(file), b = Uint8Array.from({ length: text.length }, (_, i) => text.charCodeAt(i)), book = await xlsx(b, date);
+  await book.sheet(no); // read whole before the other is let go of
+  Object.assign(books, { now: book });
+  told.now = new Set();
+  later.clear();
+  files++;
+}
+
 // what a change came to, on every sheet; `no` is the one looked at
 function changed(no, { sheets, styles }) {
   const book = books.now;
+  book.read ??= new Map();
   for (const [n, like, more] of styles) if (!book.looks[n]) book.style(n, like, more);
   let grown = false;
   for (const [name, list] of Object.entries(sheets)) {
@@ -42,7 +55,10 @@ function changed(no, { sheets, styles }) {
     if (had.grid.put(list)) { Object.assign(had, had.grid.measured()); grown ||= at === no; }
     [had.rows, had.columns] = [had.grid.last[0] + 1, had.grid.last[1] + 1];
   }
-  const had = book.read.get(no);
+  return grown;
+}
+function tells(no, grown) {
+  const had = books.now.read.get(no);
   postMessage({ is: "changed", no, rows: had.rows, columns: had.columns, grown });
 }
 
@@ -52,13 +68,16 @@ serve(["xlsx", "ods"], async ({ kind, old, now, edit }) => {
   if (may) books.given = now;
   const about = (book) => book && { names: book.names, first: book.first }, side = books.now ? "now" : "old";
   postMessage({ is: "done", old: about(books.old), now: about(books.now), sheet: await look(side, books[side].first) });
-}, async ({ side, no, block, sum, put, words, look: style }) => {
+}, (data) => { const turn = last.then(() => answer(data)); last = turn.catch(() => {}); return turn; }); // one after the other: a file read anew takes its time
+
+async function answer({ side, no, block, sum, put, words, look: style }) {
   if (sum) { postMessage({ is: "sum", sum: sumOf(books.given) }); return; }
   if (words) { postMessage({ is: "words", of: words.join(), text: books.now.read.get(no).grid.words(...words) }); return; }
   if (style !== undefined) { const { bold, italic, under, colour, ground, across } = books.now.looks[style] ?? {}; postMessage({ is: "look", style, look: { bold, italic, under, colour, ground, across } }); return; }
-  if (put) { changed(no, put); return; }
+  if (put?.file) await anew(put.file, no);
+  if (put) { const grown = changed(no, put); if (!put.file) { tells(no, grown); return; } side = "now"; }
   if (!block) { postMessage({ is: "sheet", sheet: await look(side, no) }); return; }
   const book = books[side], [from, to, left, right] = block, cells = book.read.get(no).grid.block(from, to, left, right), looks = [];
   for (const { look: n } of cells) if (!told[side].has(n)) { told[side].add(n); const { write, format, seen, ...l } = book.looks[n] ?? {}; void write; void format; void seen; looks.push([n, l]); }
   postMessage({ is: "cells", side, no, key: `${from} ${left}`, cells, looks });
-});
+}

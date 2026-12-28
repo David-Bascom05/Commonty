@@ -101,6 +101,8 @@ pub enum Sheet {
     Fill { session: u64, sheet: String, area: [u32; 4], across: bool, now: f64 },
     /// how cells look
     Dress { session: u64, sheet: String, area: [u32; 4], look: Dress },
+    /// rows, or columns, put in before `at` or taken out from it on
+    Lines { session: u64, sheet: String, columns: bool, at: u32, count: u32, gone: bool, now: f64 },
     Undo { session: u64 },
     Redo { session: u64 },
     Save { session: u64 },
