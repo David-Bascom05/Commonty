@@ -122,6 +122,11 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Changed now, by the person
+    pub(crate) fn changed(&mut self, now: i64) {
+        self.at = after(self.at, now);
+    }
+
     pub fn reach_of(&self, k: NoteKind) -> Reach {
         self.reach.get(&k).copied().unwrap_or(match k {
             NoteKind::Assigned | NoteKind::Mentioned | NoteKind::Due => Reach::Popup,
@@ -208,9 +213,16 @@ impl Default for Personal {
     }
 }
 
-fn choose(subs: &mut BTreeMap<String, Sub>, id: &str, on: bool, at: i64) {
-    let more = subs.remove(id).map(|s| s.more).unwrap_or_default();
-    subs.insert(id.to_string(), Sub { on, manual: true, at, more });
+// when a choice is dated: later than the one it replaces, whatever this
+// device's clock says, or one made under a clock ahead stands until that day
+fn after(was: i64, now: i64) -> i64 {
+    now.max(was.saturating_add(1))
+}
+
+fn choose(subs: &mut BTreeMap<String, Sub>, id: &str, on: bool, now: i64) {
+    let was = subs.remove(id);
+    let at = was.as_ref().map_or(now, |s| after(s.at, now));
+    subs.insert(id.to_string(), Sub { on, manual: true, at, more: was.map(|s| s.more).unwrap_or_default() });
 }
 
 impl Personal {
