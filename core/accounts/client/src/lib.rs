@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod access;
+pub mod away;
 pub mod budget;
 pub mod content;
 pub mod ordered;
