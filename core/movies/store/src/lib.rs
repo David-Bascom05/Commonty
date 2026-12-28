@@ -1046,9 +1046,7 @@ impl Movies {
     /// On My list or not, kept as a rating is.
     pub fn list(&mut self, mine: &Mine, title: &str, on: bool, now: i64) -> Result<(), String> {
         if !self.local.lib.titles.contains_key(title) { return Err("no such title".into()); }
-        let r = self.local.records.entry(title.to_string()).or_default();
-        r.listed = on;
-        r.marked = r.marked.max(now);
+        self.local.records.entry(title.to_string()).or_default().list(on, now);
         self.kept_here(mine, title)
     }
 

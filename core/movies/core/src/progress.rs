@@ -69,22 +69,36 @@ pub struct Record {
 }
 
 impl Record {
-    pub fn set_place(&mut self, video: &str, p: Place) {
-        let keep = match self.places.get(video) { Some(old) => later(old, &p).clone(), None => p };
-        self.places.insert(video.to_string(), keep);
+    /// Where the person stopped now. Later than the place it replaces,
+    /// whatever this device's clock says: one saved by a clock ahead would
+    /// else stay until that date, on every device.
+    pub fn set_place(&mut self, video: &str, mut p: Place) {
+        if let Some(old) = self.places.get(video) { p.when = p.when.max(old.when.saturating_add(1)); }
+        self.places.insert(video.to_string(), p);
     }
     pub fn rate(&mut self, stars: Option<u8>, when: i64) -> Result<(), String> {
         if stars.is_some_and(|s| !(1..=5).contains(&s)) { return Err("a rating is one to five stars".into()); }
         self.rating = stars;
-        self.marked = self.marked.max(when);
+        self.mark(when);
         Ok(())
     }
+    /// On the person's list, or off it.
+    pub fn list(&mut self, on: bool, when: i64) {
+        self.listed = on;
+        self.mark(when);
+    }
+    // later than the mark it replaces, as a place is
+    fn mark(&mut self, when: i64) { self.marked = when.max(self.marked.saturating_add(1)); }
     /// Two devices' records of the same title, put together: each video's
-    /// later place, and the rating and list of the later mark.
+    /// later place, and the rating and list of the later mark (on a tie the
+    /// same one on both devices).
     pub fn merge(&self, other: &Record) -> Record {
         let mut out = self.clone();
-        for (v, p) in &other.places { out.set_place(v, p.clone()); }
-        if other.marked > self.marked { out.rating = other.rating; out.listed = other.listed; out.marked = other.marked; }
+        for (v, p) in &other.places {
+            let keep = match self.places.get(v) { Some(mine) => later(mine, p), None => p };
+            out.places.insert(v.clone(), keep.clone());
+        }
+        if (other.marked, other.listed, other.rating) > (self.marked, self.listed, self.rating) { out.rating = other.rating; out.listed = other.listed; out.marked = other.marked; }
         out
     }
     /// Its newest place.

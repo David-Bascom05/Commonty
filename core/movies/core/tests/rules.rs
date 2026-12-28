@@ -242,6 +242,29 @@ fn converting_only_on_permitted_boxes() {
     assert_eq!(choose(&mine, &m, &v, &boxes[..2]), Placement::Cannot, "a personal library: only its owner's boxes");
 }
 
+// saved while the clock was a year ahead: what the person does next, with the
+// clock right again, still counts, here and on their other device
+#[test]
+fn what_is_done_after_a_clock_ran_ahead_counts_on_every_device() {
+    let (ahead, now) = (1_800_000_000, 1_770_000_000);
+    let mut here = Record::default();
+    here.set_place("v", Place::new(600, Some(6000), ahead, "laptop"));
+    here.rate(Some(2), ahead).unwrap();
+    let other = here.clone();
+    here.set_place("v", Place::new(300, Some(6000), now, "laptop"));
+    here.rate(Some(5), now).unwrap();
+    for r in [here.clone(), here.merge(&other), other.merge(&here)] {
+        assert_eq!((r.places["v"].at, r.rating), (300, Some(5)));
+    }
+    here.list(true, now);
+    assert!(other.merge(&here).listed);
+    // both changed it while apart: they settle on the same one
+    let (mut a, mut b) = (other.clone(), other);
+    a.rate(Some(1), now).unwrap();
+    b.rate(Some(4), now).unwrap();
+    assert_eq!(a.merge(&b), b.merge(&a));
+}
+
 proptest! {
     #[test]
     fn parse_never_panics_and_keeps_a_title(s in ".{0,80}") {
