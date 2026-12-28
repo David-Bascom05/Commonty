@@ -29,30 +29,57 @@ function shown(e, view, seen) {
   return true;
 }
 
-/** Whether a person can see `e`, more strictly than `shown`: not faded, cut
- *  off or under something else. `ours(x)`: the menu, which may lie over it */
-function clear(e, ours = () => false) {
-  const view = e.ownerDocument.defaultView, r = e.getBoundingClientRect();
-  let [left, top, right, bottom, seen] = [r.left, r.top, r.right, r.bottom, 1];
+// a clip that cuts nothing off: only the corners are round
+const whole = (clip) => clip === "none" || /^inset\(0(px|%)?( round [^()]*)?\)$/.test(clip);
+
+/** Whether a person can see `e`, or scroll to it, more strictly than `shown`:
+ *  not faded, clipped, masked, or cut off by what it is in. What lies over it
+ *  is not looked at, as many a site draws a field's label there */
+function sight(e) {
+  const view = e.ownerDocument.defaultView, page = e.ownerDocument.documentElement, body = e.ownerDocument.body, r = e.getBoundingClientRect();
   if (!shown(e, view, new Map())) return false;
+  let [left, top, right, bottom, seen] = [r.left, r.top, r.right, r.bottom, 1];
+  const hides = (o) => o === "hidden" || o === "clip", scrolls = (o) => o === "auto" || o === "scroll";
+  // the page itself scrolls as its root says, or as the body does if the root says nothing
+  const root = view.getComputedStyle(page), said = root.overflowX !== "visible" || root.overflowY !== "visible";
+  const turns = said || !body ? root : view.getComputedStyle(body);
+  let out = ""; // "absolute", "fixed": what it is in cuts nothing off up to what it is placed by
   for (let at = e; at; at = at.parentElement ?? at.getRootNode().host) {
     const s = view.getComputedStyle(at);
     seen *= Number(s.opacity);
-    if (seen < 0.4 || s.clipPath !== "none" || (s.clip && s.clip !== "auto") || (s.maskImage ?? "none") !== "none" || /opacity|blur/.test(s.filter)) return false;
-    // cut off by what it is in; the page itself scrolls
-    if (at !== e && at !== document.body && at !== document.documentElement) {
-      const b = at.getBoundingClientRect(), cuts = (o) => o === "hidden" || o === "clip";
-      if (cuts(s.overflowX)) [left, right] = [Math.max(left, b.left), Math.min(right, b.right)];
-      if (cuts(s.overflowY)) [top, bottom] = [Math.max(top, b.top), Math.min(bottom, b.bottom)];
+    if (seen < 0.4 || !whole(s.clipPath) || (s.clip && s.clip !== "auto") || (s.maskImage ?? "none") !== "none" || /opacity|blur/.test(s.filter)) return false;
+    const holds = s.transform !== "none" || s.filter !== "none" || s.perspective !== "none" || /paint|layout|strict|content/.test(s.contain);
+    if (at !== e && (holds || (out === "absolute" && s.position !== "static"))) out = "";
+    if (at !== e && !out && at !== page && (at !== body || said)) {
+      const b = at.getBoundingClientRect(), ltr = s.direction !== "rtl";
+      const within = (from, to, o, start, end, back, long) => {
+        if (hides(o)) return [Math.max(from, start), Math.min(to, end)];
+        if (!scrolls(o)) return [from, to];
+        // scrolled to, unless it lies where no scrolling gets: then it is seen inside that box
+        if (ltr && (to <= start - back || from >= start - back + long)) return [0, 0];
+        return to <= start || from >= end ? [start, end] : [Math.max(from, start), Math.min(to, end)];
+      };
+      [left, right] = within(left, right, s.overflowX, b.left, b.right, at.scrollLeft, at.scrollWidth);
+      [top, bottom] = within(top, bottom, s.overflowY, b.top, b.bottom, at.scrollTop, at.scrollHeight);
+      if (right - left < 8 || bottom - top < 8) return false;
     }
+    if (!out && (s.position === "absolute" || s.position === "fixed")) out = s.position;
   }
-  if (right - left < 8 || bottom - top < 8) return false;
-  // past the side the page scrolls to, nobody gets
-  if (left + view.scrollX >= Math.max(document.documentElement.scrollWidth, view.innerWidth)) return false;
-  const x = (left + right) / 2, y = (top + bottom) / 2;
+  // past where the page scrolls to, nobody gets; nor past the window's edge,
+  // where the page does not scroll or the field stays in its place
+  const ends = (o, here, far, window) => (out === "fixed" || hides(o) ? window : Math.max(far, window) - here);
+  const [x, y] = [ends(turns.overflowX, view.scrollX, page.scrollWidth, view.innerWidth), ends(turns.overflowY, view.scrollY, page.scrollHeight, view.innerHeight)];
+  if (out === "fixed" && (right <= 0 || bottom <= 0)) return false;
+  return left < x && top < y && { left, top, right, bottom };
+}
+
+/** As `sight`, and with nothing over its middle. `ours(x)`: the menu, which may lie over it */
+function clear(e, ours = () => false) {
+  const view = e.ownerDocument.defaultView, r = sight(e);
+  if (!r) return false;
+  const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
   if (x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight) return true; // to be scrolled to
-  const over = e.getRootNode().elementsFromPoint(x, y).find((o) => !ours(o));
-  return over === e;
+  return e.getRootNode().elementsFromPoint(x, y).find((o) => !ours(o)) === e;
 }
 
 function label(e) {
@@ -112,5 +139,5 @@ function read(root) {
   });
   return { fields, at: (id) => elements[id] };
 }
-globalThis.commonty = { ...globalThis.commonty, read, clear };
+globalThis.commonty = { ...globalThis.commonty, read, clear, sight };
 }

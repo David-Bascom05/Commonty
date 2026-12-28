@@ -272,10 +272,14 @@ fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     w.back("box2");
     *order.placed.lock().unwrap() = None;
 
-    // going private while box2 is away: ordered first, then box1 cleaned
+    // going private while box2 is away, which may hold what no other box has:
+    // only when told to go on without it; ordered first, then box1 cleaned
     w.git("desktop", "b", &["pull", "-q", "--no-rebase", "origin", "main"]);
     w.away("box2");
-    w.ask("laptop", Request::GitPrivate { repo: "garden".into(), lose_missing: false }).unwrap();
+    let said = w.ask("laptop", Request::GitPrivate { repo: "garden".into(), lose_missing: false }).unwrap_err();
+    assert!(said.contains("nothing was changed") && said.contains("1 of your boxes does not answer"), "{said}");
+    assert!(holds(&w, "box1", &beans[1000..1064]));
+    w.ask("laptop", Request::GitPrivate { repo: "garden".into(), lose_missing: true }).unwrap();
     // the users service ordered the private record: box1 purged the public
     // copy at once, retained versions too; box2, away, still holds it
     assert!(!holds(&w, "box1", &beans[1000..1064]));
