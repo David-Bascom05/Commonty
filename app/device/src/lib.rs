@@ -28,6 +28,7 @@ pub mod net;
 pub mod notify;
 pub mod on_tv;
 pub mod online;
+pub mod openfiles;
 pub mod ownership;
 pub mod plans;
 pub mod played;
