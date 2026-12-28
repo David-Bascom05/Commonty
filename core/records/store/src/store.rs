@@ -6,7 +6,7 @@ use crate::journal::Journal;
 use crate::syncing::Syncing;
 use crate::seal::Keys;
 use commonty_records::codec::{Reader, Writer};
-use commonty_records::{Access, Op, Refused, Replica, LogId};
+use commonty_records::{Access, Hash, Op, Refused, Replica, LogId};
 use commonty_storage::boxes::PieceStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -59,6 +59,25 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+
+/// What the boxes did not give, though another device left word of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Withheld {
+    /// changes that others here build on, for a day or longer
+    Changes,
+    /// part of the checkpoint a device begins with
+    Pages,
+}
+
+impl std::fmt::Display for Withheld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = match self {
+            Withheld::Changes => "Some changes made on other devices have not arrived for a day or longer.",
+            Withheld::Pages => "This device cannot read everything yet, so it shows less than there is.",
+        };
+        write!(f, "{what} A box lost part of it or is holding it back. Open the app on your other devices: they send what is missing again.")
+    }
+}
 
 /// Where a device stands in the owner's account (the space's members)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +136,10 @@ pub struct Store {
     /// past every batch of each writer that a box was seen to hold, signed by
     /// it, whether this app can read it or not
     pub(crate) signed_to: BTreeMap<LogId, u64>,
+    /// what the last whole sync found to be held back
+    withheld: Option<Withheld>,
+    /// a settled checkpoint came without all its pages
+    short: bool,
     /// changes of who may write that another box than the first told of, and
     /// the list here lacks
     lacking: Vec<Change>,
@@ -147,7 +170,7 @@ pub(crate) fn read_links(dir: &Path, keys: &Keys) -> Result<(Chain, Vec<Vec<u8>>
 fn begin(dir: &Path, keys: &Keys, log: LogId) -> Result<(), Error> {
     Journal::new(journal_path(dir, &log))?;
     State::load(dir, keys)?.save()?;
-    commonty_storage::boxes::atomic_write(dir, "log", &log, None)?;
+    crate::files::sure(dir, commonty_storage::boxes::atomic_write(dir, "log", &log, None))?;
     Ok(())
 }
 
@@ -232,6 +255,8 @@ impl Store {
 
     /// [`Store::open`] once the caller holds [`lock`]
     pub(crate) fn open_locked(dir: &Path, keys: Keys, accepts: Accepts, lock: File) -> Result<Store, Error> {
+        // where that cannot be done now, what is there can be read all the same
+        let anew = crate::files::write_anew(dir);
         let (chain, links) = read_links(dir, &keys)?;
         let links_file = dir.join("access");
         let log = match crate::files::check(dir, &keys)? {
@@ -245,9 +270,12 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, signed_to: BTreeMap::new(), lacking: Vec::new(), withheld: None, short: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
+        if anew.is_err() {
+            store.replica.read_only();
+        }
         store.finish_switch()?;
         // set aside before it was closed: it goes on until the next sync
         store.keep_writing();
@@ -299,13 +327,19 @@ impl Store {
         self.replica.write_again(ops).map(|_| ()).map_err(Error::Refused)
     }
 
+    /// What the boxes lost or held back, as the last whole sync found it: for
+    /// the person, in words of its own
+    pub fn withheld(&self) -> Option<Withheld> {
+        self.withheld
+    }
+
     fn save_links(&self) -> Result<(), Error> {
         let mut w = Writer::default();
         for plain in &self.links {
             w.bytes(&commonty_records::Seal::seal_local(&self.keys, plain));
         }
         let dir = self.links_file.parent().ok_or(Error::Chain)?;
-        commonty_storage::boxes::atomic_write(dir, "access", &w.0, None)?;
+        crate::files::sure(dir, commonty_storage::boxes::atomic_write(dir, "access", &w.0, None))?;
         if self.state.get(crate::files::LINKED).is_empty() {
             self.state.put(crate::files::LINKED, &[1])?;
         }
@@ -499,6 +533,9 @@ impl Syncing<'_> {
                 Some(Change::Admit { signer: admitted, .. }) => admitted == signer,
                 Some(Change::Remove { log, .. }) => self.chain.signers.get(&log).is_some_and(|s| (self.accepts)(s) != Standing::Now),
                 Some(Change::SetAside { .. }) => true,
+                // a removed one's word moves nobody: one of those who agreed
+                // has to be a writer still
+                Some(Change::Vouch { .. } | Change::Other { .. }) => true,
                 None => false,
             };
             if !matches!((self.accepts)(&signer), Standing::Before | Standing::Reads) || !harmless || !self.chain.clone().take(&plain) {
@@ -587,6 +624,28 @@ impl Syncing<'_> {
     /// [`Store::sync`] with the device's clock read by the caller, in
     /// milliseconds: it decides only how long a writer has been silent
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
+        self.short = false;
+        self.sync_with(boxes, now)?;
+        // not after a box failed: what it has could not be asked for
+        let mut since = None;
+        if self.replica.waits() {
+            since = self.read_local("waits").try_into().ok().map(u64::from_le_bytes);
+            if since.is_none() {
+                self.keep_local("waits", &now.to_le_bytes())?;
+            }
+        } else if !self.read_local("waits").is_empty() {
+            self.keep_local("waits", &[])?;
+        }
+        self.withheld = match since {
+            _ if self.short => Some(Withheld::Pages),
+            // not at once: another device may be sending it just now
+            Some(since) if now.abs_diff(since) >= CHECK_MS => Some(Withheld::Changes),
+            _ => None,
+        };
+        Ok(())
+    }
+
+    fn sync_with(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         // a box that fails is left out, and said at the end: the others go on
         let mut failed = None;
         let mut able: Vec<(usize, &dyn PieceStore)> = self.away(|| boxes.iter().copied().enumerate().filter(|(_, b)| b.takes_records().unwrap_or(false)).collect());
@@ -682,9 +741,13 @@ impl Syncing<'_> {
         // one that is full or fails now does not keep the rest from the others
         let last = self.read_local("checked").try_into().map(u64::from_le_bytes).ok();
         let check = last.is_some_and(|last| now.abs_diff(last) >= CHECK_MS);
+        // a seventh of the pages for each day since: all within a week
+        let day = now / CHECK_MS;
+        let since = last.map_or(0, |last| day.abs_diff(last / CHECK_MS).min(7));
+        let share = move |hash: &Hash| check && (day + u64::from(hash[0]) % 7) % 7 < since;
         let mut all = true;
         for b in &able {
-            if let Err(e) = self.push(*b, check) {
+            if let Err(e) = self.push(*b, check, &share) {
                 all = false;
                 failed = failed.or(Some(e));
             }
@@ -817,6 +880,7 @@ impl Syncing<'_> {
             return Err(Error::Chain);
         }
         let mut lost: std::collections::VecDeque<Change> = self.links[at..].iter().filter_map(|plain| crate::chain::Link::decode(plain)).map(|l| l.change).collect();
+        lost.extend(self.to_vouch_for(&ahead));
         // each turn takes a link of the box or puts one there
         for _ in 0..1 << 16 {
             let name = self.keys.link_name(ahead.length);
@@ -849,6 +913,28 @@ impl Syncing<'_> {
             }
         }
         Err(Error::Chain)
+    }
+
+    /// The word that the checkpoint settled here did settle, for a device that
+    /// joined on the first box's list and cannot tell: where it did so under
+    /// links that box lost (`kept`: those it has too). Who could write then is
+    /// read from the list as it was
+    fn to_vouch_for(&self, kept: &Chain) -> Option<Change> {
+        let settled = self.replica.settled()?;
+        let id = settled.id();
+        if settled.access <= kept.access.version || self.chain.access.vouched(&id).is_some() {
+            return None;
+        }
+        let mut then = Chain::default();
+        for plain in &self.links {
+            if then.access.version == settled.access {
+                break;
+            }
+            then.take(plain);
+        }
+        let writers: Vec<LogId> = then.access.open().copied().collect();
+        let agreed: BTreeSet<&LogId> = self.replica.agreed_by().collect();
+        (then.access.version == settled.access && writers.iter().all(|log| agreed.contains(log))).then_some(Change::Vouch { id, writers })
     }
 
     /// Where this device's own log is two: a copy of its folder wrote on. The
@@ -913,7 +999,8 @@ impl Syncing<'_> {
             if let Some((root, list_keys, pages)) = self.replica.list_under(&plain) {
                 self.away(|| commonty_records::checkpoint::gather(&root, &list_keys, &*pages, Some(&mut page)));
             }
-            if self.replica.start_from_head(&plain, page) {
+            self.short = !self.replica.start_from_head(&plain, page);
+            if !self.short {
                 break;
             }
         }
@@ -1026,7 +1113,7 @@ impl Syncing<'_> {
 
     /// `check`: each batch the box says it has is read back, and put again
     /// where its bytes went bad: no other device can read past such a one
-    fn push(&mut self, b: &dyn PieceStore, check: bool) -> Result<(), Error> {
+    fn push(&mut self, b: &dyn PieceStore, check: bool, share: &dyn Fn(&Hash) -> bool) -> Result<(), Error> {
         // what this disk may not hold leaves for nowhere: opened again, the
         // device could write something else under the same number
         self.replica.keep().map_err(Error::Refused)?;
@@ -1083,7 +1170,7 @@ impl Syncing<'_> {
             // the highest number that has left this device
             self.keep_local("top", &top.to_le_bytes())?;
         }
-        self.publish(b)
+        self.publish(b, share)
     }
 
     /// The settled checkpoints on a box that can be believed, by how many
@@ -1115,7 +1202,7 @@ impl Syncing<'_> {
 
     /// The settled checkpoint, and the batches under it dropped. Its pages go
     /// each by itself, so only those that changed are sent
-    fn publish(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+    fn publish(&mut self, b: &dyn PieceStore, share: &dyn Fn(&Hash) -> bool) -> Result<(), Error> {
         // as it stands now: a write meanwhile may settle a later one
         let (Some(cp), Some(head)) = (self.replica.settled().cloned(), self.replica.settled_head()) else { return Ok(()) };
         let held_elsewhere = self.held_elsewhere();
@@ -1164,6 +1251,12 @@ impl Syncing<'_> {
             let sealed = self.keys.seal_as(&mine, &head).ok_or(Error::Keys)?;
             self.away(|| b.put(&mine, &sealed))?;
         }
+        // a page can go bad there long after it was read back
+        let due: Vec<Hash> = unread.iter().filter(|hash| share(hash)).copied().collect();
+        if !self.pages_right(b, &due)? {
+            return Ok(());
+        }
+        unread.retain(|hash| !due.contains(hash));
         // what it takes the place of goes, older checkpoints and batches alike,
         // only once another listed device has what is under it too, and the box
         // gives this device's copy back whole, and every page
@@ -1179,20 +1272,8 @@ impl Syncing<'_> {
         if older.is_empty() && gone.is_empty() || !self.kept_as(b, &mine, cp.id())? {
             return Ok(());
         }
-        // a member may have put anything under a page's name, where the true one
-        // cannot be written over it: that goes, and the true one takes its place
-        for hash in &unread {
-            if self.gives_page(b, hash)? {
-                continue;
-            }
-            let name = self.keys.page_name(hash);
-            let page = self.replica.page(hash).ok_or(Error::Keys)?;
-            let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
-            self.away(|| if b.exists(&name)? { b.delete(&name) } else { Ok(()) })?;
-            self.away(|| b.put(&name, &sealed))?;
-            if !self.gives_page(b, hash)? {
-                return Ok(());
-            }
+        if !self.pages_right(b, &unread)? {
+            return Ok(());
         }
         // older ones, and pages only they name: kept by the box for its 90 days
         for old in older {
@@ -1217,6 +1298,27 @@ impl Syncing<'_> {
             self.away(|| b.delete(&name))?;
         }
         Ok(())
+    }
+
+    /// Reads these pages back from the box and puts right what is not what its
+    /// name says: a member may have put anything there, or the disk lost it, and
+    /// the true one cannot be written over it. False if the box still gives
+    /// something else
+    fn pages_right(&mut self, b: &dyn PieceStore, pages: &[Hash]) -> Result<bool, Error> {
+        for hash in pages {
+            if self.gives_page(b, hash)? {
+                continue;
+            }
+            let name = self.keys.page_name(hash);
+            let page = self.replica.page(hash).ok_or(Error::Keys)?;
+            let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
+            self.away(|| if b.exists(&name)? { b.delete(&name) } else { Ok(()) })?;
+            self.away(|| b.put(&name, &sealed))?;
+            if !self.gives_page(b, hash)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether the box gives back the page `hash` names

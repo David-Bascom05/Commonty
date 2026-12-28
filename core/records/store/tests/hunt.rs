@@ -1359,10 +1359,13 @@ fn an_older_app_keeps_what_it_has() {
     let head = n.store().unwrap().chain().head;
     let k = keys(12);
     let mut w = commonty_records::codec::Writer::default();
-    w.raw(b"CRA1");
+    w.raw(b"CRA2");
     w.varint(number);
     w.raw(&head);
-    w.u8(9);
+    // must be understood, of a kind not known here
+    w.u8(1);
+    w.varint(9);
+    w.bytes(b"");
     let name = k.link_name(number);
     place.put(&name, &k.seal_as(&name, &w.0).unwrap()).unwrap();
     let other = Table::new("others", 1);

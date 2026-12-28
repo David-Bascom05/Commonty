@@ -16,6 +16,7 @@ use std::fs::File;
 use commonty_records::codec::{Reader, Writer};
 use commonty_records::{rules, Kind, LogId, Op, Replica, Seal};
 use crate::chain::Chain;
+use crate::files::sure;
 use commonty_storage::boxes::{atomic_write, PieceStore};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -74,7 +75,7 @@ fn mend(dir: &Path, keys: &Keys) -> Result<Vec<&'static str>, Error> {
                     Some(longest) => longest.1,
                     None => commonty_storage::crypto::random_bytes::<16>().map_err(|_| Error::Keys)?,
                 };
-                atomic_write(dir, "log", &log, None)?;
+                sure(dir, atomic_write(dir, "log", &log, None))?;
             }
             "state" => State::load(dir, keys)?.save()?,
             "journal" => {
@@ -125,17 +126,18 @@ fn whole_or_aside(dir: &Path, keys: &Keys) -> Result<(), Error> {
         atomic_write(dir, &name, &held, None)?;
         match whole {
             // only the number of the key was damaged
-            true => atomic_write(dir, file, &again, None)?,
+            true => sure(dir, atomic_write(dir, file, &again, None))?,
             false => std::fs::remove_file(dir.join(file))?,
         };
     }
     Ok(())
 }
 
-/// The part of a counter that holds what `old` had counted from its batch
-/// `from` on, made again by `new`
-fn part(old: &LogId, new: &LogId, from: u64) -> Vec<u8> {
-    commonty_records::hash(&[&b"made again"[..], old, new, &from.to_le_bytes()].concat())[..16].to_vec()
+/// The part of a counter that holds what an old log had counted as `was` from
+/// its batch `from` on, made again by `new`: under a name only `new` may write
+fn part(was: &[u8], new: &LogId, from: u64) -> Vec<u8> {
+    let told = commonty_records::hash(&[&b"made again"[..], new, &from.to_le_bytes(), was].concat());
+    [&new[..], &told[..16]].concat()
 }
 
 /// What this device last saw of each writer, and since when by its own clock
@@ -179,7 +181,7 @@ impl Store {
         let mut note = log.to_vec();
         note.push(u8::from(!no_base));
         State::load(dir, &keys)?.put("recovering", &note)?;
-        atomic_write(dir, path.file_name().and_then(|n| n.to_str()).ok_or(Error::Keys)?, &whole, None)?;
+        sure(dir, atomic_write(dir, path.file_name().and_then(|n| n.to_str()).ok_or(Error::Keys)?, &whole, None))?;
         let store = Store::open_locked(dir, keys, accepts, lock)?;
         let report = Recovered {
             aside: Some(dir.join(name)),
@@ -340,8 +342,8 @@ impl Store {
         for mut op in safe {
             // what was added stands beside the new log's own count, under a name
             // of its own: made again once more, after a stop, it is the same
-            if op.kind == Kind::Counter && op.member == old.log {
-                op.member = part(&old.log, &self.replica.log, from);
+            if op.kind == Kind::Counter {
+                op.member = part(&op.member, &self.replica.log, from);
             }
             // the last change to a cell is the change
             again.retain(|o: &Op| !(o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member));
@@ -494,7 +496,7 @@ impl Store {
             self.keys.expect(&self.chain, self.replica.log);
             return Err(e);
         }
-        atomic_write(&self.dir, "log", &log, None)?;
+        sure(&self.dir, atomic_write(&self.dir, "log", &log, None))?;
         // whether all that was sent counts is not known yet: the journal stays
         // until the log's close is read
         if !self.chain.signers.contains_key(&old.log) && self.all_over(&old, from) && self.on_disk() {

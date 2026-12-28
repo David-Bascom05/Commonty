@@ -2,7 +2,7 @@
 //! may be the only copy.
 use commonty_records_store::app::{Db, Indexes, Table, Text};
 use commonty_records_store::seal::Keys;
-use commonty_records_store::Standing;
+use commonty_records_store::{Standing, Withheld};
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::keys::{GenKeys, Ring};
 use ed25519_dalek::SigningKey;
@@ -205,4 +205,189 @@ fn another_boxes_list_is_not_written_over_while_it_says_more() {
     let mut e = open(&d.path().join("e"), 14);
     sync(&mut e, &boxes, days(1));
     assert_eq!(shown(&e), "a b c");
+}
+
+/// The box is put back from a copy made before a checkpoint settled and the
+/// batches under it went, and a device joins before the others come by: the
+/// checkpoint names a list the box no longer has, and is taken on the word of
+/// those who come back
+#[test]
+fn a_checkpoint_settled_after_the_boxes_copy_is_read_by_who_joins_first() {
+    for vouched_by in [0, 1] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Place::default();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let mut old = [open(&d.path().join("a"), 11), open(&d.path().join("b"), 12)];
+        sync(&mut old[0], &boxes, days(1));
+        let older: Vec<(String, Vec<u8>)> = place.list("").unwrap().into_iter().map(|name| (name.clone(), place.get(&name).unwrap())).collect();
+        for i in 0..20 {
+            add(&mut old[i % 2], &format!("{i:02}"));
+        }
+        for i in 0..4 {
+            sync(&mut old[i % 2], &boxes, days(1));
+        }
+        old[0].checkpoint(&boxes).unwrap();
+        for i in 0..6 {
+            sync(&mut old[i % 2], &boxes, days(1));
+        }
+        for db in &old {
+            let store = db.store().unwrap();
+            assert!(store.replica.settled().is_some() && store.replica.batches().count() < 5);
+        }
+        for name in place.list("").unwrap() {
+            place.delete(&name).unwrap();
+        }
+        for (name, bytes) in older {
+            place.put(&name, &bytes).unwrap();
+        }
+        let mut c = open(&d.path().join("c"), 13);
+        add(&mut c, "of c");
+        sync(&mut c, &boxes, days(1));
+        // one of them comes back alone at first
+        sync(&mut old[vouched_by], &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
+        assert_eq!(c.list(&T, 50).len(), 21, "on the word of {vouched_by}");
+        for _ in 0..3 {
+            for db in &mut old {
+                sync(db, &boxes, days(1));
+            }
+            sync(&mut c, &boxes, days(1));
+        }
+        let [a, b] = &old;
+        assert_eq!([a, b, &c].map(|db| db.list(&T, 50).len()), [21; 3]);
+        // and clean-up goes on with all three
+        let mut all = old.into_iter().chain([c]).collect::<Vec<_>>();
+        for i in 0..9 {
+            add(&mut all[i % 3], &format!("later {i}"));
+            sync(&mut all[i % 3], &boxes, days(1));
+        }
+        all[2].checkpoint(&boxes).unwrap();
+        for i in 0..12 {
+            sync(&mut all[i % 3], &boxes, days(1));
+        }
+        for db in &all {
+            assert_eq!(db.list(&T, 50).len(), 30);
+            assert!(db.store().unwrap().replica.batches().count() < 9);
+        }
+    }
+}
+
+/// A link of a kind this version does not know, which says that it may be
+/// passed over: nothing stops, and the list is numbered alike by all
+#[test]
+fn a_link_that_may_be_passed_over_stops_nobody() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut a = open(&d.path().join("a"), 11);
+    sync(&mut a, &boxes, days(1));
+    let (number, head) = {
+        let store = a.store().unwrap();
+        (store.chain().length, store.chain().head)
+    };
+    let mut w = commonty_records::codec::Writer::default();
+    w.raw(b"CRA2");
+    w.varint(number);
+    w.raw(&head);
+    w.u8(0);
+    w.varint(99);
+    w.bytes(b"of a later version");
+    let k = keys(11);
+    let name = k.link_name(number);
+    place.put(&name, &k.seal_as(&name, &w.0).unwrap()).unwrap();
+    let mut b = open(&d.path().join("b"), 12);
+    for i in 0..3 {
+        add(&mut a, &format!("a{i}"));
+        add(&mut b, &format!("b{i}"));
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    sync(&mut a, &boxes, days(1));
+    assert_eq!([&a, &b].map(|db| (db.list(&T, 50).len(), db.store().unwrap().chain().length)), [(6, number + 2); 2]);
+}
+
+/// The read copy cannot be written, for a moment, when the store is opened:
+/// the one from before is not added to as if it were this one
+#[cfg(unix)]
+#[test]
+fn a_read_copy_that_could_not_be_replaced_is_not_gone_on_with() {
+    let d = tempfile::TempDir::new().unwrap();
+    let at = d.path().join("a");
+    let mut a = open(&at, 11);
+    add(&mut a, "one");
+    drop(a);
+    drop(open(&at, 11));
+    let older = fs::read(at.join("view")).unwrap();
+    let mut a = open(&at, 11);
+    add(&mut a, "two");
+    drop(a);
+    // as a stop before it was noted leaves it
+    fs::write(at.join("view"), older).unwrap();
+    // no file can be begun where whole ones are
+    fs::remove_dir_all(at.join("tmp")).unwrap();
+    fs::write(at.join("tmp"), b"").unwrap();
+    let mut a = open(&at, 11);
+    add(&mut a, "three");
+    drop(a);
+    fs::remove_file(at.join("tmp")).unwrap();
+    assert_eq!(open(&at, 11).list(&T, 10).len(), 3);
+}
+
+/// A box holds back what others built on: said after a day, not at once, for
+/// the other device may be sending it; and no longer once that device put it
+/// there again
+#[test]
+fn the_person_is_told_when_a_box_holds_changes_back() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+    add(&mut a, "first");
+    sync(&mut a, &boxes, days(1));
+    sync(&mut b, &boxes, days(1));
+    add(&mut b, "after it");
+    sync(&mut b, &boxes, days(1));
+    let first = place.list(&keys(11).log_dir(&a.store().unwrap().log())).unwrap();
+    assert!(!first.is_empty());
+    first.iter().for_each(|name| place.delete(name).unwrap());
+    let at = d.path().join("c");
+    let mut c = open(&at, 13);
+    sync(&mut c, &boxes, days(1));
+    assert_eq!((c.list(&T, 10).len(), c.withheld()), (0, None));
+    // counted from the first time, over a new start
+    drop(c);
+    let mut c = open(&at, 13);
+    sync(&mut c, &boxes, days(2));
+    assert_eq!(c.withheld(), Some(Withheld::Changes));
+    assert!(c.withheld().unwrap().to_string().contains("have not arrived"));
+    sync(&mut a, &boxes, days(2));
+    sync(&mut c, &boxes, days(2));
+    assert_eq!((c.list(&T, 10).len(), c.withheld(), a.withheld()), (2, None, None));
+}
+
+/// The box lacks a page of the settled checkpoint: a new device says so at
+/// once, and nothing once another put it there again
+#[test]
+fn the_person_is_told_when_a_box_holds_a_page_back() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut a = open(&d.path().join("a"), 11);
+    for i in 0..1500 {
+        add(&mut a, &format!("note number {i} with a longer name"));
+    }
+    sync(&mut a, &boxes, days(1));
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..3 {
+        sync(&mut a, &boxes, days(1));
+    }
+    let pages = place.list(&keys(11).page_dir()).unwrap();
+    place.delete(&pages[0]).unwrap();
+    let mut c = open(&d.path().join("c"), 13);
+    sync(&mut c, &boxes, days(1));
+    assert_eq!((c.list(&T, 5000).len(), c.withheld()), (0, Some(Withheld::Pages)));
+    sync(&mut a, &boxes, days(1));
+    sync(&mut c, &boxes, days(1));
+    assert_eq!((c.list(&T, 5000).len(), c.withheld()), (1500, None));
 }

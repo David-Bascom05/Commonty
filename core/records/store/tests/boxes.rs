@@ -290,6 +290,10 @@ fn run(both: bool, steps: &[Step]) -> Result<(), String> {
             db.refresh().unwrap();
         }
     }
+    // nor is a box said to hold back what it gave
+    if let Some(who) = dbs.iter().position(|db| db.store().unwrap().replica.waits()) {
+        return Err(format!("waits: {who} still waits for a batch; {said:?}"));
+    }
     all_there(&dbs, &wrote, Some(plays), &said)
 }
 

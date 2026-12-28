@@ -495,6 +495,11 @@ impl Db {
         self.store().map_or_else(|_| Vec::new(), |s| s.unsent())
     }
 
+    /// What a box lost or holds back, to be shown to the person
+    pub fn withheld(&self) -> Option<crate::Withheld> {
+        self.store().ok()?.withheld()
+    }
+
     pub fn dismiss_unsent(&mut self) -> Result<(), Error> {
         self.store()?.dismiss_unsent()
     }
@@ -723,6 +728,11 @@ mod copy {
             kept = commonty_storage::boxes::atomic_write(dir, FILE, &file.0, None).is_ok();
         }
         drop(file);
+        // the one from before lacks what came since: what is added to it later
+        // would have it pass for this one
+        if !kept {
+            let _ = std::fs::remove_file(dir.join(FILE));
+        }
         // read from the file from here on, and from memory only if none was kept
         let from_file = kept.then(|| FileImage::open(&dir.join(FILE))).flatten();
         match from_file {

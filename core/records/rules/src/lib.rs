@@ -152,6 +152,43 @@ pub fn may_switch(lower: bool, votes: &[Vote]) -> bool {
     false
 }
 
+/// A writer, as a link that vouches for a settled checkpoint and the list of
+/// who may write speak of it
+#[derive(Clone, Copy)]
+pub struct Word {
+    /// the link names it as one that could write when the checkpoint settled
+    pub then: bool,
+    /// it may write now
+    pub now: bool,
+    /// its own signed agreement comes with the checkpoint
+    pub agreed: bool,
+    /// how many of its batches the checkpoint covers
+    pub covered: u64,
+}
+
+/// Whether a checkpoint that settled under a list since lost may be taken on
+/// the word of a link: every writer the link names agreed by its own hand, one
+/// of them may still write, and whoever writes now and is not named has
+/// nothing under it
+pub fn vouched(writers: &[Word]) -> bool {
+    let mut stands = false;
+    let mut i = 0;
+    while i < writers.len() {
+        if writers[i].then {
+            if !writers[i].agreed {
+                return false;
+            }
+            if writers[i].now {
+                stands = true;
+            }
+        } else if writers[i].now && writers[i].covered > 0 {
+            return false;
+        }
+        i += 1;
+    }
+    stands
+}
+
 /// What a writer had seen, as far as it counts, added to `total`
 fn add_seen(total: u64, seen: &[Need]) -> u64 {
     let mut total = total;

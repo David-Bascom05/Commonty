@@ -17,7 +17,7 @@ pub struct Held {
 pub type View = BTreeMap<CellName, Vec<Held>>;
 
 pub fn expected(written: &[Batch], access: &Access) -> View {
-    visible(all(written.iter().filter(|b| b.n < access.upto(&b.log)), access))
+    visible(all(written.iter().filter(|b| b.n < access.upto(&b.log))))
 }
 
 struct One<'a> {
@@ -28,9 +28,9 @@ struct One<'a> {
 }
 
 /// Every cell these batches make, those of deleted records too
-pub fn all<'a>(counted: impl Iterator<Item = &'a Batch> + Clone, access: &Access) -> View {
-    // a log's own total, written by another log
-    let forged = |b: &Batch, op: &commonty_records::Op| op.kind == Kind::Counter && op.member != b.log && op.member.as_slice().try_into().is_ok_and(|log| access.since(&log).is_some());
+pub fn all<'a>(counted: impl Iterator<Item = &'a Batch> + Clone) -> View {
+    // a count under a name that is not its writer's
+    let forged = |b: &Batch, op: &commonty_records::Op| op.kind == Kind::Counter && !op.member.starts_with(&b.log);
     let name = |op: &commonty_records::Op| (op.table.clone(), op.record, op.field.clone(), op.member.clone(), op.kind);
     let mut replaced = BTreeSet::new();
     for b in counted.clone() {

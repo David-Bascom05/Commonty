@@ -34,11 +34,14 @@ crate::access: impl Access :: pub fn cut(&self, log: &LogId) -> Option<(u64, Has
 crate::access: impl Access :: pub fn expect(&mut self, log: LogId)
 crate::access: impl Access :: pub fn named(&self, log: &LogId) -> u64
 crate::access: impl Access :: pub fn open(&self) -> impl Iterator<Item = &LogId>
+crate::access: impl Access :: pub fn pass(&mut self)
 crate::access: impl Access :: pub fn remove(&mut self, log: LogId, count: u64, last: Hash)
 crate::access: impl Access :: pub fn removed(&self) -> impl Iterator<Item = (&LogId, u64)>
 crate::access: impl Access :: pub fn since(&self, log: &LogId) -> Option<u64>
 crate::access: impl Access :: pub fn start(&self, log: &LogId) -> &[(LogId, u64)]
 crate::access: impl Access :: pub fn upto(&self, log: &LogId) -> u64
+crate::access: impl Access :: pub fn vouch(&mut self, id: Hash, writers: Vec<LogId>)
+crate::access: impl Access :: pub fn vouched(&self, id: &Hash) -> Option<&[LogId]>
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Both = 1
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Counter = 4
@@ -74,6 +77,8 @@ crate::batch: impl Batch :: pub fn saw(&self, log: &LogId) -> u64
 crate::batch: impl Kind
 crate::batch: impl Kind :: pub fn from(b: u8) -> Option<Kind>
 crate::batch: impl Kind :: pub fn replaces(self) -> bool
+crate::batch: impl Op
+crate::batch: impl Op :: pub fn anothers_count(&self, log: &LogId) -> bool
 crate::batch: pub const MOST_BATCH: usize
 crate::batch: pub const MOST_MEMBER: usize
 crate::batch: pub const MOST_NAME: usize
@@ -178,6 +183,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page(&self, name:
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn put_back(&self, table: &str, record: &crate::RecordId) -> Vec<Op>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn raise(&mut self, num: u64)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn read_only(&mut self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn replace_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut self) -> Result<(), Refused>
@@ -193,6 +199,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn top(&self) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn waits(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn would_take(&self, head: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write_again(&mut self, ops: Vec<Op>) -> Result<u64, Refused>
