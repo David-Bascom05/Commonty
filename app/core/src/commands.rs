@@ -3,6 +3,7 @@
 //! of one thing it shows
 use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 /// Every command the window can call. The capability file allows exactly
@@ -549,16 +550,23 @@ pub enum Mail {
     /// which are what an Undo puts back
     MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool> },
     Label { ids: Vec<String>, label: String, on: bool },
-    /// to a member: sealed for them on this device. To an alias, only once
-    /// the person confirms the username it reaches (`confirm`): the mail
-    /// service alone says whose an alias is
+    /// the members this person has written with, the latest first: from their
+    /// own mail alone, so it names nobody they do not know
+    People,
+    /// to members, each a copy sealed for them on this device: `to`, `cc`
+    /// and `bcc` are names with commas between. To an alias, only once the
+    /// person confirms the username it reaches (`confirm`, by alias): the
+    /// mail service alone says whose an alias is. To several, a draft keeps
+    /// who has it, so `draft` is needed
     /// The files attached (`Attach`) go with it, sealed whole; a copy is
     /// kept in the sender's own inbox as sent
     /// `files` are the draft's; `draft` is done with once it is sent
-    Send { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String>, #[serde(default)] files: Vec<DraftFile>, #[serde(default)] draft: Option<DraftRef> },
+    Send { to: String, #[serde(default)] cc: String, #[serde(default)] bcc: String, subject: String, body: String, #[serde(default)] confirm: BTreeMap<String, String>, #[serde(default)] files: Vec<DraftFile>, #[serde(default)] draft: Option<DraftRef> },
     /// whether `Send` of the same would send it: whom it reaches, its size.
     /// Nothing leaves the device
-    CheckSend { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String>, #[serde(default)] files: Vec<DraftFile> },
+    CheckSend { to: String, #[serde(default)] cc: String, #[serde(default)] bcc: String, subject: String, body: String, #[serde(default)] confirm: BTreeMap<String, String>, #[serde(default)] files: Vec<DraftFile>, #[serde(default)] draft: Option<DraftRef> },
+    /// a message's files kept as a new draft's, to send them on
+    Forward { id: String },
     /// files picked by the person in the system's own dialog, added to a
     /// draft's: the window never names a file
     Attach { #[serde(default)] files: Vec<DraftFile> },
@@ -599,6 +607,51 @@ pub struct DraftText {
     pub subject: String,
     pub body: String,
     pub files: Vec<DraftFile>,
+    // what follows is left out of a mail to one, which is saved as before
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cc: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub bcc: String,
+    /// it was to several at some time
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub several: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub begun: Option<Begun>,
+}
+
+/// A mail to several that began to go: its words stand, and who has it is
+/// not sent it again
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Begun {
+    /// the hash of its subject, text and files
+    pub words: String,
+    pub had: Vec<Had>,
+    /// the id of the message, when it had gone to one alone before and no
+    /// answer was heard: that person's copy keeps it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one: Option<String>,
+}
+
+/// Someone who has it
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Had {
+    /// as it was typed: a username or an alias
+    pub name: String,
+    pub role: Role,
+    pub account: String,
+    /// the copy in Sent names them
+    pub copied: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    #[default]
+    To,
+    Cc,
+    Bcc,
 }
 
 /// A file attached to a draft, kept by the hash of its bytes
@@ -719,6 +772,19 @@ pub struct MailMessage {
     pub note: Option<String>,
     /// the tooltip on the greyed-out Reply of outside mail
     pub no_reply: Option<String>,
+    /// whom it went to, of member mail: names as its sender typed them. In
+    /// `bcc` stands the reader alone, and all of them in the sender's copy
+    pub people: People,
+    /// whom Reply goes to, and Reply all where that is more than one
+    pub answer: People,
+    pub answer_all: Option<People>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct People {
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
 }
 
 /// What an admin does for the fleet (docs/design/accounts.md, Who joins).

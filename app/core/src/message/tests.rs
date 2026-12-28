@@ -25,6 +25,10 @@ fn values<'a>(html: &'a str, attr: &str) -> Vec<&'a str> {
         .collect()
 }
 
+fn to(one: &str) -> People {
+    People { to: vec![one.into()], ..People::default() }
+}
+
 #[test]
 fn alternative_shows_html_and_text_with_encoded_headers() {
     let s = show(ALTERNATIVE);
@@ -260,7 +264,7 @@ fn composed_with_attachments_reads_back() {
         Attached { name: "../photo é.png".into(), mime: mime_for("photo.PNG").into(), bytes: PIXEL.to_vec() },
         Attached { name: "big.bin".into(), mime: mime_for("big.bin").into(), bytes: (0..1_000_000u32).map(|i| i as u8).collect() },
     ];
-    let raw = compose("ann@commonty.org", "bob@commonty.org", "Fotos für dich", 1_700_000_000, "Hallo Bob", &files, &[], "abc").unwrap();
+    let raw = compose("ann@commonty.org", &to("bob@commonty.org"), "Fotos für dich", 1_700_000_000, "Hallo Bob", &files, &[], "abc").unwrap();
     let text = String::from_utf8_lossy(&raw);
     assert!(text.contains("Message-ID: <abc@commonty>"), "{text}");
     assert!(!text.contains("Subject: Fotos für"), "the subject is encoded");
@@ -283,12 +287,12 @@ fn composed_with_attachments_reads_back() {
 fn oversized_attachments_refused() {
     let big = Attached { name: "big".into(), mime: "application/octet-stream".into(), bytes: vec![1u8; 19 << 20] };
     assert!(!fits(std::slice::from_ref(&big), ""));
-    let err = compose("a@commonty.org", "b@commonty.org", "x", 0, "", &[big], &[], "i").unwrap_err();
+    let err = compose("a@commonty.org", &to("b@commonty.org"), "x", 0, "", &[big], &[], "i").unwrap_err();
     assert!(err.contains("25 MB"), "{err}");
     let ok = Attached { name: "ok".into(), mime: "application/octet-stream".into(), bytes: vec![1u8; 18 << 20] };
     assert!(fits(std::slice::from_ref(&ok), "hello"));
-    assert!(compose("a@commonty.org", "b@commonty.org", "x", 0, "hello", &[ok], &[], "i").unwrap().len() <= MOST);
-    assert!(compose("a@commonty.org", "b@commonty.org", "x\r\nBcc: c@d", 0, "", &[], &[], "i").is_err());
+    assert!(compose("a@commonty.org", &to("b@commonty.org"), "x", 0, "hello", &[ok], &[], "i").unwrap().len() <= MOST);
+    assert!(compose("a@commonty.org", &to("b@commonty.org"), "x\r\nBcc: c@d", 0, "", &[], &[], "i").is_err());
 }
 
 #[test]
@@ -480,7 +484,7 @@ fn a_persons_own_emoji_goes_inside_the_message() {
     let body = "Hi  <you> :größe_cat:\nx:größe_cat: 10:30:45 http://a.example/:größe_cat:\n> :größe_cat:";
     let file = Attached { name: "a.txt".into(), mime: "text/plain".into(), bytes: b"x".to_vec() };
     for files in [vec![], vec![file]] {
-        let raw = compose("a@commonty.org", "b@commonty.org", "x", 0, body, &files, &[cat()], "i").unwrap();
+        let raw = compose("a@commonty.org", &to("b@commonty.org"), "x", 0, body, &files, &[cat()], "i").unwrap();
         let m = parse(&raw).unwrap();
         assert_eq!(m.body_text(0).unwrap().replace("\r\n", "\n").trim_end(), body);
         let html = m.body_html(0).unwrap();
@@ -502,7 +506,7 @@ fn a_persons_own_emoji_goes_inside_the_message() {
 
 #[test]
 fn a_mail_without_emoji_is_plain_text_as_before() {
-    let raw = compose("a@commonty.org", "b@commonty.org", "x", 0, "at 10:30: :nobody:", &[], &[], "i").unwrap();
+    let raw = compose("a@commonty.org", &to("b@commonty.org"), "x", 0, "at 10:30: :nobody:", &[], &[], "i").unwrap();
     let said = String::from_utf8(raw.clone()).unwrap();
     assert!(!said.contains("multipart") && !said.contains("text/html"), "{said}");
     let shown = show(&raw);

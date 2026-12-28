@@ -7,25 +7,37 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 const PASS: u8 = 0;
-const LOSE_REQUEST: u8 = 1;
-const LOSE_ANSWER: u8 = 2;
+pub(super) const LOSE_REQUEST: u8 = 1;
+pub(super) const LOSE_ANSWER: u8 = 2;
+
+// added to one of these: the delivery after the next
+pub(super) const AFTER_ONE: u8 = 4;
 
 // one request a connection; `lose` is used up by the next delivery
-fn lossy(mail: String) -> (String, Arc<AtomicU8>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let lose = Arc::new(AtomicU8::new(PASS));
-    let (to, told) = (mail.trim_start_matches("http://").to_string(), lose.clone());
-    std::thread::spawn(move || {
-        for from in listener.incoming().flatten() {
-            let (to, lose) = (to.clone(), told.clone());
-            std::thread::spawn(move || pass_on(from, &to, &lose));
-        }
-    });
+pub(super) fn lossy(mail: String) -> (String, Arc<AtomicU8>) {
+    let (url, lose, _) = heard(mail);
     (url, lose)
 }
 
-fn pass_on(from: TcpStream, to: &str, lose: &AtomicU8) -> Option<()> {
+// and every delivery as it passed: whom it is for and its bytes
+type Heard = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+pub(super) fn heard(mail: String) -> (String, Arc<AtomicU8>, Heard) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let lose = Arc::new(AtomicU8::new(PASS));
+    let all = Heard::default();
+    let hear = all.clone();
+    let (to, told) = (mail.trim_start_matches("http://").to_string(), lose.clone());
+    std::thread::spawn(move || {
+        for from in listener.incoming().flatten() {
+            let (to, lose, hear) = (to.clone(), told.clone(), hear.clone());
+            std::thread::spawn(move || pass_on(from, &to, &lose, &hear));
+        }
+    });
+    (url, lose, all)
+}
+
+fn pass_on(from: TcpStream, to: &str, lose: &AtomicU8, hear: &std::sync::Mutex<Vec<(String, Vec<u8>)>>) -> Option<()> {
     let mut reader = BufReader::new(from.try_clone().ok()?);
     let (mut head, mut length) = (String::new(), 0);
     loop {
@@ -47,7 +59,11 @@ fn pass_on(from: TcpStream, to: &str, lose: &AtomicU8) -> Option<()> {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
     let delivery = head.lines().next()?.contains("/mail/deliver");
-    let lost = if delivery { lose.swap(PASS, Ordering::SeqCst) } else { PASS };
+    // (one that waits its turn is more than any here, and passes)
+    let lost = if delivery { let l = lose.load(Ordering::SeqCst); lose.store(l.saturating_sub(AFTER_ONE), Ordering::SeqCst); l } else { PASS };
+    if delivery {
+        hear.lock().unwrap().push((head.clone(), body.clone()));
+    }
     if lost == LOSE_REQUEST {
         return None;
     }
@@ -72,18 +88,18 @@ struct Send {
 // a draft as the window saves it before sending
 fn draft(ann: &Device, id: char, body: &str, on: Option<&str>) -> Send {
     let id = id.to_string().repeat(32);
-    let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files: vec![] };
+    let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files: vec![], ..DraftText::default() };
     let saved = ann.mail(&Mail::DraftSave { id: id.clone(), text, on: on.map(str::to_string), now: true }).unwrap();
     Send { id, body: body.into(), stamp: saved["stamp"].as_str().unwrap().into() }
 }
 
 fn send(ann: &Device, s: &Send) -> Result<Value, String> {
     let draft = DraftRef { id: s.id.clone(), stamp: s.stamp.clone() };
-    ann.mail(&Mail::Send { to: "bob".into(), subject: s.body.clone(), body: s.body.clone(), confirm: None, files: vec![], draft: Some(draft) })
+    ann.mail(&Mail::Send { to: "bob".into(), cc: String::new(), bcc: String::new(), subject: s.body.clone(), body: s.body.clone(), confirm: Default::default(), files: vec![], draft: Some(draft) })
 }
 
 // how many of this subject a list holds
-fn count(d: &Device, sent: bool, subject: &str) -> usize {
+pub(super) fn count(d: &Device, sent: bool, subject: &str) -> usize {
     let l = list(d, MailFilter { sent, ..MailFilter::default() });
     l["entries"].as_array().unwrap().iter().filter(|e| e["subject"] == subject).count()
 }
@@ -211,7 +227,7 @@ fn a_check_says_what_a_send_would_and_sends_nothing() {
     let (bob, bob_box) = &w.member("bob");
     pump(&w.svc, &w.mail, now());
     let s = draft(ann, '9', "not yet", None);
-    let check = |to: &str| ann.mail(&Mail::CheckSend { to: to.into(), subject: s.body.clone(), body: s.body.clone(), confirm: None, files: vec![] });
+    let check = |to: &str| ann.mail(&Mail::CheckSend { to: to.into(), cc: String::new(), bcc: String::new(), subject: s.body.clone(), body: s.body.clone(), confirm: Default::default(), files: vec![], draft: None });
     assert!(check("nobody").unwrap_err().contains("not a member"));
     assert_eq!(check("bob").unwrap(), json!({ "ok": true }));
     let kept = ann.mail(&Mail::Drafts).unwrap();
@@ -223,4 +239,8 @@ fn a_check_says_what_a_send_would_and_sends_nothing() {
     bob.test_box_fetch(bob_box);
     bob.mail(&Mail::TakeIn).unwrap();
     assert_eq!(count(bob, false, &s.body), 1);
+    // To offers whom each has written with, and no member besides
+    w.member("carol");
+    let people = |d: &Device| d.mail(&Mail::People).unwrap();
+    assert_eq!((people(ann), people(bob)), (json!(["bob"]), json!(["ann"])));
 }

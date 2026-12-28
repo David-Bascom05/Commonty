@@ -22,12 +22,16 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     emoji: (a) => (a.do === "list" ? { emoji: [{ id: "c1", name: "cat", by: "ann" }, { id: "c2", name: "dog", by: "ann" }] } : { pictures: Object.fromEntries((a.ids ?? []).map((i) => [i, DOT])) }),
     mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
-      takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
+      people: some(["carol", "bob", "jacob"]), takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
-        attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
+        attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered",
+        // the first went to several
+        people: a.id === "1" ? { to: ["ann", "carol"], cc: ["jacob"], bcc: [] } : { to: [], cc: [], bcc: [] },
+        answer: { to: ["bob"], cc: [], bcc: [] }, answerAll: a.id === "1" ? { to: ["bob", "carol"], cc: ["jacob"], bcc: [] } : null },
+      forward: a.do === "forward" && files.map((f) => ({ ...f, hash: "" })) })[a.do],
   };
   // what is written to is remembered: the labels, and what was asked for
   window.__mail = [];
@@ -502,18 +506,74 @@ await look({
       await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
       await pause();
       if (await p.run(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("a draft cannot be read now"))`)) found.push("a draft that cannot be read is said again at every look");
+      // answered to all who see it: named above the text, and sent to
+      const clicksIn = (where, name) => p.run(`[...document.querySelectorAll("${where} button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
+      await p.run(`import("./app.js").then((m) => m.go("mail", { open: "1" }))`);
+      await see(`document.querySelector(".reader .route")?.textContent.endsWith("ann, carol · Cc jacob")`, "whom a mail went to is not said");
+      await clicksIn(".cmdbar", "Reply");
+      await see(`document.querySelector(".reply-to")?.textContent.startsWith("bob") && !document.querySelector(".reply-to").textContent.includes("carol")`, "Reply does not go to the sender alone");
+      await clicksIn(".cmdbar", "Reply all");
+      await see(`document.querySelector(".reply-to")?.textContent.startsWith("bob, carol · Cc jacob")`, "Reply all does not name everyone");
+      await p.run(`(() => { const b = document.querySelector(".reply textarea"); b.value = "to you all"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await clicksIn(".reply", "Send");
+      await see(`window.__mail.some((a) => a.do === "checkSend" && a.to === "bob, carol" && a.cc === "jacob" && a.bcc === "" && a.body === "to you all")`, "Reply all does not go to everyone");
+      await see(`window.__mail.some((a) => a.do === "send" && a.to === "bob, carol" && a.cc === "jacob" && a.body === "to you all")`, "a mail to several is not sent");
+      // sent on: the words under a short head, the files with them, To empty
+      await p.run(`import("./app.js").then((m) => m.go("mail", { open: "2" }))`);
+      await see(`document.querySelector(".reader h2")?.textContent.startsWith("A subject that goes on")`, "the mail to send on does not open");
+      if (await p.run(`[...document.querySelectorAll(".cmdbar button")].some((b) => b.textContent.trim() === "Reply all" && b.checkVisibility())`)) found.push("Reply all is offered where one person is answered");
+      await clicksIn(".cmdbar", "Forward");
+      await see(`document.activeElement?.id === "compose-to" && document.querySelector("#compose-subject").value.startsWith("Fwd: A subject") && document.querySelectorAll(".compose .attached .chip").length === 3`, "Forward does not open with its subject and files");
+      if (!await p.run(`/^\\n\\nForwarded message\\nFrom: Your bank[^\\n]*<somebody[^\\n]*>\\nDate: [^\\n]+\\nSubject: A subject[^\\n]+\\nTo: ann\\n\\nHello Ann, and more\\.\\n\\nBob$/.test(document.querySelector("#compose-body").value)`)) found.push("Forward does not hold the words");
+      // some have it: its words stand, and the rest can have a new one
+      await p.run(`window.__mail.push({ do: "draftSave", id: "b1", text: { to: "bob, carol", cc: "jacob", bcc: "", subject: "Half gone", body: "these words", files: [], several: true, begun: { words: "00", had: [{ name: "bob", role: "to", account: "b", copied: true }] } } }); import("./app.js").then((m) => m.go("compose", { draft: "b1" }))`);
+      await see(`document.querySelector(".went")?.textContent.includes("bob has this mail. Send goes to carol, jacob.") && document.querySelector("#compose-body").readOnly && !document.querySelector("#compose-to").readOnly`, "a mail that some have does not say so");
+      await clicksIn(".went", "Edit as new email");
+      await see(`document.querySelector("#compose-to")?.value === "carol" && document.querySelector("#compose-cc").value === "jacob" && !document.querySelector("#compose-body").readOnly && document.querySelector(".went").hidden`, "a new mail for the rest does not open");
+      await see(`window.__mail.some((a) => a.do === "draftRemove" && a.draft.id === "b1")`, "the draft of the mail that some have stays");
       // a draft discarded by mistake comes back as it was
-      await p.run(`import("./app.js").then((m) => m.go("compose"))`);
+      await p.run(`import("./app.js").then((m) => m.go("home")).then(() => import("./app.js")).then((m) => m.go("compose"))`);
       await see(`document.querySelector("#compose-body")`, "writing does not open");
       // Ctrl and Enter send, from any field: here it says who is missing
       await p.run(`document.querySelector("#compose-body").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }))`);
       await see(`document.querySelector(".compose").textContent.includes("Who is it to?")`, "Ctrl+Enter does not send");
       // an outside address is refused here, and the mail service not asked
+      // To offers those written with; a name taken goes in whole
+      const listsNames = (is) => `[...document.querySelectorAll(".mail-names .name")].map((n) => n.textContent).join() === "${is}"`;
+      const fillsTo = (t) => p.run(`(() => { const t = document.querySelector("#compose-to"); t.focus(); t.value = "${t}"; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await fillsTo("ob");
+      await see(listsNames("bob,jacob"), "To does not offer those written with");
+      if (width < 600) { const r = await p.run(`(() => { const r = document.querySelector(".mail-names").getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`); if (!r) found.push("the names are out of the window"); }
+      await fillsTo("b");
+      await see(listsNames("bob,jacob"), "To does not offer the name that begins so first");
+      const pressesIn = (k) => p.run(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true }))`);
+      await pressesIn("Tab");
+      if (await p.run(`document.querySelector("#compose-to").value !== "b"`)) found.push("Tab puts another name in than was typed");
+      await pressesIn("ArrowDown");
+      await pressesIn("ArrowDown");
+      await pressesIn("Enter");
+      await see(`document.querySelector("#compose-to").value === "jacob" && !document.querySelector(".mail-names")`, "Enter does not take the name");
+      await fillsTo("car");
+      await see(listsNames("carol"), "To does not offer a name again");
+      await pressesIn("Escape");
+      await see(`document.querySelector("#compose-to").value === "car" && !document.querySelector(".mail-names") && document.querySelector(".compose")`, "Esc does not put the names away alone");
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
-      // several people: said at once, and nobody is sent it
-      await p.run(`document.querySelector("#compose-to").value = "bob, carol"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
-      await see(`document.querySelector(".compose")?.textContent.includes("goes to one member") && !window.__mail.some((a) => a.do === "send" && a.to.includes("carol"))`, "several people are not answered at once");
+      // several people: a name after a comma is offered too, one there already is not
+      await fillsTo("bob, o");
+      await see(listsNames("carol,jacob"), "To does not offer a second name");
+      await pressesIn("ArrowDown");
+      await pressesIn("Enter");
+      await see(`document.querySelector("#compose-to").value === "bob, carol"`, "a second name does not stand beside the first");
+      const linesOf = `[...document.querySelectorAll(".compose-form .line")].filter((l) => l.checkVisibility()).length`;
+      if (await p.run(`${linesOf} !== 2`)) found.push("Cc and Bcc stand there unasked");
+      await p.run(`document.querySelector(".compose .ccs button").click()`);
+      await see(`${linesOf} === 4 && document.activeElement?.id === "compose-cc"`, "Cc and Bcc do not open");
+      await p.run(`document.querySelector("#compose-to").value = Array.from({ length: 51 }, (_, i) => "p" + i).join(); [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
+      await see(`document.querySelector(".compose").textContent.includes("at most 50")`, "too many people are not said at once");
+      await p.run(`for (const [f, v] of [["to", "bob, carol"], ["cc", "jacob"], ["bcc", "dora"]]) { const i = document.querySelector("#compose-" + f); i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); }`);
+      await see(`window.__mail.some((a) => a.do === "draftSave" && a.text.to === "bob, carol" && a.text.cc === "jacob" && a.text.bcc === "dora")`, "Cc and Bcc are not saved");
+      await p.run(`for (const f of ["cc", "bcc"]) document.querySelector("#compose-" + f).value = ""`);
       // the person's own emoji: picked into the text at the cursor, and drawn under it
       const drawn = `[...document.querySelectorAll(".pictured .ownemoji")].map((i) => i.title).join()`;
       await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value = "hello there"; b.setSelectionRange(5, 5); [...document.querySelectorAll(".compose .foot button")].find((x) => x.textContent.trim() === "Emoji").click(); })()`);
