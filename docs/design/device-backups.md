@@ -410,6 +410,16 @@ gives one:
   device key is kept in a file (the Linux fallback without a TPM), so a
   restored machine never holds another device's key.
 
+A freeze ends whatever happens (`freeze.rs`): the kernel does not end one by
+itself, so before the first filesystem is frozen a second process stands beside
+the helper. It thaws everything when the helper ends or hangs, and always after
+10 seconds, and then that freeze does not count. If it is gone itself, nothing is
+frozen, or it is thawed at once. It leaves the helper's session and control group,
+so what ends the one does not end the other. Tested with either of them killed, or
+the helper hanging, at every step (`tests/backup/freeze.py`). Linux cannot freeze
+FAT: of a mounted boot partition the caller has to know that nothing was written
+there meanwhile.
+
 ### What is never backed up
 
 On every system: the device's Commonty key. On Windows it is in the TPM
