@@ -13,7 +13,7 @@ const CELL = 1200; // cells on the page at most
 adopt("preview-table", `
 .pv-table { position: relative; overflow: auto; max-height: min(70vh, 760px); font-size: var(--t-sm); overscroll-behavior: contain; }
 .pv.change:has(.pv-table):not(:has(> .pv-plain)) { max-height: var(--pv-room); }
-.pv.change .pv-body:has(> .pv-table):not([hidden]) { display: flex; flex-direction: column; } .pv.change .pv-table { max-height: none; min-height: 0; } .pv.change .pv-notes { flex: none; }
+:is(.pv.change, .pv.fill) .pv-body:has(> .pv-table):not([hidden]) { display: flex; flex-direction: column; } :is(.pv.change, .pv.fill) .pv-table { max-height: none; min-height: 0; } :is(.pv.change, .pv.fill) .pv-notes { flex: none; }
 .pv-table:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pv-table .all { position: relative; min-width: 100%; }
 .pv-table .r { position: absolute; left: 0; height: ${HIGH}px; min-width: 100%; border-bottom: 1px solid var(--line-soft); }
@@ -72,7 +72,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
     const number = (text) => { const n = el("span", { className: "n", role: "rowheader", text }); n.style.width = `${first}px`; return n; };
     const line = (row) => { row.style.width = `${lefts[all.columns.length]}px`; return row; };
     top.replaceChildren(number(""));
-    for (let c = left; c < right; c++) top.append(place(el("span", { className: `${kind(c)} ${all.columns[c].said}`, role: "columnheader", text: all.columns[c].name, title: all.columns[c].name }), c));
+    for (let c = left; c < right; c++) top.append(place(el("span", { className: `${kind(c)} ${all.columns[c].said}`, role: "columnheader", text: all.columns[c].name, title: all.columns[c].name }), c)); // c, num, new, gone alone
     line(top);
     const out = [];
     for (let i = from; i < to; i++) {
@@ -91,7 +91,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
         for (let c = Math.max(left, l); c < Math.min(right, l + COLUMNS); c++) {
           const v = cells[c - l], column = said === "gone" || said === "new" ? "" : ` ${all.columns[c].said}`;
           const e = Array.isArray(v)
-            ? el("span", { className: `${kind(c)} is`, role: "cell", title: `${v[0]} → ${v[1]}` }, el("del", { className: "was", text: v[0] || "empty" }), v[1] || "empty")
+            ? el("span", { className: `${kind(c)} is`, role: "cell", title: `${v[0]} → ${v[1]}` }, el("del", { className: "was", text: v[0] || "empty" }), v[1] || "empty") // c, num alone
             : el("span", { className: `${kind(c)}${column}`, role: "cell", text: v, title: v });
           made.append(place(e, c));
         }

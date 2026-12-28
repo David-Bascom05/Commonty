@@ -39,6 +39,15 @@ keyboard), picked with a click, turned a quarter, deleted after a question. Undo
   session was read from. A PDF from a mail has none, and is refused.
 - When another device changed the file meanwhile, both versions are kept, and the view says so.
 
+## Crop (`crop.rs`)
+
+`app/web/shared/pdf/crop.js`, under Arrange. The person draws a frame around what is to show, moves it or its corners (from
+the keyboard with the arrows), on one page or as far from the edges on every page. A save writes each page's `/CropBox`
+as an update, so a signature keeps its part. What lies outside is hidden and stays in the file, also in what the search and
+Edit text read. The person is told so after the save, and that Redact takes things out for good. A page may be cropped
+down to 18 points a side. Show whole pages puts every cropped page back to its `/MediaBox`; it is offered where one shows less (`cut` in
+its size), and a page seen whole again is seen so only after the save.
+
 ## Pages of another PDF (`join.rs`)
 
 Add PDF opens one of the person's own PDFs for its pages alone (`add`), under a session of its own that the window
@@ -62,17 +71,30 @@ with who made it, its comment and the answers to it.
   be changed and undone without the page drawn again
   (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, notes, drawings, plain text
   boxes, for reading too. Other kinds are in the picture as they look, and cannot be changed yet.
-- `Mark` in the viewer's bar, where the app says the file can be saved. A drag takes whole words, in the order
+- Mark up in the viewer's bar, and Text and Signature under Fill and sign, where the app says the file can be saved. A drag takes whole words, in the order
   the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
   colour. On a page without words, such as a scan, a drag makes a box. A finger moving down scrolls. The arrow
   keys go from word to word, with Shift over several, and Enter highlights.
+- A line under or through words is the PDF's own `Underline` or `StrikeOut`, taken as a highlight is, in the pens'
+  colours. Its places are written as the words are read, however the page is turned. One whose words now run up or down
+  the page is left to the picture, as are wavy lines.
 - A note is the PDF's own `Text` annotation: a sign on the page, and its words in a popup, plain text only. Our
   sign is upright however the page is turned. A highlight can hold words too, its comment. While reading, a
   click on either shows them, with who wrote them and what others answered. Answers go with what they answer.
   Who made a note is not written into the file.
-- A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 2 points
+- An answer is the PDF's own `Text` annotation with `/IRT`, the mark it answers, and hidden, as other programs write
+  theirs, so that none draws a sign for it. Any mark can be answered but a text or a stamp, whose words are the page's,
+  and not before it is saved. One answer can be taken off: what answered it then answers the mark. Who wrote an answer
+  is not written into the file either.
+- Comments in the viewer's bar lists the marks that hold words, or answers, page after page (`comments`, in portions as
+  the search is). One leads to its place. A mark that says nothing is not in it.
+- A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 1, 2 or 4 points
   wide, round ends; a click is a dot. One finger draws and two scroll. There is no drawing from the keyboard;
   a line drawn can be picked, coloured and deleted from it. At most 50,000 points a drawing.
+- A shape is the PDF's own `Line`, with `/LE` for an arrow's head, `Square` or `Circle`: a line 1, 2 or 4 points
+  wide, and nothing in it. A picked one is held by its ends or corners. Enter puts one in the middle of what is seen,
+  and the arrow keys move it, with Shift its end. Another program's that is filled, dashed, clouded, measured or has
+  another head stays in the picture as it looks, and cannot be changed yet.
 - Text on the page is the PDF's own `FreeText` annotation, in Helvetica, which every program has: no font goes
   into the file. It has the letters of Western Europe only, and another letter is refused with which one, before
   it is on the page. `lines.rs` breaks lines, for the window too (`lay`), and is where another font would go.
@@ -83,7 +105,14 @@ with who made it, its comment and the answers to it.
   Helvetica, made bold by a line around the letters. The first line is large, and under it the day it was put
   there, if the person wants. Its size is read back from its height. The words put last are offered for the next
   place while the PDF is open. Other programs' stamps stay in the picture, and cannot be changed yet.
-- A text or a stamp on a page turned after it was put there stays in the picture as it lies, and cannot be
+- A picture is a `Stamp` annotation too, named `CommontyPicture`, whose look paints it (`photo.rs`). A JPEG goes in as
+  it is but for what its camera wrote beside it, such as where it was taken, and is turned as it was held; a PNG is
+  packed again, with what is clear in it. It is one of the person's files, or one they pick in the system's dialog: at most
+  50 MB, and 100 pictures or 200 MB in one save. Moved or made larger, it keeps its shape, and nothing of it is written
+  again. Taken off, it goes from the file as words do. The window asks for it by its place (`/<session>/<page>/mark<n>`), and
+  before the save as one held for the open PDF (`/<session>/photo/<n>`). A look that is not as ours is written stays in the
+  page's picture. JPEGs in the colours of ink, HEIC and WebP are refused.
+- A text, a stamp or a picture on a page turned after it was put there stays in the picture as it lies, and cannot be
   changed until the page is turned back.
 - A signature is a drawing too, of several lines, drawn large in a popup and put on as wide as was chosen, its foot
   where the person clicked. The last one is kept for the next place while the PDF is open, and nowhere after. The
@@ -95,7 +124,7 @@ with who made it, its comment and the answers to it.
 ## The page's own text (`retype.rs`)
 
 `typed` says which lines of a page can be changed, and `retype` changes them; the window's half is
-`app/web/shared/pdf/retype.js`, opened with Edit text under More. Tests: `tests/retype.rs`.
+`app/web/shared/pdf/retype.js`, opened with Edit text in the bar. Tests: `tests/retype.rs`.
 
 - A line is what the page writes one after another at one height. Spaces that are only left out between words are
   shown as spaces. Text in a form (`Do`), aslant, unseen, of a Type 3 font, or that does not say what it reads as is
@@ -116,7 +145,7 @@ with who made it, its comment and the answers to it.
 ## Forms
 
 `fields` says where a form is filled in and `fill` puts values there (`core/pdf/edit/src/forms.rs`); the window's
-half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has only for a PDF with a form.
+half is `app/web/shared/pdf/fill.js`, opened with Fill in, which Fill and sign has only for a PDF with a form.
 
 - Text, tick boxes, one of several, and lists. Not offered: what the form locks, passwords (they would be kept in
   the file), buttons, and signatures.
