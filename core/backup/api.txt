@@ -199,6 +199,7 @@ crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restore
 crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restored :: pub bytes: u64
 crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restored :: pub files: u64
 crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restored :: pub folders: u64
+crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restored :: pub kept: Vec<(PathBuf, PathBuf)>
 crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restored :: pub left_out: Vec<(PathBuf, String)>
 crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restored :: pub links: u64
 crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restored :: pub renamed: Vec<(String, PathBuf)>

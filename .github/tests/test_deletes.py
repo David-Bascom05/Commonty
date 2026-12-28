@@ -107,7 +107,7 @@ MAY = {
         CARRIES: "forget_account with_writes",
         "closed, not restored, and the log's time is past its last day": "expire_due",
     },
-    "core/backup/src/files.rs": {OWN: "write_whole"},
+    "core/backup/src/files.rs": {OWN: "give_name step_aside write_whole"},
     "core/backup/src/permit.rs": {"a permit for this disk as it is now: a checked backup holds all of it, or the person typed its size": "erase erase_disk"},
     "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
