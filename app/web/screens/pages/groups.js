@@ -57,7 +57,7 @@ export function groupsOf(rows, col, view, options = {}) {
 }
 
 // whether a row can be put into a group of this column
-export const canPut = (col) => ["select", "choices", "checkbox", "people", "relation", "text", "url", "number"].includes(kindOf(col));
+export const canPut = (col) => ["select", "choices", "checkbox", "people", "relation", "text", "url", "email", "phone", "number"].includes(kindOf(col));
 // what the cell is once a row goes from one group to another; from: null for a new row
 export function putInto(col, cell, from, to) {
   if (!["choices", "people", "relation"].includes(kindOf(col))) return to.value;

@@ -4,9 +4,10 @@
 "use strict";
 
 import { kindOf, toneOf } from "./grid.js";
+import { FORMATS, SHOWN } from "./numbers.js";
 
 export const KINDS = [["text", "Text", "menu"], ["number", "Number", "all"], ["select", "Select", "label"], ["choices", "Several choices", "label"], ["date", "Date", "clock"], ["checkbox", "Checkbox", "ok"],
-  ["people", "Person", "person"], ["files", "Files", "file"], ["url", "Web address", "globe"],
+  ["people", "Person", "person"], ["files", "Files", "file"], ["url", "Web address", "globe"], ["email", "Email", "mail"], ["phone", "Phone", "phone"],
   ["formula", "Formula", "code"], ["relation", "Link to another table", "link"], ["rollup", "Sum of linked rows", "team"]];
 const WAYS = [["count", "How many"], ["sum", "Sum"], ["min", "Smallest"], ["max", "Largest"], ["list", "List them"]];
 
@@ -28,7 +29,7 @@ export const columnId = (now = Date.now(), more = crypto.randomUUID().slice(0, 4
 
 export const optionsOf = (text) => [...new Set(text.split(/[\n,]/).map((o) => o.trim()).filter(Boolean))];
 
-const LATER = ["choices", "people", "files", "url"];
+const LATER = ["choices", "people", "files", "url", "email", "phone"];
 // a new column of a kind
 export const startOf = (kind) => (LATER.includes(kind) ? { type: "text", as: kind } : { type: kind });
 
@@ -50,6 +51,12 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
         const options = optionsOf(list.value), colours = Object.entries(col.colours ?? {}).filter(([o]) => options.includes(o));
         return { options, ...(col.colours ? { colours: Object.fromEntries(colours) } : {}) };
       };
+    }
+    if (col.type === "number") {
+      const format = pick("Format", FORMATS, col.format ?? ""), of = el("c-field", { label: "Full at", type: "number", value: String(col.whole ?? ""), placeholder: "100", hidden: !col.show });
+      const show = pick("Show as", SHOWN, col.show ?? "", () => { of.hidden = !show.value; });
+      more.push(format, show, of);
+      read = () => ({ format: format.value || undefined, show: show.value || undefined, whole: show.value && Number(of.value) > 0 ? Number(of.value) : undefined });
     }
     if (col.type === "formula") {
       const others = columns.filter((c) => c.id !== col.id);
@@ -89,12 +96,13 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
       more.push(of, what, way);
       read = () => ({ relation: of.value, prop: what.value, fn: way.value });
     }
+    const about = el("c-field", { label: "Description", lines: 2, value: col.about ?? "", maxlength: 500 });
     const save = async () => {
       wrong.hidden = true;
       let made;
       try {
         const { id, ...was } = col;
-        const def = { ...was, ...read(), name: name.value.trim() || KINDS.find(([k]) => k === kindOf(col))[1] };
+        const def = { ...was, ...read(), about: about.value.trim() || undefined, name: name.value.trim() || KINDS.find(([k]) => k === kindOf(col))[1] };
         made = id ?? columnId();
         await ask({ do: "db_edit", page, edits: [{ do: id ? "set_column" : "add_column", column: made, def }] });
       } catch (e) { wrong.failure = e; wrong.hidden = false; return; }
@@ -102,7 +110,7 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
       done(made);
     };
     const body = el("form", { className: "dbfield", onsubmit: (e) => { e.preventDefault(); save(); }, onkeydown: (e) => { if (e.key === "Enter" && e.target.matches("input")) { e.preventDefault(); save(); } } },
-      name, ...more, wrong, el("c-button", { label: col.id ? "Save" : "Add", onclick: save }));
+      name, ...more, about, wrong, el("c-button", { label: col.id ? "Save" : "Add", onclick: save }));
     const p = await popover(anchor(), { label: col.id ? `Column ${col.name}` : "New column", body, className: "pages-pop" });
     name.input.focus();
     name.input.select();
@@ -125,7 +133,7 @@ export function fields({ ask, fail, el, menu, popover, picker, edit, tables, toa
     add: (anchor, page, columns, done) => menu(anchor(), KINDS.map(([type, label, icon]) => ({ label, icon, onpick: () => panel(anchor, page, { ...startOf(type), name: "" }, columns, done) })), { label: "New column" }),
     // sorted: null, "up" or "down"; filter: one on it; more: what else can be done with it in this view
     change: (anchor, page, col, columns, { sorted, sort, filter, done, more = [] }) => menu(anchor(), [
-      ...(col.id === "name" || col.unknown ? [] : [{ label: ["select", "choices", "formula", "relation", "rollup"].includes(kindOf(col)) ? "Change" : "Rename", icon: "pen", onpick: () => panel(anchor, page, col, columns, done) },
+      ...(col.id === "name" || col.unknown ? [] : [{ label: "Change", icon: "pen", onpick: () => panel(anchor, page, col, columns, done) },
         ...(["select", "choices"].includes(kindOf(col)) ? [{ label: "Colours", icon: "tone", onpick: () => colours(anchor, page, col, done) }] : []), "-"]),
       { label: "Sort up", hint: "A to Z", checked: sorted === "up", onpick: () => sort(sorted === "up" ? null : "up") },
       { label: "Sort down", hint: "Z to A", checked: sorted === "down", onpick: () => sort(sorted === "down" ? null : "down") },

@@ -217,6 +217,34 @@ mod tests {
 
     // A table with all of that, opened by 0.14 and by the main of 2026-12-26, which know
     // none of it: a row more (and a sort, in main's), and the view as it was
+    // and all its columns can say of themselves, with two kinds an older app does not know
+    fn price() -> Value { json!({ "name": "Cost", "type": "number", "format": "eur", "show": "bar", "whole": 12.5, "about": "With tax" }) }
+    fn more() -> Value {
+        json!([{ "do": "set_column", "column": "n", "def": price() }, { "do": "add_column", "column": "ze", "def": { "name": "Mail", "type": "text", "as": "email" } }, { "do": "add_column", "column": "zp", "def": { "name": "Phone", "type": "text", "as": "phone" } },
+            { "do": "set_cell", "row": "r1", "prop": "ze", "value": "ann@example.org" }, { "do": "set_cell", "row": "r1", "prop": "zp", "value": "+45 12 34 56 78" }])
+    }
+
+    #[test]
+    fn a_column_says_how_its_numbers_are_shown() {
+        let mut p = Pages::new([7; 32]);
+        let db = costs(&mut p);
+        edit(&mut p, &db, more()).unwrap();
+        // one of a later version is kept
+        for ok in [json!({ "format": "cowries" }), json!({ "show": "stars" }), json!({ "about": "é".repeat(500) })] {
+            let mut def = price();
+            def.as_object_mut().unwrap().extend(ok.as_object().unwrap().clone());
+            edit(&mut p, &db, json!([{ "do": "set_column", "column": "n", "def": def }])).unwrap();
+            let r = view(&mut p, &db, Value::Null);
+            let c = r["columns"].as_array().unwrap().iter().find(|c| c["id"] == "n").unwrap();
+            for (k, v) in def.as_object().unwrap() { assert_eq!(&c[k], v); }
+        }
+        for bad in [json!({ "format": 1 }), json!({ "format": "<b>" }), json!({ "show": "x".repeat(17) }), json!({ "whole": 0 }), json!({ "whole": "9" }), json!({ "about": 3 }), json!({ "about": "x".repeat(501) })] {
+            let mut def = price();
+            def.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(edit(&mut p, &db, json!([{ "do": "set_column", "column": "n", "def": def }])).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn an_older_app_keeps_how_a_view_is_drawn() {
         for (saved, sort) in [(&include_bytes!("../tests/drawn-0.14.json")[..], Value::Null), (include_bytes!("../tests/drawn-main.json"), json!([{ "prop": "n" }]))] {
@@ -229,6 +257,13 @@ mod tests {
             let r = view(&mut p, &db, Value::Null);
             for (k, v) in drawn().as_object().unwrap() { assert_eq!(part(&r["views"][0], k), v, "{k}"); }
             assert_eq!((names(&r), &r["views"][0]["sort"]), (vec!["Tiles"], &sort));
+            // (main's code gave the column another name, as its window does; 0.14 has no way to)
+            let of = |id: &str| r["columns"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+            let mut n = price();
+            n["id"] = json!("n");
+            if !sort.is_null() { n["name"] = json!("Price"); }
+            assert_eq!((of("n"), &of("ze")["as"], &of("zp")["as"]), (n, &json!("email"), &json!("phone")));
+            assert_eq!((&r["rows"][0]["cells"]["ze"], &r["rows"][0]["cells"]["zp"]), (&json!("ann@example.org"), &json!("+45 12 34 56 78")));
             edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": { "filter": null } }])).unwrap();
             assert!(names(&view(&mut p, &db, Value::Null)).contains(&"Older"), "the row it added");
         }
@@ -240,6 +275,7 @@ mod tests {
         let mut p = Pages::new(ma.device());
         let db = costs(&mut p);
         edit(&mut p, &db, json!([{ "do": "set_view", "view": "first", "set": drawn() }])).unwrap();
+        edit(&mut p, &db, more()).unwrap();
         p.push(&mut ma).unwrap();
         let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
         std::fs::write(std::env::var("DRAWN").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();

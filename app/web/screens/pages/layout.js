@@ -78,5 +78,6 @@ export function summed(how, col, rows) {
     "filled%": () => part(cells.filter((v) => !nothing(v)).length), "empty%": () => part(cells.filter(nothing).length),
     "on%": () => part(cells.filter((v) => v === true).length), "off%": () => part(cells.filter((v) => v !== true).length),
   }[how]();
-  return { label: percent ? label.replace(", percent", "") : label, value, percent };
+  // `own`: in what the column counts, not a number of rows
+  return { label: percent ? label.replace(", percent", "") : label, value, percent, own: ["sum", "average", "median", "min", "max", "range"].includes(how) };
 }

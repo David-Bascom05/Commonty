@@ -24,6 +24,7 @@ import { ticked } from "./ticked.js";
 import { columnId, fields } from "./fields.js";
 import { files, isOwn, ownName } from "./files.js";
 import { addressIn, filling, goes, joined, kindOf, namesOf, toneOf } from "./grid.js";
+import { dressed, mailIn, part, phoneIn, words as inWords } from "./numbers.js";
 import { besideOf, heldOf, hidden, laid, NARROW, ordered, partsOf, placed, summed, sumsOf, WIDE, wideOf } from "./layout.js";
 import { BY, canGroup, SCALES } from "./groups.js";
 import { TONES } from "../../shared/kit/tones.js";
@@ -299,6 +300,7 @@ function cellSeen(col, v, state) {
   if (kindOf(col) === "choices") return v.length ? el("span", { className: "dbtags" }, ...v.map((o) => tag(col, o))) : null;
   if (col.type === "relation") return linkedTo(state, col, v).join(", ") || null;
   if (col.type === "checkbox") return v ? `✓ ${col.name}` : null;
+  if (dressed(col)) return inWords(col, v);
   if (v.date != null) return new Date(v.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return namesOf(v).join(", ") || null;
 }
@@ -405,17 +407,29 @@ function cellInput(page, col, row, state) {
     return save(v === "" ? null : form === "number" ? Number(v) : form === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
   };
   // (words over several lines where the view wraps the column)
-  const wraps = form === "text" && kind !== "url" && state.wraps?.[col.id];
+  const wraps = form === "text" && !LINKED[kind] && state.wraps?.[col.id];
   const i = el(wraps ? "textarea" : "input", { ...(wraps ? { rows: 1 } : { type: form }), ariaLabel: col.name, onchange: take,
     // saved at a pause too, so that none waits for the person to leave it (half a date is none)
     oninput: () => { cells.open = take; if (wraps) { if (i.value.includes("\n")) i.value = i.value.replace(/\s*\n\s*/g, " "); tall(i); } bare(); clearTimeout(pause); if (form !== "date") pause = setTimeout(() => { if (cells.open === take && !i.validity.badInput) take(); }, 1000); } });
   // WebKit writes today into a date field that has none
-  const bare = () => { i.classList.toggle("nodate", form === "date" && !i.value); if (to) to.hidden = !addressIn(i.value); };
-  const to = kind === "url" ? el("c-iconbutton", { icon: "globe", size: "small", label: "Open the address", onclick: () => ask({ do: "open_link", url: addressIn(i.value) }).catch(fail) }) : null;
+  const bare = () => { i.classList.toggle("nodate", form === "date" && !i.value); if (to) to.hidden = !LINKED[kind].at(i.value); if (seen) seenAs(seen, col, i.value === "" ? null : Number(i.value)); };
+  const l = LINKED[kind], to = l ? el("c-iconbutton", { icon: l.icon, size: "small", label: l.label, onclick: () => l.go(l.at(i.value)) }) : null;
+  const seen = dressed(col) ? el("span", { className: "dbseen", ariaHidden: "true" }) : null;
   // (not over what has been typed since)
   put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = form === "date" ? dayOf(v) : (v ?? ""); had = i.value; bare(); };
   put(cell);
-  return to ? el("div", { className: "dburl" }, i, to) : i;
+  return to ? el("div", { className: "dburl" }, i, to) : seen ? el("div", { className: "dbnum" }, i, seen) : i;
+}
+// the columns of words that lead somewhere: what in them does, and where to
+const LINKED = {
+  url: { icon: "globe", label: "Open the address", at: addressIn, go: (url) => ask({ do: "open_link", url }).catch(fail) },
+  email: { icon: "mail", label: "Write an email", at: mailIn, go: (to) => go("compose", { to }) },
+  phone: { icon: "copy", label: "Copy the number", at: phoneIn, go: (n) => navigator.clipboard.writeText(n).then(() => toast("Number copied"), () => fail("Could not copy")) },
+};
+// a number as its column shows it, over the field while nobody is in it
+function seenAs(at, col, n) {
+  const p = part(col, n), text = inWords(col, n);
+  at.replaceChildren(...(p === null ? [] : [el("i", { className: col.show === "ring" ? "dbring" : "dbpart", style: `--p:${p}%` })]), el("span", { text }));
 }
 
 // a field of several lines is as tall as its words
@@ -739,7 +753,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     const i = state.laid.findIndex((x) => x.id === c.id), wide = () => Math.round(cellsOf(c.id)[0].getBoundingClientRect().width), by = (n) => keep({ [`wide/${c.id}`]: Math.min(WIDE, Math.max(NARROW, wide() + n)) });
     return [
       { label: "Count or sum", onpick: () => sums(anchor, c) },
-      ...(["number", "date", "checkbox", "url"].includes(kindOf(c)) ? [] : [{ label: "Wrap text", checked: now().wrap?.[c.id] === true, onpick: () => keep({ [`wrap/${c.id}`]: now().wrap?.[c.id] ? null : true }) }]),
+      ...(["number", "date", "checkbox"].includes(c.type) || LINKED[kindOf(c)] ? [] : [{ label: "Wrap text", checked: now().wrap?.[c.id] === true, onpick: () => keep({ [`wrap/${c.id}`]: now().wrap?.[c.id] ? null : true }) }]),
       ...(i > 0 ? [{ label: "Freeze up to here", checked: now().freeze === c.id, onpick: () => keep({ freeze: now().freeze === c.id ? null : c.id }) }] : []),
       { label: "Width", onpick: () => openMenu(anchor(), [{ label: "Wider", onpick: () => by(60) }, { label: "Narrower", onpick: () => by(-60) }, ...(wideOf(now(), c.id) ? [{ label: "Usual width", onpick: () => keep({ [`wide/${c.id}`]: null }) }] : [])], { label: `Width of ${c.name}` }) },
       ...(i > 0 ? [{ label: "New column left", onpick: () => insert(anchor, c, false) }] : []), { label: "New column right", onpick: () => insert(anchor, c, true) },
@@ -757,7 +771,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     const all = state.laid.map((c) => [c, v.sum?.[c.id] ? summed(v.sum[c.id], c, rows) : null]);
     if (!all.some(([, x]) => x)) return null;
     return el("tfoot", {}, el("tr", {}, ...all.map(([c, x]) => el("td", sizeOf(v, c), x ? el("button", { type: "button", className: "dbsum", ariaHasPopup: "menu", dataset: { sum: c.id }, onclick: () => sums(() => area.querySelector(`[data-sum="${CSS.escape(c.id)}"]`) ?? area, c) }, // the foot of a table, which the kit has not
-      el("span", { text: x.label }), el("b", { text: x.value === null ? "–" : typeof x.value === "number" ? `${x.value.toLocaleString()}${x.percent ? "%" : ""}` : cellSeen(c, x.value, state) })) : null)), el("td", {})));
+      el("span", { text: x.label }), el("b", { text: x.value === null ? "–" : typeof x.value === "number" ? (x.own && c.format ? inWords(c, x.value) : `${x.value.toLocaleString()}${x.percent ? "%" : ""}`) : cellSeen(c, x.value, state) })) : null)), el("td", {})));
   };
   const sizeOf = (v, c) => { const w = wideOf(v, c.id), wrap = v.wrap?.[c.id] === true; return { className: `${w ? "sized" : ""}${wrap ? " wraps" : ""}`.trim(), ...(w ? { style: `--w:${w}px` } : {}) }; };
   // what only a table that stands on the screen knows: how tall its words are, and where
@@ -814,7 +828,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] :is(.dbsort, .plain-btn)`) ?? area;
     const headRow = () => el("tr", {}, ...cols.map((c) => el("th", { scope: "col", dataset: { column: c.id }, ...sizeOf(v, c) },
       c.id === "name" ? rowsOn.all() : null,
-      el("div", { className: "dbhead" }, headOf(el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
+      el("div", { className: "dbhead" }, headOf(el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu", title: c.about ?? "",
         onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, filter: () => filterOn(c), more: state.mode === "table" ? inView(() => heads(c.id), c) : [], sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
       c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null), c), edgeOf(c)))),
     el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
@@ -1267,6 +1281,7 @@ async function pastTable(b) {
   const { holder, first } = databaseBox(b.page, true), d = await first();
   holder.querySelector(".dbbar").remove();
   for (const x of holder.querySelectorAll(".dburl c-iconbutton, .dbedge, .dbtick")) x.remove();
+  for (const x of holder.querySelectorAll("td .dbnum")) { const s = x.querySelector(".dbseen"); s.className = "dbval dbseen"; s.ariaHidden = null; x.replaceWith(s); }
   for (const x of holder.querySelectorAll("td .dbpick")) x.replaceWith(el("span", { className: "dbval" }, ...x.childNodes));
   for (const x of holder.querySelectorAll("td :is(input, textarea)")) {
     const text = x.type === "checkbox" ? (x.checked ? "✓" : "") : x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;

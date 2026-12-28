@@ -85,6 +85,7 @@ fn column_ok(def: &Value) -> Result<(), String> {
         if !def["fn"].as_str().is_some_and(|f| ROLLUPS.contains(&f)) { return Err("a rollup counts, sums, finds the least or most, or lists".into()); }
     }
     if !kinds::known(def) { return Err("not a column type".into()); }
+    kinds::shown_ok(def)?;
     kinds::options_ok(def)
 }
 

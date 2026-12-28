@@ -239,6 +239,13 @@
 .pages-screen .dbsum:hover { background: var(--panel); }
 .pages-screen .dburl { display: flex; align-items: center; min-width: 0; }
 .pages-screen .dburl input { flex: 1; min-width: 0; }
+.pages-screen .dbnum { position: relative; }
+.pages-screen .dbnum input[type]:not(:focus) { color: transparent; }
+.pages-screen .dbnum input:focus + .dbseen { visibility: hidden; }
+.pages-screen .dbnum .dbseen { position: absolute; inset: 0; pointer-events: none; }
+.pages-screen .dbseen { display: flex; align-items: center; gap: 8px; padding: 0 12px; overflow: hidden; white-space: nowrap; color: var(--ink); }
+.pages-screen .dbpart { flex: 1; min-width: 32px; max-width: 120px; height: 6px; border-radius: 3px; background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 / var(--p) 100%, var(--line); }
+.pages-screen .dbring { flex: none; width: 16px; height: 16px; border-radius: 50%; background: radial-gradient(var(--paper) 4px, transparent 5px), conic-gradient(var(--accent) var(--p), var(--line) 0); }
 .pages-screen .dbtags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .pages-screen .dbtable tr.over td { box-shadow: inset 0 0 0 1px var(--accent); }
 .pages-screen .pthen .dbgrip { display: none; }

@@ -8,13 +8,24 @@ use super::*;
 use commonty_pages_core::formula::Value as Cell;
 
 pub(super) const CHOICES: &str = "choices";
-const AS: &[&str] = &[CHOICES, "people", "url", "files"];
+const AS: &[&str] = &[CHOICES, "people", "url", "files", "email", "phone"];
 const MOST: usize = 50;
 
 /// Whether this version knows what the column is: it writes nothing into one it does not
 pub(super) fn known(def: &Value) -> bool {
     let kind = def["type"].as_str().unwrap_or_default();
     db::TYPES.contains(&kind) && (def["as"].is_null() || (kind == "text" && def["as"].as_str().is_some_and(|a| AS.contains(&a))))
+}
+
+/// What a column says of itself besides its kind: how its numbers are shown (numbers.js has the
+/// ways; one of a later version is kept, and shown as the number) and what it is for
+pub(super) fn shown_ok(def: &Value) -> Result<(), String> {
+    let word = |k: &str| def[k].is_null() || def[k].as_str().is_some_and(|s| s.len() <= 16 && s.bytes().all(|b| b.is_ascii_lowercase()));
+    if !word("format") || !word("show") || !(def["whole"].is_null() || def["whole"].as_f64().is_some_and(|n| n > 0.0 && n.is_finite())) {
+        return Err("not a way to show numbers".into());
+    }
+    if !(def["about"].is_null() || def["about"].as_str().is_some_and(|a| a.chars().count() <= 500)) { return Err("a column's description has up to 500 characters".into()); }
+    Ok(())
 }
 
 /// The options of a column that has them, and the colours chosen for some
