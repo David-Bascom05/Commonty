@@ -95,6 +95,12 @@ fn records(a: &mut dyn Area) -> Vec<(crate::record::Key, RunRecord)> {
         .collect()
 }
 
+// The newest valid record of each run in a place
+pub fn newest(a: &mut dyn Area, owner: &crate::record::Key, repo: &str, signers: &commonty_storage::keys::Signers) -> BTreeMap<String, RunRecord> {
+    let all = records(a).into_iter().filter(|(_, r)| r.valid(owner, repo, signers)).collect();
+    newest_runs(all).into_iter().map(|(k, (_, r))| (k, r)).collect()
+}
+
 // The runs of a repository, newest record of each, valid only (deleted
 // ones included, so a caller sees what was taken away)
 pub fn runs(c: &mut dyn Storage, repo: &str) -> Result<BTreeMap<String, RunRecord>, String> {
@@ -103,11 +109,7 @@ pub fn runs(c: &mut dyn Storage, repo: &str) -> Result<BTreeMap<String, RunRecor
     let (meta, public) = locate(c, repo);
     meta.ok_or("no such repository")?;
     let mut a = area(c, repo, public);
-    let all = records(a.as_mut())
-        .into_iter()
-        .filter(|(_, r)| r.valid(&owner, repo, &signers))
-        .collect();
-    Ok(newest_runs(all).into_iter().map(|(k, (_, r))| (k, r)).collect())
+    Ok(newest(a.as_mut(), &owner, repo, &signers))
 }
 
 // Stores a run's outputs and its record. Logs are masked first (`secrets`:
@@ -227,6 +229,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Resu
     if old.deleted {
         return Ok(());
     }
+    let held = crate::left_out::none(c, repo, public, "Deleting the run", None)?;
     let rec = RunRecord {
         seq: old.seq + 1,
         deleted: true,
@@ -238,15 +241,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Resu
     }
     .sign(c.device_key().as_ref());
     let b = rec.encode();
-    let kept: BTreeSet<String> = all
-        .values()
-        .filter(|r| r.run != run && !r.deleted)
-        .flat_map(|r| r.outputs.iter().map(|o| o.oid.clone()))
-        .chain(crate::repo::named_objects(c, repo)?)
-        .chain(crate::releases::list(c, repo)?.into_iter().flat_map(|r| r.assets.into_iter().map(|a| a.oid)))
-        .chain(crate::caches::list(c, repo)?.into_iter().map(|e| e.oid))
-        .chain(crate::packages::named(c, repo)?)
-        .collect();
+    let kept = held.named(c, repo, public, &|dir, name| dir == "ci" && name == run)?;
     let mut a = area(c, repo, public);
     a.put_all(None, &[(format!("ci/{}", hex(&id_of(&b))), b)])?;
     let mut drops = Vec::new();
