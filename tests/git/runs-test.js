@@ -18,7 +18,7 @@ let page = { workflow, name: "Tests", going: true, began: t, state: "failing", j
   { id: "docs", needs: ["build"], state: "skipped", why: null, legs: [] },
   { id: "deploy", needs: ["build", "test", "lint", "docs"], state: "waiting", why: null, legs: [] }] };
 const steps = [{ name: "Set up", conclusion: "success", ms: 4200, text: "$ make deps\nneedle one\n", cut: false },
-  { name: "Test", conclusion: "failure", ms: 61000, text: `$ make test\n${Array.from({ length: 1200 }, (_, i) => `row ${i}`).join("\n")}\n<img src=x onerror="window.pwned=1"> Needle two\nExit code 2\n`, cut: true }];
+  { name: "Test", conclusion: "failure", ms: 61000, text: `$ make test\n${Array.from({ length: 1200 }, (_, i) => `row ${i}`).join("\n")}\n::error file=src/beds.js,line=12,title=Beds::<img src=y onerror="window.pwned=2"> too few beds%0Aplant more\n::warning file=/tmp/x::dry\n<img src=x onerror="window.pwned=1"> Needle two\nExit code 2\n`, cut: true }];
 const answers = {
   repo: async (o, r) => ({ name: r, defaultBranch: "main", public: false }),
   runs: async () => [{ commit, workflow, live: true, conclusion: "failed" }, { commit, workflow, job: "build", conclusion: "success", started: t, finished: t + 80, run: "r1", outputs: [] }],
@@ -53,6 +53,15 @@ try {
   is(all('.log-step[aria-expanded="true"] .name').map((n) => n.textContent).join(), "Test", "and its failed step");
   is(window.pwned, undefined, "a log runs nothing");
   is(all(".log-lines img").length, 0, "a log is text");
+  is(all(".log-told li").length, 2, "what it told of");
+  is(all(".log-told .words")[0].textContent, 'Beds<img src=y onerror="window.pwned=2"> too few beds\nplant moresrc/beds.js:12', "an error, as text");
+  is(all(".log-told a").map((a) => a.getAttribute("href")).join(), to.blob("david", "garden", commit, "src/beds.js"), "only a file of the repository is led to");
+  all(".log-step")[1].click();
+  await press("Show in log");
+  is(work.querySelector("mark.current")?.textContent, 'Error: <img src=y onerror="window.pwned=2"> too few beds', "its place in the log");
+  const seen = work.querySelector("mark.current").getBoundingClientRect();
+  is(seen.top >= 0 && seen.bottom <= innerHeight, true, "is in sight");
+  is(all('.log-step[aria-expanded="true"]').length, 1, "with its step open");
   const input = work.querySelector(".log-find input");
   input.value = "needle";
   input.dispatchEvent(new Event("input", { bubbles: true }));

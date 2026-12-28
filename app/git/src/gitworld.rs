@@ -390,7 +390,8 @@ impl World {
         let commit = said["commits"][0]["id"].as_str().ok_or("no commit")?.to_string();
         self.run(Action::RunAgain { repo: repo.into(), commit: commit.clone(), workflow: RUN_WORKFLOW.into(), all: true })?;
         self.job_done(repo, "build", true, &step("Build", "success", "make", "Compiling garden\n"))?;
-        let lines: String = (1..=900).map(|i| if i == 700 { "row 700: beans are late\n".into() } else { format!("row {i}: ok\n") }).collect();
+        let lines: String = (1..=900).map(|i| if i == 700 { "row 700: beans are late\n".into() } else { format!("row {i}: ok\n") }).collect::<String>()
+            + "::error file=README.md,line=1,title=Garden::the beds are dry\n";
         let log = step("Set up", "success", "make deps", "Beans fetched\n") + &step("Test", "failure", "make test", &lines);
         self.job_done(repo, "test (linux)", false, &log)?;
         Ok(commit)
