@@ -55,6 +55,8 @@ static OPENING: Mutex<()> = Mutex::new(());
 /// with the device's storage behind it).
 pub(crate) trait Backend: Send + Sync {
     fn range(&self, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>;
+    /// Whether the network is there: asked once a read failed.
+    fn up(&self) -> bool { true }
 }
 
 struct Bytes {
@@ -69,7 +71,7 @@ impl RangeSource for Bytes {
     fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
         let mut done = 0;
         while done < buf.len() && at + (done as u64) < self.size {
-            let (got, _) = self.backend.range(&self.track, self.q, at + done as u64, (buf.len() - done) as u64).map_err(std::io::Error::other)?;
+            let (got, _) = crate::music_remote::unless_away(&|| self.backend.up(), || self.backend.range(&self.track, self.q, at + done as u64, (buf.len() - done) as u64).map_err(crate::music_remote::unread))?;
             if got.is_empty() { break; }
             buf[done..done + got.len()].copy_from_slice(&got);
             done += got.len();
@@ -85,7 +87,7 @@ struct Handle {
 }
 impl FileHandle for Handle {
     fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> {
-        let (_, size) = self.backend.range(&self.track, self.q, 0, 1).map_err(std::io::Error::other)?;
+        let (_, size) = crate::music_remote::unless_away(&|| self.backend.up(), || self.backend.range(&self.track, self.q, 0, 1).map_err(crate::music_remote::unread))?;
         Ok(Arc::new(Bytes { backend: self.backend.clone(), track: self.track.clone(), q: self.q, size }))
     }
 }
@@ -116,7 +118,7 @@ pub(crate) struct Maker {
 impl Items for Maker {
     fn item(&self, r: &TrackRef) -> Result<Item, PlayError> {
         // a podcast episode: from the web by ranges, nothing of the library in it
-        if r.space == crate::music_podcast::SPACE { return self.ready.as_ref().and_then(|s| crate::music_podcast::item(r, s)).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
+        if r.space == crate::music_podcast::SPACE { return self.ready.as_ref().and_then(|s| crate::music_podcast::item(r, s, &crate::music_remote::net_of(s.device()))).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
         let lib = self.lib.read().unwrap_or_else(|e| e.into_inner());
         if r.space != lib.space() { return Err(PlayError::Unsupported("a track of another library".into())); }
         let track: Track = lib.track(&r.id).cloned().ok_or_else(|| PlayError::Broken("no such track".into()))?;
@@ -144,6 +146,12 @@ impl Backend for DeviceBackend {
         device.unlocked_here()?;
         let got = self.lib.read().unwrap_or_else(|e| e.into_inner()).track_range(&Store(&device), track, q, start, len);
         got
+    }
+    // locked, it is not the network that is missing
+    fn up(&self) -> bool {
+        use tauri::Manager;
+        let device = self.app.state::<Device>();
+        device.unlocked_here().is_err() || crate::music_remote::up_of(&device)()
     }
 }
 
@@ -1015,6 +1023,7 @@ impl MusicExt for Device {
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player(self)?;
                 if !shelf.still_pressed(press) { return Err("something else was chosen since".into()); }
+                crate::music_podcast::Ready::pressed(&sitting, refs.get(start).map_or("", |r| &r.id));
                 p.set_queue_since(queue, start, pressed).map_err(refused)?;
                 keep_queue(self, o.lib.clone(), refs.into_iter().filter(|r| r.space == ME).map(|r| r.id).collect());
                 if let Some(f) = &record { let _ = shelf.has_played(f); }
@@ -1323,11 +1332,10 @@ impl MusicExt for Device {
                 use crate::music_podcast::Ready as _;
                 if action["next"] == true {
                     let snap = player(self)?.snapshot();
-                    // each by itself: the second does not wait for the first; one not there is asked for by the press
-                    for (_, r) in snap.order.iter().skip(snap.at + 1).take(NEXT_AHEAD).filter_map(|&i| sitting.get(&snap.queue.get(i)?.id)) {
-                        sitting.ahead(&r);
-                        self.behind("music", move |_| { let _ = r.warm(); });
-                    }
+                    // one after the other, behind the song that plays; one not there yet is asked for by the press
+                    let next: Vec<_> = snap.order.iter().skip(snap.at + 1).take(NEXT_AHEAD).filter_map(|&i| Some(sitting.get(&snap.queue.get(i)?.id)?.1)).collect();
+                    for r in &next { sitting.ahead(r); }
+                    self.behind("music", move |_| for r in next { let _ = r.warm_behind(); });
                     return Ok(json!({ "ok": true }));
                 }
                 let (shelf, source, id, song) = (shelf(self, &sitting)?, word(action, "source")?.to_string(), word(action, "id")?.to_string(), action["song"].as_str().map(str::to_string));
@@ -1338,11 +1346,12 @@ impl MusicExt for Device {
             Some("cataloguePlay") => {
                 let shelf = shelf(self, &sitting)?;
                 let press = shelf.press();
-                let (page, songs) = shelf.streams(word(action, "source")?, word(action, "id")?)?;
+                let (page, songs) = shelf.streams_when_back(word(action, "source")?, word(action, "id")?, &*crate::music_remote::up_of(self), &|| sitting.now() && shelf.still_pressed(press))?;
                 let (refs, start) = crate::catalogue::ready(&page, &songs, action["song"].as_str(), &sitting)?;
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player(self)?;
                 if !shelf.still_pressed(press) { return Err("something else was chosen since".into()); }
+                crate::music_podcast::Ready::pressed(&sitting, refs.get(start).map_or("", |r| &r.id));
                 p.set_queue_since(queue, start, pressed).map_err(refused)?;
                 // it plays: a list of what was played that cannot be written does not stop it
                 let _ = shelf.has_played(&page.found);
@@ -1364,7 +1373,7 @@ impl MusicExt for Device {
                 let (first, from, mut pool) = if let Some(id) = action["track"].as_str() {
                     (TrackRef::new(ME, id), From::Own(id.into()), None)
                 } else if action["id"].is_string() {
-                    let (page, mut songs) = shelf.streams(word(action, "source")?, word(action, "id")?)?;
+                    let (page, mut songs) = shelf.streams_when_back(word(action, "source")?, word(action, "id")?, &*crate::music_remote::up_of(self), &|| sitting.now() && shelf.still_pressed(press))?;
                     let at = match action["song"].as_str() { Some(id) => songs.iter().position(|(s, _)| s.id == id).ok_or("that song is not there any more")?, None => 0 };
                     if at >= songs.len() { return Err("nothing in it plays here".into()); }
                     let song = songs.swap_remove(at);
@@ -1383,6 +1392,7 @@ impl MusicExt for Device {
                 let queue = LockedQueue::build(&maker(), std::slice::from_ref(&first)).map_err(|e| e.to_string())?;
                 let p = player(self)?;
                 if !shelf.still_pressed(press) { return Err("something else was chosen since".into()); }
+                crate::music_podcast::Ready::pressed(&sitting, &first.id);
                 p.set_queue_since(queue, 0, pressed).map_err(refused)?;
                 let of = p.alive();
                 // what was pressed counts as played; one that cannot be written stops nothing

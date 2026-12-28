@@ -26,6 +26,8 @@ sha1 = "0.11"
 hkdf = "0.13"
 rsa = "0.10"
 argon2 = "0.5"
+# a passkey signs with P-256 (extension.md); already in the tree with core/feed
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
 # the system's randomness as rsa 0.10's key generation takes it
 getrandom-sys = { package = "getrandom", version = "0.4", features = ["sys_rng"] }
 # imports (passwords.md, Import): zip entries (1Password, Bitwarden's zip

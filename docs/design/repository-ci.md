@@ -278,9 +278,9 @@ beside their release reports).
 ## VM tests
 
 GitHub is the gate for the VM tests (`vm-test-run-*` checks).
-[vm.yml](../../.github/workflows/vm.yml) runs each in a job of its own on a
-GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM), sixteen at a time
-so that four of the account's twenty machines stay for the other workflows.
+[vm.yml](../../.github/workflows/vm.yml) runs them on at most twelve
+GitHub-hosted `ubuntu-24.04` runners (4 vCPUs, 16 GB, KVM), several on each, so
+that eight of the account's twenty machines stay for the other workflows.
 KVM is opened to Nix's build users by a udev rule and `kvm` is in Nix's
 `system-features`. Which tests a run starts is in [ci.md](ci.md), Pull request
 checks of this repository. [check.yml](../../.github/workflows/check.yml)
@@ -333,7 +333,8 @@ systemd scope that delegates its cgroup (`Delegate=yes`): the test's
 derivation does nothing but run that driver, which the job checks
 (`vm-plan.py only_runs_its_driver`), so the same derivation is the same run, `nspawn`
 included (the driver's own, from Nix). It does so after loading the
-runner's ZFS module and installing machined (`systemd-container`); nspawn
+runner's ZFS module and installing machined (`systemd-container`), and destroys the pool the test
+before left in the host's kernel; nspawn
 registers the container with machined, which delegates the container's
 cgroup in turn. The container gets the host's `/dev/kvm`, `/dev/net/tun`,
 `/dev/zfs`, `/sys/module` (libzfs reads the module's version there) and

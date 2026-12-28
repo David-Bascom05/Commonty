@@ -5,7 +5,11 @@ mod monty;
 mod agent_kept;
 mod agenttest;
 mod background;
+#[cfg(desktop)]
+pub mod clipboard;
 mod commands;
+#[cfg(desktop)]
+mod copying;
 mod page_export;
 mod doortest;
 mod explain;
@@ -29,6 +33,7 @@ mod webdata;
 mod walk_org;
 mod walk_files;
 mod walk_games;
+mod walk_people;
 mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
@@ -46,6 +51,7 @@ mod backups;
 #[cfg(desktop)]
 mod backupstest;
 mod projects;
+mod walk_ai;
 mod save;
 mod walk_movies;
 mod walk_music;
@@ -128,6 +134,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::ai,
         commands::crash,
         commands::backups,
         commands::buckets,
@@ -135,6 +142,7 @@ fn handler() -> Handler {
         commands::git_save,
         commands::projects,
         commands::passwords,
+        commands::people,
         commands::explain,
         commands::files,
     ]);
@@ -260,7 +268,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, and Files, uploads.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, an open page, attach.rs, a game server's mods, games_mods.rs, and Files, uploads.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
@@ -269,6 +277,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                 tauri::DragDropEvent::Drop { paths, .. } => {
                     let device = window.state::<Device>();
                     movies::dropped(&device, paths.clone());
+                    commonty_app_games::games_mods::dropped(&device, paths.clone());
                     commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
                     device.upload_dropped(paths.clone());
                     "'dropped'"
@@ -295,6 +304,8 @@ const TEST_MODES: [&str; 5] = ["--walk", "--frame-test", "--agent-test", "--door
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     smoke::began();
+    // before a thread or a process of the window's begins
+    commonty_app_device::openfiles::raise();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
     commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);
@@ -493,6 +504,7 @@ pub fn run() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
+            services::tell_ai(app.handle().clone());
             // Passwords' server, where it was set up and turned on (passwords.md)
             commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
@@ -710,6 +722,9 @@ pub fn run() {
         .run(|_, event| {
             if let tauri::RunEvent::Exit = event {
                 commonty_app_files::stop();
+                // a password copied goes with the app
+                #[cfg(desktop)]
+                clipboard::take();
             }
         });
 }

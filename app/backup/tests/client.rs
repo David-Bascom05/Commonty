@@ -117,7 +117,7 @@ fn a_backup_of_folders_comes_back_whole_on_another_device() {
     let names = [b"docs".to_vec(), b"a.txt".to_vec()];
     let e = find(&s, &old.roots[0], &names).unwrap().unwrap();
     let dir = origin(&old.roots[0].path, &names).unwrap();
-    assert_eq!(path_bytes(&dir), path_bytes(&w.dir.path().join("home/docs")));
+    assert_eq!(path_bytes(&dir), path_bytes(&w.dir.path().join("home").join("docs")));
     assert!(restore_entry(&s, &e, &dir, Put::Back).unwrap().whole());
     assert_eq!(std::fs::read(w.dir.path().join("home/docs/a.txt")).unwrap(), b"hello");
 }
