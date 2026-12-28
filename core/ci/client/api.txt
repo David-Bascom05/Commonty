@@ -63,6 +63,7 @@ crate: pub fn verify_input(signed: &Signed, key: &VerifyingKey) -> Result<Input,
 crate: pub mod b64
 crate: pub mod blob
 crate: pub mod oidc
+crate: pub mod pack
 crate: pub mod private
 crate: pub mod public
 crate: pub mod start
@@ -82,6 +83,50 @@ crate::oidc: pub struct GrantFor<'a> :: pub expires: u64
 crate::oidc: pub struct GrantFor<'a> :: pub job: &'a str
 crate::oidc: pub struct GrantFor<'a> :: pub now: u64
 crate::oidc: pub struct GrantFor<'a> :: pub placed: bool
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Environment(String)
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: RunAgain
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: RunFailedAgain
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Ask :: Stop
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Flow
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Flow :: pub context: Context
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Flow :: pub file: Vec<u8>
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Flow :: pub path: String
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Flow :: pub stop_on_failure: bool
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Order
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Order :: pub ask: Ask
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Order :: pub repository: String
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Order :: pub run: String
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Order :: pub sequence: u64
+crate::pack: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Order :: pub signer: [u8; 32]
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub actions: Option<Lock>
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub flows: Vec<Flow>
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub key: Option<[u8; 32]>
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub sequence: u64
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub source: Option<Source>
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub standing: bool
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Pack :: pub warrant: Warrant
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub digest: String
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub key: [u8; 32]
+crate::pack: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub length: u64
+crate::pack: impl Drop for Pack
+crate::pack: impl Order
+crate::pack: impl Order :: pub fn sign(mut self, device: &dyn Subject) -> Result<Vec<u8>, String>
+crate::pack: impl Order :: pub fn take(bytes: &[u8], warrant: &Warrant, here: &Here) -> Result<Order, String>
+crate::pack: impl Pack
+crate::pack: impl Pack :: pub fn public(&self, device: &dyn Subject) -> Result<Vec<u8>, String>
+crate::pack: impl Pack :: pub fn sealed(&self, device: &dyn Subject, to: &[u8; 32]) -> Result<Vec<u8>, String>
+crate::pack: impl Pack :: pub fn take_public(bytes: &[u8], here: &Here) -> Result<Pack, String>
+crate::pack: impl Pack :: pub fn take_sealed(bytes: &[u8], key: &crypto_box::SecretKey, here: &Here) -> Result<Pack, String>
+crate::pack: pub const MOST_PACK: usize
+crate::pack: pub struct Here<'a>
+crate::pack: pub struct Here<'a> :: pub counts: &'a dyn Fn(&[u8; 32]) -> bool
+crate::pack: pub struct Here<'a> :: pub kept: u64
+crate::pack: pub struct Here<'a> :: pub now: u64
+crate::pack: pub struct Here<'a> :: pub own_box: bool
+crate::pack: pub struct Here<'a> :: pub this_box: &'a str
 crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept
 crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub assignment: JobAssignment
 crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub input: Input

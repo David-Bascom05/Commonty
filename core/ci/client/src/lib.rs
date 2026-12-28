@@ -15,6 +15,7 @@ pub mod blob;
 pub mod private;
 pub mod public;
 pub mod oidc;
+pub mod pack;
 pub mod start;
 pub mod transport;
 
