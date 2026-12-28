@@ -155,9 +155,10 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
                         let id: [u8; 4] = data[..4].try_into().expect("relay header checked");
                         let frame = data.slice(4..);
                         drop(data);
-                        // a placement never comes through the Cloudflare relay
+                        // a placement and a locked phone's uploads never
+                        // come through the Cloudflare relay
                         if let Ok((req, rid)) = crate::wire::Request::open(&frame) {
-                            if req.op == crate::wire::Op::Place {
+                            if req.op == crate::wire::Op::Place || crate::server::an_upload(&req) {
                                 let mut msg = id.to_vec();
                                 msg.extend_from_slice(&crate::wire::Answer::status(crate::wire::Status::Refused, "never through the relay").seal(&k, &rid));
                                 let _ = out.send((Message::Binary(msg.into()), Some(permit))).await;
