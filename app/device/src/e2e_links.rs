@@ -15,7 +15,7 @@ use std::time::Duration;
 
 #[test]
 fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
-    let LinkWorld { ann, phone, users, site, listen, door, config, url, rt, tmp, _svc, _one } = world();
+    let LinkWorld { ann, phone, users, site, listen, door, config, url, rt, tmp, _svc, _one, other: _ } = world();
     let picture: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
     put(&ann, "Summer/notes.txt", b"sun");
     put(&ann, "Summer/deep/beach.jpg", &picture);

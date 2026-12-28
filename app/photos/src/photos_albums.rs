@@ -77,7 +77,7 @@ fn tile_key(id: &Key, hash: &str) -> String { format!("{}-{}", hex::encode(id), 
 /// A link follows what this device kept of the album, which the change feed
 /// keeps up to date; it is read again so often besides, which also finds that
 /// the person no longer manages it. Each time asks the users service.
-const LINK_LOOKS: std::time::Duration = std::time::Duration::from_secs(if cfg!(any(test, feature = "testing")) { 2 } else { 900 });
+const LINK_LOOKS: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 900 });
 /// The users service's word to one who is not in the organisation.
 const NOT_IN_IT: &str = "the users service refused (409): refused: NotHolder";
 // when each album was last read for a link
