@@ -58,7 +58,7 @@ impl Mergeable for Training {
 
 /// What a person is told when the list or a message is not readable here yet:
 /// no file name or hash, which go to the log
-pub(crate) const BEHIND: &str = "Your mail is still catching up with your other devices. Try again in a moment.";
+pub(crate) const BEHIND: &str = "Your mail cannot be read now.";
 
 fn as_it_is(path: &str, e: commonty_storage::Error) -> String {
     eprintln!("mail: {path} cannot be read and is left as it is: {e}");

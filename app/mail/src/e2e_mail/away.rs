@@ -81,14 +81,32 @@ fn with_nothing_reachable_mail_is_read_and_written_and_sent_later() {
     let (ann, away) = &ann(&mut w);
     let bob = &w.member("bob");
     pump(&w.svc, &w.mail, now());
+    // one that left this device
+    let gone = "a prize for later";
+    arrives(&w.mail, gone);
+    ann.test_box_fetch(&away.ann_box);
+    list(ann, MailFilter::default());
+    w.sync(ann);
+    let left = |c: &mut commonty_storage::client::Client| {
+        for _ in 0..50 {
+            c.reclaim_cache();
+        }
+        Ok(())
+    };
+    ann.with_client_mut(left).unwrap();
+    // and one that is here
     arrives(&w.mail, "a prize");
     ann.test_box_fetch(&away.ann_box);
     list(ann, MailFilter::default());
+    let l = ann.mail(&Mail::List { filter: MailFilter::default() }).unwrap();
+    let id_of = |subject: &str| l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == subject).unwrap()["id"].as_str().unwrap().to_string();
+    let open = |id: String| ann.mail(&Mail::Open { id, quietly: true });
 
     away.go(SILENT);
+    assert_eq!(quick("open one that is not here", || open(id_of(gone))).unwrap_err(), "This email is not on this device and cannot be fetched now.");
     let l = quick("list", || ann.mail(&Mail::List { filter: MailFilter::default() }).unwrap());
-    assert_eq!((l["entries"][0]["subject"].as_str(), &l["protectionWarning"]), (Some("a prize"), &Value::Null));
-    let id = l["entries"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!((l["entries"].as_array().unwrap().len(), &l["protectionWarning"]), (2, &Value::Null));
+    let id = id_of("a prize");
     quick("open", || ann.mail(&Mail::Open { id: id.clone(), quietly: true }).unwrap());
     quick("mark", || ann.mail(&Mail::Mark { id: id.clone(), read: Some(true), spam: None }).unwrap());
     quick("search", || ann.mail(&Mail::List { filter: MailFilter { text: Some("casino".into()), ..Default::default() } }).unwrap());
@@ -98,6 +116,7 @@ fn with_nothing_reachable_mail_is_read_and_written_and_sent_later() {
     let draft = quick("save the draft", || keep(ann, &t));
     quick("drafts", || ann.mail(&Mail::Drafts).unwrap());
     away.lines.iter().for_each(|l| l.store(REFUSES, Ordering::SeqCst));
+    assert_eq!(ann.mail(&Mail::TakeIn).unwrap(), json!({ "changed": false }));
     let waits = json!({ "ok": true, "waits": true });
     assert_eq!(quick("send", || go(ann, &t, draft)).unwrap(), waits);
     let row = &ann.mail(&Mail::Drafts).unwrap()[0];
