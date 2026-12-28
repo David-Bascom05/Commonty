@@ -840,13 +840,16 @@ fn mail(action: Value) -> Result<Value, String> {
             Ok(json!({ "count": found.len(), "unsure": 0, "entries": found }))
         }
         // (half read, and then done)
-        "bringOld" | "oldState" | "stopOld" => {
+        "bringOld" | "bringFrom" | "oldState" | "stopOld" => {
             static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            if action["do"] == "bringOld" {
+            static FROM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if action["do"] == "bringOld" || action["do"] == "bringFrom" {
+                FROM.store(action["do"] == "bringFrom", std::sync::atomic::Ordering::SeqCst);
                 ASKED.store(1, std::sync::atomic::Ordering::SeqCst);
             }
+            let from = FROM.load(std::sync::atomic::Ordering::SeqCst).then_some("ann@old.example");
             let n = ASKED.fetch_add(u64::from(ASKED.load(std::sync::atomic::Ordering::SeqCst) > 0), std::sync::atomic::Ordering::SeqCst);
-            Ok(json!({ "running": n == 1 || n == 2, "noRoom": false, "percent": if n > 2 { 100 } else { n * 50 }, "new": n.min(3) * 400, "had": 0, "leftOut": 0, "notRead": 0, "stopped": false, "error": null }))
+            Ok(json!({ "running": n == 1 || n == 2, "from": from, "connecting": from.is_some() && n == 1, "noRoom": false, "percent": if n > 2 { 100 } else { n * 50 }, "new": n.min(3) * 400, "had": 0, "leftOut": 0, "notRead": 0, "stopped": false, "error": null }))
         }
         "ruleRun" => Ok(json!({ "count": 1 })),
         "openedSize" => Ok(json!({ "size": if OPENED_CLEARED.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { 48_300_000 } })),
@@ -1827,6 +1830,7 @@ fn desktop() -> Vec<Step> {
         s("MailFilter", "__w.click('.aset c-row button', 'New filter'); setTimeout(() => { const f = document.querySelector('.filter-form input'); f.value = 'Maria'; f.dispatchEvent(new Event('input', { bubbles: true })); const w = [...document.querySelectorAll('.filter-form select')].at(-1); w.value = 'f:House'; w.dispatchEvent(new Event('change', { bubbles: true })); }, 500)", "=/match/.test(document.querySelector('.filter-count')?.textContent ?? '') && [...document.querySelectorAll('.filter-form select')].at(-1).value === 'f:House'"),
         s("MailFilterSaved", "__w.click('.c-popup-foot button', 'Save')", "=!document.querySelector('.c-popup') && document.querySelector('.aset c-row .meta')?.textContent === 'Move to House'"),
         s("MailOld", "__w.click('.aset c-row button', 'Choose files')", "=[...document.querySelectorAll('.aset c-row .meta')].some((m) => m.textContent === 'Done: 1,200 added')"),
+        s("MailOldMailbox", "__w.click('.aset c-row button', 'Connect'); setTimeout(() => { const f = document.querySelectorAll('.mailbox-form input'); f[0].value = 'ann@old.example'; f[1].value = 'abcd efgh'; __w.click('.c-popup-foot button', 'Bring in'); }, 500)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.aset c-row .meta')].some((m) => m.textContent === 'ann@old.example: Done: 1,200 added')"),
         s("MailSettingsClear", "__w.click('.aset c-row button', 'Clear')", "=[...document.querySelectorAll('.aset c-row')].at(-1).querySelector('.meta')?.textContent === 'None on this device' && [...document.querySelectorAll('.aset c-row button')].at(-1).disabled"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),

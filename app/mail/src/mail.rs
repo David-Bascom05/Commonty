@@ -958,6 +958,7 @@ impl MailExt for Device {
                 json!({ "ok": true })
             }
             Mail::BringOld => return Err("choosing files is not built on this system".into()),
+            Mail::BringFrom { address, password, server } => json!(old::start_from(self, crate::server::mailbox(address, password, server.as_deref())?)?),
             Mail::OldState => json!(old::state(self)),
             Mail::StopOld => {
                 old::stop(self);

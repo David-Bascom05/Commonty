@@ -7,6 +7,7 @@ crate: pub mod crash
 crate: pub mod emoji
 crate: pub mod files
 crate: pub mod git
+crate: pub mod imap
 crate: pub mod lock
 crate: pub mod mbox
 crate: pub mod message
@@ -181,6 +182,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Aliases
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Attach { files: Vec<DraftFile> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: AttachDropped { files: Vec<DraftFile> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: BringFrom { address: String, password: Zeroizing<String>, server: Option<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: BringOld
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: CheckSend { to: String, cc: String, bcc: String, subject: String, body: String, confirm: BTreeMap<String, String>, files: Vec<DraftFile>, draft: Option<DraftRef> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: ClearOpened
@@ -609,6 +611,27 @@ crate::git: pub fn path_ok(s: &str) -> bool
 crate::git: pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool
 crate::git: pub fn ref_ok(s: &str) -> bool
 crate::git: pub fn repo_ok(s: &str) -> bool
+crate::imap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Folder
+crate::imap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Folder :: pub labels: Option<Vec<String>>
+crate::imap: #[derive(Debug, PartialEq, Eq)] pub enum Failure
+crate::imap: #[derive(Debug, PartialEq, Eq)] pub enum Failure :: Cut(String)
+crate::imap: #[derive(Debug, PartialEq, Eq)] pub enum Failure :: Refused(String)
+crate::imap: #[derive(Debug, PartialEq, Eq)] pub struct About
+crate::imap: #[derive(Debug, PartialEq, Eq)] pub struct About :: pub head: Vec<u8>
+crate::imap: #[derive(Debug, PartialEq, Eq)] pub struct About :: pub marks: Marks
+crate::imap: #[derive(Debug, PartialEq, Eq)] pub struct About :: pub received: Option<u64>
+crate::imap: #[derive(Debug, PartialEq, Eq)] pub struct About :: pub size: u64
+crate::imap: #[derive(Debug, PartialEq, Eq)] pub struct About :: pub uid: u32
+crate::imap: impl From<std::io::Error> for Failure
+crate::imap: impl<S: Read + Write> Imap<S>
+crate::imap: impl<S: Read + Write> Imap<S> :: pub fn about(&mut self, f: &Folder, uids: &[u32]) -> Result<Vec<About>, Failure>
+crate::imap: impl<S: Read + Write> Imap<S> :: pub fn enter(stream: S, user: &str, password: &str) -> Result<Self, Failure>
+crate::imap: impl<S: Read + Write> Imap<S> :: pub fn folders(&mut self) -> Result<Vec<Folder>, Failure>
+crate::imap: impl<S: Read + Write> Imap<S> :: pub fn leave(mut self)
+crate::imap: impl<S: Read + Write> Imap<S> :: pub fn open(&mut self, f: &Folder) -> Result<Vec<u32>, Failure>
+crate::imap: impl<S: Read + Write> Imap<S> :: pub fn read(&mut self, uids: &[u32], mut each: impl FnMut(u32, Option<Vec<u8>>)) -> Result<(), Failure>
+crate::imap: pub fn server_of(address: &str) -> Option<String>
+crate::imap: pub struct Imap<S>
 crate::lock: #[derive(Debug, Clone)] pub struct Lock
 crate::lock: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum State
 crate::lock: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum State :: Locked
@@ -658,6 +681,7 @@ crate::mbox: impl<R: BufRead> Mbox<R> :: pub fn new(from: R) -> Self
 crate::mbox: pub const LARGEST: usize
 crate::mbox: pub const STAR: &str
 crate::mbox: pub fn is_mbox(start: &[u8]) -> bool
+crate::mbox: pub fn own_lines(raw: &mut Vec<u8>)
 crate::mbox: pub fn place(marks: &Marks, file: Option<&str>) -> Place
 crate::mbox: pub fn written(raw: &[u8]) -> Option<u64>
 crate::mbox: pub struct Mbox<R>

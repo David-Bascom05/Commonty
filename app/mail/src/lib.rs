@@ -14,6 +14,7 @@ mod opened;
 mod outside;
 mod folders;
 mod rules;
+mod server;
 mod records;
 mod send;
 mod texts;

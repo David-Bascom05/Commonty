@@ -308,6 +308,7 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
 
 /* a filter: what it asks for beside what it does, one under the other on a phone */
 .filter-form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 28px; }
+.mailbox-form { display: grid; gap: 16px; }
 .filter-part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .filter-part h3 { font-size: var(--t); font-weight: 700; }
 .filter-count { font-size: var(--t-sm); font-weight: 600; margin-bottom: 4px; }

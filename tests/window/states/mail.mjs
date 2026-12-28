@@ -35,6 +35,8 @@ const APP = `(() => {
       ruleRun: { count: 1234 },
       oldState: window.__old ?? { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, error: full() ? "All mail Including Spam and Trash.mbox is not an mbox file" : null },
       bringOld: a.do === "bringOld" && (window.__old = { running: true, noRoom: false, percent: 12, new: 3400, had: 0, leftOut: 12, notRead: 0, stopped: false, error: null }),
+      // the first word of its password is what comes of it
+      bringFrom: a.do === "bringFrom" && (window.__old = { running: false, noRoom: false, percent: 0, new: 0, had: 0, leftOut: 0, notRead: 0, stopped: false, connecting: false, from: a.address, error: null, ...(a.password === "wrong" ? { error: "imap.old.example did not take this address and password (Invalid credentials)" } : { running: true, connecting: true }) }),
       stopOld: a.do === "stopOld" && (window.__old = { ...window.__old, running: false, stopped: true }, { ok: true }),
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
       open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
@@ -307,6 +309,19 @@ await look({
       await see(`document.querySelector(".aset").innerText.includes("Waiting for room on this device, 3,400 added")`, "old mail stands still on the screen");
       await press1("Stop");
       await see(`document.querySelector(".aset").innerText.includes("Stopped: 3,400 added")`, "old mail does not stop");
+      // and straight from another mailbox: refused, let in, on its way
+      await press1("Connect");
+      const fill = (password) => p.run(`(() => { const f = document.querySelectorAll(".mailbox-form input"); f[0].value = "ann.with.a.long.name@old.example"; f[1].value = "${password}"; f[1].dispatchEvent(new Event("input", { bubbles: true })); document.querySelector(".mailbox-form").requestSubmit(); })()`);
+      await fill("wrong");
+      await see(`document.querySelector(".c-popup .wrong:not([hidden])")?.textContent.includes("Invalid credentials")`, "a mailbox that refuses says nothing");
+      await fill("right");
+      await pause();
+      if (!(await p.run(`Boolean(document.querySelector(".mailbox-form"))`))) found.push("the form goes before the mailbox let this in");
+      await p.run(`window.__old = { ...window.__old, connecting: false, percent: 7, new: 200 }`);
+      await see(`!document.querySelector(".mailbox-form") && document.querySelector(".aset").innerText.includes("ann.with.a.long.name@old.example: 7% read, 200 added")`, "another mailbox does not say how far it is");
+      if (!(await p.run(`window.__mail.some((a) => a.do === "bringFrom" && a.server === null)`))) found.push("a server not named is not left to be found");
+      await press1("Stop");
+      await see(`document.querySelector(".aset").innerText.includes("Stopped: 200 added")`, "another mailbox does not stop");
       await press1("Change");
       await see(`document.querySelector(".filter-form input")?.value === "@a-shop-with-a-long-name.example.org" && document.querySelector(".filter-count")?.textContent === "No email here matches. 3 emails not on this device may match too"`, "a filter is not opened as it is");
       await p.run(`document.querySelector(".c-popup-x").click()`);

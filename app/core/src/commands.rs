@@ -591,6 +591,9 @@ pub enum Mail {
     /// old mail from files the person picks in the system's own dialog
     /// (mbox, or a zip of Google Takeout's), brought in behind the window
     BringOld,
+    /// straight from the person's mailbox somewhere else, which is only read;
+    /// `server` where the address does not say it. The password is kept nowhere
+    BringFrom { address: String, password: Zeroizing<String>, #[serde(default)] server: Option<String> },
     /// how far that is
     OldState,
     StopOld,
