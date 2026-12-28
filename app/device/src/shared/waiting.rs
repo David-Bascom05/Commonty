@@ -346,6 +346,7 @@ mod tests {
         assert_eq!(list(over(vec![there("x")], vec![waits(None, "a", 2)])), [a(None, 2, true), a(Some("x"), 1, false)]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn no_list_stays_once_the_device_left_the_account() {
         let tmp = tempfile::tempdir().unwrap();
