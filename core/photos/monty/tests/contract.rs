@@ -29,7 +29,7 @@ fn photos_app(view: &str) -> Photos {
         ids.push(it.id);
         lib.items.insert(hex_of(&it.id), it);
     }
-    lib.albums.insert("alb1".into(), Album { name: "Lisbon 2026".into(), items: ids.clone(), created: 5 });
+    lib.albums.insert("alb1".into(), Album { name: "Lisbon 2026".into(), items: ids.clone(), created: 5, other: Default::default() });
     let names: Vec<String> = ids.iter().map(hex_of).collect();
     Photos { lib, view: view.into(), selected: names.clone(), visible: names, backup: "Backed up 2 hours ago".into() }
 }

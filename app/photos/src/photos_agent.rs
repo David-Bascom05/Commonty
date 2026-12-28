@@ -154,7 +154,7 @@ fn view(i: &Item, albums: &[(String, String, Vec<Key>)]) -> Value {
         "media": if i.media == 1 { "video" } else { "photo" }, "bytes": i.bytes,
         "width": i.width, "height": i.height, "favourite": i.favourite, "caption": i.caption,
         "camera": i.camera, "place": i.place.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon })),
-        "edited": i.edits.as_ref().is_some_and(|r| !r.is_empty()),
+        "edited": i.edits.is_some(),
         "albums": albums.iter().filter(|(_, _, items)| items.contains(&i.id)).map(|(k, _, _)| k).collect::<Vec<_>>(),
     })
 }
