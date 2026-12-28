@@ -1210,6 +1210,421 @@ Each is one pull request, reviewable alone, in this order:
 - No editor framework, no Markdown library, no PDF library: ours, or the
   system's.
 
+## Against Notion
+
+David, 2026-12-26: Pages is to be a clone of Notion. Where the two differ, ours is
+wrong, unless end-to-end encryption forces it. This is what Notion's public help
+pages describe, a feature a line, against the app with the pull requests that are
+open. "Same" is by the code and the window's tests; each is still to be tried by
+hand beside Notion's clicks and keys. The code, the icons and the words are ours.
+
+Left out: Notion's AI, its plans and the controls of its business plans, its
+connections to other companies' services, its API and its marketplace.
+
+297 lines: 94 are the same, 27 differ, 176 are missing. A pull request that closes
+one changes its line here.
+
+The order: what a person meets in the first ten minutes (typing, "/", the handle,
+selecting, tables in the page, the page's top, the sidebar, search), then sharing,
+then the rest from the top.
+
+### Typing and keys
+
+| In Notion | Here | |
+|---|---|---|
+| Enter for a new line, Shift+Enter inside one | same |  |
+| `# `, `## `, `### ` for headings | same |  |
+| `- ` for a bulleted list | same |  |
+| `* ` and `+ ` for a bulleted list | missing |  |
+| `1. ` for a numbered list | same |  |
+| `a. ` and `i. ` for a numbered list | missing |  |
+| `[]` for a checkbox | differs | ours asks for a space behind it |
+| `> ` for a toggle | differs | ours makes a quote |
+| `" ` for a quote | missing |  |
+| Three backticks for code | same |  |
+| `---` for a divider | same |  |
+| `**`, `*` and a backtick around words | same |  |
+| `~` around words strikes them | differs | ours takes `~~` |
+| Markdown typed in front of words that are there | same |  |
+| A web address pasted over chosen words makes them a link | missing |  |
+| A pasted address asks: mention, bookmark or embed | missing | a preview is asked for by a command |
+| Tab and Shift+Tab nest and un-nest | same |  |
+| Ctrl+B, I, U, E | same |  |
+| Ctrl+Shift+S strikes through | same |  |
+| Ctrl+K on chosen words adds a link | same |  |
+| Ctrl+Shift+H, the last colour again | same |  |
+| Ctrl+Shift+M comments | missing |  |
+| Ctrl+Shift+E writes an equation | missing |  |
+| Ctrl+D duplicates the line | same |  |
+| Ctrl+Shift+arrow moves the line | same |  |
+| Ctrl+Shift+0 to 9 turn the line into a kind | missing |  |
+| Ctrl+/ opens the line's menu, with a search field | missing |  |
+| Ctrl+Enter ticks, opens a page or folds a toggle | missing |  |
+| Ctrl+Alt+T folds or opens all toggles | missing |  |
+| Ctrl+Z, Ctrl+Shift+Z | same |  |
+| Esc selects the line | missing |  |
+| Ctrl+A selects the line first, then the page | missing |  |
+| Shift+arrow and Shift+click select several lines | missing |  |
+| Alt+Shift+click adds a line to the selection | missing |  |
+| Delete, Enter and arrows on a selected line | missing |  |
+| Alt held while dragging duplicates | missing |  |
+| Space shows a selected picture on the full screen | missing |  |
+| Ctrl+N, a new page | missing |  |
+| Ctrl+K and Ctrl+P, search | missing |  |
+| Ctrl+F, find in the page | missing |  |
+| Ctrl+L copies the page's link | missing |  |
+| Ctrl+[ and Ctrl+], back and forward | differs | only back, with Alt+Left |
+| Ctrl+Shift+U, up to the page above | missing |  |
+| Ctrl+\ hides the sidebar | missing |  |
+| Ctrl+Shift+L, light and dark | missing |  |
+| Ctrl+T, tabs and new windows | missing |  |
+| `:` and a name for an emoji | same |  |
+| `@` for a page or a person | same |  |
+| `@` and a day for a date, `@remind` | missing | both only by "/" |
+| `[[` for a page | same |  |
+| `[[` and `+` make a new page of the words typed | missing |  |
+| Spell check | same |  |
+
+### The "/" menu
+
+| In Notion | Here | |
+|---|---|---|
+| Opens at "/" and finds as one types | same |  |
+| Used last and most stand first | missing |  |
+| "/" with a colour's name | same |  |
+| "/turn" and a kind | same |  |
+| Duplicate, Delete, Move to, Comment | same |  |
+| "+" beside the line opens the same menu | missing |  |
+
+### Kinds of line
+
+| In Notion | Here | |
+|---|---|---|
+| Text, Heading 1 to 3 | same |  |
+| Heading that folds | differs | every heading of ours folds; Notion has a kind for it, and content is put inside |
+| Checkbox | same |  |
+| Bulleted and numbered list | same |  |
+| Toggle | same |  |
+| Quote | same |  |
+| Divider | same |  |
+| Callout with an icon and a colour | same |  |
+| Other lines inside a callout | missing |  |
+| Page in a page | same |  |
+| Link to a page as a line | differs | ours is a link in the text, and is not under the page in the sidebar |
+| Table of contents as a line | same |  |
+| Table of contents at the page's right edge | missing |  |
+| Columns by dragging | same |  |
+| Width of a column drawn by its edge | missing |  |
+| Code | same |  |
+| Language and colours of code, with a search | missing |  |
+| Copy, wrap and caption on code | missing |  |
+| Equation as a line | missing |  |
+| Equation in the text | missing |  |
+| Synced block | missing |  |
+| Breadcrumb as a line | missing |  |
+| Button that adds lines | same |  |
+| Button that adds or edits rows, opens a page, asks or notifies | missing |  |
+| Picture from the device | same |  |
+| Picture by its address | missing |  |
+| Video, sound and PDF from the device | differs | a PDF is a card, not shown in the page |
+| File from the device | same |  |
+| Files dropped into the page from the desktop | same |  |
+| Bookmark of a web page | differs | ours is called Show preview |
+| Live embed of a video, map or another site | missing |  |
+| Size of a picture drawn by its edges | missing |  |
+| Alignment of a picture | missing |  |
+| Caption | missing |  |
+| Crop and shape of a picture | missing |  |
+| Alt text | missing |  |
+| Link on a picture | missing |  |
+| Picture on the full screen, its original, replace | differs | a press opens it, and only a photo can be replaced |
+| Photo from Photos, file from Files | same | only here |
+| Emoji of one's own | same |  |
+| Date and reminder in the text | same |  |
+| Person in the text | same | without telling them |
+| Emoji under a line, as a reaction | missing |  |
+
+### The simple table
+
+| In Notion | Here | |
+|---|---|---|
+| "/table" in the page | same |  |
+| "+" for a row and a column at the edges | same |  |
+| Both at once from the corner | missing |  |
+| Column's width drawn by its edge | missing |  |
+| Header row and column | same |  |
+| Colour of a cell, row or column | differs | only of the words in a cell |
+| Fit to the page's width | missing |  |
+| Merge cells | missing |  |
+| Several cells selected, filled with Ctrl+R and Ctrl+D | missing |  |
+| Paste of several cells | same | ours can, Notion's cannot |
+| Turn into a database | same |  |
+
+### The handle and the line's menu
+
+| In Notion | Here | |
+|---|---|---|
+| Handle beside the line under the pointer | same |  |
+| "+" beside the handle | missing |  |
+| Drag to another place, beside another line, into a toggle | same |  |
+| Several lines dragged at once | missing |  |
+| Drag from the margin to select lines | missing |  |
+| Selection of words over several lines | missing |  |
+| Drag of a line onto a page | missing |  |
+| Right click opens the menu | missing |  |
+| Turn into, Colour, Duplicate, Move to, Delete, Comment | same |  |
+| Turn into a page | missing |  |
+| Turn into a synced block, an equation | missing |  |
+| Copy link to the line | missing |  |
+| Search field in the menu | missing |  |
+| Count of words and letters of what is selected | missing |  |
+| Suggest edits | missing |  |
+
+### The bar over chosen words
+
+| In Notion | Here | |
+|---|---|---|
+| Turn into, bold, italic, underline, strike, code, link, colour | same |  |
+| Comment on the words | missing |  |
+| Equation | missing |  |
+| Emoji as a reaction | missing |  |
+| Link to a page by its name | missing | the bar takes only web addresses |
+
+### The top of a page
+
+| In Notion | Here | |
+|---|---|---|
+| Title, Enter goes to the first line | same |  |
+| Add icon: emoji, one's own, remove | same |  |
+| Icon by chance | missing |  |
+| Cover: add, change, move, remove | missing |  |
+| Add comment at the top | missing | it is in the page's menu |
+| Pages above this one, as a path | same |  |
+| Linked from | differs | ours stands under the page, not above the title |
+| When it was changed last and by whom | missing |  |
+| New page offers a template, a table, an import | missing |  |
+| Star for the favourites | missing |  |
+| Share button | missing |  |
+
+### The page's menu
+
+| In Notion | Here | |
+|---|---|---|
+| Undo, Redo, History, Duplicate, Move to, Copy link, Export, Import, Delete | same |  |
+| Font: usual, serif, mono | missing |  |
+| Small text | missing |  |
+| Full width | missing |  |
+| Lock the page | missing |  |
+| Turn into a wiki, verified pages | missing |  |
+| Notify me | missing |  |
+| Count of words of the page | missing |  |
+| Present | missing |  |
+| Archive | missing |  |
+| Search field in the menu | missing |  |
+
+### Export and import
+
+| In Notion | Here | |
+|---|---|---|
+| PDF, HTML, Markdown, with the pages inside | same |  |
+| CSV of a database | missing |  |
+| Paper size and scale of a PDF | missing |  |
+| Comments in the HTML | missing |  |
+| All pages at once | missing |  |
+| Import of Markdown, a folder, Evernote | same |  |
+| Import of CSV, Word, HTML, PDF, Google Docs | missing |  |
+| Import of a Notion export | differs | its Markdown is taken, its databases become no tables |
+
+### The sidebar
+
+| In Notion | Here | |
+|---|---|---|
+| Pages in pages, folded and opened | same |  |
+| Drag into, out of and to the top | differs | not between two pages, and not to another section |
+| "+" on a page and on Private | same |  |
+| Menu on a page: rename, duplicate, copy link, move, delete | missing |  |
+| Favourites | missing |  |
+| Recent pages | missing |  |
+| Shared | differs | the section is there, nothing can come into it yet |
+| A section for each team space | missing |  |
+| Sections folded, moved and hidden | missing |  |
+| Sorted by last change | missing |  |
+| Views under a database | missing |  |
+| Width drawn by its edge, hidden and shown | missing |  |
+| Trash with a search and a filter | differs | ours is a list for each section |
+| Delete for good; gone by itself after 30 days | missing |  |
+| Drag into the trash | missing |  |
+| Inbox | missing |  |
+| Templates | missing |  |
+
+### Search
+
+| In Notion | Here | |
+|---|---|---|
+| Titles and text of all pages | same |  |
+| Opens over the page, with the pages seen last | missing | ours is a screen of its own |
+| Sorted by match, change or making | missing |  |
+| Only titles, in a page, by a person, by date | missing |  |
+| Exact words in quotes | missing |  |
+
+### Comments
+
+| In Notion | Here | |
+|---|---|---|
+| On a page and on a line, answers | same |  |
+| Resolve and reopen | same |  |
+| On chosen words | missing |  |
+| Beside the line it is about | differs | ours is a count, and a panel |
+| Edit and delete | missing |  |
+| Filter: open, resolved, a person | missing |  |
+| Reactions | missing |  |
+| Mention in a comment | missing |  |
+| Name and picture of who wrote it | missing |  |
+| On a property of a row | missing |  |
+
+### History
+
+| In Notion | Here | |
+|---|---|---|
+| Bar with the times, the page as it was | same |  |
+| What changed is marked | same |  |
+| Restore, copy out of it | same |  |
+| Who made each change | missing |  |
+| Name a version | missing |  |
+| Database put back with its rows | missing |  |
+
+### Sharing
+
+| In Notion | Here | |
+|---|---|---|
+| Share with people: full, edit, comment, view | missing |  |
+| Share with a space | missing |  |
+| Passed on to the pages inside, or cut off | missing |  |
+| Change and take away access | missing |  |
+| Ask for access | missing |  |
+| Link for anyone, with an end | missing |  |
+| Publish as a site | missing |  |
+| Who is on the page, and where | missing |  |
+| Letters of others as they type | differs | between a person's own devices, some seconds later |
+| Told of a mention, an answer, an assignment, an invitation | missing |  |
+
+### Databases
+
+| In Notion | Here | |
+|---|---|---|
+| In a page and on a page of its own | same |  |
+| From one to the other | same |  |
+| Linked view of an existing one | same |  |
+| Several sources in one database | missing |  |
+| Row is a page: beside, in the middle, full | differs | beside or full, not in the middle, and not kept with the view |
+| Next and previous row in the row beside | missing |  |
+| Templates for new rows | missing |  |
+| Duplicate, with or without the rows | differs | always with the rows |
+| Lock | missing |  |
+| Search in it | same |  |
+| Sub-items | missing |  |
+| Dependencies | missing |  |
+| Automations | missing |  |
+| Forms | missing |  |
+| CSV brought in | missing |  |
+| Limit on properties, rows shown in steps | same |  |
+
+### Views
+
+| In Notion | Here | |
+|---|---|---|
+| Table, board, calendar, gallery, list, timeline | same |  |
+| Chart | missing |  |
+| Feed and map | missing |  |
+| Tabs: new, rename, duplicate, move, delete | differs | moved by the menu, not by dragging |
+| Link to a view | missing |  |
+| Properties shown and hidden | same |  |
+| Property order in each view | same |  |
+| Conditions, all of which hold | same |  |
+| Conditions joined with "or", in groups | missing |  |
+| Sort by one property | same |  |
+| Sort by several | missing |  |
+| Groups in a table, list, gallery or timeline | missing |  |
+| Groups in groups | missing |  |
+| Groups hidden, empty ones too | missing |  |
+| Colour of a row by a condition | missing |  |
+| Board: cards dragged between groups | same |  |
+| Board: cards dragged up and down, groups dragged | missing |  |
+| Board: by a person, several choices or a checkbox | missing | only by a Select |
+| Board and gallery: picture on a card, its size | missing |  |
+| Sum on a board's group | differs | only how many |
+| Calendar: month, drag to a day, press a day to add | same |  |
+| Calendar: week | missing |  |
+| Calendar: an entry over several days, drawn longer | missing |  |
+| Calendar: Today, first day of the week | missing |  |
+| Timeline: hours to years | missing | days only |
+| Timeline: bars dragged and drawn longer | missing |  |
+| Timeline: table beside it, Today | missing |  |
+| How rows open, for each view | missing |  |
+
+### The table view
+
+| In Notion | Here | |
+|---|---|---|
+| Edit in the cell, arrows and Enter between cells | same |  |
+| Column's width, order and hiding by the head | same |  |
+| Rows dragged | same |  |
+| Rows ticked, and changed all at once | missing |  |
+| Wrap the text of a column | missing |  |
+| Freeze up to a column | missing |  |
+| New column left or right of this one | missing | always at the end |
+| Duplicate a column | missing |  |
+| Filter and sort from the column's menu | differs | only sort |
+| Sums: all, filled, empty, sum, average, smallest, largest, earliest, latest | same |  |
+| Sums: unique, percent, median, range | missing |  |
+| Row's menu: open, delete | same |  |
+| Row's menu: duplicate, copy link, move to, comment, change a property | missing |  |
+
+### Properties
+
+| In Notion | Here | |
+|---|---|---|
+| Text | differs | without bold and links |
+| Number | same |  |
+| Number as money, percent, a bar or a ring | missing |  |
+| Select, several choices, with colours | same |  |
+| Options renamed, moved and coloured from the cell | missing | the column's panel does it |
+| Status with its three groups | missing |  |
+| Date | same |  |
+| Date with an end, a time, a reminder | missing |  |
+| Person | same |  |
+| Files | same |  |
+| Checkbox | same |  |
+| Web address | same |  |
+| Email and phone | missing |  |
+| Formula | differs | smaller: no let, ifs, style, links or people |
+| Link to another table | differs | one way, the other table shows nothing of it |
+| Sum of linked rows | differs | five ways of summing |
+| Made at, made by, changed at, changed by | missing |  |
+| Button | missing |  |
+| ID | missing |  |
+| Place | missing |  |
+| Change of a column's kind | missing |  |
+| Description of a column | missing |  |
+| Hidden when empty, order on the row's page | missing |  |
+
+### Templates
+
+| In Notion | Here | |
+|---|---|---|
+| Ready-made ones | differs | five; Notion has thousands, made by others |
+| A page of one's own as a template | same |  |
+| Kept in a list of one's own | missing |  |
+
+### On a phone
+
+| In Notion | Here | |
+|---|---|---|
+| List and page as two screens | same |  |
+| Bar over the keyboard: +, @, comment, picture, indent, move, colour | missing |  |
+| Columns one below the other | same |  |
+| Page's menu, comments, history | same |  |
+
 ## Open
 
 - Publishing so search engines find a page (plaintext, through Sites in
