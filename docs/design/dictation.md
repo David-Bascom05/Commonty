@@ -431,7 +431,9 @@ memory for "Try again" until the next recording or a lock.
   (it needs no keys to recognise; vocabulary from the device's sealed
   copy, history sealed to the account's public key as files saved while
   locked are, app.md); a `RecognitionService`, for apps that use
-  Android's speech recogniser; and all of this tried on a real phone.
+  Android's speech recogniser; and speaking on a real phone. An emulated
+  Android 12 has shown the keyboard, its keys, both kinds of field and what
+  it does with words from a scripted engine.
 
 ## Clean-up and commands
 

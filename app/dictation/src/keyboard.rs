@@ -31,12 +31,14 @@ fn wide(c: char) -> bool {
     matches!(c, '\u{0e00}'..='\u{0eff}' | '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
 }
 
+const NO_PASSWORDS: &str = "Not in a password field";
+
 /// Why nothing can be said into it, and whether opening Commonty helps
 type No = (String, bool);
 
 fn may(device: &Device, into: &Spot) -> Result<(), No> {
     if !into.rule.microphone {
-        return Err(("Not in a password field".into(), false));
+        return Err((NO_PASSWORDS.into(), false));
     }
     if device.this_sitting().is_none() {
         return Err(("Commonty is locked".into(), true));
@@ -61,9 +63,12 @@ fn with_api<T>(device: &Device, f: impl FnOnce(&Api, &str) -> Result<T, String>)
 }
 
 /// `{ "do": "look" | "begin" | "level" | "end" | "drop", "field": { type, options, app, before }, "run" }`. What cannot be done
-/// comes back as `say`, with `open` when Commonty is where it can be mended.
-pub fn keyboard(device: &Device, action: &Value) -> Value {
+/// comes back as `say`, with `open` when Commonty is where it can be mended. `device`: none before the first unlock.
+pub fn keyboard(device: Option<&Device>, action: &Value) -> Value {
     let into = Spot::of(&action["field"]);
+    let Some(device) = device else {
+        return if into.rule.microphone { json!({ "say": "Commonty is locked", "open": true }) } else { json!({ "say": NO_PASSWORDS, "open": false }) };
+    };
     let run = || action["run"].as_u64().ok_or_else(|| ("which recording".to_string(), false));
     let answer = (|| match action["do"].as_str() {
         Some("look") => may(device, &into).map(|()| json!({ "ok": true })),
@@ -120,11 +125,7 @@ pub(crate) mod bridge {
     pub extern "system" fn Java_org_commonty_app_Voice_ask<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, action: JString<'a>) -> jstring {
         let asked: String = env.get_string(&action).map(String::from).unwrap_or_default();
         // a panic never crosses into Java
-        let answer = std::panic::catch_unwind(|| {
-            let Some(device) = DEVICE.get() else { return json!({ "say": "Commonty is locked", "open": true }) };
-            keyboard(device, &serde_json::from_str(&asked).unwrap_or(Value::Null))
-        })
-        .unwrap_or_else(|_| json!({ "say": "That did not work", "open": false }));
+        let answer = std::panic::catch_unwind(|| keyboard(DEVICE.get(), &serde_json::from_str(&asked).unwrap_or(Value::Null))).unwrap_or_else(|_| json!({ "say": "That did not work", "open": false }));
         env.new_string(answer.to_string()).map_or(std::ptr::null_mut(), |s| s.into_raw())
     }
 }

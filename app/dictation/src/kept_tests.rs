@@ -769,7 +769,7 @@ const PLAIN: (i64, i64) = (0x1, 0);
 const PRIVATE: (i64, i64) = (0x1, 0x0100_0000);
 const SECRET: (i64, i64) = (0x81, 0);
 fn keys(d: &Device, what: &str, field: (i64, i64), run: Option<u64>, before: &str) -> Value {
-    keyboard::keyboard(d, &json!({ "do": what, "run": run, "field": { "type": field.0, "options": field.1, "app": "Chat", "before": before } }))
+    keyboard::keyboard(Some(d), &json!({ "do": what, "run": run, "field": { "type": field.0, "options": field.1, "app": "Chat", "before": before } }))
 }
 // a file of the speech model's name and size, with nothing in it: the engines here do not read it
 fn with_model(d: &Device) {
@@ -788,6 +788,10 @@ fn the_voice_keyboard_writes_into_the_field_and_keeps_only_what_the_field_allows
     let d = hearing(tmp.path(), 2, Arc::new(Hears(|| {})));
     with_model(&d);
     let open = hears(&d, 2, Arc::new(Hears(|| {})));
+    // before the first unlock, too
+    let look = |f: (i64, i64)| keyboard::keyboard(None, &json!({ "do": "look", "field": { "type": f.0, "options": f.1 } }));
+    assert_eq!(look(PLAIN), json!({ "say": "Commonty is locked", "open": true }));
+    assert_eq!(look(SECRET), json!({ "say": "Not in a password field", "open": false }));
     // a password: no microphone, whatever the keyboard does
     for what in ["look", "begin"] {
         assert_eq!(keys(&d, what, SECRET, None, ""), json!({ "say": "Not in a password field", "open": false }));
