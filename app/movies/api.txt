@@ -41,6 +41,7 @@ crate::movies: pub trait MoviesExt :: fn movie_bytes(&self, path: &str, start: u
 crate::movies: pub trait MoviesExt :: fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>
 crate::movies: pub trait MoviesExt :: fn movie_copy(&self, video: &str, how: Option<&str>, sound: u32) -> Option<(commonty_movies_convert::plan::Copy, String)>
 crate::movies: pub trait MoviesExt :: fn movie_file(&self, video: &str) -> Result<(u64, String), String>
+crate::movies: pub trait MoviesExt :: fn movie_for_a_box(&self, space: &str, name: &str) -> Result<Vec<u8>, String>
 crate::movies: pub trait MoviesExt :: fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>
 crate::movies: pub trait MoviesExt :: fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
 crate::movies: pub trait MoviesExt :: fn movies(&self, action: &Value) -> Result<Value, String>

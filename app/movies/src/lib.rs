@@ -5,6 +5,8 @@
 mod e2e;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
+mod e2e_family;
+#[cfg(all(test, unix))]
 mod e2e_no_wait;
 #[cfg(all(test, unix))]
 mod trash;

@@ -14,6 +14,8 @@ use std::io::{Read, Write};
 
 pub const ALPN: &[u8] = b"commonty/movies-convert/1";
 const MAGIC: &[u8] = b"commonty movies convert order v1\0";
+// an order whose file is a shared space's; a box from before knows only v1
+const MAGIC_SPACE: &[u8] = b"commonty movies convert order v2\0";
 /// An order at most: a film's chunk list (each chunk its key, place and
 /// stripe) is a few MB for the longest.
 pub const MOST_ORDER: usize = 32 << 20;
@@ -40,7 +42,8 @@ pub type Head = ([u8; 32], [u8; 32], [u8; 32]);
 
 pub fn head(b: &[u8]) -> Result<Head, String> {
     let mut r = Cursor { b, at: 0 };
-    if r.take(MAGIC.len())? != MAGIC {
+    let magic = r.take(MAGIC.len())?;
+    if magic != MAGIC && magic != MAGIC_SPACE {
         return Err("not an order".into());
     }
     Ok((r.key()?, r.key()?, r.key()?))
@@ -66,7 +69,7 @@ pub fn demuxer(container: &str) -> Option<&'static str> {
 pub struct Order {
     /// the box asked
     pub to: [u8; 32],
-    /// the storage owner whose file it is
+    /// the storage owner whose file it is, or (`space`) who asks
     pub owner: [u8; 32],
     /// the device that asks and signs, one the owner's account lists
     pub device: [u8; 32],
@@ -85,15 +88,18 @@ pub struct Order {
     pub skip: u64,
     /// the video's length
     pub total: u64,
+    /// `file` is a shared space's (a family library's), not the owner's own
+    pub space: bool,
     /// the stored object's chunks, keyed (commonty_storage::shared::encode
-    /// of Client::keyed_file)
+    /// of Client::keyed_file), or with `space` a shared space's file
+    /// (commonty_storage::space_file)
     pub file: Vec<u8>,
 }
 
 impl Order {
     /// What the device signs: everything, the file included.
     pub fn signed_bytes(&self) -> Vec<u8> {
-        let mut b = MAGIC.to_vec();
+        let mut b = if self.space { MAGIC_SPACE } else { MAGIC }.to_vec();
         b.extend_from_slice(&self.to);
         b.extend_from_slice(&self.owner);
         b.extend_from_slice(&self.device);
@@ -127,7 +133,9 @@ impl Order {
             return Err("an order too large".into());
         }
         let mut r = Cursor { b, at: 0 };
-        if r.take(MAGIC.len())? != MAGIC {
+        let magic = r.take(MAGIC.len())?;
+        let space = magic == MAGIC_SPACE;
+        if !space && magic != MAGIC {
             return Err("not an order".into());
         }
         let to = r.key()?;
@@ -153,7 +161,7 @@ impl Order {
         if r.at != b.len() {
             return Err("bytes after an order".into());
         }
-        Ok((Order { to, owner, device, at, nonce, container, from_ms, height, kbps, copy, burn, skip, total, file }, signature))
+        Ok((Order { to, owner, device, at, nonce, container, from_ms, height, kbps, copy, burn, skip, total, space, file }, signature))
     }
 }
 

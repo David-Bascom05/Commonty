@@ -20,6 +20,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub kbps: u32
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub nonce: [u8; 16]
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub owner: [u8; 32]
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub skip: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub space: bool
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub to: [u8; 32]
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub total: u64
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start

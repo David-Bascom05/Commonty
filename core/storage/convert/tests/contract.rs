@@ -37,7 +37,7 @@ fn converter_frames_round_trip_and_refuse_damage() {
 #[test]
 fn an_orders_head_names_its_box_owner_and_device() {
     let o = Order { to: [1; 32], owner: [2; 32], device: [3; 32], at: 1, nonce: [4; 16], container: "mp4".into(),
-        from_ms: 0, height: 1080, kbps: 4000, copy: 0, burn: NO_BURN, skip: 0, total: 10, file: vec![5; 8] };
+        from_ms: 0, height: 1080, kbps: 4000, copy: 0, burn: NO_BURN, skip: 0, total: 10, space: false, file: vec![5; 8] };
     let wire = o.encode(&[6; 64]);
     assert_eq!(head(&wire[..HEAD]).unwrap(), ([1; 32], [2; 32], [3; 32]));
     assert!(head(&wire[..HEAD - 1]).is_err());

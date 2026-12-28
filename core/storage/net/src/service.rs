@@ -560,6 +560,19 @@ impl Repairer {
         m
     }
 
+    // every other box, each asked with what `signer` signs (convert.rs: a
+    // shared space's reader)
+    pub fn others_as(&self, signer: Arc<dyn commonty_storage::keys::KeySigner>) -> Vec<(Key, Arc<dyn PieceStore>)> {
+        self.members().ways.into_iter().map(|(key, routes)| {
+            let r = self.budgeted(RemoteStore::new(key, signer.clone(), routes));
+            let store: Arc<dyn PieceStore> = Arc::new(match &self.link {
+                Some(l) => r.with_link(l.clone()),
+                None => r,
+            });
+            (key, store)
+        }).collect()
+    }
+
     // every box as the fleet's public files reach it (public_fetch.rs):
     // this one through `local` (its own gate), then the others, each with its key
     pub fn public_boxes(&self, local: Arc<dyn PieceStore>) -> Vec<(String, Arc<dyn PieceStore>)> {

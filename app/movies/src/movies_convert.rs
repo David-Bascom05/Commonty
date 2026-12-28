@@ -19,7 +19,7 @@ use commonty_movies_convert::order::{self, Kind, Order};
 use commonty_movies_convert::plan::{self, Encoder, Target};
 use commonty_movies_convert::segments::{Piece, Segments};
 use commonty_movies_convert::{sandbox, serve};
-use commonty_movies_core::access::{Library, Members};
+use commonty_movies_core::access::{Library, Members, Rung};
 use commonty_movies_core::placement::{self, BoxFacts, Placement, Viewer};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -216,19 +216,22 @@ impl MoviesConvertExt for Device {
         let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
         let of = Tracks { sound, burn };
         let account = self.bound().and_then(|b| b.key()).map(hex::encode).unwrap_or_default();
-        // a family library's films are in its namespace: they convert here
-        let places = if self.movies_space() == "me" { self.my_box_places().unwrap_or_default() } else { Vec::new() };
+        let places = self.my_box_places().unwrap_or_default();
         let facts: Vec<BoxFacts> = places.iter().map(|p| BoxFacts {
             id: p.to_string(), owner: account.clone(), opted_out: false, up: self.net.answering(*p),
             // what a box has spare is its own to say: it refuses when full
             hw_encode: false, spare: 10, upload: 0,
         }).collect();
         let viewer = Viewer { account: account.clone(), others_running: 0, metered_room: false, device_converts: available() };
-        let lib = Library::Personal(account);
+        // a family library opened here is one this person can see, and so
+        // can their own boxes; no one else's is asked
+        let space = self.movies_space();
+        let (lib, members) = if space == "me" { (Library::Personal(account), Members::default()) }
+            else { (Library::Shared(space), Members { rungs: [(account, Rung::Read)].into(), ..Members::default() }) };
         let mut tried = Vec::new();
         let (pieces, stop, on) = loop {
             let left: Vec<BoxFacts> = facts.iter().filter(|f| !tried.contains(&f.id)).cloned().collect();
-            match placement::choose(&lib, &Members::default(), &viewer, &left) {
+            match placement::choose(&lib, &members, &viewer, &left) {
                 Placement::Box(id) => {
                     tried.push(id.clone());
                     let place: u64 = id.parse().map_err(|_| "a box's place")?;
@@ -263,15 +266,21 @@ impl MoviesConvertExt for Device {
     // account's; the order (the chunk keys) goes only once it has said so
     fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, of: Tracks) -> Result<(Shared, Stop), String> {
         let (name, skip, total, container) = self.movie_stored(video)?;
+        let space = self.movies_space();
+        // before the client is taken: opening the family library takes it too
+        let film = if space == "me" { None } else { Some(self.movie_for_a_box(&space, &name)?) };
         let (wire, addr, t, rt) = self.with_client(|c| {
             let (addr, box_key, t, rt) = self.net.box_dial(c, place).ok_or("that box is not on the network")?;
             let owner = c.access().owner.ok_or("no storage owner")?;
-            let file = commonty_storage::shared::encode(&c.keyed_file(&name).map_err(|e| e.to_string())?);
+            let (space, file) = match film {
+                Some(f) => (true, f),
+                None => (false, commonty_storage::shared::encode(&c.keyed_file(&name).map_err(|e| e.to_string())?)),
+            };
             let key = c.device_key();
             let o = Order {
                 to: box_key, owner, device: key.public(), at: commonty_app_device::device::now(),
                 nonce: commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?,
-                container, from_ms: (from * 1000.0) as u64, height: target.height, kbps: target.kbps, copy: plan::order_byte(copy, of.sound), burn: of.burn.map_or(order::NO_BURN, |b| b as u8), skip, total, file,
+                container, from_ms: (from * 1000.0) as u64, height: target.height, kbps: target.kbps, copy: plan::order_byte(copy, of.sound), burn: of.burn.map_or(order::NO_BURN, |b| b as u8), skip, total, space, file,
             };
             let sig = key.sign(&o.signed_bytes());
             Ok((o.encode(&sig), addr, t, rt))

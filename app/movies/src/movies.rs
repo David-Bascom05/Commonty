@@ -321,6 +321,7 @@ fn import_state(st: &Importing) -> Value {
 
 /// What movies.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait MoviesExt {
+    fn movie_for_a_box(&self, space: &str, name: &str) -> Result<Vec<u8>, String>;
     fn movies_reader(&self, space: &str) -> Box<dyn Blobs + '_>;
     fn with_movies<T>(&self, space: &str, writing: bool, f: impl FnOnce(&dyn Blobs, &Mine) -> Result<T, String>) -> Result<T, String>;
     fn movies_rights(&self, space: &str) -> Result<Value, String>;
@@ -655,10 +656,13 @@ impl MoviesExt for Device {
     /// The video's stored object: its name, the header before the video,
     /// the video's length and container (for a box converting it).
     fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String> {
-        let space = self.movies_space();
-        // a family library's films are in its namespace, which no box is handed
-        if space != ME { return Err("a shared library converts on this device".into()); }
-        opened(self, &space)?.lib.read().unwrap_or_else(|e| e.into_inner()).stored(video)
+        opened(self, &self.movies_space())?.lib.read().unwrap_or_else(|e| e.into_inner()).stored(video)
+    }
+    /// A family library's one file as one of this person's boxes reads it
+    /// (space_file.rs). The library is opened for it now: someone no longer
+    /// in the family has no keys to send.
+    fn movie_for_a_box(&self, space: &str, name: &str) -> Result<Vec<u8>, String> {
+        self.with_shared(family(space)?, false, |c| c.range_file(name)?.for_a_box())?.encode().map_err(|e| e.to_string())
     }
     fn movie_file(&self, video: &str) -> Result<(u64, String), String> {
         opened(self, &self.movies_space())?.lib.read().unwrap_or_else(|e| e.into_inner()).library().videos.get(video).map(|v| (v.size, v.container.clone())).ok_or_else(|| "no such video".into())

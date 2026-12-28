@@ -333,8 +333,35 @@ Always per person (M5), never shared, even in a shared library:
   from a writer). Every record made before folds exactly as it did, so no
   shared Files, Git or Photos content moved epochs. Movies sits on Home in
   an organisation's space beside Files and Git, and can be hidden there.
-  Its videos convert on the viewer's device for now (no box is handed a
-  shared namespace's file).
+
+### A family library on a box
+
+A family library's film converts on the viewer's own boxes, before their
+device: their owner can already see the library (placement.rs). Other
+members' boxes are not asked.
+
+- What the box gets, in the order (`space_file.rs`): for this one film, each
+  chunk's key, pieces and boxes; the space's salt; and its reader key
+  (shared-content.md, Who reads and writes). No key set, no epoch key and no
+  other file's key. The reader key fetches sealed pieces, opens none of them,
+  writes nothing and names no one.
+- The device opens the library anew for each order, so someone no longer in
+  the family has nothing to send, and sends it only once the storage Worker
+  says the box is still theirs.
+- For how long: in the box's memory for that one conversion, which ends when
+  the player stops, jumps or the film ends. The box takes an order once and
+  within five minutes. A chunk key opens its chunk for as long as that chunk
+  exists, as for a member's device that read it.
+- On its disk afterwards: nothing. The film is opened, converted and sent in
+  memory (24 MB kept, 8 MB ahead), the converter has no key and no home, and
+  a box has no swap disk. The sealed pieces stay where they were.
+- When the person leaves the family, or their device is removed: the space's
+  reader key counts for nothing at every box within 10 seconds, the
+  converting box's own disk included, since it asks the same gate. The film
+  running then ends after what the box already read.
+- Only read: no shared piece is written, moved or deleted.
+- A box from before this refuses the order (its first bytes are of another
+  version), and the next box or this device converts.
 
 ## Import
 
@@ -837,8 +864,8 @@ Not yet:
   language and size are also in Settings, Movies.
 - Casting a film that needs converting (relaying converted pieces to the
   TV); AirPlay 2's encrypted control channel; Cast revocation lists.
-- A family library's videos converted on boxes (the library owner's and
-  members' boxes): they convert on the viewer's device.
+- A family library's videos converted on the library owner's and other
+  members' boxes: they convert on the viewer's own boxes or device.
 
 ## Setting up and checking
 
@@ -848,7 +875,6 @@ Not yet:
 - Converting runs on every storing box (`commonty.movies.enable`) unless its
   facts say `"movies": false`; `movies-convert-vm` is the converter
   service's VM test.
-- Converting a family library's videos on boxes is not built.
 - Casting verifies the receiver (Casting above). Its tests use fake
   receivers on local sockets with test keys made in the test; it has not
   been tried on a real Chromecast or AirPlay TV.

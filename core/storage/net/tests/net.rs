@@ -2964,11 +2964,11 @@ fn a_box_converts_its_owners_video_from_the_stripes() {
         fleet.places.iter().zip(&fleet.stores).filter_map(|(p, s)| s.clone().map(|s| (p.id, s))).collect()
     });
     let me = w.boxes[0].key.verifying_key().to_bytes();
-    let conv = Convert::new(me, sock.clone(), vec![w.boxes[0].server.clone()], stores);
+    let conv = Convert::new(me, sock.clone(), vec![w.boxes[0].server.clone()], stores, Arc::new(|_| Vec::new()));
     let dk = c.device_key();
     let order = |nonce: u8, to: [u8; 32], at: u64, container: &str| Order {
         to, owner: c.owner(), device: dk.public(), at, nonce: [nonce; 16], container: container.into(),
-        from_ms: 0, height: 720, kbps: 2500, copy: 0, burn: 255, skip: 64, total: body.len() as u64, file: file.clone(),
+        from_ms: 0, height: 720, kbps: 2500, copy: 0, burn: 255, skip: 64, total: body.len() as u64, space: false, file: file.clone(),
     };
     let signed = |o: &Order| o.encode(&dk.sign(&o.signed_bytes()));
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
@@ -3069,10 +3069,10 @@ fn a_box_opens_each_chunk_of_a_conversion_once() {
         fleet.places.iter().zip(&fleet.stores).filter_map(|(p, s)| s.clone().map(|s| (p.id, Arc::new(Counted(s, r3.clone())) as Arc<dyn PieceStore>))).collect()
     });
     let me = w.boxes[0].key.verifying_key().to_bytes();
-    let conv = Convert::new(me, sock.clone(), vec![w.boxes[0].server.clone()], stores);
+    let conv = Convert::new(me, sock.clone(), vec![w.boxes[0].server.clone()], stores, Arc::new(|_| Vec::new()));
     let dk = c.device_key();
     let o = Order { to: me, owner: c.owner(), device: dk.public(), at: now(), nonce: [1; 16], container: "mkv".into(),
-        from_ms: 0, height: 720, kbps: 2500, copy: 0, burn: 255, skip: 0, total: body.len() as u64, file };
+        from_ms: 0, height: 720, kbps: 2500, copy: 0, burn: 255, skip: 0, total: body.len() as u64, space: false, file };
     let wire = o.encode(&dk.sign(&o.signed_bytes()));
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     let work = std::thread::spawn(move || conv.serve_order(&wire, now(), &tx));
@@ -3098,7 +3098,7 @@ fn a_strangers_orders_are_refused_before_their_bodies_are_read() {
     let w = World::new(1);
     let me = w.boxes[0].key.verifying_key().to_bytes();
     let stores: Stores = Arc::new(|_: &[u8; 32]| std::collections::HashMap::new());
-    let conv = Convert::new(me, w.dir.path().join("none.sock"), vec![w.boxes[0].server.clone()], stores);
+    let conv = Convert::new(me, w.dir.path().join("none.sock"), vec![w.boxes[0].server.clone()], stores, Arc::new(|_| Vec::new()));
     let stranger = key(88).verifying_key().to_bytes();
     let roster = Roster::new();
     roster.set(NodeKey(stranger), Peer { kind: Kind::Device, name: "stranger".into(), owner: String::new() });
@@ -3108,7 +3108,7 @@ fn a_strangers_orders_are_refused_before_their_bodies_are_read() {
     let device = hub.node(NodeKey(stranger), roster, vec![]);
     let head = |device: [u8; 32]| {
         let o = Order { to: me, owner: w.keys.owner(), device, at: now(), nonce: [1; 16], container: "mkv".into(),
-            from_ms: 0, height: 720, kbps: 2000, copy: 0, burn: 255, skip: 0, total: 1, file: vec![] };
+            from_ms: 0, height: 720, kbps: 2000, copy: 0, burn: 255, skip: 0, total: 1, space: false, file: vec![] };
         o.signed_bytes()[..order::HEAD].to_vec()
     };
     let (mine, other) = (head(stranger), head(key(89).verifying_key().to_bytes()));
