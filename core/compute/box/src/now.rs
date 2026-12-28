@@ -123,10 +123,7 @@ impl Now {
         let (config, record, busy) = {
             let h = host.lock().unwrap_or_else(|p| p.into_inner());
             let r = h
-                .state
-                .computers
-                .values()
-                .find(|r| r.settings.networks.iter().any(|n| n.node == node))
+                .named(node, None)
                 .cloned()
                 .ok_or("no such computer on this box")?;
             let busy = h.is_busy(&r.settings.id);
@@ -199,13 +196,15 @@ impl Now {
     }
 }
 
-/// One ask on `now.sock`: `{"node":"name.owner"}`, or with `save`, one about
-/// its saves (saves.rs)
+/// One ask on `now.sock`: `{"node":"name.owner"}`, or with `save` and the
+/// computer's `id`, one about its saves (saves.rs)
 pub fn ask(now: &Now, saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, line: &str) -> Value {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Ask {
         node: String,
+        #[serde(default)]
+        id: Option<String>,
         #[serde(default)]
         save: Option<saves::Ask>,
     }
@@ -214,7 +213,7 @@ pub fn ask(now: &Now, saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, line: &str) -
             return Err("a node is name.owner".to_string());
         }
         match a.save {
-            Some(s) => saves::answer(saves, host, &a.node, s),
+            Some(s) => saves::answer(saves, host, (&a.node, a.id.as_deref()), s),
             None => now.answer(host, &a.node),
         }
     });

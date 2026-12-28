@@ -75,6 +75,12 @@ pub struct Config {
     /// neighbours go on meanwhile (saves.rs)
     #[serde(default = "save_speed")]
     pub save_speed: u64,
+    /// bytes kept free beside a copy, and seconds after which an app is taken
+    /// to have gone away: the rules in saves.rs without them (tests set them)
+    #[serde(default)]
+    pub save_spare: Option<u64>,
+    #[serde(default)]
+    pub save_left: Option<u64>,
 }
 
 fn save_speed() -> u64 {
@@ -339,6 +345,13 @@ impl Host {
         self.state.epoch == pins.controller_epoch
             && envelope.sequence <= self.state.sequence
             && order::verify(pins, envelope, 0, now()).is_ok()
+    }
+
+    /// The computer whose node on its owner's network is `node`, the one `id`
+    /// says where a namesake is in Trash
+    pub fn named(&self, node: &str, id: Option<&str>) -> Option<&Record> {
+        let of = |r: &&Record| r.settings.networks.iter().any(|n| n.node == node) && id.is_none_or(|i| r.settings.id == i);
+        self.state.computers.values().filter(of).min_by_key(|r| r.trashed.is_some())
     }
 
     /// Check an order against the record and reserve what it needs
@@ -615,6 +628,7 @@ impl Job {
             Order::Start { .. } => self.start(self.known()?),
             Order::Stop { .. } => {
                 let mut r = self.known()?;
+                crate::saves::stopped(&self.dirs(), self.running())?;
                 self.shut_down(&r, 90);
                 // asleep, it still counts as running for the box's room
                 r.running = self.sleep;
@@ -632,6 +646,7 @@ impl Job {
                     r.closing_start = Some(self.signed()?.upper);
                 }
                 if r.trashed.is_none() {
+                    crate::saves::not_left(&self.dirs())?;
                     self.shut_down(&r, 90);
                     moved(&self.dirs().disks, &self.config.state.join("trash").join(self.id()))?;
                     r.running = false;
@@ -862,6 +877,8 @@ impl Job {
         }
         let started = (|| {
             let d = self.stage(r.uid)?;
+            // its owner uses it from here on
+            crate::saves::used(self, &d)?;
             self.check(r.uid, &r, &d)?;
             // its place on each private network, from the box's network
             // service: the settings go in the seed, the links into QEMU
@@ -939,7 +956,7 @@ impl Job {
             }
         } else {
             let d = self.stage(r.uid)?;
-            crate::saves::no_restore(self, &d)?;
+            crate::saves::resized(self, &d)?;
             let grown = self.check(r.uid, &r, &d).and_then(|_| {
                 self.installed().grow(&r.settings, to, &d)?.into_iter().try_for_each(|c| self.img(r.uid, to, &d, c).map(|_| ()))
             });
@@ -965,7 +982,7 @@ impl Job {
             crate::games::forget(&self.dirs().disks)?;
         }
         let d = self.stage(r.uid)?;
-        crate::saves::no_restore(self, &d)?;
+        crate::saves::used(self, &d)?;
         let made = (|| {
             let old = set_aside(&d);
             fs::rename(d.root(), &old).map_err(|e| e.to_string())?;

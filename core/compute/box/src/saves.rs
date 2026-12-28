@@ -34,10 +34,13 @@ use std::time::{Duration, Instant};
 pub const PIECE: u64 = 4 << 20;
 /// pieces hashed for one ask
 const LISTED: usize = 64;
-/// room a box keeps free beside a copy
-const SPARE: u64 = 2 << 30;
+/// room a box keeps free beside a copy: a tenth of its disk, this at least
+const SPARE: u64 = 20_000_000_000;
 /// a copy or a restore nobody asked about for this long is dropped
 const IDLE: Duration = Duration::from_secs(2 * 3600);
+/// a computer an app stopped to put a save back, and has not asked about for
+/// this long, was left off by it
+const LEFT: Duration = Duration::from_secs(600);
 /// an order under way is waited for this long
 const WAIT: Duration = Duration::from_secs(150);
 const DISKS: [&str; 2] = ["root", "home"];
@@ -58,11 +61,19 @@ pub enum Ask {
     Taken { save: String },
     /// new disks beside the computer's, all zeroes, to put a save on;
     /// `bytes` is about what will be written
-    PutBegin { root: u64, home: u64, os: Os, bytes: u64 },
-    Put { disk: String, piece: u64, bytes_b64: String },
+    /// `after`: only if the computer was not used since that save of it. The
+    /// answer's `putting` names this restore in what follows
+    PutBegin { root: u64, home: u64, os: Os, bytes: u64, #[serde(default)] after: Option<String> },
+    Put { restore: String, disk: String, piece: u64, bytes_b64: String },
     /// every piece is there and checked: the new disks take the old ones'
     /// place
-    PutEnd,
+    PutEnd { restore: String },
+    /// the app stops the computer now, to put a save on it: should the app go
+    /// away, `status` says why it is off (`stopped`) and that nobody is at it
+    /// (`left`), and the owner's next one to look goes on from there
+    Stopping { why: Value },
+    /// it stays off
+    NotLeft,
     /// the copy or the restore given up
     Drop,
 }
@@ -134,6 +145,18 @@ fn point_path(d: &Dirs) -> PathBuf {
 }
 fn putting_path(d: &Dirs) -> PathBuf {
     d.disks.join("restore.json")
+}
+/// Which restore was finished last
+fn done_path(d: &Dirs) -> PathBuf {
+    d.disks.join("restore.done")
+}
+/// The save a stopped computer's disks are still as in: gone with its start
+fn as_path(d: &Dirs) -> PathBuf {
+    d.disks.join("save.still")
+}
+/// Why the owner's app stopped the computer: gone with its start
+fn why_path(d: &Dirs) -> PathBuf {
+    d.disks.join("save.stopped")
 }
 fn new_path(d: &Dirs, disk: &str) -> PathBuf {
     d.disks.join(format!("{disk}.qcow2.new"))
@@ -209,10 +232,12 @@ pub fn swap(d: &Dirs) -> Result<(), String> {
         fs::rename(&new, &now).map_err(|e| e.to_string())?;
     }
     gone(&putting_path(d))?;
-    gone(&swap_path(d))
+    // which one it was, for an app that did not hear that it is done
+    fs::rename(swap_path(d), done_path(d)).map_err(|e| e.to_string())
 }
 
-fn free_room(dir: &Path) -> Result<u64, String> {
+/// What a disk of so many bytes has free, and how many
+fn free_room(dir: &Path) -> Result<(u64, u64), String> {
     use std::os::unix::ffi::OsStrExt;
     let p = std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     // SAFETY: a zeroed statvfs is a valid one, filled in by the call; `p`
@@ -222,11 +247,17 @@ fn free_room(dir: &Path) -> Result<u64, String> {
         return Err(std::io::Error::last_os_error().to_string());
     }
     #[allow(clippy::unnecessary_cast)]
-    Ok(s.f_bavail as u64 * s.f_frsize as u64)
+    Ok((s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64))
 }
 
-fn room_for(dir: &Path, bytes: u64) -> Result<(), String> {
-    if free_room(dir)? < bytes.saturating_add(SPARE) {
+/// What stays free of a disk of `all` bytes, for the box's other work
+fn spare(all: u64) -> u64 {
+    SPARE.max(all / 10)
+}
+
+fn room_for(j: &Job, dir: &Path, bytes: u64) -> Result<(), String> {
+    let (free, all) = free_room(dir)?;
+    if free < bytes.saturating_add(j.config.save_spare.unwrap_or(spare(all))) {
         return Err(format!("its box has no room for a copy of {} GB", bytes.div_ceil(1 << 30)));
     }
     Ok(())
@@ -252,10 +283,10 @@ fn ask(q: &mut Line, execute: &str, arguments: Value) -> Result<Value, String> {
     q.ask(&json!({"execute": execute, "arguments": arguments}).to_string())
 }
 
-/// The computer `node` names, as its box has it now
-fn found(host: &Mutex<Host>, node: &str) -> Result<Job, String> {
+/// The computer `node` and `id` name, as its box has it now
+fn found(host: &Mutex<Host>, node: &str, id: Option<&str>) -> Result<Job, String> {
     let h = lock(host);
-    let r = h.state.computers.values().find(|r| r.settings.networks.iter().any(|n| n.node == node)).ok_or("no such computer on this box")?;
+    let r = h.named(node, id).ok_or("no such computer on this box")?;
     if r.trashed.is_some() {
         return Err("that computer is in Trash".into());
     }
@@ -344,6 +375,31 @@ pub(crate) fn no_restore(j: &Job, d: &Dirs) -> Result<(), String> {
     DISKS.iter().try_for_each(|n| gone(&new_path(d, n)))
 }
 
+/// The disks are used from now on: a restore under way is given up, and no
+/// save is what is on them
+pub(crate) fn used(j: &Job, d: &Dirs) -> Result<(), String> {
+    no_restore(j, d)?;
+    gone(&as_path(d))?;
+    not_left(d)
+}
+
+/// Its disks grow while it is off
+pub(crate) fn resized(j: &Job, d: &Dirs) -> Result<(), String> {
+    no_restore(j, d)?;
+    gone(&as_path(d))
+}
+
+/// It is off because its owner wants it so, not for a restore
+pub(crate) fn not_left(d: &Dirs) -> Result<(), String> {
+    gone(&why_path(d))
+}
+
+/// A stop: the app's own, which it said just before, or its owner's
+pub(crate) fn stopped(d: &Dirs, running: bool) -> Result<(), String> {
+    let said = fs::symlink_metadata(why_path(d)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if running && said.is_some_and(|s| s < LEFT) { Ok(()) } else { not_left(d) }
+}
+
 /// The copy and a restore not finished, away, with what had them open
 fn clean(j: &Job) -> Result<(), String> {
     let d = j.dirs();
@@ -426,7 +482,7 @@ fn fix(j: &Job, save: &str, base: Option<&str>, stopped: bool) -> Result<(BTreeM
     // a system disk's image is copied with it, the first time
     let image = fs::metadata(&r.backing).map(|m| m.len() * 3).unwrap_or(0);
     let needs = disks.iter().map(|(n, (bytes, changed))| changed.unwrap_or(held(n) + if n == "root" { image } else { 0 }).min(*bytes)).sum();
-    room_for(&d.disks, needs)?;
+    room_for(j, &d.disks, needs)?;
     for (n, (bytes, _)) in &disks {
         let to = copy_path(&d, n);
         gone(&to)?;
@@ -528,15 +584,16 @@ pub(crate) fn give_way(q: &mut Line) -> Result<(), String> {
 }
 
 fn make(host: &Mutex<Host>, id: &str, base: Option<String>) -> Result<(), String> {
-    let mut b = [0u8; 8];
-    fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).map_err(|e| format!("random: {e}"))?;
-    let save = hex::encode(b);
+    let save = random()?;
     held(host, id, |j| clean(&j))?;
     let (disks, frozen, stopped) = held(host, id, |j| {
         let stopped = !j.running();
         let r = fix(&j, &save, base.as_deref(), stopped).map(|(d, f)| (d, f, stopped));
         if r.is_err() {
             let _ = clean(&j);
+        } else if stopped {
+            // before a start can come between
+            replace_file(&as_path(&j.dirs()), save.as_bytes(), own_uid(), 0o600)?;
         }
         r
     })?;
@@ -626,13 +683,14 @@ fn pieces(j: &Job, d: &Dirs, p: &[u64], name: &str, bytes: u64, from: usize) -> 
 }
 
 /// One ask of an owner's device about the computer `node`
-pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -> Result<Value, String> {
-    let j = found(host, node)?;
+pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, (node, id): (&str, Option<&str>), a: Ask) -> Result<Value, String> {
+    let j = found(host, node, id)?;
     let id = j.id().to_string();
-    let making = saves.with(&id, |d| {
+    let (making, left) = saves.with(&id, |d| {
+        let left = d.at_work == 0 && !d.making && d.asked.elapsed() > j.config.save_left.map_or(LEFT, Duration::from_secs);
         d.asked = Instant::now();
         d.at_work += 1;
-        d.making
+        (d.making, left)
     });
     let _asked = Asked(saves, id.clone());
     let d = j.dirs();
@@ -650,9 +708,9 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
             let ready = if making { None } else { point().ok() };
             let of = |p: &Point| {
                 let disks: serde_json::Map<String, Value> = p.disks.iter().map(|(n, c)| (n.clone(), json!({"bytes": c.bytes, "whole": c.whole, "of": c.pieces.len()}))).collect();
-                json!({"save": p.save, "base": p.base, "at": p.at, "frozen": p.frozen, "disks": disks})
+                json!({"save": p.save, "base": p.base, "age": host::now().saturating_sub(p.at), "frozen": p.frozen, "disks": disks})
             };
-            Ok(json!({"making": making, "error": error, "ready": ready.as_ref().map(of), "restoring": there(&putting_path(&d)) && !j.running(), "running": j.running(),
+            Ok(json!({"making": making, "error": error, "ready": ready.as_ref().map(of), "restoring": there(&putting_path(&d)) && !j.running(), "running": j.running(), "stopped": why(&d)?, "left": left, "back": back(&d),
                 "os": rec(&j)?.settings.os, "root": rec(&j)?.settings.root_bytes, "home": rec(&j)?.settings.home_bytes}))
         }
         Ask::Begin { base } => {
@@ -725,7 +783,15 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
             })?;
             Ok(json!({"taken": save}))
         }
-        Ask::PutBegin { root, home, os, bytes } => held(host, &id, |j| {
+        Ask::Stopping { why } => held(host, &id, |j| {
+            if serde_json::to_vec(&why).map_or(true, |b| b.len() > 512) {
+                return Err("an odd reason".into());
+            }
+            replace_file(&why_path(&j.dirs()), why.to_string().as_bytes(), own_uid(), 0o600)?;
+            Ok(json!({"stopping": true}))
+        }),
+        Ask::NotLeft => held(host, &id, |j| not_left(&j.dirs())).map(|_| json!({"left": false})),
+        Ask::PutBegin { root, home, os, bytes, after } => held(host, &id, |j| {
             let r = rec(&j)?;
             if j.running() {
                 return Err("stop the computer first".into());
@@ -736,9 +802,17 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
             if root > r.settings.root_bytes || home > r.settings.home_bytes || root % 512 != 0 || home % 512 != 0 {
                 return Err("its disks are smaller than the save's".into());
             }
+            // what its owner did since that save would be lost
+            if let Some(s) = after {
+                let still = commonty_storage::kept::read(&as_path(&d)).map_err(|e| format!("whether it was used since that save: {e}"))?;
+                if still.is_none_or(|b| b != s.as_bytes()) {
+                    return Err("it was used since that save".into());
+                }
+            }
+            let restore = random()?;
             let c = &r.settings;
             clean(&j)?;
-            room_for(&d.disks, bytes)?;
+            room_for(&j, &d.disks, bytes)?;
             let d = j.stage(r.uid)?;
             let made = (|| {
                 for (n, size) in [("root", c.root_bytes), ("home", c.home_bytes)] {
@@ -751,21 +825,22 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
                 serve(&j, &d, &news(&d))?;
                 // nothing of the image shows through where the save has zeroes
                 disk(&j, &d, "root", |k| k.clear().and_then(|_| k.flush()))?;
-                let p = Putting { root: c.root_bytes, home: c.home_bytes };
+                let p = Putting { restore: restore.clone(), root: c.root_bytes, home: c.home_bytes };
                 replace_file(&putting_path(&d), &serde_json::to_vec(&p).map_err(|e| e.to_string())?, own_uid(), 0o600)
             })();
             if made.is_err() {
                 let _ = clean(&j);
             }
-            made
+            made.map(|_| restore)
         })
-        .map(|_| {
+        .map(|restore| {
             watch(saves, host, &id);
-            json!({"putting": true})
+            json!({"putting": restore})
         }),
-        Ask::Put { disk: name, piece, bytes_b64 } => {
+        Ask::Put { restore, disk: name, piece, bytes_b64 } => {
             let name = disk_named(&name)?;
             let p: Putting = read_json(&putting_path(&d))?.ok_or("nothing is being put back on it")?;
+            ours(&p, &restore)?;
             let b = qmp::unb64(&bytes_b64).ok_or("not base64")?;
             if b.len() as u64 > PIECE || piece.checked_mul(PIECE).and_then(|o| o.checked_add(b.len() as u64)).is_none_or(|end| end > p.bytes(name)) {
                 return Err("not a piece of that disk".into());
@@ -774,10 +849,13 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
             disk(&j, &d, name, |k| k.write(piece * PIECE, &b))?;
             Ok(json!({"put": piece}))
         }
-        Ask::PutEnd => held(host, &id, |j| {
-            if !there(&putting_path(&d)) {
-                return Err("nothing is being put back on it".into());
+        Ask::PutEnd { restore } => held(host, &id, |j| {
+            // asked again by an app that did not hear the answer
+            if read_json::<Finished>(&done_path(&d))?.is_some_and(|f| f.restore == restore) {
+                return Ok(json!({"restored": true}));
             }
+            let p: Putting = read_json(&putting_path(&d))?.ok_or("nothing is being put back on it")?;
+            ours(&p, &restore)?;
             if j.running() {
                 return Err("the computer was started meanwhile".into());
             }
@@ -791,7 +869,7 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
                 f.sync_all().map_err(|e| e.to_string())?;
                 gone(&before_path(&d, n))?;
             }
-            replace_file(&swap_path(&d), b"{}", own_uid(), 0o600)?;
+            replace_file(&swap_path(&d), &serde_json::to_vec(&Finished { restore }).map_err(|e| e.to_string())?, own_uid(), 0o600)?;
             swap(&d)?;
             j.halt();
             Ok(json!({"restored": true}))
@@ -803,8 +881,37 @@ pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -
 /// A restore under way: its new disks' sizes
 #[derive(Serialize, Deserialize)]
 struct Putting {
+    restore: String,
     root: u64,
     home: u64,
+}
+
+/// The restore whose disks took their place
+#[derive(Serialize, Deserialize)]
+struct Finished {
+    restore: String,
+}
+
+fn ours(p: &Putting, restore: &str) -> Result<(), String> {
+    if p.restore == restore { Ok(()) } else { Err("another save is being put back on it".into()) }
+}
+
+/// What the app said when it stopped it
+fn why(d: &Dirs) -> Result<Option<Value>, String> {
+    read_json(&why_path(d))
+}
+
+/// Whether the restore it was stopped for was finished
+fn back(d: &Dirs) -> bool {
+    let at = |p: PathBuf| fs::symlink_metadata(p).and_then(|m| m.modified()).ok();
+    at(why_path(d)).zip(at(done_path(d))).is_some_and(|(why, done)| done >= why)
+}
+
+/// A name for a save or a restore
+fn random() -> Result<String, String> {
+    let mut b = [0u8; 8];
+    fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).map_err(|e| format!("random: {e}"))?;
+    Ok(hex::encode(b))
 }
 
 impl Putting {
@@ -855,7 +962,7 @@ mod tests {
                 fs::write(disk_path(&d, n), format!("old {n}")).unwrap();
                 fs::write(new_path(&d, n), format!("new {n}")).unwrap();
             }
-            fs::write(swap_path(&d), b"{}").unwrap();
+            fs::write(swap_path(&d), br#"{"restore":"aa"}"#).unwrap();
             let steps = DISKS.iter().flat_map(|n| [(disk_path(&d, n), before_path(&d, n)), (new_path(&d, n), disk_path(&d, n))]);
             for (from, to) in steps.take(cut) {
                 fs::rename(from, to).unwrap();
@@ -866,14 +973,22 @@ mod tests {
                 assert_eq!(fs::read(before_path(&d, n)).unwrap(), format!("old {n}").as_bytes(), "cut after {cut}: the old disk is kept");
             }
             assert!(!there(&swap_path(&d)));
+            assert_eq!(read_json::<Finished>(&done_path(&d)).unwrap().unwrap().restore, "aa", "cut after {cut}: said again when asked");
             let _ = fs::remove_dir_all(&at);
         }
+    }
+
+    #[test]
+    fn a_tenth_of_a_box_stays_free() {
+        assert_eq!(spare(1_000_000_000_000), 100_000_000_000);
+        assert_eq!(spare(100_000_000_000), 20_000_000_000, "20 GB at least");
     }
 
     #[test]
     fn asks_are_read_strictly() {
         let ok = |v: Value| serde_json::from_value::<Ask>(v).is_ok();
         assert!(ok(json!({"do": "begin", "base": null})));
+        assert!(ok(json!({"do": "stopping", "why": {"new": false}})));
         assert!(ok(json!({"do": "put-begin", "root": 1, "home": 1, "os": "debian", "bytes": 5})));
         assert!(!ok(json!({"do": "begin", "path": "/etc"})));
         assert!(!ok(json!({"do": "delete"})));

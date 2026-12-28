@@ -97,12 +97,14 @@ let
         s = json.load(open(f"{at}/list"))
         assert s["frozen"]
         size = sum(len(d["pieces"]) for d in s["disks"].values()) * piece
-        ask(do="put-begin", root=s["disks"]["root"]["bytes"], home=s["disks"]["home"]["bytes"], os=s["os"], bytes=size)
+        restore = ask(do="put-begin", root=s["disks"]["root"]["bytes"], home=s["disks"]["home"]["bytes"], os=s["os"], bytes=size)["putting"]
         for disk, d in s["disks"].items():
             for n, h in d["pieces"]:
-                ask(do="put", disk=disk, piece=n, bytes_b64=base64.b64encode(open(f"{at}/{h}", "rb").read()).decode())
+                ask(do="put", restore=restore, disk=disk, piece=n, bytes_b64=base64.b64encode(open(f"{at}/{h}", "rb").read()).decode())
             assert [p for p in pieces(disk, restored=True) if p[1]] == d["pieces"]
-        ask(do="put-end")
+        ask(do="put-end", restore=restore)
+        # said again to an app that did not hear it
+        ask(do="put-end", restore=restore)
   '';
 in
 egress

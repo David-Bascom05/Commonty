@@ -100,6 +100,9 @@ impl ComputeNow {
         #[serde(deny_unknown_fields)]
         struct Ask {
             node: String,
+            // which of that name: a namesake may be in Trash
+            #[serde(default)]
+            id: Option<String>,
             #[serde(default)]
             save: Option<serde_json::Value>,
         }
@@ -108,7 +111,7 @@ impl ComputeNow {
             return Err("no computer of yours on this box".into());
         }
         Ok(match a.save {
-            Some(s) => (serde_json::json!({ "node": a.node, "save": s }).to_string(), true),
+            Some(s) => (serde_json::json!({ "node": a.node, "id": a.id, "save": s }).to_string(), true),
             None => (serde_json::json!({ "node": a.node }).to_string(), false),
         })
     }

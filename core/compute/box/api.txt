@@ -82,6 +82,8 @@ crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub qemu: PathBuf
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub qemu_img: PathBuf
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub run: PathBuf
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub save_left: Option<u64>
+crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub save_spare: Option<u64>
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub save_speed: u64
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub state: PathBuf
 crate::host: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub systemctl: PathBuf
@@ -110,6 +112,7 @@ crate::host: impl Host :: pub fn begin(&mut self, order: Order) -> Result<Job, S
 crate::host: impl Host :: pub fn came_back(&mut self, boot: &str, system: &str) -> &'static str
 crate::host: impl Host :: pub fn finish(&mut self, id: &str, what: Option<&str>, done: Result<(Change, Value), String>) -> Result<Value, String>
 crate::host: impl Host :: pub fn is_busy(&self, id: &str) -> bool
+crate::host: impl Host :: pub fn named(&self, node: &str, id: Option<&str>) -> Option<&Record>
 crate::host: impl Host :: pub fn open(config: Config) -> Result<Host, String>
 crate::host: impl Host :: pub fn stale(&self, envelope: &Envelope) -> bool
 crate::host: impl Host :: pub fn status(&self) -> Value
@@ -256,12 +259,14 @@ crate::qmp: pub struct Line
 crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask
 crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: Begin { base: Option<String> }
 crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: Drop
+crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: NotLeft
 crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: Pieces { disk: String, from: usize, restored: bool }
-crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: Put { disk: String, piece: u64, bytes_b64: String }
-crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: PutBegin { root: u64, home: u64, os: Os, bytes: u64 }
-crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: PutEnd
+crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: Put { restore: String, disk: String, piece: u64, bytes_b64: String }
+crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: PutBegin { root: u64, home: u64, os: Os, bytes: u64, after: Option<String> }
+crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: PutEnd { restore: String }
 crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: Read { disk: String, piece: u64 }
 crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: Status
+crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: Stopping { why: Value }
 crate::saves: #[derive(Clone, Debug, Deserialize)] pub enum Ask :: Taken { save: String }
 crate::saves: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Copied
 crate::saves: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Copied :: pub bytes: u64
@@ -279,7 +284,7 @@ crate::saves: impl Drop for Asked<'_>
 crate::saves: impl Putting
 crate::saves: impl Saves
 crate::saves: pub const PIECE: u64
-crate::saves: pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, node: &str, a: Ask) -> Result<Value, String>
+crate::saves: pub fn answer(saves: &Arc<Saves>, host: &Arc<Mutex<Host>>, (node, id): (&str, Option<&str>), a: Ask) -> Result<Value, String>
 crate::saves: pub fn pieces_in(map: &str, bytes: u64, whole: bool) -> Result<Vec<u64>, String>
 crate::saves: pub fn swap(d: &Dirs) -> Result<(), String>
 crate::seed: pub const RESOLVERS: [&str; 4]
