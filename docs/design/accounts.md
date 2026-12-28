@@ -363,8 +363,14 @@ The 0.12 app, for one release:
   the recovery key. A new device key under a new PIN and new storage are
   made beside the old ones and take their place only once that sign-in
   succeeds; what was saved while locked comes along (it is sealed to the
-  account, not the device), and the old key is cut off at the boxes and its
-  removal asked as any device's. Nothing resets or wipes a device without a
+  account, not the device), and the old entry stays in Devices, where the
+  person removes it as any device's. The app may stop at any point: the next
+  start goes on, and what was replaced stays in `again/old` until every save
+  in it is in the new storage (`app/device/src/again.rs`); setting up once
+  more carries it along. Files saved while unlocked and not yet uploaded open
+  with the old key alone and are lost: the screen says how many before the
+  person signs in, from a number storage keeps beside its catalog
+  (`core/storage/store/src/unsent.rs`). Nothing resets or wipes a device without a
   sign-in. Tested end to end with real boxes, the Worker's code and a
   software TPM (`app/tauri/src/e2e_recovery.rs`).
 - Passkeys all lost: a device already signed in can register new ones.
