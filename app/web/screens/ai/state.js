@@ -58,11 +58,11 @@ export async function answerers(failed = () => {}) {
 // Who answers as Monty. His choice names this device, as none is "like your last chat"
 export const montyPin = (value) => (value === "" ? { routes: ["device"] } : pinOf(value));
 export const montyValue = (p) => (p?.routes?.[0] === "device" ? "" : valueOf(p));
-export const setMonty = (pin) => ask({ do: "set", monty: pin }).then((r) => { ai.state.settings = r.settings; });
-// the others to offer when `failed` (an option's value) did not answer: the first of each box, device, key and plan
+export const setMonty = (pin) => ask({ do: "set", monty: pin }).then((r) => { ai.state.monty = r.monty; });
+// the others to offer when `failed` (an option's value) did not answer: the first of each box, device, key and plan. None failed (null): all of those
 export function others(opts, failed) {
   const of = (v) => v.split("\n")[0];
-  const seen = new Set([of(failed)]);
+  const seen = new Set(failed === null ? [] : [of(failed)]);
   return opts.filter((o) => !seen.has(of(o.value)) && seen.add(of(o.value)));
 }
 

@@ -10,6 +10,7 @@ use tauri::Manager;
 
 struct World {
     settings: Value,
+    monty: Value,
     keys: Vec<Value>,
     apps: Vec<Value>,
     chats: Vec<Value>,
@@ -52,6 +53,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
         let prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 12, "output": 40 }, "units": 0, "used": [], "leftOut": [] });
         let c1 = hex(1);
         *w = Some(World {
+            monty: json!({ "pin": null, "known": true }),
             settings: json!({ "on": false, "where": "anywhere", "services": { "mail": { "on": true, "devices": true, "boxes": true, "community": false, "providers": false } }, "at": 1 }),
             keys: vec![],
             apps: vec![json!({ "id": hex(8), "name": "Editor", "limit": { "provider": hex(9) }, "made": 1_797_000_000, "lastUsed": 1_797_100_000, "lastProgram": "code" })],
@@ -99,11 +101,16 @@ pub fn device_answers() -> bool {
     world().as_ref().is_some_and(|w| w.settings["on"] == true && w.got == MODEL)
 }
 
+/// The choice for Monty is there and cannot be read
+pub fn monty_unread() -> bool {
+    world().as_ref().is_some_and(|w| w.monty["known"] == false)
+}
+
 /// Who was chosen for Monty: the choice, and its key's name
 pub fn montys() -> Option<(Value, String)> {
     let g = world();
     let w = g.as_ref()?;
-    let pin = w.settings["monty"].clone();
+    let pin = w.monty["pin"].clone();
     let name = w.keys.iter().find(|k| k["id"] == pin["provider"])?["name"].as_str()?.to_string();
     Some((pin, name))
 }
@@ -214,7 +221,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         }
         Some("readStop") => Ok(json!({ "ok": true })),
         Some("state") => Ok(json!({
-            "settings": w.settings, "keys": w.keys, "apps": w.apps,
+            "settings": w.settings, "monty": w.monty, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": commonty_ai::provider::has_levels(p) })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
             "chatgpt": { "signedIn": w.chatgpt == "in", "confirm": w.chatgpt == "came", "email": matches!(w.chatgpt, "in" | "came").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null, "unknown": (w.chatgpt == "odd").then(|| json!({ "line": "OpenAI refused the sign-in", "details": "Commonty, Continue with ChatGPT\nStep: code for tokens\nStatus: 400" })), "unconfirmed": w.chatgpt == "left", "removed": w.chatgpt == "left" },
@@ -227,7 +234,8 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                 w.settings["on"] = on.clone();
             }
             if let Some(x) = action.get("monty") {
-                w.settings["monty"] = x.clone();
+                // (the walk's own: one that cannot be read)
+                w.monty = json!({ "pin": if *x == "unread" { Value::Null } else { x.clone() }, "known": *x != "unread" });
             }
             if let Some(x) = action.get("where") {
                 w.settings["where"] = x.clone();
@@ -235,7 +243,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             if let Some(s) = action["service"].as_str() {
                 w.settings["services"][s] = action["routes"].clone();
             }
-            Ok(json!({ "settings": w.settings }))
+            Ok(json!({ "settings": w.settings, "monty": w.monty }))
         }
         Some("chats") => Ok(json!({ "chats": w.chats })),
         // the browser is the walk's: it comes back by itself, a moment after the second press

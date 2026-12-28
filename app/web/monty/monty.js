@@ -148,7 +148,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
       st = applyAll(st, r.events || []);
       if (r.why) {
         st = failed(st, r.why, []);
-        const others = await minds?.others(who?.value ?? "").catch(() => []) ?? []; // his line stands, with the way to the setting
+        const others = await minds?.others(who?.value ?? null).catch(() => []) ?? []; // his line stands, with the way to the setting
         if (mine !== turn) return;
         st = { ...st, others };
       }

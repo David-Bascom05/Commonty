@@ -672,6 +672,7 @@ impl AiDevice for Device {
             Some("state") => {
                 Ok(json!({
                     "settings": self.ai_settings(),
+                    "monty": by::choice_view(self),
                     "keys": self.ai_keys().iter().map(Key::view).collect::<Vec<_>>(),
                     "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
                     "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at, "levels": provider::has_levels(p) })).collect::<Vec<_>>(),
@@ -682,6 +683,8 @@ impl AiDevice for Device {
                 }))
             }
             Some("set") => {
+                // checked before anything is written
+                let monty = action.get("monty").map(by::chosen).transpose()?;
                 let mut s = self.ai_load_settings().for_write(Settings::default())?;
                 let mut programs = Ok(Value::Null);
                 if let Some(on) = action["on"].as_bool() {
@@ -691,15 +694,15 @@ impl AiDevice for Device {
                         stop_answers(|_| true);
                         local::end(self, u64::MAX);
                     }
+                    s.at = now();
+                    self.ai_write(SETTINGS, &serde_json::to_vec(&s).map_err(|e| e.to_string())?)?;
                 }
-                if let Some(v) = action.get("monty") {
-                    s.monty = by::chosen(v)?;
+                if let Some(pin) = monty {
+                    by::choose(self, pin)?;
                 }
-                s.at = now();
-                self.ai_write(SETTINGS, &serde_json::to_vec(&s).map_err(|e| e.to_string())?)?;
                 // AI is off whatever became of that switch
                 programs?;
-                Ok(json!({ "settings": s }))
+                Ok(json!({ "settings": s, "monty": by::choice_view(self) }))
             }
             Some("addKey") => {
                 let pid = action["provider"].as_str().ok_or("which provider")?;

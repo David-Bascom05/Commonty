@@ -179,17 +179,18 @@ function chatgptLeft() {
 }
 
 // Who answers as Monty; until it is picked, whoever the last chat asked
-const LIKE = "like";
+const LIKE = "like", UNREAD = "unread";
 function montyRow() {
-  const { monty } = ai.state.settings;
-  const now = monty ? montyValue(monty) : LIKE;
+  const { pin: monty, known } = ai.state.monty;
+  const now = !known ? UNREAD : monty ? montyValue(monty) : LIKE;
   const like = { value: LIKE, label: "Same as your last chat" };
-  const sel = el("c-select", { className: "ai-monty", label: "Monty answers with", bare: true, size: "small", options: [like], value: LIKE });
+  const first = known ? [like] : [{ value: UNREAD, label: "Pick one", disabled: true }, like];
+  const sel = el("c-select", { className: "ai-monty", label: "Monty answers with", bare: true, size: "small", options: first, value: known ? LIKE : UNREAD });
   sel.onchange = () => act(setMonty(sel.value === LIKE ? null : montyPin(sel.value)));
   answerers().then((opts) => {
     // one that is gone stays chosen: nothing takes its place unasked
-    const gone = now !== LIKE && !opts.some((o) => o.value === now) ? [{ value: now, label: `${monty.model ?? (now === "own" ? "Your box" : "This device")} · not ready` }] : [];
-    sel.update({ options: [like, ...opts, ...gone], value: now });
+    const gone = known && now !== LIKE && !opts.some((o) => o.value === now) ? [{ value: now, label: `${monty.model ?? (now === "own" ? "Your box" : "This device")} · not ready` }] : [];
+    sel.update({ options: [...first, ...opts, ...gone], value: now });
   }).catch(fail);
   return el("c-row", { icon: "spark", title: "Monty answers with", meta: "A provider or ChatGPT gets your question, the conversation and the app's name", end: sel });
 }

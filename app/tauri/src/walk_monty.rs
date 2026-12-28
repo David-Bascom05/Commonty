@@ -20,6 +20,9 @@ impl Answers for Made {
         !crate::walk_ai::box_answers() && crate::walk_ai::device_answers() && !self.who().away()
     }
     fn who(&self) -> By {
+        if crate::walk_ai::monty_unread() {
+            return By::Unread;
+        }
         crate::walk_ai::montys().map_or(By::Own { sure: false }, |(pin, name)| By::Provider(serde_json::from_value(pin).unwrap(), name))
     }
     fn why(&self) -> Option<String> {
@@ -29,6 +32,10 @@ impl Answers for Made {
 
 impl Generate for Made {
     fn generate(&self, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+        if self.who() == By::Unread {
+            *self.0.lock().unwrap() = Some(commonty_app_ai::by::UNREAD.into());
+            return Err(GenerateError::Unavailable);
+        }
         let away = self.who().away();
         // a company gets the app's name and the guides, and nothing of the page
         if away && r.prompt.ends_with("how do I share an album?") && !r.prompt.contains("it means") && r.prompt.contains("\nguide:apps/photos/albums") {
