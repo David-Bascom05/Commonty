@@ -262,6 +262,7 @@ crate::device: impl Device :: pub fn client_inner(&self, first: bool) -> Result<
 crate::device: impl Device :: pub fn file_exists(&self, name: &str) -> Result<bool, String>
 crate::device: impl Device :: pub fn get_file(&self, name: &str) -> Result<Vec<u8>, String>
 crate::device: impl Device :: pub fn git_address(&self) -> std::sync::MutexGuard<'_, Option<Served>>
+crate::device: impl Device :: pub fn hand_over(&self)
 crate::device: impl Device :: pub fn heard_whole(&self) -> Option<std::time::Instant>
 crate::device: impl Device :: pub fn idle_within(&self, most: std::time::Duration) -> bool
 crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner>
