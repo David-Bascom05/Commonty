@@ -8,8 +8,10 @@ use commonty_backup::image::{read_back, restore_volume, write_streams, VolumeIma
 use commonty_backup::parttable::read_table;
 use commonty_backup::permit::{check_storage, confirm_skip, shown_size, BootSession, Candidate, DiskIdentity, DiskLayer, InstallGate, Target};
 use commonty_backup::restore::{plan, run, Step, TargetDisk};
-use commonty_backup::snapshot::{commit, BackupKind, Disk, Snapshot};
-use commonty_backup::store::MemStore;
+use commonty_backup::bytes::ReadAt;
+use commonty_backup::snapshot::{commit, BackupKind, CheckRecord, Disk, Snapshot};
+use commonty_backup::store::{BackupStore, ChunkCheck, ChunkId, ChunkRef, MemStore};
+use commonty_backup::Result as Done;
 use commonty_backup::usedmap::{nonzero, used_map, FsKind, NoOpener};
 
 const MIB: u64 = 1 << 20;
@@ -93,6 +95,55 @@ fn a_disk_written_to_since_its_backup_gets_no_permit() {
     assert!(permitted(&BootSession::new(), &store, "A", &a));
     a[4 * MIB as usize..5 * MIB as usize].fill(3);
     assert!(!permitted(&BootSession::new(), &store, "A", &a), "a permit, and the backup lacks what was written since");
+}
+
+// a store whose read-back takes long enough for a program to write to the disk
+struct Slow<'a>(MemStore, &'a Live);
+struct Live(std::cell::RefCell<Vec<u8>>);
+
+impl ReadAt for Live {
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.0.borrow().read_at(off, buf)
+    }
+    fn size(&self) -> u64 {
+        self.0.borrow().len() as u64
+    }
+}
+
+#[rustfmt::skip]
+impl BackupStore for Slow<'_> {
+    fn name(&self, d: &[u8]) -> ChunkId { self.0.name(d) }
+    fn has(&self, id: &ChunkId) -> bool { self.0.has(id) }
+    fn put_chunk(&mut self, s: &str, d: &[u8]) -> Done<ChunkRef> { self.0.put_chunk(s, d) }
+    fn fetch(&self, id: &ChunkId, s: usize) -> Done<Option<Vec<u8>>> { self.0.fetch(id, s) }
+    fn put_record(&mut self, d: &str, t: &str, b: &[u8]) -> Done<()> { self.0.put_record(d, t, b) }
+    fn get_record(&self, d: &str, t: &str) -> Done<Vec<u8>> { self.0.get_record(d, t) }
+    fn list_records(&self, d: &str) -> Done<Vec<String>> { self.0.list_records(d) }
+    fn delete_record(&mut self, d: &str, t: &str) -> Done<()> { self.0.delete_record(d, t) }
+    fn put_check(&mut self, d: &str, t: &str, c: &CheckRecord) -> Done<()> { self.0.put_check(d, t, c) }
+    fn checks(&self, d: &str, t: &str) -> Done<Vec<CheckRecord>> { self.0.checks(d, t) }
+    fn unpin(&mut self, s: &str) -> Done<()> { self.0.unpin(s) }
+    fn forget(&mut self, id: &ChunkId) -> Done<()> { self.0.forget(id) }
+    fn verify_from_boxes(&self, ids: &[ChunkId]) -> Done<Vec<ChunkCheck>> {
+        let done = self.0.verify_from_boxes(ids);
+        self.1.0.borrow_mut()[5 * MIB as usize] = 9;
+        done
+    }
+}
+
+#[test]
+fn a_disk_written_to_during_the_read_back_gets_no_permit() {
+    let mut store = MemStore::new([1; 32]);
+    let a = disk(8 * MIB, 8 * MIB, 7);
+    let mut s = Snapshot::new("pc", "t", BackupKind::Computer);
+    s.source.disks = vec![listed("A", &a)];
+    let v = volume(&mut store, &a, 0, FsKind::Ext(4));
+    s.volumes.push(v);
+    commit(&mut store, "s", &mut s, &Expect::default(), 1).unwrap();
+    assert!(permitted(&BootSession::new(), &store, "A", &a));
+    let (who, live) = (id("A", &a), Live(a.into()));
+    let asked = [Candidate { id: who, dev: &live, sector: 512 }];
+    assert!(check_storage(&BootSession::new(), &Slow(store, &live), "pc", "t", &asked, &mut NoOpener).is_err());
 }
 
 struct One(Vec<u8>, u32);

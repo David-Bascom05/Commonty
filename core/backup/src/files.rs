@@ -5,7 +5,9 @@
 //!   under one that is there. Nothing that is there is touched.
 //! - `restore_entry`: one file or folder of a backup, by the entry
 //!   `tree::read_tree` gave: `Put::Beside` what is there, or `Put::Back` where
-//!   it was, in the place of what is there.
+//!   it was. A file that stands there now is never replaced: it stays beside
+//!   what came back, as "letter (before restore).txt", told in `kept`. One that
+//!   is the same as in the backup is left as it is.
 //!
 //! Both answer with a `Restored`. **Only `Restored::whole` says that everything
 //! came back**: one file that cannot be read or written does not end the
@@ -41,6 +43,8 @@ pub struct Restored {
     pub bytes: u64,
     /// put back under another name: the one it had, and where it is
     pub renamed: Vec<(String, PathBuf)>,
+    /// files that stood where one came back: where each was, and where it is
+    pub kept: Vec<(PathBuf, PathBuf)>,
     /// not put back, and why
     pub left_out: Vec<(PathBuf, String)>,
 }
@@ -57,8 +61,9 @@ impl Restored {
 pub enum Put {
     /// it stays: what is restored gets a name of its own
     Beside,
-    /// a file takes its place, a folder is filled up; a link, or a folder
-    /// where a file goes, stays, and what was to go there is left out
+    /// it gives a file its name and stays under another, a folder is filled up;
+    /// a link, or a folder where a file goes, stays as it is, and what was to
+    /// go there is left out
     Back,
 }
 
@@ -90,8 +95,9 @@ pub fn restore_entry(store: &dyn BackupStore, e: &Entry, dir: &Path, put: Put) -
     if !w.may_be_named(e, dir) {
         return Ok(w.out);
     }
-    let name = place_for(&e.name, &BTreeSet::from([&e.name[..]]), &taken, &was);
-    w.one(e, dir, &name);
+    let names = BTreeSet::from([&e.name[..]]);
+    let name = place_for(&e.name, &names, &taken, &was);
+    w.one(e, dir, &name, &names);
     Ok(w.out)
 }
 
@@ -109,6 +115,7 @@ fn merge(all: &mut Restored, one: Restored) {
     all.links += one.links;
     all.bytes += one.bytes;
     all.renamed.extend(one.renamed);
+    all.kept.extend(one.kept);
     all.left_out.extend(one.left_out);
 }
 
@@ -124,11 +131,11 @@ impl Work<'_> {
         }
     }
 
-    fn one(&mut self, e: &Entry, dir: &Path, name: &[u8]) {
+    fn one(&mut self, e: &Entry, dir: &Path, name: &[u8], names: &BTreeSet<&[u8]>) {
         let dest = dir.join(os_name(name));
         let done = match (e.kind, &e.content) {
-            (Kind::File, Content::Chunks(_)) => self.file(e, dir, &dest),
-            (Kind::File, Content::None) if e.size == 0 => self.file(e, dir, &dest),
+            (Kind::File, Content::Chunks(_)) => self.file(e, dir, name, names),
+            (Kind::File, Content::None) if e.size == 0 => self.file(e, dir, name, names),
             (Kind::Dir, Content::Tree(refs)) => self.folder(e, refs, &dest),
             (Kind::Symlink, Content::Link(to)) => link(to, &dest).map(|()| self.out.links += 1),
             (Kind::File | Kind::Dir | Kind::Symlink, _) => Err(Error::Refused("its contents are not in this backup by itself".into())),
@@ -153,7 +160,7 @@ impl Work<'_> {
             }
             Err(err) => return Err(err.into()),
         };
-        // what was here before: only that may be replaced, each by its own name
+        // what was here before: only that makes way, each for its own name
         let there = if made { BTreeSet::new() } else { names_in(dest)? };
         let names: BTreeSet<&[u8]> = entries.iter().map(|c| &c.name[..]).collect();
         for c in &entries {
@@ -161,7 +168,7 @@ impl Work<'_> {
                 continue;
             }
             let name = place_for(&c.name, &names, &|n| exists(&dest.join(os_name(n))), &|n| there.contains(&os_name(n)));
-            self.one(c, dest, &name);
+            self.one(c, dest, &name, &names);
         }
         if made {
             dress(dest, e)?;
@@ -173,12 +180,20 @@ impl Work<'_> {
 
     // written under a name of its own, on the disk, then given its place: a
     // crash or a bad chunk leaves what was there
-    fn file(&mut self, e: &Entry, dir: &Path, dest: &Path) -> Result<()> {
+    fn file(&mut self, e: &Entry, dir: &Path, name: &[u8], names: &BTreeSet<&[u8]>) -> Result<()> {
+        let dest = &dir.join(os_name(name));
         // a link is not followed, and a folder does not go for a file
-        match fs::symlink_metadata(dest) {
+        let stands = match fs::symlink_metadata(dest) {
             Ok(m) if !m.is_file() => return Err(Error::Refused("something else is there".into())),
-            Err(err) if err.kind() != ErrorKind::NotFound => return Err(err.into()),
-            _ => {}
+            Ok(m) => Some(m),
+            Err(err) if err.kind() == ErrorKind::NotFound => None,
+            Err(err) => return Err(err.into()),
+        };
+        // the same bytes are there: nothing to put back, and nothing to keep twice
+        if stands.is_some_and(|m| m.len() == e.size) && same(self.store, e, dest)? {
+            self.out.files += 1;
+            self.out.bytes += e.size;
+            return Ok(());
         }
         // one file with several names comes back as one; where the disk has no
         // such thing, as a file for each name
@@ -187,7 +202,11 @@ impl Work<'_> {
         if again {
             sync_dir(dir)?;
         } else {
-            write_whole(self.store, e, dir, dest)?;
+            let aside = |n: u64| {
+                let kept = marked(name, &if n == 1 { " (before restore)".into() } else { format!(" (before restore {n})") });
+                (!names.contains(&kept[..])).then(|| dir.join(os_name(&kept)))
+            };
+            write_whole(self.store, e, dir, dest, &aside, &mut self.out.kept)?;
             if let Some(g) = e.hardlink {
                 self.linked.insert(g, (e.content.clone(), dest.to_path_buf()));
             }
@@ -199,7 +218,7 @@ impl Work<'_> {
 }
 
 // The name an entry gets in its folder. Its own, unless the disk cannot hold
-// it, or something stands there already that is not the very file it replaces:
+// it, or something stands there already that is not the very file it makes way for:
 // on a disk that takes `A.txt` for `a.txt` that is the other of the two, put
 // back a moment ago. `names`: every entry's own, `taken`: what the disk finds
 // under a name, `was`: the exact names that were there before.
@@ -264,7 +283,79 @@ fn for_windows(name: &[u8]) -> Vec<u8> {
     s.into_bytes()
 }
 
-fn write_whole(store: &dyn BackupStore, e: &Entry, dir: &Path, dest: &Path) -> Result<()> {
+// Whether the file at `p` has the entry's bytes. What cannot be read there is
+// another file
+fn same(store: &dyn BackupStore, e: &Entry, p: &Path) -> Result<bool> {
+    struct Beside {
+        f: fs::File,
+        differs: bool,
+        buf: Vec<u8>,
+    }
+    impl std::io::Write for Beside {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            use std::io::Read;
+            self.buf.resize(b.len(), 0);
+            if self.f.read_exact(&mut self.buf).is_err() || self.buf != b {
+                self.differs = true;
+                return Err(std::io::Error::other("another file"));
+            }
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let Content::Chunks(_) = e.content else { return Ok(true) };
+    let Ok(f) = fs::File::open(p) else { return Ok(false) };
+    let mut out = Beside { f, differs: false, buf: Vec::new() };
+    match read_file(store, e, &mut out) {
+        Ok(()) => Ok(true),
+        Err(_) if out.differs => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+// The file at `tmp` under the name `dest`, which nothing may have: a program
+// that made a file there meanwhile keeps it
+fn give_name(tmp: &Path, dest: &Path) -> std::io::Result<()> {
+    match fs::hard_link(tmp, dest) {
+        Ok(()) => fs::remove_file(tmp),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
+        // a disk without such links: the name is taken first, by an empty file
+        // of our own, and the file moved over that
+        Err(_) => {
+            fs::OpenOptions::new().write(true).create_new(true).open(dest)?;
+            fs::rename(tmp, dest).inspect_err(|_| {
+                let _ = fs::remove_file(dest);
+            })
+        }
+    }
+}
+
+// What stands at `dest` moved to the first free name of `aside`. Moved, and
+// nothing deleted: a program that saves there at this very moment has its file
+// moved, or finds its own place again. The name is taken first by an empty file
+// of ours, since a move goes over what is there
+fn step_aside(dest: &Path, aside: &dyn Fn(u64) -> Option<PathBuf>) -> std::io::Result<PathBuf> {
+    for n in 1.. {
+        let Some(to) = aside(n) else { continue };
+        match fs::OpenOptions::new().write(true).create_new(true).open(&to) {
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+        return match fs::rename(dest, &to) {
+            Ok(()) => Ok(to),
+            Err(e) => {
+                let _ = fs::remove_file(&to);
+                Err(e)
+            }
+        };
+    }
+    unreachable!()
+}
+
+fn write_whole(store: &dyn BackupStore, e: &Entry, dir: &Path, dest: &Path, aside: &dyn Fn(u64) -> Option<PathBuf>, kept: &mut Vec<(PathBuf, PathBuf)>) -> Result<()> {
     let (tmp, mut f) = new_file(dir)?;
     let done = (|| -> Result<()> {
         if let Content::Chunks(_) = e.content {
@@ -278,7 +369,18 @@ fn write_whole(store: &dyn BackupStore, e: &Entry, dir: &Path, dest: &Path) -> R
         }
         f.sync_all()?;
         drop(f);
-        fs::rename(&tmp, dest)?;
+        // whole on the disk: only now does what stands there make way
+        let was = if exists(dest) { Some(step_aside(dest, aside)?) } else { None };
+        if let Err(err) = give_name(&tmp, dest) {
+            if let Some(w) = was {
+                // back under its own name, or told where it is
+                if give_name(&w, dest).is_err() {
+                    kept.push((dest.to_path_buf(), w));
+                }
+            }
+            return Err(err.into());
+        }
+        kept.extend(was.map(|w| (dest.to_path_buf(), w)));
         sync_dir(dir)
     })();
     if done.is_err() {
@@ -305,8 +407,12 @@ fn new_file(dir: &Path) -> Result<(PathBuf, fs::File)> {
 #[cfg(unix)]
 fn link(to: &[u8], dest: &Path) -> Result<()> {
     use std::os::unix::ffi::OsStrExt;
-    // refused by the system when anything is there
-    Ok(std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(to), dest)?)
+    let to = std::ffi::OsStr::from_bytes(to);
+    if fs::read_link(dest).is_ok_and(|now| now.as_os_str() == to) {
+        return Ok(());
+    }
+    // refused by the system when anything else is there
+    Ok(std::os::unix::fs::symlink(to, dest)?)
 }
 
 #[cfg(not(unix))]
@@ -420,7 +526,7 @@ mod tests {
         assert_eq!(placed(&["A.txt", "a.txt"], &[]), ["A.txt", "a (2).txt"]);
         // never onto a third one's name, whichever comes first
         assert_eq!(placed(&["A.txt", "a (2).txt", "a.txt"], &[]), ["A.txt", "a (2).txt", "a (3).txt"]);
-        // put back where one of them was: that one is replaced, the other is not
+        // put back where one of them was: that one makes way, the other does not
         assert_eq!(placed(&["A.txt", "a.txt"], &["a.txt"]), ["A (2).txt", "a.txt"]);
         assert_eq!(placed(&["A.txt", "a.txt"], &["A.txt", "b"]), ["A.txt", "a (2).txt"]);
     }
@@ -510,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn beside_touches_nothing_and_back_replaces_only_its_own() {
+    fn beside_touches_nothing_and_back_keeps_what_stood_there() {
         let d = tempfile::tempdir().unwrap();
         fs::write(d.path().join("a.txt"), b"now").unwrap();
         fs::write(d.path().join("b.txt"), b"stays").unwrap();
@@ -520,9 +626,62 @@ mod tests {
         assert!(r.whole() && r.renamed.len() == 1);
         assert_eq!(fs::read(d.path().join("a.txt")).unwrap(), b"now");
         assert_eq!(fs::read(d.path().join("a (2).txt")).unwrap(), b"then");
-        assert!(restore_entry(&s, &e, d.path(), Put::Back).unwrap().whole());
+        let r = restore_entry(&s, &e, d.path(), Put::Back).unwrap();
+        let kept = d.path().join("a (before restore).txt");
+        assert!(r.whole() && r.kept == [(d.path().join("a.txt"), kept.clone())], "{r:?}");
         assert_eq!(fs::read(d.path().join("a.txt")).unwrap(), b"then");
+        assert_eq!(fs::read(&kept).unwrap(), b"now");
         assert_eq!(fs::read(d.path().join("b.txt")).unwrap(), b"stays");
+        // again: it is the same now, so there is nothing to do or keep
+        assert!(restore_entry(&s, &e, d.path(), Put::Back).unwrap().kept.is_empty());
+        // changed, and once more: the one kept before stays too
+        fs::write(d.path().join("a.txt"), b"late").unwrap();
+        assert_eq!(restore_entry(&s, &e, d.path(), Put::Back).unwrap().kept[0].1, d.path().join("a (before restore 2).txt"));
+        assert_eq!(fs::read(d.path().join("a (before restore 2).txt")).unwrap(), b"late");
+        assert_eq!(fs::read(&kept).unwrap(), b"now");
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 5);
+    }
+
+    // A folder put back over itself: every file changed since is kept beside
+    // the old one, and one of the backup's own never loses its name to that
+    #[test]
+    fn a_folder_put_back_keeps_every_file_that_changed() {
+        let d = tempfile::tempdir().unwrap();
+        let at = d.path().join("f");
+        fs::create_dir(&at).unwrap();
+        let mut s = store();
+        #[allow(unused_mut)]
+        let mut kids = vec![a_file(&mut s, b"a.txt", b"one"), a_file(&mut s, b"a (before restore).txt", b"two"), a_file(&mut s, b"same", b"same")];
+        #[cfg(unix)]
+        {
+            let mut l = Entry::new(b"link", Kind::Symlink);
+            l.content = Content::Link(b"same".to_vec());
+            kids.push(l);
+            std::os::unix::fs::symlink("same", at.join("link")).unwrap();
+        }
+        let f = a_folder(&mut s, b"f", kids);
+        for (n, b) in [("a.txt", "new"), ("same", "same"), ("later", "later")] {
+            fs::write(at.join(n), b).unwrap();
+        }
+        let r = restore_entry(&s, &f, d.path(), Put::Back).unwrap();
+        assert!(r.whole() && r.renamed.is_empty() && r.kept.len() == 1, "{r:?}");
+        let read = |n: &str| fs::read_to_string(at.join(n)).unwrap();
+        assert_eq!((read("a.txt"), read("a (before restore).txt"), read("a (before restore 2).txt")), ("one".into(), "two".into(), "new".into()));
+        assert_eq!((read("same"), read("later")), ("same".into(), "later".into()));
+    }
+
+    // A name taken by a program in the last moment is not written over
+    #[test]
+    fn a_name_is_given_only_when_nothing_has_it() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        assert!(give_name(&a, &b).is_err());
+        assert_eq!((fs::read(&a).unwrap(), fs::read(&b).unwrap()), (b"a".to_vec(), b"b".to_vec()));
+        fs::remove_file(&b).unwrap();
+        give_name(&a, &b).unwrap();
+        assert!(!exists(&a) && fs::read(&b).unwrap() == b"a");
     }
 
     #[test]
