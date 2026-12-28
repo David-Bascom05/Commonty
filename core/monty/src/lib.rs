@@ -26,4 +26,5 @@ pub mod route;
 pub mod session;
 pub mod short;
 pub mod routines;
+pub mod truth;
 pub mod types;

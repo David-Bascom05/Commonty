@@ -628,6 +628,14 @@ that only reads for an issue.
   came; three cards had a wrong day or time, which stand on the card; once he
   said he had made an event and had not. No provider's own model has been
   measured.
+- **Nothing is said to be done that was not** (`core/monty/src/truth.rs`), on
+  every route. The window tells the session which press did what. A sentence
+  of a model in which Monty says he added, sent or deleted something is held
+  back while it is written, and what was really done in this conversation, or
+  that nothing was, stands in its place. Sentences are read by their words,
+  in seven languages, so an unusual one can still get past, and a true one of
+  another kind can be taken out. A text he was asked to write may say "I have
+  sent it".
 - What is asked for goes to the company as any message does. What is found,
   and whether it was done, does not, except that the member said yes or no.
 

@@ -14,6 +14,7 @@ use crate::memory::Memory;
 use crate::prompt::RoutineLine;
 use crate::route::Route;
 use crate::routines::{self, Ctx, Effect as RFx, Engine, How, Script};
+use crate::truth;
 use crate::types::{AppState, Guide, ItemRef, Registry};
 use std::collections::HashMap;
 
@@ -62,6 +63,10 @@ pub struct Session {
     /// who answered last, and from which message on they may be told
     by: String,
     since: usize,
+    /// said yes to, until the window tells whether it worked
+    asked: HashMap<u64, String>,
+    /// what was really done in this conversation
+    done: Vec<String>,
 }
 
 pub struct Env<'a> {
@@ -101,7 +106,21 @@ impl Session {
             tainted: false,
             by: String::new(),
             since: 0,
+            asked: HashMap::new(),
+            done: vec![],
         }
+    }
+
+    /// The window did what a press on card `ask_id` allowed, or could not
+    pub fn did(&mut self, ask_id: u64, ok: bool) {
+        if let Some(what) = self.asked.remove(&ask_id).filter(|_| ok) {
+            self.done.push(what);
+        }
+    }
+
+    /// A model's words, with what was done where they say something was
+    fn honest(&self, text: &str, card: bool) -> String {
+        truth::told(&self.last_message, text, &self.done, card)
     }
 
     /// Who answers from here on. One away from the member's own is not told
@@ -176,6 +195,7 @@ impl Session {
         match out {
             Outcome::NoRoute => vec![Event::NoModel],
             Outcome::Stopped { said } => {
+                let said = self.honest(&said, false);
                 if !said.is_empty() {
                     self.chat.answer(to, &said);
                 }
@@ -200,6 +220,7 @@ impl Session {
             Outcome::Answered { text, places, guides, tainted } => {
                 self.tainted = tainted;
                 self.shown = None;
+                let text = self.honest(&text, places.iter().any(|d| matches!(d, Decision::Do { .. })));
                 let mut ev = vec![];
                 if !text.is_empty() {
                     self.chat.answer(to, &text);
@@ -230,6 +251,7 @@ impl Session {
     fn dispatch(&mut self, d: Decision, to: AnswerTo, e: &Env) -> Vec<Event> {
         match d {
             Decision::Say { text } => {
+                let text = self.honest(&text, false);
                 self.chat.answer(to, &text);
                 vec![Event::Text(text)]
             }
@@ -321,6 +343,7 @@ impl Session {
         match self.asks.answer(ask_id, choice) {
             Some((action, args, _)) => {
                 self.chat.answer(to, "They said yes.");
+                self.asked.extend(crate::does::did(&action, &args).map(|d| (ask_id, d)));
                 vec![Event::Execute { action, args }]
             }
             None => {

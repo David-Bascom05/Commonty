@@ -45,6 +45,15 @@ impl Generate for Made {
             }
             return Ok(Generation { text: text.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 });
         }
+        // a model that says it did what it did not
+        if away && r.prompt.ends_with("put yoga in my calendar") {
+            let text = "Sure. I have added yoga to your calendar.";
+            for w in text.split_inclusive(' ') {
+                said(w);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            return Ok(Generation { text: text.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 });
+        }
         // what he would do: shown on a card, and done after a press
         let does = match r.prompt.lines().last() {
             Some("make a page with a packing list") => r#"DO {"do":"pages.new","title":"Packing list","text":"- [ ] Towels\n- [ ] Sun cream"}"#,
