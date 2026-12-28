@@ -64,6 +64,8 @@ export const WAKE_FAILURES = 5;
 // a sealed message of MOST bytes: head, summary, and each piece's tag and length
 const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
 const MOST_SUMMARY_FIELD = 998;
+// the most a box and a device take of a message's head (core/mail/box, MOST_HEAD)
+export const MOST_SEALED_HEAD = 72 + 64 * 1024;
 // how far into a message its header block is looked for
 const HEAD_MOST = 64 * 1024;
 
@@ -107,9 +109,10 @@ const readU64 = (b, at) => {
 // REPUBLISH_SECS); a held table older than this allows reading only, so a ban
 // or a removed device cannot be outrun by keeping the users Worker away.
 export const TABLE_FRESH = 900;
+// a table without its issue time counts as old
+const tableFresh = (time, issued) => Number.isSafeInteger(issued) && Number.isSafeInteger(time) && time - issued <= TABLE_FRESH;
 export function policyAllows(policy, purpose, time, issued) {
-  // a table without its issue time counts as old
-  if (purpose !== 'read' && !(Number.isSafeInteger(issued) && Number.isSafeInteger(time) && time - issued <= TABLE_FRESH)) return false;
+  if (purpose !== 'read' && !tableFresh(time, issued)) return false;
   const state = policy?.state ?? 'active';
   if (state === 'active') return true;
   if (state === 'export') return purpose === 'read' && Number.isSafeInteger(policy.deadline) && time < policy.deadline;
@@ -545,7 +548,9 @@ export class Directory {
       const a = t.accounts[url.searchParams.get('account')];
       return json(a && !a.guest ? { ...a, issued: t.issued } : null);
     }
-    if (path === '/internal/deliver') return json(await this.lookup(url.searchParams.get('address') ?? ''));
+    if (path === '/internal/deliver') {
+      return json((await this.lookup(url.searchParams.get('address') ?? '')) ?? { account: null, issued: (await this.table()).issued });
+    }
     if (path === '/internal/member') return json(this.memberOf(await this.table(), url.searchParams.get('key')));
     let body;
     try {
@@ -1185,7 +1190,8 @@ export class Hold {
         return f.length === 1 ? field(utf8(f[0][1].trim())) : null;
       };
       summary.from = from ? field(utf8(from.value)) : summary.from;
-      summary.from_address = from ? from.address : '';
+      // one longer than any address can be is none: a cut one would be another's
+      summary.from_address = from && from.address.length <= 320 ? from.address : '';
       summary.subject = one('subject') ?? summary.subject;
       summary.date = one('date') ?? summary.date;
       summary.checks = await senderChecks({
@@ -1239,6 +1245,7 @@ export class Hold {
     } catch (e) {
       return text(400, `not a sealed message: ${e.message}`);
     }
+    if (s.head.length > MOST_SEALED_HEAD) return text(413, 'the head is too large');
     const id = hex(s.id);
     if (await this.storage.get(`m:${id}`)) return text(409, 'already here');
     await this.keep(`h:${id}`, s.head);
@@ -1342,7 +1349,7 @@ export class Hold {
 const directory = (env) => env.DIRECTORY.get(env.DIRECTORY.idFromName('directory'));
 const hold = (env, account) => env.HOLD.get(env.HOLD.idFromName(account));
 
-const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD);
+const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD).toWellFormed();
 
 export async function receive(message, env) {
   const address = lower(String(message.to ?? ''));
@@ -1357,18 +1364,26 @@ export async function receive(message, env) {
     return;
   }
   const found = await (await directory(env).fetch(`https://mail/internal/deliver?address=${encodeURIComponent(local)}`)).json();
-  // nobody holds it, the alias is switched off, or the account has no mail key yet
-  if (!found) {
-    message.setReject('No such address here');
-    return;
-  }
-  if (!found.mail) {
+  // A bounce is for good, so only for what the table states or the aliases
+  // here say. What the next table may change is an error, on which the
+  // sender's server tries again later.
+  const old = !tableFresh(now(), found.issued);
+  if (!found.account) {
+    // nobody holds it, or the alias is switched off; a name may be newer than an old table
+    if (old && kind(local) === 'username') throw new Error('the names table is old');
     message.setReject('No such address here');
     return;
   }
   // banned: no new mail goes in (accounts.md, Bans and download access)
-  if (!policyAllows(found.policy, 'write', now(), found.issued)) {
-    message.setReject('This account is not accepting new mail');
+  if ((found.policy?.state ?? 'active') !== 'active') {
+    message.setReject(found.mail ? 'This account is not accepting new mail' : 'No such address here');
+    return;
+  }
+  if (old) throw new Error('the names table is old');
+  if (!found.mail) {
+    // a member whose mail key is not published yet, or again; no device: removed
+    if (found.devices.length) throw new Error('no mail key yet');
+    message.setReject('No such address here');
     return;
   }
   const summary = {
@@ -1464,7 +1479,7 @@ export default {
       }
       const d = directory(env);
       const to = await (await d.fetch(`https://mail/internal/deliver?address=${encodeURIComponent(String(msg.to ?? ''))}`)).json();
-      if (!to) return text(404, 'no such address');
+      if (!to.account) return text(404, 'no such address');
       const senderKey = JSON.parse(request.headers.get('x-commonty-signed')).key;
       const member = await (await d.fetch(`https://mail/internal/member?key=${encodeURIComponent(senderKey ?? '')}`)).json();
       if (!member) return text(403, 'only members deliver');
