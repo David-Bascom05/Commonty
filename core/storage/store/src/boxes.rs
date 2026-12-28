@@ -198,6 +198,12 @@ pub trait PieceStore: Send + Sync {
     fn takes_records(&self) -> io::Result<bool> {
         Ok(true)
     }
+    // whether it takes shared spaces of any kind, those it has no name for
+    // too (accounts.md, The access record): a box says so (`FEATURE_KINDS`),
+    // one that does not is from before
+    fn takes_later_kinds(&self) -> io::Result<bool> {
+        Ok(false)
+    }
     fn retention_capability(&self) -> io::Result<bool>;
     fn commit_recovery(&self, _name: &str, _bytes: &[u8], _dependencies: &[(String, [u8; 32])]) -> io::Result<()>;
     /// The same commit with its pins as a chunk list (recovery_list::split of
@@ -292,8 +298,12 @@ pub(crate) fn read_blob(path:&Path,limit:u64)->io::Result<Vec<u8>> {
 // what a box's free-space answer says it can do, in a third word after free
 // and total bytes: it takes account chains from a checkpoint
 pub const FEATURE_CHECKPOINTS: u64 = 1;
-// and it keeps records by their rules
-pub const FEATURE_RECORDS: u64 = 2;
+// it takes shared spaces of a kind it has no name for
+pub const FEATURE_KINDS: u64 = 2;
+// it keeps records by their rules
+pub const FEATURE_RECORDS: u64 = 4;
+// each its own bit: a box that says one must not seem to say another
+const _: () = assert!(FEATURE_CHECKPOINTS + FEATURE_KINDS + FEATURE_RECORDS == 7);
 
 fn check_name(name: &str) -> io::Result<()> {
     let ok = !name.is_empty()
@@ -1704,6 +1714,9 @@ impl PieceStore for Scoped {
     }
     fn takes_records(&self) -> io::Result<bool> {
         self.inner.takes_records()
+    }
+    fn takes_later_kinds(&self) -> io::Result<bool> {
+        self.inner.takes_later_kinds()
     }
     fn space(&self) -> io::Result<(u64, u64)> {
         self.inner.space()

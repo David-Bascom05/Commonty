@@ -60,12 +60,37 @@ fn an_organisation_from_founding_to_a_contractor() {
     assert_eq!(mine.len(), 1);
     assert_eq!(mine[0].whose, acme);
 
+    // a kind this version has no name for: only once everybody's app says it
+    // takes it, ravi's too, and not while an app of theirs from before reads
+    let later = Service::Later(4);
+    assert!(u.everybody_knows(&rec, Service::Movies) && !u.everybody_knows(&rec, later), "ravi has not read yet");
+    let older = Users::new(Box::new(Older(local.clone())), fleet, vec![admin().public_key().to_openssh().unwrap()]);
+    older.set_names_key(Some(Speaker::public(&key(77))));
+    older.access_read(&rec, &r, &ravi_dev).unwrap();
+    u.access_read(&rec, &d, &david_dev).unwrap();
+    assert!(!u.everybody_knows(&rec, later), "ravi's app is from before");
+    u.access_read(&rec, &r, &ravi_dev).unwrap();
+    u.access_read(&rec, &d, &david_dev).unwrap();
+    assert!(u.everybody_knows(&rec, later), "ravi's app is new");
+
     // taking it back moves Git's keys on
     let (_, next) = u.access_state(&rec, &d, &david_dev).unwrap();
     u.access_change(&rec, next, &d, &david_dev, &json!({"do": "ungrant", "who": {"person": hex::encode(r)}, "at": {"service": "git"}})).unwrap();
     let (a, _) = u.access_state(&rec, &d, &david_dev).unwrap();
     assert!(keys_for(&a, &r).is_empty());
     assert!(a.keys.iter().find(|k| k.at == Where::Service(Service::Git)).unwrap().epoch > 2);
+}
+
+// An app from before it said how many kinds it knows.
+struct Older(Local);
+impl commonty_accounts::transport::Transport for Older {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<commonty_accounts::transport::Answer, String> {
+        let old = serde_json::from_slice::<serde_json::Value>(body).ok().map(|mut v| {
+            v.as_object_mut().map(|o| o.remove("knows"));
+            v.to_string().into_bytes()
+        });
+        self.0.call(method, path, old.as_deref().unwrap_or(body))
+    }
 }
 
 // Answers from Worker `a`, but the access records from `b` once `lie` is set:
