@@ -5,12 +5,12 @@
 import assert from "node:assert/strict";
 import { browser, page, serve } from "../corner.mjs";
 
-const APP = (already, closed = false) => `(() => {
+const APP = (already, closed = false, away = []) => `(() => {
   window.__did = 0; let up = ${already}, open = ${!closed};
   const answers = {
     unlock: () => { open = true; return { ...answers.status(), renewed: { unfinished: 2 } }; },
     status: () => ({ on: true, open, supported: true, setUp: up, running: up, signedIn: [], waiting: [], address: up ? "https://127.0.0.1:1/made-up" : null, stores: [], minutes: 10, icons: true }),
-    items: () => ({ items: [], folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
+    items: () => ({ items: [], away: ${JSON.stringify(away)}, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
     setUp: () => { window.__did++; up = true; return answers.status(); },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
@@ -26,8 +26,8 @@ const first = `[...document.querySelectorAll(".pw-act c-button")].find((x) => x.
 const row = `[...document.querySelectorAll(".pw-set c-row")].find((x) => x.textContent.includes("Bitwarden apps"))?.querySelector(".act")`;
 const answer = (words) => `[...document.querySelectorAll(".c-popup button")].find((x) => x.textContent.trim() === "${words}")`;
 let failed = 0;
-const test = async (name, already, run, closed) => {
-  const p = await page(b, { width: 1280, height: 800, script: APP(already, closed) });
+const test = async (name, already, run, closed, away) => {
+  const p = await page(b, { width: 1280, height: 800, script: APP(already, closed, away) });
   const press = async (what, words) => { await p.until(what, words); await p.run(`(() => { const x = ${what}; (x.querySelector("button") ?? x).click(); })()`); };
   try {
     await p.open(site.url);
@@ -65,7 +65,12 @@ await test("opened anew: said, with what is gone", false, async (p, press) => {
   await p.until(`document.querySelector("c-toast, .c-toast, .toast")?.textContent.includes("2 unfinished entries on this device could not be opened and are gone")`, "what is gone, said");
   assert.equal(await p.run(`!!document.querySelector(".locked.over")`), false);
 }, true);
+await test("what is not here yet is named, and is no empty vault", false, async (p) => {
+  await p.run(`import("./app.js").then((m) => { m.go("passwords"); })`);
+  await p.until(`document.querySelector(".pw-away")?.textContent.includes("not on this device yet: Bank")`, "it is named");
+  assert.equal(await p.run(`!!document.querySelector(".pw-page.first")`), false);
+}, false, [{ name: "Bank", folder: false, at: 1 }]);
 await b.close();
 await site.close();
-console.log(failed ? `${failed} of 4 failed` : "4 of 4: set up only on a yes");
+console.log(failed ? `${failed} of 5 failed` : "5 of 5: set up only on a yes");
 process.exit(failed ? 1 : 0);

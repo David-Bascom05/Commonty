@@ -20,7 +20,7 @@ crate::passwords: pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, d
 crate::passwords: pub fn fingerprint_first(on: bool, reader: Option<&dyn Biometric>, reason: &str) -> Result<(), String>
 crate::passwords: pub fn set_biometric(b: Arc<dyn Biometric>)
 crate::passwords: pub fn start(device: &Device, shell: Arc<dyn Shell>)
-crate::passwords: pub struct DeviceStore(Arc<dyn Shell>)
+crate::passwords: pub struct DeviceStore(Arc<dyn Shell>, Mutex<Fetched>)
 crate::passwords: pub struct PwHost(pub Arc<dyn Shell>)
 crate::passwords: pub trait Biometric: Send + Sync
 crate::passwords: pub trait Biometric: Send + Sync :: fn available(&self) -> bool

@@ -35,6 +35,13 @@ pub trait Host: Send + Sync {
     fn code(&self, code: &str);
     /// Passwords closed on its own (its time ran out)
     fn closed(&self) {}
+    /// Records that were away came after the screen was drawn
+    fn arrived(&self) {}
+    /// Work nobody waits for, ended by a lock; done at once where nothing else
+    /// would do it
+    fn behind(&self, work: Box<dyn FnOnce() + Send>) {
+        work()
+    }
     /// "Show website icons" (Settings, Passwords): on unless the person turned it off
     fn icons_on(&self) -> bool {
         true
@@ -197,7 +204,23 @@ impl Api {
     pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String> {
         use std::sync::atomic::Ordering;
         let store = self.host.store().ok_or("Commonty is locked")?;
-        let vault = Vault::load(store.as_ref())?;
+        let mut vault = Vault::load(store.as_ref())?;
+        // what is not on this device yet is asked for, and waited for a
+        // moment only: later it comes into the open index by itself
+        if !vault.away.is_empty() {
+            let (done, ended) = std::sync::mpsc::channel();
+            let (from, api) = (store.clone(), Arc::downgrade(self));
+            self.host.behind(Box::new(move || {
+                from.fetch();
+                let _ = done.send(());
+                if let Some(api) = api.upgrade() {
+                    api.read_again();
+                }
+            }));
+            if ended.recv_timeout(std::time::Duration::from_secs(2)).is_ok() {
+                vault = Vault::load(store.as_ref())?;
+            }
+        }
         let org_key = org_key(&keys);
         let opening = {
             let mut i = self.inner();
@@ -328,7 +351,7 @@ impl Api {
         let read = self.draft(dir, &json!({ "do": "draftRead" })).map(|mut v| v["drafts"].take());
         for d in read.ok().as_ref().and_then(Value::as_array).into_iter().flatten() {
             let mut item = d["item"].clone();
-            let gone = item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| !o.vault.items.contains_key(id)));
+            let gone = item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| o.vault.is_gone(id)));
             if let Some(m) = item.as_object_mut() {
                 // what the screen adds to an entry is not of it
                 m.retain(|k, _| !k.starts_with('_'));
@@ -423,7 +446,7 @@ impl Api {
                 // folders shared with the member: their items, read-only below Write
                 let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
                     "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items })).collect()).unwrap_or_default();
-                return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision }));
+                return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision, "away": o.vault.told_away() }));
             }
             // the browser extension (extension.md): what fits the browser's
             // site, without a secret; then one login's values after a press.
@@ -668,6 +691,10 @@ impl Api {
                 let col = |k: &str| action["mapping"][k].as_u64().map(|n| n as usize);
                 let mapping = action["mapping"].is_object().then(|| crate::import::csvs::Mapping { name: col("name"), url: col("url"), username: col("username"), password: col("password"), notes: col("notes"), totp: col("totp"), folder: col("folder") });
                 let parsed = crate::import::parse_any(&file, action["password"].as_str(), keyfile.as_deref(), mapping.as_ref())?;
+                // what is not here cannot be told from what the file adds
+                if o.vault.away.keys().any(|f| f.starts_with("items/")) {
+                    return Err("Some of your entries are not on this device yet, so an import could add them twice. Try again when Commonty's boxes answer.".into());
+                }
                 let existing: Vec<Value> = o.vault.items.values().cloned().collect();
                 let (parsed, dups) = crate::import::without_duplicates(parsed, &existing);
                 let kinds = |t: i64| parsed.items.iter().filter(|e| e.record["type"] == t).count();
@@ -956,9 +983,23 @@ impl Api {
     /// Storage changed under the index (a sync): read again, and tell the
     /// connected apps when anything moved
     pub fn synced(&self) {
+        let Some(store) = self.inner().open.as_ref().map(|o| o.store.clone()) else { return };
+        // nothing is held while a box is waited for
+        store.fetch();
+        self.read_again();
+    }
+
+    /// Whether some records are not on this device yet, while open
+    pub fn has_away(&self) -> bool {
+        self.inner().open.as_ref().is_some_and(|o| !o.vault.away.is_empty())
+    }
+
+    // the index from what is on this device now
+    fn read_again(&self) {
         let mut i = self.inner();
         let Some(o) = i.open.as_mut() else { return };
-        let Ok(mut fresh) = Vault::load(o.store.as_ref()) else { return };
+        let Ok(mut fresh) = o.vault.again(o.store.as_ref()) else { return };
+        let came = !o.vault.away.is_empty() && fresh.away != o.vault.away;
         let same = fresh.items == o.vault.items && fresh.folders == o.vault.folders && fresh.copies.keys().eq(o.vault.copies.keys());
         // the same to every app, perhaps by a newer version (saved again
         // elsewhere): the next edit is made on that one
@@ -967,12 +1008,14 @@ impl Api {
         }
         fresh.revision = if same { o.vault.revision } else { now_ms().max(o.vault.revision + 1) };
         o.vault = fresh;
-        if same {
-            return;
-        }
         let user = o.keys.user.clone();
         drop(i);
-        self.hub.sync_vault(&user);
+        if came {
+            self.host.arrived();
+        }
+        if !same {
+            self.hub.sync_vault(&user);
+        }
     }
 
     fn member(&self) -> (String, String) {

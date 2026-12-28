@@ -108,6 +108,22 @@ By David, later on 2026-12-20, answering the open questions:
   this device's Bitwarden apps; app.md is changed to say so in the first
   milestone's pull request.
 
+## Records written on another device
+
+Every record read once stays on this device, sealed as the boxes hold it
+(storage.md, Reading on the device), so Passwords opens with no box in
+reach. A record whose newest version has not come yet does not keep the rest
+shut:
+
+- It is asked for as Passwords opens, for two seconds at most; what comes
+  later goes into the open list by itself, and every sync asks again.
+- Until then the list names it, by the name an earlier version here gives it
+  or by the day it was written, and never shows it as deleted. One that was
+  already in the open list stays there as it was; a change made to it lands
+  beside the newer version, never over it.
+- An import waits, as it could add twice what is not here. An export says
+  what it does not hold.
+
 ## The in-app server
 
 - Listens on `127.0.0.1` only (and `::1` where the system has it), on a

@@ -12,6 +12,7 @@ import "../../kit/pin.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
 import { settleEdits } from "./passwords.js";
+import { notHere } from "./views.js";
 import { lockCard } from "../signin/signin.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -298,7 +299,8 @@ export const passwordsSettings = {
           const r = await ask(action);
           if (!r.saved) return;
           exportPass.value = "";
-          toast(`Saved ${r.name}`);
+          const away = notHere((await ask({ do: "items" }).catch(() => null /* it is saved: only this word about it is missing */))?.away, (at) => new Date(at).toLocaleDateString());
+          toast(`Saved ${r.name}${away ? `. It does not hold what is missing here. ${away}` : ""}`, away ? { ms: 30000 } : {});
         } catch (e) { fail(e); }
       };
       const save = () => saved({ do: "export", password: exportPass.value || null });

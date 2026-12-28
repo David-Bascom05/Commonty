@@ -8,12 +8,12 @@ use commonty_app_device::devkey::DEVICE_KEY;
 use commonty_app_device::sitting::OfSitting;
 use commonty_passwords::api::Host;
 use commonty_passwords::sso::App;
-use commonty_passwords::vault::{attachment_of, names, Store, Stored};
+use commonty_passwords::vault::{attachment_of, names, Away, Store, Stored};
 use commonty_passwords::Passwords;
 use commonty_storage::client::{parse_version, show_version, Client};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 /// Where the records live in the member's storage
@@ -103,7 +103,7 @@ impl PwHost {
 impl Host for PwHost {
     fn store(&self) -> Option<Arc<dyn Store>> {
         let unlocked = self.with(|d| d.session().is_some())?;
-        unlocked.then(|| Arc::new(DeviceStore(self.0.clone())) as Arc<dyn Store>)
+        unlocked.then(|| Arc::new(DeviceStore(self.0.clone(), Mutex::default())) as Arc<dyn Store>)
     }
 
     fn member(&self) -> Option<(String, String)> {
@@ -127,6 +127,14 @@ impl Host for PwHost {
         self.0.tell("window.dispatchEvent(new CustomEvent('commonty-passwords-closed'));");
     }
 
+    fn behind(&self, work: Box<dyn FnOnce() + Send>) {
+        self.with(|d| d.behind("passwords", move |_| work()));
+    }
+
+    fn arrived(&self) {
+        self.0.tell("window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['passwords'] } }));");
+    }
+
     fn icons_on(&self) -> bool {
         self.with(|d| d.settings().passwords_icons).unwrap_or(true)
     }
@@ -140,8 +148,9 @@ impl Host for PwHost {
     }
 }
 
-/// The member's storage, as the server's records see it
-pub struct DeviceStore(Arc<dyn Shell>);
+/// The member's storage, as the server's records see it, and what `fetch` read
+/// and the device could not keep
+pub struct DeviceStore(Arc<dyn Shell>, Mutex<Fetched>);
 
 impl DeviceStore {
     fn with<R>(&self, f: impl FnOnce(&Device) -> Result<R, String>) -> Result<R, String> {
@@ -159,7 +168,38 @@ impl DeviceStore {
 // The records in the member's storage, every one told by its version: a
 // conflict copy's listed name can pass to another copy
 
-fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
+/// Bytes that are not kept on the device, by their version
+type Fetched = BTreeMap<String, Vec<u8>>;
+
+// what is not on this device yet, read (and so kept, storage's `keep_always`)
+// from the boxes; with none that answers it ends at the first
+fn fetch_all(c: &Client) -> Fetched {
+    use commonty_storage::Error;
+    let mut out = Fetched::new();
+    for l in c.list_under(FOLDER).into_iter().filter(|l| !l.path[FOLDER.len()..].starts_with("files/")) {
+        for v in c.heads_of(&l.path).into_iter().filter(|v| v.id == l.version && !c.version_here(v)) {
+            match c.read_version(&v) {
+                Ok(b) if !c.version_here(&v) => {
+                    out.insert(show_version(&v.id), b);
+                }
+                // this one alone: the others are asked for
+                Ok(_) | Err(Error::Tampered(_) | Error::Corrupt(_) | Error::NotUploaded(_) | Error::OnItsWay(_)) => {}
+                Err(_) => return out,
+            }
+        }
+    }
+    out
+}
+
+// the name an earlier version on this device gives a record
+fn known_as(c: &Client, path: &str) -> Option<String> {
+    let mut all = c.versions_of(path);
+    all.retain(|v| !v.deleted && c.version_here(v));
+    all.sort_by_key(|v| std::cmp::Reverse(v.time));
+    all.iter().find_map(|v| serde_json::from_slice::<serde_json::Value>(&c.read_version(v).ok()?).ok()?["name"].as_str().map(str::to_string))
+}
+
+fn read_all(c: &Client, fetched: &Fetched) -> Result<Vec<Stored>, String> {
     let mut out = Vec::new();
     for l in c.list() {
         let Some(rest) = l.path.strip_prefix(FOLDER) else { continue };
@@ -168,8 +208,13 @@ fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
             continue;
         }
         let v = c.heads_of(&l.path).into_iter().find(|v| v.id == l.version).ok_or("a record changed while it was read")?;
-        let bytes = c.read_version(&v).map_err(|e| e.to_string())?;
-        out.push(Stored { name: rest.to_string(), bytes, conflict: l.conflict.then(|| written_by(&l.name)), version: Some(show_version(&l.version)) });
+        let version = show_version(&l.version);
+        let here = fetched.get(&version).cloned().or_else(|| c.version_here(&v).then(|| c.read_version(&v).ok()).flatten());
+        if c.is_revoked() {
+            return Err("locked".into());
+        }
+        let away = here.is_none().then(|| Away { name: known_as(c, &l.path), at: l.time as i64 * 1000 });
+        out.push(Stored { name: rest.to_string(), bytes: here.unwrap_or_default(), conflict: l.conflict.then(|| written_by(&l.name)), version: Some(version), away });
     }
     Ok(out)
 }
@@ -224,7 +269,14 @@ fn path(name: &str) -> Result<String, String> {
 
 impl Store for DeviceStore {
     fn load(&self) -> Result<Vec<Stored>, String> {
-        self.with(|d| d.with_client(read_all))
+        let fetched = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        self.with(|d| d.with_client(|c| read_all(c, &fetched)))
+    }
+
+    fn fetch(&self) {
+        if let Ok(f) = self.with(|d| d.with_client(|c| Ok(fetch_all(c)))) {
+            *self.1.lock().unwrap_or_else(|e| e.into_inner()) = f;
+        }
     }
 
     fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
@@ -296,6 +348,14 @@ pub fn start(device: &Device, shell: Arc<dyn Shell>) {
     p.attach(Arc::new(PwHost(shell)));
     if device.settings().passwords {
         p.start_if_set_up();
+    }
+}
+
+// after any sync: records that were away are asked for again, behind everything
+pub(crate) fn bring_away(device: &Device) {
+    let dir = device.dir.clone();
+    if server(&dir).api().is_some_and(|a| a.has_away()) {
+        device.behind("passwords", move |_| synced(&dir));
     }
 }
 
@@ -737,7 +797,8 @@ mod tests {
 
     impl Store for Mine {
         fn load(&self) -> Result<Vec<Stored>, String> {
-            read_all(&self.c())
+            let c = self.c();
+            read_all(&c, &fetch_all(&c))
         }
         fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
             let mut c = self.c();
@@ -858,7 +919,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let d = alone(tmp.path());
             d.unlock(Some(PIN)).unwrap();
-            let s = super::DeviceStore(Arc::new(One(d.clone())));
+            let s = super::DeviceStore(Arc::new(One(d.clone())), Default::default());
             s.put("items/old", b"old").unwrap();
             let held = |s: &super::DeviceStore| ["items/old", "items/a", "items/b", "items/c"].map(|n| s.get(n).is_ok());
             let full = Arc::new(commonty_storage::boxes::Faults::default());
@@ -876,6 +937,11 @@ mod tests {
 
     // a laptop and a phone of one account, over the same boxes
     fn two_devices(dir: &Path) -> (Mine, Mine) {
+        let (a, b, _) = two_and_boxes(dir);
+        (a, b)
+    }
+
+    fn two_and_boxes(dir: &Path) -> (Mine, Mine, Vec<Arc<MemStore>>) {
         let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
         let attach = |c: &mut Client| {
             for (i, b) in boxes.iter().enumerate() {
@@ -893,7 +959,7 @@ mod tests {
         attach(&mut b);
         b.sync().unwrap();
         a.sync().unwrap();
-        (Mine(Mutex::new(a)), Mine(Mutex::new(b)))
+        (Mine(Mutex::new(a)), Mine(Mutex::new(b)), boxes)
     }
 
     fn login(password: &str) -> Value {
@@ -912,6 +978,39 @@ mod tests {
 
     fn shown(s: &Mine) -> Vec<String> {
         logins(s).into_keys().collect()
+    }
+
+    // Entries written on the phone, and the boxes away before the laptop read
+    // them all: what was read opens, what was not is named, and after one look
+    // with the boxes there everything opens without them
+    #[test]
+    fn what_was_read_once_opens_with_the_boxes_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b, boxes) = two_and_boxes(tmp.path());
+        a.c().keep_always = commonty_app_device::reads::ALWAYS.iter().map(|p| p.to_string()).collect();
+        let away = |on| boxes.iter().for_each(|b| b.offline.store(on, std::sync::atomic::Ordering::SeqCst));
+        let mut phone = Vault::load(&b).unwrap();
+        let bank = phone.create(&b, login("one")).unwrap()["id"].as_str().unwrap().to_string();
+        b.sync();
+        a.sync();
+        // what is on this device alone
+        let here = || read_all(&a.c(), &Fetched::new()).unwrap();
+        assert!(fetch_all(&a.c()).is_empty(), "kept by the device itself");
+        phone.update(&b, &bank, login("two"), None).unwrap();
+        phone.create(&b, json!({ "type": 1, "name": "Shop", "login": { "password": "three" } })).unwrap();
+        b.sync();
+        a.sync();
+        away(true);
+        let waiting = here();
+        let named: Vec<_> = waiting.iter().filter_map(|s| s.away.as_ref()).map(|a| a.name.as_deref()).collect();
+        assert_eq!(named.len(), 2);
+        assert!(named.contains(&Some("Bank")) && named.contains(&None), "by the version read before: {named:?}");
+        assert!(fetch_all(&a.c()).is_empty() && Vault::load(&a).is_ok(), "nothing comes, and it opens");
+        away(false);
+        fetch_all(&a.c());
+        away(true);
+        assert!(here().iter().all(|s| s.away.is_none()));
+        assert_eq!(shown(&a), ["three", "two"]);
     }
 
     // the laptop's login, and beside it two the phone saved on the same one
@@ -1010,7 +1109,7 @@ mod tests {
         let shell = Arc::new(One(d.clone()));
         super::server(&d.dir).attach(Arc::new(super::PwHost(shell.clone())));
         super::unlocked(&d.dir); // what the device's hook does
-        let s = super::DeviceStore(shell);
+        let s = super::DeviceStore(shell, Default::default());
         turning_off_loses_nothing_unasked(&d, &s);
         let ago = |days: i64| commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * DAY);
         let id = "00000001-0000-4000-8000-000000000000";
@@ -1407,7 +1506,7 @@ mod tests {
         use commonty_app_device::testing::{until_whole, with_slow_box};
         let tmp = tempfile::tempdir().unwrap();
         let (d, slow) = with_slow_box(tmp.path());
-        let s = super::DeviceStore(Arc::new(One(d.clone())));
+        let s = super::DeviceStore(Arc::new(One(d.clone())), Default::default());
         let mut v = Vault::load(&s).unwrap();
         let id = v.create(&s, login("first")).unwrap()["id"].as_str().unwrap().to_string();
         let att = "ab".repeat(16);
@@ -1445,7 +1544,7 @@ mod tests {
         use std::time::Duration;
         let tmp = tempfile::tempdir().unwrap();
         let (d, slow) = with_slow_box(tmp.path());
-        let s = super::DeviceStore(Arc::new(One(d.clone())));
+        let s = super::DeviceStore(Arc::new(One(d.clone())), Default::default());
         let mut v = Vault::load(&s).unwrap();
         v.create(&s, login("stays")).unwrap();
         let id = v.create(&s, login("goes")).unwrap()["id"].as_str().unwrap().to_string();
